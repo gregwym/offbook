@@ -57,6 +57,7 @@ func importAccount(c *gin.Context) (int64, bool) {
 //
 // The registry selects an extractor by the upload's MIME type (CSV-only in
 // phase 1). Omitted *_col fields are auto-detected from common header aliases.
+// A file that lists holdings instead is recognized when no column is named.
 // The response is an ImportResult: per-row new/duplicate/error classification
 // plus totals. A preview run writes nothing.
 func (h *TransactionHandler) Import(c *gin.Context) {
@@ -408,6 +409,8 @@ func (h *TransactionHandler) writeImportParseError(c *gin.Context, err error) {
 		})
 	case errors.Is(err, ingestion.ErrEmptyFile), errors.Is(err, ingestion.ErrNoDataRows):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_EMPTY"})
+	case errors.Is(err, ingestion.ErrSeveralAccounts):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_SEVERAL_ACCOUNTS"})
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_PARSE_ERROR"})
 	}

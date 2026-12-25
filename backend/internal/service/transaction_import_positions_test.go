@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -346,5 +347,256 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 				t.Errorf("reconciling rows = %d, want 0 (observations only)", reconciling)
 			}
 		})
+	}
+}
+
+// A holdings export states units and cash. Importing it adds reports to compare
+// with and no money movement, and Undo takes them back (#720).
+func TestImportHoldingsExport(t *testing.T) {
+	svc, userID, accountID, db := newAtomicImportSvc(t)
+	if err := db.Model(&model.Account{}).Where("id = ?", accountID).Update("account_type", "crypto").Error; err != nil {
+		t.Fatal(err)
+	}
+	symbol := "H" + time.Now().Format("150405000000")
+	t.Cleanup(func() { db.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}) })
+	t.Cleanup(func() { db.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{}) })
+
+	file := "Symbol,Quantity,Price,Market Value,As Of\n" + symbol + ",10,100,1000,2026-05-31\nCash,,,25.50,2026-05-31\n"
+	doc := ingestion.Document{Filename: "positions.csv", MIME: "text/csv", Data: []byte(file)}
+	ext, err := ingestion.CSVExtractor{}.Extract(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := preview.Positions; len(p) != 1 || p[0].AssetKind != model.AssetKindCrypto || p[0].Effect == nil || preview.NewCount != 0 {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if _, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, true); err != nil {
+		t.Fatal(err)
+	}
+	reports := func() string {
+		var rows []model.AccountBalanceObservation
+		if err := db.Where("account_id = ?", accountID).Order("report_kind DESC").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, r := range rows {
+			out += fmt.Sprintf("%s %s %s;", r.ReportKind, r.ObservedQuantity, r.AsOf.UTC().Format(time.DateOnly))
+		}
+		return out
+	}
+	if got, want := reports(), "position 10 2026-05-31;closing 25.5 2026-05-31;"; got != want {
+		t.Fatalf("reports = %s, want %s", got, want)
+	}
+	if n := liveTxnCount(t, db, accountID); n != 0 {
+		t.Fatalf("a snapshot posted %d entries", n)
+	}
+	history, err := svc.ListImportHistory(t.Context(), userID, accountID)
+	if err != nil || len(history) != 1 || !history[0].CanUndo {
+		t.Fatalf("history = %+v, err %v", history, err)
+	}
+	if _, err := svc.UndoImport(t.Context(), userID, history[0].JobID); err != nil {
+		t.Fatal(err)
+	}
+	if got := reports(); got != "" {
+		t.Fatalf("after undo: %s", got)
+	}
+}
+
+func holdingsFile(t *testing.T, body string) (ingestion.Document, *ingestion.Extraction) {
+	t.Helper()
+	doc := ingestion.Document{Filename: "positions.csv", MIME: "text/csv", Data: []byte("Symbol,Quantity,As Of\n" + body)}
+	ext, err := ingestion.CSVExtractor{}.Extract(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc, ext
+}
+
+// A file that names no kind can mean a share or a coin with the same symbol.
+func TestImportHoldingsSameSymbolShareAndCoin(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		exist         []string
+		held          string
+		want          string // the kind, or empty when the file must say it
+		status        service.AssetStatus
+	}{
+		{"coin account, only the share exists", "crypto", []string{"equity"}, "", "crypto", service.AssetNew},
+		{"coin account, both exist", "crypto", []string{"equity", "crypto"}, "", "crypto", service.AssetExisting},
+		{"brokerage, only the coin exists", "investment", []string{"crypto"}, "", "", ""},
+		{"brokerage, both exist", "investment", []string{"equity", "crypto"}, "", "", ""},
+		{"brokerage that holds the coin", "investment", []string{"equity", "crypto"}, "crypto", "crypto", service.AssetExisting},
+		{"brokerage, only the share exists", "investment", []string{"equity"}, "", "equity", service.AssetExisting},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, userID, accountID, db := newAtomicImportSvc(t)
+			if err := db.Model(&model.Account{}).Where("id = ?", accountID).Update("account_type", tc.account).Error; err != nil {
+				t.Fatal(err)
+			}
+			symbol := "K" + time.Now().Format("150405000000")
+			t.Cleanup(func() { db.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{}) })
+			t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}) })
+			t.Cleanup(func() { db.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{}) })
+			for _, kind := range tc.exist {
+				asset := model.Asset{Symbol: symbol, Kind: kind}
+				if err := db.Create(&asset).Error; err != nil {
+					t.Fatal(err)
+				}
+				if kind == tc.held {
+					if err := db.Create(&model.Position{UserID: userID, AccountID: accountID, AssetID: asset.ID, Quantity: decimal.NewFromInt(1)}).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			doc, ext := holdingsFile(t, symbol+",10,2026-05-31\n")
+			preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := preview.Positions[0]
+			if (tc.want == "") != (p.Error != "") || p.AssetStatus != tc.status || (tc.want != "" && p.AssetKind != tc.want) {
+				t.Fatalf("preview = %+v", p)
+			}
+			if tc.want == "" {
+				return
+			}
+			if _, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, true); err != nil {
+				t.Fatal(err)
+			}
+			var kinds []string
+			if err := db.Raw("SELECT a.kind FROM account_balance_observations o JOIN assets a ON a.id = o.asset_id WHERE o.account_id = ?", accountID).Scan(&kinds).Error; err != nil || len(kinds) != 1 || kinds[0] != tc.want {
+				t.Fatalf("saved %v, err %v", kinds, err)
+			}
+		})
+	}
+}
+
+// A file can be the whole account or a part of it. What it leaves out changes
+// only when the owner says it is the whole account.
+func TestImportHoldingsLeftOut(t *testing.T) {
+	svc, userID, accountID, db := newAtomicImportSvc(t)
+	prefix := "L" + time.Now().Format("150405000000")
+	t.Cleanup(func() { db.Unscoped().Where("symbol LIKE ?", prefix+"%").Delete(&model.Asset{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}) })
+	t.Cleanup(func() { db.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}) })
+	hold := func(name string, day int) {
+		t.Helper()
+		asset := model.Asset{Symbol: prefix + name, Kind: model.AssetKindEquity}
+		if err := db.Create(&asset).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range []any{
+			&model.Transaction{UserID: userID, AccountID: accountID, AssetID: asset.ID, Amount: decimal.NewFromInt(4), Kind: model.KindTradeLeg, Source: "manual", TransactionDate: time.Date(2026, 5, day, 0, 0, 0, 0, time.UTC)},
+			&model.Position{UserID: userID, AccountID: accountID, AssetID: asset.ID, Quantity: decimal.NewFromInt(4)},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hold("KEPT", 1)
+	hold("GONE", 1)
+	hold("ZERO", 1)
+	hold("LATER", 25) // bought after the day of the file
+	doc, ext := holdingsFile(t, prefix+"KEPT,4,2026-05-20\n"+prefix+"ZERO,0,2026-05-20\n")
+
+	reports := func() string {
+		t.Helper()
+		var rows []string
+		if err := db.Raw(`SELECT substr(a.symbol, ?) || ' ' || trim_scale(o.observed_quantity) FROM account_balance_observations o
+			JOIN assets a ON a.id = o.asset_id WHERE o.account_id = ? ORDER BY a.symbol`, len(prefix)+1, accountID).Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(rows)
+	}
+	undo := func() {
+		t.Helper()
+		history, err := svc.ListImportHistory(t.Context(), userID, accountID)
+		if err != nil || len(history) == 0 {
+			t.Fatalf("history %+v, err %v", history, err)
+		}
+		if _, err := svc.UndoImport(t.Context(), userID, history[0].JobID); err != nil {
+			t.Fatal(err)
+		}
+		if got := reports(); got != "[]" {
+			t.Fatalf("after undo: %s", got)
+		}
+	}
+	run := func(review service.ImportReview, commit bool) *service.ImportResult {
+		t.Helper()
+		res, err := svc.Reviewing(review).ImportDocument(t.Context(), userID, accountID, doc, ext, commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	preview := run(service.ImportReview{}, false)
+	if a := preview.Absent; len(a) != 1 || a[0].Symbol != prefix+"GONE" || !a[0].Quantity.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("left out = %+v", a)
+	}
+	run(service.ImportReview{}, true)
+	if got := reports(); got != "[KEPT 4 ZERO 0]" {
+		t.Fatalf("part of an account: %s", got)
+	}
+	undo()
+
+	whole := service.ImportReview{AbsentSold: true}
+	whole.Version = run(whole, false).Version
+	run(whole, true)
+	if got := reports(); got != "[GONE 0 KEPT 4 ZERO 0]" {
+		t.Fatalf("whole account: %s", got)
+	}
+	if n := liveTxnCount(t, db, accountID); n != 4 {
+		t.Fatalf("%d entries, want the 4 trades", n)
+	}
+	undo()
+
+	// Nothing is reported as sold from a preview the ledger has moved past.
+	hold("NEW", 2)
+	if _, err := svc.Reviewing(whole).ImportDocument(t.Context(), userID, accountID, doc, ext, true); !errors.Is(err, service.ErrDifferenceChanged) {
+		t.Fatalf("stale preview: %v", err)
+	}
+}
+
+// What was bought after the day of a file is not missing from it.
+func TestImportHoldingsKeepTheirDay(t *testing.T) {
+	svc, userID, accountID, db := newAtomicImportSvc(t)
+	symbol := "C" + time.Now().Format("150405000000")
+	t.Cleanup(func() { db.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}) })
+	asset := model.Asset{Symbol: symbol, Kind: model.AssetKindEquity}
+	if err := db.Create(&asset).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.Transaction{UserID: userID, AccountID: accountID, AssetID: asset.ID, Amount: decimal.NewFromInt(4), Kind: model.KindTradeLeg, Source: "manual", TransactionDate: time.Date(2026, 5, 25, 0, 0, 0, 0, time.UTC)},
+		&model.Position{UserID: userID, AccountID: accountID, AssetID: asset.ID, Quantity: decimal.NewFromInt(4)},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for file, want := range map[string]int{
+		"Cash,25.50,2026-05-20\n":                0,
+		"Cash,25.50,2026-05-31\n":                1,
+		symbol + "X,1,2026-05-20\nCash,25.50,\n": 0,
+		symbol + "X,1,2026-05-31\nCash,25.50,\n": 1,
+	} {
+		doc, ext := holdingsFile(t, file)
+		preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(preview.Absent) != want {
+			t.Fatalf("%q left out %+v, want %d", file, preview.Absent, want)
+		}
 	}
 }

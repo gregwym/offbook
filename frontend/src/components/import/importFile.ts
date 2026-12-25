@@ -95,6 +95,7 @@ export function isNotUndoable(err: unknown): boolean {
 export function csvErrMsg(err: unknown): string {
   const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code
   if (code === 'IMPORT_EMPTY') return 'This file has no transactions in it. Check you exported the right statement, then choose it again.'
+  if (code === 'IMPORT_SEVERAL_ACCOUNTS') return 'This file has more than one list of holdings, usually one per account. Export one account at a time, then choose that file.'
   if (code === 'IMPORT_PARSE_ERROR') return 'This file couldn’t be read as a CSV. Export the statement from your bank as CSV, then choose it again.'
   return errMsg(err)
 }

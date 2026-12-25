@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -77,6 +78,75 @@ var positionAssetKinds = []string{
 // not say which kind. Only that row or holding is left out of the import.
 var errAmbiguousAsset = errors.New("more than one asset uses this symbol; add its asset kind")
 
+// errKindNeeded means a brokerage file names a symbol that only a coin uses so
+// far. It may be that coin or a share.
+var errKindNeeded = errors.New("this symbol is also a cryptocurrency; add an Asset kind column with equity or crypto")
+
+// resolveBareSymbol finds the asset of a symbol whose file names no kind: what
+// the account holds under it, else what this type of account holds.
+func (s *TransactionService) resolveBareSymbol(ctx context.Context, account *model.Account, symbol string) (*model.Asset, error) {
+	var held []model.Asset
+	err := s.db.WithContext(ctx).Where("symbol = ? AND kind <> ?", symbol, model.AssetKindFiat).
+		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND quantity <> 0 AND deleted_at IS NULL)", account.UserID, account.ID).
+		Find(&held).Error
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case len(held) == 1:
+		return &held[0], nil
+	case len(held) > 1:
+		return nil, errAmbiguousAsset
+	case account.AccountType == "crypto":
+		return s.resolveAsset(ctx, symbol, model.AssetKindCrypto)
+	}
+	asset, err := s.resolveAsset(ctx, symbol, "")
+	if err == nil && asset != nil && asset.Kind == model.AssetKindCrypto {
+		return nil, errKindNeeded
+	}
+	return asset, err
+}
+
+// AbsentHolding is a holding of the account that a holdings export leaves out.
+type AbsentHolding struct {
+	Symbol   string          `json:"symbol"`
+	Quantity decimal.Decimal `json:"quantity"`
+	assetID  int64
+}
+
+// absentHoldings lists what the ledger held on the day of a holdings export and
+// the export does not name. The owner says whether it was sold or the file is
+// only a part of the account.
+func (s *TransactionService) absentHoldings(ctx context.Context, account *model.Account, ext *ingestion.Extraction) ([]AbsentHolding, error) {
+	if ext.HoldingsAt == nil {
+		return nil, nil
+	}
+	var held []model.Asset
+	err := s.db.WithContext(ctx).Where("kind <> ?", model.AssetKindFiat).
+		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND deleted_at IS NULL)", account.UserID, account.ID).
+		Order("symbol, id").Find(&held).Error
+	if err != nil {
+		return nil, err
+	}
+	var absent []AbsentHolding
+	for _, asset := range held {
+		// A line that could not be read or matched still names its holding.
+		if slices.ContainsFunc(ext.Positions, func(p ingestion.ParsedPosition) bool {
+			return p.Symbol == asset.Symbol && (p.AssetKind == "" || p.AssetKind == asset.Kind)
+		}) {
+			continue
+		}
+		quantity, err := s.repo.FoldQuantityThrough(ctx, account.UserID, account.ID, asset.ID, *ext.HoldingsAt)
+		if err != nil {
+			return nil, err
+		}
+		if !quantity.IsZero() {
+			absent = append(absent, AbsentHolding{Symbol: asset.Symbol, Quantity: quantity, assetID: asset.ID})
+		}
+	}
+	return absent, nil
+}
+
 // resolveAsset finds an existing non-fiat asset by symbol, preferring the
 // extractor's proposed kind.
 func (s *TransactionService) resolveAsset(ctx context.Context, symbol, proposedKind string) (*model.Asset, error) {
@@ -129,7 +199,7 @@ func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, 
 
 // readPosition finds the asset a reported holding names. A holding that could
 // not be read or matched carries the reason in Error.
-func (s *TransactionService) readPosition(ctx context.Context, p ingestion.ParsedPosition) (*model.Asset, PositionPreview, error) {
+func (s *TransactionService) readPosition(ctx context.Context, account *model.Account, p ingestion.ParsedPosition) (*model.Asset, PositionPreview, error) {
 	pv := PositionPreview{
 		Line: p.Line, Symbol: p.Symbol, Name: p.Name, AssetKind: p.AssetKind,
 		Quantity: p.Quantity, Price: p.Price, Value: p.Value, AsOf: p.AsOf,
@@ -138,11 +208,25 @@ func (s *TransactionService) readPosition(ctx context.Context, p ingestion.Parse
 	if !p.Valid() {
 		return nil, pv, nil
 	}
-	asset, err := s.resolveAsset(ctx, p.Symbol, p.AssetKind)
-	if errors.Is(err, errAmbiguousAsset) {
+	var asset *model.Asset
+	var err error
+	if p.AssetKind == "" {
+		asset, err = s.resolveBareSymbol(ctx, account, p.Symbol)
+	} else {
+		asset, err = s.resolveAsset(ctx, p.Symbol, p.AssetKind)
+	}
+	if errors.Is(err, errAmbiguousAsset) || errors.Is(err, errKindNeeded) {
 		pv.Error = err.Error()
 	} else if err != nil {
 		return nil, pv, fmt.Errorf("resolve asset %s: %w", p.Symbol, err)
+	}
+	if asset != nil {
+		pv.AssetKind = asset.Kind
+	} else if pv.AssetKind == "" {
+		pv.AssetKind = model.AssetKindEquity
+		if account.AccountType == "crypto" {
+			pv.AssetKind = model.AssetKindCrypto
+		}
 	}
 	return asset, pv, nil
 }
@@ -153,7 +237,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		return nil
 	}
 	for _, p := range ext.Positions {
-		asset, pv, err := s.readPosition(ctx, p)
+		asset, pv, err := s.readPosition(ctx, account, p)
 		if err != nil {
 			return err
 		}
@@ -179,6 +263,10 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 			}
 		}
 		res.Positions = append(res.Positions, pv)
+	}
+	var err error
+	if res.Absent, err = s.absentHoldings(ctx, account, ext); err != nil {
+		return fmt.Errorf("holdings left out of the file: %w", err)
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
 		cash, err := s.assetRepo.GetByID(ctx, closing)
@@ -215,7 +303,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	}
 	var targets []target
 	for _, p := range ext.Positions {
-		asset, pv, err := s.readPosition(ctx, p)
+		asset, pv, err := s.readPosition(ctx, account, p)
 		if err != nil {
 			return err
 		}
@@ -228,11 +316,20 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 			if display == "" {
 				display = p.Symbol
 			}
-			if asset, err = s.assetRepo.EnsureBySymbolKind(ctx, p.Symbol, p.AssetKind, display); err != nil {
+			if asset, err = s.assetRepo.EnsureBySymbolKind(ctx, p.Symbol, pv.AssetKind, display); err != nil {
 				return fmt.Errorf("ensure asset %s: %w", p.Symbol, err)
 			}
 		}
 		targets = append(targets, target{asset.ID, p.Quantity, p.AsOf})
+	}
+	if s.review.AbsentSold {
+		absent, err := s.absentHoldings(ctx, account, ext)
+		if err != nil {
+			return fmt.Errorf("holdings left out of the file: %w", err)
+		}
+		for _, h := range absent {
+			targets = append(targets, target{h.assetID, decimal.Zero, *ext.HoldingsAt})
+		}
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
 		targets = append(targets, target{

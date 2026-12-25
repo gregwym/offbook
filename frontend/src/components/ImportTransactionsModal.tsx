@@ -359,13 +359,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const working = busy !== false || job?.status === 'processing'
   const requestClose = () => { if (!uploading) onClose() }
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
+  const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
   const importLabel = busy === 'commit' ? 'Importing…'
     : preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
       : !preview ? 'Import'
         : !preview.new_count && !hasObservations && preview.evidence_count ? 'Save evidence'
           : mode === 'ai' && hasObservations ? 'Save statement'
-            : `Import ${preview.new_count} new`
+            : holdingsFile ? 'Save holdings'
+              : `Import ${preview.new_count} new`
   const importButton = (
     <button
       type="button"
@@ -414,7 +416,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             label="File"
             after={
               <p id="import-file-hint" className="mt-1 text-xs text-sub">
-                CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.
+                A CSV can list transactions or holdings and is read here. PDF and photos leave this app only after your explicit click below.
               </p>
             }
           >
@@ -453,7 +455,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
         {preview && <>
           {preview.duplicate_of && <MatchesEarlierImport prior={preview.duplicate_of} />}
-          {mode === 'csv' && (
+          {mode === 'csv' && !holdingsFile && (
             <SignCheck
               result={preview}
               currency={account?.currency}
@@ -510,7 +512,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
       <div className="sheet-foot justify-between!">
         <span className="text-xs text-sub">
-          {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : preview ? `${preview.total_rows} row${preview.total_rows === 1 ? '' : 's'} read` : ''}
+          {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : preview ? readCount(preview) : ''}
         </span>
         {outcome ? <button type="button" onClick={onClose} className={PRIMARY}>Done</button> : (
           <div className="flex flex-wrap gap-2">
@@ -551,3 +553,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 }
 
 const PRIMARY = 'btn btn-primary'
+
+function readCount({ total_rows, positions = [] }: ImportResult): string {
+  const holdings = `${positions.length} holding${positions.length === 1 ? '' : 's'}`
+  if (positions.length > 0 && total_rows === 0) return `${holdings} read`
+  const rows = `${total_rows} row${total_rows === 1 ? '' : 's'}`
+  return positions.length > 0 ? `${rows} and ${holdings} read` : `${rows} read`
+}

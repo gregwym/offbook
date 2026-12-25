@@ -26,8 +26,8 @@ describe('ImportTransactionsModal file field accessibility', () => {
     renderModal()
     const input = await screen.findByLabelText('File', { selector: 'input[type="file"]' })
     expect(input).toHaveAccessibleName('File')
-    expect(input).toHaveAccessibleDescription('CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.')
-    expect(screen.queryByLabelText(/CSV uses the existing column mapping/)).not.toBeInTheDocument()
+    expect(input).toHaveAccessibleDescription('A CSV can list transactions or holdings and is read here. PDF and photos leave this app only after your explicit click below.')
+    expect(screen.queryByLabelText(/A CSV can list/)).not.toBeInTheDocument()
   })
 })
 
@@ -504,6 +504,74 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(await screen.findByText(/Page 2 is missing from the extraction/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Discard preview' })).toBeInTheDocument()
+  })
+})
+
+describe('ImportTransactionsModal holdings file (#720)', () => {
+  it('shows only the holdings and saves them', async () => {
+    const commits: boolean[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const committed = (await request.formData()).get('commit') === 'true'
+      commits.push(committed)
+      return HttpResponse.json({ data: {
+        committed, source: 'csv', mapping: { date: '', amount: '', description: '' }, headers: ['Symbol', 'Quantity'],
+        total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
+        positions: [{
+          line: 2, symbol: 'VTI', asset_kind: 'fund', quantity: '12.5', as_of: '2026-05-31T00:00:00Z', confidence: 1, needs_review: false,
+          asset_status: 'existing', effect: { current_quantity: '10', adjustment: '2.5', kind: 'pending' },
+        }],
+      } })
+    }))
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['Symbol,Quantity\nVTI,12.5\n'], 'positions.csv', { type: 'text/csv' })] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('region', { name: 'Statement holdings' })).toHaveTextContent('Difference for review (no entry) +2.5')
+    expect(screen.getByText('1 holding read')).toBeInTheDocument()
+    expect(screen.queryByText('Flip signs')).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Description and source' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save holdings' }))
+    await waitFor(() => expect(commits).toEqual([false, true]))
+  })
+
+  const choose = (container: HTMLElement) => {
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['Symbol,Quantity\nVTI,12.5\n'], 'positions.csv', { type: 'text/csv' })] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+  }
+
+  it('reports what the file leaves out as sold only when the owner says so', async () => {
+    const reviews: unknown[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const form = await request.formData()
+      const review = JSON.parse(String(form.get('review') ?? '{}'))
+      reviews.push(review)
+      return HttpResponse.json({ data: {
+        committed: form.get('commit') === 'true', source: 'csv', mapping: { date: '', amount: '', description: '' }, headers: ['Symbol', 'Quantity'],
+        version: review.absent_sold ? 'whole' : 'part',
+        total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
+        positions: [{
+          line: 2, symbol: 'VTI', asset_kind: 'fund', quantity: '12.5', as_of: '2026-05-31T00:00:00Z', confidence: 1, needs_review: false,
+          asset_status: 'existing', effect: { current_quantity: '12.5', adjustment: '0', kind: '' },
+        }],
+        absent: [{ symbol: 'OLD', quantity: '3' }],
+      } })
+    }))
+    const { container } = renderModal()
+    choose(container)
+    const left = await screen.findByRole('region', { name: 'Holdings not in this file' })
+    expect(left).toHaveTextContent('OLD (3)')
+    const sold = screen.getByRole('checkbox', { name: /this was sold/ })
+    expect(sold).not.toBeChecked()
+    fireEvent.click(sold)
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /this was sold/ })).toBeChecked())
+    fireEvent.click(await screen.findByRole('button', { name: 'Save holdings' }))
+    await waitFor(() => expect(reviews).toEqual([{}, { absent_sold: true }, { absent_sold: true, version: 'whole' }]))
+  })
+
+  it('says why a file with several accounts is refused', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ error: 'x', code: 'IMPORT_SEVERAL_ACCOUNTS' }, { status: 400 })))
+    const { container } = renderModal()
+    choose(container)
+    expect(await screen.findByText(/Export one account at a time/)).toBeInTheDocument()
   })
 })
 

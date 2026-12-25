@@ -99,6 +99,7 @@ type ImportResult struct {
 	// Statement snapshots and remaining differences. Saving a report
 	// does not create a reconciling transaction.
 	Positions           []PositionPreview `json:"positions,omitempty"`
+	Absent              []AbsentHolding   `json:"absent,omitempty"`
 	ClosingBalance      *BalancePreview   `json:"closing_balance,omitempty"`
 	PositionsReconciled int               `json:"positions_reconciled,omitempty"`
 	AdjustmentsWritten  int               `json:"adjustments_written,omitempty"`
@@ -460,7 +461,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
 	}
-	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0) && s.review.Version == "" {
+	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0 || opt.AbsentSold) && s.review.Version == "" {
 		return nil, ErrDifferenceChanged
 	}
 	newSum := decimal.Zero
