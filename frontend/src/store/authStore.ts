@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import { create } from 'zustand'
 import {
   getMe,
@@ -23,6 +24,9 @@ type AuthState = {
   // hydrated flips true on the first round-trip so the app can stop
   // showing "Loading…" the moment we know the auth state.
   hydrated: boolean
+  // unreachable means the server never said who is signed in, so nobody is
+  // sent to sign in again because of an outage.
+  unreachable: boolean
   error: string | null
 
   hydrate: () => Promise<void>
@@ -34,44 +38,33 @@ type AuthState = {
   clearError: () => void
 }
 
+// signedIn returns nobody when the server says so, and fails when it can't say.
+async function signedIn(): Promise<AuthUser | null> {
+  try {
+    const me = await getMe()
+    return { id: me.id, is_admin: me.is_admin === true }
+  } catch (err) {
+    if (isAxiosError(err) && (err.response?.status === 401 || err.response?.status === 403)) return null
+    throw err
+  }
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   setup: null,
   user: null,
   hydrated: false,
+  unreachable: false,
   error: null,
 
   hydrate: async () => {
-    // Resolve setup status first so we can decide where to send the user
-    // when /me is also unauthenticated. Both probes are unauthenticated
-    // (setup) or 401-tolerant (me).
-    let status: SetupStatus
+    // Setup status comes first: a new instance has nobody to ask about.
     try {
-      status = await getSetupStatus()
-    } catch (err) {
-      // /setup/status failing means the server's unreachable. The auth
-      // pages render a friendly "server unavailable" state via `error`.
-      set({
-        setup: null,
-        user: null,
-        hydrated: true,
-        error: err instanceof Error ? err.message : 'auth probe failed',
-      })
-      return
+      const setup = await getSetupStatus()
+      const me = setup.bootstrapped ? await signedIn() : null
+      set({ setup, user: me, hydrated: true, unreachable: false, error: null })
+    } catch {
+      set({ user: null, hydrated: true, unreachable: true, error: 'Couldn’t reach Offbook. Try again in a moment.' })
     }
-
-    let user: AuthUser | null = null
-    if (status.bootstrapped) {
-      try {
-        const me = await getMe()
-        user = { id: me.id, is_admin: me.is_admin === true }
-      } catch {
-        // 401 / 403 — unauthenticated. Not an error condition, just means
-        // we need the user to sign in.
-        user = null
-      }
-    }
-
-    set({ setup: status, user, hydrated: true, error: null })
   },
 
   setupAdmin: async (email, password, mode) => {
@@ -80,6 +73,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       const u = await apiSetupAdmin({ email, password, signup_mode: mode })
       set({
         user: u,
+        unreachable: false,
         setup: { bootstrapped: true, signup_mode: mode },
       })
     } catch (err) {
@@ -92,7 +86,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ error: null })
     try {
       const u = await apiSignin(email, password)
-      set({ user: u })
+      set({ user: u, unreachable: false })
     } catch (err) {
       set({ error: errMsg(err) })
       throw err
@@ -103,7 +97,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ error: null })
     try {
       const u = await apiSignup(email, password)
-      set({ user: u })
+      set({ user: u, unreachable: false })
     } catch (err) {
       set({ error: errMsg(err) })
       throw err
@@ -114,7 +108,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ error: null })
     try {
       const u = await apiSignupWithInvite(email, password, token)
-      set({ user: u })
+      set({ user: u, unreachable: false })
     } catch (err) {
       set({ error: errMsg(err) })
       throw err
