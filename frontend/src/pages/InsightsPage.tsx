@@ -13,9 +13,10 @@ import { CashFlowCard, CashFlowDetail } from '../components/insights/CashFlowCar
 import { NetWorthCard, NetWorthDetail } from '../components/insights/NetWorthCard'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
-import { RecurringCard, RecurringDetail } from '../components/insights/RecurringCard'
+import { RecurringCard, RecurringDetail, UpcomingDetail } from '../components/insights/RecurringCard'
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
 import { SpendingCard, SpendingDetail } from '../components/insights/SpendingCard'
+import { CompareDetail, Summary } from '../components/insights/Summary'
 import { type PeriodView, SPENDING_VIEWS, type SpendingView } from '../components/insights/view'
 
 export function InsightsPage() {
@@ -68,7 +69,7 @@ export function InsightsPage() {
   )
 }
 
-const DETAILS = ['net-worth', 'cash-flow', 'spending', 'allocation', 'recurring'] as const
+const DETAILS = ['net-worth', 'cash-flow', 'spending', 'allocation', 'recurring', 'compare', 'upcoming'] as const
 type Detail = (typeof DETAILS)[number]
 
 function Cards({ data, view, picker, reload }: { data: InsightsData; view: PeriodView; picker: ReactNode; reload: () => void }) {
@@ -85,12 +86,13 @@ function Cards({ data, view, picker, reload }: { data: InsightsData; view: Perio
   }, { replace: true })
   const detail = DETAILS.find((d) => d === params.get('detail'))
   const open = (detail: Detail, day?: string) => write({ detail, day })
-  const close = () => write({ detail: undefined, day: undefined })
+  const close = () => write({ detail: undefined, day: undefined, category: undefined })
   const tab = SPENDING_VIEWS.find((v) => v.value === params.get('spending'))?.value ?? 'categories'
   const spending = { data, view, tab, onTab: (next: SpendingView) => write({ spending: next === 'categories' ? undefined : next }) }
   return (
     <>
       <div className="grid gap-4 lg:gap-5">
+        <Summary data={data} view={view} onCompare={(id) => write({ detail: 'compare', category: String(id ?? 'none') })} onUpcoming={() => open('upcoming')} />
         <div className="grid gap-4 *:min-w-0 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
           <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
           <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
@@ -112,6 +114,8 @@ function Cards({ data, view, picker, reload }: { data: InsightsData; view: Perio
       {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} picker={picker} onClose={close} />}
       {detail === 'spending' && <SpendingDetail {...spending} picker={picker} onClose={close} />}
       {detail === 'allocation' && <AllocationDetail data={data} view={view} onClose={close} />}
+      {detail === 'compare' && <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />}
+      {detail === 'upcoming' && <UpcomingDetail data={data} onClose={close} />}
       {detail === 'recurring' && <RecurringDetail data={data} onClose={close} />}
     </>
   )

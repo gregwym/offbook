@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PieChart, Plus } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { BackLink } from '../components/BackLink'
 import { CardHeader } from '../components/CardHeader'
 import { LoadFailed } from '../components/LoadFailed'
 import { MonthStepper } from '../components/MonthStepper'
@@ -10,6 +11,7 @@ import { monthLabel } from '../lib/month'
 import { type BudgetRow, useScopedBudgets } from '../hooks/useScopedBudgets'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
+import { useOrigin } from '../lib/origin'
 import { spendingHref } from '../lib/spendingLink'
 import { MonthTotals } from '../components/budgets/MonthTotals'
 import { BudgetDrawer } from '../components/budgets/BudgetDrawer'
@@ -41,13 +43,15 @@ export function BudgetsPage() {
   const [editing, setEditing] = useState<BudgetRow | null>(null)
   // In the address, so the way back from its transactions finds it open.
   const [params, setParams] = useSearchParams()
+  const origin = useOrigin()
+  const { state } = useLocation()
   const openID = Number(params.get('budget'))
   const setOpenID = (id: number | null) => setParams((now) => {
     const next = new URLSearchParams(now)
     if (id == null) next.delete('budget')
     else next.set('budget', String(id))
     return next
-  }, { replace: true })
+  }, { replace: true, state })
 
   useEffect(() => {
     void fetchCategories()
@@ -91,6 +95,7 @@ export function BudgetsPage() {
 
   return (
     <div>
+      {origin && <BackLink to={origin.path} label={origin.label} />}
       <PageHeader title={isHousehold ? 'Shared budgets' : 'Budgets'}>
         {(rows.length > 0 || month) && <MonthStepper month={month} onChange={setMonth} label="Budget month" className="min-h-10 rounded-md border border-stroke bg-surface px-1 pointer-coarse:min-h-11" />}
         {canMutate && (

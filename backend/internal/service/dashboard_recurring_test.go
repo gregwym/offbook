@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // seedRecurringTxn is a thin wrapper over seedMerchantTxn (dashboard_charts_test.go)
@@ -420,4 +422,42 @@ func TestDashboard_Recurring_LapsedAgainstDataHorizon(t *testing.T) {
 			t.Errorf("GYMCO = %+v (found=%v), want active (A's book ends at its last charge)", item, ok)
 		}
 	})
+}
+
+// A charge keeps its own currency. Its value in the book's uses the rate of its
+// last day, and one without a rate says so instead of counting as dollars. The
+// same merchant in two currencies is two charges.
+func TestDashboard_Recurring_KeepsEachCurrency(t *testing.T) {
+	svc, userID, accountID, g := newDashboardSvc(t)
+	usd, eur, gbp := testutil.LookupUSDAssetID(t, g), testutil.LookupAssetID(t, g, "EUR", "fiat"), testutil.LookupAssetID(t, g, "GBP", "fiat")
+	day := func(month time.Month, d int) time.Time { return time.Date(2026, month, d, 0, 0, 0, 0, time.UTC) }
+	insertNetWorthPrice(t, g, eur, usd, "1.10", day(1, 1))
+	insertNetWorthPrice(t, g, eur, usd, "1.20", day(4, 1))
+	merchant := "TRAINCARD"
+	for _, asset := range []int64{usd, eur, gbp} {
+		for month := time.February; month <= time.April; month++ {
+			if err := g.Create(&model.Transaction{
+				UserID: userID, AccountID: accountID, AssetID: asset, Kind: model.KindFlow, MerchantName: &merchant,
+				Amount: decimal.NewFromInt(-20), TransactionDate: day(month, 5), Source: "manual",
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	items, err := svc.Recurring(t.Context(), repository.PersonalBook(userID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, i := range items {
+		reported := "none"
+		if i.ReportedAmount != nil && i.ReportedMonthly != nil {
+			reported = i.ReportedAmount.String() + " " + i.ReportedMonthly.String()
+		}
+		got = append(got, i.Currency+" "+i.LastAmount+" "+reported)
+	}
+	if want := []string{"EUR 20 24 24", "USD 20 20 20", "GBP 20 none"}; !slices.Equal(got, want) {
+		t.Errorf("recurring = %q, want %q", got, want)
+	}
 }

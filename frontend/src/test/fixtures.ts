@@ -245,12 +245,15 @@ export const cashFlow: CashFlowStep[] = [
 export const recurring: RecurringItem[] = [
   {
     merchant: 'Netflix',
+    currency: 'USD',
     cadence: 'monthly',
     occurrences: 5,
     last_amount: '15.990000000000000000',
     last_date: '2026-07-05',
     next_expected_date: '2026-08-04',
     monthly_equivalent: '15.990000000000000000',
+    reported_amount: '15.990000000000000000',
+    reported_monthly: '15.990000000000000000',
     status: 'active',
   },
 ]

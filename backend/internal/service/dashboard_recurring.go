@@ -57,8 +57,13 @@ var recurringCadenceWindows = []recurringCadenceWindow{
 // (outflow sign flipped) describing the current run. Status is "lapsed"
 // when the charge stopped arriving (#653); a lapsed charge is not part of
 // what the user pays each month.
+//
+// Amounts are in the charge's own currency. The reported ones are the same in
+// the book's currency at the last charge's rate, so they can be added up; nil
+// without a rate.
 type RecurringItem struct {
 	Merchant          string `json:"merchant"`
+	Currency          string `json:"currency"`
 	Cadence           string `json:"cadence"` // "weekly" | "monthly" | "annual"
 	Occurrences       int    `json:"occurrences"`
 	LastAmount        string `json:"last_amount"`
@@ -66,11 +71,15 @@ type RecurringItem struct {
 	NextExpectedDate  string `json:"next_expected_date"` // YYYY-MM-DD
 	MonthlyEquivalent string `json:"monthly_equivalent"`
 	Status            string `json:"status"` // "active" | "lapsed"
+
+	ReportedAmount  *decimal.Decimal `json:"reported_amount"`
+	ReportedMonthly *decimal.Decimal `json:"reported_monthly"`
 }
 
 // Recurring returns the deterministic recurring-charge detection (#368):
-// active charges first by monthly-equivalent cost DESC, then lapsed ones by
-// most recent charge.
+// active charges first by monthly cost DESC, those without a rate last, then
+// lapsed ones by most recent charge. A merchant that charges in two currencies
+// is two charges.
 func (s *DashboardService) Recurring(ctx context.Context, book repository.Book) ([]RecurringItem, error) {
 	rows, err := s.repo.RecurringCandidates(ctx, book)
 	if err != nil {
@@ -84,7 +93,7 @@ func (s *DashboardService) Recurring(ctx context.Context, book repository.Book) 
 	byMerchant := map[string][]repository.RecurringTxnRow{}
 	var order []string
 	for _, row := range rows {
-		key := strings.ToUpper(strings.TrimSpace(row.Merchant))
+		key := strings.ToUpper(strings.TrimSpace(row.Merchant)) + "\n" + row.Currency
 		if _, ok := byMerchant[key]; !ok {
 			order = append(order, key)
 		}
@@ -108,9 +117,11 @@ func (s *DashboardService) Recurring(ctx context.Context, book repository.Book) 
 		if !ai {
 			return items[i].LastDate > items[j].LastDate
 		}
-		a, _ := decimal.NewFromString(items[i].MonthlyEquivalent)
-		b, _ := decimal.NewFromString(items[j].MonthlyEquivalent)
-		return a.GreaterThan(b)
+		a, b := items[i].ReportedMonthly, items[j].ReportedMonthly
+		if a == nil || b == nil {
+			return a != nil && b == nil
+		}
+		return a.GreaterThan(*b)
 	})
 	return items, nil
 }
@@ -165,16 +176,23 @@ func detectRecurringGroup(group []repository.RecurringTxnRow, horizon *time.Time
 		status = RecurringStatusLapsed
 	}
 
-	return RecurringItem{
+	monthly := avgAbs.Mul(decimal.NewFromInt(window.perYear)).Div(decimal.NewFromInt(12))
+	item := RecurringItem{
 		Merchant:          last.Merchant,
+		Currency:          last.Currency,
 		Cadence:           window.name,
 		Occurrences:       len(run),
 		LastAmount:        last.Amount.Abs().String(),
 		LastDate:          last.Date.Format("2006-01-02"),
 		NextExpectedDate:  nextExpected.Format("2006-01-02"),
-		MonthlyEquivalent: avgAbs.Mul(decimal.NewFromInt(window.perYear)).Div(decimal.NewFromInt(12)).String(),
+		MonthlyEquivalent: monthly.String(),
 		Status:            status,
-	}, true
+	}
+	if last.Rate.Valid {
+		item.ReportedAmount = new(last.Amount.Abs().Mul(last.Rate.Decimal))
+		item.ReportedMonthly = new(monthly.Mul(last.Rate.Decimal))
+	}
+	return item, true
 }
 
 // withinTolerance reports whether every |amount| in rows sits within
