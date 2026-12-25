@@ -29,9 +29,7 @@ test('a holdings file becomes the holdings of an account', async ({ page }, test
   await page.waitForURL(/\/insights|\/accounts/)
 
   await page.goto('/accounts')
-  await accountAction(page, 'Import transactions')
-  await page.locator('input[type=file]').setInputFiles({ name: 'positions.csv', mimeType: 'text/csv', buffer: Buffer.from(positions) })
-  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await preview(page, positions)
   const found = page.getByRole('region', { name: 'Statement holdings' })
   await expect(found).toContainText('QAHA')
   await expect(found).toContainText('QAHB')
@@ -54,7 +52,39 @@ test('a holdings file becomes the holdings of an account', async ({ page }, test
   await page.goto(`/accounts/${accounts.data[0].id}/holdings`)
   await expect(page.getByText('QAHA', { exact: true }).first()).toBeVisible()
   await expect(page.getByText(/12\.5/).filter({ visible: true }).first()).toBeVisible()
+
+  // A later file no longer lists QAHB. It is sold only because the owner says so.
+  await page.goto('/accounts')
+  await preview(page, 'Symbol,Quantity,As Of\nQAHA,12.5,2026-07-31\n')
+  const left = page.getByRole('region', { name: 'Holdings not in this file' })
+  await expect(left).toContainText('QAHB (3)')
+  await expectNoOverflow(page)
+  await page.screenshot({ path: testInfo.outputPath('left-out.png') })
+  await left.getByRole('checkbox').click()
+  await expect(left.getByRole('checkbox')).toBeChecked()
+  await page.getByRole('button', { name: 'Save holdings' }).click()
+  await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
+  await page.goto(`/accounts/${accounts.data[0].id}/reconciliation`)
+  await expect(page.getByRole('heading', { name: 'QAHB difference' })).toBeVisible()
+  await page.getByRole('button', { name: 'Preview adjustment' }).click()
+  await page.getByRole('button', { name: 'Confirm adjustment' }).click()
+  await expect(page.getByText('Adjustment recorded. The ledger has been updated.')).toBeVisible()
+  await page.goto(`/accounts/${accounts.data[0].id}/holdings`)
+  await expect(page.getByText('QAHA', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('QAHB', { exact: true })).toHaveCount(0)
+
+  // One import goes into one account.
+  await page.goto('/accounts')
+  await preview(page, 'Individual ...123\nSymbol,Quantity\nQAHA,1\n\nRoth IRA ...456\nSymbol,Quantity\nQAHA,1\n')
+  await expect(page.getByText(/Export one account at a time/)).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('several.png') })
 })
+
+async function preview(page: Page, file: string) {
+  await accountAction(page, 'Import transactions')
+  await page.locator('input[type=file]').setInputFiles({ name: 'positions.csv', mimeType: 'text/csv', buffer: Buffer.from(file) })
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+}
 
 async function signin(email: string, password: string) {
   const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {

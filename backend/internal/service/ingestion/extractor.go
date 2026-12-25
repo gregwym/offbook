@@ -63,6 +63,9 @@ type Extraction struct {
 	// Positions are holdings read from a brokerage statement (#375) or a
 	// holdings export (#720). Re-validated like Rows.
 	Positions []ParsedPosition `json:"positions,omitempty"`
+	// HoldingsAt is the day of a holdings export, which lists an account's
+	// holdings instead of its activity.
+	HoldingsAt *time.Time `json:"holdings_at,omitempty"`
 	// ClosingBalance is the statement's reported account balance (signed
 	// account value: negative for amounts owed, positive for a liability in
 	// credit) with its date. Nil when

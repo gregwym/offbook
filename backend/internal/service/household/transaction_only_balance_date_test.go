@@ -71,7 +71,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	}
 
 	var transactionRequests atomic.Int32
-	var reported atomic.Value // the balance the bank reports for the unchecked account, if any
+	var reported atomic.Pointer[float64] // the balance the bank reports for the unchecked account, if any
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/accounts/get" {
@@ -164,11 +164,18 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 		}
 	}
 	// A balance the bank does report dates that account, zero included (#740).
-	reported.Store(0.0)
+	reported.Store(new(float64))
 	a.send(t, owner, http.MethodPost, "/plaid/items/"+itemID+"/sync", "")
 	want[unchecked.ID] = summary{unchecked.ID, "0", time.Now().UTC().Format(time.DateOnly)}
 	if after := read(); !reflect.DeepEqual(after, want) {
 		t.Fatalf("after a reported balance: got %+v, want %+v", after, want)
+	}
+	// A later sync without a balance is not another check.
+	reported.Store(nil)
+	a.send(t, owner, http.MethodPost, "/plaid/items/"+itemID+"/sync", "")
+	var checks int64
+	if err := db.Model(&model.AccountBalanceObservation{}).Where("account_id = ? AND source = 'plaid'", unchecked.ID).Count(&checks).Error; err != nil || checks != 1 {
+		t.Fatalf("%d bank reports, want 1 (err %v)", checks, err)
 	}
 	a.share(t, checked, model.VisibilityPrivate)
 	delete(want, checked.ID)

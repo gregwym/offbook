@@ -28,7 +28,7 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
   const rows = result.rows.filter((r) => r.candidates?.length || r.early || r.status === 'review')
   const opening = result.rows.some((r) => r.status === 'report' && r.activity === 'opening')
   const closing = result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance
-  if (!rows.length && !result.changes?.length && !closing) return null
+  if (!rows.length && !result.changes?.length && !closing && !result.absent) return null
   return <fieldset disabled={busy} className="space-y-3 text-sm" aria-busy={busy}>
     {!!rows.length && <div className="note note-warn">
       <h3 className="pt-3 font-medium">Check overlapping activity</h3>
@@ -48,6 +48,13 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
         </div>)}
       </div>
     </div>}
+    {result.absent && <section aria-label="Holdings not in this file" className="space-y-2 rounded-lg border border-line p-3 text-body">
+      <h3 className="font-medium text-ink">Not in this file</h3>
+      <p className="break-words">{result.absent.map((h) => `${h.symbol} (${h.quantity})`).join(', ')}</p>
+      <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 shrink-0" checked={!!review.absent_sold}
+        onChange={(e) => revise({ ...review, absent_sold: e.target.checked })} /><span>The file lists everything this account holds, so {result.absent.length === 1 ? 'this was' : 'these were'} sold. Save {result.absent.length === 1 ? 'it' : 'them'} as 0.</span></label>
+      {!review.absent_sold && <p className="text-xs text-sub">If the file is only part of the account, leave this unchecked and nothing changes for {result.absent.length === 1 ? 'it' : 'them'}.</p>}
+    </section>}
     {closing && !opening && <label className="block"><input type="checkbox" checked={!!review.derive}
       onChange={(e) => revise({ ...review, derive: e.target.checked })} /> Use the dated closing balance to check the opening</label>}
     {(opening || review.derive) && <label className="block"><input type="checkbox" checked={!!review.complete}

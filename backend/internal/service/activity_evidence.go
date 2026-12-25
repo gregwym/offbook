@@ -29,6 +29,9 @@ type ImportReview struct {
 	Independent []int64       `json:"independent,omitempty"`
 	Derive      bool          `json:"derive,omitempty"`
 	Complete    bool          `json:"complete,omitempty"`
+	// AbsentSold says a holdings export is the whole account, so a holding it
+	// leaves out is reported as zero.
+	AbsentSold bool `json:"absent_sold,omitempty"`
 }
 
 func (s TransactionService) Reviewing(r ImportReview) *TransactionService {

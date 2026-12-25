@@ -422,7 +422,10 @@ func (r *DashboardRepository) Accounts(ctx context.Context, accounts AccountSet)
 		LEFT JOIN LATERAL (
 		       SELECT (o.as_of AT TIME ZONE 'UTC')::date AS checked_on
 		       FROM account_balance_observations o
+		       JOIN assets held ON held.id = o.asset_id
 		       WHERE o.account_id = a.id AND o.asset_id = p.asset_id AND o.user_id = a.user_id
+		         -- Bank cash saved before reports had a kind may repeat a cached balance (#740).
+		         AND (o.source <> 'plaid' OR held.kind <> 'fiat' OR COALESCE(o.report_kind, '') <> '')
 		       ORDER BY o.as_of DESC LIMIT 1
 		   ) seen ON TRUE
 		WHERE a.deleted_at IS NULL AND `+condition+`

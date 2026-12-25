@@ -70,7 +70,24 @@ func TestReadHoldings(t *testing.T) {
 			t.Fatalf("activity read as holdings: %s", activity)
 		}
 	}
-	if _, _, err := readHoldings([]byte("Account Number,Symbol,Quantity\n1,VTI,1\n2,VTI,1\n"), today); !errors.Is(err, ErrSeveralAccounts) {
-		t.Fatalf("two accounts: %v", err)
+	for name, file := range map[string]string{
+		"an account column":        "Account Number,Symbol,Quantity\n1,VTI,1\n2,VTI,1\n",
+		"a table per account":      "Individual ...123\nSymbol,Quantity\nVTI,1\n\nRoth IRA ...456\nSymbol,Quantity\nVTI,1\n",
+		"titles without numbers":   "Individual\nSymbol,Quantity\nVTI,1\nRoth IRA\nSymbol,Quantity\nVTI,1\n",
+		"titles under one header":  "Symbol,Quantity\nAccount: X1234\nVTI,1\nAccount: X9876\nVTI,1\n",
+		"totals under one header":  "Symbol,Quantity,Value\nVTI,1,100\nAccount Total,,100\nVTI,1,100\nAccount Total,,100\n",
+		"repeated headers, column": "Account,Symbol,Quantity\nA,VTI,1\nAccount,Symbol,Quantity\nB,VTI,1\n",
+	} {
+		if _, _, err := readHoldings([]byte(file), today); !errors.Is(err, ErrSeveralAccounts) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for name, file := range map[string]string{
+		"a full and a masked number": "Account X12345678\nSymbol,Quantity,Value\nVTI,1,100\nTotal,,100\n\nAccount value as of 2026-12-23 for ...678\n",
+		"the same account again":     "Account,Symbol,Quantity\nA,VTI,1\nAccount,Symbol,Quantity\nA,VOO,1\n",
+	} {
+		if _, _, err := readHoldings([]byte(file), today); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }

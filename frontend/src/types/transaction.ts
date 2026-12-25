@@ -108,6 +108,7 @@ export type ImportReview = {
   independent?: number[]
   complete?: boolean
   derive?: boolean
+  absent_sold?: boolean
 }
 
 export type Candidate = { id: number; source: string; description?: string; pending: boolean }
@@ -278,6 +279,8 @@ export type ImportResult = {
   // this account (#376). Informational — row-level dedup still applies.
   duplicate_of?: PriorImport
   positions?: PositionPreview[]
+  // Holdings the account has and a holdings file leaves out (#720).
+  absent?: { symbol: string; quantity: string }[]
   closing_balance?: BalancePreview
   positions_reconciled?: number
   adjustments_written?: number

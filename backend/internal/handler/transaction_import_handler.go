@@ -409,6 +409,8 @@ func (h *TransactionHandler) writeImportParseError(c *gin.Context, err error) {
 		})
 	case errors.Is(err, ingestion.ErrEmptyFile), errors.Is(err, ingestion.ErrNoDataRows):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_EMPTY"})
+	case errors.Is(err, ingestion.ErrSeveralAccounts):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_SEVERAL_ACCOUNTS"})
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_PARSE_ERROR"})
 	}

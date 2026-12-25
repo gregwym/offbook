@@ -17,7 +17,7 @@ import (
 
 // ErrSeveralAccounts: a holdings file mixes accounts, and an import goes into
 // one of them.
-var ErrSeveralAccounts = errors.New("this file lists the holdings of several accounts; export one account at a time")
+var ErrSeveralAccounts = errors.New("this file has more than one list of holdings, usually one per account; export one account at a time")
 
 var (
 	holdingSymbol  = []string{"symbol", "ticker", "ticker symbol", "asset"}
@@ -29,6 +29,10 @@ var (
 	holdingAsOf    = []string{"as of", "as of date", "as-of date", "as_of"}
 	holdingAccount = []string{"account number", "account", "account name"}
 )
+
+// accountNumber is how exports name an account in a title, such as
+// "Roth IRA ...456" or "Account Number: X12345678".
+var accountNumber = regexp.MustCompile(`(?i)(?:\.{3}|…|[x*]{2,}|\baccount(?: number| no| ending in)?[\s#:.*]+)-?([a-z]?\d{3,})\b`)
 
 // movement marks a header that belongs to activity: a list of holdings has no
 // day or action of its own on a line.
@@ -80,8 +84,20 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 	var positions []ParsedPosition
 	var cash []ParsedRow
 	var accounts []string
+	closed, several := false, false // after the total of an account
 	day := time.Time{}
+	account := func(name string) {
+		if name != "" && !slices.Contains(accounts, name) {
+			accounts = append(accounts, name)
+		}
+	}
+	title := ""
 	mention := func(fields []string) {
+		if m := accountNumber.FindStringSubmatch(strings.Join(fields, " ")); m != nil {
+			// One account can be written in full and by its last digits.
+			several = several || (!strings.HasSuffix(title, m[1]) && !strings.HasSuffix(m[1], title))
+			title = m[1]
+		}
 		if at, found := mentionedDay(strings.Join(fields, " ")); found && day.IsZero() {
 			day = at
 		}
@@ -114,6 +130,12 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			}
 			continue
 		}
+		if next, again := holdingsHeader(fields); again {
+			// Another table. Only an account on every line says whose it is.
+			several = several || c.account < 0 || next.account < 0
+			c, closed = next, false
+			continue
+		}
 		line, _ := cr.FieldPos(0)
 		symbol := strings.TrimRight(field(fields, c.symbol), "*")
 		units, price, value := figure(field(fields, c.units)), figure(field(fields, c.price)), figure(field(fields, c.value))
@@ -122,9 +144,12 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			mention(fields) // a note under the table
 			continue
 		}
-		if a := field(fields, c.account); a != "" && !slices.Contains(accounts, a) {
-			accounts = append(accounts, a)
+		account(field(fields, c.account))
+		if strings.EqualFold(symbol, "account total") {
+			closed = true
+			continue
 		}
+		several = several || (closed && c.account < 0)
 		switch {
 		case isCashLine(symbol, name, kind, units):
 			if value == "" {
@@ -151,7 +176,7 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 	if header == nil {
 		return nil, false, nil
 	}
-	if len(accounts) > 1 {
+	if several || len(accounts) > 1 {
 		return nil, true, ErrSeveralAccounts
 	}
 	if len(positions) == 0 && len(cash) == 0 {
@@ -186,6 +211,16 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 		}
 		ext.Rows = append(ext.Rows, r)
 	}
+	var at time.Time
+	for _, p := range ext.Positions {
+		if p.Valid() && p.AsOf.After(at) {
+			at = p.AsOf
+		}
+	}
+	if at.IsZero() {
+		at = day
+	}
+	ext.HoldingsAt = &at
 	return ext, true, nil
 }
 

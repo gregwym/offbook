@@ -16,6 +16,10 @@ import (
 // activity to date it.
 const ReportKindHolding = "holding"
 
+// ReportKindBank marks a quantity that a Plaid response contained. Older rows
+// have no kind: some of them repeat a cached cash balance (#740).
+const ReportKindBank = "bank"
+
 // ReconcilePosition records a report in the caller's transaction. Only the
 // first observation can establish an opening, even when it matched exactly.
 // All subsequent differences are read from the ledger (ADR-0023).
@@ -71,6 +75,9 @@ func ReconcilePosition(
 		ObservedQuantity: reported,
 		AsOf:             asOf,
 		Source:           source,
+	}
+	if source == "plaid" {
+		obs.ReportKind = ReportKindBank
 	}
 	if !fallback.IsZero() && source == "plaid" && !anchored && !delta.IsZero() && !usedActivity {
 		obs.ReportKind = ReportKindHolding
