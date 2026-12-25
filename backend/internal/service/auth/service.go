@@ -21,6 +21,7 @@ var (
 	ErrSignupClosed       = errors.New("signup is invite-only on this instance")
 	ErrInstanceConfigured = errors.New("instance already configured")
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrEmailTaken         = repository.ErrEmailTaken
 	ErrInvalidScope       = errors.New("invalid scope")
 	ErrInviteRequired     = errors.New("invite_token is required")
 	ErrInviteUnavailable  = errors.New("invite acceptance not configured on this instance")

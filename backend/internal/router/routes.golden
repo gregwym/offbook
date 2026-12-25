@@ -99,7 +99,7 @@ POST /api/v1/imports/:id/commit
 POST /api/v1/imports/:id/discard
 POST /api/v1/imports/:id/undo
 POST /api/v1/imports/extract
-POST /api/v1/invites/:token/accept
+POST /api/v1/invites/accept
 POST /api/v1/mcp
 POST /api/v1/organize/apply
 POST /api/v1/organize/estimate

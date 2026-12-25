@@ -30,18 +30,14 @@ export function SigninPage() {
     }
   }
 
-  const invited = setup?.signup_mode === 'invite_only'
-
   return (
     <AuthShell
       title="Sign in to Offbook"
       error={error}
       onSubmit={submit}
-      // Both modes have a sign-up page; an invite-only instance also asks for
-      // the invite there.
-      footer={setup?.signup_mode && (
-        <>{invited ? 'Have an invite?' : "Don't have an account?"} <Link to="/signup" className="link">{invited ? 'Accept invite' : 'Sign up'}</Link></>
-      )}
+      footer={setup?.signup_mode === 'invite_only'
+        ? 'New here? Open the invite link you were sent.'
+        : setup?.signup_mode && <>Don't have an account? <Link to="/signup" className="link">Sign up</Link></>}
     >
       <Field label="Email">
         <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus className="input w-full" />

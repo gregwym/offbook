@@ -9,12 +9,12 @@ describe('SignupPage smoke', () => {
     useAuthStore.setState({
       user: null,
       hydrated: true,
-      setup: { bootstrapped: true, signup_mode: 'invite_only' },
+      setup: { bootstrapped: true, signup_mode: 'local_multi_tenant' },
       error: null,
     })
   })
 
-  it('renders the invite-accept form without a stuck loading state or error banner', async () => {
+  it('renders the sign-up form without a stuck loading state or error banner', async () => {
     renderPage(<SignupPage />)
     await expectHealthySmoke()
   })

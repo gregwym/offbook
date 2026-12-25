@@ -13,11 +13,10 @@ export type AuthUser = {
   is_admin?: boolean
 }
 
-// CurrentUser is what `GET /me` returns. The backend currently returns
-// `{id, user_id}` — both alias the session user. Extend as backend
-// surfaces more.
+// CurrentUser is what `GET /me` returns. `user_id` is the same as `id`.
 export type CurrentUser = {
   id: number
+  email?: string
   user_id: number
   is_admin?: boolean
 }

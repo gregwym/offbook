@@ -27,7 +27,7 @@ func NewHouseholdHandler(s *household.Service) *HouseholdHandler {
 //	PATCH  /household                     rename (owner)
 //	DELETE /household                     dissolve (owner)
 //	POST   /household/invites             mint invite token (owner)
-//	POST   /invites/:token/accept         consume token
+//	POST   /invites/accept                join with an invite token
 //	DELETE /household/members/me          leave
 //	PATCH  /household/members/:userID     change role (owner)
 //	DELETE /household/members/:userID     remove (owner)
@@ -45,7 +45,7 @@ func (h *HouseholdHandler) Register(g *gin.RouterGroup) {
 	g.PATCH("/household", h.Rename)
 	g.DELETE("/household", h.Dissolve)
 	g.POST("/household/invites", h.CreateInvite)
-	g.POST("/invites/:token/accept", h.AcceptInvite)
+	g.POST("/invites/accept", h.AcceptInvite)
 	g.DELETE("/household/members/me", h.LeaveSelf)
 	g.PATCH("/household/members/:userID", h.UpdateMemberRole)
 	g.DELETE("/household/members/:userID", h.RemoveMember)
@@ -63,6 +63,11 @@ type householdNameRequest struct {
 
 type createInviteRequest struct {
 	Role string `json:"role"`
+}
+
+// The token is in the body, because the server logs every path.
+type acceptInviteRequest struct {
+	Token string `json:"token" binding:"required"`
 }
 
 type setShareRequest struct {
@@ -144,8 +149,12 @@ func (h *HouseholdHandler) CreateInvite(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) AcceptInvite(c *gin.Context) {
-	token := c.Param("token")
-	res, err := h.svc.AcceptInvite(c.Request.Context(), auth.MustUserID(c.Request.Context()), token)
+	var req acceptInviteRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
+		return
+	}
+	res, err := h.svc.AcceptInvite(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Token)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -264,7 +273,7 @@ func seenHousehold(c *gin.Context) (int64, bool) {
 func (h *HouseholdHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, household.ErrInviteNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "NOT_FOUND"})
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "INVITE_NOT_FOUND"})
 	case errors.Is(err, service.ErrNoHousehold),
 		errors.Is(err, household.ErrAccountNotOwned):
 		// Treat as 404 so non-members can't fingerprint existence.

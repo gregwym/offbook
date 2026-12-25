@@ -164,8 +164,8 @@ function clickScope(label: 'Personal' | 'Household') {
   fireEvent.click(within(openBooks()).getByRole('menuitemradio', { name: label }))
 }
 
-function openJoinModal(): HTMLElement {
-  fireEvent.click(within(openBooks()).getByRole('menuitem', { name: /Create or join/i }))
+function openCreateModal(): HTMLElement {
+  fireEvent.click(within(openBooks()).getByRole('menuitem', { name: /Create a household/i }))
   return screen.getByRole('dialog')
 }
 
@@ -607,7 +607,7 @@ describe('book routes', () => {
     expect(patchedPaths()).toEqual([])
   })
 
-  it('CreateOrJoinRoute: creates and accepts from a personal page and enters /h/insights after confirmation', async () => {
+  it('CreateRoute: creates from a personal page and enters /h/insights after confirmation', async () => {
     let scopeView: { active: Scope; available: Scope[]; household_id: number | null } = {
       active: 'personal',
       available: ['personal'],
@@ -620,15 +620,11 @@ describe('book routes', () => {
         scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
         return item(fx.householdDetail.household)
       }),
-      http.post(`${API}/invites/:token/accept`, () => {
-        scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
-        return item({})
-      }),
     )
 
-    const created = renderAt('/budgets')
+    renderAt('/budgets')
     expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
-    const createDialog = openJoinModal()
+    const createDialog = openCreateModal()
     fireEvent.change(within(createDialog).getByRole('textbox'), { target: { value: 'Test House' } })
     fireEvent.click(within(createDialog).getByRole('button', { name: 'Create household' }))
 
@@ -641,31 +637,9 @@ describe('book routes', () => {
     expect(countRequested('GET', '/me/scope')).toBe(2)
     expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
     expect(patchedPaths()).toEqual([])
-    created.unmount()
-
-    requests = []
-    resetForRouteTest()
-    scopeView = { active: 'personal', available: ['personal'], household_id: null }
-    const accepted = renderAt('/accounts')
-    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
-    const joinDialog = openJoinModal()
-    fireEvent.click(within(joinDialog).getAllByRole('button', { name: 'Accept invite' })[0])
-    fireEvent.change(within(joinDialog).getByRole('textbox'), { target: { value: 'synthetic-token' } })
-    fireEvent.click(within(joinDialog).getAllByRole('button', { name: 'Accept invite' })[1])
-
-    await waitFor(() => expect(path()).toBe('/h/insights'))
-    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
-    expectHouseholdNav('/h/insights', 'Insights')
-    expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
-    expect(countRequested('GET', '/me/scope')).toBe(2)
-    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
-    expect(patchedPaths()).toEqual([])
-    accepted.unmount()
   })
 
-  it('CreateOrJoinRoute: failed write keeps the form and unconfirmed membership never mounts the household page', async () => {
+  it('CreateRoute: failed write keeps the form and unconfirmed membership never mounts the household page', async () => {
     let mode: 'fail' | 'unconfirmed' | 'confirmed' = 'fail'
     let scopeView: { active: Scope; available: Scope[]; household_id: number | null } = {
       active: 'personal',
@@ -690,7 +664,7 @@ describe('book routes', () => {
     renderAt('/budgets')
     expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
 
-    const failedDialog = openJoinModal()
+    const failedDialog = openCreateModal()
     fireEvent.change(within(failedDialog).getByRole('textbox'), { target: { value: 'Test House' } })
     fireEvent.click(within(failedDialog).getByRole('button', { name: 'Create household' }))
 
@@ -726,7 +700,7 @@ describe('book routes', () => {
     expect(patchedPaths()).toEqual([])
   })
 
-  it('MembershipRefreshRetry: a failed refresh after accepting an invite retries only the read and then enters the household', async () => {
+  it('MembershipRefreshRetry: a failed refresh after creating a household retries only the read and then enters the household', async () => {
     let hasHousehold = false
     let scopeCalls = 0
     installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
@@ -741,28 +715,26 @@ describe('book routes', () => {
         }
         return item({ active: 'household', available: ['personal', 'household'], household_id: 10 })
       }),
-      http.post(`${API}/invites/:token/accept`, () => {
+      http.post(`${API}/household`, () => {
         hasHousehold = true
-        return item({})
+        return item(fx.householdDetail.household)
       }),
     )
     renderAt('/budgets')
     expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
 
-    const dialog = openJoinModal()
-    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Accept invite' })[0])
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'synthetic-token' } })
-    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Accept invite' })[1])
+    const dialog = openCreateModal()
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Test House' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create household' }))
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/couldn't refresh your books/i)
     expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    for (const button of within(dialog).getAllByRole('button', { name: 'Accept invite' })) {
-      expect(button).toBeDisabled()
-    }
+    expect(within(dialog).queryByRole('button', { name: 'Create household' })).toBeNull()
+    expect(within(dialog).getByRole('textbox')).toBeDisabled()
     expect(path()).toBe('/budgets')
     expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
     expect(requestedAnyHouseholdData()).toBe(false)
-    expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
+    expect(countRequested('POST', '/household')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(2)
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
@@ -771,7 +743,7 @@ describe('book routes', () => {
     expectHouseholdNav('/h/insights', 'Insights')
     expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
+    expect(countRequested('POST', '/household')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(3)
     expect(patchedPaths()).toEqual([])
   })

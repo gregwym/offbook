@@ -6,6 +6,7 @@ import { setUnauthorizedHandler } from './api/client'
 import { useAuthStore } from './store/authStore'
 // Auth-flow pages are eager — they're the front door before sign-in and
 // shouldn't incur a Suspense flash on the very first paint.
+import { InvitePage } from './pages/InvitePage'
 import { SetupAdminPage } from './pages/SetupAdminPage'
 import { SigninPage } from './pages/SigninPage'
 import { SignupPage } from './pages/SignupPage'
@@ -55,6 +56,7 @@ export default function App() {
       <Route path="/setup/admin" element={<SetupAdminPage />} />
       <Route path="/signin" element={<SigninPage />} />
       <Route path="/signup" element={<SignupPage />} />
+      <Route path="/invite" element={<InvitePage />} />
 
       {/* Authenticated routes — RequireAuth wraps the AppShell. */}
       <Route element={<RequireAuth />}>

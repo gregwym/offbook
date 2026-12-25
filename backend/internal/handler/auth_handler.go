@@ -205,6 +205,8 @@ func (h *AuthHandler) writeAuthError(c *gin.Context, err error) {
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "SIGNUP_CLOSED"})
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error(), "code": "INVALID_CREDENTIALS"})
+	case errors.Is(err, auth.ErrEmailTaken):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "EMAIL_TAKEN"})
 	case errors.Is(err, auth.ErrInviteUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "INVITE_UNAVAILABLE"})
 	case errors.Is(err, auth.ErrInviteRequired):
