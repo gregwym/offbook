@@ -283,6 +283,7 @@ func TestEveryView(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"reports.summary": `"spending":"21.5"`, "reports.accounts": "owner-balance-account", "reports.merchants": "owner-shared-merchant",
+		"reports.portfolio": `"accounts":[]`, "reports.portfolio_activity": `"data":[]`,
 		"reports.net_worth": `"total":"-43"`, "reports.recurring": `"data":[]`, "reports.trades": `"source":"`, "reports.allocation": `"source":"`,
 		"reports.cash_flow": `"outflow":"21.5"`, "reports.spending": `"21.5"`, "reports.category_trend": `"source":"`,
 		"budgets": `"data":[]`, "budgets.spend": `"data":[]`, "savings_goals": "Shared boat", "savings_goals.contributions": `"data":[]`,
@@ -363,6 +364,25 @@ func TestTransactionsView(t *testing.T) {
 	contains(t, c.read("transactions", obj{"group_trades": true, "limit": 1}), `"amount":"-48"`, `"amount":"2"`, `"total":4`)
 	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: today(), Price: decimal.NewFromInt(25), Source: "manual"})
 	contains(t, c.read("prices", obj{"asset_id": stock.ID, "to": today().AddDate(0, 0, 1).Format(time.DateOnly)}), `"price":"25"`, `"total":1`)
+}
+
+func TestPortfolioViews(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	user := w.user("portfolio")
+	account := w.account(user, "Broker", "investment")
+	w.entry(account, "First deposit", "50", today().AddDate(-2, 0, 0))
+	w.entry(account, "Second deposit", "30", today().AddDate(0, -1, 0))
+	add(w, model.Position{UserID: user, AccountID: account.ID, AssetID: w.usd, Quantity: decimal.NewFromInt(80)})
+	c := w.connect(user)
+	contains(t, c.read("reports.portfolio", nil), `"start":"50"`, `"end":"80"`, `"interval":"month"`, `"return":"0"`)
+	contains(t, c.read("reports.portfolio", obj{"account_id": account.ID, "from": today().AddDate(-3, 0, 0).Format(time.DateOnly), "to": today().AddDate(-1, 0, 0).Format(time.DateOnly)}),
+		`"start":"0"`, `"end":"50"`, `"current":false`)
+	activity := c.read("reports.portfolio_activity", obj{"kind": "deposits", "limit": 1})
+	contains(t, activity, "Second deposit", `"total":1`)
+	lacks(t, activity, "First deposit")
+	contains(t, c.read("reports.portfolio_activity", obj{"from": today().AddDate(-3, 0, 0).Format(time.DateOnly), "limit": 1, "offset": 1}), "First deposit", `"total":2`)
+	c.refuses("reports.portfolio", obj{"account_id": w.account(user, "Wallet", "checking").ID}, "not an investment account")
+	c.refuses("reports.portfolio_activity", obj{"kind": "magic"}, "kind must be")
 }
 
 func TestHouseholdFollowsMembership(t *testing.T) {

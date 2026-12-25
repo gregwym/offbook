@@ -42,4 +42,23 @@ func TestDashboard_SpanValidation(t *testing.T) {
 			})
 		}
 	}
+	for name, query := range map[string]string{
+		"malformed day":     "from=2026-13-01",
+		"ends first":        "from=2026-05-02&to=2026-05-01",
+		"malformed account": "account_id=all",
+		"malformed page":    "limit=all",
+	} {
+		for _, route := range []string{"portfolio", "portfolio/activity"} {
+			if name == "malformed page" && route == "portfolio" {
+				continue
+			}
+			t.Run(route+"/"+name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/dashboard/"+route+"?"+query, nil))
+				if w.Code != http.StatusBadRequest || codeOf(t, w.Body.Bytes()) != "INVALID_REQUEST" {
+					t.Fatalf("HTTP %d %s, want 400 INVALID_REQUEST", w.Code, w.Body)
+				}
+			})
+		}
+	}
 }

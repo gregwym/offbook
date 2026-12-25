@@ -1,0 +1,40 @@
+# ADR 0054: One report for all investment accounts
+
+## Status
+
+Accepted. It builds on the openings of [ADR 0053](0053-history-of-an-investment-account.md).
+
+## Context
+
+A person holds the same fund in several accounts and wants to know what all of them are worth, what they earned and what was only paid in. The account pages answer this for one account and only since purchase. Cost is often unknown: a bank reports it for some holdings, and coins that were moved in have none.
+
+## Decision
+
+**The books are replayed when the report is read.** `replay.run()` in `service/portfolio_replay.go` goes through the entries of the accounts day by day, from the close before the first day, and values the units with the prices the rest of the app uses. Nothing is stored. A corrected entry or a price that arrives later is in the next report.
+
+**Start + net deposits + gain = end.** The gain is what is left when start and net deposits are taken from the end. It holds for the total, each point of the chart, each account and each holding, and needs no cost. Within the gain, dividends, interest, rewards and fees come from the category of the entry, and the market change is the rest.
+
+**Net deposits are everything that is not earned.** Money and holdings that cross the edge of the chosen accounts count, at that day's price. A trade moves value from one holding to the other and is worth the money that was paid. A transfer between two chosen accounts cancels out. Four things also count here, so that nobody reads them as a gain: a holding whose history starts later, a holding from its first price on, an adjustment, and a difference between what an account holds now and what its entries add up to.
+
+**The return is time-weighted.** Each day compares the close with the close before. What came in counts as there all day, and what left as there until the close. The days are multiplied, and the result is not annualized. There is no return when an account owes more than it holds.
+
+**The period is the one all chosen accounts have in common.** An account that held something before its records start limits the period, and the report names it. An account that began empty limits nothing.
+
+**What is missing is said.** A holding without a price is listed with its units and left out of totals and return. It never counts as zero.
+
+**A household sees detail only of what is shared in detail.** Accounts that share their balance add to one line of value over time and nothing else.
+
+## Alternatives
+
+- *Store daily values.* Each late price, corrected entry and new opening would mean writing them again.
+- *A money-weighted return.* It answers how well the deposits were timed. People compare the time-weighted one with a fund.
+- *Gain from cost.* Most coins and some funds have none, and a gain since purchase says nothing about this year. The page still shows it where the cost is known.
+- *Withhold the return after an adjustment.* One small correction would hide the return of a whole year.
+
+## Consequences
+
+A dividend belongs to the cash it was paid in, because banks do not always say which holding paid it.
+
+A long period reads every day. The prices of an asset are read once per report.
+
+See `TestPortfolio_*` in `internal/service`.
