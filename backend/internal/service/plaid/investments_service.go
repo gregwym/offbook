@@ -190,7 +190,14 @@ type holdingsImport struct {
 func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, connection itemAccounts) (HoldingsReconcileResult, error) {
 	snapshot, userID, asOf := h.snapshot, item.UserID, h.asOf
 	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
-	groups := groupHoldings(snapshot.Holdings)
+	// Positions keep their cost in the owner's primary currency (ADR-0013 §4).
+	var primary string
+	if err := tx.WithContext(ctx).Model(&model.Asset{}).
+		Where("id = (SELECT primary_currency_asset_id FROM users WHERE id = ?)", userID).
+		Pluck("symbol", &primary).Error; err != nil {
+		return result, fmt.Errorf("plaid: load primary currency: %w", err)
+	}
+	groups := groupHoldings(snapshot.Holdings, primary)
 	snapshot.Holdings = uniqueReportedHoldings(snapshot.Holdings)
 	// The holdings response is newer than account discovery. An explicitly
 	// zero total can confirm an empty snapshot; an omitted account cannot.
@@ -233,14 +240,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	priceRepo := repository.NewPriceRepository(tx)
 
 	assets := repository.NewAssetRepository(tx)
-
-	// Positions keep their cost in the owner's primary currency (ADR-0013 §4).
-	var primary string
-	if err := tx.WithContext(ctx).Model(&model.Asset{}).
-		Where("id = (SELECT primary_currency_asset_id FROM users WHERE id = ?)", userID).
-		Pluck("symbol", &primary).Error; err != nil {
-		return result, fmt.Errorf("plaid: load primary currency: %w", err)
-	}
 
 	type reportedPrice struct {
 		currency string
