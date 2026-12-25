@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1486,5 +1487,80 @@ func TestDashboard_CategoryTrend_PartialMonthProrated(t *testing.T) {
 	}
 	if len(oct) != 1 || oct[0].PartialMonth || oct[0].ExpectedByNow != oct[0].TrailingAverage {
 		t.Errorf("October = %+v, want complete month with ExpectedByNow = TrailingAverage", oct)
+	}
+}
+
+// Each account's change is in its own currency, at that day's prices, and is
+// left out when either end is not known.
+func TestDashboard_AccountChanges(t *testing.T) {
+	svc, userID, checking, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	usdID := testutil.LookupUSDAssetID(t, g)
+	eurID := testutil.LookupAssetID(t, g, "EUR", "fiat")
+	on := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 0, 0, 0, 0, time.UTC) }
+	account := func(name string) int64 {
+		a := &model.Account{UserID: userID, Name: name, InstitutionSlug: "manual", AccountType: "savings", Currency: "USD"}
+		if err := g.Create(a).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			g.Unscoped().Where("account_id = ?", a.ID).Delete(&model.Transaction{})
+			g.Unscoped().Delete(a)
+		})
+		return a.ID
+	}
+	seedNetWorthTxn(t, g, userID, checking, usdID, model.KindOpeningBalance, on(3, 1), "1000")
+	seedNetWorthTxn(t, g, userID, checking, usdID, model.KindFlow, on(4, 15), "-100") // the day before, so not part of it
+	seedNetWorthTxn(t, g, userID, checking, usdID, model.KindFlow, on(4, 16), "-40")
+	seedNetWorthTxn(t, g, userID, checking, usdID, model.KindFlow, on(5, 10), "15.50")
+	quiet, opened, foreign, unknown := account("Quiet"), account("Opened"), account("Foreign"), account("Unknown")
+	seedNetWorthTxn(t, g, userID, quiet, usdID, model.KindOpeningBalance, on(3, 1), "70")
+	seedNetWorthTxn(t, g, userID, opened, usdID, model.KindOpeningBalance, on(4, 20), "250")
+	seedNetWorthTxn(t, g, userID, foreign, eurID, model.KindOpeningBalance, on(3, 1), "100")
+	insertNetWorthPrice(t, g, eurID, usdID, "1.10", on(4, 10))
+	insertNetWorthPrice(t, g, eurID, usdID, "1.25", on(5, 12))
+	gbpID := testutil.LookupAssetID(t, g, "GBP", "fiat")
+	seedNetWorthTxn(t, g, userID, unknown, gbpID, model.KindOpeningBalance, on(3, 1), "9")
+	seedAllocationPosition(t, g, userID, checking, usdID, "875.50")
+	seedAllocationPosition(t, g, userID, quiet, usdID, "70")
+	seedAllocationPosition(t, g, userID, opened, usdID, "250")
+	seedAllocationPosition(t, g, userID, foreign, eurID, "100")
+	seedAllocationPosition(t, g, userID, unknown, gbpID, "9")
+
+	rows, err := svc.AccountChanges(ctx, book, on(4, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]string{}
+	for _, row := range rows {
+		got[row.AccountID] = decimal.RequireFromString(row.Change).String()
+	}
+	if want := map[int64]string{checking: "-24.5", quiet: "0", foreign: "15"}; !maps.Equal(got, want) {
+		t.Errorf("changes = %v, want %v", got, want)
+	}
+	// A linked card shows what has posted, so what is pending is no change yet:
+	// not a new purchase, and not one that was pending on both days.
+	card := account("Card")
+	if err := g.Model(&model.Account{}).Where("id = ?", card).Updates(map[string]any{"account_type": "credit_card", "plaid_account_id": "card"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	seedNetWorthTxn(t, g, userID, card, usdID, model.KindOpeningBalance, on(3, 1), "-200")
+	seedNetWorthTxn(t, g, userID, card, usdID, model.KindFlow, on(4, 10), "-7")
+	seedNetWorthTxn(t, g, userID, card, usdID, model.KindFlow, on(5, 2), "-30")
+	seedNetWorthTxn(t, g, userID, card, usdID, model.KindFlow, on(5, 14), "-55")
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND amount IN (-7, -55)", card).Update("pending", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	seedAllocationPosition(t, g, userID, card, usdID, "-292")
+	if rows, err = svc.AccountChanges(ctx, book, on(4, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(rows, func(r service.AccountChange) bool { return r.AccountID == card }); i < 0 || decimal.RequireFromString(rows[i].Change).String() != "-30" {
+		t.Errorf("changes = %v, want -30 on the card", rows)
+	}
+
+	if _, err := svc.AccountChanges(ctx, book, on(5, 16)); err == nil {
+		t.Error("a day that has not begun was accepted")
 	}
 }

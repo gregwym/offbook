@@ -271,6 +271,29 @@ func (r *DashboardRepository) HoldingsAt(ctx context.Context, accounts AccountSe
 	return days[0], nil
 }
 
+// CardPendingAfter is what is still pending on each bank-linked credit card from
+// days after `day`. Such a card shows its posted balance (service.CardBalance).
+func (r *DashboardRepository) CardPendingAfter(ctx context.Context, accounts AccountSet, day time.Time) (map[int64]decimal.Decimal, error) {
+	condition, value := accounts.where("a.user_id", "a.id")
+	var rows []struct {
+		ID      int64
+		Pending decimal.Decimal
+	}
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT a.id, SUM(t.amount) AS pending
+		FROM accounts a
+		JOIN transactions t ON t.account_id = a.id AND t.user_id = a.user_id AND t.asset_id = a.primary_quote_asset_id
+		WHERE a.account_type = 'credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL)
+		  AND t.pending AND t.deleted_at IS NULL AND t.transaction_date > ?::date AND `+condition+`
+		GROUP BY a.id
+	`, day.Format(time.DateOnly), value).Scan(&rows).Error
+	out := make(map[int64]decimal.Decimal, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row.Pending
+	}
+	return out, err
+}
+
 // HoldingsOn is HoldingsAt for several instants, one result per instant, in
 // one read of the ledger. An instant that has not passed yet also counts what
 // the connected accounts report now.

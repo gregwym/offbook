@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
 import { chooseAccountAction, expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
+import { addDays } from '../lib/period'
+import { todayISO } from '../lib/today'
 import { AccountsPage } from './AccountsPage'
 
 describe('AccountsPage smoke', () => {
@@ -17,21 +19,6 @@ describe('AccountsPage smoke', () => {
     await expectHealthySmoke()
   })
 
-  it('shows the price date for an older price, not for one from today', async () => {
-    const today = new Date().toISOString()
-    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
-      data: [
-        { ...fx.account1, id: 1, name: 'Old brokerage', account_type: 'investment', balance: '550', prices_from: '2026-01-05T21:00:00Z' },
-        { ...fx.account1, id: 2, name: 'New brokerage', account_type: 'investment', balance: '70', prices_from: today },
-      ], total: 2,
-    })))
-    renderPage(<AccountsPage />)
-    const old = (await screen.findByText('Old brokerage')).closest<HTMLElement>('[role=row]')!
-    expect(old).toHaveTextContent(/\$550\.00\s*Oldest price Jan 5/)
-    expect(within(old).queryByText('partial')).toBeNull()
-    expect(screen.getByText('New brokerage').closest('[role=row]')!).not.toHaveTextContent('Oldest price')
-  })
-
   it('keeps a card with no reports unverified', async () => {
     server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
       data: [{ ...fx.account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: null, last_observed_at: null, card_balance: { posted: null, pending: '-3' }, balance: '9876', balance_complete: false }], total: 1,
@@ -41,6 +28,8 @@ describe('AccountsPage smoke', () => {
     expect(screen.queryByText(/Difference of|differ|Review the reported/)).toBeNull()
     expect(screen.getByText('Bank balance unavailable')).toBeVisible()
     expect(screen.queryByText(/9,876/)).toBeNull()
+    const summary = screen.getByLabelText('Accounts summary')
+    expect(summary).toHaveTextContent(/^Assets\$0\.00Liabilities\$0\.00partialNet worth\$0\.00partial$/)
   })
 
   it('keeps stale holdings distinct from a fresh card report on the same connection', async () => {
@@ -53,11 +42,9 @@ describe('AccountsPage smoke', () => {
     })))
     renderPage(<AccountsPage />)
     const portfolio = (await screen.findByRole('link', { name: 'Portfolio' })).closest<HTMLElement>('[role=row]')!
-    expect(portfolio).toHaveTextContent('Partial report')
     fireEvent.click(within(portfolio).getAllByRole('button', { name: 'Holdings not updated' })[0])
     expect(portfolio).toHaveTextContent('SYN: conflicting quantities.')
     const card = screen.getByRole('link', { name: 'Card' }).closest('[role=row]')!
-    expect(card).toHaveTextContent(/Reported .+ by your bank/)
     expect(card).not.toHaveTextContent(/Holdings not updated|errors|SYN/)
   })
 
@@ -108,63 +95,13 @@ describe('AccountsPage smoke', () => {
     const row = (await screen.findByRole('link', { name: 'Brokerage' })).closest<HTMLElement>('[role=row]')!
     expect(within(row).getByText('balances unconfirmed')).toBeVisible()
     expect(row).toHaveTextContent('280.00')
+    expect(screen.getByLabelText('Accounts summary')).toHaveTextContent(/^Assets\$280\.00partialLiabilities\$0\.00Net worth\$280\.00partial$/)
   })
 
   it('shows plain type labels instead of wire enums', async () => {
     renderPage(<AccountsPage />)
     expect((await screen.findAllByText('Checking')).length).toBeGreaterThan(0)
     expect(screen.queryByText('credit_card')).toBeNull()
-  })
-
-  // #665: who reported the balance reads in the user's words, not the enum.
-  it('says who reported each balance without the source enum', async () => {
-    const at = new Date().toISOString()
-    server.use(
-      http.get('/api/v1/accounts', () =>
-        HttpResponse.json({
-          data: [
-            { ...fx.account1, id: 1, name: 'Mine', last_observed_at: at, last_observed_source: 'manual' },
-            { ...fx.account1, id: 2, name: 'Linked', last_observed_at: at, last_observed_source: 'plaid' },
-            { ...fx.account1, id: 3, name: 'Imported', last_observed_at: at, last_observed_source: 'pdf' },
-          ],
-          total: 3,
-        }),
-      ),
-    )
-    renderPage(<AccountsPage />)
-    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('[role=row]')
-    expect(await row('Mine')).toHaveTextContent(/Reported .+ by you/)
-    expect(await row('Linked')).toHaveTextContent(/Reported .+ by your bank/)
-    expect(await row('Imported')).toHaveTextContent(/Reported .+ from your statement/)
-    expect(screen.queryByText(/via (manual|plaid|pdf)/)).toBeNull()
-  })
-
-  // #673: a past-dated or since-moved report says what was reported, not a
-  // date stamped on today's balance.
-  it('says what was reported for a past day instead of dating today’s balance', async () => {
-    const now = new Date().toISOString()
-    server.use(
-      http.get('/api/v1/accounts', () =>
-        HttpResponse.json({
-          data: [
-            { ...fx.account1, id: 1, name: 'Today', balance: '900', last_observed_at: now, last_observed_source: 'manual', last_observed_balance: '900.000000000000000000' },
-            { ...fx.account1, id: 2, name: 'Matched', balance: '900', last_observed_at: '2026-08-30T00:00:00Z', last_observed_source: 'manual', last_observed_balance: '1000' },
-            { ...fx.account1, id: 3, name: 'Mismatch', balance: '1000', last_observed_at: '2026-08-30T00:00:00Z', last_observed_source: 'manual', last_observed_balance: '1100' },
-            { ...fx.account1, id: 4, name: 'Moved', balance: '850', last_observed_at: now, last_observed_source: 'pdf', last_observed_balance: '900' },
-            { ...fx.account1, id: 5, name: 'Card', account_type: 'credit_card', balance: '-100', last_observed_at: now, last_observed_source: 'manual', last_observed_balance: '-120' },
-          ],
-          total: 5,
-        }),
-      ),
-    )
-    renderPage(<AccountsPage />)
-    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('[role=row]')
-    expect(await row('Today')).toHaveTextContent('Reported just now by you')
-    expect(await row('Matched')).toHaveTextContent(/You reported \$1,000\.00 for Aug 30/)
-    expect(await row('Mismatch')).toHaveTextContent(/You reported \$1,100\.00 for Aug 30/)
-    expect(await row('Mismatch')).not.toHaveTextContent(/Reported Aug 30/)
-    expect(await row('Moved')).toHaveTextContent(/Your statement showed \$900\.00 just now/)
-    expect(await row('Card')).toHaveTextContent(/You reported −\$120\.00 just now/)
   })
 
   // #530: a partial balance names the holding without a price.
@@ -280,21 +217,52 @@ describe('AccountsPage smoke', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('says how each account is updated and which one it is', async () => {
+  // #1098: a working connection is not worth a word in the list; a broken one is.
+  it('shows how far each balance moved, and only connections that need a look', async () => {
+    let asked = ''
+    const day = new Date().toISOString()
     server.use(
+      http.get('/api/v1/dashboard/account-changes', ({ request }) => {
+        asked = new URL(request.url).searchParams.get('from') ?? ''
+        return HttpResponse.json({ data: [{ account_id: 1, change: '3957.6' }, { account_id: 2, change: '-1451.40' }, { account_id: 3, change: '0' }, { account_id: 5, change: '77' }], total: 4 })
+      }),
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({
           data: [
-            { ...fx.account1, id: 1, name: 'Linked', last_four: '4821', plaid_item_id: 'item-1', last_sync_status: 'ok', last_synced_at: new Date().toISOString() },
-            { ...fx.account1, id: 2, name: 'Typed', last_four: null, last_sync_status: null },
+            { ...fx.account1, id: 1, name: 'Linked', last_four: '4821', plaid_item_id: 'item-1', last_sync_status: 'ok', last_synced_at: day },
+            { ...fx.account1, id: 2, name: 'Expired', plaid_item_id: 'item-2', last_sync_status: 'reauth_required', last_synced_at: day },
+            { ...fx.account1, id: 3, name: 'Quiet', last_sync_status: null },
+            { ...fx.account1, id: 4, name: 'New', last_sync_status: null },
+            { ...fx.account1, id: 5, name: 'Unconfirmed', last_sync_status: null, balance_complete: false },
           ],
-          total: 2,
+          total: 5,
         })),
     )
     renderPage(<AccountsPage />)
-    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('[role=row]')
-    expect(await row('Linked')).toHaveTextContent(/••4821.*Synced just now/)
-    expect(await row('Typed')).toHaveTextContent('Manual')
+    const row = async (name: string) => (await screen.findByRole('link', { name })).closest<HTMLElement>('[role=row]')!
+    await waitFor(async () => expect(await row('Linked')).toHaveTextContent('+$3,957.60'))
+    expect(await row('Linked')).toHaveTextContent('••4821')
+    expect(await row('Linked')).not.toHaveTextContent(/Synced|Manual/)
+    expect(await row('Expired')).toHaveTextContent('−$1,451.40')
+    expect(await row('Unconfirmed')).not.toHaveTextContent('$77')
+    expect(within(await row('Expired')).getByRole('link', { name: 'Needs reauthorization' })).toHaveAttribute('href', '/settings/institutions')
+    expect(await row('Expired')).toHaveTextContent('Last sync')
+    expect(await row('Quiet')).toHaveTextContent('$0.00')
+    // Opened in these days, so how far it moved would be a guess.
+    expect(within(await row('New')).getByText('—')).toBeVisible()
+    expect(asked).toBe(addDays(todayISO(), -29))
+  })
+
+  it('keeps the balances when the changes cannot be read, and reads them again', async () => {
+    let fail = true
+    server.use(http.get('/api/v1/dashboard/account-changes', () => (fail ? HttpResponse.json({ error: 'boom' }, { status: 500 }) : undefined)))
+    renderPage(<AccountsPage />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Couldn’t load the recent changes.')
+    fail = false
+    fireEvent.click(within(alert).getByRole('button'))
+    expect((await screen.findAllByText('+$120.50')).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   // #697: the reason is visible text (no hover-only title), the link's name

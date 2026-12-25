@@ -32,6 +32,7 @@ func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/top-merchants", h.TopMerchants)
 	g.GET("/dashboard/recurring", h.Recurring)
 	g.GET("/dashboard/accounts", h.Accounts)
+	g.GET("/dashboard/account-changes", h.AccountChanges)
 }
 
 // Accounts lists the book's accounts with their balances. For a household
@@ -42,6 +43,33 @@ func (h *DashboardHandler) Accounts(c *gin.Context) {
 		return
 	}
 	items, err := h.svc.Accounts(c.Request.Context(), book)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
+}
+
+// AccountChanges handles ?from=YYYY-MM-DD: how far each account's balance moved
+// from that day on.
+func (h *DashboardHandler) AccountChanges(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	from, _, ok := readFromToParams(c)
+	if !ok {
+		return
+	}
+	if from.IsZero() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "from is required", "code": "INVALID_REQUEST"})
+		return
+	}
+	items, err := h.svc.AccountChanges(c.Request.Context(), book, from)
+	if invalid, ok := errors.AsType[*service.InputError](err); ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": invalid.Error(), "code": "INVALID_REQUEST"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return

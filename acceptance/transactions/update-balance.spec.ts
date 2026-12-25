@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
 import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
@@ -62,8 +62,10 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('2,500.00')
     // Reported now, not as of midnight UTC (which read "23h ago"), and in
     // the user's words rather than the stored source (#665).
-    await expect(row).toContainText(/Reported (just now|\dm ago) by you/)
-    await expect(row).not.toContainText('via manual')
+    await onAccountPage(page, 'Balance Checking', async (main) => {
+      await expect(main).toContainText(/Reported (just now|\dm ago) by you/)
+      await expect(main).not.toContainText('via manual')
+    })
     await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
 
     // Second update: a 150.00 shortfall stays outside the ledger.
@@ -148,7 +150,7 @@ test.describe('update manual account balance', () => {
 
     const row = page.getByRole('row').filter({ hasText: 'Start Checking' })
     await expect(row).toContainText('3,200.00')
-    await expect(row).toContainText(/Reported (just now|\dm ago) by you/)
+    await onAccountPage(page, 'Start Checking', (main) => expect(main).toContainText(/Reported (just now|\dm ago) by you/))
     await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
 
     // The starting balance is the first checkpoint, recorded as the opening balance.
@@ -204,6 +206,8 @@ test.describe('update manual account balance', () => {
     await page.goto('/accounts')
     const row = page.getByRole('row').filter({ hasText: 'Past Checking' })
     await expect(row).toContainText('900.00')
+    // Nothing moved in the last 30 days.
+    await expect(row).toContainText('$0.00')
 
     const open = async () => {
       await accountAction(page, 'Update balance', 'Past Checking')
@@ -225,10 +229,12 @@ test.describe('update manual account balance', () => {
     await testInfo.attach('update-balance-past-saved', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Done' }).click()
     await expect(row).toContainText('900.00')
-    // #673: the row says what was reported for that day, not "Reported
+    // #673: the account says what was reported for that day, not "Reported
     // <day>" under today's 900.00.
-    await expect(row).toContainText(/You reported \$1,000\.00 for [A-Z][a-z]{2} \d{1,2}/)
-    await expect(row).not.toContainText(/Reported [A-Z][a-z]{2} \d/)
+    await onAccountPage(page, 'Past Checking', async (main) => {
+      await expect(main).toContainText(/You reported \$1,000\.00 for [A-Z][a-z]{2} \d{1,2}/)
+      await expect(main).not.toContainText(/Reported [A-Z][a-z]{2} \d/)
+    })
 
     // Even an exact match on the first report establishes the starting point.
     dialog = await open()
@@ -244,7 +250,7 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('900.00')
     await page.reload()
     await expect(row).toContainText('900.00')
-    await expect(row).toContainText(/You reported \$1,100\.00 for [A-Z][a-z]{2} \d{1,2}/)
+    await onAccountPage(page, 'Past Checking', (main) => expect(main).toContainText(/You reported \$1,100\.00 for [A-Z][a-z]{2} \d{1,2}/))
     await expectNoOverflow(page)
     await testInfo.attach('accounts-past-reported', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })
@@ -256,4 +262,13 @@ async function expectCheckingReconciliation(page: Page, accountID: number, name:
   await expect(views.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('aria-current', 'page')
   await expect(views.getByRole('link', { name: 'Transactions' })).toHaveAttribute('href', `/accounts/${accountID}`)
   await expect(views.getByRole('link', { name: 'Holdings' })).toHaveCount(0)
+}
+
+// Where a balance came from is on the account's own page, not in the list.
+async function onAccountPage(page: Page, name: string, check: (main: Locator) => Promise<unknown>) {
+  await page.getByRole('row').getByRole('link', { name, exact: true }).click()
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+  await check(page.getByRole('main'))
+  await page.goBack()
+  await expect(page).toHaveURL(/\/accounts$/)
 }

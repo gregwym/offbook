@@ -63,6 +63,7 @@ export const handlers = [
 
   // Reports; the household's are the same routes with ?scope=household
   http.get(`${API}/dashboard/accounts`, () => list(fx.accountBalances)),
+  http.get(`${API}/dashboard/account-changes`, () => list(fx.accountChanges)),
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),
   http.get(`${API}/dashboard/spend-by-category`, () => list(fx.spendByCategory)),
   http.get(`${API}/dashboard/net-worth`, () => list(fx.netWorthTrend)),

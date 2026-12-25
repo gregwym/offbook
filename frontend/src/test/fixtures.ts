@@ -8,6 +8,7 @@ import type { Category } from '../types/category'
 import type { CategorizationRule } from '../types/categorizationRule'
 import type {
   AccountBalance,
+  AccountChange,
   AssetClassAllocation,
   CashFlowStep,
   DashboardSummary,
@@ -282,6 +283,8 @@ export const householdDetail: HouseholdDetail = {
 }
 
 // /dashboard/accounts: whose accounts feed the household's totals.
+export const accountChanges: AccountChange[] = [{ account_id: 1, change: '120.50' }]
+
 export const accountBalances: AccountBalance[] = [
   {
     account_id: 1,

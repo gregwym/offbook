@@ -91,11 +91,13 @@ test.describe('household insights spending month', () => {
     await choosePeriod(page, 'This month')
     await expect(totals).toContainText('Spending$25.00')
 
-    // The account list changes what the household sees, on a phone too.
+    // What the household sees of an account changes on its page, on a phone too.
     await page.goto('/accounts')
-    const joint = page.getByRole('row').filter({ hasText: 'HH Month Joint' })
+    await expect(page.getByRole('row').filter({ hasText: 'HH Month Joint' })).not.toContainText('Balance + transactions')
+    await page.getByRole('link', { name: 'HH Month Joint', exact: true }).click()
+    const joint = page.getByRole('region', { name: 'Account HH Month Joint' })
     await joint.getByRole('button', { name: 'Household visibility: Balance + transactions' }).click()
-    await expectNoClipping(page, 'accounts of a household')
+    await expectNoClipping(page, 'sharing an account')
     await page.getByRole('menuitemradio', { name: 'Balance-only' }).click()
     await expect(joint.getByRole('button', { name: 'Household visibility: Balance-only' })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('accounts-sharing.png'), fullPage: true })

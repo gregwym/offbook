@@ -30,6 +30,7 @@ GET /api/v1/categories
 GET /api/v1/categories/:id/usage
 GET /api/v1/categorization-rules
 GET /api/v1/changes/runs
+GET /api/v1/dashboard/account-changes
 GET /api/v1/dashboard/accounts
 GET /api/v1/dashboard/allocation
 GET /api/v1/dashboard/cash-flow

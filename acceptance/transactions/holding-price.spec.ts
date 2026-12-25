@@ -36,7 +36,6 @@ test.describe('holding prices', () => {
     await savePrice({ symbol, kind: 'equity', price: '40.00', asOf: monthAgo })
     await page.reload()
     await expect(row).toContainText('1,020.00')
-    await expect(row).toContainText('Oldest price')
     await expect(row.getByText('partial', { exact: true })).toHaveCount(0)
     await expect(row).not.toContainText('No price yet')
     await expectNoOverflow(page)
@@ -54,7 +53,6 @@ test.describe('holding prices', () => {
     await expect(band).not.toContainText('Oldest price')
     await page.goto('/accounts')
     await expect(row).toContainText('1,040.50')
-    await expect(row).not.toContainText('Oldest price')
     await testInfo.attach('accounts-priced', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // 2 × 50.25 less the 60 paid.

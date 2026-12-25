@@ -24,14 +24,18 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
   const tone = pillTone(status)
   if (status === 'reauth_required') {
     return (
-      <Link
-        to={RECONNECT_PATH}
-        className={`badge hover:underline ${tone}`}
-        title="This bank stopped syncing until you sign in again. Reauthorize it in Settings."
-      >
-        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(status)}`} />
-        {label}
-      </Link>
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Link
+          to={RECONNECT_PATH}
+          className={`badge hover:underline ${tone}`}
+          title="This bank stopped syncing until you sign in again. Reauthorize it in Settings."
+        >
+          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(status)}`} />
+          {label}
+        </Link>
+        {/* How old the balance is, also once the notice on top is closed. */}
+        {account.last_synced_at && <span className="text-xs text-sub">Last sync <TimeAgo when={account.last_synced_at} now={now} /></span>}
+      </span>
     )
   }
   const expandable = !!notice || (status === 'error' || status === 'ok_with_errors') && !!account.last_sync_error

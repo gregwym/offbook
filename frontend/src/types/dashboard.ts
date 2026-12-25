@@ -64,6 +64,10 @@ export type AssetClassAllocation = {
   complete: boolean
 }
 
+// AccountChange is how far a balance moved, in the account's own currency. An
+// account whose balance is not known on both days is left out.
+export type AccountChange = { account_id: number; change: string }
+
 // AccountBalance mirrors backend service.AccountBalance: one account of the
 // book and whose it is. In the household book, visibility says whether its
 // entries are shared or only its balance.

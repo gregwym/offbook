@@ -15,9 +15,13 @@ export function isStale(status: SyncStatus, lastSyncedAt: string | null, nowMs: 
   return nowMs - t > STALE_AFTER_MS
 }
 
-// needsNotice says whether an account's row has more to say than its name and
-// balance. A phone shows the connection only then.
-export function needsNotice(a: Account, nowMs = Date.now()): boolean {
-  if (!a.is_active || a.needs_attention) return true
+// syncNeedsNotice says whether a linked account's connection is not simply working.
+export function syncNeedsNotice(a: Account, nowMs = Date.now()): boolean {
   return a.last_sync_status !== null && (a.last_sync_status !== 'ok' || isStale(a.last_sync_status, a.last_synced_at, nowMs))
+}
+
+// needsNotice says whether an account's row has more to say than its name,
+// balance and change.
+export function needsNotice(a: Account): boolean {
+  return !a.is_active || a.needs_attention || syncNeedsNotice(a)
 }
