@@ -75,6 +75,10 @@ func TestReadHoldings(t *testing.T) {
 		"a table per account":      "Individual ...123\nSymbol,Quantity\nVTI,1\n\nRoth IRA ...456\nSymbol,Quantity\nVTI,1\n",
 		"titles without numbers":   "Individual\nSymbol,Quantity\nVTI,1\nRoth IRA\nSymbol,Quantity\nVTI,1\n",
 		"titles under one header":  "Symbol,Quantity\nAccount: X1234\nVTI,1\nAccount: X9876\nVTI,1\n",
+		"names under one header":   "Symbol,Quantity\nAccount: Taxable\nVTI,1\nAccount: Roth IRA\nVTI,1\n",
+		"bare names, one header":   "Symbol,Quantity\nIndividual\nVTI,1\nRoth IRA\nVTI,1\n",
+		"a name above and a name":  "Account: Taxable\nSymbol,Quantity\nVTI,1\nAccount: Roth IRA\nVTI,1\n",
+		"only the second is named": "Symbol,Quantity\nVTI,1\nRoth IRA\nVTI,1\n",
 		"totals under one header":  "Symbol,Quantity,Value\nVTI,1,100\nAccount Total,,100\nVTI,1,100\nAccount Total,,100\n",
 		"repeated headers, column": "Account,Symbol,Quantity\nA,VTI,1\nAccount,Symbol,Quantity\nB,VTI,1\n",
 	} {
@@ -84,6 +88,8 @@ func TestReadHoldings(t *testing.T) {
 	}
 	for name, file := range map[string]string{
 		"a full and a masked number": "Account X12345678\nSymbol,Quantity,Value\nVTI,1,100\nTotal,,100\n\nAccount value as of 2026-12-23 for ...678\n",
+		"groups of holdings":         "Account: Taxable\nSymbol,Quantity\nIndividual Stocks\nAAPL,1\nETFs\nVTI,1\nAccount: Taxable\nVOO,1\n",
+		"a note after the table":     "Roth IRA\nSymbol,Quantity\nVTI,1\n\nThis is not an account statement.\n",
 		"the same account again":     "Account,Symbol,Quantity\nA,VTI,1\nAccount,Symbol,Quantity\nA,VOO,1\n",
 	} {
 		if _, _, err := readHoldings([]byte(file), today); err != nil {

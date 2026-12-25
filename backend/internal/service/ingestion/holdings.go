@@ -34,6 +34,10 @@ var (
 // "Roth IRA ...456" or "Account Number: X12345678".
 var accountNumber = regexp.MustCompile(`(?i)(?:\.{3}|…|[x*]{2,}|\baccount(?: number| no| ending in)?[\s#:.*]+)-?([a-z]?\d{3,})\b`)
 
+// accountTitle is a line that names an account without a number, such as
+// "Account: Taxable" or "Roth IRA". "Individual Stocks" is not one.
+var accountTitle = regexp.MustCompile(`(?i)\b(account|brokerage|ira|401\(?k|403\(?b|hsa|529|utma|ugma|taxable)\b|^(individual|joint|trust|custodial)$`)
+
 // movement marks a header that belongs to activity: a list of holdings has no
 // day or action of its own on a line.
 var movement = regexp.MustCompile(`\b(date|time|timestamp|action|activity|transaction|side|fees?|commission)\b`)
@@ -84,19 +88,26 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 	var positions []ParsedPosition
 	var cash []ParsedRow
 	var accounts []string
-	closed, several := false, false // after the total of an account
+	title, held := "", false      // the account named last, and whether a holding was read
+	next, several := false, false // the file went on to another account
 	day := time.Time{}
 	account := func(name string) {
 		if name != "" && !slices.Contains(accounts, name) {
 			accounts = append(accounts, name)
 		}
 	}
-	title := ""
 	mention := func(fields []string) {
-		if m := accountNumber.FindStringSubmatch(strings.Join(fields, " ")); m != nil {
+		text := strings.ToLower(strings.TrimSpace(strings.Join(fields, " ")))
+		name := ""
+		if m := accountNumber.FindStringSubmatch(text); m != nil {
+			name = m[1]
+		} else if accountTitle.MatchString(text) {
+			name = text
+		}
+		if name != "" {
 			// One account can be written in full and by its last digits.
-			several = several || (!strings.HasSuffix(title, m[1]) && !strings.HasSuffix(m[1], title))
-			title = m[1]
+			next = held && (title == "" || (!strings.HasSuffix(title, name) && !strings.HasSuffix(name, title)))
+			title = name
 		}
 		if at, found := mentionedDay(strings.Join(fields, " ")); found && day.IsZero() {
 			day = at
@@ -130,10 +141,10 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			}
 			continue
 		}
-		if next, again := holdingsHeader(fields); again {
+		if table, again := holdingsHeader(fields); again {
 			// Another table. Only an account on every line says whose it is.
-			several = several || c.account < 0 || next.account < 0
-			c, closed = next, false
+			several = several || c.account < 0 || table.account < 0
+			c = table
 			continue
 		}
 		line, _ := cr.FieldPos(0)
@@ -146,10 +157,11 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 		}
 		account(field(fields, c.account))
 		if strings.EqualFold(symbol, "account total") {
-			closed = true
+			next = true
 			continue
 		}
-		several = several || (closed && c.account < 0)
+		several = several || (next && c.account < 0)
+		held = true
 		switch {
 		case isCashLine(symbol, name, kind, units):
 			if value == "" {
@@ -215,6 +227,11 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 	for _, p := range ext.Positions {
 		if p.Valid() && p.AsOf.After(at) {
 			at = p.AsOf
+		}
+	}
+	for _, r := range ext.Rows {
+		if r.Valid() && r.Date.After(at) {
+			at = r.Date
 		}
 	}
 	if at.IsZero() {

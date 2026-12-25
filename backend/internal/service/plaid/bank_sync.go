@@ -232,7 +232,7 @@ func reconcileCash(ctx context.Context, rows repository.TransactionRepository, o
 			return err
 		}
 		if ready {
-			if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, now, "plaid"); err != nil {
+			if _, err := service.ReconcileBankBalance(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, now); err != nil {
 				return err
 			}
 		}

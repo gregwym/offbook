@@ -564,3 +564,34 @@ func TestImportHoldingsLeftOut(t *testing.T) {
 		t.Fatalf("stale preview: %v", err)
 	}
 }
+
+// Cash says the day of a file that lists nothing else.
+func TestImportHoldingsOnlyCashKeepsItsDay(t *testing.T) {
+	svc, userID, accountID, db := newAtomicImportSvc(t)
+	symbol := "C" + time.Now().Format("150405000000")
+	t.Cleanup(func() { db.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}) })
+	asset := model.Asset{Symbol: symbol, Kind: model.AssetKindEquity}
+	if err := db.Create(&asset).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.Transaction{UserID: userID, AccountID: accountID, AssetID: asset.ID, Amount: decimal.NewFromInt(4), Kind: model.KindTradeLeg, Source: "manual", TransactionDate: time.Date(2026, 5, 25, 0, 0, 0, 0, time.UTC)},
+		&model.Position{UserID: userID, AccountID: accountID, AssetID: asset.ID, Quantity: decimal.NewFromInt(4)},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for day, want := range map[string]int{"2026-05-20": 0, "2026-05-31": 1} {
+		doc, ext := holdingsFile(t, "Cash,25.50,"+day+"\n")
+		preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(preview.Absent) != want {
+			t.Fatalf("on %s left out %+v, want %d", day, preview.Absent, want)
+		}
+	}
+}

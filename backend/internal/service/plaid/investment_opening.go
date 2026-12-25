@@ -337,7 +337,7 @@ func loadInvestmentOpeningState(
 		reportRows = append(reportRows, investmentReportRow{ID: row.ID, Source: row.Source, Day: row.Day, Action: row.Action})
 	}
 	noActivity := report.ReportKind == service.ReportKindHolding
-	if !noActivity && (report.ReportKind == "" || report.ReportKind == service.ReportKindBank) {
+	if !noActivity && report.ReportKind == "" {
 		var prior bool
 		if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
 			SELECT 1 FROM transactions t
