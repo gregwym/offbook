@@ -28,7 +28,7 @@ type AccountBalanceObservation struct {
 }
 
 type CardResolution struct {
-	Action          string          `json:"action"`
+	Action          string          `json:"action,omitempty"` // only in older statements
 	Excluded        []int64         `json:"excluded,omitempty"`
 	Ledger          decimal.Decimal `json:"ledger"`
 	PreviousOpening decimal.Decimal `json:"previous_opening"`

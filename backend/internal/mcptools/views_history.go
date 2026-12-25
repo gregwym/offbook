@@ -73,6 +73,6 @@ func (src Sources) historyViews() []View {
 			model.Transaction
 			DeletedAt time.Time `json:"deleted_at"`
 			DeletedBy *string   `json:"deleted_by"`
-		}](src, "transactions", "Entries that were deleted, and whether you, a sync or an undo removed them.", &model.Transaction{}, "account_id"),
+		}](src, "transactions", "Entries that were deleted, and whether you, a sync, an undo or a statement removed them.", &model.Transaction{}, "account_id"),
 	}
 }

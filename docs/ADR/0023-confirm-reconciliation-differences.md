@@ -4,6 +4,8 @@
 
 [ADR 0031](0031-plaid-holding-links.md) supersedes only the current valuation of split and owner-matched Plaid holdings. The original ledger and closed-month rules still apply.
 
+[ADR 0051](0051-statements-settle-balances.md) settles differences with a statement in bank, card and loan accounts without the owner.
+
 ## Why change
 
 A bank can report a new balance before the matching activity arrives. A second pull can repeat the same report. Posting an adjustment and later reversing it makes the register harder to explain. Moving the opening instead silently rewrites month-end history. Showing the report as the main balance would also disagree with a rebuild from transactions.

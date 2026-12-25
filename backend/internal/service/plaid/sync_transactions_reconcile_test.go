@@ -464,15 +464,15 @@ func TestCardOpening_CorrectedSettlement(t *testing.T) {
 
 func TestCardOpening_LateHistory(t *testing.T) {
 	for _, tc := range []struct {
-		name, action, wantOpening, wantTotal string
-		legacy, unseenPending                bool
-		chargeDaysAgo                        int
+		name, statement, wantOpening, wantTotal string
+		legacy, unseenPending                   bool
+		chargeDaysAgo                           int
 	}{
 		{"unknown pending predecessor", "", "-35", "-50", false, true, 30},
-		{"confirmed match", "match", "-35", "-50", false, false, 30},
-		{"after matched close", "match", "-40", "-55", false, false, 1},
+		{"confirmed match", "-50", "-35", "-50", false, false, 30},
+		{"after matched close", "-50", "-40", "-55", false, false, 1},
 		{"legacy implicit zero", "", "5", "-50", true, false, 30},
-		{"confirmed adjustment", "adjustment", "-40", "-57", false, false, 30},
+		{"statement moves the opening", "-52", "-37", "-52", false, false, 30},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := openPlaidTestDB(t)
@@ -532,17 +532,14 @@ func TestCardOpening_LateHistory(t *testing.T) {
 			if err != nil || len(first) != 1 {
 				t.Fatalf("first report %+v: %v", first, err)
 			}
-			if tc.action != "" {
+			if tc.statement != "" {
 				details := service.NewAccountService(db, accounts, repository.NewAssetRepository(db), repository.NewPositionRepository(db))
-				in := service.CardStatementInput{Day: day(3), Balance: "-50"}
-				if tc.action == "adjustment" {
-					in.Balance = "-52"
-				}
+				in := service.CardStatementInput{Day: day(3), Balance: tc.statement}
 				preview, err := details.CardStatement(ctx, user, a.ID, in)
 				if err != nil {
 					t.Fatal(err)
 				}
-				in.Action, in.Version = tc.action, preview.Version
+				in.Save, in.Version = true, preview.Version
 				if _, err := details.CardStatement(ctx, user, a.ID, in); err != nil {
 					t.Fatal(err)
 				}
@@ -557,24 +554,20 @@ func TestCardOpening_LateHistory(t *testing.T) {
 					t.Errorf("round %d: ledger %s, want %s: %v", i, total, tc.wantTotal, err)
 				}
 				entries, err := rows.ListReconciling(ctx, user, a.ID)
-				wantEntries := 1
-				if tc.action == "adjustment" {
-					wantEntries++
-				}
-				if err != nil || len(entries) != wantEntries || entries[0].Kind != model.KindOpeningBalance ||
+				if err != nil || len(entries) != 1 || entries[0].Kind != model.KindOpeningBalance ||
 					entries[0].Amount.String() != tc.wantOpening || entries[0].CausedByObservationID == nil || *entries[0].CausedByObservationID != first[0].ID {
 					t.Fatalf("round %d: opening should be %s against first report, got %+v: %v", i, tc.wantOpening, entries, err)
 				}
-				if tc.action != "" {
+				if tc.statement != "" {
 					report, err := service.NewReconciliationService(rows, obs, accounts, 0.3).Report(ctx, user, a.ID)
 					if err != nil {
 						t.Fatal(err)
 					}
 					found := false
 					for _, cp := range report.Checkpoints {
-						if cp.Resolution != nil && cp.Resolution.Action == tc.action {
+						if cp.Resolution != nil {
 							found = true
-							if tc.action == "match" && !cp.Difference.IsZero() {
+							if !cp.Difference.IsZero() {
 								t.Errorf("matched statement changed: %+v", cp)
 							}
 						}
@@ -641,7 +634,7 @@ func TestCardOpening_ExistingMissingReportAndDecision(t *testing.T) {
 	assets := repository.NewAssetRepository(db)
 	details := service.NewAccountService(db, accounts, assets, positions).WithValuation(
 		valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)).WithBalanceObservationRepo(obs).WithReconciliation(service.NewReconciliationService(rows, obs, accounts, 0.3))
-	for i, want := range []string{"-45", "-5", "-5", "0", "-10"} {
+	for i, want := range []string{"-45", "-5", "-5", "0", "-4"} {
 		round.Store(int32(i))
 		if err := svc.SyncItem(ctx, user, item); err != nil {
 			t.Fatal(err)
@@ -664,10 +657,10 @@ func TestCardOpening_ExistingMissingReportAndDecision(t *testing.T) {
 			}
 			continue
 		}
-		if summary.Card == nil || summary.Card.Posted == nil || summary.Card.Posted.String() != []string{"", "0", "0", "0", "-10"}[i] || summary.Card.Pending.String() != []string{"", "-5", "-5", "0", "0"}[i] || (i == 4 && summary.Card.StatementDay != day) {
+		if summary.Card == nil || summary.Card.Posted == nil || summary.Card.Posted.String() != []string{"", "0", "0", "0", "-4"}[i] || summary.Card.Pending.String() != []string{"", "-5", "-5", "0", "0"}[i] || (i == 4 && summary.Card.StatementDay != day) {
 			t.Fatalf("round %d card summary: %+v", i, summary.Card)
 		}
-		if len(entries) != 1 || entries[0].Amount.String() != []string{"", "40", "50", "50", "46"}[i] || summary.LastObservedBalance == nil || !summary.LastObservedBalance.IsZero() {
+		if len(entries) != 1 || entries[0].Amount.String() != []string{"", "40", "50", "50", "52"}[i] || summary.LastObservedBalance == nil || !summary.LastObservedBalance.IsZero() {
 			t.Fatalf("round %d: %+v %+v", i, entries, summary)
 		}
 		if i == 3 {
@@ -681,7 +674,7 @@ func TestCardOpening_ExistingMissingReportAndDecision(t *testing.T) {
 			if err != nil || excluded.Ledger.String() != "40" {
 				t.Fatalf("closing cutoff %+v %v", excluded, err)
 			}
-			in.Version, in.Action = p.Version, "opening"
+			in.Version, in.Save = p.Version, true
 			if _, err := details.CardStatement(ctx, user, a.ID, in); err != service.ErrDifferenceChanged {
 				t.Fatalf("stale cutoff %v", err)
 			}

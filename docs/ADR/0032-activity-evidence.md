@@ -2,6 +2,8 @@
 
 Accepted for [#897](https://github.com/gregwym/offbook/issues/897). Bank records and file lines are now in one table ([ADR 0049](0049-source-records.md)).
 
+[ADR 0051](0051-statements-settle-balances.md) replaces the evidence for an opening and the order of undoing in bank, card and loan accounts.
+
 ## Context
 
 One payment can appear in a manual entry, a Plaid update and several documents. Two purchases can have the same day, merchant and signed amount. A balance can include history that the feed does not supply. Making a feed authoritative or deduplicating by amount and date loses evidence and sometimes loses a purchase. Reversing every posting created by an import also removes entries another source supports.

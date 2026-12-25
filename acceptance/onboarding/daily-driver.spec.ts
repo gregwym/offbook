@@ -51,7 +51,7 @@ test.describe('daily driver journey', () => {
     await page.getByRole('button', { name: 'Add manually', exact: true }).click()
     await page.getByLabel('Account name').fill('Daily Checking')
     await page.getByLabel('Institution').fill('Ally Bank')
-    await page.getByLabel('Current balance (optional)').fill(now.getUTCDate() === 1 ? '2000.00' : '4301.20')
+    await page.getByLabel('Current balance (optional)').fill('4301.20')
     await page.getByLabel('Current balance (optional)').press('Enter')
     await expect(page).toHaveURL(/\/accounts$/)
 
@@ -62,22 +62,11 @@ test.describe('daily driver journey', () => {
     await expect(dialog).toBeVisible()
     await dialog.locator('input[type=file]').setInputFiles({ name: 'month.csv', mimeType: 'text/csv', buffer: Buffer.from(statement) })
     await dialog.getByRole('button', { name: 'Preview' }).click()
-    if (now.getUTCDate() === 1) {
-      // With no earlier day this month, use a start-of-day balance and
-      // explicitly verify each same-day posting as outside the opening.
-      const missing = dialog.getByLabel(/This entry was missing from the opening/)
-      await expect(missing).toHaveCount(4)
-      for (let i = 0; i < 4; i++) {
-        await missing.nth(i).check()
-        await expect(missing.nth(i)).toBeChecked()
-      }
-      await dialog.getByRole('button', { name: 'Import 4 new' }).click()
-    } else {
-      await expect(dialog.getByText('4 new', { exact: true })).toBeVisible()
-      await expect(dialog.getByText('Current ledger 4301.2 → 4301.2')).toBeVisible()
-      await expect(dialog.getByText(/→ .* · 2000$/)).toBeVisible()
-      await dialog.getByRole('button', { name: 'Confirm changes together' }).click()
-    }
+    // The typed balance already counts these rows, so they move the opening.
+    await expect(dialog.getByText('4 new', { exact: true })).toBeVisible()
+    await expect(dialog).toContainText('Account balance$4,301.20 (unchanged)')
+    await expect(dialog).toContainText(/Opening balance · .*\$4,301.20 → \$2,000.00/)
+    await dialog.getByRole('button', { name: 'Import 4 new' }).click()
     await expect(dialog).toBeHidden()
     await expect(page.getByText('4,301.20').first()).toBeVisible()
     await expectNoClipping(page, 'accounts after import')

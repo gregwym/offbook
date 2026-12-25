@@ -104,7 +104,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       http.get(`${API}/imports`, () => HttpResponse.json({ total: 1, data: [current] })),
       http.post(`${API}/imports/3/undo`, async ({ request }) => {
         const review = await request.json() as { preview?: boolean; version?: string }
-        if (review.preview) return HttpResponse.json({ data: { ...entry, version: 'checked', rows_undone: 4, preserved: 1 } })
+        if (review.preview) return HttpResponse.json({ data: { ...entry, version: 'checked', rows_undone: 4, preserved: 1, balance: { before: '900', after: '1000' } } })
         expect(review.version).toBe('checked')
         current = after
         return HttpResponse.json({ data: after })
@@ -115,6 +115,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Undo import' }))
     expect(await screen.findByText(/evidence and 4 transactions/)).toHaveTextContent('1 edited or otherwise supported entries will stay')
+    expect(screen.getByText(/The account balance goes from/)).toHaveTextContent('from $900.00 to $1,000.00')
     fireEvent.click(screen.getByRole('button', { name: 'Yes, undo import' }))
     expect(await screen.findByText(/4 transactions removed/)).toBeInTheDocument()
     expect(undone).toHaveBeenCalledTimes(1)
@@ -718,6 +719,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     fireEvent.change(screen.getByLabelText('Money out (debit)'), { target: { value: 'Out' } })
     fireEvent.change(screen.getByLabelText('Money in (credit)'), { target: { value: 'In' } })
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Payee' } })
+    expect(screen.getByLabelText('Balance after each line (optional)')).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 
     await waitFor(() => expect(seen).toHaveLength(1))
@@ -730,6 +732,38 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
     await waitFor(() => expect(onImported).toHaveBeenCalled())
     expect(seen[1]).toMatchObject({ commit: 'true', date_col: 'Posted', debit_col: 'Out', credit_col: 'In', description_col: 'Payee' })
+  })
+})
+
+describe('ImportTransactionsModal balances from the file', () => {
+  const rows = [{ line: 2, date: '2026-06-30', description: 'Rent', amount: '-900', status: 'duplicate', confidence: 1, needs_review: false }]
+  const mapping = { date: 'Date', amount: 'Amount', description: 'Description', balance: 'Balance' }
+
+  it('shows what the balance column settles and asks nothing', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const f: Record<string, string> = {}
+      const form = await request.formData()
+      form.forEach((v, k) => { if (k !== 'file') f[k] = String(v) })
+      seen.push(f)
+      return HttpResponse.json({ data: {
+        committed: f.commit === 'true', source: 'csv', version: 'v1', mapping, headers: [], total_rows: 1, new_count: 0, duplicate_count: 1,
+        error_count: 0, review_count: 0, inserted_count: 0, evidence_count: 1, rows,
+        closing_balance: { symbol: 'USD', reported: '1100', as_of: '2026-06-30T00:00:00Z', effect: { current_quantity: '580', adjustment: '-10', kind: 'adjustment' } },
+        balance: { before: '580', after: '1100', opening: { day: '2026-05-09T00:00:00Z', before: '0', after: '530' }, adjustments: [{ day: '2026-06-30T00:00:00Z', before: '0', after: '-10' }] },
+      } })
+    }))
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['Date\n'], 'june.csv', { type: 'text/csv' })] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const plan = await screen.findByRole('region', { name: 'Statement holdings' })
+    expect(plan).toHaveTextContent('Balance from this file')
+    expect(plan).toHaveTextContent(/Closing balance \$1,100\.00 as of .*from the “Balance” column/)
+    expect(plan).toHaveTextContent(/Account balance\$580\.00 → \$1,100\.00Opening balance · .*\$530\.00Adjustment · .*−\$10\.00/)
+    expect(screen.queryByRole('checkbox', { name: /closing balance|entire period/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ commit: 'true', balance_col: 'Balance' })
   })
 })
 

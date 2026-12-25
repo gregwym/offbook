@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
+import { BalancePlan } from './BalancePlan'
 import type { ImportResult, ReconcileEffect } from '../../types/transaction'
 
 // Only a first difference can be posted as an opening during import.
@@ -30,17 +31,21 @@ function effectCell(p: NonNullable<ImportResult['positions']>[number]) {
 export function StatementHoldings({ result, currency }: { result: ImportResult; currency?: string }) {
   const positions = result.positions ?? []
   const balance = result.closing_balance
-  if (positions.length === 0 && !balance) return null
+  const settles = result.balance && (balance || result.balance.opening || result.balance.adjustments)
+  if (positions.length === 0 && !balance && !settles) return null
   return (
     <section aria-label="Statement holdings" className="space-y-2 rounded-lg border border-line p-3">
-      <h3 className="text-sm font-medium text-ink">Holdings &amp; balance from this {result.source === 'csv' ? 'file' : 'statement'}</h3>
+      <h3 className="text-sm font-medium text-ink">{positions.length > 0 ? 'Holdings & balance' : 'Balance'} from this {result.source === 'csv' ? 'file' : 'statement'}</h3>
       {balance && (
         <p className="text-sm text-body">
           Closing balance <AmountDisplay amount={balance.reported} currency={currency} signed /> as of{' '}
-          <DateDisplay value={balance.as_of} /> —{' '}
-          <span className="text-sub">{describeEffect(balance.effect, { currency })}</span>
+          <DateDisplay value={balance.as_of} />
+          {result.balance
+            ? result.mapping?.balance && <span className="text-sub">, from the “{result.mapping.balance}” column</span>
+            : <> — <span className="text-sub">{describeEffect(balance.effect, { currency })}</span></>}
         </p>
       )}
+      {result.balance && <BalancePlan plan={result.balance} currency={currency} />}
       {positions.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">

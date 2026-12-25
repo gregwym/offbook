@@ -184,7 +184,11 @@ func (b *bankImport) reconcile(drain bankDrain, reported map[string]decimal.Deci
 			}
 			continue
 		}
-		if len(fresh) > 0 {
+		settled, err := service.Settled(b.ctx, b.tx, account.UserID, account.ID, account.PrimaryQuoteAssetID)
+		if err != nil {
+			return err
+		}
+		if !settled && len(fresh) > 0 {
 			if err := extendAutomaticOpening(b.ctx, b.tx, account.UserID, account.ID, account.PrimaryQuoteAssetID, fresh, false); err != nil {
 				return err
 			}
@@ -193,7 +197,7 @@ func (b *bankImport) reconcile(drain bankDrain, reported map[string]decimal.Deci
 		// clear the last pending row after that, leaving a stale first report.
 		// Older responses without an update status keep their existing behavior.
 		deferOpening := (drain.status != "" && !drain.complete()) || b.pendingCleared[account.ID]
-		if err := reconcileCash(b.ctx, b.rows, repository.NewBalanceObservationRepository(b.tx), repository.NewPositionRepository(b.tx), account, report, deferOpening); err != nil {
+		if err := reconcileCash(b.ctx, b.tx, account, report, deferOpening); err != nil {
 			return err
 		}
 	}
@@ -224,22 +228,19 @@ func cashReportReady(ctx context.Context, rows repository.TransactionRepository,
 
 // A transactions-only drain has no new report. Never recycle a cached
 // ledger position as if it came from the institution.
-func reconcileCash(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, positions repository.PositionRepository, acct model.Account, report *decimal.Decimal, deferOpening bool) error {
+func reconcileCash(ctx context.Context, tx *gorm.DB, acct model.Account, report *decimal.Decimal, deferOpening bool) error {
 	if report != nil {
+		rows := repository.NewTransactionRepository(tx)
 		now := time.Now().UTC()
 		ready, err := cashReportReady(ctx, rows, acct, now, deferOpening)
 		if err != nil {
 			return err
 		}
 		if ready {
-			if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, now, "plaid"); err != nil {
+			if _, err := service.ReconcilePosition(ctx, rows, repository.NewBalanceObservationRepository(tx), acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, now, "plaid"); err != nil {
 				return err
 			}
 		}
 	}
-	qty, err := rows.FoldQuantity(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
-	if err != nil {
-		return err
-	}
-	return positions.Upsert(ctx, &model.Position{UserID: acct.UserID, AccountID: acct.ID, AssetID: acct.PrimaryQuoteAssetID, Quantity: qty})
+	return service.RefreshBalance(ctx, tx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
 }

@@ -42,7 +42,7 @@ test.describe('first run', () => {
     await page.getByLabel('Account name').fill('First Checking')
     await page.getByLabel('Institution').fill('Ally Bank')
     await expect(page.getByRole('option', { name: 'Credit card' })).toHaveCount(1)
-    await page.getByLabel('Current balance (optional)').fill(now.getUTCDate() === 1 ? '1000' : '2143.40')
+    await page.getByLabel('Current balance (optional)').fill('2143.40')
     await expectNoOverflow(page)
     await page.getByLabel('Current balance (optional)').press('Enter')
 
@@ -62,22 +62,11 @@ test.describe('first run', () => {
     await expect(dialog.locator('select').first().locator('option:checked')).toHaveText(/First Checking/)
     await dialog.locator('input[type=file]').setInputFiles({ name: 'first.csv', mimeType: 'text/csv', buffer: Buffer.from(statement) })
     await dialog.getByRole('button', { name: 'Preview' }).click()
-    if (now.getUTCDate() === 1) {
-      // With no earlier day this month, use a start-of-day balance and
-      // explicitly verify each same-day posting as outside the opening.
-      const missing = dialog.getByLabel(/This entry was missing from the opening/)
-      await expect(missing).toHaveCount(3)
-      for (let i = 0; i < 3; i++) {
-        await missing.nth(i).check()
-        await expect(missing.nth(i)).toBeChecked()
-      }
-      await dialog.getByRole('button', { name: 'Import 3 new' }).click()
-    } else {
-      await expect(dialog.getByText('3 new', { exact: true })).toBeVisible()
-      await expect(dialog.getByText('Current ledger 2143.4 → 2143.4')).toBeVisible()
-      await expect(dialog.getByText(/→ .* · 1000$/)).toBeVisible()
-      await dialog.getByRole('button', { name: 'Confirm changes together' }).click()
-    }
+    // The typed balance already counts these rows, so they move the opening.
+    await expect(dialog.getByText('3 new', { exact: true })).toBeVisible()
+    await expect(dialog).toContainText('Account balance$2,143.40 (unchanged)')
+    await expect(dialog).toContainText(/Opening balance · .*\$2,143.40 → \$1,000.00/)
+    await dialog.getByRole('button', { name: 'Import 3 new' }).click()
     await expect(dialog).toBeHidden()
     await expect(confirm).toHaveCount(0)
     await expect(page.getByText('2,143.40').first()).toBeVisible()

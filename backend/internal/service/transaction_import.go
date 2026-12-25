@@ -98,11 +98,13 @@ type ImportResult struct {
 	DuplicateOf *PriorImport `json:"duplicate_of,omitempty"`
 	// Statement snapshots and remaining differences. Saving a report
 	// does not create a reconciling transaction.
-	Positions           []PositionPreview `json:"positions,omitempty"`
-	Absent              []AbsentHolding   `json:"absent,omitempty"`
-	ClosingBalance      *BalancePreview   `json:"closing_balance,omitempty"`
-	PositionsReconciled int               `json:"positions_reconciled,omitempty"`
-	AdjustmentsWritten  int               `json:"adjustments_written,omitempty"`
+	Positions      []PositionPreview `json:"positions,omitempty"`
+	Absent         []AbsentHolding   `json:"absent,omitempty"`
+	ClosingBalance *BalancePreview   `json:"closing_balance,omitempty"`
+	// Balance is what the import does to the balance of a cash account.
+	Balance             *BalanceChange `json:"balance,omitempty"`
+	PositionsReconciled int            `json:"positions_reconciled,omitempty"`
+	AdjustmentsWritten  int            `json:"adjustments_written,omitempty"`
 	// Statement is the preview metadata/source checks for AI extraction
 	// (#960).
 	Statement *ingestion.StatementMetadata `json:"statement,omitempty"`
@@ -146,6 +148,9 @@ func buildImportTxn(userID int64, account *model.Account, source string, row ing
 		Source:          source,
 		ImportJobID:     jobID,
 	}
+	if !row.PostedDate.IsZero() {
+		t.PostedDate = &row.PostedDate
+	}
 	if desc := strings.TrimSpace(row.Description); desc != "" {
 		t.Description = &desc
 	}
@@ -173,6 +178,21 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if commit && s.review.Version != "" && r.Version != s.review.Version {
 		return nil, ErrDifferenceChanged
 	}
+	// Statements decide the balance of a cash account by themselves (ADR 0051).
+	// An investment account is worth its holdings, so its opening still needs
+	// the owner's evidence.
+	settled := s.db != nil && !model.IsPortfolioAccountType(a.AccountType)
+	if ext.ClosingBalance != nil && source == "csv" {
+		copy := *ext
+		if !settled {
+			// The activity of an investment account shows its cash alone.
+			copy.ClosingBalance, copy.ClosingBalanceAt = nil, nil
+		} else if ext.ClosingBalanceUnsigned && model.IsLiabilityAccountType(a.AccountType) && ext.ClosingBalance.IsPositive() {
+			owed := ext.ClosingBalance.Neg()
+			copy.ClosingBalance = &owed
+		}
+		ext = &copy
+	}
 	if ext.ClosingBalance != nil && s.assetRepo != nil {
 		portfolio, err := s.statementMayIncludeSecurities(ctx, a, ext)
 		if err != nil {
@@ -190,6 +210,10 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	stated := ""
 	if ext.Statement != nil {
 		stated = ext.Statement.Currency
+	} else if source == "csv" && ext.ClosingBalance != nil {
+		if i := slices.IndexFunc(ext.Rows, ingestion.ParsedRow.Valid); i >= 0 {
+			stated = ext.Rows[i].Currency
+		}
 	}
 	if a.Currency == "" && s.assetRepo != nil && (stated != "" || slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Currency != "" })) {
 		quote, err := s.assetRepo.GetByID(ctx, a.PrimaryQuoteAssetID)
@@ -382,11 +406,18 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			continue
 		}
 		choice, explicit := opt.Matches[row.Line]
+		reviewCandidates := choice == 0 && (explicit || row.Cash != nil)
+		if settled {
+			rr.Status = ImportNew
+			if reviewCandidates && len(rr.Candidates) > 0 {
+				rr.Status, rr.Error = ImportReviewRow, "Check the matching entry"
+			}
+			continue
+		}
 		opening, anchor, protected := b.opening(l.asset)
 		rr.Early = opening != nil && beforeDay(row.Date, anchor)
 		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
 		rr.Early = rr.Early || sameDay
-		reviewCandidates := choice == 0 && (explicit || row.Cash != nil)
 		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
 			rr.Error = "Check the matching entry or cutoff"
@@ -426,7 +457,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if ext.ClosingBalance != nil && !slices.Contains(assets, closing) {
 		assets = append(assets, closing)
 	}
-	for {
+	for !settled {
 		r.Changes = nil
 		for _, asset := range assets {
 			if v := b.planOpening(asset, legs, opt); v != nil {
@@ -505,7 +536,19 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if err = s.previewPositions(ctx, uid, a, closing, ext, newSum, r); err != nil {
 			return nil, err
 		}
+		if settled {
+			if err = s.previewBalance(ctx, a, closing, ext, source, lines, r); err != nil {
+				return nil, err
+			}
+		}
 		return r, nil
+	}
+	if settled {
+		for _, asset := range assets {
+			if err = NoteBalance(ctx, s.db, uid, aid, asset); err != nil {
+				return nil, err
+			}
+		}
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
@@ -622,7 +665,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 			e.Outcome = model.SourceLinked
 		case ImportReport:
 			e.Outcome = model.SourceReport
-			if s.db != nil && (l.row.Activity == "closing" || l.row.Activity == "position") {
+			stated := l.row.Activity == "closing" || l.row.Activity == "position" ||
+				l.row.Activity == "opening" && !model.IsPortfolioAccountType(a.AccountType)
+			if s.db != nil && stated {
 				if err := repository.NewBalanceObservationRepository(s.db).Insert(ctx, &model.AccountBalanceObservation{UserID: a.UserID, AccountID: a.ID, AssetID: l.asset, AsOf: l.row.Date, ObservedQuantity: l.row.Amount, Source: "statement", ReportKind: l.row.Activity, ImportJobID: e.JobID}); err != nil {
 					return err
 				}

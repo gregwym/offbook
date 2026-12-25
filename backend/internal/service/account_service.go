@@ -412,7 +412,7 @@ func (s *AccountService) fillCardBalances(ctx context.Context, userID int64, res
 	}
 	err := s.db.WithContext(ctx).Raw(`SELECT a.id,COALESCE(sum(t.amount) FILTER (WHERE t.pending),0) pending,
    COALESCE((SELECT to_char(max(b.as_of) AT TIME ZONE 'UTC','YYYY-MM-DD')
-      FROM account_balance_observations b WHERE b.account_id=a.id AND b.user_id=a.user_id AND b.card_resolution IS NOT NULL),'') AS statement_day,
+      FROM account_balance_observations b WHERE b.account_id=a.id AND b.user_id=a.user_id AND b.source='statement' AND b.report_kind IS DISTINCT FROM 'opening'),'') AS statement_day,
    (COALESCE(bool_or(t.kind IN ('opening_balance','adjustment')),false) OR EXISTS (
       SELECT FROM account_balance_observations b WHERE b.account_id=a.id AND b.asset_id=a.primary_quote_asset_id AND b.user_id=a.user_id)) AS known
    FROM accounts a LEFT JOIN transactions t ON t.account_id=a.id AND t.user_id=a.user_id

@@ -138,16 +138,14 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 		}
 		return out.Data
 	}
-	for _, action := range []string{"opening", "adjustment", "match"} {
-		t.Run(action, func(t *testing.T) {
+	// The first statement decides the opening. What was confirmed before it stays.
+	for balance, opened := range map[string]string{"1205": "1195", "1210": "1200"} {
+		t.Run(balance, func(t *testing.T) {
 			if err := db.SavePoint("before_statement").Error; err != nil {
 				t.Fatal(err)
 			}
 			defer db.RollbackTo("before_statement")
-			req := input{Day: day, Balance: "1205"}
-			if action == "match" {
-				req.Balance = "1210"
-			}
+			req := input{Day: day, Balance: balance}
 			session = login()
 			submit(req, 404)
 			session = owner
@@ -155,7 +153,7 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 			if p.Ledger.String() != "1210" || p.Opening.String() != "1200" || p.Version == "" {
 				t.Fatalf("preview %+v", p)
 			}
-			req.Action, req.Version = action, p.Version
+			req.Save, req.Version = true, p.Version
 			stale := req
 			stale.Balance = "99"
 			submit(stale, 409)
@@ -165,11 +163,7 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 			if err := db.Where("account_id=? AND kind=?", acct.Data.ID, model.KindOpeningBalance).First(&opening).Error; err != nil {
 				t.Fatal(err)
 			}
-			expected := "1200"
-			if action == "opening" {
-				expected = "1195"
-			}
-			if opening.Amount.String() != expected {
+			if opening.Amount.String() != opened {
 				t.Fatalf("unexpected opening %+v", opening)
 			}
 			var updated struct{ Data service.AccountResponse }
@@ -180,7 +174,7 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 				t.Fatalf("account %+v", updated.Data)
 			}
 			for _, point := range report().Checkpoints {
-				if point.Resolution != nil && point.Resolution.Action == action && point.Difference.IsZero() && !point.CanConfirm {
+				if point.Resolution != nil && point.Difference.IsZero() && !point.CanConfirm {
 					return
 				}
 			}

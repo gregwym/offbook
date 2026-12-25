@@ -94,6 +94,8 @@ export type ColumnMapping = {
   debit?: string
   credit?: string
   description: string
+  // The balance after each line, when the file shows one.
+  balance?: string
   flip_sign?: boolean
 }
 
@@ -282,6 +284,8 @@ export type ImportResult = {
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
   closing_balance?: BalancePreview
+  // Set for bank and card accounts, which statements settle by themselves.
+  balance?: BalanceChange
   positions_reconciled?: number
   adjustments_written?: number
   statement?: StatementMetadata
@@ -293,7 +297,7 @@ export type ReconcileEffect = {
   current_quantity: string
   // reported − current_quantity; "0" means no ledger row is written.
   adjustment: string
-  kind: 'opening_balance' | 'pending' | ''
+  kind: 'opening_balance' | 'adjustment' | 'pending' | ''
 }
 
 export type PositionPreview = {
@@ -320,6 +324,16 @@ export type BalancePreview = {
   effect: ReconcileEffect
 }
 
+// What a file or its undo does to the balance of a bank or card account.
+// Zero before means the entry is new, zero after that it goes away.
+export type BalanceMove = { day: string; before: string; after: string }
+export type BalanceChange = {
+  before: string
+  after: string
+  opening?: BalanceMove
+  adjustments?: BalanceMove[]
+}
+
 export type PriorImport = {
   job_id: number
   file_name?: string
@@ -337,6 +351,7 @@ export type ImportHistoryEntry = {
   preview_available?: boolean
   changes?: OpeningChange[]
   preserved?: number
+  balance?: BalanceChange
   job_id: number
   source: string
   extractor?: string

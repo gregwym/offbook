@@ -93,7 +93,8 @@ type Transaction struct {
 	// row that created it, so the import can be undone as a unit.
 	ImportJobID *int64 `json:"import_job_id,omitempty"`
 	// DeletedBy (#696) records who soft-deleted the row: DeletedByUser,
-	// DeletedBySync or DeletedByImportUndo. Nil on live rows. Internal only.
+	// DeletedBySync, DeletedByImportUndo or DeletedByStatement. Nil on live rows.
+	// Internal only.
 	DeletedBy *string `json:"-"`
 	// RestoredAfterUserDeleteAt (#696) is set when Plaid sync brings back a
 	// row the user had deleted (the bank posted or re-sent it). Organize
@@ -123,6 +124,10 @@ const (
 	DeletedByUser       = "user"
 	DeletedBySync       = "sync"
 	DeletedByImportUndo = "import_undo"
+	// DeletedByStatement sets aside an adjustment that the owner confirmed in
+	// a period that a statement now closes. It comes back with the period
+	// (ADR 0051).
+	DeletedByStatement = "statement"
 )
 
 func (Transaction) TableName() string { return "transactions" }

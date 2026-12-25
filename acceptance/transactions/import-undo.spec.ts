@@ -77,7 +77,7 @@ test.describe('undo statement import', () => {
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${testInfo.project.name}.png` })
   })
 
-  // #522: an older statement can't be undone while a newer import that set the
+  // #522: in an investment account, an older statement can't be undone while a newer import that set the
   // account's balance still stands (#489). The history says so before any
   // click, names the import to undo first, and unblocks once it's undone.
   test('names the newer statement to undo first, then unblocks the older one', async ({ page }, testInfo) => {
@@ -85,7 +85,7 @@ test.describe('undo statement import', () => {
     const user = await createThrowawayUser({ suite: `undo-order-${testInfo.project.name}` })
     const cookie = await signin(user.email, user.password)
     const acct = await post(cookie, '/accounts', {
-      name: 'Order Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
+      name: 'Order Brokerage', institution_slug: 'manual', account_type: 'investment', currency: 'USD',
     })
     const accountID = acct.data.id as number
     await importCSV(cookie, accountID, 'may-statement.csv', [
@@ -144,7 +144,7 @@ test.describe('undo statement import', () => {
     const user = await createThrowawayUser({ suite: `undo-race-${testInfo.project.name}` })
     const cookie = await signin(user.email, user.password)
     const acct = await post(cookie, '/accounts', {
-      name: 'Race Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
+      name: 'Race Brokerage', institution_slug: 'manual', account_type: 'investment', currency: 'USD',
     })
     const accountID = acct.data.id as number
     await importCSV(cookie, accountID, 'may-statement.csv', [

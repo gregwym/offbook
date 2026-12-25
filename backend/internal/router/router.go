@@ -66,7 +66,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 
 	// Reconciliation view + "needs attention" flag (#370): read-only over
 	// transaction/observation repos.
-	reconciliationSvc := service.NewReconciliationService(transactionRepo, balanceObservationRepo, accountRepo, cfg.ReconciliationFlagPercentThreshold)
+	reconciliationSvc := service.NewReconciliationService(transactionRepo, balanceObservationRepo, accountRepo, cfg.ReconciliationFlagPercentThreshold).WithDB(gormDB)
 	reconciliationHandler := handler.NewReconciliationHandler(reconciliationSvc)
 
 	accountSvc := service.NewAccountService(gormDB, accountRepo, assetRepo, currentPositions).

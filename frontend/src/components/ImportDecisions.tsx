@@ -27,8 +27,9 @@ type Props = {
 
 export function ImportDecisions({ result, review, account, busy, revise }: Props) {
   const rows = result.rows.filter((r) => r.candidates?.length || r.early || r.status === 'review')
-  const opening = result.rows.some((r) => r.status === 'report' && r.activity === 'opening')
-  const closing = result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance
+  const opening = !result.balance && result.rows.some((r) => r.status === 'report' && r.activity === 'opening')
+  // Statements settle a bank or card account without the owner's help.
+  const closing = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance)
   if (!rows.length && !result.changes?.length && !closing && !result.absent) return null
   return <fieldset disabled={busy} className="space-y-3 text-sm" aria-busy={busy}>
     {!!rows.length && <div className="note note-warn">

@@ -20,17 +20,19 @@ type CardStatementInput struct {
 	Day      string  `json:"day" binding:"required"`
 	Balance  string  `json:"balance" binding:"required"`
 	Excluded []int64 `json:"excluded"`
-	Action   string  `json:"action"`
-	Version  string  `json:"version"`
+	// Save is false for a preview.
+	Save    bool   `json:"save"`
+	Version string `json:"version"`
 }
 
 type CardStatementPreview struct {
 	Ledger     decimal.Decimal `json:"ledger"`
 	Opening    decimal.Decimal `json:"opening"`
 	Difference decimal.Decimal `json:"difference"`
-	Current    decimal.Decimal `json:"current"`
-	ClosingDay []RelatedEntry  `json:"closing_day"`
-	Version    string          `json:"version"`
+	// Balance is what saving the statement does.
+	Balance    *BalanceChange `json:"balance"`
+	ClosingDay []RelatedEntry `json:"closing_day"`
+	Version    string         `json:"version"`
 }
 
 func closedLedger(rows []model.Transaction, day string, excluded []int64) decimal.Decimal {
@@ -77,23 +79,13 @@ func (s *AccountService) CardStatement(ctx context.Context, userID, accountID in
 			return ErrDifferenceChanged
 		}
 
-		var opening *model.Transaction
-		earliest := day
 		p.ClosingDay = []RelatedEntry{}
 		excluded := 0
 		for i := range rows {
 			row := &rows[i]
-			p.Current = p.Current.Add(row.Amount)
 			if row.Kind == model.KindOpeningBalance {
-				if opening != nil || row.Source != "system" || row.ImportJobID != nil {
-					return ErrDifferenceChanged
-				}
-				opening = row
-				p.Opening = row.Amount
+				p.Opening = p.Opening.Add(row.Amount)
 			} else if !row.Pending && row.Kind == model.KindFlow {
-				if row.TransactionDate.Before(earliest) {
-					earliest = row.TransactionDate
-				}
 				if row.TransactionDate.Format(time.DateOnly) == in.Day {
 					p.ClosingDay = append(p.ClosingDay, RelatedEntry{ID: row.ID, Date: in.Day, Amount: row.Amount, Description: row.Description, Source: row.Source})
 					if slices.Contains(in.Excluded, row.ID) {
@@ -113,44 +105,29 @@ func (s *AccountService) CardStatement(ctx context.Context, userID, accountID in
 			return err
 		}
 		p.Version = fmt.Sprintf("%x", sha256.Sum256(proof))
-		if in.Action == "" {
+		o := model.AccountBalanceObservation{UserID: userID, AccountID: accountID, AssetID: asset, Source: "statement", ReportKind: "closing", AsOf: day, ObservedQuantity: balance,
+			CardResolution: &model.CardResolution{Excluded: in.Excluded, Ledger: p.Ledger, PreviousOpening: p.Opening}}
+		if !in.Save {
+			b, err := readBalanceBook(ctx, tx, account, asset)
+			if err != nil {
+				return err
+			}
+			b.withNote()
+			o.ID = b.newReport()
+			b.reports = append(b.reports, o)
+			p.Balance = b.change(nil)
 			return nil
 		}
-		if in.Version != p.Version || (in.Action == "match") != p.Difference.IsZero() ||
-			(in.Action != "opening" && in.Action != "adjustment" && in.Action != "match") {
+		if in.Version != p.Version {
 			return ErrDifferenceChanged
 		}
-
-		resolution := &model.CardResolution{Action: in.Action, Excluded: in.Excluded, Ledger: p.Ledger, PreviousOpening: p.Opening}
-		o := model.AccountBalanceObservation{UserID: userID, AccountID: accountID, AssetID: asset, Source: "statement", AsOf: day, ObservedQuantity: balance, CardResolution: resolution}
+		if err := NoteBalance(ctx, tx, userID, accountID, asset); err != nil {
+			return err
+		}
 		if err := repository.NewBalanceObservationRepository(tx).Insert(ctx, &o); err != nil {
 			return err
 		}
-		if opening != nil && in.Action == "opening" {
-			amount := opening.Amount.Add(p.Difference)
-			result := tx.Model(&model.Transaction{}).Where("id=? AND user_id=? AND updated_at=?", opening.ID, userID, opening.UpdatedAt).Update("amount", amount)
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return ErrDifferenceChanged
-			}
-		}
-		if in.Action == "adjustment" || (in.Action == "opening" && opening == nil) {
-			now := time.Now().UTC()
-			desc := "Confirmed statement adjustment"
-			row := model.Transaction{UserID: userID, AccountID: accountID, AssetID: asset, Source: "system", Kind: model.KindAdjustment, Amount: p.Difference, TransactionDate: day, Description: &desc, CausedByObservationID: &o.ID, AcknowledgedAt: &now}
-			if in.Action == "opening" {
-				desc = "Opening balance"
-				row.Kind = model.KindOpeningBalance
-				row.TransactionDate = earliest
-				row.AcknowledgedAt = nil
-			}
-			if err := repo.Create(ctx, &row); err != nil {
-				return err
-			}
-		}
-		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{UserID: userID, AccountID: accountID, AssetID: asset, Quantity: p.Current.Add(p.Difference)})
+		return RefreshBalance(ctx, tx, userID, accountID, asset)
 	})
 	return p, err
 }

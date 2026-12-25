@@ -2,6 +2,8 @@
 
 Accepted for #869. Replaces the first opening and historical fill rules in [ADR-0023](0023-confirm-reconciliation-differences.md) and the wait in [ADR-0024](0024-first-bank-report.md) for combined Plaid credit card imports. Extends [ADR-0028](0028-linked-card-statements.md) for closed statements. Live reports remain ineligible for adjustment.
 
+[ADR 0051](0051-statements-settle-balances.md) replaces the choice under “Owner confirmation”. The owner still confirms the cutoff.
+
 ## Why
 
 A revolving card can have pending activity throughout the month. Waiting for every charge to clear leaves the owner looking at a sum of imported activity for an indefinite time. Simply lifting the wait counts older transactions twice when the first report already includes them. Replacing the opening on every new report can hide a missing payment.

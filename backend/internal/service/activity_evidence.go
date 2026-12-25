@@ -515,7 +515,14 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				if e.Original.Cash != nil {
 					assets = append(assets, a.PrimaryQuoteAssetID)
 				}
+				settled := !model.IsPortfolioAccountType(a.AccountType)
 				for _, asset := range assets {
+					if settled {
+						if err := NoteBalance(ctx, ts.db, uid, aid, asset); err != nil {
+							return err
+						}
+						continue
+					}
 					if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Original.Date)) || (o == nil && protected) {
 						return ErrDifferenceChanged
 					}
@@ -560,9 +567,13 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
 				e.Outcome, e.Reason = model.SourceBooked, ""
 			}
-			return ts.db.Model(&model.SourceRecord{}).Where("id=?", e.ID).Updates(map[string]any{
+			if err := ts.db.Model(&model.SourceRecord{}).Where("id=?", e.ID).Updates(map[string]any{
 				"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
-			}).Error
+			}).Error; err != nil {
+				return err
+			}
+			// A statement now shows another entry.
+			return ts.refreshPosition(ctx, uid, aid, e.AssetID)
 		}
 		return ErrDifferenceChanged
 	})

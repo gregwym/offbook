@@ -155,8 +155,7 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 
 func (s *Service) recordReportedCash(ctx context.Context, account model.Account, quantity decimal.Decimal) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx),
-			repository.NewPositionRepository(tx), account, &quantity, false)
+		return reconcileCash(ctx, tx, account, &quantity, false)
 	})
 }
 

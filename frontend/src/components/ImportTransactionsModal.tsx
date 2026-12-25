@@ -163,7 +163,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
   const requestMapping = (): Partial<ColumnMapping> | undefined => {
     if (!headers) return flipSign ? { flip_sign: true } : undefined
-    const base = { date: mapping.date, description: mapping.description, flip_sign: flipSign }
+    const base = { date: mapping.date, description: mapping.description, balance: mapping.balance, flip_sign: flipSign }
     return amountShape === 'single'
       ? { ...base, amount: mapping.amount }
       : { ...base, debit: mapping.debit, credit: mapping.credit }
@@ -366,7 +366,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       : !preview ? 'Import'
         : !preview.new_count && !hasObservations && preview.evidence_count ? 'Save evidence'
           : mode === 'ai' && hasObservations ? 'Save statement'
-            : holdingsFile ? 'Save holdings'
+            : holdingsFile ? (preview.positions?.length ? 'Save holdings' : 'Save balance')
               : `Import ${preview.new_count} new`
   const importButton = (
     <button

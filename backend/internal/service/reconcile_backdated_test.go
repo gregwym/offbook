@@ -242,24 +242,24 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A later statement alone cannot establish an opening.
-	if preview.ClosingBalance == nil || preview.ClosingBalance.Effect.Kind != "pending" || !preview.ClosingBalance.Effect.Adjustment.Equal(decimal.NewFromInt(300)) {
-		t.Fatalf("preview = %+v, want adjustment 300 against the older day's ledger", preview.ClosingBalance)
+	// The opening moves back, and one adjustment explains the newer balance.
+	if b := preview.Balance; b == nil || !b.Before.Equal(decimal.NewFromInt(500)) || !b.After.Equal(b.Before) || b.Opening == nil || b.Opening.After.String() != "300" || len(b.Adjustments) != 1 || b.Adjustments[0].After.String() != "200" {
+		t.Fatalf("preview = %+v, want an opening of 300 and an adjustment of 200", preview.Balance)
 	}
 	for range 2 { // re-importing the older statement has no further effect
 		if _, err := svc.ImportStatement(ctx, userID, accountID, statement("300", older), true); err != nil {
 			t.Fatal(err)
 		}
-		assertFold(t, txRepo, userID, accountID, cash, "0")
-		if q := position(t, g); !q.Equal(decimal.NewFromInt(0)) {
-			t.Errorf("position = %s, want 0 (both statements are observations)", q)
+		assertFold(t, txRepo, userID, accountID, cash, "500")
+		if q := position(t, g); !q.Equal(decimal.NewFromInt(500)) {
+			t.Errorf("position = %s, want 500", q)
 		}
 		at, err := txRepo.FoldQuantityThrough(ctx, userID, accountID, cash, older)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !at.Equal(decimal.NewFromInt(0)) {
-			t.Errorf("balance as of older statement = %s, want 0", at)
+		if !at.Equal(decimal.NewFromInt(300)) {
+			t.Errorf("balance as of older statement = %s, want 300", at)
 		}
 	}
 }
@@ -401,13 +401,13 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 
 // TestImportStatement_OlderStatementRowsKeepLaterBalance covers #680 case 2:
 // an older statement's new flows must not move a balance a newer statement
-// already confirmed, whether or not its own closing balance needed a
-// correction. Re-importing it changes nothing.
+// already confirmed, and each day reads as its statement says. Re-importing it
+// changes nothing.
 func TestImportStatement_OlderStatementRowsKeepLaterBalance(t *testing.T) {
 	for _, tc := range []struct {
 		name, olderClosing string
 	}{
-		{"older balance needs a correction", "300"},
+		{"older balance needs an opening", "300"},
 		{"older balance already matches", "-30"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -442,15 +442,15 @@ func TestImportStatement_OlderStatementRowsKeepLaterBalance(t *testing.T) {
 				if wantNew := 1 - i; res.InsertedCount != wantNew {
 					t.Errorf("import %d inserted %d rows, want %d", i+1, res.InsertedCount, wantNew)
 				}
-				assertFold(t, txRepo, userID, accountID, cash, "-30")
+				assertFold(t, txRepo, userID, accountID, cash, "500")
 				var pos model.Position
 				if err := g.Where("account_id = ? AND asset_id = ?", accountID, cash).First(&pos).Error; err != nil {
 					t.Fatalf("position: %v", err)
 				}
-				if !pos.Quantity.Equal(d("-30")) {
-					t.Errorf("position = %s, want -30 including imported flow", pos.Quantity)
+				if !pos.Quantity.Equal(d("500")) {
+					t.Errorf("position = %s, want 500", pos.Quantity)
 				}
-				for day, want := range map[time.Time]string{older: "-30", newer: "-30"} {
+				for day, want := range map[time.Time]string{older: tc.olderClosing, newer: "500"} {
 					if got := historyAt(t, g, userID, cash, day); !got.Equal(d(want)) {
 						t.Errorf("history on %s = %s, want %s", day.Format("2006-01-02"), got, want)
 					}

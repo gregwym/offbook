@@ -41,17 +41,19 @@ type ImportHistoryEntry struct {
 	Version          string          `json:"version,omitempty"`
 	Changes          []OpeningChange `json:"changes,omitempty"`
 	Preserved        int             `json:"preserved,omitempty"`
-	JobID            int64           `json:"job_id"`
-	Source           string          `json:"source"`
-	Extractor        string          `json:"extractor,omitempty"`
-	FileName         string          `json:"file_name,omitempty"`
-	ImportedAt       time.Time       `json:"imported_at"`
-	RowsTotal        int             `json:"rows_total"`
-	RowsImported     int             `json:"rows_imported"`
-	RowsDuplicate    int             `json:"rows_duplicate"`
-	RowsError        int             `json:"rows_error"`
-	RowSum           string          `json:"row_sum,omitempty"`
-	DocTotals        []string        `json:"doc_totals,omitempty"`
+	// Balance is what undoing does to the balance of a cash account.
+	Balance       *BalanceChange `json:"balance,omitempty"`
+	JobID         int64          `json:"job_id"`
+	Source        string         `json:"source"`
+	Extractor     string         `json:"extractor,omitempty"`
+	FileName      string         `json:"file_name,omitempty"`
+	ImportedAt    time.Time      `json:"imported_at"`
+	RowsTotal     int            `json:"rows_total"`
+	RowsImported  int            `json:"rows_imported"`
+	RowsDuplicate int            `json:"rows_duplicate"`
+	RowsError     int            `json:"rows_error"`
+	RowSum        string         `json:"row_sum,omitempty"`
+	DocTotals     []string       `json:"doc_totals,omitempty"`
 	// Reconciled is nil when the document had no total to compare. When false,
 	// Difference is the smallest magnitude gap to any detected total.
 	Reconciled  *bool      `json:"reconciled"`
@@ -257,7 +259,8 @@ func (s *TransactionService) ListImportHistory(ctx context.Context, userID, acco
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
+	account, err := s.fetchOwnedAccount(ctx, userID, accountID)
+	if err != nil {
 		return nil, err
 	}
 	jobs, err := s.jobRepo.ListCompletedByAccount(ctx, userID, accountID, 50)
@@ -276,11 +279,12 @@ func (s *TransactionService) ListImportHistory(ctx context.Context, userID, acco
 	if err != nil {
 		return nil, err
 	}
+	settled := !model.IsPortfolioAccountType(account.AccountType)
 	out := make([]ImportHistoryEntry, 0, len(jobs))
 	for _, j := range jobs {
 		e := historyEntry(j)
 		e.CanUndo = j.UndoneAt == nil && len(j.Reconciliation) > 0
-		if e.CanUndo {
+		if e.CanUndo && !settled {
 			if b := undoBlocker(jobs, claims, j); b != nil && live[j.ID] > 0 {
 				e.CanUndo, e.UndoBlockedBy = false, &b.ID
 			}

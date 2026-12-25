@@ -133,7 +133,7 @@ describe('ReconciliationPage', () => {
     expect(screen.getByRole('button', { name: 'Preview adjustment' })).toBeVisible()
   })
 
-  it.each(['opening', 'adjustment'])('confirms the chosen statement action only after preview (%s)', async action => {
+  it('shows what a statement changes and saves it only after preview', async () => {
     const requests: unknown[] = []
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', balance: '-38',
       card_balance: { posted: '-30', pending: '-8' }, last_observed_balance: '-30' }
@@ -142,7 +142,7 @@ describe('ReconciliationPage', () => {
       http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, statement_status: 'unverified', checkpoints: [] } })),
       http.post('/api/v1/accounts/1/reconciliation/statement', async ({ request }) => {
         requests.push(await request.json())
-        return HttpResponse.json({ data: { opening: '0', ledger: '-30', current: '-38', difference: '-10', closing_day: [], version: 'snapshot' } })
+        return HttpResponse.json({ data: { ledger: '-30', difference: '-10', balance: { before: '-38', after: '-48', adjustments: [{ day: '2026-01-31T00:00:00Z', before: '0', after: '-10' }] }, closing_day: [], version: 'snapshot' } })
       }),
     )
     renderReconciliation()
@@ -151,11 +151,10 @@ describe('ReconciliationPage', () => {
     fireEvent.change(screen.getByLabelText(/Amount owed/), { target: { value: '40' } })
     fireEvent.click(screen.getByText('Preview statement'))
     const save = await screen.findByText('Confirm statement')
-    expect(save).toBeDisabled()
+    expect(screen.getByText('Account balance').closest('dl')).toHaveTextContent(/\$38\.00 → \$48\.00Adjustment · .*\$10\.00/)
     expect(requests).toEqual([{ day: '2026-01-31', balance: '-40', excluded: [] }])
-    fireEvent.click(screen.getByLabelText(action === 'opening' ? /Correct opening/ : /Record an adjustment/))
     fireEvent.click(save)
-    await vi.waitFor(() => expect(requests[1]).toEqual({ day: '2026-01-31', balance: '-40', excluded: [], action, version: 'snapshot' }))
+    await vi.waitFor(() => expect(requests[1]).toEqual({ day: '2026-01-31', balance: '-40', excluded: [], save: true, version: 'snapshot' }))
   })
 
   it.each([201, 409])('requires a preview and reloads after confirmation (%i)', async (status) => {

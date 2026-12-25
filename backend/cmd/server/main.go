@@ -76,6 +76,9 @@ func main() {
 	if _, err := service.RecoverInterruptedImports(context.Background(), repository.NewIngestionJobRepository(gormDB), time.Now().UTC()); err != nil {
 		log.Fatalf("recover interrupted imports: %v", err)
 	}
+	if err := service.SettleStatements(context.Background(), gormDB); err != nil {
+		log.Fatalf("settle statement balances: %v", err)
+	}
 
 	// One price service for the Refresh button and the job, so neither asks again
 	// for what the other got today.

@@ -154,8 +154,8 @@ func TestImportPreviewPostedDate(t *testing.T) {
 		if !ok {
 			t.Fatalf("committed rows %v lack Coffee", byDescription)
 		}
-		if real.PostedDate != nil {
-			t.Errorf("ledger write behavior changed: posted_date = %v, want NULL (no new posting-date persistence)", real.PostedDate)
+		if real.PostedDate == nil || real.PostedDate.Format(time.DateOnly) != "2026-05-18" {
+			t.Errorf("posted-date row ledger posted_date = %v, want 2026-05-18", real.PostedDate)
 		}
 		if got := real.TransactionDate.Format(time.DateOnly); got != "2026-05-15" {
 			t.Errorf("posted-date row ledger transaction_date = %q, want 2026-05-15", got)

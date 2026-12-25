@@ -4,7 +4,7 @@ Offbook is one family's own books: accounts, transactions, holdings, balances an
 
 ## What everything else rests on
 
-1. **The books are the transactions.** The quantity of an asset in an account is the sum of its transactions. `positions` is a stored copy of that sum and can be rebuilt at any time ([ADR 0017](ADR/0017-event-sourced-quantity.md)). A reported balance or a statement is evidence to compare with the books. It is never added to them by itself.
+1. **The books are the transactions.** The quantity of an asset in an account is the sum of its transactions. `positions` is a stored copy of that sum and can be rebuilt at any time ([ADR 0017](ADR/0017-event-sourced-quantity.md)). A reported balance is evidence to compare with the books. Only the balance of a statement changes them by itself, through the opening and one adjustment per period ([ADR 0051](ADR/0051-statements-settle-balances.md)).
 2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The backend does the arithmetic. The frontend turns a string into a number only to show or compare it, in a chart or a budget bar.
 3. **What came in is kept as it came in.** Every bank record and every line of a file is a row in `source_records`, with the entry it stands behind. One entry can have several ([ADR 0049](ADR/0049-source-records.md)). What Offbook made of them can change, for example when an import is withdrawn. Reading the same thing twice changes nothing.
 4. **The owner's decision is final.** Offbook may use what it worked out as a default, a hint, or something it fills in by itself. It never uses it to refuse, change or undo what the owner entered. Only what cannot be written is refused.
@@ -57,6 +57,8 @@ In the frontend, `pages/` put a screen together, `components/<page>/` hold its p
 **From a bank.** `service/plaid` reads each connection hourly, or when asked. The files follow the order of the work: `connections.go`, `accounts.go` (which account is this?), `bank_sync.go` and `bank_import.go`, then the `investment_*.go` files. One connection holds an account and a newer one takes over from an older one ([ADR 0045](ADR/0045-one-connection-per-account.md)). A failed row is set aside and the rest is saved ([ADR 0011](ADR/0011-plaid-sync-partial-success.md)).
 
 **From a file.** CSV is read by ordinary code. A PDF or a photo is sent to the model chosen for statements, once, after the owner agrees ([ADR 0019](ADR/0019-ai-assisted-statement-import.md)). Both produce the same statement lines and the same preview. The preview compares each line with the books, whatever source they came from, so a payment seen twice is booked once ([ADR 0032](ADR/0032-activity-evidence.md)). Confirming writes the entries, their evidence and the receipt together.
+
+**Statements settle the balance.** In a bank, card or loan account, the closing balance of a file sets the opening and at most one adjustment between two statements, whatever order they arrive in ([ADR 0051](ADR/0051-statements-settle-balances.md)).
 
 **By hand.** Transactions, trades and balances. Setting a balance adds an adjustment for the difference, so rule 1 still holds.
 

@@ -93,7 +93,8 @@ func (r *balanceObservationRepo) DeleteByImportJob(ctx context.Context, userID, 
 }
 
 // Compare only the newest report per asset, including every opening and
-// movements through the report's UTC day, just like FoldQuantityThrough. A
+// movements through the report's UTC day, just like FoldQuantityThrough. The
+// ledger of a cash account follows its statements, so they never differ. A
 // linked card is compared as in service.comparedReport.
 type BalanceDifference struct {
 	AccountID, AssetID int64
@@ -103,15 +104,16 @@ type BalanceDifference struct {
 func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID int64) ([]BalanceDifference, error) {
 	var differences []BalanceDifference
 	err := r.db.WithContext(ctx).Raw(`WITH reports AS (
- SELECT o.*, a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL) AS linked_card
+ SELECT o.*, a.account_type NOT IN ('investment','crypto') AND o.source='statement' AS settled,
+  a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL) AS linked_card
  FROM account_balance_observations o JOIN accounts a ON a.id=o.account_id WHERE o.user_id=?
  ), newest AS (
  SELECT DISTINCT ON (account_id,asset_id) * FROM reports
- WHERE NOT linked_card OR source='manual' OR card_resolution IS NOT NULL
+ WHERE NOT linked_card OR source='manual' OR settled
  ORDER BY account_id,asset_id,as_of DESC,id DESC
  ), latest AS (
- SELECT * FROM newest n WHERE NOT linked_card OR card_resolution IS NULL AND NOT EXISTS (
-  SELECT 1 FROM transactions t WHERE t.caused_by_observation_id=n.id AND t.deleted_at IS NULL)
+ SELECT * FROM newest n WHERE NOT settled AND (NOT linked_card OR NOT EXISTS (
+  SELECT 1 FROM transactions t WHERE t.caused_by_observation_id=n.id AND t.deleted_at IS NULL))
  )
  SELECT o.account_id,o.asset_id,o.observed_quantity-COALESCE(SUM(t.amount),0) AS delta
  FROM latest o LEFT JOIN transactions t ON t.user_id=o.user_id AND t.account_id=o.account_id AND t.asset_id=o.asset_id

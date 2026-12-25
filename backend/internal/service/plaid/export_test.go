@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
 // WithOriginals gives the rows of a fake client what the real one keeps of
@@ -65,8 +64,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 			continue
 		}
 		if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx),
-				repository.NewPositionRepository(tx), account, &quantity, model.IsBankAccountType(account.AccountType) && out.productAccess.granted(LinkTransactions))
+			return reconcileCash(ctx, tx, account, &quantity, model.IsBankAccountType(account.AccountType) && out.productAccess.granted(LinkTransactions))
 		}); err != nil {
 			return out, err
 		}

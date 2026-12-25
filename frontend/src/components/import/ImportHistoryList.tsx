@@ -125,6 +125,11 @@ export function ImportHistoryList({
                       ? 'Remove the balances this file reported?'
                       : `Remove this file’s evidence and ${impact?.rows_undone ?? (impact ? 0 : e.rows_imported)} transactions? ${impact?.preserved ?? 0} edited or otherwise supported entries will stay.`}
                   </span>
+                  {impact?.balance && impact.balance.before !== impact.balance.after && (
+                    <span className="text-body">
+                      The account balance goes from <AmountDisplay amount={impact.balance.before} currency={currency} /> to <AmountDisplay amount={impact.balance.after} currency={currency} />.
+                    </span>
+                  )}
                   {impact && <OpeningEffects changes={impact.changes} />}
                   <button
                     type="button"

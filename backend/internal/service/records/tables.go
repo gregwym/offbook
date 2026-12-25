@@ -6,7 +6,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -125,10 +124,21 @@ var tables = []Table{
 			if len(set) == 0 {
 				return nil
 			}
-			return one(s.owned("account_balance_observations", id).Updates(set))
+			if err := one(s.owned("account_balance_observations", id).Updates(set)); err != nil {
+				return err
+			}
+			o, err := s.report(id)
+			if err != nil {
+				return err
+			}
+			return s.settle(balanceKey{o.UserID, o.AccountID, o.AssetID})
 		},
 		delete: func(s *session, id int64, _ reportFields) error {
-			return one(s.owned("account_balance_observations", id).Delete(&model.AccountBalanceObservation{}))
+			o, err := s.report(id)
+			if err != nil {
+				return err
+			}
+			return service.RemoveReport(s.ctx, s.tx, s.userID, o)
 		},
 	}),
 	define("categories", "categories", "The shared category list. Only an administrator can change it.", actions[categoryFields]{

@@ -233,8 +233,8 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	again := save(bank, early)
 	opening("2026-03-01", "700", "950")
 	initialProof := upload(bank, "proof.csv", "Date,Description,Activity,Amount\n2026-02-01,Opening,opening,700\n", false, nil)
-	if len(initialProof.Changes) != 1 || initialProof.Changes[0].Blocked == "" {
-		t.Fatal("unverified earlier opening")
+	if b := initialProof.Balance; len(initialProof.Changes) != 0 || b == nil || b.Before.String() != "950" || b.After.String() != "950" || len(b.Adjustments) != 0 {
+		t.Fatalf("an opening that agrees with the entries changes nothing: %+v", b)
 	}
 	// A later correction invalidates both confirmation and undo previews.
 	url = fmt.Sprintf("/imports/%d/undo", *again.JobID)
@@ -256,20 +256,16 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		t.Fatal(changed)
 	}
 	do("POST", url, fmt.Sprintf(`{"version":%q}`, removal.Version), 409, nil)
-	// A statement's closing number needs a complete, verified interval.
+	// A statement settles the balance by itself.
 	history := newAccount("checking", "500")
+	check(db.Exec("UPDATE account_balance_observations SET as_of='2026-04-01' WHERE account_id=?", history.ID).Error)
 	check(db.Exec("UPDATE transactions SET transaction_date='2026-04-01' WHERE account_id=?", history.ID).Error)
 	statementFile := "Date,Description,Activity,Amount\n2026-04-06,Transport,cash,-20\n2026-04-30,Close,closing,490\n"
-	review = `{"derive":true}`
-	if x := upload(history, "close.csv", statementFile, false, nil); len(x.Changes) != 1 || x.Changes[0].Blocked == "" {
-		t.Fatal("unchecked close changed opening")
+	settled := upload(history, "close.csv", statementFile, false, nil)
+	if b := settled.Balance; b == nil || b.After.String() != "490" || b.Opening != nil || len(b.Adjustments) != 1 || b.Adjustments[0].After.String() != "10" {
+		t.Fatalf("closing balance: %+v", settled.Balance)
 	}
-	review = `{"derive":true,"complete":true}`
-	derived := upload(history, "close.csv", statementFile, false, nil)
-	if len(derived.Changes) != 1 || derived.Changes[0].Blocked != "" || derived.Changes[0].After.String() != "510" {
-		t.Fatal(derived)
-	}
-	review = fmt.Sprintf(`{"derive":true,"complete":true,"version":%q}`, derived.Version)
+	review = fmt.Sprintf(`{"version":%q}`, settled.Version)
 	applied := upload(history, "close.csv", statementFile, true, nil)
 	review = ""
 	if balance(history) != "490" {
@@ -466,7 +462,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		check(db.Exec("UPDATE accounts SET plaid_account_id='probe-fake-linked-card' WHERE id=? AND user_id=?", card.ID, u.ID).Error)
 		check(db.Exec("UPDATE account_balance_observations SET as_of='2026-03-01 00:00:00+00' WHERE account_id=? AND user_id=?", card.ID, u.ID).Error)
 		check(db.Exec("UPDATE transactions SET transaction_date='2026-03-01' WHERE account_id=? AND user_id=? AND kind='opening_balance'", card.ID, u.ID).Error)
-		statement := func(day, amount, action string, exclude []int64) {
+		statement := func(day, amount string, exclude []int64) {
 			t.Helper()
 			route := path(card) + "/reconciliation/statement"
 			req := service.CardStatementInput{Day: day, Balance: amount, Excluded: exclude}
@@ -474,7 +470,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			check(err)
 			var p service.CardStatementPreview
 			do("POST", route, string(body), 200, &p)
-			req.Action, req.Version = action, p.Version
+			req.Save, req.Version = true, p.Version
 			body, err = json.Marshal(req)
 			check(err)
 			do("POST", route, string(body), 200, nil)
@@ -486,101 +482,33 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			check(db.Last(&r, "account_id=? AND user_id=? AND kind='flow'", card.ID, u.ID).Error)
 			return r.ID
 		}
-		statement("2026-03-31", "-1000", "opening", nil)
+		statement("2026-03-31", "-1000", nil)
 		excluded := add("2026-04-30", "-5")
-		statement("2026-04-30", "-1100", "adjustment", []int64{excluded})
+		statement("2026-04-30", "-1100", []int64{excluded})
 		add("2026-05-08", "-45")
-		statement("2026-05-31", "-1150", "match", nil)
+		statement("2026-05-31", "-1150", nil)
 		add("2026-06-01", "-20")
-		var opening, adjustment model.Transaction
-		check(db.First(&opening, "account_id=? AND kind='opening_balance'", card.ID).Error)
-		check(db.First(&adjustment, "account_id=? AND kind='adjustment'", card.ID).Error)
-
-		initial := balance(card)
-		if initial != "-1170" {
-			t.Fatal(initial)
+		reconciling := func() (out string) {
+			t.Helper()
+			var rows []model.Transaction
+			check(db.Where("account_id=? AND kind IN ('opening_balance','adjustment')", card.ID).Order("transaction_date, id").Find(&rows).Error)
+			for _, r := range rows {
+				out += r.TransactionDate.Format("01-02") + " " + r.Amount.String() + ";"
+			}
+			return out
 		}
-		data := func(amount string) string {
-			return "Date,Description,Activity,Amount\n2026-03-01,Start,opening," + amount + "\n"
+		want := "03-01 -950;03-31 -50;04-30 -100;"
+		if balance(card) != "-1170" || reconciling() != want {
+			t.Fatal(balance(card), reconciling())
 		}
-		for _, tc := range []struct {
-			amount, choice, wantAdj, wantCurrent string
-			blocked                              bool
-		}{
-			{"-1060", "", "-100", "-1230", true},
-			{"-1150", "related", "-100", "-1320", true},
-			{"-950", "related", "-100", "-1120", true},
-			{"-1100", "independent", "-100", "-1270", false},
-			{"-1060", "independent", "-100", "-1230", false},
-			{"-1060", "related", "-40", "-1170", false},
-			{"-1100", "related", "0", "-1170", false},
-		} {
-			opts := service.ImportReview{}
-			switch tc.choice {
-			case "related":
-				opts.Related = []int64{adjustment.ID}
-			case "independent":
-				opts.Independent = []int64{adjustment.ID}
-			}
-			send := func(commit bool) service.ImportResult {
-				body, err := json.Marshal(opts)
-				check(err)
-				review = string(body)
-				defer func() { review = "" }()
-				return upload(card, "proof.csv", data(tc.amount), commit, nil)
-			}
-			preview := send(false)
-			if len(preview.Changes) != 1 || balance(card) != initial {
-				t.Fatalf("unexpected preview %+v", preview)
-			}
-			v := preview.Changes[0]
-			if tc.blocked && v.Blocked == "" {
-				t.Errorf("unproven offset should be blocked: %s -> %s, opening %s", v.Adjustments[0].Before, v.Adjustments[0].After, tc.amount)
-				continue
-			}
-			if (v.Blocked != "") != tc.blocked || v.Proposed.String() != tc.wantCurrent || len(v.Adjustments) != 1 || v.Adjustments[0].After.String() != tc.wantAdj || len(v.Effects) != 4 {
-				t.Fatalf("wrong effect %+v case %+v", v, tc)
-			}
-			opts.Version = preview.Version
-			if tc.blocked {
-				saved := send(true)
-				check(db.First(&adjustment, adjustment.ID).Error)
-				if saved.InsertedCount != 0 || balance(card) != initial || adjustment.Amount.String() != "-100" {
-					t.Fatal("blocked preview changed the account or its original adjustment")
-				}
-				undo(card, *saved.JobID)
-				continue
-			}
-			if tc.choice == "related" && tc.wantAdj == "-40" {
-				// Force a failure after the opening update in the isolated transaction.
-				check(db.Exec("ALTER TABLE transactions ADD CONSTRAINT fixture_fail_revision CHECK (id <> " + fmt.Sprint(adjustment.ID) + " OR amount <> -40)").Error)
-				wantUpload = 500
-				send(true)
-				wantUpload = 200
-				check(db.Exec("ALTER TABLE transactions DROP CONSTRAINT fixture_fail_revision").Error)
-				if balance(card) != initial || send(false).Version != preview.Version {
-					t.Fatal("failed group left partial postings or evidence")
-				}
-			}
-			saved := send(true)
-			if balance(card) != tc.wantCurrent {
-				t.Fatal(balance(card))
-			}
-			check(db.First(&adjustment, adjustment.ID).Error)
-			if adjustment.Amount.String() != tc.wantAdj {
-				t.Fatal(adjustment)
-			}
-			if repeat := send(false); repeat.DuplicateCount != 1 || len(repeat.Changes) != 0 {
-				t.Fatal(repeat)
-			}
-			undo(card, *saved.JobID)
-			if balance(card) != initial {
-				t.Fatal("undo", balance(card))
-			}
-			check(db.First(&adjustment, adjustment.ID).Error)
-			if adjustment.Amount.String() != "-100" {
-				t.Fatal(adjustment)
-			}
+		// An earlier start moves the opening, never today's balance.
+		proof := save(card, "Date,Description,Activity,Amount\n2026-03-01,Start,opening,-1060\n")
+		if balance(card) != "-1170" || reconciling() != "02-28 -1060;03-31 60;04-30 -100;" {
+			t.Fatal(balance(card), reconciling())
+		}
+		undo(card, *proof.JobID)
+		if balance(card) != "-1170" || reconciling() != want {
+			t.Fatal("undo", balance(card), reconciling())
 		}
 	}
 

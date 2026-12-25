@@ -312,9 +312,8 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if prev.ClosingBalance == nil || !prev.ClosingBalance.Reported.Equal(want) ||
-				!prev.ClosingBalance.Effect.Adjustment.Equal(want.Add(decimal.NewFromInt(30))) {
-				t.Fatalf("preview = %+v, want reported %s and adjustment %s", prev.ClosingBalance, want, want.Add(decimal.NewFromInt(30)))
+			if prev.ClosingBalance == nil || !prev.ClosingBalance.Reported.Equal(want) || prev.Balance == nil || !prev.Balance.After.Equal(want) || len(prev.Balance.Adjustments) != 0 {
+				t.Fatalf("preview = %+v %+v, want balance %s", prev.ClosingBalance, prev.Balance, want)
 			}
 			txRepo := repository.NewTransactionRepository(g)
 			cash := usdID(t, g, accountID)
@@ -322,13 +321,13 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 				if _, err := svc.ImportStatement(ctx, userID, accountID, ext, true); err != nil {
 					t.Fatal(err)
 				}
-				assertFold(t, txRepo, userID, accountID, cash, "-30")
+				assertFold(t, txRepo, userID, accountID, cash, tc.closing)
 				var pos model.Position
 				if err := g.Where("account_id = ? AND asset_id = ?", accountID, cash).First(&pos).Error; err != nil {
 					t.Fatalf("position: %v", err)
 				}
-				if !pos.Quantity.Equal(decimal.NewFromInt(-30)) {
-					t.Errorf("position = %s, want %s", pos.Quantity, "-30")
+				if !pos.Quantity.Equal(want) {
+					t.Errorf("position = %s, want %s", pos.Quantity, want)
 				}
 			}
 			var obs []model.AccountBalanceObservation
@@ -340,11 +339,12 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 					t.Errorf("observation = %s, want %s", o.ObservedQuantity, want)
 				}
 			}
-			var reconciling int64
-			g.Model(&model.Transaction{}).Where("account_id = ? AND kind IN ?", accountID,
-				[]string{model.KindOpeningBalance, model.KindAdjustment}).Count(&reconciling)
-			if reconciling != 0 {
-				t.Errorf("reconciling rows = %d, want 0 (observations only)", reconciling)
+			var rows []model.Transaction
+			if err := g.Where("account_id = ? AND kind IN ?", accountID, []string{model.KindOpeningBalance, model.KindAdjustment}).Find(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || rows[0].Kind != model.KindOpeningBalance || !rows[0].Amount.Equal(want.Add(decimal.NewFromInt(30))) {
+				t.Errorf("reconciling rows = %+v, want one opening", rows)
 			}
 		})
 	}
