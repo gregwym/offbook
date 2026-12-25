@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { keepScroll } from '../lib/keptScroll'
 
 const widths = {
   md: 'md:max-w-[29.75rem]',
@@ -46,6 +47,7 @@ export function ModalShell({
   size = 'md',
   look = 'drawer',
   headerExtra,
+  place,
   'aria-label': ariaLabel,
 }: {
   title: ReactNode
@@ -59,6 +61,9 @@ export function ModalShell({
   look?: keyof typeof looks
   // Goes under the title and stays in view, such as steps or a search box.
   headerExtra?: ReactNode
+  // Names the history entry the sheet belongs to, so the way back to it finds
+  // it scrolled as it was.
+  place?: string
   'aria-label'?: string
 }) {
   const titleID = useId()
@@ -67,6 +72,10 @@ export function ModalShell({
   const [opener] = useState(() => document.activeElement as HTMLElement | null)
   const latest = useRef({ onClose, closeDisabled })
   useEffect(() => { latest.current = { onClose, closeDisabled } })
+
+  useLayoutEffect(() => {
+    if (place && panel.current) return keepScroll(`sheet:${place}`, panel.current)
+  }, [place])
 
   useEffect(() => {
     const id = Symbol('sheet')

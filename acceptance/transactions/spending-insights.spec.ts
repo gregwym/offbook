@@ -57,7 +57,13 @@ test.describe('insights spending band', () => {
     const bar = details.getByRole('listitem').filter({ hasText: 'Groceries' }).locator('.meter > span')
     const w = await bar.evaluate((el) => (el as HTMLElement).getBoundingClientRect().width)
     expect(w, 'groceries bar has width').toBeGreaterThan(0)
-    await details.getByRole('button', { name: 'Close' }).click()
+    // A tap shows at once: the next one may follow before the page has drawn.
+    const gone = await details.getByRole('button', { name: 'Close' }).evaluate(async (el) => {
+      ;(el as HTMLElement).click()
+      await Promise.resolve()
+      return !el.isConnected
+    })
+    expect(gone, 'closed within the tap').toBe(true)
     // The 500 move filed under Transfer is not spending.
     await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).toContainText('Spending$130.00')
     await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).not.toContainText('Spending$630.00')

@@ -315,6 +315,26 @@ describe('InsightsPage time period', () => {
     expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$500.00')
   })
 
+  it('opens on the day in the address once the points arrive', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const kind = (value: string) => [{ kind: 'fiat', value, percentage: 100, complete: true }]
+    server.use(http.get('*/dashboard/net-worth', async () => {
+      await gate
+      return json([
+        { date: '2026-08-31', total: '1000.00', complete: true, by_kind: kind('1000.00') },
+        { date: '2026-09-15', total: '1200.00', complete: true, by_kind: kind('1200.00') },
+        { date: '2026-09-30', total: '1500.00', complete: true, by_kind: kind('1500.00') },
+      ])
+    }))
+    renderPage(<InsightsPage />, '/insights?period=last-month&detail=net-worth&day=2026-09-15')
+    const details = await screen.findByRole('dialog')
+    expect(within(details).queryByRole('slider')).toBeNull()
+    release()
+    expect(await within(details).findByRole('slider')).toHaveAttribute('aria-valuetext', 'Sep 15, 2026: $1,200.00')
+    expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$200.00')
+  })
+
   it('says which cards could not be read instead of calling them empty, and reads them again', async () => {
     const boom = () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
     let fail = true

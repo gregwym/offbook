@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { Plus, Upload } from 'lucide-react'
+import { useLocation, useNavigationType } from 'react-router-dom'
 import { useStore } from 'zustand'
 import { listTransactionTags } from '../api/transactions'
 import { DeleteTransactionDialog } from '../components/DeleteTransactionDialog'
 import { EditDetailsModal } from '../components/EditDetailsModal'
+import { BackLink } from '../components/BackLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { LoadFailed } from '../components/LoadFailed'
 import { NewCategoryDialog } from '../components/NewCategoryDialog'
@@ -31,13 +33,14 @@ import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
 import { isBrokerage } from '../lib/accountActions'
+import { useOrigin } from '../lib/origin'
 import { mapByID, tradePartners, tradeSides, transactionCount, uncounted } from '../lib/transactionRows'
 import { txDisplayName } from '../lib/txName'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
-import { createTransactionsStore, useTransactionsStore } from '../store/transactionsStore'
+import { createTransactionsStore, useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import type { Account } from '../types/account'
 import type { CreateRuleInput } from '../types/categorizationRule'
 import type { Category } from '../types/category'
@@ -54,15 +57,41 @@ type Dialog =
   | { kind: 'category'; name: string; apply: (category: Category) => void }
 
 // TransactionsPage lists every transaction, or those of one account or asset
-// when `scope` is set.
+// when `scope` is set. A step through the history or a link between the user's
+// own list and one behind a spending figure opens the other list.
 export function TransactionsPage({ scope }: { scope?: Scope }) {
-  const [store] = useState(() => scope
+  const { key, search } = useLocation()
+  const type = useNavigationType()
+  const spending = isSpending(search)
+  const [at, setAt] = useState({ key, spending, list: 0 })
+  let { list } = at
+  if (key !== at.key) {
+    if (type !== 'REPLACE' && (spending || at.spending)) list++
+    setAt({ key, spending, list })
+  }
+  return <TransactionList key={list} scope={scope} />
+}
+
+const isSpending = (search: string) => new URLSearchParams(search).get('spending') === '1'
+
+function TransactionList({ scope }: { scope?: Scope }) {
+  const { key, search } = useLocation()
+  // A list opened from a spending figure has its own store, so the user's own
+  // filters and page are still there afterwards. So has one account's list.
+  const [store] = useState(() => visitedLists.get(key) ?? (scope
     ? createTransactionsStore({
         account_id: scope.account.id,
         asset_id: scope.assetId,
         group_trades: scope.assetId === undefined && isBrokerage(scope.account),
       })
-    : useTransactionsStore)
+    : isSpending(search) ? createTransactionsStore({}) : useTransactionsStore))
+  useEffect(() => { if (store !== useTransactionsStore) visitedLists.set(key, store) }, [key, store])
+  // The way back leads to the page of the list that was left. Any other visit
+  // starts at the first one.
+  const returning = useNavigationType() === 'POP'
+  const [startOver] = useState(!returning)
+  useLayoutEffect(() => { if (startOver) store.setState({ page: 0 }) }, [store, startOver])
+  const origin = useOrigin()
   const {
     transactions, total, spendTotal, loading, error, filter, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
@@ -228,6 +257,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
 
   return (
     <div>
+      {origin && !scope && <BackLink to={origin.path} label={origin.label} />}
       {scope ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="card-title">Transactions <span className="ml-1 text-sm font-normal text-sub">{total}</span></h2>

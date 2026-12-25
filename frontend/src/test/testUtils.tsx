@@ -12,7 +12,7 @@ import { useCategoriesStore } from '../store/categoriesStore'
 import { useHouseholdStore } from '../store/householdStore'
 import { useRulesStore } from '../store/rulesStore'
 import { useScopeStore } from '../store/scopeStore'
-import { useTransactionsStore } from '../store/transactionsStore'
+import { useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import { SCOPE_PERSONAL } from '../types/scope'
 
 // renderPage mounts a page component the way AppShell would — inside a
@@ -48,6 +48,7 @@ export function resetStores() {
   useAssetsStore.setState({ assets: [], loaded: false, loading: false, error: null })
   useCategoriesStore.setState({ categories: [], loaded: false, loading: false, error: null })
   useRulesStore.setState({ rules: [], loaded: false, loading: false, error: null, code: null })
+  visitedLists.clear()
   useTransactionsStore.setState({
     transactions: [],
     total: 0,

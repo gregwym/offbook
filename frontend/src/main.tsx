@@ -9,7 +9,9 @@ initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
+    {/* What is open is in the address. A tap changes it at once, so the next
+        tap never lands on the page as it was. */}
+    <BrowserRouter useTransitions={false}>
       <App />
     </BrowserRouter>
   </StrictMode>,

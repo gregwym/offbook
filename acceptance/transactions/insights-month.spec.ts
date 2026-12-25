@@ -165,8 +165,11 @@ test.describe('insights spending month', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    // The merchant figure opens the same month too.
+    // The merchant figure opens the same month too. The way back finds the
+    // details still open.
     await page.goBack()
+    await expect(details).toContainText(lastMonth)
+    await details.getByRole('button', { name: 'Close' }).click()
     await show('Merchants')
     await expect(row('Month Airline')).toContainText('410.25')
     await row('Month Airline').getByRole('link', { name: 'Month Airline transactions' }).click()

@@ -1,8 +1,10 @@
 // useScopedBudgets loads and edits the budgets of the active book (see
 // README.md), for the current periods or for one past month (#577).
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { createBudget, deleteBudget, getBudgetSummary, listBudgets, listBudgetSpend, updateBudget } from '../api/budgets'
 import { errMsg } from '../lib/errors'
+import { currentMonth } from '../lib/month'
 import type { Budget, BudgetMonthSummary, BudgetPeriod, BudgetSpend } from '../types/budget'
 import type { Scope } from '../types/scope'
 import { useBook } from './useBook'
@@ -55,7 +57,9 @@ export function useScopedBudgets(): UseScopedBudgets {
   const [summaryFailed, setSummaryFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [month, setMonth] = useState<string | null>(null)
+  // In the address, so the way back from a budget's transactions keeps it.
+  const [params, setParams] = useSearchParams()
+  const month = pastMonth(params.get('month'))
 
   const show = useCallback((next: Loaded) => {
     setRead(next)
@@ -108,8 +112,13 @@ export function useScopedBudgets(): UseScopedBudgets {
     // figures under the new month's label while it fetches.
     setMonth: useCallback((next) => {
       setLoading(true)
-      setMonth(next)
-    }, []),
+      setParams((now) => {
+        const at = new URLSearchParams(now)
+        if (next) at.set('month', next)
+        else at.delete('month')
+        return at
+      }, { replace: true })
+    }, [setParams]),
     rows: read?.rows ?? NONE,
     loaded: read != null,
     spendFailed: read?.spendFailed ?? false,
@@ -138,6 +147,10 @@ async function load(scope: Scope, month: string | null): Promise<Loaded> {
   const spendOf = new Map((spend ?? []).filter((s) => s.is_active).map((s) => [s.budget_id, s]))
   return { rows: budgets.map((b) => ({ ...b, spend: spendOf.get(b.id) ?? null })), spendFailed: spend == null, summary }
 }
+
+// pastMonth reads a month before this one.
+const pastMonth = (month: string | null) =>
+  month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month < currentMonth() ? month : null
 
 // lastDayOfMonth turns YYYY-MM into its last calendar day, YYYY-MM-DD — the
 // reference date for a past month's budget periods.

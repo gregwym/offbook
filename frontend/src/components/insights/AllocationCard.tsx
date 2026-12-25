@@ -6,9 +6,9 @@ import { AccountBalance } from '../AccountBalance'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
 import { ShareBar } from '../charts/ShareBar'
-import { ModalShell } from '../ModalShell'
 import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
+import { DetailSheet } from './DetailSheet'
 import { KindTable } from './NetWorthCard'
 import type { PeriodView } from './view'
 
@@ -51,7 +51,7 @@ function Allocation({ data }: { data: InsightsData }) {
 export function AllocationDetail({ data, view, onClose }: { data: InsightsData; view: PeriodView; onClose: () => void }) {
   const invested = data.accounts.filter((a) => a.account_type === 'investment' || a.account_type === 'crypto')
   return (
-    <ModalShell title="Asset allocation" onClose={onClose} dismissable>
+    <DetailSheet title="Asset allocation" onClose={onClose}>
       <div className="sheet-body">
         <h3 className="mb-2 text-sm font-semibold">Today</h3>
         <Allocation data={data} />
@@ -71,6 +71,6 @@ export function AllocationDetail({ data, view, onClose }: { data: InsightsData; 
         )}
         <KindTable data={data} view={view} caption={view.report && `Change by asset class, ${view.report.period.label}`} />
       </div>
-    </ModalShell>
+    </DetailSheet>
   )
 }

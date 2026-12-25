@@ -14,14 +14,15 @@ import {
   UsersRound,
   Wallet,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useState } from 'react'
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { HouseholdJoinModal } from './HouseholdJoinModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
 import { ReconnectBanner } from './ReconnectBanner'
 import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
+import { keepScroll } from '../lib/keptScroll'
 import { bookForPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
@@ -58,7 +59,8 @@ export function AppShell() {
   const user = useAuthStore((s) => s.user)
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, key } = useLocation()
+  const returning = useNavigationType() === 'POP'
 
   // The URL names the book this page belongs to. A household URL is usable
   // only when /me/scope lists the household book AND gives its id; everyone
@@ -68,9 +70,14 @@ export function AppShell() {
   const householdUnavailable = routeScope === SCOPE_HOUSEHOLD && !householdAllowed
   const effective: Scope = householdUnavailable ? SCOPE_PERSONAL : routeScope
 
+  // Another page starts at the top. The way back leads to where it was left.
+  const last = useRef<string>(null)
   useLayoutEffect(() => {
-    if (!window.location.hash) window.scrollTo(0, 0)
-  }, [pathname])
+    if (last.current !== pathname && !returning && !window.location.hash) window.scrollTo(0, 0)
+    last.current = pathname
+    return keepScroll(key, document.scrollingElement ?? document.documentElement, window)
+  }, [pathname, key, returning])
+  useEffect(() => { window.history.scrollRestoration = 'manual' }, [])
 
   useEffect(() => {
     if (!hydrated) {

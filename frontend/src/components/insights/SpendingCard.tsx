@@ -8,19 +8,12 @@ import { AmountDisplay } from '../AmountDisplay'
 import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryIcon } from '../CategoryIcon'
 import { Donut } from '../charts/Donut'
-import { ModalShell } from '../ModalShell'
 import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
+import { DetailSheet } from './DetailSheet'
 import { PeriodFailed } from './PeriodFailed'
-import { comparable, type PeriodView, whileLoading } from './view'
-
-const VIEWS = [
-  { value: 'categories', label: 'Categories' },
-  { value: 'merchants', label: 'Merchants' },
-  { value: 'trend', label: 'Trend' },
-] as const
-export type SpendingView = (typeof VIEWS)[number]['value']
+import { comparable, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView; tab: SpendingView; onTab: (tab: SpendingView) => void }
 
@@ -33,7 +26,7 @@ export function SpendingCard({ onOpen, ...props }: Props & { onOpen: () => void 
         title="Spending"
         detail={{ label: 'Spending details', onOpen }}
       >
-        <Segmented label="Spending view" value={tab} options={VIEWS} onChange={onTab} />
+        <Segmented label="Spending view" value={tab} options={SPENDING_VIEWS} onChange={onTab} />
       </CardHeader>
       <Body {...props} onMore={onOpen} />
       <CardFoot>
@@ -48,16 +41,15 @@ export function SpendingDetail({ onClose, picker, ...props }: Props & { picker: 
   const { data, view, tab, onTab } = props
   const total = totalOf(view)
   return (
-    <ModalShell
+    <DetailSheet
       title="Spending"
       sub={view.period.label}
       onClose={onClose}
-      dismissable
       size="lg"
       headerExtra={
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           {picker}
-          <Segmented label="Spending view" value={tab} options={VIEWS} onChange={onTab} />
+          <Segmented label="Spending view" value={tab} options={SPENDING_VIEWS} onChange={onTab} />
         </div>
       }
     >
@@ -73,7 +65,7 @@ export function SpendingDetail({ onClose, picker, ...props }: Props & { picker: 
         )}
         <Body {...props} />
       </div>
-    </ModalShell>
+    </DetailSheet>
   )
 }
 

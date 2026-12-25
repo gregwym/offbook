@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import type { TransactionListFilter } from '../api/transactions'
 import { isBrokerage } from '../lib/accountActions'
 import type { Account } from '../types/account'
@@ -20,17 +20,18 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
   apply: (filter: TransactionListFilter) => void
 }) {
   const [params, setParams] = useSearchParams()
-  // An empty value removes the parameter.
+  // The entry also holds the way back to where the list was opened from.
+  const { state } = useLocation()
+  // An empty value removes the parameter. Without a change the entry stays the
+  // same one, so its scroll position is still known.
   const setURL = useCallback((changes: Record<string, string>) => {
-    setParams((prev) => {
-      const next = new URLSearchParams(prev)
-      for (const [key, value] of Object.entries(changes)) {
-        if (value) next.set(key, value)
-        else next.delete(key)
-      }
-      return next.toString() === prev.toString() ? prev : next
-    }, { replace: true })
-  }, [setParams])
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value)
+      else next.delete(key)
+    }
+    if (next.toString() !== params.toString()) setParams(next, { replace: true, state })
+  }, [params, setParams, state])
 
   const digits = (key: string) => {
     const value = params.get(key) ?? ''
@@ -43,8 +44,9 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
   const spending = !scoped && params.get('spending') === '1'
   const merchant = spending ? params.get('merchant') ?? '' : ''
 
-  // A drill-down link brings its own category and dates.
-  const [initial] = useState(() => spending
+  // A drill-down link brings its own category and dates. Found again, the list
+  // has what the user made of them.
+  const [initial] = useState(() => spending && !remembered.spending
     ? { category: params.get('category_id') ?? '', from: params.get('from') ?? '', to: params.get('to') ?? '', search: '', tag: '' }
     : {
         category: remembered.category_id === undefined ? '' : String(remembered.category_id),
@@ -58,7 +60,7 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
   const search = useDebounce(searchInput, 300)
   // The subcategories a group budget counts come with the link's category.
   // Picking another category drops them.
-  const [linkedSubcategories] = useState(() => spending
+  const [linkedSubcategories] = useState(() => remembered.spending ? remembered.subcategory_ids ?? [] : spending
     ? (params.get('subcategory_ids') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0)
     : [])
   const subcategoryIDs = useMemo(

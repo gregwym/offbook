@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChartLine, Ellipsis, FileStack, Pencil, Scale, Upload, Wallet, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { useOriginState } from '../../lib/origin'
 import { accountReconciliationHref, canUpdateBalance, isBrokerage } from '../../lib/accountActions'
 import { useAccountsStore } from '../../store/accountsStore'
 import type { Account } from '../../types/account'
@@ -23,6 +24,7 @@ export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect }
   onSelect: (action: AccountAction) => void
 }) {
   const navigate = useNavigate()
+  const state = useOriginState()
   const item = (key: AccountAction, icon: LucideIcon, text: string) => ({ key, label: <Line icon={icon} text={text} />, onSelect: () => onSelect(key) })
   return (
     <Menu
@@ -34,7 +36,7 @@ export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect }
         ...(isBrokerage(account) ? [item('trade', ChartLine, 'Record trade')] : []),
         ...(canUpdateBalance(account) ? [item('balance', Wallet, 'Update balance')] : []),
         item('import', Upload, 'Import transactions'),
-        { key: 'reconcile', label: <Line icon={Scale} text="Reconciliation" />, onSelect: () => navigate(accountReconciliationHref(account.id)) },
+        { key: 'reconcile', label: <Line icon={Scale} text="Reconciliation" />, onSelect: () => navigate(accountReconciliationHref(account.id), { state }) },
         ...(account.plaid_item_id ? [item('sources', FileStack, 'Sources')] : []),
         item('edit', Pencil, 'Edit account'),
       ].filter((i) => !shown.some((s) => s === i.key))}
