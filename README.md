@@ -20,6 +20,10 @@ docker compose up --build
 
 Open [Offbook](http://localhost:5173) to set up the first administrator. Check [backend health](http://localhost:8000/api/v1/health). The default Compose stack publishes ports on the host. Use it on a trusted development network.
 
+## Install on a phone
+
+Open your Offbook address in the phone's browser, then add it to the home screen. On an iPhone, use Safari: **Share**, then **Add to Home Screen**, and leave **Open as Web App** on if it is shown. On Android, use Chrome: **Add to Home screen** in the menu, which needs an HTTPS address. Offbook then opens full screen with its own icon. You may have to sign in there once, even if the browser is signed in. It still needs a connection to your server.
+
 ## Import bank and credit card transactions
 
 In **Accounts**, open **Import** for the account on the statement. Choose a CSV and preview it. Match the date, description and signed amount, or choose separate debit and credit columns. Check a purchase and a refund against the original file before saving.
