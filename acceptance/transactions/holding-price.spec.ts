@@ -57,6 +57,13 @@ test.describe('holding prices', () => {
     await expect(row).not.toContainText('Oldest price')
     await testInfo.attach('accounts-priced', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
+    // 2 × 50.25 less the 60 paid.
+    await page.goto(`/accounts/${acct.data.id}/holdings`)
+    await expect(page.getByText('since bought')).toContainText('+$40.50 (67.5%)')
+    await expect(page.getByRole('row').filter({ hasText: symbol })).toContainText('+$40.50 (67.5%)')
+    await expectNoOverflow(page)
+    await testInfo.attach('holdings-gain', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+
     const accounts = (await get(cookie, '/accounts')).data as { id: number; balance_complete: boolean; unpriced_assets: unknown[] }[]
     const a = accounts.find((x) => x.id === acct.data.id)!
     expect(a.balance_complete).toBe(true)

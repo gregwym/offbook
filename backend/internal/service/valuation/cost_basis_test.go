@@ -323,4 +323,28 @@ func TestRecompute_TransferInOut_QuantityOnly(t *testing.T) {
 	if res.HasCostBasis {
 		t.Error("HasCostBasis = true, want false (no priced source)")
 	}
+
+	// Buying more says nothing about the first 5; selling everything starts over.
+	day := func(m time.Month) time.Time { return time.Date(2026, m, 1, 0, 0, 0, 0, time.UTC) }
+	usd := testutil.LookupUSDAssetID(t, g)
+	for _, step := range []struct {
+		kind            string
+		quantity, price int64
+		month           time.Month
+		known           bool
+		cost            int64
+	}{
+		{"buy", 5, 100, time.February, false, 0},
+		{"sell", 10, 120, time.March, false, 0},
+		{"buy", 2, 50, time.April, true, 100},
+	} {
+		createPair(t, g, userID, accountID, aapl, usd, step.kind, decimal.NewFromInt(step.quantity), decimal.NewFromInt(step.price), day(step.month))
+		res, err := valuation.Recompute(ctx, repository.NewTransactionRepository(g), repository.NewPriceRepository(g), userID, accountID, aapl, usd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Quantity.IsZero() && (res.HasCostBasis != step.known || !res.CostBasis.Equal(decimal.NewFromInt(step.cost))) {
+			t.Errorf("after %s in %s: cost = %s (known %v), want %d (%v)", step.kind, step.month, res.CostBasis, res.HasCostBasis, step.cost, step.known)
+		}
+	}
 }

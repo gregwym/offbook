@@ -234,3 +234,26 @@ it('expands Plaid quantities, previews a cross-symbol match and restores automat
     { id: 81, as_of: source.as_of, previous: 22, asset_id: 0 },
   ])
 })
+
+it('shows what a holding cost and how far it has moved, only where the cost is known', async () => {
+  const portfolio = {
+    ...account1, account_type: 'investment',
+    holdings_gain: { cost: '80', gain: '20', unknown: 1 },
+    positions: [
+      { asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100', cost: '80', gain: '20' },
+      { asset_id: 24, symbol: 'GIFT', kind: 'equity', quantity: '1', value: '30' },
+    ],
+  }
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })),
+    http.get('/api/v1/transactions', () => HttpResponse.json({ data: [], meta: { total: 0 } })),
+  )
+  openAccount('/accounts/1/holdings')
+  expect(await screen.findByText(/since bought/)).toHaveTextContent('+$20.00 (25.0%) since bought · 1 without a known cost left out')
+  expect(screen.getByRole('link', { name: /^SYN/ }).closest('[role=row]')).toHaveTextContent('+$20.00 (25.0%)')
+  expect(screen.getByRole('link', { name: /^GIFT/ }).closest('[role=row]')).not.toHaveTextContent('%')
+
+  fireEvent.click(screen.getByRole('link', { name: /^SYN/ }))
+  expect(await screen.findByText('Gain since bought')).toBeVisible()
+  expect(screen.getByLabelText('Holding')).toHaveTextContent('Cost$80.00')
+})

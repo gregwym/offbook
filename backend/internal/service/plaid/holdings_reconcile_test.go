@@ -59,7 +59,7 @@ func (f *fakePlaidClient) ResetSandboxItemLogin(context.Context, string) error {
 // seedHoldingsFixture provisions a user + brokerage account + AAPL
 // asset + a starting AAPL position of 10 shares, and returns the
 // plaid item so the test can call SyncHoldings.
-func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) (svc *plaidsvc.Service, userID int64, accountID int64, aaplID int64, item *model.PlaidItem) {
+func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal, edit ...func(*plaidsvc.PlaidHolding)) (svc *plaidsvc.Service, userID int64, accountID int64, aaplID int64, item *model.PlaidItem) {
 	t.Helper()
 	userID = seedPlaidTestUser(t, g)
 	usdID := testutil.LookupUSDAssetID(t, g)
@@ -124,6 +124,10 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 				},
 			},
 		},
+	}
+
+	for _, f := range edit {
+		f(&fake.holdings.Holdings[0])
 	}
 
 	// Persist a Plaid item so the service can find the access token.
@@ -301,5 +305,51 @@ func TestSyncHoldings_DriftAfterAnchorStaysPending(t *testing.T) {
 		Where("user_id = ? AND kind = ?", userID, model.KindOpeningBalance).Count(&openings)
 	if openings != 1 {
 		t.Errorf("opening_balance rows = %d, want 1 (the pre-existing anchor only)", openings)
+	}
+}
+
+// A reported cost is kept only while it is in the owner's currency and covers
+// exactly the units in the ledger; anything else would show a wrong gain.
+func TestSyncHoldings_CostCoversTheLedgerInTheOwnersCurrency(t *testing.T) {
+	g := openPlaidTestDB(t)
+	var reported *plaidsvc.PlaidHolding
+	svc, userID, accountID, aaplID, item := seedHoldingsFixture(t, g, decimal.NewFromInt(8), func(h *plaidsvc.PlaidHolding) {
+		h.CostBasis = decimal.NewFromInt(1000)
+		reported = h
+	})
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.AccountBalanceObservation{})
+	})
+	sync := func() *decimal.Decimal {
+		t.Helper()
+		if _, err := svc.SyncHoldings(context.Background(), userID, item.PlaidItemID); err != nil {
+			t.Fatalf("SyncHoldings: %v", err)
+		}
+		var pos model.Position
+		if err := g.Where("account_id = ? AND asset_id = ?", accountID, aaplID).First(&pos).Error; err != nil {
+			t.Fatalf("load position: %v", err)
+		}
+		return pos.CostBasis
+	}
+	want := func(when string, got *decimal.Decimal, cost int64) {
+		t.Helper()
+		if got == nil || !got.Equal(decimal.NewFromInt(cost)) {
+			t.Fatalf("%s: cost = %v, want %d", when, got, cost)
+		}
+	}
+
+	want("matching report", sync(), 1000)
+
+	reported.Quantity, reported.CostBasis = decimal.NewFromInt(6), decimal.NewFromInt(700)
+	if got := sync(); got != nil {
+		t.Fatalf("report of 6 against a ledger of 8: cost = %v, want unknown", got)
+	}
+
+	reported.Quantity, reported.CostBasis = decimal.NewFromInt(8), decimal.NewFromInt(900)
+	want("reports match again", sync(), 900)
+
+	reported.IsoCurrencyCode = "CAD"
+	if got := sync(); got != nil {
+		t.Fatalf("cost in another currency = %v, want unknown", got)
 	}
 }

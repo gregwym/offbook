@@ -531,4 +531,41 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 			}
 		})
 	}
+
+	// A gain needs the cost of every unit, so it goes when units come without one.
+	for _, step := range []struct{ quantity, cost, wantCost, wantGain string }{
+		{"2", "", "", ""},
+		{"2", "60", "60", "40.5"},
+		{"2", "", "60", "40.5"},
+		{"3", "", "", ""},
+		{"4", "250", "250", "-49"},
+	} {
+		position := &model.Position{UserID: userID, AccountID: acct.ID, AssetID: asset.ID, Quantity: decimal.RequireFromString(step.quantity)}
+		if step.cost != "" {
+			cost := decimal.RequireFromString(step.cost)
+			position.CostBasis = &cost
+		}
+		if err := repository.NewPositionRepository(g).Upsert(ctx, position); err != nil {
+			t.Fatal(err)
+		}
+		text := func(d *decimal.Decimal) string {
+			if d == nil {
+				return ""
+			}
+			return d.String()
+		}
+		r := get(t)
+		if g := r.HoldingsGain; (g == nil) != (step.wantGain == "") || (g != nil && (g.Gain.String() != step.wantGain || g.Cost.String() != step.wantCost || g.Unknown != 0)) {
+			t.Errorf("holdings gain = %+v, want %s on %s", g, step.wantGain, step.wantCost)
+		}
+		for _, p := range *r.Positions {
+			want := [2]string{step.wantCost, step.wantGain}
+			if p.Kind == model.AssetKindFiat {
+				want = [2]string{}
+			}
+			if got := [2]string{text(p.Cost), text(p.Gain)}; got != want {
+				t.Errorf("%s of %s with cost %q: cost and gain = %v, want %v", step.quantity, p.Symbol, step.cost, got, want)
+			}
+		}
+	}
 }

@@ -22,8 +22,9 @@ var errNoRate = errors.New("cost basis: no FX rate for trade date")
 // user's primary currency.
 //
 // HasCostBasis is false when no trade contributed to the running cost
-// basis, or when one of them has no exchange rate for its date. Callers
-// then store position.cost_basis as NULL: unknown.
+// basis, when some of the units came without a price, or when a trade has no
+// exchange rate for its date. Callers then store position.cost_basis as NULL:
+// unknown.
 type RecomputeResult struct {
 	Quantity     decimal.Decimal
 	CostBasis    decimal.Decimal
@@ -39,9 +40,9 @@ type RecomputeResult struct {
 //     cost_basis += |cash_leg.amount| × fx(cash_asset → primary, trade_date)
 //   - Sell (security leg amount < 0, paired cash leg):
 //     cost_basis -= (cost_basis / quantity_before) × |sold_qty|
-//   - Unpaired inflow (transfer in, dividend-as-shares): quantity++,
-//     cost basis is unknown for the added units — leave running basis
-//     untouched; the per-unit basis dilutes naturally on the next sell.
+//   - Unpaired inflow (transfer in, dividend-as-shares): quantity++. What
+//     the added units cost is unknown, and so is the cost of the holding
+//     until all of it is gone.
 //   - Unpaired outflow (transfer out): proportional cost-basis removal,
 //     same shape as a sell.
 //
@@ -79,10 +80,14 @@ func Recompute(
 	cb := decimal.Zero
 	hasCB := false
 	noRate := false
+	unpriced := false // some of the units held came without a price
 
 	for _, t := range txns {
 		if t.Amount.IsZero() {
 			continue
+		}
+		if qty.IsZero() {
+			cb, hasCB, unpriced = decimal.Zero, false, false
 		}
 		// Paired trade — try to derive a priced cash leg.
 		if t.TransferPairID != nil {
@@ -131,10 +136,13 @@ func Recompute(
 				cb = decimal.Zero
 			}
 		}
+		if t.Amount.IsPositive() {
+			unpriced = true
+		}
 		qty = qty.Add(t.Amount)
 	}
 
-	if noRate {
+	if noRate || (unpriced && !qty.IsZero()) {
 		return RecomputeResult{Quantity: qty}, nil
 	}
 

@@ -531,6 +531,14 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 	if err != nil {
 		return fmt.Errorf("value account %d: %w", r.ID, err)
 	}
+	// Costs are kept in the owner's primary currency (ADR-0013 §4), so an
+	// account in another one shows none.
+	var primary int64
+	if err := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).Pluck("primary_currency_asset_id", &primary).Error; err != nil {
+		return fmt.Errorf("load primary currency: %w", err)
+	}
+	var total HoldingsGain
+	known := false
 	details := make([]AccountPosition, 0, len(positions))
 	for i, p := range positions {
 		if p.Quantity.IsZero() {
@@ -556,10 +564,26 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 				price := priced.Value.DivRound(p.Quantity, 8)
 				detail.Price = &price
 			}
+			if p.CostBasis != nil && primary == r.PrimaryQuoteAssetID {
+				gain := priced.Value.Sub(*p.CostBasis)
+				detail.Cost, detail.Gain = p.CostBasis, &gain
+			}
+		}
+		switch {
+		case detail.AllocationKind == model.AssetKindFiat:
+			detail.Cost, detail.Gain = nil, nil
+		case detail.Gain == nil:
+			total.Unknown++
+		default:
+			total.Cost, total.Gain = total.Cost.Add(*detail.Cost), total.Gain.Add(*detail.Gain)
+			known = true
 		}
 		details = append(details, detail)
 	}
 	r.Positions = &details
+	if known {
+		r.HoldingsGain = &total
+	}
 	return s.setBalance(ctx, r, len(positions), val, assets)
 }
 

@@ -40,6 +40,7 @@ type AccountResponse struct {
 	// Positions are included on the detail response for investment and crypto accounts.
 	Positions      *[]AccountPosition `json:"positions,omitempty"`
 	HoldingSources []HoldingSource    `json:"holding_sources,omitempty"`
+	HoldingsGain   *HoldingsGain      `json:"holdings_gain,omitempty"`
 
 	// LastObservedAt/LastObservedSource surface the most recent
 	// account_balance_observations row (ADR-0017) across the account's
@@ -82,6 +83,14 @@ type UnpricedAsset struct {
 	Quote   string `json:"quote"`
 }
 
+// HoldingsGain adds up the holdings whose cost is known. Unknown counts the
+// others, so the total is never read as the whole account.
+type HoldingsGain struct {
+	Cost    decimal.Decimal `json:"cost"`
+	Gain    decimal.Decimal `json:"gain"`
+	Unknown int             `json:"unknown"`
+}
+
 type AccountPosition struct {
 	Unconfirmed    bool             `json:"balance_unconfirmed,omitempty"`
 	AssetID        int64            `json:"asset_id"`
@@ -94,4 +103,8 @@ type AccountPosition struct {
 	// Price is Value for one unit. Absent when the value needed no price.
 	Price     *decimal.Decimal `json:"price,omitempty"`
 	PriceAsOf *time.Time       `json:"price_as_of,omitempty"`
+	// Cost is what the units held were bought for, and Gain is Value less that.
+	// Absent unless the cost of every unit is known.
+	Cost *decimal.Decimal `json:"cost,omitempty"`
+	Gain *decimal.Decimal `json:"gain,omitempty"`
 }

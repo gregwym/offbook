@@ -20,8 +20,9 @@ type PositionRepository interface {
 	ListByUserID(ctx context.Context, userID int64) ([]model.Position, error)
 	HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error)
 	// Upsert sets the position for (account_id, asset_id) to the provided
-	// quantity (replacement, not delta — caller owns delta math). When the
-	// row already exists, cost_basis is updated only if non-nil on `p`.
+	// quantity (replacement, not delta — caller owns delta math). Without a
+	// cost the saved one stays while the quantity does: once units came or
+	// went, nobody knows what the rest cost.
 	Upsert(ctx context.Context, p *model.Position) error
 }
 
@@ -129,15 +130,14 @@ func (r *positionRepo) ListByUserID(ctx context.Context, userID int64) ([]model.
 func (r *positionRepo) Upsert(ctx context.Context, p *model.Position) error {
 	// Conflict target is the partial unique index uq_positions_account_asset.
 	// Postgres requires the index_predicate to match for partial-index UPSERT.
-	updates := []string{"quantity", "updated_at"}
-	if p.CostBasis != nil {
-		updates = append(updates, "cost_basis")
-	}
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:     []clause.Column{{Name: "account_id"}, {Name: "asset_id"}},
 			TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "deleted_at IS NULL"}}},
-			DoUpdates:   clause.AssignmentColumns(updates),
+			DoUpdates: append(clause.AssignmentColumns([]string{"quantity", "updated_at"}), clause.Assignment{
+				Column: clause.Column{Name: "cost_basis"},
+				Value:  clause.Expr{SQL: "COALESCE(excluded.cost_basis, CASE WHEN positions.quantity = excluded.quantity THEN positions.cost_basis END)"},
+			}),
 		}).
 		Create(p).Error
 }

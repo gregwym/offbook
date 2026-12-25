@@ -384,8 +384,16 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		values := map[string]string{}
 		for _, row := range rows {
 			values[row.Symbol] = row.Quantity.String()
-			if row.Symbol == "SIMINV" && (row.CostBasis == nil || row.CostBasis.String() != "77") {
-				t.Fatalf("broker cost basis lost: %+v", row)
+			if row.Symbol != "SIMINV" {
+				continue
+			}
+			// The broker's 77 is for the 10 shares it reports.
+			cost := "unknown"
+			if row.CostBasis != nil {
+				cost = row.CostBasis.String()
+			}
+			if want := map[bool]string{true: "77", false: "unknown"}[wantShares == "10"]; cost != want {
+				t.Fatalf("cost of %s shares = %s, want %s", wantShares, cost, want)
 			}
 		}
 		if values["USD"] != wantCash || values["SIMINV"] != wantShares {

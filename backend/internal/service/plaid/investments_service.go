@@ -33,7 +33,9 @@ type reportedHolding struct {
 	key      observedPositionKey
 	quantity decimal.Decimal
 	cost     *decimal.Decimal
-	asOf     time.Time
+	// foreignCost marks a cost in another currency than positions keep.
+	foreignCost bool
+	asOf        time.Time
 }
 
 func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB, userID int64) error {
@@ -63,8 +65,19 @@ func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB
 		if err != nil {
 			return err
 		}
-		if err := positions.Upsert(ctx, &model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: qty, CostBasis: p.cost}); err != nil {
+		position := &model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: qty}
+		// The reported cost is that of the reported units, not of the ledger's.
+		sameUnits := qty.Equal(p.quantity)
+		if sameUnits {
+			position.CostBasis = p.cost
+		}
+		if err := positions.Upsert(ctx, position); err != nil {
 			return err
+		}
+		if p.foreignCost || !sameUnits {
+			if err := tx.WithContext(ctx).Model(&model.Position{}).Where("account_id = ? AND asset_id = ?", key.accountID, key.assetID).Update("cost_basis", nil).Error; err != nil {
+				return fmt.Errorf("plaid: clear cost: %w", err)
+			}
 		}
 	}
 	return nil
@@ -217,6 +230,14 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 
 	assets := repository.NewAssetRepository(tx)
 
+	// Positions keep their cost in the owner's primary currency (ADR-0013 §4).
+	var primary string
+	if err := tx.WithContext(ctx).Model(&model.Asset{}).
+		Where("id = (SELECT primary_currency_asset_id FROM users WHERE id = ?)", userID).
+		Pluck("symbol", &primary).Error; err != nil {
+		return result, fmt.Errorf("plaid: load primary currency: %w", err)
+	}
+
 	type reportedPrice struct {
 		currency string
 		amount   decimal.Decimal
@@ -231,6 +252,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		symbol, reason      string
 		needsPortfolioTotal bool
 		incompleteCostBasis bool
+		foreignCostBasis    bool
 		split               bool
 	}
 	type skippedHolding struct {
@@ -327,6 +349,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		position.needsPortfolioTotal = position.needsPortfolioTotal || anotherSecurity || duplicate
 		position.costBasis = position.costBasis.Add(h.CostBasis)
 		position.incompleteCostBasis = position.incompleteCostBasis || h.CostBasis.IsZero()
+		position.foreignCostBasis = position.foreignCostBasis || (!h.CostBasis.IsZero() && h.IsoCurrencyCode != primary)
 		if !h.InstitutionPrice.IsZero() {
 			currency := security.IsoCurrencyCode
 			if currency == "" {
@@ -454,8 +477,8 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 					continue
 				}
 			}
-			p := reportedHolding{key: key, quantity: reported.quantity, asOf: asOf}
-			if !reported.incompleteCostBasis {
+			p := reportedHolding{key: key, quantity: reported.quantity, foreignCost: reported.foreignCostBasis, asOf: asOf}
+			if !reported.incompleteCostBasis && !reported.foreignCostBasis {
 				p.cost = &reported.costBasis
 			}
 			result.reports = append(result.reports, p)
@@ -587,19 +610,4 @@ func (b ReportedBalances) matchesHoldings(sum decimal.Decimal) bool {
 	}
 	scale, _ := currency.Accounting.Rounding(unit)
 	return sum.Round(int32(scale)).Equal(total)
-}
-
-// findLivePosition returns the position row for (user, account, asset), if any.
-func findLivePosition(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
-	var p model.Position
-	err := tx.WithContext(ctx).
-		Where("user_id = ? AND account_id = ? AND asset_id = ?", userID, accountID, assetID).
-		First(&p).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &p, nil
 }

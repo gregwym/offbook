@@ -123,13 +123,5 @@ func refreshInvestmentPosition(ctx context.Context, tx *gorm.DB, txRepo reposito
 	if err != nil {
 		return err
 	}
-	existing, err := findLivePosition(ctx, tx, userID, key.accountID, key.assetID)
-	if err != nil {
-		return err
-	}
-	position := model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: quantity}
-	if existing != nil && !quantity.IsZero() {
-		position.CostBasis = existing.CostBasis
-	}
-	return repository.NewPositionRepository(tx).Upsert(ctx, &position)
+	return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: quantity})
 }

@@ -217,3 +217,21 @@ A trade never writes to `prices`, and a price never changes a cost. The one thin
 cost reads from `prices` is the exchange rate of the trade date. A holding that
 never had a daily price is marked as needing one, also right after a purchase.
 See `TestTradePriceIsCostNotWorth`.
+
+## Addendum (2026-12-24): a cost covers every unit or is unknown
+
+Holdings show what they cost and what they gained since. Units that came without
+a price, such as a transfer in or a reward, used to leave the cost of the bought
+units in place, which made the gain look too large. Now:
+
+- `positions.cost_basis` is the cost of all units held, from the bank's report or
+  from recorded purchases. If some units came without a price, it is NULL until
+  the holding is sold out.
+- Saving a new quantity without a cost clears the old cost.
+- A cost from the bank counts only when it is in the owner's primary currency and
+  for as many units as the ledger holds.
+- Undoing a trade puts the bank's cost back when the units are the same again.
+- A holding the bank reports in several parts shows no cost: the page counts the
+  reported units, and the parts are saved without theirs.
+- The API gives `cost` and `gain` in the account's currency, and only when that is
+  the owner's primary currency.

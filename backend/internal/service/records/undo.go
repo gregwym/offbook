@@ -213,12 +213,14 @@ func (s *session) restore(table clause.Table, r changeRow) error {
 
 // reversePosition folds the quantity from the ledger again and puts back the
 // cost basis. The trades that are left decide what it is, because later ones
-// can have changed it too. Only a cost they cannot tell stays as it was put back.
+// can have changed it too. A cost they cannot tell, such as the bank's, stays as
+// it was put back when the units are the same again.
 func (s *session) reversePosition(r changeRow) error {
-	if err := s.tx.Exec(`UPDATE positions SET cost_basis = (?::jsonb ->> 'cost_basis')::numeric
+	if err := s.tx.Exec(`UPDATE positions SET cost_basis = (?::jsonb ->> 'cost_basis')::numeric,
+			quantity = COALESCE((?::jsonb ->> 'quantity')::numeric, quantity)
 		WHERE id = ? AND ?::jsonb -> 'cost_basis' IS NOT NULL AND to_jsonb(cost_basis) IS NOT DISTINCT FROM
 			NULLIF(?::jsonb -> 'cost_basis', 'null'::jsonb)`,
-		string(orEmpty(r.Before)), r.RowID, string(orEmpty(r.After)), string(orEmpty(r.After))).Error; err != nil {
+		string(orEmpty(r.Before)), string(orEmpty(r.Before)), r.RowID, string(orEmpty(r.After)), string(orEmpty(r.After))).Error; err != nil {
 		return err
 	}
 	var p model.Position
