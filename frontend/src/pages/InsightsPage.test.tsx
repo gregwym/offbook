@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import * as fx from '../test/fixtures'
+import { BudgetsPage } from './BudgetsPage'
 import { InsightsPage } from './InsightsPage'
 
 // Every test runs on Oct 30, 2026.
@@ -751,7 +752,7 @@ describe('InsightsPage budget rows', () => {
         HttpResponse.json({
           data: [
             { ...fx.budgetSpend1, limit: '200', carryover: '40', available: '240', spent: '230', remaining: '10', pct: 230 / 240 },
-            { ...fx.budgetSpend1, budget_id: 2, category_id: 2, period: 'weekly', limit: '50', available: '50', spent: '60', remaining: '-10', pct: 1.2 },
+            { ...fx.budgetSpend1, budget_id: 2, category_id: 2, period: 'weekly', period_start: '2026-10-26', period_end: '2026-11-02', limit: '50', available: '50', spent: '60', remaining: '-10', pct: 1.2 },
             { ...fx.budgetSpend1, budget_id: 3, is_active: false },
           ],
         }),
@@ -906,8 +907,8 @@ describe('InsightsPage recurring charges', () => {
       http.get('*/dashboard/recurring', () =>
         HttpResponse.json({
           data: [
-            { ...fx.recurring[0], merchant: 'Netflix', monthly_equivalent: '15.49', last_amount: '15.49' },
-            { ...fx.recurring[0], merchant: 'Spotify', monthly_equivalent: '10.99', last_amount: '10.99' },
+            { ...fx.recurring[0], merchant: 'Netflix', monthly_equivalent: '15.49', reported_monthly: '15.49', last_amount: '15.49' },
+            { ...fx.recurring[0], merchant: 'Spotify', monthly_equivalent: '10.99', reported_monthly: '10.99', last_amount: '10.99' },
             {
               ...fx.recurring[0],
               merchant: 'Gym Co',
@@ -1000,5 +1001,117 @@ describe('InsightsPage income and spending over time', () => {
     const band = await card('Cash flow')
     await waitFor(() => expect(band).toHaveTextContent('History starts Sep 12'))
     expect(within(band).getByRole('slider')).toHaveAttribute('aria-valuemax', '1')
+  })
+})
+
+// #1098: what stands out in the period, each line with its own detail.
+describe('InsightsPage summary', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const strip = () => screen.queryByRole('region', { name: 'What stands out' })
+  // Spending went from 900 to 700, most of it Dining. Groceries is over its limit.
+  const serve = () => server.use(
+    read('spend-by-category', (q) => q.get('from') === '2026-10-01'
+      ? [{ category_id: 1, name: 'Groceries', amount: '550', complete: true }, { category_id: 9, name: 'Dining', amount: '150', complete: true }]
+      : [{ category_id: 1, name: 'Groceries', amount: '500', complete: true }, { category_id: 9, name: 'Dining', amount: '400', complete: true }]),
+    read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '700' : '900', '0')]),
+    read('recurring', () => [{ ...fx.recurring[0], last_amount: '15.99', next_expected_date: '2026-11-02' }]),
+    http.get('*/budgets/spend', () => json([{ ...fx.budgetSpend1, period_start: '2026-10-01', period_end: '2026-11-01', spent: '550', remaining: '-50', pct: 1.1 }])),
+    http.get('*/plaid/items', () => HttpResponse.json({ data: [], total: 0 })),
+  )
+
+  it('opens the comparison, the budget and the coming charges behind its lines', async () => {
+    serve()
+    renderPage(<InsightsPage />)
+    const lines = within(await screen.findByRole('region', { name: 'What stands out' }))
+    expect(lines.getAllByRole('listitem')).toHaveLength(3)
+    expect(lines.getByRole('link', { name: /^Groceries is \$50\.00 over/ })).toHaveAttribute('href', '/budgets?budget=1')
+
+    fireEvent.click(lines.getByRole('button', { name: /^\$200\.00 less spent.*Dining −\$250\.00 vs Sep 1 – Sep 30, 2026/ }))
+    const compare = await screen.findByRole('dialog', { name: 'Dining' })
+    expect(compare).toHaveTextContent(/Change in Dining−\$250\.00.*Other categories\+\$50\.00.*Total spending change−\$200\.00.*Total spending\$700\.00/)
+    expect(within(compare).getByRole('link', { name: 'View transactions' })).toHaveAttribute('href', '/transactions?spending=1&category_id=9&from=2026-10-01&to=2026-10-30')
+    fireEvent.click(within(compare).getByRole('button', { name: 'Close' }))
+
+    fireEvent.click(lines.getByRole('button', { name: /^\$15\.99 expected.*1 charge estimated/ }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Netflix')
+  })
+
+  it('leads to the days before when the category had no spending since', async () => {
+    serve()
+    server.use(read('spend-by-category', (q) => q.get('from') === '2026-10-01'
+      ? [{ category_id: 1, name: 'Groceries', amount: '700', complete: true }]
+      : [{ category_id: 1, name: 'Groceries', amount: '500', complete: true }, { category_id: 9, name: 'Dining', amount: '400', complete: true }]))
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /less spent.*Dining −\$400\.00/ }))
+    const compare = within(await screen.findByRole('dialog', { name: 'Dining' }))
+    expect(compare.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/transactions?spending=1&category_id=9&from=2026-09-01&to=2026-09-30'])
+  })
+
+  it('names a weekly budget only while its own week is going on, as the Budgets page shows it', async () => {
+    serve()
+    server.use(http.get('*/budgets/spend', () => json([{ ...fx.budgetSpend1, period: 'weekly', period_start: '2026-10-26', period_end: '2026-11-02', spent: '550', pct: 1.1 }])))
+    const first = renderPage(<InsightsPage />, '/?period=custom&from=2026-10-01&to=2026-10-07')
+    expect(await within(await card('Budgets')).findByText('No budgets in Oct 2026.')).toBeVisible()
+    expect(screen.queryByRole('link', { name: / over/ })).toBeNull()
+    first.unmount()
+    renderPage(<InsightsPage />)
+    expect(await screen.findByRole('link', { name: /is \$50\.00 over.*This week’s budget/ })).toHaveAttribute('href', '/budgets?budget=1')
+  })
+
+  // A limit in another currency is converted on the day it is read for.
+  it('reads the budgets of a month that is over on the day the Budgets page does', async () => {
+    serve()
+    const month = { ...fx.budgetSpend1, currency: 'EUR', period_start: '2026-09-01', period_end: '2026-10-01', spent: '550' }
+    server.use(http.get('*/budgets/spend', ({ request }) => json([new URL(request.url).searchParams.get('on') === '2026-09-30'
+      ? { ...month, limit: '500', available: '500', remaining: '-50', pct: 1.1 }
+      : { ...month, limit: '460', available: '460', remaining: '-90', pct: 550 / 460 }])))
+    const first = renderPage(<InsightsPage />, '/?period=custom&from=2026-09-01&to=2026-09-07')
+    const line = await screen.findByRole('link', { name: /^Groceries is €50\.00 over/ })
+    expect(line).toHaveTextContent('September budget · €500.00')
+    const href = line.getAttribute('href')!
+    expect(href).toBe('/budgets?month=2026-09&budget=1')
+    first.unmount()
+    renderPage(<BudgetsPage />, href)
+    const drawer = await screen.findByRole('dialog', { name: /budget$/ })
+    await waitFor(() => expect(drawer).toHaveTextContent(/€550\.00.*€500\.00/))
+  })
+
+  it('keeps each charge in its own currency and adds them up in the book’s', async () => {
+    serve()
+    const next_expected_date = '2026-11-02'
+    const dollars = { ...fx.recurring[0], merchant: 'Gym', last_amount: '30', monthly_equivalent: '30', reported_amount: '30', reported_monthly: '30', next_expected_date }
+    const euros = { ...dollars, merchant: 'Zug', currency: 'EUR', last_amount: '20', monthly_equivalent: '20', reported_amount: '23.4', reported_monthly: '23.4' }
+    server.use(read('recurring', () => [dollars, euros]))
+    const first = renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /^\$53\.40 expected.*2 charges estimated/ }))
+    expect(await screen.findByRole('dialog', { name: 'Expected charges' })).toHaveTextContent(/Gym.*\$30\.00.*Zug.*€20\.00.*Total\$53\.40/)
+    expect(screen.getByTestId('recurring-total')).toHaveTextContent('≈ $53.40 /mo across 2 charges')
+    first.unmount()
+
+    server.use(read('recurring', () => [dollars, { ...euros, reported_amount: null, reported_monthly: null }]))
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /^2 charges expected/ }))
+    expect(await screen.findByRole('dialog', { name: 'Expected charges' })).toHaveTextContent(/€20\.00.*There is no total/)
+    expect(await card('Recurring charges')).toHaveTextContent(/≈ \$30\.00.*Partial total/)
+  })
+
+  it('is not there on an ordinary day', async () => {
+    renderPage(<InsightsPage />)
+    await card('Spending')
+    await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull())
+    expect(strip()).toBeNull()
+  })
+
+  it.each([['is out of reach', () => HttpResponse.json({ data: [{ id: 1, plaid_item_id: 'x', last_sync_status: 'reauth_required' }], total: 1 })],
+    ['may be', () => new HttpResponse(null, { status: 500 })],
+  ])('expects no charges while a bank %s', async (_, items) => {
+    serve()
+    server.use(http.get('*/plaid/items', items), http.get('*/accounts', () => HttpResponse.json({ data: [{ ...fx.account1, plaid_item_id: 'x' }], total: 1 })))
+    renderPage(<InsightsPage />)
+    expect(await screen.findByRole('button', { name: /less spent/ })).toBeVisible()
+    expect(screen.queryByText(/estimated/)).toBeNull()
   })
 })

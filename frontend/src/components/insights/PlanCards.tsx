@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { goalPercent } from '../../lib/money'
-import { shortMonth } from '../../lib/month'
+import { currentMonth, shortMonth } from '../../lib/month'
 import { dayBefore, spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardFoot, CardHeader } from '../CardHeader'
@@ -35,7 +35,7 @@ export function BudgetsCard({ data, view }: { data: InsightsData; view: PeriodVi
   const all = data.scope === 'household' ? '/h/budgets' : '/budgets'
   return (
     <section aria-label="Budgets" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
-      <CardHeader title="Budgets" pick={<span className="text-xs text-sub">{month}</span>} detail={{ label: 'All budgets', to: view.period.past ? `${all}?month=${ends}` : all }} />
+      <CardHeader title="Budgets" pick={<span className="text-xs text-sub">{month}</span>} detail={{ label: 'All budgets', to: ends < currentMonth() ? `${all}?month=${ends}` : all }} />
       {!view.report ? (
         <p className="empty" role="status">Loading…</p>
       ) : !view.report.budgets ? (

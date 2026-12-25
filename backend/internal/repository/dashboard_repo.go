@@ -95,6 +95,9 @@ type TradeKindAggregate struct {
 // math.
 type RecurringTxnRow struct {
 	Merchant string
+	// The transaction's own currency, and its rate to the report's that day.
+	Currency string
+	Rate     decimal.NullDecimal
 	Amount   decimal.Decimal
 	Date     time.Time
 }
@@ -349,21 +352,26 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 // merchant then date. The service finds the repeating charges, so its rules
 // stay in one testable place.
 func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book) ([]RecurringTxnRow, error) {
-	condition, value := book.Flows.where("t.user_id", "t.account_id")
+	condition, value := book.Flows.where("tx.user_id", "tx.account_id")
+	db := r.db.WithContext(ctx)
 	var rows []RecurringTxnRow
-	err := r.db.WithContext(ctx).Raw(`
+	err := db.Raw(`
 		SELECT
-			COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, 'Unknown') AS merchant,
-			t.amount, t.transaction_date AS date
-		FROM transactions t
-		WHERE t.deleted_at IS NULL
-		  AND NOT txn_in_uncounted_category(t.category_id)
-		  AND t.hidden_at IS NULL
-		  AND t.kind = 'flow'
-		  AND t.amount < 0
+			COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+			own.symbol AS currency, `+reportRateSQL+` AS rate,
+			tx.amount, tx.transaction_date AS date
+		FROM transactions tx
+		JOIN assets own ON own.id = tx.asset_id
+		`+chosenAssetJoin+`
+		CROSS JOIN (?) AS quote
+		WHERE tx.deleted_at IS NULL
+		  AND NOT txn_in_uncounted_category(tx.category_id)
+		  AND tx.hidden_at IS NULL
+		  AND tx.kind = 'flow'
+		  AND tx.amount < 0
 		  AND `+condition+`
-		ORDER BY merchant, t.transaction_date
-	`, value).Scan(&rows).Error
+		ORDER BY merchant, tx.transaction_date
+	`, reportCurrency(db, book), value).Scan(&rows).Error
 	for i := range rows {
 		rows[i].Date = rows[i].Date.UTC()
 	}

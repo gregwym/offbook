@@ -53,6 +53,9 @@ export type InsightsData = {
   accounts: InsightsAccountRow[]
   // Null while it is on its way: this slow read arrives after the page (#814).
   recurring: RecurringItem[] | null
+  // One of the user's own banks no longer lets Offbook in, or may not, so
+  // recent activity may be missing.
+  bank_disconnected: boolean
   // The recurring charges could not be read, so an empty list means nothing.
   recurring_failed: boolean
 }
@@ -102,7 +105,7 @@ async function loadCore(scope: Scope): Promise<InsightsData> {
     getAllocation(scope),
     listGoals(scope),
     listCategories(),
-    scope === SCOPE_HOUSEHOLD ? householdAccounts(scope) : ownAccounts(),
+    scope === SCOPE_HOUSEHOLD ? householdAccounts(scope).then((rows) => ({ rows, disconnected: false })) : ownAccounts(),
   ])
   const byID = new Map(categories.map((c) => [c.id, c]))
   return {
@@ -117,20 +120,21 @@ async function loadCore(scope: Scope): Promise<InsightsData> {
     allocation,
     categories: byID,
     goals,
-    accounts,
+    accounts: accounts.rows,
+    bank_disconnected: accounts.disconnected,
     recurring: null,
     recurring_failed: false,
   }
 }
 
-async function ownAccounts(): Promise<InsightsAccountRow[]> {
+async function ownAccounts(): Promise<{ rows: InsightsAccountRow[]; disconnected: boolean }> {
   const { items } = await listAccounts({})
   // Linked accounts are labelled by their institution's name; only asked
   // for when some account is linked. A failure falls back to "Linked bank".
   const linked = items.some((a) => a.plaid_item_id) ? await listItems().catch(() => null) : null
   const names = new Map<string, string>()
   for (const it of linked?.items ?? []) if (it.institution_name) names.set(it.plaid_item_id, it.institution_name)
-  return items.map((a) => ({
+  const rows = items.map((a) => ({
     id: a.id,
     name: a.name,
     account_type: a.account_type,
@@ -141,6 +145,9 @@ async function ownAccounts(): Promise<InsightsAccountRow[]> {
     institution: institutionLabel(a, names),
     needs_attention: a.needs_attention,
   }))
+  // Not known counts as out of reach: better no forecast than a wrong one.
+  const disconnected = linked ? linked.items.some((it) => it.last_sync_status === 'reauth_required') : items.some((a) => a.plaid_item_id)
+  return { rows, disconnected }
 }
 
 async function householdAccounts(scope: Scope): Promise<InsightsAccountRow[]> {

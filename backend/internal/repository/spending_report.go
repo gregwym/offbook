@@ -7,19 +7,25 @@ import (
 	"gorm.io/gorm"
 )
 
+// reportRateSQL is what one unit of transaction tx was worth in the report's
+// currency (quote) on its day, or NULL without a rate. It needs chosenAssetJoin.
+const reportRateSQL = `CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
+            SELECT p.price FROM prices p
+            WHERE p.asset_id = COALESCE(m.chosen_asset_id, tx.asset_id) AND p.quote_asset_id = quote.id AND p.price > 0
+              AND p.as_of <= (tx.transaction_date::timestamp AT TIME ZONE 'UTC')
+            ORDER BY p.as_of DESC, p.id LIMIT 1
+        ) END`
+
+const chosenAssetJoin = `LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id = tx.account_id AND m.asset_id = tx.asset_id`
+
 // Keep the original split/refund amount for classification. A missing historical
 // rate leaves reported_amount NULL so each aggregate can report its completeness.
 func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
 		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
-            l.amount * CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
-            SELECT p.price FROM prices p
-            WHERE p.asset_id = COALESCE(m.chosen_asset_id, tx.asset_id) AND p.quote_asset_id = quote.id AND p.price > 0
-              AND p.as_of <= (l.transaction_date::timestamp AT TIME ZONE 'UTC')
-            ORDER BY p.as_of DESC, p.id LIMIT 1
-        ) END AS reported_amount`).
+            l.amount * `+reportRateSQL+` AS reported_amount`).
 		Joins("JOIN transactions tx ON tx.id = l.id").
-		Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = tx.account_id AND m.asset_id = tx.asset_id").
+		Joins(chosenAssetJoin).
 		Joins("CROSS JOIN (?) AS quote", reportingCurrency).
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer")
 }

@@ -5,9 +5,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { listBudgetSpend } from '../api/budgets'
 import { getCashFlow, getNetWorth, getSpendByCategory, getTopMerchants } from '../api/dashboard'
 import { type FlowTotals, totalFlow } from '../lib/cashFlow'
+import { budgetsOn } from '../lib/month'
 import type { Period } from '../lib/period'
 import { dayBefore } from '../lib/spendingLink'
-import { todayISO } from '../lib/today'
 import type { BudgetSpend } from '../types/budget'
 import type { CashFlowStep, MerchantSpendItem, NetWorthPoint, SpendByCategoryItem } from '../types/dashboard'
 import type { Scope } from '../types/scope'
@@ -40,11 +40,13 @@ async function load(scope: Scope, period: Period): Promise<PeriodReport> {
   return { period, net_worth, flow, categories, merchants, budgets, before }
 }
 
-// A weekly or annual budget has no figure for a month that is over (#577).
+// These are the budgets the Budgets page shows for that month. A weekly or
+// annual one belongs to them only while its own week or year is going on (#577)
+// and the chosen days reach into it.
 async function budgetsOf(scope: Scope, { to }: Period) {
   const last = dayBefore(to)
-  const over = last.slice(0, 7) < todayISO().slice(0, 7)
-  return (await listBudgetSpend(scope, last)).filter((b) => b.is_active && (!over || b.period === 'monthly'))
+  const on = budgetsOn(last.slice(0, 7))
+  return (await listBudgetSpend(scope, on)).filter((b) => b.is_active && (b.period === 'monthly' || (!on && b.period_start.slice(0, 10) <= last)))
 }
 
 async function previously(scope: Scope, { previous }: Period) {

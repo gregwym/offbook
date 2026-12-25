@@ -38,3 +38,12 @@ export function rangeLabel(from: string, to: string): string {
   const sameYear = start.getUTCFullYear() === end.getUTCFullYear()
   return `${day(start, !sameYear)} – ${day(end, true)}`
 }
+
+// budgetsOn is the day to read a month's budgets on: the last one of a month
+// that is over, and none, for now, while it is running or for null. Limits are
+// converted at that day's rate, so every page has to use the same one.
+export function budgetsOn(month: string | null): string | undefined {
+  if (!month || month >= currentMonth()) return undefined
+  const [y, m] = month.split('-').map(Number)
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
+}

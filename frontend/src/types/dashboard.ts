@@ -92,16 +92,21 @@ export type MerchantSpendItem = {
 
 // RecurringItem mirrors backend service.RecurringItem (#368) — a
 // deterministically detected recurring charge. last_amount and
-// monthly_equivalent are positive decimal strings (outflow sign flipped).
+// monthly_equivalent are positive decimal strings (outflow sign flipped) in
+// the charge's own currency.
 // Read-only lens over real transactions; never a stored entity.
 export type RecurringItem = {
   merchant: string
+  currency: string
   cadence: 'weekly' | 'monthly' | 'annual'
   occurrences: number
   last_amount: string
   last_date: string // YYYY-MM-DD
   next_expected_date: string // YYYY-MM-DD
   monthly_equivalent: string
+  // The same two in the book's currency, to add up. Null without a rate.
+  reported_amount: string | null
+  reported_monthly: string | null
   // 'lapsed' once the charge stopped arriving (#653); not part of the
   // monthly total.
   status: 'active' | 'lapsed'
