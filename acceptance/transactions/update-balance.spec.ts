@@ -150,6 +150,8 @@ test.describe('update manual account balance', () => {
 
     const row = page.getByRole('row').filter({ hasText: 'Start Checking' })
     await expect(row).toContainText('3,200.00')
+    // Opened today, so its change is not known: one dash, at either width.
+    await expect(row.getByText('—', { exact: true }).filter({ visible: true })).toHaveCount(1)
     await onAccountPage(page, 'Start Checking', (main) => expect(main).toContainText(/Reported (just now|\dm ago) by you/))
     await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
 

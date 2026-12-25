@@ -249,7 +249,8 @@ describe('AccountsPage smoke', () => {
     expect(await row('Expired')).toHaveTextContent('Last sync')
     expect(await row('Quiet')).toHaveTextContent('$0.00')
     // Opened in these days, so how far it moved would be a guess.
-    expect(within(await row('New')).getByText('—')).toBeVisible()
+    // Once in the column of a wide list, once under the balance in a narrow one.
+    expect(within(await row('New')).getAllByText('—')).toHaveLength(2)
     expect(asked).toBe(addDays(todayISO(), -29))
   })
 
