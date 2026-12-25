@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import type { TransactionListFilter } from '../api/transactions'
+import { useAuthStore } from '../store/authStore'
 import { useTransactionsStore } from '../store/transactionsStore'
 import { TransactionsPage } from './TransactionsPage'
 
@@ -611,6 +612,41 @@ describe('TransactionsPage spending drill-down', () => {
     expect(subcats.every((v) => v === '7')).toBe(true)
   })
 
+  it('finds the drill-down again after a visit to the plain list', async () => {
+    const produce = { ...fx.categoryGroceries, id: 7, parent_id: 1, name: 'Produce', slug: 'produce', is_system: false }
+    let asked = ''
+    server.use(
+      http.get(`${API}/categories`, () => HttpResponse.json({ data: [...fx.categories, produce], total: 3 })),
+      http.get(`${API}/transactions`, ({ request }) => {
+        const q = new URL(request.url).searchParams
+        if (!q.has('unsettled')) asked = ['spending', 'category_id', 'subcategory_ids', 'from', 'to', 'search', 'tag'].map((k) => q.get(k) ?? '').join(' ')
+        return HttpResponse.json({ data: [{ ...fx.transaction1, tags: ['weekly'] }], total: 1, spend_total: '20' })
+      }),
+    )
+    // The user's own list has a filter too, and neither takes the other's.
+    useTransactionsStore.setState({ filter: { search: 'rent' } })
+    const drill = '/transactions?spending=1&category_id=1&subcategory_ids=7&from=2026-10-01&to=2026-10-31'
+    function Around() {
+      const { pathname, search } = useLocation()
+      const navigate = useNavigate()
+      return <><output data-testid="address">{pathname + search}</output><Link to="/transactions">Plain list</Link><button onClick={() => void navigate(-1)}>Browser back</button></>
+    }
+    renderPage(<><Around /><TransactionsPage /></>, drill)
+    await waitFor(() => expect(asked).toBe('true 1 7 2026-10-01 2026-10-31  '))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'tea' } })
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Show transactions tagged weekly' }))[0])
+    await waitFor(() => expect(asked).toBe('true 1 7 2026-10-01 2026-10-31 tea weekly'))
+
+    fireEvent.click(screen.getByRole('link', { name: 'Plain list' }))
+    await waitFor(() => expect(asked).toBe('     rent '))
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+    await waitFor(() => expect(asked).toBe('true 1 7 2026-10-01 2026-10-31 tea weekly'))
+    expect(screen.getByRole('searchbox')).toHaveValue('tea')
+    expect(screen.getByRole('button', { name: /remove filter Tag: weekly/i })).toBeInTheDocument()
+    expect(screen.getByTestId('address').textContent).toBe(decodeURIComponent(drill))
+    expect(within(screen.getByRole('region', { name: /spending drill-down/i })).getByText('Groceries (incl. Produce)')).toBeInTheDocument()
+  })
+
   it('passes a merchant drill-down through and labels the banner with it', async () => {
     let merchant: string | null = null
     server.use(
@@ -930,5 +966,41 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Groceries' }))
     expect(await screen.findByText('PAGED 1')).toBeInTheDocument()
     expect(screen.getByText('50 transactions')).toBeInTheDocument()
+  })
+})
+
+describe('TransactionsPage for the next user of the tab', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  it.each([
+    ['the own list', '/transactions'],
+    ['a spending drill-down', '/transactions?spending=1'],
+  ])('shows nothing of the last user in %s, also when the server fails', async (_, address) => {
+    const searches: (string | null)[] = []
+    let down = false
+    server.use(http.get(`${API}/transactions`, ({ request }) => {
+      searches.push(new URL(request.url).searchParams.get('search'))
+      return down
+        ? new HttpResponse(null, { status: 500 })
+        : HttpResponse.json({ data: [{ ...bankRow, description: 'PRIVATE ROW' }], total: 1 })
+    }))
+    const first = renderPage(<TransactionsPage />, address)
+    expect(await screen.findByText('PRIVATE ROW')).toBeVisible()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'private' } })
+    await waitFor(() => expect(searches).toContain('private'))
+    first.unmount()
+
+    useAuthStore.setState({ user: null })
+    useAuthStore.setState({ user: { id: 2, is_admin: false } })
+    searches.length = 0
+    down = true
+    // Both pages stand on the router's first history entry, as they do after a
+    // browser Back.
+    renderPage(<TransactionsPage />, address)
+    await waitFor(() => expect(document.querySelector('.note-error')).not.toBeNull())
+    expect(screen.queryByText('PRIVATE ROW')).toBeNull()
+    expect(searches.every((search) => search === null)).toBe(true)
   })
 })

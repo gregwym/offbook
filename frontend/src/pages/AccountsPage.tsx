@@ -11,6 +11,7 @@ import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 import { Subtotals } from '../components/accounts/Totals'
 import { AttentionLink } from '../components/AttentionLink'
 import { CardHeader } from '../components/CardHeader'
+import { DetailLink } from '../components/DetailLink'
 import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
 import { PartialBadge } from '../components/PartialBadge'
@@ -199,12 +200,12 @@ function AccountRow({ account: a, institution, householdId, onSelect }: {
       <div role="cell" className="flex min-w-0 items-center gap-3">
         <AccountIcon type={a.account_type} />
         <div className={`min-w-0 ${a.is_active ? '' : 'opacity-60'}`}>
-          <Link
+          <DetailLink
             to={isBrokerage(a) ? accountHoldingsHref(a.id) : accountTransactionsHref(a.id)}
             className="wrap-anywhere font-semibold text-ink after:absolute after:inset-0"
           >
             {a.name}
-          </Link>
+          </DetailLink>
           <div className="text-xs text-sub wrap-anywhere">{about.filter(Boolean).join(' · ')}</div>
         </div>
       </div>

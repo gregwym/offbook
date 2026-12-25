@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowUpRight } from 'lucide-react'
+import { DetailLink } from './DetailLink'
 
 type Detail = { label: string } & ({ to: string } | { onOpen: () => void })
 
@@ -28,7 +28,7 @@ export function CardHeader({ title, beside, pick, detail, children }: {
       {pick}
       {children && <div className="order-2 flex min-w-0 items-center gap-2 *:flex-1 @max-[22.5rem]:basis-full @min-[22.5rem]:order-1">{children}</div>}
       {detail && ('to' in detail
-        ? <Link to={detail.to} aria-label={detail.label} title={detail.label} className={open}><ArrowUpRight size={17} /></Link>
+        ? <DetailLink to={detail.to} aria-label={detail.label} title={detail.label} className={open}><ArrowUpRight size={17} /></DetailLink>
         : <button type="button" onClick={detail.onOpen} aria-label={detail.label} title={detail.label} className={open}><ArrowUpRight size={17} /></button>)}
       </div>
     </header>

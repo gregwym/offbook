@@ -12,9 +12,9 @@ import { CardHeader } from '../CardHeader'
 import { TrendChart } from '../charts/TrendChart'
 import { type Reading, useReading } from '../charts/useReading'
 import { DateDisplay } from '../DateDisplay'
-import { ModalShell } from '../ModalShell'
 import { PartialBadge } from '../PartialBadge'
 import { PriceDate } from '../PriceDate'
+import { DetailSheet } from './DetailSheet'
 import { DetailTable } from './DetailTable'
 import { PeriodFailed } from './PeriodFailed'
 import { type PeriodView, whileLoading } from './view'
@@ -140,11 +140,13 @@ function Trend({ height, reading, ...props }: Props & { height?: number; reading
 export function NetWorthDetail({ onClose, at, picker, ...props }: Props & { at?: string; picker: ReactNode; onClose: () => void }) {
   const { view } = props
   return (
-    <ModalShell title="Net worth" sub={<Change {...props} />} headerExtra={<div className="mt-3">{picker}</div>} onClose={onClose} dismissable size="lg">
+    <DetailSheet title="Net worth" sub={<Change {...props} />} headerExtra={<div className="mt-3">{picker}</div>} onClose={onClose} size="lg">
       <div className={`sheet-body ${whileLoading(view)}`} aria-busy={view.loading}>
-        <Points key={view.period.label} {...props} at={at} />
+        {/* A new set of points starts on the day in the address, also when it
+            arrives after the detail is open. */}
+        <Points key={`${view.period.label} ${view.report?.net_worth != null}`} {...props} at={at} />
       </div>
-    </ModalShell>
+    </DetailSheet>
   )
 }
 

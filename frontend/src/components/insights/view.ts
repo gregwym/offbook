@@ -23,3 +23,11 @@ export function comparable({ report }: PeriodView, data: InsightsData): PeriodRe
 
 // whileLoading dims a card that still shows the days before the new choice.
 export const whileLoading = (view: PeriodView) => (view.report && view.loading ? 'opacity-60' : '')
+
+// SPENDING_VIEWS are the ways to read the same spending.
+export const SPENDING_VIEWS = [
+  { value: 'categories', label: 'Categories' },
+  { value: 'merchants', label: 'Merchants' },
+  { value: 'trend', label: 'Trend' },
+] as const
+export type SpendingView = (typeof SPENDING_VIEWS)[number]['value']

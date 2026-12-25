@@ -30,10 +30,12 @@ export function BudgetsCard({ data, view }: { data: InsightsData; view: PeriodVi
   const budgets = view.report?.budgets ?? []
   const over = budgets.filter((b) => b.pct > 1).length
   const { shown, more } = useFirst(budgets)
-  const month = shortMonth(dayBefore(view.period.to).slice(0, 7))
+  const ends = dayBefore(view.period.to).slice(0, 7)
+  const month = shortMonth(ends)
+  const all = data.scope === 'household' ? '/h/budgets' : '/budgets'
   return (
     <section aria-label="Budgets" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
-      <CardHeader title="Budgets" pick={<span className="text-xs text-sub">{month}</span>} detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
+      <CardHeader title="Budgets" pick={<span className="text-xs text-sub">{month}</span>} detail={{ label: 'All budgets', to: view.period.past ? `${all}?month=${ends}` : all }} />
       {!view.report ? (
         <p className="empty" role="status">Loading…</p>
       ) : !view.report.budgets ? (

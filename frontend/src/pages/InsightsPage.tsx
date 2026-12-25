@@ -15,8 +15,8 @@ import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
 import { RecurringCard, RecurringDetail } from '../components/insights/RecurringCard'
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
-import { SpendingCard, SpendingDetail, type SpendingView } from '../components/insights/SpendingCard'
-import type { PeriodView } from '../components/insights/view'
+import { SpendingCard, SpendingDetail } from '../components/insights/SpendingCard'
+import { type PeriodView, SPENDING_VIEWS, type SpendingView } from '../components/insights/view'
 
 export function InsightsPage() {
   const result = useScopedInsights()
@@ -68,21 +68,33 @@ export function InsightsPage() {
   )
 }
 
-type Detail = 'net-worth' | 'cash-flow' | 'spending' | 'allocation' | 'recurring'
+const DETAILS = ['net-worth', 'cash-flow', 'spending', 'allocation', 'recurring'] as const
+type Detail = (typeof DETAILS)[number]
 
 function Cards({ data, view, picker, reload }: { data: InsightsData; view: PeriodView; picker: ReactNode; reload: () => void }) {
-  const [tab, setTab] = useState<SpendingView>('categories')
-  const [detail, setDetail] = useState<Detail | null>(null)
-  const [day, setDay] = useState<string>()
-  const close = () => setDetail(null)
-  const spending = { data, view, tab, onTab: setTab }
+  // What is open is kept in the address, so the way back from a page behind it
+  // finds it open.
+  const [params, setParams] = useSearchParams()
+  const write = (changes: Record<string, string | undefined>) => setParams((now) => {
+    const next = new URLSearchParams(now)
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) next.set(name, value)
+      else next.delete(name)
+    }
+    return next
+  }, { replace: true })
+  const detail = DETAILS.find((d) => d === params.get('detail'))
+  const open = (detail: Detail, day?: string) => write({ detail, day })
+  const close = () => write({ detail: undefined, day: undefined })
+  const tab = SPENDING_VIEWS.find((v) => v.value === params.get('spending'))?.value ?? 'categories'
+  const spending = { data, view, tab, onTab: (next: SpendingView) => write({ spending: next === 'categories' ? undefined : next }) }
   return (
     <>
       <div className="grid gap-4 lg:gap-5">
         <div className="grid gap-4 *:min-w-0 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
-          <NetWorthCard data={data} view={view} onOpen={(date) => { setDay(date); setDetail('net-worth') }} />
-          <CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} />
-          <SpendingCard {...spending} onOpen={() => setDetail('spending')} />
+          <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
+          <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
+          <SpendingCard {...spending} onOpen={() => open('spending')} />
           <BudgetsCard data={data} view={view} />
         </div>
         <div className="mt-2 flex items-baseline justify-between gap-3">
@@ -90,13 +102,13 @@ function Cards({ data, view, picker, reload }: { data: InsightsData; view: Perio
           <span className="text-xs text-sub"><DateDisplay value={todayISO()} hideYearWhenCurrent={false} /></span>
         </div>
         <div className="grid gap-4 *:min-w-0 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
-          <AllocationCard data={data} onOpen={() => setDetail('allocation')} />
-          <RecurringCard data={data} retry={reload} onOpen={() => setDetail('recurring')} />
+          <AllocationCard data={data} onOpen={() => open('allocation')} />
+          <RecurringCard data={data} retry={reload} onOpen={() => open('recurring')} />
           <GoalsCard data={data} />
         </div>
         <AccountsCard data={data} />
       </div>
-      {detail === 'net-worth' && <NetWorthDetail data={data} view={view} picker={picker} at={day} onClose={close} />}
+      {detail === 'net-worth' && <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />}
       {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} picker={picker} onClose={close} />}
       {detail === 'spending' && <SpendingDetail {...spending} picker={picker} onClose={close} />}
       {detail === 'allocation' && <AllocationDetail data={data} view={view} onClose={close} />}

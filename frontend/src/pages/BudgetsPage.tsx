@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PieChart, Plus } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { CardHeader } from '../components/CardHeader'
 import { LoadFailed } from '../components/LoadFailed'
 import { MonthStepper } from '../components/MonthStepper'
@@ -38,7 +39,15 @@ export function BudgetsPage() {
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<BudgetRow | null>(null)
-  const [openID, setOpenID] = useState<number | null>(null)
+  // In the address, so the way back from its transactions finds it open.
+  const [params, setParams] = useSearchParams()
+  const openID = Number(params.get('budget'))
+  const setOpenID = (id: number | null) => setParams((now) => {
+    const next = new URLSearchParams(now)
+    if (id == null) next.delete('budget')
+    else next.set('budget', String(id))
+    return next
+  }, { replace: true })
 
   useEffect(() => {
     void fetchCategories()

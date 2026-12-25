@@ -20,6 +20,7 @@ import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
 import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { priceDigits } from '../lib/money'
+import { useTabState } from '../lib/origin'
 import { useAssetsStore } from '../store/assetsStore'
 import { useScopeStore } from '../store/scopeStore'
 import { type Account, accountTypeLabel } from '../types/account'
@@ -55,6 +56,7 @@ function positiveID(value: string | undefined) {
 
 function AccountActivity({ accountId, view }: { accountId: number; view: View }) {
   const navigate = useNavigate()
+  const tab = useTabState()
   const [load, setLoad] = useState<AccountLoad>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   // Goes up when an action here changed what the open tab lists.
@@ -144,9 +146,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         {outdated}
         <Standing account={account} stale={stale} />
         <nav aria-label="Account views" className="tabbar my-4">
-          <NavLink end to={transactionsPath}>Transactions</NavLink>
-          {brokerage && <NavLink to={accountHoldingsHref(account.id)}>Holdings</NavLink>}
-          <NavLink to={accountReconciliationHref(account.id)}>Reconciliation</NavLink>
+          <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Transactions</NavLink>
+          {brokerage && <NavLink to={accountHoldingsHref(account.id)} state={tab(accountHoldingsHref(account.id))}>Holdings</NavLink>}
+          <NavLink to={accountReconciliationHref(account.id)} state={tab(accountReconciliationHref(account.id))}>Reconciliation</NavLink>
         </nav>
       </section>
       {view.kind === 'transactions' && <TransactionsPage scope={{ account, version, refreshAccount }} />}

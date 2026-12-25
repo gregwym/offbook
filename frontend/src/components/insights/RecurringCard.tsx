@@ -7,8 +7,8 @@ import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
 import { DateDisplay } from '../DateDisplay'
 import { LoadFailed } from '../LoadFailed'
-import { ModalShell } from '../ModalShell'
 import { RowLink } from '../RowLink'
+import { DetailSheet } from './DetailSheet'
 
 const CADENCE = { weekly: 'Weekly', monthly: 'Monthly', annual: 'Yearly' }
 
@@ -80,7 +80,7 @@ export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose
   const active = items.filter((r) => r.status !== 'lapsed')
   const stopped = items.filter((r) => r.status === 'lapsed')
   return (
-    <ModalShell title="Recurring charges" onClose={onClose} dismissable>
+    <DetailSheet title="Recurring charges" onClose={onClose}>
       <div className="sheet-body">
         {active.length === 0 ? <p className="empty">No recurring charges are active right now.</p> : (
           <>
@@ -105,6 +105,6 @@ export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose
           </>
         )}
       </div>
-    </ModalShell>
+    </DetailSheet>
   )
 }

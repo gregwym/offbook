@@ -17,6 +17,7 @@ import type {
   UpdateTransactionInput,
 } from '../types/transaction'
 import { errMsg } from '../lib/errors'
+import { useAuthStore } from './authStore'
 
 type State = {
   transactions: Transaction[]
@@ -57,7 +58,7 @@ function restored(before: Transaction[], now: Transaction[], failed: Set<number>
   return before.flatMap((t) => (failed.has(t.id) ? t : current.get(t.id) ?? []))
 }
 
-type TransactionScope = { account_id: number; asset_id?: number; group_trades?: boolean }
+type TransactionScope = { account_id?: number; asset_id?: number; group_trades?: boolean }
 
 export const createTransactionsStore = (scope?: TransactionScope) => {
   // A list the server read before a change to a row was saved must not replace
@@ -117,9 +118,11 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
   })(),
 
   setFilter: (f) => {
-    // Reset to first page whenever filters change — pagination of stale results
-    // produces ghost rows.
-    set({ filter: { ...f, ...scope }, page: 0 })
+    // Other filters start at their first page: the old page number would show
+    // ghost rows.
+    const filter = { ...f, ...scope }
+    const same = JSON.stringify(filter) === JSON.stringify(get().filter)
+    set(same ? { filter } : { filter, page: 0 })
     void get().fetch()
   },
 
@@ -227,7 +230,21 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
 }
 
 export type TransactionsStore = ReturnType<typeof createTransactionsStore>
-export const useTransactionsStore = createTransactionsStore()
+
+// The user's own list of every transaction.
+export let useTransactionsStore = createTransactionsStore()
+
+// The other lists by history entry, such as one opened from a spending figure.
+// The way back finds them with their filters and page.
+export const visitedLists = new Map<string, TransactionsStore>()
+
+// Lists belong to who is signed in. The next user in this tab starts with new
+// ones, also when a request of the last user is still under way.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id === before.user?.id) return
+  useTransactionsStore = createTransactionsStore()
+  visitedLists.clear()
+})
 
 // Highest valid 0-based page for `total` rows (0 when the list is empty).
 function lastPage(total: number, pageSize: number): number {

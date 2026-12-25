@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Pencil, ReceiptText, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { rangeLabel } from '../../lib/month'
+import { useOriginState } from '../../lib/origin'
 import { ActionRow } from '../ActionRow'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryIcon } from '../CategoryIcon'
@@ -23,6 +24,7 @@ export function BudgetDrawer({ row, currency, category, includes, transactions, 
   onClose: () => void
 }) {
   const navigate = useNavigate()
+  const state = useOriginState()
   const [deleting, setDeleting] = useState(false)
   const { spend } = row
   const name = budgetName({ row, category })
@@ -63,7 +65,7 @@ export function BudgetDrawer({ row, currency, category, includes, transactions, 
             {includes.length > 0 && <DetailLine label="Includes">{includes.join(', ')}</DetailLine>}
           </dl>
           <div className="mt-2">
-            {transactions && <ActionRow icon={ReceiptText} title="Transactions" sub="What this budget counts" label={`${name} budget transactions`} onClick={() => navigate(transactions)} />}
+            {transactions && <ActionRow icon={ReceiptText} title="Transactions" sub="What this budget counts" label={`${name} budget transactions`} onClick={() => navigate(transactions, { state })} />}
             {onEdit && <ActionRow icon={Pencil} title="Edit budget" label={`Edit ${name} budget`} onClick={onEdit} />}
           </div>
           {onDelete && (

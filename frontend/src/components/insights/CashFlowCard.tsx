@@ -9,9 +9,9 @@ import { CardHeader } from '../CardHeader'
 import { FlowChart } from '../charts/FlowChart'
 import { useReading } from '../charts/useReading'
 import { DateDisplay } from '../DateDisplay'
-import { ModalShell } from '../ModalShell'
 import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
+import { DetailSheet } from './DetailSheet'
 import { DetailTable } from './DetailTable'
 import { FlowTotals } from './FlowTotals'
 import { PeriodFailed } from './PeriodFailed'
@@ -69,7 +69,7 @@ export function CashFlowDetail({ picker, onClose, ...props }: Props & { picker: 
   // Most days of a month have no income or spending, so only the others are listed.
   const rows = stepsOf(props).filter((p) => !daily || !p.complete || num(p.inflow) !== 0 || num(p.outflow) !== 0).reverse()
   return (
-    <ModalShell title="Cash flow" sub={view.period.label} headerExtra={<div className="mt-3">{picker}</div>} onClose={onClose} dismissable size="lg">
+    <DetailSheet title="Cash flow" sub={view.period.label} headerExtra={<div className="mt-3">{picker}</div>} onClose={onClose} size="lg">
       <div className={`sheet-body ${whileLoading(view)}`} aria-busy={view.loading}>
         <Flow key={view.period.label} {...props} height={230} />
         {rows.length > 0 && (
@@ -89,6 +89,6 @@ export function CashFlowDetail({ picker, onClose, ...props }: Props & { picker: 
           </DetailTable>
         )}
       </div>
-    </ModalShell>
+    </DetailSheet>
   )
 }
