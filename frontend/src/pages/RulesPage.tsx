@@ -35,8 +35,8 @@ export function RulesPage() {
   const [outcome, setOutcome] = useState<{ message: string; receipt?: number } | null>(null)
   const [undoError, setUndoError] = useState<string | null>(null)
 
-  // Best-effort: without it the page just doesn't offer Undo.
-  const loadRuns = useCallback(() => getRuns().then(setRuns).catch(() => setRuns([])), [])
+  const [runsFailed, setRunsFailed] = useState(false)
+  const loadRuns = useCallback(() => getRuns().then((read) => { setRuns(read); setRunsFailed(false) }).catch(() => { setRuns([]); setRunsFailed(true) }), [])
 
   useEffect(() => {
     void fetch()
@@ -92,6 +92,7 @@ export function RulesPage() {
         </div>
       )}
       {dialog?.kind !== 'runs' && undoFailed}
+      {runsFailed && <div className="mb-4"><LoadFailed what="the runs you can undo" retry={() => void loadRuns()} /></div>}
 
       <section aria-label="Match order" className="card">
         <div className="flex items-center justify-between border-b border-line px-3.5 py-3.5 md:px-5">

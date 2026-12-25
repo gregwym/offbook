@@ -22,6 +22,7 @@ export function BudgetsPage() {
     setMonth,
     rows,
     loaded,
+    spendFailed,
     summary,
     summaryFailed,
     loading,
@@ -62,6 +63,7 @@ export function BudgetsPage() {
   const monthly = shown.filter((r) => r.period === 'monthly')
   const other = shown.filter((r) => r.period !== 'monthly')
   const over = monthly.filter((r) => (r.spend?.pct ?? 0) > 1).length
+  const missing = [summaryFailed && 'the month’s totals', spendFailed && rows.length > 0 && 'the spending in each budget'].filter(Boolean)
   const opened = rows.find((r) => r.id === openID)
 
   // Subcategories a group budget also counts (#596).
@@ -107,12 +109,7 @@ export function BudgetsPage() {
             busy={loading}
           />
         )}
-        {summaryFailed && !loading && (
-          <p className="note">
-            The month’s totals didn’t load.{' '}
-            <button type="button" onClick={() => void reload()} className="font-medium underline">Try again</button>
-          </p>
-        )}
+        {missing.length > 0 && !loading && <LoadFailed what={missing.join(' and ')} retry={() => void reload()} />}
 
         {error && !loaded ? (
           <LoadFailed what="your budgets" retry={() => void reload()} />

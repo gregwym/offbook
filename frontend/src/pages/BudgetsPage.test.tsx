@@ -268,12 +268,25 @@ describe('BudgetsPage smoke', () => {
   it('a failed summary hides only the strip and offers a retry', async () => {
     server.use(http.get('*/budgets/summary', () => HttpResponse.json({ error: 'boom', code: 'X' }, { status: 500 })))
     renderPage(<BudgetsPage />)
-    expect(await screen.findByText(/totals didn’t load/)).toBeTruthy()
+    expect(await screen.findByText('Couldn’t load the month’s totals.')).toBeTruthy()
     expect(screen.getByText('Groceries')).toBeTruthy()
     expect(screen.queryByRole('region', { name: /totals$/ })).toBeNull()
     server.use(http.get('*/budgets/summary', () => HttpResponse.json({ data: fx.budgetSummary1 })))
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('region', { name: 'July 2026 totals' })).toBeTruthy()
+  })
+
+  it('says when the spending in each budget could not be read, and reads it again', async () => {
+    let down = true
+    server.use(http.get('*/budgets/spend', () => down ? HttpResponse.json({ error: 'boom' }, { status: 500 }) : undefined))
+    renderPage(<BudgetsPage />)
+    expect(await screen.findByText('Couldn’t load the spending in each budget.')).toBeTruthy()
+    expect(screen.getByText('Groceries')).toBeTruthy()
+    expect(screen.queryByText(/% used/, { selector: 'li *' })).toBeNull()
+    down = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/% used/, { selector: 'li *' })).toBeTruthy()
+    expect(screen.queryByText(/Couldn’t load/)).toBeNull()
   })
 })
 
