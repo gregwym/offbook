@@ -82,7 +82,7 @@ function Why({ v }: { v: Improvement }) {
     v.reason,
     v.count ? transactions(v.count) : v.kind === 'rule' ? 'New transactions only' : '',
     totals.length > 0 && <>Moves {totals.map((t, i) => <span key={t.currency}>{i > 0 && ', '}<AmountDisplay amount={t.amount} currency={t.currency} /></span>)} in
-      reports{v.category_id ? '' : from.length > 1 ? ` from ${from.length} categories` : ` from ${from[0].from}`}</>,
+      reports{from.length > 1 ? ` from ${from.length} categories` : from[0].from === v.subject ? '' : ` from ${from[0].from}`}</>,
     ...budgetMoves(v),
     totals.length ? '' : 'Reports and budgets stay the same',
     alongside(v),
