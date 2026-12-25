@@ -112,7 +112,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		exchangeHoldings = append(exchangeHoldings, map[string]any{"security_id": securityID, "account_id": exchangeID,
 			"quantity": i + 1, "institution_price": 10, "institution_value": 10 * (i + 1), "iso_currency_code": "USD"})
 	}
-	exchangeHoldings[1].(map[string]any)["cost_basis"] = 0
+	for i, cost := range map[int]int{0: 4, 1: 0, 2: 12, 6: 28} {
+		exchangeHoldings[i].(map[string]any)["cost_basis"] = cost
+	}
 
 	type pageRequest struct {
 		Start   string `json:"start_date"`
@@ -248,6 +250,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 					for _, i := range []int{0, 2, 6} {
 						split := maps.Clone(exchangeHoldings[i].(map[string]any))
 						split["quantity"], split["institution_value"] = i+2, 10*(i+2)
+						split["cost_basis"] = 5 * (i + 2)
+						if i == 6 {
+							delete(split, "cost_basis")
+						}
 						if phase == "exchange reversed" && i == 0 {
 							split["quantity"], split["institution_value"] = 5, 50
 						}
@@ -794,7 +800,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	setPhase("exchange complete")
 	post(path+"/sync", "", 204)
 	// Free units cost 0. A cost the bank leaves out is unknown.
-	checkCosts(exchangeDetail, map[string]string{"SIMCOIN0": "unknown", "SIMCOIN1": "0 20"})
+	checkCosts(exchangeDetail, map[string]string{"SIMCOIN0": "4 6", "SIMCOIN1": "0 20", "SIMCOIN3": "unknown"})
 	checkExchangeBalance("-10", "-290", "0", 8, false)
 	var exchangeReports struct{ Data service.ReconciliationReport }
 	check(json.Unmarshal(request(http.MethodGet, exchangeDetail+"/reconciliation", "", 200).Body.Bytes(), &exchangeReports))
@@ -887,6 +893,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				t.Fatalf("wrong source details: %+v", row)
 			}
 		}
+		// Every part has to say what it cost, or the holding's cost is unknown.
+		checkCosts(exchangeDetail, map[string]string{"SIMCOIN0": "14 16", "SIMCOIN1": "0 20", "SIMCOIN2": "32 38", "SIMCOIN6": "unknown"})
 		choose := func(detail string, source service.HoldingSource, target int64, status int) {
 			body, err := json.Marshal(service.HoldingChoice{ID: source.ID, AsOf: source.AsOf, Previous: source.ChosenAssetID, AssetID: &target})
 			check(err)
@@ -898,6 +906,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		choose(exchangeDetail, from, to, 204)
 		choose(exchangeDetail, from, to, 409)
 		checkExchangeBalance("130", "-290", "0", 7, false)
+		checkCosts(exchangeDetail, map[string]string{"SIMCOIN2": "46 54"})
 		saved := read()["SIMCOIN0"]
 		reports := repository.NewDashboardRepository(db)
 		ctx := context.Background()

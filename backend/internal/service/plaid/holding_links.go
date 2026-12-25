@@ -31,7 +31,9 @@ func (holdingLink) TableName() string { return "plaid_holding_links" }
 
 type holdingPart struct {
 	Quantity *decimal.Decimal `json:"quantity"`
-	Reason   string           `json:"reason,omitempty"`
+	// What these units cost in the owner's primary currency, absent when unknown.
+	Cost   *decimal.Decimal `json:"cost,omitempty"`
+	Reason string           `json:"reason,omitempty"`
 }
 
 type holdingGroup struct {
@@ -53,7 +55,7 @@ func sameInstrument(a, b PlaidSecurity) bool {
 	return (isin || cusip) && (!isin || a.ISIN == b.ISIN) && (!cusip || a.CUSIP == b.CUSIP)
 }
 
-func groupHoldings(rows []PlaidHolding) map[investmentSecurityKey]*holdingGroup {
+func groupHoldings(rows []PlaidHolding, primary string) map[investmentSecurityKey]*holdingGroup {
 	groups := make(map[investmentSecurityKey]*holdingGroup)
 	for _, row := range rows {
 		k := investmentSecurityKey{row.PlaidAccountID, row.PlaidSecurityID}
@@ -63,12 +65,12 @@ func groupHoldings(rows []PlaidHolding) map[investmentSecurityKey]*holdingGroup 
 		groups[k].rows = append(groups[k].rows, row)
 	}
 	for _, g := range groups {
-		g.measure()
+		g.measure(primary)
 	}
 	return groups
 }
 
-func (g *holdingGroup) measure() {
+func (g *holdingGroup) measure(primary string) {
 	type signature struct {
 		quantity, price, value, cost, currency, details string
 		missingValue, missingCost                       bool
@@ -86,6 +88,9 @@ func (g *holdingGroup) measure() {
 			continue
 		}
 		g.parts[i].Quantity = &r.Quantity
+		if !r.MissingCost && (r.CostBasis.IsZero() || r.IsoCurrencyCode == primary) {
+			g.parts[i].Cost = &r.CostBasis
+		}
 		k := signature{r.Quantity.String(), r.InstitutionPrice.String(), r.InstitutionValue.String(), r.CostBasis.String(), r.IsoCurrencyCode, r.details, r.MissingValue, r.MissingCost}
 		if seen[k] {
 			g.parts[i].Reason = "duplicate"

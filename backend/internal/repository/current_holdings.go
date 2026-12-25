@@ -32,12 +32,17 @@ const AssetMatchesSQL = `SELECT c.account_id,c.asset_id,c.chosen_asset_id FROM a
 // Replace a mapped position once. A normal single report still follows
 // the ledger. A manual move consumes its original position too.
 // A known zero must still replace the ledger row before display filters it.
+// The cost adds up the parts the quantity counts, and is unknown if one lacks it.
 const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
  historical AS (` + AssetMatchesSQL + `),
  mapped AS (
    SELECT user_id,account_id,target_id AS asset_id,SUM(quantity) AS quantity,
+          CASE WHEN bool_and(paid.cost IS NOT NULL) THEN SUM(paid.cost) END AS cost_basis,
           MAX(as_of) AS updated_at, MIN(id) AS link_id
-   FROM sources s WHERE target_id IS NOT NULL
+   FROM sources s CROSS JOIN LATERAL (
+     SELECT CASE WHEN bool_and(part->>'cost' IS NOT NULL) THEN SUM((part->>'cost')::numeric) END AS cost
+     FROM jsonb_array_elements(s.parts) part WHERE COALESCE(part->>'reason','total')='total'
+   ) paid WHERE target_id IS NOT NULL
    GROUP BY user_id,account_id,target_id
    HAVING bool_and(quantity IS NOT NULL) AND
      (count(*)>1 OR bool_or(chosen_asset_id IS NOT NULL OR jsonb_array_length(parts)>1)
@@ -60,7 +65,7 @@ const currentPositionsSQL = `(WITH ` + mappedHoldingsSQL + `
    SELECT FROM replaced r WHERE r.account_id=p.account_id AND r.asset_id=p.asset_id)
  UNION ALL
  SELECT COALESCE(p.id,-m.link_id),m.user_id,m.account_id,m.asset_id,m.quantity,
-        NULL::numeric,false,m.updated_at,NULL::timestamptz,true
+        m.cost_basis,false,m.updated_at,NULL::timestamptz,true
  FROM mapped m LEFT JOIN positions p ON p.user_id=m.user_id AND p.account_id=m.account_id
    AND p.asset_id=m.asset_id AND p.deleted_at IS NULL
 ) p`

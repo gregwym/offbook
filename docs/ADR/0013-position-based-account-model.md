@@ -233,7 +233,8 @@ units in place, which made the gain look too large. Now:
   give the cost if they cover every unit.
 - A reported cost of 0 is a cost; one the bank leaves out is unknown.
 - Undoing a trade puts the bank's cost back when the units are the same again.
-- A holding the bank reports in several parts shows no cost: the page counts the
-  reported units, and the parts are saved without theirs.
+- A holding the bank reports in several parts keeps the cost of each part in
+  `plaid_holding_links.parts`, next to its quantity. The holding costs their sum,
+  over the same parts its quantity counts. If one part has no cost, it is unknown.
 - The API gives `cost` and `gain` in the account's currency, and only when that is
   the owner's primary currency.
