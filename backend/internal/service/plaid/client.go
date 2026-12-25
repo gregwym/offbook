@@ -191,6 +191,10 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 		out.InstitutionName = &v
 	}
 
+	if at, ok := item.GetConsentExpirationTimeOk(); ok && at != nil {
+		out.ConsentExpiresAt = at
+	}
+
 	for _, a := range accResp.GetAccounts() {
 		name := a.GetOfficialName()
 		if name == "" {

@@ -35,6 +35,7 @@ type connection struct {
 	holdings []fields
 	trades   []fields
 	gone     bool // removed at Plaid
+	expires  any  // consent_expiration_time
 }
 
 // relinkBank is a bank the owner connects to more than once.
@@ -100,7 +101,7 @@ func (b *relinkBank) serve(w http.ResponseWriter, r *http.Request) {
 		products = append(products, "investments")
 	}
 	out := fields{"request_id": "fixture", "accounts": c.accounts,
-		"item": fields{"item_id": c.id, "institution_id": "ins_fixture", "institution_name": "Fixture Bank", "products": products, "consented_products": products}}
+		"item": fields{"item_id": c.id, "institution_id": "ins_fixture", "institution_name": "Fixture Bank", "products": products, "consented_products": products, "consent_expiration_time": c.expires}}
 	securities := []fields{{"security_id": "equity", "name": "Fixture Fund", "type": "equity", "ticker_symbol": "FTEQ", "iso_currency_code": "USD", "close_price": 10}}
 	switch r.URL.Path {
 	case "/item/public_token/exchange":

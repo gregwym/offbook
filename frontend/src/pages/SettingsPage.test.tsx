@@ -279,6 +279,36 @@ describe('SettingsPage smoke', () => {
     expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
   })
 
+  it('shows when access expires, and the new date once it is authorized again', async () => {
+    const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+    const bank = (id: number, name: string, days?: number) => ({
+      id, user_id: 1, plaid_item_id: `item-${id}`, institution_name: name, status: 'active', last_sync_status: 'ok',
+      created_at: '2026-01-01T00:00:00Z', consent_expires_at: days === undefined ? undefined : inDays(days),
+    })
+    let rows = [bank(1, 'Soon Bank', 5), bank(2, 'Later Bank', 90), bank(3, 'Past Bank', -2), bank(4, 'Undated Bank')]
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({ data: rows, total: rows.length })),
+      http.post(`${API}/plaid/link/token`, () => HttpResponse.json({ data: { link_token: 'renew-test', expiration: inDays(1) } })),
+      http.post(`${API}/plaid/items/item-1/sync`, () => {
+        rows = [bank(1, 'Soon Bank', 180), ...rows.slice(1)]
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderSettings('institutions')
+    const row = async (name: string) => (await screen.findByRole('heading', { name })).parentElement!.parentElement!
+    expect(await row('Soon Bank')).toHaveTextContent(/Access expires .+\. Reauthorize to keep it updating\./)
+    expect(await row('Past Bank')).toHaveTextContent(/Access expired .+\. Reauthorize to keep it updating\./)
+    expect(await row('Later Bank')).toHaveTextContent(/Access expires/)
+    expect(await row('Later Bank')).not.toHaveTextContent(/Reauthorize/)
+    expect(await row('Undated Bank')).not.toHaveTextContent(/Access/)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reauthorize Soon Bank' }))
+    await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
+    act(() => plaid.onSuccess?.())
+    await waitFor(async () => expect(await row('Soon Bank')).not.toHaveTextContent(/Reauthorize/))
+    expect(await row('Soon Bank')).toHaveTextContent(/Access expires/)
+  })
+
   it('keeps a bank Plaid did not let go of, and finishes a disconnect Plaid never heard about', async () => {
     let rows = [{ id: 1, user_id: 1, plaid_item_id: 'left', institution_name: 'Left Bank', status: 'disconnected', last_sync_status: 'disconnected', created_at: '2026-01-01T00:00:00Z' }]
     let refused = false
@@ -298,6 +328,7 @@ describe('SettingsPage smoke', () => {
     expect(screen.queryByRole('button', { name: /^(Sync|Reauthorize) Left Bank/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect Left Bank' }))
     const dialog = screen.getByRole('dialog', { name: 'Disconnect Left Bank?' })
+    expect(dialog).not.toHaveTextContent(/stop updating/)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('nothing changed in Offbook')
     expect(screen.getByRole('button', { name: 'Disconnect Left Bank', hidden: true })).toBeInTheDocument()

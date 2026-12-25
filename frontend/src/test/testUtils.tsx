@@ -61,7 +61,7 @@ export function resetStores() {
     pageSize: 50,
   })
   useHouseholdStore.setState({ detail: null, error: null })
-  useReconnectStore.setState({ waiting: [], closed: [] })
+  useReconnectStore.setState({ waiting: [], expiring: [], closed: [] })
 }
 
 // setHouseholdScope switches the shared scope store into household scope

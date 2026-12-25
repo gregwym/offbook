@@ -132,6 +132,8 @@ type AccountsResult struct {
 	InstitutionID   *string
 	InstitutionName *string
 	Accounts        []DiscoveredAccount
+	// ConsentExpiresAt is nil when the bank schedules no end of consent.
+	ConsentExpiresAt *time.Time
 	ItemProducts
 }
 

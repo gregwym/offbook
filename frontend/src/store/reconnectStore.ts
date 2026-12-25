@@ -1,22 +1,30 @@
 import { create } from 'zustand'
 import { listItems } from '../api/plaid'
+import { consentOf } from '../lib/plaidConsent'
 import type { PlaidItem } from '../types/plaid'
 import { useAuthStore } from './authStore'
 
 const CLOSED_KEY = 'offbook.reconnect.closed'
 
-function readClosed(): number[] {
+// What a closed notice was about: a bank that stopped, or the date one is
+// about to stop on. Closing the early notice does not close the later one.
+export type NoticeKey = number | string
+
+export const stoppedKey = (it: PlaidItem): NoticeKey => it.id
+export const expiringKey = (it: PlaidItem): NoticeKey => `${it.id} ${it.consent_expires_at}`
+
+function readClosed(): NoticeKey[] {
   try {
-    const ids: unknown = JSON.parse(window.localStorage.getItem(CLOSED_KEY) ?? '[]')
-    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'number') : []
+    const keys: unknown = JSON.parse(window.localStorage.getItem(CLOSED_KEY) ?? '[]')
+    return Array.isArray(keys) ? keys.filter((key) => typeof key === 'number' || typeof key === 'string') : []
   } catch {
     return []
   }
 }
 
-function writeClosed(ids: number[]) {
+function writeClosed(keys: NoticeKey[]) {
   try {
-    window.localStorage.setItem(CLOSED_KEY, JSON.stringify(ids))
+    window.localStorage.setItem(CLOSED_KEY, JSON.stringify(keys))
   } catch { /* without storage the notice returns after a reload */ }
 }
 
@@ -25,14 +33,17 @@ const signedIn = () => useAuthStore.getState().user?.id
 type ReconnectState = {
   // Banks that stopped syncing until the user signs in to them again.
   waiting: PlaidItem[]
-  // The ones whose notice the user closed.
-  closed: number[]
+  // Banks that still work and will stop soon unless the user does (#875).
+  expiring: PlaidItem[]
+  // The notices the user closed.
+  closed: NoticeKey[]
   load: () => Promise<void>
-  close: () => void
+  close: (keys: NoticeKey[]) => void
 }
 
 export const useReconnectStore = create<ReconnectState>((set, get) => ({
   waiting: [],
+  expiring: [],
   closed: readClosed(),
 
   load: async () => {
@@ -40,19 +51,22 @@ export const useReconnectStore = create<ReconnectState>((set, get) => ({
     try {
       const { items } = await listItems()
       if (user !== signedIn()) return
-      const waiting = items.filter((it) => it.last_sync_status === 'reauth_required')
+      const stopped = (it: PlaidItem) => it.last_sync_status === 'reauth_required' || consentOf(it)?.state === 'expired'
+      const waiting = items.filter(stopped)
+      const expiring = items.filter((it) => !stopped(it) && consentOf(it)?.state === 'soon')
       // A bank that works again may ask again the next time it stops.
-      const closed = get().closed.filter((id) => waiting.some((it) => it.id === id))
+      const current = [...waiting.map(stoppedKey), ...expiring.map(expiringKey)]
+      const closed = get().closed.filter((key) => current.includes(key))
       if (closed.length !== get().closed.length) writeClosed(closed)
-      set({ waiting, closed })
+      set({ waiting, expiring, closed })
     } catch {
       // This is a secondary signal and must never blank a page.
-      set({ waiting: [] })
+      set({ waiting: [], expiring: [] })
     }
   },
 
-  close: () => {
-    const closed = get().waiting.map((it) => it.id)
+  close: (keys) => {
+    const closed = [...new Set([...get().closed, ...keys])]
     writeClosed(closed)
     set({ closed })
   },
@@ -60,5 +74,5 @@ export const useReconnectStore = create<ReconnectState>((set, get) => ({
 
 // The next user in this tab has banks of their own.
 useAuthStore.subscribe((now, before) => {
-  if (now.user?.id !== before.user?.id) useReconnectStore.setState({ waiting: [] })
+  if (now.user?.id !== before.user?.id) useReconnectStore.setState({ waiting: [], expiring: [] })
 })

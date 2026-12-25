@@ -20,6 +20,8 @@ export type PlaidItem = {
   replaced?: boolean
   reauthorize_for?: Array<'transactions' | 'investments'>
   transactions_pending?: boolean
+  // When the owner has to authorize the bank again. Most banks give no date.
+  consent_expires_at?: string | null
   created_at: string
   updated_at: string
 }
