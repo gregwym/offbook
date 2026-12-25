@@ -21,6 +21,12 @@ describe('InsightsPage smoke', () => {
     resetStores()
   })
 
+  it('rounds how much of a goal is saved', async () => {
+    server.use(http.get('*/savings-goals', () => HttpResponse.json({ data: [{ ...fx.goal1, progress_pct: 0.58 }], total: 1 })))
+    renderPage(<InsightsPage />)
+    expect(within(await card('Goals')).getByText('58%')).toBeInTheDocument()
+  })
+
   it('keeps a month visible when all shared spending lacks a historical rate', async () => {
     setHouseholdScope(1)
     server.use(

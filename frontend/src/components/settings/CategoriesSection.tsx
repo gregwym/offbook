@@ -1,20 +1,21 @@
-import { type FormEvent, useEffect, useMemo, useState } from 'react'
-import { Check, Plus, Tag } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, Plus, Search } from 'lucide-react'
 import { useAuthStore } from '../../store/authStore'
 import { useCategoriesStore } from '../../store/categoriesStore'
 import { buildCategoryTree } from '../../lib/categoryTree'
-import { categoryErr } from '../../lib/categoryErr'
 import type { Category } from '../../types/category'
 import { categoryPath, plural } from './categoryText'
-import { CategoryRow } from './CategoryRow'
+import { CategoryIcon } from '../CategoryIcon'
+import { NewCategoryDialog } from '../NewCategoryDialog'
+import { RowLink } from '../RowLink'
+import { CategoryDrawer } from './CategoryDrawer'
+import { SettingsCard } from './SettingsCard'
 
 export function CategoriesSection() {
-  const { categories, loaded, error: loadError, fetch, create, update, remove } = useCategoriesStore()
+  const { categories, loaded, error: loadError, fetch, update, remove } = useCategoriesStore()
   const canManage = useAuthStore((s) => s.user?.is_admin === true)
-  const [name, setName] = useState('')
-  const [parentID, setParentID] = useState('')
   const [adding, setAdding] = useState(false)
-  const [addError, setAddError] = useState<string | null>(null)
+  const [editing, setEditing] = useState<number | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
@@ -74,184 +75,107 @@ export function CategoriesSection() {
     showFlash(into ? `Merged “${c.name}” into “${into}”` : `Deleted “${c.name}”${what}`)
   }
 
-  const add = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!canManage) return
-    if (!name.trim()) {
-      setAddError('Enter a name for the category.')
-      return
-    }
-    setAdding(true)
-    setAddError(null)
-    try {
-      const c = await create({ name: name.trim(), parent_id: parentID ? Number(parentID) : null })
-      setName('')
-      setParentID('')
-      // A new child must be visible immediately, even if it was added while
-      // its parent was collapsed or an old search filter was active.
-      changeQuery('')
-      if (c.parent_id != null) {
-        const groupID = c.parent_id
-        setExpanded((current) => {
-          if (current.has(groupID)) return current
-          const next = new Set(current)
-          next.add(groupID)
-          return next
-        })
-      }
-      showFlash(`Added “${c.name}”`)
-    } catch (err) {
-      setFlash(null)
-      setAddError(categoryErr(err, name.trim()))
-    } finally {
-      setAdding(false)
-    }
+  const added = (c: Category) => {
+    setAdding(false)
+    // A new child must be visible immediately, even if it was added while its
+    // parent was collapsed or an old search was active.
+    changeQuery('')
+    if (c.parent_id != null) setExpanded((current) => new Set(current).add(c.parent_id!))
+    showFlash(`Added “${c.name}”`)
   }
 
+  const edited = canManage ? byID.get(editing ?? -1) : undefined
+
   return (
-    <section id="categories" aria-labelledby="categories-heading" className="card">
-      <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <div className="flex items-center gap-2">
-          <Tag size={16} className="text-sub" />
-          <h2 id="categories-heading" className="text-base font-medium text-ink">Categories</h2>
-        </div>
-      </div>
-
-      <div className="space-y-4 px-5 py-4">
-        <p className="text-sm text-sub">
-          {canManage
-            ? 'All accounts share this category catalog. Add, rename, move, merge or delete categories here; they show up wherever anyone picks a category.'
-            : 'All accounts share this category catalog. An instance administrator manages its names and hierarchy; you can pick any existing category for your transactions, rules and budgets.'}
-        </p>
-
-        {canManage && <form onSubmit={(e) => void add(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <label className="flex-1 text-sm">
-            <span className="mb-1 block font-medium text-body">New category</span>
+    <SettingsCard
+      title="Categories"
+      saved={flash}
+      sub={canManage ? 'Everyone shares these categories.' : 'Everyone shares these categories. An instance administrator manages their names and groups.'}
+      action={canManage && <button type="button" onClick={() => setAdding(true)} className="btn btn-sm btn-primary shrink-0"><Plus size={15} /> New category</button>}
+    >
+      {!loaded && !loadError && <p className="text-soft">Loading categories…</p>}
+      {loadError && <p role="alert" className="note note-error">Couldn't load categories: {loadError}</p>}
+      {loaded && categories.length === 0 && <p className="text-sub">No categories yet.</p>}
+      {categories.length > 0 && (
+        <>
+          <label className="relative block">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-soft" aria-hidden="true" />
             <input
-              type="text"
-              value={name}
-              maxLength={60}
-              onChange={(e) => { setName(e.target.value); if (addError) setAddError(null) }}
-              placeholder="e.g. Coffee"
-              aria-invalid={addError ? true : undefined}
-              aria-describedby={addError ? 'category-add-error' : undefined}
-              className="input w-full"
+              type="search"
+              value={query}
+              onChange={(e) => changeQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query) {
+                  e.preventDefault()
+                  changeQuery('')
+                }
+              }}
+              placeholder="Search categories"
+              aria-label="Search categories"
+              className="input w-full pl-9!"
             />
           </label>
-          <label className="text-sm sm:w-56">
-            <span className="mb-1 block font-medium text-body">Group under (optional)</span>
-            <select
-              value={parentID}
-              onChange={(e) => setParentID(e.target.value)}
-              className="input w-full"
-            >
-              <option value="">None</option>
-              {groups.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </label>
-          <button
-            type="submit"
-            disabled={adding}
-            className="btn btn-primary"
-          >
-            <Plus size={16} /> {adding ? 'Adding…' : 'Add category'}
-          </button>
-        </form>}
-        {addError && (
-          <p id="category-add-error" role="alert" className="text-sm text-loss">{addError}</p>
-        )}
+          {visibleTree.length === 0 && <p className="empty">No matching categories</p>}
+          <ul aria-label="Categories" className="mt-2">
+            {visibleTree.map(({ category: c, children }) => {
+              const open = searching ? !searchCollapsed.has(c.id) : expanded.has(c.id)
+              const edit = canManage ? setEditing : undefined
+              if (children.length === 0) return <Row key={c.id} category={c} onEdit={edit} />
+              return (
+                <li key={c.id} data-category-id={c.id} className="border-t border-line first:border-t-0">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(c.id)}
+                    aria-expanded={open}
+                    aria-controls={open ? `category-group-${c.id}` : undefined}
+                    aria-label={`${open ? 'Collapse' : 'Expand'} ${c.name}`}
+                    className="flex min-h-14 w-full items-center gap-3 py-2 text-left hover:bg-canvas"
+                  >
+                    <CategoryIcon category={c} />
+                    <span className="min-w-0 wrap-anywhere font-semibold text-ink">{c.name}</span>
+                    <span className="badge">{children.length}</span>
+                    <ChevronDown size={16} className={`mr-0.5 ml-auto shrink-0 text-sub transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  {open && (
+                    <ul id={`category-group-${c.id}`} aria-label={c.name} className="mb-2 ml-4 border-l border-line pl-4 md:pl-6">
+                      {edit && (
+                        <li className="relative flex min-h-11 items-center gap-3 text-sub hover:bg-canvas hover:text-ink">
+                          <span className="min-w-0 flex-1 text-[0.8125rem]">Edit this group</span>
+                          <RowLink wide onOpen={() => edit(c.id)} label={`Edit ${c.name}`} />
+                        </li>
+                      )}
+                      {children.map((child) => <Row key={child.category.id} category={child.category} small onEdit={edit} />)}
+                    </ul>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+      {adding && <NewCategoryDialog onCreated={added} onCancel={() => setAdding(false)} />}
+      {edited && (
+        <CategoryDrawer
+          key={edited.id}
+          category={edited}
+          groups={groups}
+          paths={paths}
+          replacements={categories.filter((x) => x.id !== edited.id)}
+          onUpdate={(patch) => updateRow(edited, patch)}
+          onDelete={(replaceWith) => deleteRow(edited, replaceWith)}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </SettingsCard>
+  )
+}
 
-        <div>
-          {/* The note sits by the list, not in the header, so it stays in
-              view on a phone after a delete deep in the list. */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium text-ink">All categories</h3>
-            {flash && (
-              <span role="status" className="inline-flex items-center gap-1 text-xs text-gain">
-                <Check size={14} /> {flash}
-              </span>
-            )}
-          </div>
-          {!loaded && !loadError && <p className="mt-2 text-sm text-soft">Loading categories…</p>}
-          {loadError && <p className="mt-2 text-sm text-loss">Couldn't load categories: {loadError}</p>}
-          {loaded && categories.length === 0 && (
-            <p className="mt-2 text-sm text-sub">No categories yet.</p>
-          )}
-          {categories.length > 0 && (
-            <div className="mt-3 space-y-2">
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => changeQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && query) {
-                    e.preventDefault()
-                    changeQuery('')
-                  }
-                }}
-                placeholder="Search categories"
-                aria-label="Search categories"
-                className="input w-full"
-              />
-              {visibleTree.length > 0 ? (
-                <ul aria-label="Categories" className="divide-y divide-line rounded-lg border border-line">
-                  {visibleTree.flatMap((node) => {
-                    const c = node.category
-                    const children = node.children
-                    const hasChildren = children.length > 0
-                    const open = hasChildren && (searching ? !searchCollapsed.has(c.id) : expanded.has(c.id))
-                    const childRowIDs = children.map((child) => `category-row-${child.category.id}`)
-                    const rows = [
-                      <li key={c.id}>
-                        <CategoryRow
-                          category={c}
-                          canManage={canManage}
-                          groups={groups}
-                          paths={paths}
-                          onUpdate={(patch) => updateRow(c, patch)}
-                          replacements={categories.filter((x) => x.id !== c.id)}
-                          onDelete={(replaceWith) => deleteRow(c, replaceWith)}
-                          childCount={hasChildren ? children.length : undefined}
-                          expanded={hasChildren ? open : undefined}
-                          controlsID={open ? childRowIDs.join(' ') : undefined}
-                          onToggle={hasChildren ? () => toggleGroup(c.id) : undefined}
-                        />
-                      </li>,
-                    ]
-                    if (open) {
-                      for (const [index, child] of children.entries()) {
-                        rows.push(
-                          <li
-                            key={child.category.id}
-                            id={childRowIDs[index]}
-                            className="bg-muted/50"
-                          >
-                            <CategoryRow
-                              category={child.category}
-                              parentID={c.id}
-                              parentName={c.name}
-                              depth={1}
-                              canManage={canManage}
-                              groups={groups}
-                              paths={paths}
-                              onUpdate={(patch) => updateRow(child.category, patch)}
-                              replacements={categories.filter((x) => x.id !== child.category.id)}
-                              onDelete={(replaceWith) => deleteRow(child.category, replaceWith)}
-                            />
-                          </li>,
-                        )
-                      }
-                    }
-                    return rows
-                  })}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-sub">No matching categories</p>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </section>
+function Row({ category, small, onEdit }: { category: Category; small?: boolean; onEdit?: (id: number) => void }) {
+  return (
+    <li data-category-id={category.id} className={`relative flex items-center gap-3 border-t border-line py-2 ${onEdit ? 'hover:bg-canvas' : ''} ${small ? 'min-h-12' : 'min-h-14 first:border-t-0'}`}>
+      <CategoryIcon category={category} size={small ? 30 : 34} />
+      <span className={`min-w-0 flex-1 wrap-anywhere ${small ? 'text-body' : 'font-semibold text-ink'}`}>{category.name}</span>
+      {onEdit && <RowLink wide onOpen={() => onEdit(category.id)} label={`Edit ${category.name}`} />}
+    </li>
   )
 }

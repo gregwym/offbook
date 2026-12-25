@@ -1,0 +1,12 @@
+import { House } from 'lucide-react'
+
+// NoHousehold stands in for a household page while there is no household.
+export function NoHousehold() {
+  return (
+    <div className="card empty">
+      <House size={26} className="mx-auto mb-2 text-soft" aria-hidden="true" />
+      <h1 className="font-semibold text-ink">No household yet</h1>
+      <p className="mt-1">Use the book switcher to create or join a household.</p>
+    </div>
+  )
+}

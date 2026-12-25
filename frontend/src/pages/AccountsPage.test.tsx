@@ -97,7 +97,7 @@ describe('AccountsPage smoke', () => {
     renderPage(<AccountsPage />)
     const row = (await screen.findByText('Holdings unavailable.')).closest<HTMLElement>('[role=row]')!
     expect(within(row).getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/1/holdings')
-    expect(within(row).getByRole('link', { name: 'Check connection' })).toHaveAttribute('href', '/settings#linked-institutions')
+    expect(within(row).getByRole('link', { name: 'Check connection' })).toHaveAttribute('href', '/settings/institutions')
   })
 
   it('labels the subtotal when brokerage balances are unconfirmed', async () => {

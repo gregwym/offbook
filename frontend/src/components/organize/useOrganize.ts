@@ -155,14 +155,11 @@ export function useOrganize(userId: number, onChange: () => void) {
     else await load()
   })
 
-  const discard = () => {
-    if (hasDecisions(draft) && !window.confirm('Discard this analysis and the choices you made?')) return
-    void attempt('', 'discard the analysis', async () => {
-      await discardOrganizeRun()
-      clearOrganizeDraft(userId)
-      await load()
-    })
-  }
+  const discard = () => attempt('', 'discard the analysis', async () => {
+    await discardOrganizeRun()
+    clearOrganizeDraft(userId)
+    await load()
+  })
 
   const apply = (rows: OrganizeRow[]) => attempt('Applying…', 'save your choices', async () => {
     const sent = decisions(rows)
@@ -221,7 +218,7 @@ export function useOrganize(userId: number, onChange: () => void) {
 
   return {
     open, view, run, draft, change, busy, message, failure, saved, estimate, editing,
-    start, close, analyze, offer, edit: () => setEditing(true), closePanel, savePreferences, pause, discard, apply, undo, accept, dismiss,
+    start, close, analyze, offer, edit: () => setEditing(true), closePanel, savePreferences, pause, discard, decided: hasDecisions(draft), apply, undo, accept, dismiss,
     reviewRest: () => setSaved(undefined),
   }
 }

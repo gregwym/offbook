@@ -10,16 +10,16 @@ import { TimeAgo } from './TimeAgo'
 // user signs in again through Plaid Link, so every personal page says so —
 // not just Settings — instead of quietly showing numbers that stopped
 // updating. Refetches on navigation so a finished reconnect clears it.
-// Settings itself hosts the Reauthorize button, so the banner stays out of it.
+// The linked institutions have the Reauthorize button, so it stays out of there.
 // A failed fetch renders nothing: this is a secondary signal and must never
 // blank the page it sits on.
 export function ReconnectBanner() {
   const { pathname } = useLocation()
   const [items, setItems] = useState<PlaidItem[]>([])
-  const onSettings = pathname === '/settings'
+  const there = pathname === RECONNECT_PATH
 
   useEffect(() => {
-    if (onSettings) return
+    if (there) return
     let cancelled = false
     listItems()
       .then((r) => {
@@ -31,9 +31,9 @@ export function ReconnectBanner() {
     return () => {
       cancelled = true
     }
-  }, [pathname, onSettings])
+  }, [pathname, there])
 
-  if (onSettings || items.length === 0) return null
+  if (there || items.length === 0) return null
 
   const first = items[0]
   const name = first.institution_name ?? 'A linked bank'

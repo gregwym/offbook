@@ -66,6 +66,6 @@ export function errorMessage(err: unknown): string {
   return (err as { message?: string })?.message ?? 'Could not load AI settings.'
 }
 
-export const inputClass = 'input block w-full'
-export const primaryClass = 'btn btn-primary'
-export const secondaryClass = 'btn'
+// RunSave makes one change, reads the settings again and says it is done. It
+// throws when the change was refused.
+export type RunSave = (save: () => Promise<unknown>, done: string) => Promise<void>

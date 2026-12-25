@@ -46,7 +46,7 @@ function renderReturn() {
     <Routes>
       <Route path="/plaid/oauth-return" element={<PlaidOAuthReturnPage />} />
       <Route path="/accounts" element={<div>Accounts landing</div>} />
-      <Route path="/settings" element={<div>Settings landing</div>} />
+      <Route path="/settings/institutions" element={<div>Settings landing</div>} />
       <Route path="/accounts/add" element={<AccountsAddPage />} />
     </Routes>,
     '/plaid/oauth-return?oauth_state_id=abc',

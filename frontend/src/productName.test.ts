@@ -1,5 +1,6 @@
 import { createElement } from 'react'
 import { screen } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../index.html?raw'
 import { AppShell } from './components/AppShell'
@@ -61,7 +62,7 @@ describe('product name', () => {
   })
 
   it('uses Offbook in settings copy', async () => {
-    renderPage(createElement(SettingsPage))
+    renderPage(createElement(Routes, null, createElement(Route, { path: '/settings/:section', element: createElement(SettingsPage) })), '/settings/ai')
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible()
     expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
     expect(document.body).not.toHaveTextContent(/\bfrontend\b/i)

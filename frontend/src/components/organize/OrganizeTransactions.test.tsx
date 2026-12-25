@@ -222,13 +222,14 @@ it('asks before discarding an analysis together with choices', async () => {
   await open()
   expect(screen.getByText('Results from the analysis on Jun 1, 2026')).toBeVisible()
   choose('Kiosk', 'Dining')
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
   press('Discard')
+  const ask = () => within(screen.getByRole('dialog', { name: 'Discard this analysis?' }))
+  fireEvent.click(ask().getByRole('button', { name: 'Cancel' }))
   expect(sent).toEqual([])
   press('Discard')
+  fireEvent.click(ask().getByRole('button', { name: 'Discard' }))
   await waitFor(() => expect(sent).toEqual([['discard']]))
   await waitFor(() => expect(row('Kiosk')).toHaveTextContent('Choose a category…'))
-  confirm.mockRestore()
 })
 
 it('applies a category suggestion on its own and moves choices with a merge', async () => {

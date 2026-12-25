@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { budgetRow } from '../fixtures/budget.mjs'
 import { createThrowawayUser, savePrice } from '../fixtures/state.mjs'
 
 // Daily Driver acceptance month (#526, gates 1/3/5): a seeded, deterministic
@@ -157,7 +158,7 @@ test.describe('acceptance month fixture', () => {
     // Budgets: each actual equals the fixture; 500.00 remaining on each.
     await page.goto('/budgets')
     for (const slug of budgeted) {
-      const card = page.locator('.card', { has: page.getByRole('heading', { name: cat(slug).name, exact: true }) }).last()
+      const card = budgetRow(page, cat(slug).name)
       await expect(card).toContainText(fmt(spend[slug]))
       await expect(card).toContainText('$500.00 remaining')
     }
@@ -221,7 +222,7 @@ test.describe('acceptance month fixture', () => {
       ['reconciliation', `/accounts/${acct.checking}/reconciliation`, 'QAM Checking'],
       ['goals', '/savings-goals', 'QAM Emergency fund'],
       ['rules', '/rules', 'QAM GROCER LONG MERCHANT NAME'],
-      ['settings', '/settings', 'Settings'],
+      ['settings', '/settings/categories', 'Everyone shares these categories.'],
     ] as const) {
       await page.goto(path)
       await expect(page.getByText(ready).locator('visible=true').first()).toBeVisible()

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
+import { budgetRow, openBudget } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Rollover budget journey (#508, Monarch BUD-01): a rollover budget created
@@ -45,17 +46,19 @@ test.describe('rollover budget journey', () => {
     await start.fill('40.00')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
 
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: dining.name, exact: true }) }).last()
+    const card = budgetRow(page, dining.name)
     // 150 of (200 + 40) = 62.5%, 90 remaining.
-    await expect(card).toContainText('monthly · rollover')
     await expect(card).toContainText('240.00')
-    await expect(card).toContainText('Includes $40.00 rolled over (starting balance plus unspent from earlier periods)')
+    await expect(card).toContainText('Includes $40.00 rolled over')
     await expect(card).toContainText('63%')
     await expect(card).toContainText('$90.00 remaining')
     await expectNoOverflow(page)
 
     // Edit shows the saved value without NUMERIC padding.
-    await card.getByRole('button', { name: 'Edit' }).click()
+    const drawer = await openBudget(page, dining.name)
+    await expect(drawer).toContainText('Starting balance plus unspent from earlier periods')
+    const edit = `Edit ${dining.name} budget`
+    await drawer.getByRole('button', { name: edit }).click()
     await expect(page.getByRole('textbox', { name: 'Starting balance' })).toHaveValue('40')
     await page.getByRole('checkbox', { name: /Roll unspent balance/ }).uncheck()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -64,7 +67,7 @@ test.describe('rollover budget journey', () => {
     await expect(card).toContainText('75%')
 
     // Re-enabling restores the kept starting balance; persists on reload.
-    await card.getByRole('button', { name: 'Edit' }).click()
+    await (await openBudget(page, dining.name)).getByRole('button', { name: edit }).click()
     await page.getByRole('checkbox', { name: /Roll unspent balance/ }).check()
     await expect(page.getByRole('textbox', { name: 'Starting balance' })).toHaveValue('40')
     await page.getByRole('button', { name: 'Save', exact: true }).click()

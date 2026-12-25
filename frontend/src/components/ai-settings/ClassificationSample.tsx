@@ -23,8 +23,8 @@ export function ClassificationSample({ saved }: { saved: GlobalAIUseCase | undef
   }
 
   return (
-    <section aria-labelledby="ai-classification-sample-heading" className="note">
-      <h3 id="ai-classification-sample-heading" className="text-sm font-semibold text-ink">Test classification</h3>
+    <section aria-labelledby="ai-classification-sample-heading" className="inset">
+      <h3 id="ai-classification-sample-heading" className="font-semibold">Test classification</h3>
       <p className="mt-1 text-xs text-sub">
         {saved?.enabled
           ? `Sends one made-up expense, “Example Coffee”, to ${saved.connection_name} · ${saved.model || 'Model default'} · ${effortLabel(saved.effort)}. The provider bills it as one small request. Your ledger is not read or changed.`
@@ -34,7 +34,7 @@ export function ClassificationSample({ saved }: { saved: GlobalAIUseCase | undef
         type="button"
         disabled={!saved?.enabled || busy}
         onClick={() => void run()}
-        className="btn btn-tint mt-3"
+        className="btn btn-sm mt-3"
       >
         {busy ? 'Testing…' : 'Test classification'}
       </button>

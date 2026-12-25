@@ -385,7 +385,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           <div role="alert" className="note note-error">
             {error}
             {error.toLowerCase().includes('administrator') && (
-              <> <Link to="/settings" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
+              <> <Link to="/settings/ai" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
             )}
           </div>
         )}

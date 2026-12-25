@@ -27,7 +27,7 @@ export function SendDestination({ file, accountName, settings, target, loading, 
             ? 'Add a connection and choose it for Statement extraction in Settings. CSV import still works.'
             : 'Ask an instance administrator to configure Statement extraction. CSV import still works and you never need to provide a key.'}
         </p>
-        {settings?.can_manage && <Link to="/settings" onClick={onLeave} className="mt-1 inline-block font-medium underline">Open AI settings</Link>}
+        {settings?.can_manage && <Link to="/settings/ai" onClick={onLeave} className="mt-1 inline-block font-medium underline">Open AI settings</Link>}
       </div>
     )
   }

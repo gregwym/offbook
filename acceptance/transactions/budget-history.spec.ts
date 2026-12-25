@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { budgetRow, openBudget } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Budget history (#577): the Budgets page steps back to last month and shows
@@ -46,15 +47,15 @@ test.describe('budget history', () => {
     await signIn(page, user.email, user.password)
     await page.goto('/budgets')
     const stepper = page.getByRole('navigation', { name: 'Budget month' })
-    const card = (name: string) =>
-      page.locator('.card', { has: page.getByRole('heading', { name, exact: true }) }).last()
+    const card = (name: string) => budgetRow(page, name)
     await expect(stepper).toContainText(label(0))
     await expect(stepper.getByRole('button', { name: 'Next month' })).toBeDisabled()
     await expect(card(groceries.name)).toContainText('40.00')
     await expect(card(gas.name)).toBeVisible()
 
     // Raise Groceries to 300 this month (#580).
-    await card(groceries.name).getByRole('button', { name: 'Edit' }).click()
+    const drawer = await openBudget(page, groceries.name)
+    await drawer.getByRole('button', { name: `Edit ${groceries.name} budget` }).click()
     const editor = page.getByRole('dialog', { name: 'Edit budget' })
     await editor.getByLabel('Amount').fill('300.00')
     await editor.getByRole('button', { name: 'Save' }).click()
@@ -75,7 +76,9 @@ test.describe('budget history', () => {
       new Date(`${iso}T00:00:00Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' })
     const first = ymd(-1, 1)
     const last = ymd(0, 0)
-    await expect(g).toContainText(`${day(first, first.slice(0, 4) !== last.slice(0, 4))} – ${day(last, true)}`)
+    await openBudget(page, groceries.name)
+    await expect(drawer).toContainText(`${day(first, first.slice(0, 4) !== last.slice(0, 4))} – ${day(last, true)}`)
+    await page.keyboard.press('Escape')
     // The weekly budget doesn't line up with a calendar month.
     await expect(page.getByRole('heading', { name: gas.name, exact: true })).toHaveCount(0)
     await expect(page.getByText(/1 weekly, annual or paused budget is only shown for the current period/)).toBeVisible()
@@ -86,7 +89,8 @@ test.describe('budget history', () => {
     await expectNoClipping(page, 'budgets last month')
 
     // Last month's figure opens exactly last month's rows.
-    await g.getByRole('link', { name: /see transactions/i }).click()
+    await openBudget(page, groceries.name)
+    await drawer.getByRole('button', { name: `${groceries.name} budget transactions` }).click()
     const banner = page.getByRole('region', { name: 'Spending drill-down' })
     await expect(banner.getByTestId('spend-total')).toContainText('130.00')
     await expect(banner).toContainText('2 transactions')

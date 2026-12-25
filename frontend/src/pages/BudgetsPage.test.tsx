@@ -1,10 +1,21 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useLocation } from 'react-router-dom'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import { BudgetsPage } from './BudgetsPage'
+
+function Location() {
+  const { pathname, search } = useLocation()
+  return <output data-testid="location">{pathname + search}</output>
+}
+async function openBudget(name = 'Groceries') {
+  fireEvent.click(await screen.findByRole('button', { name: `Open ${name} budget` }))
+  return within(screen.getByRole('dialog', { name: `${name} budget` }))
+}
+const line = async (name = 'Groceries') => within((await screen.findByRole('button', { name: `Open ${name} budget` })).closest('li')!)
 
 describe('BudgetsPage smoke', () => {
   beforeEach(() => {
@@ -29,7 +40,8 @@ describe('BudgetsPage smoke', () => {
     expect(await screen.findAllByText('¥2,800')).toHaveLength(2)
     expect(screen.getAllByText('¥7,200')).toHaveLength(2)
     expect(screen.getAllByText('¥10,000')).toHaveLength(2)
-    expect(screen.getByText('28% used')).toBeTruthy()
+    // The month and the only budget in it agree.
+    expect(screen.getAllByText('28% used')).toHaveLength(2)
     expect(screen.getAllByText(/transactions without an exchange rate/i)).toHaveLength(2)
   })
 
@@ -63,11 +75,10 @@ describe('BudgetsPage smoke', () => {
         HttpResponse.json({ data: [{ ...fx.budgetSpend1, category_ids: [1, 7] }] }),
       ),
     )
-    renderPage(<BudgetsPage />)
+    renderPage(<><BudgetsPage /><Location /></>)
     expect(await screen.findByText('Includes Produce')).toBeTruthy()
-    const card = screen.getByText('Includes Produce').closest('li, article, .card') as HTMLElement
-    const link = within(card).getByRole('link', { name: /see transactions/i })
-    expect(link.getAttribute('href')).toContain('category_id=1&subcategory_ids=7')
+    fireEvent.click((await openBudget()).getByRole('button', { name: 'Groceries budget transactions' }))
+    expect(screen.getByTestId('location').textContent).toContain('category_id=1&subcategory_ids=7')
   })
 
   it('words an overspent budget as "over budget" instead of a negative remainder', async () => {
@@ -77,7 +88,7 @@ describe('BudgetsPage smoke', () => {
       ),
     )
     renderPage(<BudgetsPage />)
-    expect(await screen.findByText(/over budget/i)).toBeTruthy()
+    expect((await line()).getByText(/over budget/i)).toBeTruthy()
     expect(screen.queryByText(/-10\.00/)).toBeNull()
   })
 
@@ -90,7 +101,7 @@ describe('BudgetsPage smoke', () => {
     renderPage(<BudgetsPage />)
     expect(await screen.findByText('120% used')).toBeTruthy()
     expect(screen.queryByText(/120% over/)).toBeNull()
-    expect(screen.getByText(/over budget/i)).toBeTruthy()
+    expect((await line()).getByText(/over budget/i)).toBeTruthy()
   })
 
   it('says "100% used", not "100% over", at exactly the limit (#706)', async () => {
@@ -164,7 +175,7 @@ describe('BudgetsPage smoke', () => {
       ),
     )
     renderPage(<BudgetsPage />)
-    expect(await screen.findByText(/starting balance plus unspent/i)).toBeTruthy()
+    expect((await openBudget()).getByText(/starting balance plus unspent/i)).toBeTruthy()
   })
 
   it('steps back to an earlier month, fetching spend for that month, and stops at the current month (#577)', async () => {
@@ -211,11 +222,8 @@ describe('BudgetsPage smoke', () => {
   it('shows the month totals and where spending outside budgets went (#589)', async () => {
     renderPage(<BudgetsPage />)
     const strip = await screen.findByRole('region', { name: 'July 2026 totals' })
-    const stat = (id: string) => within(strip).getByTestId(id).textContent
-    expect(stat('total-budgeted')).toContain('$500.00')
-    expect(stat('total-spent')).toContain('$120.00')
-    expect(stat('total-remaining')).toMatch(/Remaining.*\$380\.00/)
-    expect(stat('total-unbudgeted')).toContain('$83.50')
+    const figures = within(strip).getByLabelText('July 2026 figures').textContent
+    expect(figures).toMatch(/Budgeted.*\$500\.00.*Spent in budgets.*\$120\.00.*Remaining.*\$380\.00.*Not in a budget.*\$83\.50/)
     expect(within(strip).getByText(/All spending in July 2026/).textContent).toContain('$203.50')
 
     fireEvent.click(within(strip).getByText('Where the spending outside budgets went'))
@@ -236,7 +244,7 @@ describe('BudgetsPage smoke', () => {
     )
     renderPage(<BudgetsPage />)
     const strip = await screen.findByRole('region', { name: 'July 2026 totals' })
-    expect(within(strip).getByTestId('total-remaining').textContent).toMatch(/Over budget.*\$120\.00/)
+    expect(within(strip).getByLabelText('July 2026 figures').textContent).toMatch(/Over budget.*\$120\.00/)
     expect(months).toEqual([null])
     fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
     const now = new Date()
@@ -277,9 +285,10 @@ describe('BudgetsPage budget card', () => {
 
   it('names edit and delete after the budget and opens the editor', async () => {
     renderPage(<BudgetsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Groceries budget' }))
+    const drawer = await openBudget()
+    expect(drawer.getByRole('button', { name: 'Delete Groceries budget' })).toBeTruthy()
+    fireEvent.click(drawer.getByRole('button', { name: 'Edit Groceries budget' }))
     expect(await screen.findByRole('dialog', { name: 'Edit budget' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Delete Groceries budget' })).toBeTruthy()
   })
 
   it('shows a weekly period as an inclusive human range', async () => {
@@ -294,7 +303,7 @@ describe('BudgetsPage budget card', () => {
       ),
     )
     renderPage(<BudgetsPage />)
-    expect(await screen.findByText('Oct 26 – Nov 1, 2026')).toBeTruthy()
+    expect((await openBudget()).getByText('Oct 26 – Nov 1, 2026')).toBeTruthy()
     expect(screen.queryByText(/2026-10-26/)).toBeNull()
   })
 })

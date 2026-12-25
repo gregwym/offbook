@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
+import { budgetRow } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 journey: monthly budget created through the UI reflects
@@ -59,8 +60,7 @@ test.describe('budgets journey', () => {
     await create(groceries.name, '200.00')
     await create(gas.name, '50.00')
 
-    const card = (name: string) =>
-      page.locator('.card', { has: page.getByRole('heading', { name, exact: true }) }).last()
+    const card = (name: string) => budgetRow(page, name)
     // Groceries: 150 - 30 refund = 120 of 200, 60%, 80 remaining; transfer not counted.
     const g = card(groceries.name)
     await expect(g).toContainText('120.00')

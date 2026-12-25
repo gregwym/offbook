@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { budgetRow, openBudget } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 import { txRow } from '../fixtures/transactionRow.mjs'
 
@@ -93,9 +94,9 @@ test.describe('spending drill-down', () => {
 
     // The Budgets page's spent figure opens the same 120.00.
     await page.goto('/budgets')
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Groceries' }) }).first()
+    const card = budgetRow(page, 'Groceries')
     await expect(card).toContainText('120.00')
-    await card.getByRole('link', { name: /see transactions/i }).click()
+    await (await openBudget(page, 'Groceries')).getByRole('button', { name: 'Groceries budget transactions' }).click()
     await expect(banner.getByTestId('spend-total')).toContainText('120.00')
     await expect(banner).toContainText('3 transactions')
     await testInfo.attach(`${testInfo.project.name}-budget-drill-down`, {

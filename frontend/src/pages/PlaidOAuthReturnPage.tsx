@@ -53,7 +53,7 @@ export function PlaidOAuthReturnPage() {
   const [error, setError] = useState<string | null>(null)
   const [itemId, setItemId] = useState<string | null>(pending?.itemId ?? null)
   const mode = pending?.mode ?? 'new'
-  const backTo = mode === 'update' ? '/settings' : '/accounts/add'
+  const backTo = mode === 'update' ? RECONNECT_PATH : '/accounts/add'
   const backLabel = mode === 'update' ? 'Back to Settings' : 'Back to Add account'
 
   // Guards against StrictMode double-effects and a second onSuccess.
@@ -69,7 +69,7 @@ export function PlaidOAuthReturnPage() {
         await syncItem(id)
         clearPendingLink()
         setStep('done')
-        navigate(mode === 'update' ? '/settings' : '/accounts', { replace: true })
+        navigate(mode === 'update' ? RECONNECT_PATH : '/accounts', { replace: true })
       } catch (e) {
         if (needsPlaidRelinkReview(e)) {
           clearPendingLink()

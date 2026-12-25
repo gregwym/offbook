@@ -59,7 +59,7 @@ describe('New category from the transaction row picker (#581)', () => {
     const dlg = await screen.findByRole('dialog', { name: 'New category' })
     expect(trigger).toHaveTextContent('Uncategorized')
     expect(within(dlg).getByLabelText('Name')).toHaveFocus()
-    expect(within(dlg).getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings#categories')
+    expect(within(dlg).getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings/categories')
     expect(within(dlg).getByLabelText('Name')).toHaveValue('')
 
     // Duplicate name: a sentence in the dialog, nothing sent to the row.

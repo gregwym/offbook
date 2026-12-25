@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
+import { AuthShell } from '../components/AuthShell'
+import { Field } from '../components/Field'
 import { useAuthStore } from '../store/authStore'
-import { AuthShell } from './SetupAdminPage'
 
 export function SignupPage() {
   const { setup, hydrated, user, signup, signupWithInvite, error, clearError } = useAuthStore()
@@ -20,8 +21,7 @@ export function SignupPage() {
   // Invite-only mode requires a token; local-multi-tenant mode doesn't.
   const inviteRequired = setup?.signup_mode === 'invite_only'
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const submit = async () => {
     clearError()
     setSubmitting(true)
     try {
@@ -38,83 +38,45 @@ export function SignupPage() {
   }
 
   return (
-    <AuthShell>
-      <h1 className="text-xl font-semibold text-ink">
-        {inviteRequired ? 'Accept your invite' : 'Create your account'}
-      </h1>
-      <p className="mt-1 text-sm text-sub">
-        {inviteRequired
-          ? 'Enter your invite token along with the credentials you want to use. Accepting an invite joins you to the household automatically.'
-          : 'Each user gets their own private book. Households are joined by invite later.'}
-      </p>
-
-      <form onSubmit={submit} className="mt-6 space-y-4">
-        {inviteRequired && (
-          <label className="block">
-            <div className="text-sm font-medium text-body mb-1">Invite token</div>
-            <input
-              type="text"
-              required
-              value={inviteToken}
-              onChange={(e) => setInviteToken(e.target.value)}
-              placeholder="Paste the token your admin shared"
-              autoFocus
-              className="input input-sm w-full font-mono"
-            />
-            <div className="mt-1 text-[11px] text-sub">
-              Tokens expire after 7 days. If yours doesn't work, ask the household owner to mint a
-              new one.
-            </div>
-          </label>
-        )}
-        <label className="block">
-          <div className="text-sm font-medium text-body mb-1">Email</div>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoFocus={!inviteRequired}
-            className="input w-full"
-          />
-        </label>
-        <label className="block">
-          <div className="text-sm font-medium text-body mb-1">Password (min 8 characters)</div>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="input w-full"
-          />
-        </label>
-
-        {error && (
-          <div className="note note-error">
-            {error}
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting || !email || !password || (inviteRequired && !inviteToken.trim())}
-          className="btn btn-primary w-full"
+    <AuthShell
+      title={inviteRequired ? 'Accept your invite' : 'Create your account'}
+      sub={inviteRequired
+        ? 'Accepting an invite joins you to the household automatically.'
+        : 'Each user gets their own private book. Households are joined by invite later.'}
+      error={error}
+      onSubmit={submit}
+      footer={<>Already have an account? <Link to="/signin" className="link">Sign in</Link></>}
+    >
+      {inviteRequired && (
+        <Field
+          label="Invite token"
+          after={<p className="mt-1 text-xs text-sub">Tokens expire after 7 days. If yours doesn’t work, ask the household owner for a new one.</p>}
         >
-          {submitting
-            ? inviteRequired
-              ? 'Accepting invite…'
-              : 'Creating account…'
-            : inviteRequired
-              ? 'Accept invite & create account →'
-              : 'Create account →'}
-        </button>
-      </form>
-
-      <div className="mt-4 text-center text-xs text-sub">
-        Already have an account?{' '}
-        <Link to="/signin" className="link">Sign in</Link>
-      </div>
+          <input
+            type="text"
+            autoComplete="off"
+            required
+            value={inviteToken}
+            onChange={(e) => setInviteToken(e.target.value)}
+            placeholder="Paste the token you were sent"
+            autoFocus
+            className="input w-full font-mono"
+          />
+        </Field>
+      )}
+      <Field label="Email">
+        <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus={!inviteRequired} className="input w-full" />
+      </Field>
+      <Field label="Password (min 8 characters)">
+        <input type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} className="input w-full" />
+      </Field>
+      <button
+        type="submit"
+        disabled={submitting || !email || !password || (inviteRequired && !inviteToken.trim())}
+        className="btn btn-primary w-full"
+      >
+        {submitting ? 'Creating…' : inviteRequired ? 'Accept invite and create account' : 'Create account'}
+      </button>
     </AuthShell>
   )
 }

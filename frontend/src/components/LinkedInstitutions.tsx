@@ -5,9 +5,9 @@ import { Link } from 'react-router-dom'
 import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syncItem } from '../api/plaid'
 import { errMsg } from '../lib/errors'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
-import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import type { PlaidItem } from '../types/plaid'
 import { ConfirmDialog } from './ConfirmDialog'
+import { SettingsCard } from './settings/SettingsCard'
 import { PlaidRelinkModal } from './PlaidRelinkModal'
 import { SyncErrorsModal } from './SyncErrorsModal'
 import { TimeAgo } from './TimeAgo'
@@ -126,15 +126,14 @@ export function LinkedInstitutions() {
   }
 
   return (
-    <section id={LINKED_INSTITUTIONS_ID} className="card scroll-mt-16 md:scroll-mt-4" aria-labelledby="institutions-title">
-      <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-5">
-        <h2 id="institutions-title" className="card-title">Linked Institutions</h2>
-        <Link to="/accounts/add" className="btn btn-sm"><Plus size={15} /> Connect new</Link>
-      </div>
-
-      {error && <p role="alert" className="note note-error mx-3.5 mb-3 md:mx-5">{error}</p>}
+    <SettingsCard
+      title="Linked institutions"
+      sub="Where synced balances and transactions come from."
+      action={<Link to="/accounts/add" className="btn btn-sm shrink-0"><Plus size={15} /> Connect new</Link>}
+    >
+      {error && <p role="alert" className="note note-error mb-3">{error}</p>}
       {items.length === 0 && (
-        <p className="empty border-t border-line">{loading ? 'Loading…' : 'No linked institutions yet. Use Connect new to add one.'}</p>
+        <p className="empty">{loading ? 'Loading…' : 'No linked institutions yet. Use Connect new to add one.'}</p>
       )}
       {items.map((it) => {
         const errCount = it.unresolved_sync_errors ?? 0
@@ -148,7 +147,7 @@ export function LinkedInstitutions() {
         return (
           // Wraps on narrow screens so the actions drop below the name and
           // status instead of squeezing them to one word a line.
-          <div key={it.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line px-3.5 py-3.5 md:px-5">
+          <div key={it.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line py-3.5 first:border-t-0">
             <div className="flex min-w-64 flex-1 items-start gap-3">
               <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-md bg-tint text-accent"><Landmark size={18} /></span>
               <div className="min-w-0 flex-1 wrap-anywhere">
@@ -238,7 +237,7 @@ export function LinkedInstitutions() {
           }}
         />
       )}
-    </section>
+    </SettingsCard>
   )
 }
 

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
+import { openBudget } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Cold-start empty states (#625, Goal #423 gate 1): a brand-new user visits
@@ -76,15 +77,18 @@ test.describe('empty states', () => {
     await expect(budgetDialog).toBeHidden()
     await expect(page.getByText(/No budgets yet/)).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Groceries', exact: true })).toBeVisible()
-    // #630: card actions name their budget and are thumb-sized on phones.
+    // #630: actions name their budget and are thumb-sized on phones.
+    const drawer = await openBudget(page, 'Groceries')
     const minTarget = testInfo.project.name.includes('mobile') ? 40 : 32
     for (const action of ['Edit', 'Delete']) {
-      const btn = page.getByRole('button', { name: `${action} Groceries budget`, exact: true })
+      const btn = drawer.getByRole('button', { name: `${action} Groceries budget`, exact: true })
       const box = await btn.boundingBox()
       expect(box, `${action} is rendered`).not.toBeNull()
       expect(box!.width, `${action} hit area width`).toBeGreaterThanOrEqual(minTarget)
       expect(box!.height, `${action} hit area height`).toBeGreaterThanOrEqual(minTarget)
     }
+    await page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden()
     await expectHealthy(page)
     await shot('budgets-created')
 

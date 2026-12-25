@@ -106,7 +106,7 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
   return (
     <div ref={root} className="block text-sm" onKeyDown={rootKey}>
       <label htmlFor={inputId} className="block">
-        <span className="mb-1 block font-medium text-body">{label}</span>
+        <span className="mb-1 block field-label">{label}</span>
       </label>
       <div className="flex items-stretch gap-1.5">
         <input

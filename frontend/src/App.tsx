@@ -87,8 +87,8 @@ export default function App() {
           <Route path="/investments" element={<Navigate to="/insights" replace />} />
           {/* /ai is deferred in v6 — AI provider config lives in Settings.
               Redirect bookmarks to Settings rather than 404. */}
-          <Route path="/ai" element={<Navigate to="/settings" replace />} />
-          <Route path="/settings" element={<LazyRoute><SettingsPage /></LazyRoute>} />
+          <Route path="/ai" element={<Navigate to="/settings/ai" replace />} />
+          <Route path="/settings/:section?" element={<LazyRoute><SettingsPage /></LazyRoute>} />
 
           {/* Household surfaces reuse the scope-agnostic pages — the active
               scope swaps the data source, not the component (v6 IA). */}

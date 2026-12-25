@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { budgetRow } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Budget month totals (#589). The Budgets page answers three questions for
@@ -59,14 +60,11 @@ test.describe('budget month totals', () => {
 
     await page.goto('/budgets')
     const strip = page.getByRole('region', { name: `${label} totals` })
-    await expect(strip.getByTestId('total-budgeted')).toContainText('300.00')
-    await expect(strip.getByTestId('total-spent')).toContainText('35.00')
-    await expect(strip.getByTestId('total-remaining')).toContainText('Remaining')
-    await expect(strip.getByTestId('total-remaining')).toContainText('265.00')
-    await expect(strip.getByTestId('total-unbudgeted')).toContainText('142.09')
+    const figures = strip.getByLabel(`${label} figures`)
+    await expect(figures).toContainText(/Budgeted\$300\.00.*Spent in budgets\$35\.00.*Remaining\$265\.00.*Not in a budget\$142\.09/)
     await expect(strip).toContainText(`All spending in ${label}: $177.09`)
     // The strip matches the Groceries card.
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: groceries.name, exact: true }) }).last()
+    const card = budgetRow(page, groceries.name)
     await expect(card).toContainText('35.00')
     await expect(card).toContainText('of $300.00')
     // The weekly budget sits apart and isn't in the month's figures.
@@ -74,15 +72,15 @@ test.describe('budget month totals', () => {
     await expect(other.getByRole('heading', { name: gas.name, exact: true })).toBeVisible()
     await expect(other).toContainText('aren’t part of this month’s totals')
 
-    // Phone: the four figures wrap 2×2 inside the strip, nothing side-scrolls.
+    // Phone: each figure takes its own line inside the strip, nothing side-scrolls.
     const box = (await strip.boundingBox())!
     const vw = page.viewportSize()!.width
     expect(box.x + box.width, 'strip inside the viewport').toBeLessThanOrEqual(vw)
-    const tiles = await Promise.all(['total-budgeted', 'total-spent', 'total-remaining', 'total-unbudgeted']
-      .map(async (id) => (await strip.getByTestId(id).boundingBox())!))
+    const tiles = await Promise.all((await figures.locator('dt').all()).map(async (tile) => (await tile.boundingBox())!))
+    expect(tiles).toHaveLength(4)
     for (const t of tiles) expect(t.x + t.width, 'tile inside the strip').toBeLessThanOrEqual(box.x + box.width + 1)
     const rows = new Set(tiles.map((t) => Math.round(t.y)))
-    expect(rows.size, 'tiles per row').toBe(vw < 768 ? 2 : 1)
+    expect(rows.size, 'lines of figures').toBe(vw < 768 ? 4 : 1)
     await expectNoClipping(page, 'budgets totals')
 
     // Where the money outside budgets went: largest first, each linked.

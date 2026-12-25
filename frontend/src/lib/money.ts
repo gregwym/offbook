@@ -62,3 +62,9 @@ export function share(part: number, total: number): string {
   const pct = (part / total) * 100
   return pct < 1 ? '<1%' : `${Math.round(pct)}%`
 }
+
+// goalPercent rounds how much of a goal is saved, but 100 means all of it.
+export function goalPercent(progress: number): number {
+  const pct = Math.round(progress * 100)
+  return progress < 1 ? Math.min(pct, 99) : pct
+}
