@@ -46,7 +46,8 @@ export function ReviewTable({ rows, ...shared }: Shared & { rows: OrganizeRow[] 
       </span>
     </div>
     <section aria-label="Category changes by merchant" className="space-y-2">
-      {wide ? <div className="overflow-hidden rounded-xl border border-line">
+      {/* Nothing here clips, so a list opened from the last row stays whole. */}
+      {wide ? <div className="border-b border-line">
         <table className="w-full table-fixed text-left text-sm [overflow-wrap:normal]">
           <caption className="sr-only">Category changes by merchant</caption>
           <colgroup>{['w-9', '', 'w-14', 'w-36', 'w-36', 'w-72', 'w-64'].map((w, i) => <col key={i} className={w} />)}</colgroup>

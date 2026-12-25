@@ -129,5 +129,9 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await dialog.getByRole('button', { name: 'Review the rest' }).click()
   await expect(hotel).toContainText('Hotels')
   await expect(dialog.getByRole('button', { name: 'Category for Corner Cafe' })).toHaveCount(0)
+  // One short row: the list is taller than the table and must not be cut off.
+  await hotel.click()
+  await expect(page.getByRole('listbox')).toBeInViewport({ ratio: 0.99 })
+  await page.keyboard.press('Escape')
   expect(errors).toEqual([])
 })
