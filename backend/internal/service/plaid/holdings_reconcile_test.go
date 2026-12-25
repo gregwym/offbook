@@ -54,6 +54,10 @@ func (f *fakePlaidClient) FetchItemProducts(context.Context, string) (plaidsvc.I
 func (f *fakePlaidClient) CreateUpdateLinkToken(context.Context, int64, string, []plaidsvc.LinkProduct) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
+func (f *fakePlaidClient) RemoveItem(context.Context, string) error {
+	return fmt.Errorf("not used in test")
+}
+
 func (f *fakePlaidClient) ResetSandboxItemLogin(context.Context, string) error {
 	return fmt.Errorf("not used in test")
 }

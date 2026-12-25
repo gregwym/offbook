@@ -14,6 +14,14 @@ Every Link session and institution lookup asks for US and Canadian institutions.
 
 On INVALID_PRODUCT from Plaid, ordinary new connections retry without Identity, then with each extra consent separately (Investments first), then Transactions alone, each step first with both countries and then the US alone. The page reports reduced scope, also after Link closes. Reauthorization and investment-only requests only use the US-only check. Check [billing](https://plaid.com/docs/account/billing/) for your plan. Transactions can incur subscription fees on linking. For portfolios with permission, the initial sync can start separate holdings and investment transaction charges. Consent alone on a bank or card does not trigger investment sync. Items with Investments already added retain their holdings checks, including when a portfolio is no longer present locally. Explicitly missing consent still prevents the request.
 
+## Disconnecting an institution
+
+**Settings → Linked institutions → Disconnect** calls [`/item/remove`](https://plaid.com/docs/api/items/#itemremove), which also ends subscription billing for the Item. Only after Plaid confirms does Offbook drop the encrypted access token and stop listing the connection. Accounts, transactions, balances and holdings stay. `ITEM_NOT_FOUND` counts as confirmed, because Plaid no longer has the Item. Any other answer, or none within 20 seconds, leaves the connection as it was, and the dialog shows Plaid's error code and request ID so the owner can try again. This needs the same Plaid keys, environment and `PLAID_TOKEN_KEY` the connection was made with.
+
+Before this, Disconnect only stopped syncing in Offbook. Those connections are listed again as disconnected in Offbook while Plaid still has access, and disconnecting them once more ends them. Offbook never does this by itself, because it cannot be undone.
+
+Some banks keep showing the authorization in their own list of connected apps. Remove it there.
+
 ## OAuth redirect
 
 Most large US banks send the browser back to a `redirect_uri` after sign-in. In production it must be HTTPS, registered in the Plaid dashboard and reachable from the browser. It does not have to be reachable from the internet, so a private address such as a Tailscale name works.

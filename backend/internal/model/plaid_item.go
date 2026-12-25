@@ -10,9 +10,10 @@ import (
 // connection). The bearer access_token is stored encrypted in
 // AccessTokenEnc; never expose it through any GET endpoint.
 //
-// Soft-deletable: revoke/disconnect flips deleted_at so the row is
-// invisible to API queries but stays around for historical reconciliation
-// until a hard purge.
+// Soft-deletable: disconnecting ends the Item at Plaid, then sets deleted_at
+// and empties AccessTokenEnc. The row stays for historical reconciliation. A
+// deleted row that still has a token was disconnected before Offbook told
+// Plaid about it (#731), and can still be ended there.
 type PlaidItem struct {
 	ID                            int64      `gorm:"primaryKey" json:"id"`
 	UserID                        int64      `gorm:"not null" json:"user_id"`

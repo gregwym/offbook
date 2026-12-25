@@ -278,6 +278,33 @@ describe('SettingsPage smoke', () => {
     await waitFor(() => expect(note).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
   })
+
+  it('keeps a bank Plaid did not let go of, and finishes a disconnect Plaid never heard about', async () => {
+    let rows = [{ id: 1, user_id: 1, plaid_item_id: 'left', institution_name: 'Left Bank', status: 'disconnected', last_sync_status: 'disconnected', created_at: '2026-01-01T00:00:00Z' }]
+    let refused = false
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({ data: rows, total: rows.length })),
+      http.delete(`${API}/plaid/items/left`, () => {
+        if (!refused) {
+          refused = true
+          return HttpResponse.json({ error: 'Plaid didn’t confirm the disconnect, so nothing changed in Offbook. Try again.', code: 'PLAID_UPSTREAM' }, { status: 502 })
+        }
+        rows = []
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderSettings('institutions')
+    expect(await screen.findByText(/Plaid still has access/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^(Sync|Reauthorize) Left Bank/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Left Bank' }))
+    const dialog = screen.getByRole('dialog', { name: 'Disconnect Left Bank?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('nothing changed in Offbook')
+    expect(screen.getByRole('button', { name: 'Disconnect Left Bank', hidden: true })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
+    expect(await screen.findByText(/No linked institutions yet/)).toBeVisible()
+    expect(dialog).not.toBeInTheDocument()
+  })
 })
 
 // #573: a user adds a category (optionally grouped), sees it listed and

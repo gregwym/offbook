@@ -14,8 +14,8 @@ import (
 
 // FromConfig builds the service the web server and the scheduled sync both
 // run. Without Plaid keys the calls that need Plaid return ErrNotConfigured,
-// while listing and disconnecting saved connections still work, so an
-// instance whose keys were removed still shows which banks it had (#641).
+// while saved connections are still listed, so an instance whose keys were
+// removed still shows which banks it had (#641).
 func FromConfig(cfg config.Config, db *gorm.DB) (*Service, error) {
 	items, syncErrors := repository.NewPlaidItemRepository(db), repository.NewPlaidSyncErrorRepository(db)
 	if !cfg.PlaidConfigured() {

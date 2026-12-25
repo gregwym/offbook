@@ -32,7 +32,7 @@ export function ConfirmDialog({ title, sub, children, action = 'Delete', onConfi
     <ModalShell look="dialog" title={title} sub={sub} onClose={onClose} closeDisabled={busy}>
       <div className="sheet-body space-y-3">
         <div>{children}</div>
-        {error && <p role="alert" className="note note-error">{error}</p>}
+        {error && <p role="alert" className="note note-error whitespace-pre-line">{error}</p>}
       </div>
       <div className="sheet-foot">
         <button autoFocus type="button" onClick={onClose} disabled={busy} className="btn">Cancel</button>

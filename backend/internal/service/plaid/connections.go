@@ -2,6 +2,7 @@ package plaid
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -109,24 +110,47 @@ func (s *Service) ExchangePublicToken(ctx context.Context, userID int64, publicT
 	return row, nil
 }
 
-// DisconnectItem stops a connection. Its accounts and entries stay. An older
-// connection to the same accounts picks them up again on its next sync.
+// DisconnectItem ends a connection at Plaid and then here. Its accounts and
+// entries stay. An older connection to the same accounts picks them up again
+// on its next sync.
+//
+// The access token is the only way to end a connection at Plaid, so it is
+// dropped only once Plaid has done that. If anything fails, the connection
+// stays listed and disconnecting again finishes the job (#731).
 func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID string) error {
-	if s == nil || s.itemRepo == nil || s.db == nil {
+	if !s.Configured() || s.db == nil {
 		return ErrNotConfigured
 	}
+	item, err := s.itemRepo.GetWithDisconnected(ctx, userID, plaidItemID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrItemNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("plaid: lookup item: %w", err)
+	}
+	if len(item.AccessTokenEnc) == 0 {
+		return nil // already disconnected on both sides
+	}
+	token, err := s.accessToken(item)
+	if err != nil {
+		return err
+	}
+	if err := s.client.RemoveItem(ctx, token); err != nil {
+		return err
+	}
+	// Plaid has removed it: record that even if the browser has gone away.
+	ctx = context.WithoutCancel(ctx)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
-		items := repository.NewPlaidItemRepository(tx)
-		item, err := findItem(ctx, items, userID, plaidItemID)
-		if err != nil {
-			return err
-		}
-		return items.SoftDelete(ctx, userID, item.ID)
+		return repository.NewPlaidItemRepository(tx).Disconnect(ctx, userID, plaidItemID)
 	})
 }
+
+// statusDisconnected marks a connection that was disconnected here before
+// Offbook also told Plaid. Disconnecting it again ends it at Plaid.
+const statusDisconnected = "disconnected"
 
 // PlaidItemSummary is a connection as the Settings page shows it.
 type PlaidItemSummary struct {
@@ -145,14 +169,18 @@ type PlaidItemSummary struct {
 }
 
 // ListItemsWithSyncErrors returns the user's connections with what each needs
-// from its owner.
+// from its owner. Connections that only Plaid still has come last.
 func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]PlaidItemSummary, error) {
 	if s == nil || s.itemRepo == nil {
 		return nil, ErrNotConfigured
 	}
 	items, err := s.itemRepo.ListByUser(ctx, userID)
-	if err != nil || len(items) == 0 {
-		return []PlaidItemSummary{}, err
+	if err != nil {
+		return nil, err
+	}
+	left, err := s.itemRepo.ListLeftAtPlaid(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
 	ids := make([]int64, 0, len(items))
 	for _, item := range items {
@@ -168,7 +196,7 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PlaidItemSummary, 0, len(items))
+	out := make([]PlaidItemSummary, 0, len(items)+len(left))
 	for _, item := range items {
 		products, err := s.linkedAccountProducts(ctx, item)
 		if err != nil {
@@ -188,6 +216,10 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			Replaced:             links[item.ID].Replaced,
 			TransactionsPending:  pending,
 		})
+	}
+	for _, item := range left {
+		item.Status, item.LastSyncStatus, item.LastSyncError = statusDisconnected, statusDisconnected, nil
+		out = append(out, PlaidItemSummary{PlaidItem: item})
 	}
 	return out, nil
 }
