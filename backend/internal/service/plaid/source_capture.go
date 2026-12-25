@@ -104,8 +104,8 @@ func prepareSourceCaptures(captures []*sourceCapture, accounts itemAccounts) {
 
 type bankProviderKey struct{ account, id string }
 
-// bankUndos holds the entries an undone import took away, by the bank IDs
-// that stand for them.
+// bankUndos holds the entries that an undone import took away or a card
+// statement left out, by the bank IDs that stand for them.
 type bankUndos map[bankProviderKey]model.Transaction
 
 // loadBankUndos never infers a match by amount.
@@ -119,10 +119,10 @@ func loadBankUndos(tx *gorm.DB, item *model.PlaidItem, streams ...[]PlaidTransac
 		FROM transactions t JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
 		JOIN source_records s ON s.transaction_id = t.id AND s.user_id = t.user_id AND s.account_id = t.account_id
 			AND s.source = 'plaid' AND s.product = 'bank' AND s.reason <> ? AND (s.current OR s.plaid_item_id = ?)
-		WHERE t.user_id = ? AND t.source = 'plaid' AND t.deleted_at IS NOT NULL AND t.deleted_by = ?
+		WHERE t.user_id = ? AND t.source = 'plaid' AND t.deleted_at IS NOT NULL AND t.deleted_by IN ?
 			AND a.deleted_at IS NULL AND a.plaid_account_id IS NOT NULL
 			AND (a.plaid_item_id = ? OR a.plaid_item_id IS NULL)`,
-		sources.HistoryCapture, item.ID, item.UserID, model.DeletedByImportUndo, item.PlaidItemID).Scan(&rows).Error
+		sources.HistoryCapture, item.ID, item.UserID, []string{model.DeletedByImportUndo, model.DeletedByStatement}, item.PlaidItemID).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

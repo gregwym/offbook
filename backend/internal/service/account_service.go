@@ -433,6 +433,13 @@ func (s *AccountService) fillCardBalances(ctx context.Context, userID int64, res
 			a.BalanceComplete = false
 		}
 	}
+	open, err := repository.NewBalanceObservationRepository(s.db).OpenCardDifferences(ctx, userID, ids)
+	if err != nil {
+		return err
+	}
+	for _, d := range open {
+		cards[d.AccountID].Card.OpenDifference = &d.Delta
+	}
 	return nil
 }
 

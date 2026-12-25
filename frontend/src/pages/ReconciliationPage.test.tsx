@@ -120,6 +120,21 @@ describe('ReconciliationPage', () => {
     expect(screen.queryByText(/balances match|transactions matched|Preview adjustment|Confirm adjustment/i)).toBeNull()
   })
 
+  it('waits for the statement of a linked card and offers no adjustment', async () => {
+    const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified' }
+    const report = { ...reconciliationReport, statement_status: 'unverified', open_difference: '100', needs_attention: false,
+      totals: [{ asset_id: card.primary_quote_asset_id, posted: '-205', pending: '0' }],
+      checkpoints: [{ ...flagged.checkpoints[1], asset_id: card.primary_quote_asset_id, source: 'plaid', kind: undefined, transaction_id: null, needs_attention: false, difference: '100' }] }
+    server.use(
+      http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })),
+      http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })),
+    )
+    renderReconciliation()
+    expect(await screen.findByText(/Waiting for this period’s statement/)).toBeVisible()
+    expect(screen.getAllByText('$100.00')[0].closest('.text-warn')).toBeNull()
+    expect(screen.queryByRole('button', { name: /adjustment/i })).toBeNull()
+  })
+
   it('lets the owner settle a balance they entered for a linked card', async () => {
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified' }
     const report = { ...reconciliationReport, statement_status: 'unverified', needs_attention: true,

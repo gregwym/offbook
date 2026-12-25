@@ -1,0 +1,43 @@
+# ADR 0052: A card statement finds what the bank sent twice
+
+## Status
+
+Accepted for [#863](https://github.com/gregwym/offbook/issues/863). It builds on [ADR 0051](0051-statements-settle-balances.md), adds a comparison in the other direction to [ADR 0032](0032-activity-evidence.md), and keeps the rule of [ADR 0028](0028-linked-card-statements.md) that a live card balance proves nothing.
+
+## Context
+
+A card can report one purchase twice through Plaid: once on the day it was authorized and once on the day it was posted. Both records have an ID of their own, neither is pending, and nothing links them. They look like two purchases of the same amount, which also happen. The ledger then owes more than the bank says, and nothing in the feed tells which entries are wrong.
+
+The issuer's statement does tell. Offbook already compared each statement line with the ledger. It did not ask the opposite question: which entries does the statement leave out?
+
+## Decision
+
+**The preview of a card statement lists the entries it leaves out.** This needs a credit card account and a file with a closing balance. Entries that repeat a line, with the same amount and a name in common at most ten days apart, are selected as a group. The owner confirms them together with the import. An entry without such a line is listed and not selected.
+
+**Nothing is selected without proof.** The lines have to add up to the figures the statement prints. A CSV has no such figures, so its list starts unselected.
+
+**A line can find an entry of another day.** The statement and the bank can date one purchase differently, up to ten days. The same amount is required, one entry per line. The names have to agree too, unless the statements at hand cover the entry's day and the ten days after it.
+
+**The next statement can still list an entry.** One in the last ten days of what the statements cover is shown and not selected, and the next statement decides. The statements give the same result in any order.
+
+**The decision belongs to the import.** Its receipt keeps the period, the entries left out and the ones the owner chose to keep. The entries stay in the table as deleted (`deleted_by = 'statement'`), as adjustments do in ADR 0051, with their bank records. After every import and undo the receipts that stand are applied again:
+
+- Undoing the import brings the entries back.
+- A later statement that lists an entry brings it back.
+- An entry the owner kept is not suggested again.
+- A bank sync that sends the record again files it with the entry and changes nothing, also through a new connection to the bank. If the bank withdraws the record, undo no longer brings the entry back.
+
+**A difference without a statement waits.** The account, the reconciliation page and MCP show the same `open_difference` for a linked card: the newest bank balance less the ledger. It says that the statement is awaited. It is not counted as something to fix and offers no adjustment.
+
+## Alternatives
+
+- *Drop a second record of the same amount within some days.* This removes real purchases, and a wrong guess is silent.
+- *Match by the difference in the balance.* Several sets of entries can add up to it, and pending activity moves it every day.
+- *Ask about each pair.* The statement already has the answer.
+- *Delete the entries for good.* The next sync would book them again, and undo would have nothing to bring back.
+
+## Consequences
+
+Other accounts and lists without a closing balance are imported as before. Until a statement is imported a repeated purchase still counts.
+
+See `internal/service/statement_review_test.go`, `internal/service/plaid/statement_left_out_test.go`, `internal/router/card_statement_relink_test.go`, `internal/mcptools/card_statement_test.go` and `acceptance/transactions/card-statement.spec.ts`.

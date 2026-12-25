@@ -30,8 +30,8 @@ type BalanceMove struct {
 }
 
 // change compares the ledger with the plan. added are entries that are not in
-// it yet.
-func (b *balanceBook) change(added []model.Transaction) *BalanceChange {
+// it yet, and left those that stop counting.
+func (b *balanceBook) change(added []model.Transaction, left map[int64]bool) *BalanceChange {
 	c := &BalanceChange{}
 	for _, t := range b.rows {
 		if !t.DeletedAt.Valid {
@@ -39,12 +39,13 @@ func (b *balanceBook) change(added []model.Transaction) *BalanceChange {
 		}
 	}
 	current := b.opening()
-	b.rows = append(slices.Clone(b.rows), added...)
+	b.rows = append(slices.DeleteFunc(slices.Clone(b.rows), func(t model.Transaction) bool { return left[t.ID] }), added...)
 	p := b.plan()
 	if p == nil {
-		c.After = c.Before
-		for _, t := range added {
-			c.After = c.After.Add(t.Amount)
+		for _, t := range b.rows {
+			if !t.DeletedAt.Valid {
+				c.After = c.After.Add(t.Amount)
+			}
 		}
 		return c
 	}
@@ -135,6 +136,9 @@ func (s *TransactionService) previewBalance(ctx context.Context, a *model.Accoun
 			b.list(file, t.ID)
 		case ImportDuplicate:
 			b.list(file, l.result.Match)
+			if l.result.Restored {
+				added = append(added, l.tx)
+			}
 		case ImportReport:
 			if l.row.Activity == "closing" || l.row.Activity == "opening" {
 				report(l.row.Activity, l.row.Date, l.row.Amount)
@@ -144,7 +148,13 @@ func (s *TransactionService) previewBalance(ctx context.Context, a *model.Accoun
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
 		report("closing", *ext.ClosingBalanceAt, *ext.ClosingBalance)
 	}
-	r.Balance = b.change(added)
+	left := map[int64]bool{}
+	if r.NotListed != nil {
+		for _, e := range r.NotListed.Entries {
+			left[e.ID] = e.LeaveOut
+		}
+	}
+	r.Balance = b.change(added, left)
 	if r.ClosingBalance != nil {
 		e := &r.ClosingBalance.Effect
 		e.Kind, e.Adjustment = "", decimal.Zero

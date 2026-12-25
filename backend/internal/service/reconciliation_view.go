@@ -76,13 +76,16 @@ type LedgerTotal struct {
 	Pending decimal.Decimal `json:"pending"`
 }
 type ReconciliationReport struct {
-	AsOf            time.Time                  `json:"ledger_as_of"`
-	Totals          []LedgerTotal              `json:"totals,omitempty"`
-	StatementStatus string                     `json:"statement_status,omitempty"`
-	AccountID       int64                      `json:"account_id"`
-	Related         map[int64][]RelatedEntry   `json:"related,omitempty"`
-	Checkpoints     []ReconciliationCheckpoint `json:"checkpoints"`
-	NeedsAttention  bool                       `json:"needs_attention"`
+	AsOf            time.Time     `json:"ledger_as_of"`
+	Totals          []LedgerTotal `json:"totals,omitempty"`
+	StatementStatus string        `json:"statement_status,omitempty"`
+	// OpenDifference is what the bank reports now less the ledger, on a linked
+	// card. It waits for this period's statement: nothing is wrong yet.
+	OpenDifference *decimal.Decimal           `json:"open_difference,omitempty"`
+	AccountID      int64                      `json:"account_id"`
+	Related        map[int64][]RelatedEntry   `json:"related,omitempty"`
+	Checkpoints    []ReconciliationCheckpoint `json:"checkpoints"`
+	NeedsAttention bool                       `json:"needs_attention"`
 }
 
 // ReconciliationService builds the read-only reconciliation view and handles
@@ -238,6 +241,8 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	anyFlagged := false
 	now := time.Now().UTC()
 	var totals []LedgerTotal
+	var open *decimal.Decimal
+	quoted := false
 	for i, o := range observations {
 		tx := byObservation[o.ID]
 		cp := ReconciliationCheckpoint{
@@ -320,6 +325,13 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			}
 			cp.UnmatchedTransfers = &unmatched
 		}
+		if o.AssetID == account.PrimaryQuoteAssetID && !quoted {
+			// Only the newest report can say something about the open period.
+			quoted = true
+			if status != "" && o.Source != "statement" && o.Source != "manual" && !cp.Difference.IsZero() {
+				open = &cp.Difference
+			}
+		}
 		cp.Latest = compared[o.ID]
 		if cp.Resolution != nil {
 			cp.PriorFold = cp.Resolution.Ledger
@@ -372,7 +384,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		}
 		totals = append(totals, ledgerTotal(id, rows, now))
 	}
-	return &ReconciliationReport{AsOf: now, Totals: totals, Related: related, StatementStatus: status,
+	return &ReconciliationReport{AsOf: now, Totals: totals, Related: related, StatementStatus: status, OpenDifference: open,
 		AccountID:      accountID,
 		Checkpoints:    checkpoints,
 		NeedsAttention: anyFlagged,

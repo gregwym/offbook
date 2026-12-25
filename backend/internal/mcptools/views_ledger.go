@@ -70,7 +70,7 @@ type reconciliationFilter struct {
 
 func (src Sources) ledgerViews() []View {
 	return []View{
-		view("accounts", "Your accounts with balances, bank sync status and the last balance report.",
+		view("accounts", "Your accounts with balances, bank sync status and the last balance report. On a card, open_difference is what the bank reports less the ledger; it waits for this period's statement and is not an error.",
 			func(ctx context.Context, userID int64, in accountFilter) (Result, error) {
 				rows, total, err := src.Accounts.ListResponse(ctx, userID, repository.AccountFilter{
 					AccountType: in.Type, InstitutionSlug: in.Institution, IsActive: in.Active, Limit: in.Size(), Offset: in.Skip(),
@@ -94,7 +94,7 @@ func (src Sources) ledgerViews() []View {
 		view("tags", "Your tags and how many entries use each.", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Transactions.ListTags(ctx, userID))
 		}),
-		view("reconciliation", "Every balance report for an account next to what the ledger said at that time, and the adjustments that explain the difference.",
+		view("reconciliation", "Every balance report for an account next to what the ledger said at that time, and the adjustments that explain the difference. open_difference on a card waits for this period's statement.",
 			src.reconciliation),
 	}
 }

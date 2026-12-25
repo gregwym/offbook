@@ -26,30 +26,40 @@ type Props = {
 }
 
 export function ImportDecisions({ result, review, account, busy, revise }: Props) {
-  const rows = result.rows.filter((r) => r.candidates?.length || r.early || r.status === 'review')
+  const overlaps = result.rows.filter((r) => r.candidates?.length || r.early || r.status === 'review')
+  // On a card statement most lines are in the ledger already. Those that found
+  // their entry are there to look up, not to review.
+  const found = account?.account_type === 'credit_card' ? overlaps.filter((r) => r.match && !r.early && !r.error && !r.restored) : []
+  const rows = overlaps.filter((r) => !found.includes(r))
   const opening = !result.balance && result.rows.some((r) => r.status === 'report' && r.activity === 'opening')
   // Statements settle a bank or card account without the owner's help.
   const closing = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance)
-  if (!rows.length && !result.changes?.length && !closing && !result.absent) return null
+  if (!overlaps.length && !result.changes?.length && !closing && !result.absent) return null
+  const line = (r: ImportResult['rows'][number]) => <div key={r.line} className="space-y-1 py-2">
+    <p>Line {r.line} · <DateDisplay value={r.date} /> · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
+    {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
+      <select aria-label={`Handle line ${r.line}`} className="input w-full"
+        value={r.match ?? review.matches?.[r.line] ?? 0}
+        onChange={(e) => revise({ ...review, matches: { ...review.matches, [r.line]: Number(e.target.value) } })}>
+        <MatchOptions candidates={r.candidates} distinct />
+      </select> : null}
+    {r.early && !r.match && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.not_covered?.includes(r.line)}
+      onChange={(e) => revise({ ...review, not_covered: include(review.not_covered, r.line, e.target.checked) })} /> This entry was missing from the opening. Let it change later balances.</label>}
+    {r.restored && <p className="text-xs">This entry was left out before. It counts again.</p>}
+    {r.error && <p className="text-warn">{r.error}</p>}
+  </div>
   return <fieldset disabled={busy} className="space-y-3 text-sm" aria-busy={busy}>
     {!!rows.length && <div className="note note-warn">
       <h3 className="pt-3 font-medium">Check overlapping activity</h3>
       <p className="pb-2 text-xs">Rows left for review keep their evidence without posting. A match adds evidence to the existing entry.</p>
       <div className="max-h-72 divide-y divide-warn/30 overflow-auto">
-        {rows.map((r) => <div key={r.line} className="space-y-1 py-2">
-          <p>Line {r.line} · <DateDisplay value={r.date} /> · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
-          {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
-            <select aria-label={`Handle line ${r.line}`} className="input w-full"
-              value={r.match ?? review.matches?.[r.line] ?? 0}
-              onChange={(e) => revise({ ...review, matches: { ...review.matches, [r.line]: Number(e.target.value) } })}>
-              <MatchOptions candidates={r.candidates} distinct />
-            </select> : null}
-          {r.early && !r.match && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.not_covered?.includes(r.line)}
-            onChange={(e) => revise({ ...review, not_covered: include(review.not_covered, r.line, e.target.checked) })} /> This entry was missing from the opening. Let it change later balances.</label>}
-          {r.error && <p className="text-warn">{r.error}</p>}
-        </div>)}
+        {rows.map(line)}
       </div>
     </div>}
+    {!!found.length && <details className="rounded-lg border border-line px-3 text-body">
+      <summary className="cursor-pointer py-2.5">{found.length} {found.length === 1 ? 'line is' : 'lines are'} in your ledger already</summary>
+      <div className="max-h-72 divide-y divide-line overflow-auto border-t border-line">{found.map(line)}</div>
+    </details>}
     {result.absent && <section aria-label="Holdings not in this file" className="space-y-2 rounded-lg border border-line p-3 text-body">
       <h3 className="font-medium text-ink">Not in this file</h3>
       <p className="break-words">{result.absent.map((h) => `${h.symbol} (${h.quantity})`).join(', ')}</p>

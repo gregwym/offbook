@@ -31,6 +31,15 @@ it('shows the bank balance without declaring a linked card matched', async () =>
   expect(screen.queryByText(/Matched|Review differences/)).toBeNull()
 })
 
+it('waits for the statement when the bank reports another balance', async () => {
+  const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', needs_attention: false,
+    card_balance: { posted: '-205', pending: '0', statement_day: '2026-01-05', open_difference: '100' }, last_observed_balance: '-105', last_observed_at: '2026-01-10T12:00:00Z', last_observed_source: 'plaid' }
+  server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })))
+  openAccount('/accounts/1')
+  expect(await screen.findByText('Waiting for this period’s statement')).toBeVisible()
+  expect(screen.queryByText(/Matched|Review differences|Statement confirmed/)).toBeNull()
+})
+
 it('labels the affected holding without presenting a previous report as a fresh match', async () => {
   const portfolio = {
     ...account1, account_type: 'investment', last_sync_status: 'ok_with_errors',

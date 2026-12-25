@@ -1,6 +1,6 @@
 # ADR-0028: Separate live card balances from closed statements
 
-Partially supersedes [ADR-0023](0023-confirm-reconciliation-differences.md), decisions 3–5 for live reports on Plaid credit cards. First openings, manual accounts, other account types and existing journal entries keep their original rules.
+Partially supersedes [ADR-0023](0023-confirm-reconciliation-differences.md), decisions 3–5 for live reports on Plaid credit cards. First openings, manual accounts, other account types and existing journal entries keep their original rules. [ADR 0052](0052-card-statements-find-repeats.md) shows the difference with a live balance as waiting for the statement.
 
 ## Context
 

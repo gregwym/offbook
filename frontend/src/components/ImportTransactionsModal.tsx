@@ -17,6 +17,7 @@ import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices
 import { ExtractionStatus } from './import/ExtractionStatus'
 import { ImportHistoryList } from './import/ImportHistoryList'
 import { ImportOutcome } from './import/ImportOutcome'
+import { NotOnStatement } from './import/NotOnStatement'
 import { OriginalDocument } from './import/OriginalDocument'
 import { PreviewSummary } from './import/PreviewSummary'
 import { SendDestination } from './import/SendDestination'
@@ -361,6 +362,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
+  const leftOut = preview?.not_listed?.entries.filter((e) => e.leave_out).length ?? 0
   const importLabel = busy === 'commit' ? 'Importing…'
     : preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
       : !preview ? 'Import'
@@ -376,7 +378,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       className={PRIMARY}
     >
       <UploadCloud size={15} />
-      {importLabel}
+      {importLabel}{!busy && leftOut > 0 && `, leave out ${leftOut}`}
     </button>
   )
 
@@ -477,6 +479,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             <StatementChecks issues={preview.statement?.issues ?? []} />
           </>}
           <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />
+          {preview.not_listed && (
+            <fieldset disabled={working} aria-busy={working} className="text-sm">
+              <NotOnStatement review={preview.not_listed} currency={account?.currency} onChange={(leave_out) => void revise({ ...review, leave_out })} />
+            </fieldset>
+          )}
           {categoriesFailed && <LoadFailed what="your categories" retry={() => void loadCategories()} />}
           <PreviewSummary
             result={preview}

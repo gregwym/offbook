@@ -1,0 +1,365 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+)
+
+// A card can report one purchase twice: when it was authorized and when it was
+// posted. Only the statement tells such a pair from two purchases, so a card
+// statement is compared with the ledger line by line. The owner decides once
+// for all entries it does not list, and that decision lives and goes with the
+// import (ADR 0052).
+
+// StatementReview lists the ledger entries that a card statement leaves out.
+type StatementReview struct {
+	// Verified: the lines read from the statement add up to its own totals.
+	// Without that a line may be missing, so nothing is selected.
+	Verified bool            `json:"verified"`
+	Entries  []UnlistedEntry `json:"entries"`
+}
+
+// UnlistedEntry is an entry the statement does not list.
+type UnlistedEntry struct {
+	ID          int64           `json:"id"`
+	Date        time.Time       `json:"date"`
+	Amount      decimal.Decimal `json:"amount"`
+	Description string          `json:"description"`
+	// Like is a line of a statement that this entry repeats.
+	Like *ListedLine `json:"like,omitempty"`
+	// Open: the entry may still be on a statement that is not here.
+	Open bool `json:"open,omitempty"`
+	// LeaveOut takes the entry out of the balance and spending.
+	LeaveOut bool `json:"leave_out"`
+	// suggested is what LeaveOut is before the owner changes it.
+	suggested bool
+}
+
+type ListedLine struct {
+	Date        time.Time `json:"date"`
+	Description string    `json:"description"`
+}
+
+// StatementPeriod is the days a statement covers. The first one can also be
+// the last day of the statement before it.
+type StatementPeriod struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+func (p StatementPeriod) holds(day time.Time) bool { return day.After(p.From) && !day.After(p.To) }
+
+// cardPeriod is the period of a card statement, or nil for any other file.
+func cardPeriod(a *model.Account, ext *ingestion.Extraction) *StatementPeriod {
+	if a.AccountType != "credit_card" || ext.ClosingBalance == nil || ext.ClosingBalanceAt == nil {
+		return nil
+	}
+	p := &StatementPeriod{To: calendarDay(*ext.ClosingBalanceAt)}
+	p.From = p.To
+	if ext.Statement != nil {
+		if from, err := time.Parse(time.DateOnly, ext.Statement.PeriodStart); err == nil && !from.After(p.To) {
+			p.From = from
+			return p
+		}
+	}
+	for _, r := range ext.Rows {
+		if day := calendarDay(r.Date); r.Valid() && !r.Report() && day.Before(p.From) {
+			p.From = day
+		}
+	}
+	return p
+}
+
+func calendarDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// covered joins the period with those of the imported statements around it.
+func (b accountBook) covered(p StatementPeriod) StatementPeriod {
+	for grown := true; grown; {
+		grown = false
+		for _, r := range b.Receipts {
+			if r.Undone || r.Covers == nil || r.Covers.From.After(p.To.AddDate(0, 0, 1)) || p.From.After(r.Covers.To.AddDate(0, 0, 1)) {
+				continue
+			}
+			if r.Covers.From.Before(p.From) {
+				p.From, grown = r.Covers.From, true
+			}
+			if r.Covers.To.After(p.To) {
+				p.To, grown = r.Covers.To, true
+			}
+		}
+	}
+	return p
+}
+
+// decided reports whether every statement that could list an entry of this day
+// is here. An entry can take transitDays to reach one.
+func (p StatementPeriod) decided(day time.Time) bool {
+	return p.holds(day) && !day.AddDate(0, 0, transitDays).After(p.To)
+}
+
+func bankDay(t model.Transaction) time.Time {
+	day := calendarDay(t.TransactionDate)
+	if t.PostedDate != nil && t.PostedDate.After(day) {
+		day = calendarDay(*t.PostedDate)
+	}
+	return day
+}
+
+// daysApart is the smallest distance between the days that two records of a
+// purchase give. A zero day is unknown.
+func daysApart(a, b []time.Time) int {
+	best := transitDays + 1
+	for _, x := range a {
+		for _, y := range b {
+			if !x.IsZero() && !y.IsZero() {
+				best = min(best, int(calendarDay(x).Sub(calendarDay(y)).Abs().Hours()/24))
+			}
+		}
+	}
+	return best
+}
+
+func entryDays(t model.Transaction) []time.Time {
+	days := []time.Time{t.TransactionDate}
+	if t.PostedDate != nil {
+		days = append(days, *t.PostedDate)
+	}
+	return days
+}
+
+func lineDays(r ingestion.ParsedRow) []time.Time { return []time.Time{r.Date, r.PostedDate} }
+
+// onFiles are the entries that a file already lists.
+func (b accountBook) onFiles() map[int64]bool {
+	out := map[int64]bool{}
+	for _, e := range b.Links {
+		if e.Source == model.SourcePlaid {
+			continue
+		}
+		for _, id := range []*int64{e.TransactionID, e.CashTransactionID} {
+			if id != nil {
+				out[*id] = true
+			}
+		}
+	}
+	return out
+}
+
+// nearby finds the entries a statement line can stand for although their days
+// differ. Unless every statement around it is here, an entry can belong to
+// another one, and then the name has to agree as well.
+func (b accountBook) nearby(l *importLine, period StatementPeriod, taken func(int64) bool) []model.Transaction {
+	covered, listed := b.covered(period), b.onFiles()
+	var out []model.Transaction
+	consider := func(t model.Transaction, named bool) {
+		if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || !t.Amount.Equal(l.row.Amount) || listed[t.ID] || taken(t.ID) ||
+			bankDay(t).After(period.To) || daysApart(lineDays(l.row), entryDays(t)) > transitDays {
+			return
+		}
+		if named && likeness(l.row.Description, value(t.Description)) == 0 {
+			return
+		}
+		out = append(out, t)
+	}
+	for _, t := range b.Rows {
+		consider(t, !covered.decided(bankDay(t)))
+	}
+	for _, t := range b.Aside {
+		consider(t, true)
+	}
+	return out
+}
+
+// pairNearby gives the lines that no entry of the same day fits the closest
+// one that is left: by name, then by day. An entry that was left out before
+// comes last.
+func (b accountBook) pairNearby(lines []importLine, free []int, period StatementPeriod, taken func(int64) bool) {
+	type pair struct {
+		line  int
+		entry model.Transaction
+		score float64
+		days  int
+	}
+	var pairs []pair
+	for _, i := range free {
+		l := &lines[i]
+		if l.result.Match != 0 {
+			continue
+		}
+		for _, t := range b.nearby(l, period, taken) {
+			pairs = append(pairs, pair{i, t, likeness(l.row.Description, value(t.Description)), daysApart(lineDays(l.row), entryDays(t))})
+		}
+	}
+	aside := func(p pair) int {
+		if p.entry.DeletedAt.Valid {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(pairs, func(a, b pair) int {
+		return cmp.Or(cmp.Compare(aside(a), aside(b)), cmp.Compare(b.score, a.score), cmp.Compare(a.days, b.days), cmp.Compare(a.line, b.line), cmp.Compare(a.entry.ID, b.entry.ID))
+	})
+	used := map[int64]bool{}
+	for _, p := range pairs {
+		l := &lines[p.line]
+		if l.result.Match != 0 || used[p.entry.ID] {
+			continue
+		}
+		used[p.entry.ID] = true
+		l.matchNearby(p.entry)
+	}
+}
+
+// matchNearby links the line to an entry of another day.
+func (l *importLine) matchNearby(t model.Transaction) {
+	l.result.Status, l.result.Match = ImportDuplicate, t.ID
+	l.evidence.TransactionID = &l.result.Match
+	if t.DeletedAt.Valid {
+		l.result.Restored = true
+		l.tx = t
+		l.tx.DeletedAt, l.tx.DeletedBy = gorm.DeletedAt{}, nil
+	}
+	if !slices.ContainsFunc(l.result.Candidates, func(c Candidate) bool { return c.ID == t.ID }) {
+		l.result.Candidates = append(l.result.Candidates, Candidate{t.ID, t.Source, t.Description, t.Pending})
+	}
+}
+
+// reviewStatement lists the entries that a card statement leaves out. chosen
+// is what the owner wants left out, or nil to take the suggestion.
+func (b accountBook) reviewStatement(period StatementPeriod, asset int64, verified bool, lines []importLine, chosen []int64) (*StatementReview, error) {
+	covered, before := b.covered(period), b.onFiles()
+	listed := maps.Clone(before)
+	type line struct {
+		ListedLine
+		amount decimal.Decimal
+		days   []time.Time
+	}
+	var known []line
+	for i := range lines {
+		l := &lines[i]
+		if l.result.Match != 0 {
+			listed[l.result.Match] = true
+		}
+		if l.asset == asset && l.row.Valid() && !l.row.Report() {
+			known = append(known, line{ListedLine{l.row.Date, l.row.Description}, l.row.Amount, lineDays(l.row)})
+		}
+	}
+	for _, t := range b.Rows {
+		if before[t.ID] && t.AssetID == asset {
+			known = append(known, line{ListedLine{t.TransactionDate, value(t.Description)}, t.Amount, entryDays(t)})
+		}
+	}
+	kept := map[int64]bool{}
+	for _, r := range b.Receipts {
+		if !r.Undone {
+			for _, id := range r.Kept {
+				kept[id] = true
+			}
+		}
+	}
+	// Entries around the period are this statement's business too: it can be
+	// the one that was missing to decide about them.
+	from, to := period.From.AddDate(0, 0, -transitDays), period.To.AddDate(0, 0, transitDays)
+	out := &StatementReview{Verified: verified}
+	for _, t := range b.Rows {
+		day := bankDay(t)
+		if t.Kind != model.KindFlow || t.Pending || t.AssetID != asset || listed[t.ID] || kept[t.ID] ||
+			day.Before(from) || day.After(to) || day.Before(covered.From) || day.After(covered.To) {
+			continue
+		}
+		e := UnlistedEntry{ID: t.ID, Date: t.TransactionDate, Amount: t.Amount, Description: value(t.Description), Open: !covered.decided(day)}
+		best := 0.0
+		nearest := transitDays + 1
+		for _, l := range known {
+			score, days := likeness(e.Description, l.Description), daysApart(entryDays(t), l.days)
+			if l.amount.Equal(t.Amount) && score > 0 && days <= transitDays && (score > best || score == best && days < nearest) {
+				best, nearest, e.Like = score, days, new(l.ListedLine)
+			}
+		}
+		if e.Open && e.Like == nil {
+			continue
+		}
+		e.suggested = verified && !e.Open && e.Like != nil
+		e.LeaveOut = e.suggested
+		if chosen != nil {
+			e.LeaveOut = slices.Contains(chosen, t.ID)
+		}
+		out.Entries = append(out.Entries, e)
+	}
+	for _, id := range chosen {
+		if !slices.ContainsFunc(out.Entries, func(e UnlistedEntry) bool { return e.ID == id }) {
+			return nil, ErrDifferenceChanged
+		}
+	}
+	if len(out.Entries) == 0 {
+		return nil, nil
+	}
+	slices.SortStableFunc(out.Entries, func(a, b UnlistedEntry) int { return a.Date.Compare(b.Date) })
+	return out, nil
+}
+
+// settleAside brings the ledger in line with the decisions that stand. An
+// entry is left out while a receipt says so and no file lists it. It returns
+// the assets it touched.
+func settleAside(ctx context.Context, tx *gorm.DB, uid, aid int64, receipts []ImportReceipt) ([]int64, error) {
+	left := map[int64]bool{}
+	for _, r := range receipts {
+		if !r.Undone {
+			for _, id := range r.LeftOut {
+				left[id] = true
+			}
+		}
+	}
+	db := func() *gorm.DB {
+		return tx.WithContext(ctx).Unscoped().Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND kind = ?", uid, aid, model.KindFlow)
+	}
+	var shown []int64
+	if err := tx.WithContext(ctx).Model(&model.SourceRecord{}).
+		Where("user_id = ? AND account_id = ? AND source <> ? AND current AND transaction_id IS NOT NULL", uid, aid, model.SourcePlaid).
+		Pluck("transaction_id", &shown).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range shown {
+		delete(left, id)
+	}
+	ids := make([]int64, 0, len(left))
+	for id := range left {
+		ids = append(ids, id)
+	}
+	var assets []int64
+	// The entry itself did not change, so its time of change stays.
+	move := func(scope func() *gorm.DB, to map[string]any) error {
+		var touched []int64
+		if err := scope().Distinct().Pluck("asset_id", &touched).Error; err != nil {
+			return err
+		}
+		if len(touched) == 0 {
+			return nil
+		}
+		assets = append(assets, touched...)
+		return scope().UpdateColumns(to).Error
+	}
+	if err := move(func() *gorm.DB {
+		return db().Where("deleted_by = ? AND id NOT IN ?", model.DeletedByStatement, append(ids, 0))
+	},
+		map[string]any{"deleted_at": nil, "deleted_by": nil}); err != nil {
+		return nil, fmt.Errorf("bring back entries: %w", err)
+	}
+	if err := move(func() *gorm.DB { return db().Where("deleted_at IS NULL AND NOT pending AND id IN ?", append(ids, 0)) },
+		map[string]any{"deleted_at": time.Now().UTC(), "deleted_by": model.DeletedByStatement}); err != nil {
+		return nil, fmt.Errorf("leave out entries: %w", err)
+	}
+	return assets, nil
+}

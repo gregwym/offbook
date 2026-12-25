@@ -58,7 +58,7 @@ In the frontend, `pages/` put a screen together, `components/<page>/` hold its p
 
 **From a file.** CSV is read by ordinary code. A PDF or a photo is sent to the model chosen for statements, once, after the owner agrees ([ADR 0019](ADR/0019-ai-assisted-statement-import.md)). Both produce the same statement lines and the same preview. The preview compares each line with the books, whatever source they came from, so a payment seen twice is booked once ([ADR 0032](ADR/0032-activity-evidence.md)). Confirming writes the entries, their evidence and the receipt together.
 
-**Statements settle the balance.** In a bank, card or loan account, the closing balance of a file sets the opening and at most one adjustment between two statements, whatever order they arrive in ([ADR 0051](ADR/0051-statements-settle-balances.md)).
+**Statements settle the balance.** In a bank, card or loan account, the closing balance of a file sets the opening and at most one adjustment between two statements, whatever order they arrive in ([ADR 0051](ADR/0051-statements-settle-balances.md)). A card statement also shows which entries it does not list, so a purchase the bank sent twice counts once ([ADR 0052](ADR/0052-card-statements-find-repeats.md)).
 
 **By hand.** Transactions, trades and balances. Setting a balance adds an adjustment for the difference, so rule 1 still holds.
 

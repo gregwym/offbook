@@ -73,6 +73,9 @@ type CardBalance struct {
 	StatementDay string           `json:"statement_day,omitempty"`
 	Posted       *decimal.Decimal `json:"posted"`
 	Pending      decimal.Decimal  `json:"pending"`
+	// OpenDifference is what the bank reports now less the ledger. It waits
+	// for this period's statement, as in the reconciliation report.
+	OpenDifference *decimal.Decimal `json:"open_difference,omitempty"`
 }
 
 // UnpricedAsset is a holding or currency with no price in Quote (#530).
