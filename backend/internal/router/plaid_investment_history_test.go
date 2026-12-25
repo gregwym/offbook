@@ -112,6 +112,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		exchangeHoldings = append(exchangeHoldings, map[string]any{"security_id": securityID, "account_id": exchangeID,
 			"quantity": i + 1, "institution_price": 10, "institution_value": 10 * (i + 1), "iso_currency_code": "USD"})
 	}
+	exchangeHoldings[1].(map[string]any)["cost_basis"] = 0
 
 	type pageRequest struct {
 		Start   string `json:"start_date"`
@@ -715,6 +716,24 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, exchangeID).First(&exchange).Error)
 	check(db.Model(&user).Update("primary_currency_asset_id", exchange.PrimaryQuoteAssetID).Error)
 	exchangeDetail := fmt.Sprintf("/accounts/%d", exchange.ID)
+	checkCosts := func(detail string, want map[string]string) {
+		t.Helper()
+		var view struct{ Data service.AccountResponse }
+		check(json.Unmarshal(request(http.MethodGet, detail, "", 200).Body.Bytes(), &view))
+		got := map[string]string{}
+		for _, p := range *view.Data.Positions {
+			if _, ok := want[p.Symbol]; !ok {
+				continue
+			}
+			got[p.Symbol] = "unknown"
+			if p.Cost != nil && p.Gain != nil {
+				got[p.Symbol] = p.Cost.String() + " " + p.Gain.String()
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("cost and gain = %v, want %v", got, want)
+		}
+	}
 	checkExchangeBalance := func(total, cash, closed string, holdings int, complete bool) {
 		t.Helper()
 		var detail struct{ Data service.AccountResponse }
@@ -774,6 +793,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	t.Log("incomplete exchange: 280 USD confirmed subtotal, both historical balances retained in the ledger")
 	setPhase("exchange complete")
 	post(path+"/sync", "", 204)
+	// Free units cost 0. A cost the bank leaves out is unknown.
+	checkCosts(exchangeDetail, map[string]string{"SIMCOIN0": "unknown", "SIMCOIN1": "0 20"})
 	checkExchangeBalance("-10", "-290", "0", 8, false)
 	var exchangeReports struct{ Data service.ReconciliationReport }
 	check(json.Unmarshal(request(http.MethodGet, exchangeDetail+"/reconciliation", "", 200).Body.Bytes(), &exchangeReports))
@@ -975,6 +996,12 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			post(path+"/sync", "", 204)
 			positions("149.6", "6")
 		}
+		// Before 0.70.0 a sync saved the bank's cost of 10 shares here. It must
+		// not count for these 6 until the next sync clears it.
+		check(db.Exec("UPDATE positions SET cost_basis = 77 WHERE account_id = ? AND quantity = 6", account.ID).Error)
+		var symbol string
+		check(db.Raw("SELECT a.symbol FROM positions p JOIN assets a ON a.id = p.asset_id WHERE p.account_id = ? AND p.quantity = 6", account.ID).Scan(&symbol).Error)
+		checkCosts(fmt.Sprintf("/accounts/%d", account.ID), map[string]string{symbol: "unknown"})
 		want := map[string]string{prefix + "-execution-0": "1", prefix + "-execution-1": "2", prefix + "-execution-2": "1"}
 		var quantity, proceeds, fees decimal.Decimal
 		type activityPage struct {

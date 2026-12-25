@@ -110,7 +110,7 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal, 
 					InstitutionPrice: decimal.NewFromInt(195),
 					PriceDate:        "2026-01-02",
 					InstitutionValue: snapshotQty.Mul(decimal.NewFromInt(195)),
-					CostBasis:        decimal.Zero,
+					MissingCost:      true,
 					IsoCurrencyCode:  "USD",
 				},
 			},
@@ -314,7 +314,7 @@ func TestSyncHoldings_CostCoversTheLedgerInTheOwnersCurrency(t *testing.T) {
 	g := openPlaidTestDB(t)
 	var reported *plaidsvc.PlaidHolding
 	svc, userID, accountID, aaplID, item := seedHoldingsFixture(t, g, decimal.NewFromInt(8), func(h *plaidsvc.PlaidHolding) {
-		h.CostBasis = decimal.NewFromInt(1000)
+		h.CostBasis, h.MissingCost = decimal.NewFromInt(1000), false
 		reported = h
 	})
 	t.Cleanup(func() {
@@ -348,7 +348,10 @@ func TestSyncHoldings_CostCoversTheLedgerInTheOwnersCurrency(t *testing.T) {
 	reported.Quantity, reported.CostBasis = decimal.NewFromInt(8), decimal.NewFromInt(900)
 	want("reports match again", sync(), 900)
 
-	reported.IsoCurrencyCode = "CAD"
+	reported.CostBasis = decimal.Zero
+	want("units that cost nothing", sync(), 0)
+
+	reported.CostBasis, reported.IsoCurrencyCode = decimal.NewFromInt(900), "CAD"
 	if got := sync(); got != nil {
 		t.Fatalf("cost in another currency = %v, want unknown", got)
 	}

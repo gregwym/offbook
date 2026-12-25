@@ -348,7 +348,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 		position.needsPortfolioTotal = position.needsPortfolioTotal || anotherSecurity || duplicate
 		position.costBasis = position.costBasis.Add(h.CostBasis)
-		position.incompleteCostBasis = position.incompleteCostBasis || h.CostBasis.IsZero()
+		position.incompleteCostBasis = position.incompleteCostBasis || h.MissingCost
 		position.foreignCostBasis = position.foreignCostBasis || (!h.CostBasis.IsZero() && h.IsoCurrencyCode != primary)
 		if !h.InstitutionPrice.IsZero() {
 			currency := security.IsoCurrencyCode
