@@ -8,7 +8,7 @@ import { CategoryIcon } from '../CategoryIcon'
 import { CategoryPicker } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
 import { RowLink } from '../RowLink'
-import { ROW } from './TransactionTable'
+import { ROW, UNDER_NAME } from './TransactionTable'
 
 type RowProps = {
   tx: Transaction
@@ -47,7 +47,7 @@ export function TransactionRow({ tx, focused, account, showAccount, asset, categ
         {tx.kind === 'flow' && <input type="checkbox" aria-label={`Select ${label}`} checked={selected} onChange={onSelect} />}
       </span>
       <div role="cell" className={`flex min-w-0 items-center gap-3 @max-2xl:col-start-2 @max-2xl:row-start-1 ${hidden ? 'opacity-60' : ''}`}>
-        <CategoryIcon category={category} size={36} />
+        <span className="@max-2xl:hidden"><CategoryIcon category={category} size={36} /></span>
         <div className="min-w-0 flex-1">
           <div className="truncate font-semibold text-ink">{view.name}</div>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-sub">
@@ -72,7 +72,7 @@ export function TransactionRow({ tx, focused, account, showAccount, asset, categ
           {view.restored && <div className="mt-0.5 text-xs text-warn">{view.restored}</div>}
         </div>
       </div>
-      <div role="cell" className="relative z-1 min-w-0 has-[[role=listbox]]:z-20 @max-2xl:col-start-2 @max-2xl:col-end-5 @max-2xl:row-start-2 @max-2xl:flex @max-2xl:items-center @max-2xl:justify-between @max-2xl:gap-3 @max-2xl:pl-12">
+      <div role="cell" className={`relative z-1 min-w-0 has-[[role=listbox]]:z-20 ${UNDER_NAME}`}>
         {view.splits > 0 ? (
           <button
             type="button"
@@ -94,7 +94,6 @@ export function TransactionRow({ tx, focused, account, showAccount, asset, categ
             onNew={onNewCategory}
           />
         )}
-        {showAccount && <span className="max-w-1/2 shrink-0 truncate text-xs text-sub @2xl:hidden">{accountName}</span>}
       </div>
       {showAccount && <span role="cell" className="hidden truncate text-sub @4xl:block">{accountName}</span>}
       <span role="cell" className={`text-right font-semibold @max-2xl:col-start-3 @max-2xl:row-start-1 ${hidden ? 'opacity-60' : ''}`}>{view.amount}</span>

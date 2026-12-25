@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { errMsg } from '../../lib/errors'
 import { getUserSettings, updateUserSettings } from '../../api/userSettings'
+import { useFlash } from '../../hooks/useFlash'
 import type { UserSettingsView } from '../../types/userSettings'
 import { LoadFailed } from '../LoadFailed'
 import { SettingsCard } from './SettingsCard'
@@ -13,7 +14,7 @@ export function PriceSettingsSection() {
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [savedFlash, setSavedFlash] = useState(false)
+  const [saved, showSaved] = useFlash<string>(1500)
 
   const load = useCallback(() => getUserSettings()
     .then((v) => { setSettings(v); setFailed(false) })
@@ -26,8 +27,7 @@ export function PriceSettingsSection() {
     try {
       const v = await updateUserSettings({ auto_price_refresh: enabled })
       setSettings(v)
-      setSavedFlash(true)
-      window.setTimeout(() => setSavedFlash(false), 1500)
+      showSaved('Saved')
     } catch (e) {
       setError(errMsg(e))
     } finally {
@@ -36,7 +36,7 @@ export function PriceSettingsSection() {
   }
 
   return (
-    <SettingsCard title="Market prices" saved={savedFlash ? 'Saved' : null}>
+    <SettingsCard title="Market prices" saved={saved}>
       {error && <p role="alert" className="note note-error mb-4">{error}</p>}
       {!settings && (failed
         ? <LoadFailed what="your price settings" retry={() => void load()} />

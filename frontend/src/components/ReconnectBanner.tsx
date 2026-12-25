@@ -18,7 +18,7 @@ export function ReconnectBanner() {
 
   const [first] = waiting
   return (
-    <div role="status" className="note note-warn mb-4 flex min-h-10 items-center gap-2.5 py-0 pr-1.5 text-[0.8125rem] md:mb-5">
+    <div role="status" className="note note-warn mb-3 flex min-h-10 items-center gap-2.5 py-0 pr-1.5 text-[0.8125rem] md:mb-5">
       <Unplug size={16} aria-hidden="true" className="shrink-0 max-sm:hidden" />
       <span className="min-w-0 flex-1 truncate py-2">
         {waiting.length > 1 ? `${waiting.length} banks stopped updating`

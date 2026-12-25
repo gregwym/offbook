@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, Plus, Search } from 'lucide-react'
 import { useAuthStore } from '../../store/authStore'
 import { useCategoriesStore } from '../../store/categoriesStore'
+import { useFlash } from '../../hooks/useFlash'
 import { buildCategoryTree } from '../../lib/categoryTree'
 import type { Category } from '../../types/category'
 import { categoryPath, plural } from './categoryText'
@@ -17,7 +18,7 @@ export function CategoriesSection() {
   const canManage = useAuthStore((s) => s.user?.is_admin === true)
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<number | null>(null)
-  const [flash, setFlash] = useState<string | null>(null)
+  const [flash, showFlash] = useFlash<string>(2500)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
   const [searchCollapsed, setSearchCollapsed] = useState<Set<number>>(() => new Set())
@@ -39,11 +40,6 @@ export function CategoriesSection() {
         return children.length > 0 ? [{ ...node, children }] : []
       })
     : tree
-
-  const showFlash = (msg: string) => {
-    setFlash(msg)
-    window.setTimeout(() => setFlash(null), 2500)
-  }
 
   const changeQuery = (next: string) => {
     setQuery(next)
