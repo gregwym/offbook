@@ -136,12 +136,12 @@ function TransactionList({ scope }: { scope?: Scope }) {
   const close = useCallback(() => setDialog(null), [])
   // Every change on this page changes or reloads the list, so the count
   // follows the list.
-  const [unsettled, setUnsettled] = useState(0)
+  const [waiting, setWaiting] = useState(0)
   const organizes = scope === undefined
   useEffect(() => {
     if (!organizes || loading) return
     let live = true
-    store.getState().countUnsettled().then((n) => { if (live) setUnsettled(n) }, () => { /* the count stays as it was */ })
+    store.getState().countWaiting().then((n) => { if (live) setWaiting(n) }, () => { /* the count stays as it was */ })
     return () => { live = false }
   }, [store, organizes, loading, transactions])
 
@@ -236,7 +236,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         <>
           {organizes && (
             <OrganizeTransactions
-              unsettled={unsettled}
+              waiting={waiting}
               accountName={(id) => accountByID.get(id)?.name}
               onChange={() => {
                 useCategoriesStore.setState({ loaded: false })

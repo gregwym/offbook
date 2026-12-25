@@ -1,4 +1,4 @@
-import type { OrganizeGroup, OrganizeTransaction, OrganizeView } from '../types/organize'
+import type { Improvement, OrganizeGroup, OrganizeTransaction, OrganizeView } from '../types/organize'
 
 // Builders for Organize test data; pass only what a test is about.
 export const entry = (id: number, more: Partial<OrganizeTransaction> = {}): OrganizeTransaction => ({
@@ -20,4 +20,9 @@ export const view = (groups: OrganizeGroup[], more: Partial<OrganizeView> = {}):
   ],
   unsettled: groups.flatMap(g => g.transactions).filter(t => t.unsettled).length,
   pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null, ...more,
+})
+
+export const improvement = (key: string, more: Partial<Improvement> = {}): Improvement => ({
+  key, kind: 'rename', subject: 'Dining', target: 'Food', reason: 'Shorter', count: 1, category_id: 1,
+  transactions: [entry(90, { category_id: 1, unsettled: false })], ...more,
 })

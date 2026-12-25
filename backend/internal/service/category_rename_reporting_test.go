@@ -258,11 +258,6 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if got := answered("gym"); len(got) != 1 || got[0] != target.ID {
 		t.Fatalf("saved answer after merge=%v want %d", got, target.ID)
 	}
-	var mapped int64
-	check(g.Raw("SELECT category_id FROM plaid_category_map WHERE plaid_primary = ? AND plaid_detailed = ?", pfcPrimary, pfcDetailed).Scan(&mapped).Error)
-	if mapped != target.ID {
-		t.Fatalf("merged plaid map=%d want %d", mapped, target.ID)
-	}
 	if got := bankCategory(pfcPrimary, pfcDetailed); got != target.ID {
 		t.Fatalf("bank category after merge=%d want %d", got, target.ID)
 	}
@@ -350,11 +345,6 @@ func TestCategoryRenameReporting(t *testing.T) {
 	}
 	if got := answered("gone"); len(got) != 0 {
 		t.Fatalf("answers for a deleted category=%v", got)
-	}
-	var delMappings int64
-	check(g.Table("plaid_category_map").Where("category_id = ?", delFrom.ID).Count(&delMappings).Error)
-	if delMappings != 0 {
-		t.Fatalf("deleted category plaid mappings=%d", delMappings)
 	}
 	if got := bankCategory(delPrimary, delDetailed); got != 0 {
 		t.Fatalf("bank category after delete=%d", got)

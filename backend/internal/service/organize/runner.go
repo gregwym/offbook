@@ -359,7 +359,7 @@ func (s *Service) Estimate(ctx context.Context, uid int64) (*Estimate, error) {
 	if err := s.prepare(ctx, b, asks); err != nil {
 		return nil, err
 	}
-	input, _, err := s.reviewInput(ctx, b)
+	input, err := s.reviewInput(ctx, b)
 	if err != nil {
 		return nil, err
 	}
@@ -388,32 +388,38 @@ func (s *Service) review(ctx context.Context, run *model.ClassificationRun) erro
 	if err != nil {
 		return err
 	}
+	raw, err := s.reviewCategories(ctx, b)
+	if err != nil || raw == nil {
+		return err
+	}
+	_, err = s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, map[string]any{"suggestions": string(raw), "calls": run.Calls + 1})
+	return err
+}
+
+// reviewCategories asks the model about the category list. It returns nil
+// when this model has no answer to that.
+func (s *Service) reviewCategories(ctx context.Context, b *book) (json.RawMessage, error) {
 	if b.target == nil {
-		return service.AnalysisSettings
+		return nil, service.AnalysisSettings
 	}
 	client, err := s.client(b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reviewer, ok := client.(categorization.CategoryReviewer)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	input, _, err := s.reviewInput(ctx, b)
+	input, err := s.reviewInput(ctx, b)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var found []categorization.CategoryReviewSuggestion
 	if err := s.retry(ctx, func() (err error) {
 		found, err = reviewer.ReviewCategories(ctx, input)
 		return err
 	}); err != nil {
-		return err
+		return nil, err
 	}
-	raw, err := json.Marshal(found)
-	if err != nil {
-		return err
-	}
-	_, err = s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, map[string]any{"suggestions": string(raw), "calls": run.Calls + 1})
-	return err
+	return json.Marshal(found)
 }

@@ -137,9 +137,23 @@ func main() {
 		log.Fatalf("ai categorize: secretbox: %v", err)
 	}
 	classifyTarget := service.NewGlobalAISettingsService(gormDB, aiCategorizeBox).ResolveCategorization
-	go organize.New(gormDB, classifyTarget, ai.NewPatternCategorizer, organize.Config{
+	organizer := organize.New(gormDB, classifyTarget, ai.NewPatternCategorizer, organize.Config{
 		Batch: cfg.AICategorizeBatchSize, Threshold: cfg.AICategorizeConfidenceThreshold, DailyCalls: cfg.AICategorizeDailyBudget,
-	}).Work(schedulerCtx)
+	})
+	go organizer.Work(schedulerCtx)
+
+	// improvements (ADR 0052): looks once a week for categories, tags and rules
+	// worth changing. The database knows when the last look was, so this daily
+	// pass mostly finds nobody due and a restart brings nothing forward.
+	runner.Register(jobs.Job{
+		Name:         "improvements",
+		Interval:     24 * time.Hour,
+		InitialDelay: 5 * time.Minute, // after the first bank sync
+		Run: func(ctx context.Context) (string, error) {
+			n, err := organizer.Review(ctx)
+			return fmt.Sprintf("looked at %d ledger(s)", n), err
+		},
+	})
 
 	// plaid-transaction-sync (#363, docs/ADR/0021): hourly polling
 	// pass over every active plaid_item, since a Tailscale-private host

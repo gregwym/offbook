@@ -109,7 +109,10 @@ type book struct {
 	// preferences are the owner's own classification rules.
 	preferences string
 
-	cats      categories
+	cats categories
+	// catalog also has the reconciliation role, so that names are checked
+	// against every category.
+	catalog   service.CategoryCatalog
 	options   []categorization.CategoryOption
 	filer     *service.Filer
 	answers   map[string]model.ClassificationAnswer
@@ -145,7 +148,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	if err != nil {
 		return nil, err
 	}
-	b.cats = newCategories(cats)
+	b.cats, b.catalog = newCategories(cats), service.NewCategoryCatalog(cats)
 	if b.filer, err = service.LoadFiler(ctx, s.db, uid); err != nil {
 		return nil, err
 	}

@@ -1,5 +1,5 @@
 import { apiClient, type ApiItem } from './client'
-import type { CategorySuggestion, OrganizeApplied, OrganizeDecision, OrganizeEstimate, OrganizeRun, OrganizeView } from '../types/organize'
+import type { Improvement, OrganizeApplied, OrganizeDecision, OrganizeEstimate, OrganizeRun, OrganizeView } from '../types/organize'
 
 export async function getOrganize(): Promise<OrganizeView> {
   const res = await apiClient.get<ApiItem<OrganizeView>>('/organize')
@@ -33,9 +33,20 @@ export async function discardOrganizeRun(): Promise<void> {
   await apiClient.delete('/organize/run')
 }
 
-// Takes the change suggested for a category out of the analysis.
-export async function dismissSuggestion(s: CategorySuggestion): Promise<void> {
-  await apiClient.post('/organize/suggestions/dismiss', { category_id: s.category_id })
+// The improvements that wait for an answer. Mostly there are none.
+export async function getImprovements(): Promise<Improvement[]> {
+  const res = await apiClient.get<ApiItem<Improvement[]>>('/organize/suggestions')
+  return res.data.data
+}
+
+export async function applyImprovement(key: string): Promise<OrganizeApplied> {
+  const res = await apiClient.post<ApiItem<OrganizeApplied>>('/organize/suggestions/apply', { key })
+  return res.data.data
+}
+
+// Keeps it away until much more speaks for it.
+export async function dismissImprovement(key: string): Promise<void> {
+  await apiClient.post('/organize/suggestions/dismiss', { key })
 }
 
 export async function applyOrganize(decisions: OrganizeDecision[]): Promise<OrganizeApplied> {

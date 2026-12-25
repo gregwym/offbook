@@ -194,6 +194,14 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 	return filing
 }
 
+// Unaided is how t would be filed if the owner had never chosen anything for
+// its merchant, as in an account that is new to it.
+func (f *Filer) Unaided(t *model.Transaction, bank repository.BankCategory) Filing {
+	fresh := *f
+	fresh.choices = nil
+	return fresh.Decide(t, bank, categorization.Decision{})
+}
+
 func bankFiling(category int64, sure bool) Filing {
 	if sure {
 		return Filing{Category: category, Method: MethodBank, Sure: true}

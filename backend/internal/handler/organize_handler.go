@@ -42,12 +42,20 @@ func (h *OrganizeHandler) Register(g *gin.RouterGroup) {
 	g.DELETE("/organize/run", func(c *gin.Context) {
 		h.reply(c)(nil, h.svc.Discard(c.Request.Context(), h.user(c)))
 	})
-	g.POST("/organize/suggestions/dismiss", func(c *gin.Context) {
-		var in struct {
-			CategoryID int64 `json:"category_id" binding:"required"`
-		}
+	g.GET("/organize/suggestions", func(c *gin.Context) {
+		list, err := h.svc.Improvements(c.Request.Context(), h.user(c))
+		h.reply(c)(append([]organize.Improvement{}, list...), err)
+	})
+	g.POST("/organize/suggestions/apply", func(c *gin.Context) {
+		var in suggestionKey
 		if h.bind(c, &in) {
-			h.reply(c)(nil, h.svc.Dismiss(c.Request.Context(), h.user(c), in.CategoryID))
+			h.reply(c)(h.svc.Accept(c.Request.Context(), h.user(c), in.Key))
+		}
+	})
+	g.POST("/organize/suggestions/dismiss", func(c *gin.Context) {
+		var in suggestionKey
+		if h.bind(c, &in) {
+			h.reply(c)(nil, h.svc.Dismiss(c.Request.Context(), h.user(c), in.Key))
 		}
 	})
 	g.POST("/organize/apply", func(c *gin.Context) {
@@ -58,6 +66,10 @@ func (h *OrganizeHandler) Register(g *gin.RouterGroup) {
 			h.reply(c)(h.svc.Apply(c.Request.Context(), h.user(c), in.Decisions))
 		}
 	})
+}
+
+type suggestionKey struct {
+	Key string `json:"key" binding:"required"`
 }
 
 func (*OrganizeHandler) user(c *gin.Context) int64 { return auth.MustUserID(c.Request.Context()) }
@@ -75,6 +87,8 @@ func (*OrganizeHandler) reply(c *gin.Context) func(any, error) {
 		switch {
 		case errors.Is(err, service.ErrCategorizationSettings):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": string(service.AnalysisSettings)})
+		case errors.Is(err, organize.ErrSuggestionGone):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "SUGGESTION_GONE"})
 		case err != nil:
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		default:

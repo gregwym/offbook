@@ -221,7 +221,7 @@ func TestAskingAboutEverything(t *testing.T) {
 	if g.FromID != groceries || g.Suggestion.CategoryID != shopping || g.Ready || len(g.Transactions) != 1 {
 		t.Fatalf("got %+v", g)
 	}
-	if len(v.Suggestions) != 1 || v.Suggestions[0].ProposedName != "Food at home" || v.Suggestions[0].Usage.Transactions == 0 {
+	if len(v.Suggestions) != 1 || v.Suggestions[0].Target != "Food at home" || v.Suggestions[0].Count == 0 {
 		t.Fatalf("category suggestions: %+v", v.Suggestions)
 	}
 	// They are read against the catalog of the moment.
@@ -232,7 +232,8 @@ func TestAskingAboutEverything(t *testing.T) {
 	}
 }
 
-// A dismissed change is gone from the analysis for good, while the others stay.
+// A dismissed change stays away, also from the next analysis, while the others
+// stay.
 func TestDismissedCategoryChangeIsGone(t *testing.T) {
 	w := newWorld(t)
 	groceries, shopping := w.category("groceries"), w.category("shopping")
@@ -255,17 +256,17 @@ func TestDismissedCategoryChangeIsGone(t *testing.T) {
 		}
 	}
 	expect("analyzed", groceries, shopping)
-	before := w.view().Run.UpdatedAt
-	w.ok(w.svc.Dismiss(t.Context(), w.user, groceries))
-	expect("dismissed", shopping)
-	w.ok(w.svc.Dismiss(t.Context(), w.user, groceries))
-	w.ok(w.svc.Dismiss(t.Context(), w.user, shopping))
-	expect("dismissed all")
-	if !w.view().Run.UpdatedAt.Equal(before) {
-		t.Error("dismissing moved the time of the analysis")
+	dismiss := func(id int64) {
+		t.Helper()
+		w.ok(w.svc.Dismiss(t.Context(), w.user, fmt.Sprintf("rename:%d", id)))
 	}
-	w.run(false)
-	expect("continued")
+	dismiss(groceries)
+	expect("dismissed", shopping)
+	dismiss(groceries)
+	dismiss(shopping)
+	expect("dismissed all")
+	w.run(true)
+	expect("analyzed again")
 }
 
 func TestApplyIsFinal(t *testing.T) {

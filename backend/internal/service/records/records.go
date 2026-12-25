@@ -250,7 +250,8 @@ type Run struct {
 }
 
 // LastRuns returns the last rules or Organize run, the last automatic one and
-// the last bulk edit, newest first, leaving out what was undone.
+// the last bulk edit, newest first, leaving out what was undone and what
+// changed no entry.
 func (s *Service) LastRuns(ctx context.Context, userID int64) ([]Run, error) {
 	runs := []Run{}
 	err := s.db.WithContext(ctx).Raw(`
@@ -260,6 +261,7 @@ func (s *Service) LastRuns(ctx context.Context, userID int64) ([]Run, error) {
 		WHERE r.id IN (SELECT max(id) FROM change_receipts r
 		               WHERE user_id = ? AND origin IN ? AND undo_of IS NULL
 		                 AND NOT EXISTS (SELECT 1 FROM change_receipts u WHERE u.undo_of = r.id)
+		                 AND EXISTS (SELECT 1 FROM record_changes c WHERE c.receipt_id = r.id AND c.table_name = 'transactions')
 		               GROUP BY origin = ?, origin = ?)
 		ORDER BY r.id DESC`,
 		userID, []string{model.OriginRules, model.OriginOrganize, model.OriginAuto, model.OriginBulkEdit}, model.OriginAuto, model.OriginBulkEdit).Scan(&runs).Error

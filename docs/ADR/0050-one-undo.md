@@ -10,13 +10,13 @@ What an assistant changed was kept in `change_receipts` and `record_changes`, wr
 
 ## Decision
 
-**Every large change leaves a receipt.** Its `origin` says what made it: an assistant, a bulk edit, the owner's rules, Organize or automatic filing. The trigger writes the rows, before and after. `repository.OpenReceipt` starts one inside the transaction that makes the change and `CloseReceipt` ends it. An action that changed nothing leaves none.
+**Every large change leaves a receipt.** Its `origin` says what made it: an assistant, a bulk edit, the owner's rules, Organize or automatic filing. The trigger writes the rows, before and after. `repository.OpenReceipt` starts one inside the transaction that makes the change and `CloseReceipt` ends it. An action that changed nothing leaves none. One that only changed the category list or tags leaves one too, but is not listed as a run.
 
 **One endpoint undoes it**: `POST /changes/:id/undo`. An action returns the `receipt_id` to send there. `GET /changes/runs` lists the last run the owner started, the last automatic one and the last bulk edit, for the Rules page.
 
 **What changed since stays.** An action over many entries is undone for every entry that is still as it left it, and says how many it kept. The edits of an assistant belong together, so one that changed since still stops that undo. An undo is itself a receipt. Undoing twice gives the same answer.
 
-**A category that was replaced is followed.** When the owner merges a category into another one, `categories.replaced_by` says which. An undo that would bring back the old one uses the new one.
+**A category that was replaced is followed.** When the owner merges a category into another one, `categories.replaced_by` says which. An undo that would bring back the old one uses the new one. A merge applied from a [suggestion](0052-periodic-improvements.md) can itself be undone, which brings the category back first.
 
 **Undoing an import stays separate.** It also has to restore balance reports and starting dates, and to say which other statement must be undone first.
 
