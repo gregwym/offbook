@@ -36,15 +36,23 @@ function pointsOf({ data, view }: Props): NetWorthPoint[] {
 type Joined = NonNullable<NetWorthPoint['joined']>
 const joinedIn = (points: NetWorthPoint[]): Joined => points.flatMap((p) => p.joined ?? [])
 
-const sumOf = (joined: Joined) => joined.reduce((sum, j) => addDecimal(sum, j.value), '0')
+const sumOf = (joined: Joined) => joined.reduce((sum, j) => addDecimal(sum, j.value ?? '0'), '0')
 
 // changeOver is how far a value moved over these points. What an account
 // already held when its history started was there before, so it is no change.
-function changeOver(points: NetWorthPoint[], kind?: string): string {
+// Null when nobody knows what that was worth.
+function changeOver(points: NetWorthPoint[], kind?: string): string | null {
   const valueOf = (p: NetWorthPoint) => kind ? p.by_kind?.find((k) => k.kind === kind)?.value ?? '0' : p.total
-  return joinedIn(points.slice(1))
-    .filter((j) => !kind || j.kind === kind)
-    .reduce((change, j) => subDecimal(change, j.value), subDecimal(valueOf(points[points.length - 1]), valueOf(points[0])))
+  const joined = joinedIn(points.slice(1)).filter((j) => !kind || j.kind === kind)
+  if (joined.some((j) => j.value == null)) return null
+  return subDecimal(subDecimal(valueOf(points[points.length - 1]), valueOf(points[0])), sumOf(joined))
+}
+
+// namesOf says whose they are: an account, or how many.
+function namesOf(joined: Joined): string {
+  const named = new Map(joined.map((j) => [j.account_id, j.name]))
+  if (named.has(undefined)) return named.size === 1 ? 'shared accounts' : 'several accounts'
+  return named.size === 1 ? joined[0].name! : `${named.size} accounts`
 }
 
 // headline is net worth now, or at the end of a period that is over. Null when
@@ -120,7 +128,10 @@ function Change(props: Props) {
   if (!first || !second || !worth || !first.complete || !worth.complete) return null
   const change = changeOver(points)
   const joined = joinedIn(points.slice(1))
-  const added = new Map(joined.map((j) => [j.account_id, j.name]))
+  if (change == null) {
+    const unknown = joined.filter((j) => j.value == null)
+    return <p className="mt-1.5 text-xs text-sub">Change unknown. Something in {namesOf(unknown)} never had a price.</p>
+  }
   const from = num(first.total)
   const pct = from > 0 ? (num(change) / from) * 100 : null
   const up = !change.startsWith('-')
@@ -130,9 +141,9 @@ function Change(props: Props) {
       {pct != null && <span className={`badge ${up ? 'badge-gain' : 'badge-loss'}`}><Icon size={13} /> {Math.abs(pct).toFixed(1)}%</span>}
       <AmountDisplay amount={change} currency={data.net_worth_currency} signed showPlus className="font-semibold" />
       <span>since <DateDisplay value={first.date} /></span>
-      {added.size > 0 && (
+      {joined.length > 0 && (
         <span className="basis-full text-xs">
-          Not counting <AmountDisplay amount={sumOf(joined)} currency={data.net_worth_currency} /> already in {added.size === 1 ? [...added.values()][0] : `${added.size} accounts`} when added
+          Not counting <AmountDisplay amount={sumOf(joined)} currency={data.net_worth_currency} /> already in {namesOf(joined)} when added
         </span>
       )}
     </p>
@@ -194,7 +205,7 @@ function Points({ at, ...props }: Props & { at?: string }) {
               <th scope="row" className="py-2 text-left font-normal text-body">{closingLabel(p.date, view.period.interval)}{!p.complete && <PartialBadge />}</th>
               <td className="py-2 text-right text-ink"><AmountDisplay amount={p.total} currency={currency} /></td>
               <td className="py-2 text-right">
-                {rows[i + 1] && <AmountDisplay amount={changeOver([rows[i + 1], p])} currency={currency} showPlus />}
+                {rows[i + 1] && <ChangeAmount value={changeOver([rows[i + 1], p])} currency={currency} />}
               </td>
             </tr>
           ))}
@@ -204,17 +215,24 @@ function Points({ at, ...props }: Props & { at?: string }) {
   )
 }
 
+function ChangeAmount({ value, currency }: { value: string | null; currency?: string }) {
+  return value == null ? <span className="text-sub">Unknown</span> : <AmountDisplay amount={value} currency={currency} showPlus />
+}
+
 // JoinedTable names the accounts whose history starts in the period.
 function JoinedTable({ joined, currency }: { joined: Joined; currency?: string }) {
   if (joined.length === 0) return null
-  const accounts = groupBy(joined, (j) => `${j.account_id} ${j.date ?? ''}`)
+  const accounts = groupBy(joined, (j) => `${j.account_id ?? ''} ${j.date ?? ''}`)
   return (
     <DetailTable caption="Already there when added, not counted as change" head={['Account', 'History starts', 'Value then']}>
       {accounts.map(([key, rows]) => (
         <tr key={key} className="border-t border-line">
-          <th scope="row" className="py-2 text-left font-normal text-body">{rows[0].name}</th>
+          <th scope="row" className="py-2 text-left font-normal text-body">{rows[0].name ?? 'Shared accounts'}</th>
           <td className="py-2 text-right">{rows[0].date && <DateDisplay value={rows[0].date} />}</td>
-          <td className="py-2 text-right text-ink"><AmountDisplay amount={sumOf(rows)} currency={currency} /></td>
+          <td className="py-2 text-right text-ink">
+            {rows.some((j) => j.value != null) && <AmountDisplay amount={sumOf(rows)} currency={currency} />}
+            {rows.some((j) => j.value == null) && <span className="badge badge-warn ml-1.5">No price</span>}
+          </td>
         </tr>
       ))}
     </DetailTable>
@@ -233,7 +251,7 @@ export function KindTable({ at, caption, ...props }: Props & { at?: string; capt
   if (!last?.by_kind?.length) return null
   const on = (date: string) => closingLabel(date, view.period.interval)
   const before = new Map((first.by_kind ?? []).map((k) => [k.kind, k.value]))
-  const amount = (value: string, showPlus = false) => <AmountDisplay amount={value} currency={data.net_worth_currency} showPlus={showPlus} />
+  const amount = (value: string) => <AmountDisplay amount={value} currency={data.net_worth_currency} />
   return (
     <DetailTable caption={caption ?? 'By asset class'} head={['Class', on(first.date), on(last.date), 'Change']}>
       {last.by_kind.map((k) => (
@@ -241,7 +259,7 @@ export function KindTable({ at, caption, ...props }: Props & { at?: string; capt
           <th scope="row" className="py-2 text-left font-normal text-body">{assetKindLabel(k.kind)}{!k.complete && <PartialBadge />}</th>
           <td className="py-2 text-right">{amount(before.get(k.kind) ?? '0')}</td>
           <td className="py-2 text-right text-ink">{amount(k.value)}</td>
-          <td className="py-2 text-right">{amount(changeOver(upTo, k.kind), true)}</td>
+          <td className="py-2 text-right"><ChangeAmount value={changeOver(upTo, k.kind)} currency={data.net_worth_currency} /></td>
         </tr>
       ))}
     </DetailTable>

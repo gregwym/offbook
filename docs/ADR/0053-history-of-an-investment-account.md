@@ -16,7 +16,9 @@ Net worth counts an asset from its first row. A brokerage connected in December,
 
 Three kinds of openings keep their own day: one the owner confirmed, one on an account without any bank activity, and a holding that was first reported at least a day after its account and has no trade. That last one did arrive later.
 
-**The start of a history is no change in net worth.** Each point of the net worth report lists what accounts already held when their history started since the point before (`joined`), at the prices of the day before. The change over a period leaves it out and the page says so. This goes for every account, so a savings account or a house that is added by hand is no gain either.
+**The start of a history is no change in net worth.** Each point of the net worth report lists what accounts already held when their history started since the point before (`joined`), at the prices of the day before. A holding whose prices start later counts from its first price. For one that never had a price nothing can be compared, so no change is shown. The change over a period leaves it out and the page says so. This goes for every account, so a savings account or a house that is added by hand is no gain either.
+
+**A shared balance stays one number.** In a household, what accounts that share only their balance already held is one sum per asset class, as in the totals. It names no account and no day.
 
 ## Alternatives
 
