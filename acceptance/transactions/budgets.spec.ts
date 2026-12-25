@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { budgetRow } from '../fixtures/budget.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 journey: monthly budget created through the UI reflects
 // real category spending (refunds net, Transfer-category moves excluded),
@@ -13,7 +14,7 @@ test.describe('budgets journey', () => {
   test('create budgets, see actuals, over-budget flag, persists', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `budgets-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const cat = (slug: string) => {
       const c = cats.data.find((x: { slug: string }) => x.slug === slug)
@@ -21,7 +22,7 @@ test.describe('budgets journey', () => {
       return c as { id: number; name: string }
     }
     const mk = (name: string) =>
-      api(cookie, '/accounts', { name, institution_slug: 'manual', account_type: 'checking', currency: 'USD' })
+      post(cookie, '/accounts', { name, institution_slug: 'manual', account_type: 'checking', currency: 'USD' })
     const a = (await mk('Budget Checking')).data.id
     const b = (await mk('Budget Savings')).data.id
 
@@ -29,7 +30,7 @@ test.describe('budgets journey', () => {
     const day = (n: number) =>
       `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`
     const tx = (account_id: number, amount: string, description: string, d: number, category_id?: number) =>
-      api(cookie, '/transactions', {
+      post(cookie, '/transactions', {
         account_id, amount, description, transaction_date: day(d), source: 'csv', category_id,
       })
     const groceries = cat('groceries')
@@ -82,38 +83,3 @@ test.describe('budgets journey', () => {
     await expectNoOverflow(page)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for CSV amount signs (#542). A card export that lists purchases as
@@ -26,11 +28,11 @@ test.describe('CSV amount signs', () => {
   test('flip a positive-purchase card export; map separate debit and credit columns', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `signs-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const card = await apiPost(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const card = await post(cookie, '/accounts', {
       name: 'Sign Visa', institution_slug: 'manual', account_type: 'credit_card', currency: 'USD',
     })
-    const checking = await apiPost(cookie, '/accounts', {
+    const checking = await post(cookie, '/accounts', {
       name: 'Sign Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
 
@@ -126,40 +128,4 @@ async function openImport(page: Page, account: string) {
 
 async function chooseStatement(page: Page, name: string, body: string) {
   await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(body) })
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function apiPost(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}
-
-async function expectInViewport(page: Page, loc: ReturnType<Page['locator']>) {
-  const box = (await loc.boundingBox())!
-  const vw = page.viewportSize()!.width
-  expect(box.x, 'control starts inside the viewport').toBeGreaterThanOrEqual(0)
-  expect(box.x + box.width, 'control ends inside the viewport').toBeLessThanOrEqual(vw)
 }

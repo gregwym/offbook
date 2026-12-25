@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for a manual credit card (#667, Daily Driver gates 3 and 5): the
@@ -13,8 +14,8 @@ test.describe('manual credit card balance', () => {
   test('add a card with an amount owed, then update it', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `liability-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    await post(cookie, '/accounts', {
       name: 'Owed Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD', balance: '2000.00',
     })
 
@@ -109,39 +110,4 @@ async function confirmCardReport(page: Page, difference: string, balance: string
 
 function tile(page: Page, label: string) {
   return page.getByLabel('Accounts summary').locator('div').filter({ has: page.getByRole('term').filter({ hasText: label }) })
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

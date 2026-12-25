@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Initial reports can establish an opening. Later reports require the owner
@@ -12,15 +13,15 @@ test.describe('update manual account balance', () => {
   test('report, preview, cancel, then confirm', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `balance-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await post(cookie, '/accounts', {
       name: 'Balance Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
     const now = new Date()
     const day1 = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
     const tx = (amount: string, description: string) =>
-      api(cookie, '/transactions', { account_id: accountID, amount, description, transaction_date: day1, source: 'csv' })
+      post(cookie, '/transactions', { account_id: accountID, amount, description, transaction_date: day1, source: 'csv' })
     await tx('1200.00', 'QA Payroll')
     await tx('-100.00', 'QA Grocer')
 
@@ -151,7 +152,7 @@ test.describe('update manual account balance', () => {
     await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
 
     // The starting balance is the first checkpoint, recorded as the opening balance.
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const accounts = (await get(cookie, '/accounts')).data as { id: number; name: string }[]
     const accountID = accounts.find((a) => a.name === 'Start Checking')!.id
     await page.goto(`/accounts/${accountID}/reconciliation`)
@@ -183,8 +184,8 @@ test.describe('update manual account balance', () => {
   test('past-dated balance keeps later transactions', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `balance-past-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await post(cookie, '/accounts', {
       name: 'Past Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
@@ -195,7 +196,7 @@ test.describe('update manual account balance', () => {
     }
     const past = day(60)
     const tx = (amount: string, description: string, date: string) =>
-      api(cookie, '/transactions', { account_id: accountID, amount, description, transaction_date: date, source: 'csv' })
+      post(cookie, '/transactions', { account_id: accountID, amount, description, transaction_date: date, source: 'csv' })
     await tx('1000.00', 'QA Deposit', past)
     await tx('-100.00', 'QA Grocer', day(50))
 
@@ -255,48 +256,4 @@ async function expectCheckingReconciliation(page: Page, accountID: number, name:
   await expect(views.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('aria-current', 'page')
   await expect(views.getByRole('link', { name: 'Transactions' })).toHaveAttribute('href', `/accounts/${accountID}`)
   await expect(views.getByRole('link', { name: 'Holdings' })).toHaveCount(0)
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}
-
-async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']>) {
-  await expect(loc).toBeVisible()
-  const box = await loc.boundingBox()
-  const vw = page.viewportSize()!.width
-  expect(box, 'element rendered').not.toBeNull()
-  expect(box!.x, 'left edge on screen').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'right edge on screen').toBeLessThanOrEqual(vw)
 }

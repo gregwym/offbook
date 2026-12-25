@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Failed-import recovery journey (#639): a statement with one unreadable row
@@ -21,8 +22,8 @@ test.describe('import recovery', () => {
   test('unreadable row is shown and skipped; fixed file adds only it; empty file recovers', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `recov-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    await apiPost(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    await post(cookie, '/accounts', {
       name: 'Recov Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
 
@@ -70,7 +71,7 @@ test.describe('import recovery', () => {
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 
     // Ledger: 20 rows, each exactly once.
-    const txns = await apiGet(cookie, '/transactions?limit=200')
+    const txns = await get(cookie, '/transactions?limit=200')
     const descs = (txns.data as { description: string }[]).map((t) => t.description).filter((d) => d.startsWith('Recov '))
     expect(descs).toHaveLength(20)
     expect(new Set(descs).size).toBe(20)
@@ -86,39 +87,4 @@ async function openImport(page: Page) {
 
 async function chooseStatement(page: Page, name: string, body: string) {
   await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(body) })
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function apiPost(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function apiGet(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

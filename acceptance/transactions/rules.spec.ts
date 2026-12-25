@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { closeTx, txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // Daily Driver gate 1 journey (TX-01): a user drafts a categorization rule,
@@ -16,16 +17,16 @@ test.describe('categorization rules journey', () => {
   test('rule impact preview, dry-run, apply, manual picks win', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const groceries = cats.data.find((x: { slug: string }) => x.slug === 'groceries') as { id: number; name: string }
     const gas = cats.data.find((x: { slug: string }) => x.slug === 'gas') as { id: number; name: string }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Rules Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
     const tx = (description: string, amount: string, category_id?: number) =>
-      api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv', category_id })
+      post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv', category_id })
     await tx('QARULE MART #1', '-10.00')
     await tx('QARULE MART #2', '-20.00')
     const manual = (await tx('QARULE MART MANUAL', '-30.00', gas.id)).data
@@ -78,15 +79,15 @@ test.describe('rule renames the merchant', () => {
   test('one rule cleans raw merchant names across the list and Top merchants', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-rename-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const shopping = (cats.data.find((x: { slug: string }) => x.slug === 'shopping') ?? cats.data[0]) as { id: number; name: string }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Rename Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
     const tx = (description: string, merchant_name: string, amount: string) =>
-      api(cookie, '/transactions', { account_id: acct, amount, description, merchant_name, transaction_date: today, source: 'csv' })
+      post(cookie, '/transactions', { account_id: acct, amount, description, merchant_name, transaction_date: today, source: 'csv' })
     await tx('AMZN MKTP US*2K4', 'AMZN Mktp US', '-12.50')
     await tx('AMZN Digital*9X1', 'AMZN Digital', '-30.00')
     await tx('Corner cafe', 'Corner Cafe', '-5.00')
@@ -119,7 +120,7 @@ test.describe('rule renames the merchant', () => {
     })
 
     // Re-applying is a no-op.
-    const again = await api(cookie, '/categorization-rules/apply', {})
+    const again = await post(cookie, '/categorization-rules/apply', {})
     expect(again.data.updated).toBe(0)
 
     // A rename-only change reads as a rename, not a re-categorization (#552).
@@ -171,15 +172,15 @@ test.describe('rule hides matches', () => {
   test('one rule hides recurring noise from spending; new rows arrive hidden; unhide is respected', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-hide-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const shopping = (cats.data.find((x: { slug: string }) => x.slug === 'shopping') ?? cats.data[0]) as { id: number; name: string }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Hide Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
     const tx = (description: string, amount: string, category_id?: number) =>
-      api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv', ...(category_id ? { category_id } : {}) })
+      post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv', ...(category_id ? { category_id } : {}) })
     await tx('QAHIDE SWEEP TO MMF', '-500.00')
     await tx('QAHIDE SWEEP TO MMF 2', '-300.00')
     await tx('QAHIDE Corner shop', '-40.00', shopping.id)
@@ -209,7 +210,7 @@ test.describe('rule hides matches', () => {
     await testInfo.attach(`${testInfo.project.name}-hide-rules-list`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
-    const again = await api(cookie, '/categorization-rules/apply', {})
+    const again = await post(cookie, '/categorization-rules/apply', {})
     expect(again.data.updated).toBe(0)
 
     // A new matching row arrives hidden; the ledger still lists it.
@@ -237,21 +238,21 @@ test.describe('rule run order', () => {
   test('overlapping rules: the top rule wins, and moving one up changes the winner', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-order-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const pick = (slug: string) => (cats.data.find((x: { slug: string }) => x.slug === slug) ?? cats.data[0]) as { id: number; name: string }
     const shopping = pick('shopping')
     const subs = pick('subscriptions')
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Order Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
-    const prime = (await api(cookie, '/transactions', {
+    const prime = (await post(cookie, '/transactions', {
       account_id: acct, amount: '-14.99', description: 'QAORD AMAZON PRIME*2K4', transaction_date: today, source: 'csv',
     })).data
     // The broad rule was made last, so it sits on top and wins.
-    await api(cookie, '/categorization-rules', { pattern: 'AMAZON PRIME', match_type: 'contains', category_id: subs.id, priority: 10 })
-    await api(cookie, '/categorization-rules', { pattern: 'AMAZON', match_type: 'contains', category_id: shopping.id, priority: 20 })
+    await post(cookie, '/categorization-rules', { pattern: 'AMAZON PRIME', match_type: 'contains', category_id: subs.id, priority: 10 })
+    await post(cookie, '/categorization-rules', { pattern: 'AMAZON', match_type: 'contains', category_id: shopping.id, priority: 20 })
     const categoryOf = async () => (await transaction(cookie, prime.id)).category_id as number
 
     await signIn(page, user.email, user.password)
@@ -297,7 +298,7 @@ test.describe('rule run order', () => {
     await expect.poll(categoryOf).toBe(subs.id)
 
     // A new matching row follows the new order on import.
-    const fresh = (await api(cookie, '/transactions', {
+    const fresh = (await post(cookie, '/transactions', {
       account_id: acct, amount: '-14.99', description: 'QAORD AMAZON PRIME*7Q1', transaction_date: today, source: 'csv',
     })).data
     expect(fresh.category_id).toBe(subs.id)
@@ -319,20 +320,20 @@ test.describe('rule adds tags', () => {
   test('matches gain the tags, the user spelling is reused, new rows arrive tagged, spending is unchanged', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-tags-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const travel = (cats.data.find((x: { slug: string }) => x.slug === 'travel') ?? cats.data[0]) as { id: number; name: string }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Tag Rule Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
     const tx = (description: string, amount: string) =>
-      api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv' })
+      post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv' })
     await tx('QATAGR UBER TRIP 1', '-18.40')
     await tx('QATAGR UBER TRIP 2', '-22.10')
     const tagged = (await tx('QATAGR Hotel', '-210.00')).data
     // The user already has a "Work trip" tag; the rule should reuse it.
-    await patch(cookie, `/transactions/${tagged.id}`, { tags: ['Work trip'] })
+    await call(cookie, 'PATCH', `/transactions/${tagged.id}`, { tags: ['Work trip'] })
     await tx('QATAGR Corner shop', '-9.00')
     const spendBefore = await totalSpend(cookie)
 
@@ -362,7 +363,7 @@ test.describe('rule adds tags', () => {
     await testInfo.attach(`${testInfo.project.name}-tags-rules-list`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
-    const again = await api(cookie, '/categorization-rules/apply', {})
+    const again = await post(cookie, '/categorization-rules/apply', {})
     expect(again.data.updated).toBe(0)
     const tagList = await get(cookie, '/transactions/tags')
     expect(tagList.data).toEqual(expect.arrayContaining([{ name: 'Work trip', count: 3 }, { name: 'reimbursable', count: 2 }]))
@@ -395,21 +396,21 @@ test.describe('rule keeps the category', () => {
   test('a tag-only rule tags matches, leaves every category and spending total alone, and persists', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-keep-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const shopping = (cats.data.find((x: { slug: string }) => x.slug === 'shopping') ?? cats.data[0]) as { id: number; name: string }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Tag Only Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
     const tx = async (description: string, amount: string) =>
-      (await api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv' })).data
+      (await post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv' })).data
     await tx('QAKEEP UBER TRIP 1', '-18.40')
     await tx('QAKEEP UBER TRIP 2', '-22.10')
     await tx('QAKEEP Corner shop', '-9.00')
     // An existing categorizing rule already put the Uber rows in Shopping.
-    await api(cookie, '/categorization-rules', { pattern: 'QAKEEP UBER', match_type: 'contains', category_id: shopping.id, priority: 10 })
-    await api(cookie, '/categorization-rules/apply', {})
+    await post(cookie, '/categorization-rules', { pattern: 'QAKEEP UBER', match_type: 'contains', category_id: shopping.id, priority: 10 })
+    await post(cookie, '/categorization-rules/apply', {})
     const byCategory = async () =>
       ((await get(cookie, '/dashboard/spend-by-category?period=current_month')).data ?? [])
         .map((c: { category_id: number | null; amount: string }) => `${c.category_id}:${c.amount}`).sort()
@@ -457,7 +458,7 @@ test.describe('rule keeps the category', () => {
     // Categories and the exact spending-by-category totals are unchanged.
     expect(await categoriesOf()).toEqual(catsBefore)
     expect(await byCategory()).toEqual(spendBefore)
-    expect((await api(cookie, '/categorization-rules/apply', {})).data.updated).toBe(0)
+    expect((await post(cookie, '/categorization-rules/apply', {})).data.updated).toBe(0)
 
     // First match wins: a new Uber row is tagged by the top rule, which keeps
     // its (empty) category, so the Shopping rule below does not run on it.
@@ -476,19 +477,19 @@ test.describe('rule conditions', () => {
   test('account and amount bands split one merchant; other accounts and mid-size rows are left alone', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-cond-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const pick = (slug: string, i: number) => (cats.data.find((x: { slug: string }) => x.slug === slug) ?? cats.data[i]) as { id: number; name: string }
     const shopping = pick('shopping', 0)
     const subs = pick('subscriptions', 1)
-    const mk = async (name: string) => (await api(cookie, '/accounts', {
+    const mk = async (name: string) => (await post(cookie, '/accounts', {
       name, institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const joint = await mk('Joint Checking')
     const card = await mk('Travel Card')
     const today = new Date().toISOString().slice(0, 10)
     const tx = async (account_id: number, description: string, amount: string) =>
-      (await api(cookie, '/transactions', { account_id, amount, description, transaction_date: today, source: 'csv' })).data
+      (await post(cookie, '/transactions', { account_id, amount, description, transaction_date: today, source: 'csv' })).data
     const small = await tx(joint, 'QACOND AMZN Mktp US 1', '-12.99')
     const big = await tx(joint, 'QACOND AMZN Mktp US 2', '-649.00')
     const mid = await tx(joint, 'QACOND AMZN Mktp US 3', '-89.50')
@@ -546,7 +547,7 @@ test.describe('rule conditions', () => {
     expect(await categoryOf(big.id)).toBe(shopping.id)
     expect(await categoryOf(mid.id)).toBeNull()
     expect(await categoryOf(elsewhere.id)).toBeNull()
-    const again = await api(cookie, '/categorization-rules/apply', {})
+    const again = await post(cookie, '/categorization-rules/apply', {})
     expect(again.data.updated).toBe(0)
 
     // New rows follow the same conditions on import.
@@ -574,16 +575,16 @@ test.describe('undo a rules re-apply', () => {
   test('re-apply, edit one row, reload, undo: the rest come back, the edit stays', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-undo-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const shopping = cats.data.find((x: { slug: string }) => x.slug === 'shopping') as { id: number }
     const gas = cats.data.find((x: { slug: string }) => x.slug === 'gas') as { id: number }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Undo Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const today = new Date().toISOString().slice(0, 10)
     const tx = async (description: string, amount: string) =>
-      (await api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv' })).data
+      (await post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv' })).data
     const a = await tx('QAUNDO MARKET 1', '-12.34')
     const b = await tx('QAUNDO MARKET 2', '-56.78')
     const c = await tx('QAUNDO MARKET 3', '-9.10')
@@ -591,7 +592,7 @@ test.describe('undo a rules re-apply', () => {
     const spendBefore = await totalSpend(cookie)
 
     // An over-eager rule: re-categorizes and hides every QAUNDO row.
-    await api(cookie, '/categorization-rules', {
+    await post(cookie, '/categorization-rules', {
       pattern: 'QAUNDO', match_type: 'contains', category_id: shopping.id, hide_matches: true, priority: 10,
     })
 
@@ -612,7 +613,7 @@ test.describe('undo a rules re-apply', () => {
     expect(await totalSpend(cookie)).toBeCloseTo(spendBefore - 12.34 - 56.78 - 9.10, 2)
 
     // The user fixes one row by hand after the run.
-    await patch(cookie, `/transactions/${c.id}`, { category_id: gas.id })
+    await call(cookie, 'PATCH', `/transactions/${c.id}`, { category_id: gas.id })
 
     // The offer survives a reload.
     await page.reload()
@@ -647,52 +648,9 @@ async function totalSpend(cookie: string) {
   return (res.data ?? []).reduce((acc: number, c: { amount: string }) => acc + Math.abs(Number(c.amount)), 0)
 }
 
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
 async function transaction(cookie: string, id: number) {
   const { data } = await get(cookie, '/transactions?limit=200')
   return (data as { id: number; category_id?: number; merchant_name?: string }[]).find((t) => t.id === id)!
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function patch(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'PATCH', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }
 
 async function expectInside(container: Locator, loc: Locator) {
@@ -700,14 +658,6 @@ async function expectInside(container: Locator, loc: Locator) {
   const box = (await loc.boundingBox())!
   expect(box.x, 'left edge inside container').toBeGreaterThanOrEqual(outer.x)
   expect(box.x + box.width, 'right edge inside container').toBeLessThanOrEqual(outer.x + outer.width + 1)
-}
-
-async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']> | ReturnType<Page['getByLabel']>) {
-  const box = await loc.boundingBox()
-  const vw = page.viewportSize()!.width
-  expect(box, 'element rendered').not.toBeNull()
-  expect(box!.x, 'left edge on screen').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'right edge on screen').toBeLessThanOrEqual(vw)
 }
 
 // Runs the rules on the transactions that are already here, after the dialog

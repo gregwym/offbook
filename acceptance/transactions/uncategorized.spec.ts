@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 
 // Transactions nobody is sure about (ADR 0043). Organize on the Transactions
 // page says how many are left, and every category picked in the list takes one
@@ -61,44 +62,15 @@ test('filing the only row on page 2 shows the remaining 50', async ({ page }, te
 async function seed(page: Page, suite: string, names: string[]) {
   process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
   const user = await createThrowawayUser({ suite })
-  const cookie = await apiSignin(user.email, user.password)
-  const acct = await api(cookie, '/accounts', {
+  const cookie = await signin(user.email, user.password)
+  const acct = await post(cookie, '/accounts', {
     name: 'Open Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
   })
   for (const [i, description] of names.entries()) {
-    await api(cookie, '/transactions', {
+    await post(cookie, '/transactions', {
       account_id: acct.data.id, amount: `-${12 + i}.34`, description,
       transaction_date: `2026-09-${String(1 + (i % 28)).padStart(2, '0')}`, source: 'csv',
     })
   }
   await signIn(page, user.email, user.password)
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

@@ -1,6 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { expect, test, type Locator } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 
 // #682: a goal's contribution history. Log a contribution and a withdrawal
 // through the UI and see each one with its date, signed
@@ -11,8 +12,8 @@ test.describe('goal contribution history', () => {
   test('log, withdraw, read history with running totals, persists', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `goal-history-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    await api(cookie, '/savings-goals', { name: 'Emergency fund', target_amount: '1000.00' })
+    const cookie = await signin(user.email, user.password)
+    await post(cookie, '/savings-goals', { name: 'Emergency fund', target_amount: '1000.00' })
 
     await signIn(page, user.email, user.password)
     await page.goto('/savings-goals')
@@ -75,32 +76,3 @@ test.describe('goal contribution history', () => {
     await testInfo.attach('goal-history-reloaded-open', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

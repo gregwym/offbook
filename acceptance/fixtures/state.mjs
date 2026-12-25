@@ -75,6 +75,16 @@ export async function signin(email, password = personaPassword(email)) {
   return out.cookie
 }
 
+// call is one API request that must succeed, as the user the cookie belongs to.
+export async function call(cookie, method, path, body) {
+  const { res, json } = await request(path, { method, body, cookie })
+  if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${JSON.stringify(json)}`)
+  return json
+}
+
+export const get = (cookie, path) => call(cookie, 'GET', path)
+export const post = (cookie, path, body) => call(cookie, 'POST', path, body)
+
 export async function resetToColdStart() {
   assertQARole()
   await withQAClient(async (client) => {

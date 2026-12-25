@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 
 // Unmatched transfer hint journey: a reported balance that does not match the
 // ledger lists one-sided Transfers-category rows from that period under the
@@ -11,7 +12,7 @@ test.describe('unmatched transfers on reconciliation', () => {
   test('a one-sided transfer explains a balance difference and opens from the row', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `unmatched-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = (await get(cookie, '/categories')).data as { id: number; slug: string }[]
     const transfer = cats.find((c) => c.slug === 'transfer')
     if (!transfer) throw new Error('category transfer missing')
@@ -21,17 +22,17 @@ test.describe('unmatched transfers on reconciliation', () => {
       d.setUTCDate(d.getUTCDate() - offset)
       return d.toISOString().slice(0, 10)
     }
-    const accountID = (await api(cookie, '/accounts', {
+    const accountID = (await post(cookie, '/accounts', {
       name: 'Unmatched Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     // First report establishes the opening balance, so a later report leaves
     // a visible difference instead of adjusting the ledger.
-    await api(cookie, `/accounts/${accountID}/balance`, { balance: '1000.00', as_of: day(30) })
-    const moved = (await api(cookie, '/transactions', {
+    await post(cookie, `/accounts/${accountID}/balance`, { balance: '1000.00', as_of: day(30) })
+    const moved = (await post(cookie, '/transactions', {
       account_id: accountID, amount: '-250.00', description: 'QA Move to external',
       transaction_date: day(0), source: 'csv', category_id: transfer.id,
     })).data.id as number
-    await api(cookie, `/accounts/${accountID}/balance`, { balance: '500.00' })
+    await post(cookie, `/accounts/${accountID}/balance`, { balance: '500.00' })
 
     const report = (await get(cookie, `/accounts/${accountID}/reconciliation`)).data
     const latest = report.checkpoints.find((cp: { latest?: boolean }) => cp.latest)
@@ -63,41 +64,6 @@ test.describe('unmatched transfers on reconciliation', () => {
     await expect(page.getByText(/possible transfers/i)).toHaveCount(0)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL((url) => !url.pathname.startsWith('/signin'))
-}
-
-async function expectNoOverflow(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
-  expect(overflow, 'page has no horizontal overflow').toBe(false)
-}
 
 async function snap(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(name, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })

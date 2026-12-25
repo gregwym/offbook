@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 import { txRow } from '../fixtures/transactionRow.mjs'
 
 // Journey for bulk edit (#567): filter to one merchant's rows, select them,
@@ -16,17 +16,17 @@ test.describe('transaction bulk edit', () => {
   test('set category, undo, hide and unhide a filtered selection', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `bulk-edit-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await api(cookie, 'POST', '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await call(cookie, 'POST', '/accounts', {
       name: 'Bulk Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     for (const [i, d] of [...shop, 'Salary Deposit'].entries()) {
-      await api(cookie, 'POST', '/transactions', {
+      await call(cookie, 'POST', '/transactions', {
         account_id: acct.data.id, amount: i === 3 ? '2500.00' : `-${10 + i}.25`, description: d,
         transaction_date: `2026-09-1${i + 1}`, source: 'csv',
       })
     }
-    const categories = await api(cookie, 'GET', '/categories')
+    const categories = await call(cookie, 'GET', '/categories')
     const groceries = categories.data.find((c: { slug: string }) => c.slug === 'groceries')
 
     await signIn(page, user.email, user.password)
@@ -81,30 +81,6 @@ test.describe('transaction bulk edit', () => {
 type Row = { description: string; category_id?: number | null; categorization_method?: string | null; hidden_at?: string | null; amount: string }
 
 async function listShop(cookie: string): Promise<Row[]> {
-  const res = await api(cookie, 'GET', '/transactions?search=Corner%20Shop&limit=50')
+  const res = await call(cookie, 'GET', '/transactions?search=Corner%20Shop&limit=50')
   return (res.data as Row[]).sort((a, b) => a.description.localeCompare(b.description))
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method, headers: { 'content-type': 'application/json', cookie }, body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
 }

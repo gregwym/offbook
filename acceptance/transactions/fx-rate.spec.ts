@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, savePrice } from '../fixtures/state.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, savePrice, signin } from '../fixtures/state.mjs'
 
 // Journey for a foreign-currency account with no exchange rate (#599, Daily
 // Driver gate 4). A USD user also holds cash in a currency with no FX rate on
@@ -19,11 +20,11 @@ test.describe('missing exchange rate', () => {
       ? { ccy: 'CZK', balance: '10000.00', rate: '0.043', total: '1,430.00' }
       : { ccy: 'ISK', balance: '100000.00', rate: '0.0072', total: '1,720.00' }
     const user = await createThrowawayUser({ suite: `fx-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    await post(cookie, '/accounts', {
       name: 'FX Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD', balance: '1000.00',
     })
-    await api(cookie, '/accounts', {
+    await post(cookie, '/accounts', {
       name: `FX ${fx.ccy} Savings`, institution_slug: 'manual', account_type: 'savings', currency: fx.ccy, balance: fx.balance,
     })
     const before = (await get(cookie, '/dashboard/summary')).data
@@ -51,38 +52,3 @@ test.describe('missing exchange rate', () => {
     expect(Number(after.net_worth)).toBeCloseTo(Number(fx.total.replace(',', '')), 6)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

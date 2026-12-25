@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { closeTx, txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // Daily review (#569): a user fixes a statement row's merchant and adds a
@@ -14,17 +15,17 @@ test.describe('edit details journey', () => {
   test('fix a merchant, add a note; rules keep the fix; spending unchanged', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `edit-details-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = await get(cookie, '/categories')
     const dining = cats.data.find((x: { slug: string }) => x.slug === 'food-and-dining') as { id: number }
-    const acct = (await api(cookie, '/accounts', {
+    const acct = (await post(cookie, '/accounts', {
       name: 'Edit Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const now = new Date()
     const day = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
     const tx = (description: string, amount: string) =>
       // Uncategorized, so the rule below may act on them (manual picks win).
-      api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: day, source: 'csv' })
+      post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: day, source: 'csv' })
     const coffee = (await tx('QAEDIT SQ *BLUE BTL 0412', '-6.50')).data.id
     const other = (await tx('QAEDIT SQ *BLUE BTL 0415', '-7.25')).data.id
     const spendBefore = await spending(cookie)
@@ -87,10 +88,10 @@ test.describe('edit details journey', () => {
 
     // A rename rule applied to existing rows renames the other match but
     // keeps the user's fix.
-    await api(cookie, '/categorization-rules', {
+    await post(cookie, '/categorization-rules', {
       pattern: 'QAEDIT SQ *BLUE BTL', match_type: 'contains', category_id: dining.id, rename_merchant: 'Blue Bottle', priority: 50,
     })
-    await api(cookie, '/categorization-rules/apply', {})
+    await post(cookie, '/categorization-rules/apply', {})
     expect((await transaction(cookie, coffee)).merchant_name).toBe('Blue Bottle Coffee')
     expect((await transaction(cookie, other)).merchant_name).toBe('Blue Bottle')
     const top = (await get(cookie, '/dashboard/top-merchants?limit=20')).data as { merchant: string }[]
@@ -105,7 +106,7 @@ test.describe('edit details journey', () => {
     await dlg.getByLabel('Merchant').fill('')
     await dlg.getByRole('button', { name: 'Save' }).click()
     await expect(dlg).toBeHidden()
-    await api(cookie, '/categorization-rules/apply', {})
+    await post(cookie, '/categorization-rules/apply', {})
     expect((await transaction(cookie, coffee)).merchant_name).toBe('Blue Bottle')
 
     expect(await spending(cookie)).toBe(spendBefore)
@@ -131,42 +132,7 @@ async function spending(cookie: string) {
   return total.toFixed(2)
 }
 
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
 async function transaction(cookie: string, id: number) {
   const { data } = await get(cookie, '/transactions?limit=200')
   return (data as { id: number; category_id?: number; merchant_name?: string }[]).find((t) => t.id === id)!
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

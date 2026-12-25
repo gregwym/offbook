@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { budgetRow } from '../fixtures/budget.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { categoryTrigger, chooseCategory } from '../fixtures/categoryPicker.mjs'
@@ -190,12 +191,4 @@ async function categorize(page: Page, label: string, category: string) {
 
 function categoryRow(band: Locator, name: string) {
   return band.getByRole('listitem').filter({ hasText: name }).first()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { createThrowawayUser, request, signin } from '../fixtures/state.mjs'
 import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
@@ -34,11 +35,7 @@ test('account and transaction rows share document scroll and fit on a phone', as
     })
   }
 
-  await page.goto('/signin')
-  await page.getByLabel('Email').fill(user.email)
-  await page.getByLabel('Password').fill(user.password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL(/\/(insights|accounts)$/)
+  await signIn(page, user.email, user.password)
   const viewport = page.viewportSize()
   if (!viewport) throw new Error('Expected a browser viewport')
   const mobile = viewport.width < 768

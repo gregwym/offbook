@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, savePrice, withQAClient } from '../fixtures/state.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { call, createThrowawayUser, get, post, savePrice, signin, withQAClient } from '../fixtures/state.mjs'
 
 // Household half of the missing-exchange-rate journey (#601; personal is
 // #599). A household owner shares a USD account and a foreign-currency
@@ -26,18 +27,18 @@ test.describe('household missing exchange rate', () => {
       return Number(r.rows[0].id)
     })
     const user = await createThrowawayUser({ suite: `hhfx-${testInfo.project.name}`, householdID, role: 'owner' })
-    const cookie = await apiSignin(user.email, user.password)
-    const usd = await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const usd = await post(cookie, '/accounts', {
       name: 'HH Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD', balance: '1000.00',
     })
-    const foreign = await api(cookie, '/accounts', {
+    const foreign = await post(cookie, '/accounts', {
       name: `HH ${fx.ccy} Savings`, institution_slug: 'manual', account_type: 'savings', currency: fx.ccy, balance: fx.balance,
     })
-    await api(cookie, '/accounts', {
+    await post(cookie, '/accounts', {
       name: `Private ${fx.priv} Stash`, institution_slug: 'manual', account_type: 'savings', currency: fx.priv, balance: '500.00',
     })
-    await put(cookie, `/accounts/${usd.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
-    await put(cookie, `/accounts/${foreign.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
+    await call(cookie, 'PUT', `/accounts/${usd.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
+    await call(cookie, 'PUT', `/accounts/${foreign.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
     const before = (await get(cookie, '/dashboard/summary?scope=household')).data
     test.skip(before.net_worth_complete, `${fx.ccy} already has a fresh rate on this instance`)
     expect(before.net_worth_unpriced.map((u: { symbol: string }) => u.symbol)).toEqual([fx.ccy])
@@ -65,45 +66,3 @@ test.describe('household missing exchange rate', () => {
     expect(Number(after.net_worth)).toBeCloseTo(Number(fx.total.replace(',', '')), 6)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function put(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'PUT', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

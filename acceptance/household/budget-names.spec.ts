@@ -1,6 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, withQAClient } from '../fixtures/state.mjs'
+import { createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
 // Journey for household budget names (#615): a shared budget created by one
 // member must read by its category name for every member on /h/insights and
@@ -18,7 +20,7 @@ test.describe('household budget names', () => {
     })
     const owner = await createThrowawayUser({ suite: `${suite}-o`, householdID, role: 'owner' })
     const member = await createThrowawayUser({ suite: `${suite}-m`, householdID, role: 'contributor' })
-    const memberCookie = await apiSignin(member.email, member.password)
+    const memberCookie = await signin(member.email, member.password)
 
     const cats: { id: number; name: string; user_id?: number }[] = await apiGet(memberCookie, '/categories')
     const cat = cats.find((c) => c.user_id == null && c.name === 'Groceries') ?? cats.find((c) => c.user_id == null)!
@@ -57,25 +59,4 @@ async function apiPost(cookie: string, path: string, body: unknown) {
   })
   if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
   return (await res.json()).data
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

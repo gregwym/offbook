@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { personaPassword } from '../fixtures/env.mjs'
+import { expectInViewport } from '../fixtures/layout.mjs'
 
 const publicRoutes = ['/setup/admin', '/signin', '/signup']
 const personalRoutes = [
@@ -48,6 +49,13 @@ test.describe('baseline route smoke', () => {
     expect(isAPIFailure(404, 'http://localhost:18000/favicon.ico')).toBe(false)
     expect(isAPIFailure(404, 'http://localhost:5173/some-asset.png')).toBe(false)
     expect(isAPIFailure(200, 'http://localhost:18000/api/v1/anything')).toBe(false)
+  })
+
+  test('a control past the side of a scrolling wrapper is not in the viewport (#511)', async ({ page }) => {
+    await page.setContent(`<div style="overflow-x:auto"><div style="width:4000px;display:flex;justify-content:space-between">
+      <button>Near</button><button>Far</button></div></div>`)
+    await expectInViewport(page, page.getByRole('button', { name: 'Near' }))
+    await expect(expectInViewport(page, page.getByRole('button', { name: 'Far' }))).rejects.toThrow('control ends on screen')
   })
 
   for (const route of publicRoutes) {

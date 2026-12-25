@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, savePrice } from '../fixtures/state.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, savePrice, signin } from '../fixtures/state.mjs'
 
 // Journey for holding prices: what was paid for a holding is its cost, not its
 // worth, so a new buy waits for a daily price. A month-old daily price keeps
@@ -12,14 +13,14 @@ test.describe('holding prices', () => {
   test('a buy needs a daily price, an old one counts with its date until a newer one arrives', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `price-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const symbol = `QP${Date.now().toString(36).toUpperCase()}${testInfo.project.name.startsWith('mobile') ? 'M' : 'D'}`
-    const acct = await api(cookie, '/accounts', {
+    const acct = await post(cookie, '/accounts', {
       name: 'Price Brokerage', institution_slug: 'manual', account_type: 'investment', currency: 'USD', balance: '1000.00',
     })
-    const asset = await api(cookie, '/assets/ensure', { symbol, kind: 'equity' })
+    const asset = await post(cookie, '/assets/ensure', { symbol, kind: 'equity' })
     const monthAgo = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10)
-    await api(cookie, `/accounts/${acct.data.id}/trades`, {
+    await post(cookie, `/accounts/${acct.data.id}/trades`, {
       kind: 'buy', asset_id: asset.data.id, quantity: '2', price: '30.00', trade_date: monthAgo,
     })
 
@@ -62,38 +63,3 @@ test.describe('holding prices', () => {
     expect(a.unpriced_assets).toEqual([])
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

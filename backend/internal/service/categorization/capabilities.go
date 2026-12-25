@@ -101,10 +101,6 @@ func (c ModelCatalog) Capability(model string) EffortCapability {
 	return UnknownEffortCapability()
 }
 
-func (c ModelCatalog) HasModel(model string) bool {
-	return slices.Contains(c.Models, strings.TrimSpace(model))
-}
-
 func canonicalEfforts(options []string) []string {
 	seen := make(map[string]bool, len(options))
 	out := make([]string, 0, len(options))

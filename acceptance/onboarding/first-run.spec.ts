@@ -1,4 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // First-run journey (ONB-01, Goal #423 gate 1, #520): a brand-new user with no
@@ -101,26 +103,5 @@ test.describe('first run', () => {
   })
 })
 
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}
-
 // A key control must be fully on screen horizontally — overflow inside a
 // scrolling wrapper passes expectNoOverflow but still hides the control.
-async function expectInViewport(page: Page, el: Locator) {
-  await el.scrollIntoViewIfNeeded()
-  const box = await el.boundingBox()
-  const width = page.viewportSize()!.width
-  expect(box, 'control is rendered').not.toBeNull()
-  expect(box!.x, 'control starts on screen').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'control ends on screen').toBeLessThanOrEqual(width)
-}
