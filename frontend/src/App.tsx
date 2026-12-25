@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
+import { ServerUnreachable } from './components/ServerUnreachable'
 import { setUnauthorizedHandler } from './api/client'
 import { useAuthStore } from './store/authStore'
 // Auth-flow pages are eager — they're the front door before sign-in and
@@ -126,13 +127,14 @@ function LazyRoute({ children }: { children: React.ReactNode }) {
   )
 }
 
-// RequireAuth gates everything under the AppShell. Three states:
-//   - not hydrated → render nothing (avoids an auth flicker)
+// RequireAuth gates everything under the AppShell:
+//   - not hydrated → "Loading…" (avoids an auth flicker)
+//   - no answer from the server → say so and keep the address
 //   - bootstrapped=false → redirect to /setup/admin
 //   - no user → redirect to /signin
 //   - user present → render the protected tree via <Outlet/> (AppShell wraps it)
 function RequireAuth() {
-  const { hydrated, setup, user } = useAuthStore()
+  const { hydrated, unreachable, setup, user } = useAuthStore()
 
   if (!hydrated) {
     return (
@@ -141,6 +143,7 @@ function RequireAuth() {
       </div>
     )
   }
+  if (unreachable) return <ServerUnreachable />
   if (setup && !setup.bootstrapped) return <Navigate to="/setup/admin" replace />
   if (!user) return <Navigate to="/signin" replace />
   // <Outlet/> renders the nested AppShell + child route.
