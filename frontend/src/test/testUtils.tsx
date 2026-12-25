@@ -10,6 +10,7 @@ import { useAssetsStore } from '../store/assetsStore'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useHouseholdStore } from '../store/householdStore'
+import { useReconnectStore } from '../store/reconnectStore'
 import { useRulesStore } from '../store/rulesStore'
 import { useScopeStore } from '../store/scopeStore'
 import { useTransactionsStore, visitedLists } from '../store/transactionsStore'
@@ -60,6 +61,7 @@ export function resetStores() {
     pageSize: 50,
   })
   useHouseholdStore.setState({ detail: null, error: null })
+  useReconnectStore.setState({ waiting: [], closed: [] })
 }
 
 // setHouseholdScope switches the shared scope store into household scope

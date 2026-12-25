@@ -57,30 +57,22 @@ function totalsByCurrency(accounts: Account[]): CurrencyTotal[] {
 // account shares one currency: converting across currencies is Insights'
 // job (it has the FX rates), so a mixed book links there instead.
 export type AccountsSummary = {
-  currency: string
-  assets: string
-  liabilities: string // the ledger sum of liability balances (negative when owed)
-  netWorth: string
-  complete: boolean
+  assets: CurrencyTotal
+  liabilities: CurrencyTotal // the ledger sum of liability balances (negative when owed)
+  netWorth: CurrencyTotal
 }
 
 export function summarizeAccounts(accounts: Account[]): AccountsSummary | null {
   if (accounts.length === 0) return null
   const currency = accounts[0].currency
   if (accounts.some((a) => a.currency !== currency)) return null
-  let assets = '0'
-  let liabilities = '0'
-  for (const a of accounts) {
-    if (a.card_balance?.posted === null) continue
-    if (isLiabilityType(a.account_type)) liabilities = addDecimal(liabilities, a.balance)
-    else assets = addDecimal(assets, a.balance)
-  }
+  const total = (members: Account[]) => totalsByCurrency(members)[0] ?? { currency, amount: '0', complete: true }
+  const assets = total(accounts.filter((a) => !isLiabilityType(a.account_type)))
+  const liabilities = total(accounts.filter((a) => isLiabilityType(a.account_type)))
   return {
-    currency,
     assets,
     liabilities,
-    netWorth: addDecimal(assets, liabilities),
-    complete: accounts.every((a) => a.balance_complete),
+    netWorth: { currency, amount: addDecimal(assets.amount, liabilities.amount), complete: assets.complete && liabilities.complete },
   }
 }
 

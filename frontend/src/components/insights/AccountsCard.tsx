@@ -16,7 +16,7 @@ export function AccountsCard({ data }: { data: InsightsData }) {
       <CardHeader title="Accounts" detail={personal ? { label: 'All accounts', to: '/accounts' } : undefined} />
       {data.accounts.length === 0 ? (
         <p className="empty">
-          {personal ? 'No accounts yet — add your first account to start.' : 'No shared accounts — visit Accounts (personal) and set visibility to feed this household.'}
+          {personal ? 'No accounts yet — add your first account to start.' : 'No shared accounts yet. Open one of your own accounts to share it.'}
         </p>
       ) : (
         <ul className="mt-2 gap-x-10 md:grid md:grid-cols-2">

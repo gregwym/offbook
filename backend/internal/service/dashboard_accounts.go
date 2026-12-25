@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -51,6 +53,73 @@ func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) (
 			Balance: worth.total.String(), Complete: worth.complete && !a.HoldingsPending, PricesFrom: worth.oldestPrice,
 			BalanceCheckedOn: a.BalanceCheckedOn, OwnerUserID: a.OwnerUserID, Visibility: visibility,
 		})
+	}
+	return out, nil
+}
+
+// AccountChange is how far one account's balance moved, in its own currency.
+type AccountChange struct {
+	AccountID int64  `json:"account_id"`
+	Change    string `json:"change"`
+}
+
+// AccountChanges returns what each account gained or lost since the day before
+// `from` ended. It leaves out an account whose balance is not fully known on
+// both days, or whose history starts later: that change would be a guess. It
+// also leaves out an account that shares only its balance: how that got there
+// is what its transactions say. A linked credit card shows its posted balance,
+// so its change leaves out what is pending as well.
+func (s *DashboardService) AccountChanges(ctx context.Context, book repository.Book, from time.Time) ([]AccountChange, error) {
+	if !from.Before(s.now()) {
+		return nil, NewInputError("from must be a day that has begun")
+	}
+	accounts, err := s.repo.Accounts(ctx, book.Flows)
+	if err != nil {
+		return nil, err
+	}
+	balances, err := s.Accounts(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+	now := make(map[int64]AccountBalance, len(balances))
+	for _, b := range balances {
+		now[b.AccountID] = b
+	}
+	before := utcDay(from).Add(-time.Nanosecond)
+	pending, err := s.repo.CardPendingAfter(ctx, book.Flows, before)
+	if err != nil {
+		return nil, err
+	}
+	out := []AccountChange{}
+	for _, a := range accounts {
+		balance := now[a.ID]
+		if !balance.Complete {
+			continue
+		}
+		only := repository.Accounts(a.ID)
+		start, err := s.repo.EarliestEntryDate(ctx, repository.Book{Flows: only})
+		if err != nil {
+			return nil, err
+		}
+		if start == nil || start.After(before) {
+			continue
+		}
+		held, err := s.repo.HoldingsAt(ctx, only, before)
+		if err != nil {
+			return nil, err
+		}
+		was, err := s.value(ctx, book, held, before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
+		if err != nil {
+			return nil, err
+		}
+		if !was.complete {
+			continue
+		}
+		is, err := decimal.NewFromString(balance.Balance)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AccountChange{AccountID: a.ID, Change: is.Sub(was.total).Sub(pending[a.ID]).String()})
 	}
 	return out, nil
 }

@@ -19,10 +19,11 @@ import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } f
 import { HouseholdJoinModal } from './HouseholdJoinModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
-import { ReconnectBanner } from './ReconnectBanner'
 import { useAuthStore } from '../store/authStore'
+import { useReconnectStore } from '../store/reconnectStore'
 import { useScopeStore } from '../store/scopeStore'
 import { keepScroll } from '../lib/keptScroll'
+import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { bookForPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
@@ -84,6 +85,13 @@ export function AppShell() {
       void hydrate()
     }
   }, [hydrated, hydrate])
+
+  // Every page is a chance to see that a bank stopped or works again. Linked
+  // banks belong to the personal book only (AGENTS.md).
+  const loadReconnect = useReconnectStore((s) => s.load)
+  useEffect(() => {
+    if (hydrated && effective === SCOPE_PERSONAL && pathname !== RECONNECT_PATH) void loadReconnect()
+  }, [hydrated, effective, pathname, loadReconnect])
 
   // Page hooks read scopeStore.active. Flip it only after the availability
   // check above, before mounting the page, and never write /me/scope here.
@@ -271,9 +279,6 @@ export function AppShell() {
         <div className="mx-auto max-w-[87.5rem] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-2 md:px-6 md:pb-10 md:pt-7 lg:px-8 lg:pt-9 xl:px-11">
           {pageReady ? (
             <>
-              {/* Plaid surfaces are personal-scope only (AGENTS.md), so the
-                  reconnect prompt is too (#641). */}
-              {!household && <ReconnectBanner />}
               {/* Keying by book remounts the page on a switch so an open
                   form or late response from the previous book is dropped. */}
               <Outlet key={effective} />

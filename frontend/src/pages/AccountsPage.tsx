@@ -1,46 +1,47 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronRight, CircleCheck, Plus, Upload, X } from 'lucide-react'
+import { ArrowRight, CircleCheck, Plus, Upload, X } from 'lucide-react'
+import { getAccountChanges } from '../api/dashboard'
 import { listItems } from '../api/plaid'
-import { AccountBalance } from '../components/AccountBalance'
-import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
+import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { AccountIcon } from '../components/accounts/AccountIcon'
 import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
-import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 import { Subtotals } from '../components/accounts/Totals'
 import { AttentionLink } from '../components/AttentionLink'
-import { CardHeader } from '../components/CardHeader'
 import { DetailLink } from '../components/DetailLink'
 import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
-import { PartialBadge } from '../components/PartialBadge'
-import { PriceDate } from '../components/PriceDate'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
 import { accountHoldingsHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { groupAccounts, institutionLabel, summarizeAccounts } from '../lib/accountGroups'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
-import { needsNotice } from '../lib/syncAge'
+import { addDays } from '../lib/period'
+import { needsNotice, syncNeedsNotice } from '../lib/syncAge'
+import { todayISO } from '../lib/today'
 import { useAccountsStore } from '../store/accountsStore'
-import { useScopeStore } from '../store/scopeStore'
 import { type Account, accountTypeLabel, isLiabilityType } from '../types/account'
+import { SCOPE_PERSONAL } from '../types/scope'
 
 type CreatedAccount = { id: number; name: string }
 
 // One grid for the head and every row. In a narrow list each row is its own
-// grid: the name and the balance, and a line below for sharing and for a
-// connection that needs notice.
-const ALONE = '@3xl:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]'
-const SHARING = '@3xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_auto_minmax(0,1fr)_auto]'
+// grid: the name, and the balance over its change. What needs attention takes
+// a line below, and only then.
+const TABLE = '@3xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1fr)_auto]'
 const ROW = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-3.5 md:px-5 @3xl:col-span-full @3xl:grid-cols-subgrid @3xl:gap-x-5'
 
-// AccountsPage lists every account by kind, with what each is worth.
+// Today and the 29 days before it.
+const CHANGE_DAYS = 30
+
+type Changes = Map<number, string> | 'loading' | 'failed'
+
+// AccountsPage lists every account by kind, with what each is worth and how far
+// that moved lately. A connection shows only when something is wrong with it;
+// the account's own page has the rest (#1098).
 export function AccountsPage() {
   const { accounts, loaded, error, fetch } = useAccountsStore()
-  // Without a household there is nobody to share with, so nothing about
-  // sharing shows.
-  const householdId = useScopeStore((s) => s.householdId)
   const [dialog, setDialog] = useState<{ action: AccountAction; account: Account } | null>(null)
   // A manual account just created on /accounts/add (#520): confirm it and
   // offer importing its transactions as the next step. Read once from router
@@ -68,7 +69,17 @@ export function AccountsPage() {
 
   const groups = useMemo(() => groupAccounts(accounts), [accounts])
   const summary = useMemo(() => summarizeAccounts(accounts), [accounts])
-  const sharing = householdId != null
+
+  const [changes, setChanges] = useState<Changes>('loading')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (accounts.length === 0) return
+    let active = true
+    getAccountChanges(SCOPE_PERSONAL, addDays(todayISO(), 1 - CHANGE_DAYS))
+      .then((rows) => { if (active) setChanges(new Map(rows.map((r) => [r.account_id, r.change]))) })
+      .catch(() => { if (active) setChanges('failed') })
+    return () => { active = false }
+  }, [accounts, attempt])
 
   return (
     <div>
@@ -114,9 +125,9 @@ export function AccountsPage() {
           {summary ? (
             <div className="card card-pad">
               <Stats label="Accounts summary">
-                <Stat label="Assets"><AccountBalance balance={summary.assets} currency={summary.currency} />{!summary.complete && <PartialBadge />}</Stat>
-                <Stat label="Liabilities"><AccountBalance liability balance={summary.liabilities} currency={summary.currency} /></Stat>
-                <Stat label="Net worth"><AccountBalance balance={summary.netWorth} currency={summary.currency} />{!summary.complete && <PartialBadge />}</Stat>
+                <Stat label="Assets"><Subtotals totals={[summary.assets]} liability={false} /></Stat>
+                <Stat label="Liabilities"><Subtotals totals={[summary.liabilities]} liability={true} /></Stat>
+                <Stat label="Net worth"><Subtotals totals={[summary.netWorth]} liability={false} /></Stat>
               </Stats>
             </div>
           ) : (
@@ -126,28 +137,30 @@ export function AccountsPage() {
           )}
 
           <section aria-label="Account list" className="card overflow-clip">
-            <div className="px-3.5 py-3 md:px-5">
-              <CardHeader
-                title={`${accounts.length} account${accounts.length === 1 ? '' : 's'}`}
-                detail={hasLinked ? { label: 'Linked Institutions', to: RECONNECT_PATH } : undefined}
-              />
-            </div>
             <div className="@container">
-              <div role="table" aria-label="Accounts" className={`@3xl:grid ${sharing ? SHARING : ALONE}`}>
+              <div className="flex min-h-15 items-center justify-between gap-3 px-3.5 py-3 md:px-5">
+                <div>
+                  <h2 className="card-title">{accounts.length} account{accounts.length === 1 ? '' : 's'}</h2>
+                  <p className="text-xs text-sub @3xl:hidden">Balance · Change last {CHANGE_DAYS} days</p>
+                </div>
+                {hasLinked && <DetailLink to={RECONNECT_PATH} className="link inline-flex min-h-10 items-center gap-1.5 text-[0.8125rem]">Linked Institutions <ArrowRight size={15} aria-hidden="true" /></DetailLink>}
+              </div>
+              {changes === 'failed' && <div className="px-3.5 pb-3 md:px-5"><LoadFailed what="the recent changes" retry={() => { setChanges('loading'); setAttempt((n) => n + 1) }} /></div>}
+              <div role="table" aria-label="Accounts" className={`@3xl:grid ${TABLE}`}>
                 <div role="row" className={`table-head min-h-9 @max-3xl:hidden ${ROW}`}>
                   <span role="columnheader">Account</span>
-                  <span role="columnheader">Connection</span>
-                  {sharing && <span role="columnheader">Household visibility</span>}
+                  <span role="columnheader">Attention</span>
+                  <span role="columnheader" className="text-right">Last {CHANGE_DAYS} days</span>
                   <span role="columnheader" className="text-right">Balance</span>
-                  <span role="columnheader" className="w-15.5"><span className="sr-only">Actions</span></span>
+                  <span role="columnheader" className="w-10"><span className="sr-only">Actions</span></span>
                 </div>
                 {groups.map((g) => (
                   <div key={g.key} role="rowgroup" aria-label={g.label} className="border-line @3xl:col-span-full @3xl:grid @3xl:grid-cols-subgrid nth-[n+3]:border-t @max-3xl:border-t">
                     <div role="row" className={`min-h-10 bg-canvas py-2 ${ROW}`}>
-                      <span role="rowheader" className="text-[0.8125rem] font-semibold text-body @3xl:col-span-2">
+                      <span role="rowheader" className="text-[0.8125rem] font-semibold text-body @3xl:col-span-3">
                         {g.label} <span className="ml-1 text-xs font-normal text-sub">{g.accounts.length}</span>
                       </span>
-                      <span role="cell" aria-label={`${g.label} total`} className={`text-right text-[0.8125rem] font-semibold text-body @max-3xl:col-span-2 @max-3xl:pr-10.5 ${sharing ? '@3xl:col-start-4' : '@3xl:col-start-3'}`}>
+                      <span role="cell" aria-label={`${g.label} total`} className="text-right text-[0.8125rem] font-semibold text-body @max-3xl:col-span-2 @max-3xl:pr-10.5 @3xl:col-start-4">
                         <Subtotals totals={g.subtotals} liability={g.key === 'credit' || g.key === 'loans'} />
                       </span>
                     </div>
@@ -156,7 +169,7 @@ export function AccountsPage() {
                         key={a.id}
                         account={a}
                         institution={institutionLabel(a, plaidNames)}
-                        householdId={householdId}
+                        changes={changes}
                         onSelect={(action) => setDialog({ action, account: a })}
                       />
                     ))}
@@ -183,17 +196,15 @@ export function AccountsPage() {
   )
 }
 
-function AccountRow({ account: a, institution, householdId, onSelect }: {
+function AccountRow({ account: a, institution, changes, onSelect }: {
   account: Account
   institution: string
-  householdId: number | null
+  changes: Changes
   onSelect: (action: AccountAction) => void
 }) {
-  // A manual account's institution is often the word "Manual", which the
-  // connection says already.
-  // Cards and loans stand under a heading that names their kind.
-  const about = [institution === 'Manual' ? null : institution, isLiabilityType(a.account_type) ? null : accountTypeLabel(a.account_type), a.last_four ? `••${a.last_four}` : null]
-  const notice = needsNotice(a)
+  const known = typeof changes === 'object'
+  const change = known && a.balance_complete ? changes.get(a.id) : undefined
+  const moved = change !== undefined && <AmountDisplay amount={change} currency={a.currency} signed={Number(change) !== 0} showPlus />
   return (
     // The name's link covers the row; the other controls lie above it.
     <div role="row" className={`relative border-t border-line py-3 hover:bg-canvas ${ROW}`}>
@@ -206,29 +217,28 @@ function AccountRow({ account: a, institution, householdId, onSelect }: {
           >
             {a.name}
           </DetailLink>
-          <div className="text-xs text-sub wrap-anywhere">{about.filter(Boolean).join(' · ')}</div>
+          <div className="text-xs text-sub wrap-anywhere">
+            {institution}
+            {/* Cards and loans stand under a heading that names their kind; a narrow row leaves it to the icon. */}
+            {!isLiabilityType(a.account_type) && <span className="@max-3xl:hidden"> · {accountTypeLabel(a.account_type)}</span>}
+            {a.last_four && ` · ••${a.last_four}`}
+          </div>
         </div>
       </div>
-      <div className={`contents ${notice || householdId != null ? '@max-3xl:col-span-full @max-3xl:row-start-2 @max-3xl:relative @max-3xl:z-1 @max-3xl:ml-12 @max-3xl:mt-1.5 @max-3xl:flex @max-3xl:flex-wrap @max-3xl:items-center @max-3xl:gap-1.5 @max-3xl:justify-self-start' : '@max-3xl:hidden'}`}>
-        <div role="cell" className={`relative z-1 flex flex-wrap items-center gap-1.5 justify-self-start ${notice ? '' : '@max-3xl:hidden'}`}>
-          {!a.is_active && <span className="badge">Inactive</span>}
-          {a.needs_attention && <AttentionLink account={a} />}
-          {a.last_sync_status === null ? <span className="badge">Manual</span> : <SyncStatusPill account={a} />}
-        </div>
-        {householdId != null && (
-          <div role="cell" className="relative z-1"><AccountVisibilityChip accountID={a.id} householdID={householdId} /></div>
-        )}
+      <div role="cell" className={`relative z-1 flex flex-wrap items-center gap-1.5 justify-self-start ${needsNotice(a) ? '@max-3xl:col-span-full @max-3xl:row-start-2 @max-3xl:ml-12 @max-3xl:mt-1.5' : '@max-3xl:hidden'}`}>
+        {!a.is_active && <span className="badge">Inactive</span>}
+        {a.needs_attention && <AttentionLink account={a} />}
+        {syncNeedsNotice(a) && <SyncStatusPill account={a} />}
       </div>
-      <div role="cell" className="flex items-center gap-2 justify-self-end text-right font-semibold text-ink @max-3xl:col-start-2 @max-3xl:row-start-1">
-        <div className="max-w-52 @max-3xl:max-w-36">
-          <AccountFigure account={a} />
-          <PriceDate value={a.holdings_pending ? undefined : a.prices_from} label="Oldest price" />
-          <div className="font-normal @max-3xl:hidden"><ReportedProvenance account={a} /></div>
-        </div>
+      <div role="cell" className="justify-self-end text-right text-[0.8125rem] @max-3xl:hidden">
+        {moved || (known && <span className="text-sub" title="Not known for all of these days">—</span>)}
       </div>
-      <div role="cell" className="flex items-center justify-end gap-1 @max-3xl:col-start-3 @max-3xl:row-start-1 @max-3xl:-my-1 @max-3xl:-mr-2.5 @max-3xl:w-10">
-        <span className="relative z-1"><AccountMenu account={a} onSelect={onSelect} /></span>
-        <ChevronRight size={16} aria-hidden="true" className="text-soft @max-3xl:hidden" />
+      <div role="cell" className="max-w-52 justify-self-end text-right font-semibold text-ink @max-3xl:col-start-2 @max-3xl:row-start-1 @max-3xl:max-w-36">
+        <AccountFigure account={a} />
+        <div className="text-xs font-normal @3xl:hidden">{moved}</div>
+      </div>
+      <div role="cell" className="relative z-1 flex justify-end @max-3xl:col-start-3 @max-3xl:row-start-1 @max-3xl:-my-1 @max-3xl:-mr-2.5 @max-3xl:w-10">
+        <AccountMenu account={a} onSelect={onSelect} />
       </div>
     </div>
   )

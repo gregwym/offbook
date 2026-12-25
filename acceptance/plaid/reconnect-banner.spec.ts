@@ -38,12 +38,12 @@ test.describe('reconnect a bank that needs re-auth', () => {
     await page.goto('/insights')
     await expect(page.getByRole('heading', { name: 'Insights', level: 1 })).toBeVisible()
     await expect(page.getByText('Loading…')).toHaveCount(0)
-    const banner = page.getByRole('status').filter({ hasText: 'needs you to sign in again' })
-    await expect(banner).toContainText(`${BANK} needs you to sign in again`)
-    await expect(banner).toContainText('Last synced')
-    await expect(banner).toContainText('stop updating until you reauthorize')
+    const banner = page.getByRole('status').filter({ hasText: BANK })
+    await expect(banner).toContainText(`${BANK} · Last sync `)
     await expect(page.getByText(/ITEM_LOGIN_REQUIRED/)).toHaveCount(0)
-    await expectInViewport(page, banner.getByRole('link', { name: 'Reauthorize' }))
+    await expectInViewport(page, banner.getByRole('link', { name: 'Reconnect' }))
+    // One line, so the figures stay on the first screen.
+    expect((await banner.boundingBox())!.height).toBeLessThan(56)
     await expectNoClipping(page, 'insights with reconnect banner')
     // #658: a book with no history shows a sentence, not an empty chart.
     const trend = page.getByRole('region', { name: 'Cash flow', exact: true })
@@ -60,6 +60,7 @@ test.describe('reconnect a bank that needs re-auth', () => {
     const row = page.getByRole('row').filter({ hasText: 'QA Linked Checking' })
     const pill = row.getByRole('link', { name: /Needs reauthorization/ }).filter({ visible: true })
     await expect(pill).toHaveCount(1)
+    await expect(row).toContainText('Last sync')
     await expectNoClipping(page, 'accounts with reauth pill')
     await testInfo.attach('reconnect-accounts-pill', { body: await page.screenshot(), contentType: 'image/png' })
     await pill.click()
@@ -86,9 +87,14 @@ test.describe('reconnect a bank that needs re-auth', () => {
     await expect(page.getByRole('alert')).toContainText('Couldn’t start reauthorization')
     await testInfo.attach('reconnect-settings-error', { body: await page.screenshot(), contentType: 'image/png' })
 
-    // Back on Insights the banner is still there until the bank is fixed.
+    // Back on Insights the banner is still there until the user closes it. The
+    // account keeps saying it.
     await page.goto('/insights')
-    await expect(banner).toContainText(BANK)
+    await banner.getByRole('button', { name: 'Close' }).click()
+    await expect(banner).toHaveCount(0)
+    await page.goto('/accounts')
+    await expect(pill).toHaveCount(1)
+    await expect(banner).toHaveCount(0)
   })
 })
 

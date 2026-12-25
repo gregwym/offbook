@@ -18,7 +18,7 @@ import (
 // reportPaths is every report of a book. A report added to DashboardHandler
 // belongs here too.
 var reportPaths = []string{
-	"/dashboard/summary", "/dashboard/accounts", "/dashboard/allocation", "/dashboard/net-worth?" + testutil.LastMonths(3),
+	"/dashboard/summary", "/dashboard/accounts", "/dashboard/account-changes?from=2026-01-01", "/dashboard/allocation", "/dashboard/net-worth?" + testutil.LastMonths(3),
 	"/dashboard/cash-flow?" + testutil.LastMonths(3), "/dashboard/spend-by-category",
 	"/dashboard/top-merchants", "/dashboard/recurring", "/budgets/spend", "/budgets/summary",
 }

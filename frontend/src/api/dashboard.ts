@@ -2,6 +2,7 @@ import { apiClient, unwrap, type ApiItem } from './client'
 import { inScope } from './scope'
 import type {
   AccountBalance,
+  AccountChange,
   AssetClassAllocation,
   CashFlowStep,
   DashboardPeriod,
@@ -24,6 +25,10 @@ export const getDashboardSummary = (scope: Scope, period: DashboardPeriod) =>
   unwrap(apiClient.get<ApiItem<DashboardSummary>>('/dashboard/summary', inScope(scope, { period })))
 
 export const getAccountBalances = (scope: Scope) => unwrap(apiClient.get<ApiItem<AccountBalance[]>>('/dashboard/accounts', inScope(scope)))
+
+// How far each account's balance moved since the day before `from` ended.
+export const getAccountChanges = (scope: Scope, from: string) =>
+  unwrap(apiClient.get<ApiItem<AccountChange[]>>('/dashboard/account-changes', inScope(scope, { from })))
 
 export const getSpendByCategory = (scope: Scope, span: DateSpan) =>
   unwrap(apiClient.get<ApiItem<SpendByCategoryItem[]>>('/dashboard/spend-by-category', inScope(scope, days(span))))

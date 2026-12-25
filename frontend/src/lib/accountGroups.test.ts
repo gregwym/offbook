@@ -48,11 +48,9 @@ describe('summarizeAccounts', () => {
       acct({ id: 4, account_type: 'investment', balance: '1200.00' }),
     ])
     expect(s).toEqual({
-      currency: 'USD',
-      assets: '24322.3',
-      liabilities: '-12341.7',
-      netWorth: '11980.6',
-      complete: true,
+      assets: { currency: 'USD', amount: '24322.3', complete: true },
+      liabilities: { currency: 'USD', amount: '-12341.7', complete: true },
+      netWorth: { currency: 'USD', amount: '11980.6', complete: true },
     })
   })
 
@@ -61,7 +59,7 @@ describe('summarizeAccounts', () => {
       acct({ id: 1, account_type: 'credit_card', balance: '-0.000000000000000001' }),
       acct({ id: 2, account_type: 'loan', balance: '-99999999999.99' }),
     ])
-    expect(s?.liabilities).toBe('-99999999999.990000000000000001')
+    expect(s?.liabilities.amount).toBe('-99999999999.990000000000000001')
   })
 
   it('adds liability credits to net worth', () => {
@@ -69,15 +67,30 @@ describe('summarizeAccounts', () => {
       acct({ id: 1, account_type: 'checking', balance: '100' }),
       acct({ id: 2, account_type: 'credit_card', balance: '25.50' }),
     ])
-    expect(s).toMatchObject({ liabilities: '25.5', netWorth: '125.5' })
+    expect(s).toMatchObject({ liabilities: { amount: '25.5' }, netWorth: { amount: '125.5' } })
   })
 
   it('owes nothing when there are no liabilities', () => {
-    expect(summarizeAccounts([acct({ balance: '5' })])).toMatchObject({ liabilities: '0' })
+    expect(summarizeAccounts([acct({ balance: '5' })])).toMatchObject({ liabilities: { amount: '0', complete: true } })
   })
 
-  it('is partial when any balance is', () => {
-    expect(summarizeAccounts([acct({ balance_complete: false })])?.complete).toBe(false)
+  it.each([
+    ['a card balance', { balance_complete: true }, [true, false]],
+    ['a price', { balance_complete: false }, [false, true]],
+    ['both', { balance_complete: false }, [false, false]],
+  ])('is partial on the side that misses %s, and in net worth', (_, brokerage, [assets, liabilities]) => {
+    const s = summarizeAccounts([
+      acct({ id: 1, account_type: 'checking', balance: '100' }),
+      acct({ id: 2, account_type: 'investment', balance: '50', ...brokerage }),
+      acct({ id: 3, account_type: 'credit_card', balance: '-10' }),
+      acct({ id: 4, account_type: 'credit_card', balance: '-7', balance_complete: liabilities, card_balance: liabilities ? undefined : { posted: null, pending: '0' } }),
+    ])
+    expect(s).toMatchObject({
+      assets: { amount: '150', complete: assets },
+      // A card the bank sent no balance for adds nothing.
+      liabilities: { amount: liabilities ? '-17' : '-10', complete: liabilities },
+      netWorth: { complete: false },
+    })
   })
 
   it('declines a mixed-currency book rather than adding across currencies', () => {
