@@ -14,6 +14,7 @@ import type { Account } from '../types/account'
 import { assetKindLabel, type Asset, type AssetKind } from '../types/asset'
 import type { TradeKind } from '../types/trade'
 import { ModalShell } from './ModalShell'
+import { Segmented } from './Segmented'
 import { errMsg } from '../lib/errors'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
@@ -117,18 +118,7 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
             {error}
           </div>
         )}
-        <Field label="Side">
-          <div className="flex gap-3 text-sm">
-            <label className="inline-flex items-center gap-1.5">
-              <input type="radio" name="trade-kind" value="buy" checked={kind === 'buy'} onChange={() => setKind('buy')} />
-              Buy
-            </label>
-            <label className="inline-flex items-center gap-1.5">
-              <input type="radio" name="trade-kind" value="sell" checked={kind === 'sell'} onChange={() => setKind('sell')} />
-              Sell
-            </label>
-          </div>
-        </Field>
+        <Segmented label="Side" value={kind} options={[{ value: 'buy', label: 'Buy' }, { value: 'sell', label: 'Sell' }]} onChange={setKind} />
         <div className="grid grid-cols-2 gap-3">
           <Field label="Symbol">
             <input
@@ -146,7 +136,7 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
                 </option>
               ))}
             </datalist>
-            {!loaded && <p className="mt-1 text-[11px] text-soft">Loading known assets…</p>}
+            {!loaded && <p className="mt-1 text-xs text-soft">Loading known assets…</p>}
           </Field>
           <Field label="Kind">
             <select className={inputClass} value={assetKind} onChange={(e) => setAssetKind(e.target.value as AssetKind)}>

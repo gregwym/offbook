@@ -73,8 +73,8 @@ describe('SourceRecordList', () => {
       })),
     )
     render(<SourceRecordList accountID={5} transactionID={17} />)
-    fireEvent.click(await screen.findByRole('button', { name: /Example Bank Booked/ }))
-    expect(screen.getByRole('button', { name: /statement.csv Same as your entry/ })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Example Bank.*Booked/ }))
+    expect(screen.getByRole('button', { name: /statement.csv.*Same as your entry/ })).toBeInTheDocument()
     expect((await screen.findByLabelText('Original record')).textContent).toBe(raw)
     expect(screen.getByText('ORIGINAL BANK MEMO')).toBeInTheDocument()
     expect(screen.getByText(/Bank description received later/).querySelector('time')).toHaveAttribute('datetime', '2026-06-03T07:00:00Z')

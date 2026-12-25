@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Upload } from 'lucide-react'
 import { acknowledgeAdjustment, confirmDifference, getReconciliation } from '../api/reconciliation'
 import { CardStatement } from '../components/CardStatement'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { subDecimal } from '../lib/decimal'
 import { ActivityEvidence } from '../components/ActivityEvidence'
+import { Disclosure, Summary } from '../components/Disclosure'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { reportedSubject, sourceLabel } from '../lib/balanceSource'
+import { RowLink } from '../components/RowLink'
+import { Stat, Stats } from '../components/Stats'
 import { TimeAgo } from '../components/TimeAgo'
 import { useMinWidth } from '../hooks/useMinWidth'
 import { isBrokerage } from '../lib/accountActions'
-import type { ReconciliationCheckpoint, ReconciliationReport } from '../types/reconciliation'
-
+import { exactDigits } from '../lib/money'
+import type { ReconciliationCheckpoint, ReconciliationReport, RelatedEntry } from '../types/reconciliation'
 import type { Account } from '../types/account'
 import { useAssetsStore } from '../store/assetsStore'
-import { Link } from 'react-router-dom'
 
 export function ReconciliationPage({ account, refreshAccount }: { account: Account; refreshAccount: () => void }) {
   const accountId = account.id
@@ -103,155 +105,263 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
     onSubmitAcknowledge: () => cp.transaction_id && void submitAcknowledge(cp.transaction_id),
   })
 
+  const settled = report && !unverified && !account.balance_unconfirmed && differences.length === 0 && report.checkpoints.length > 0
+    && !report.totals?.some((t) => t.pending !== '0') && !report.checkpoints.some((c) => c.cutoff_uncertain)
+
   return (
-    <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Ledger and reports</h2>
-        <button type="button" className="btn btn-tint" onClick={() => setImporting(true)}>Import statement</button>
-      </div>
-      {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={refresh} onUndone={refresh} />}
-      {report?.totals?.map((total) => {
-        const reports = report.checkpoints.filter((p) => p.asset_id === total.asset_id)
-        const latest = reports.find((p) => !p.resolution && p.report_kind !== 'closing')
-        const statement = reports.find((p) => p.resolution || p.report_kind === 'closing')
-        return <section key={total.asset_id} className="card card-pad mb-3 grid gap-2 text-sm tabular-nums sm:grid-cols-2">
-          <div>
-            <p className="font-medium">Posted ledger · {symbol(total.asset_id)}</p>
-            <p className="text-lg">{total.posted}</p>
-            <p>Pending {total.pending}</p>
-            {report.ledger_as_of && <p className="text-xs text-sub">Checked {new Date(report.ledger_as_of).toLocaleString()}</p>}
-          </div>
-          <div className="space-y-1">
-            <p className="font-medium">Latest report</p>
-            {latest ? <><p>{sourceLabel(latest.source)} · {latest.observed_quantity} · {new Date(latest.as_of).toLocaleString()}</p>
-              <p>Ledger then {latest.ledger} · Gap {latest.difference}</p></> : <p>No current report</p>}
-            {statement && <p>Statement · {statement.as_of.slice(0, 10)} · {statement.observed_quantity} · Ledger {statement.ledger} · {statement.cutoff_uncertain ? 'Check closing-day entries' : `Gap ${statement.difference}`}</p>}
-            {statement?.ledger && !statement.cutoff_uncertain && <p>Posted after close {subDecimal(total.posted, statement.ledger)}</p>}
-          </div>
-        </section>
-      })}
-      <ActivityEvidence key={accountId} accountId={accountId} unit={symbol} changed={refresh} />
-      {notice && <p role="status" className="mb-2 text-sm">{notice}</p>}
-      {!unverified && account.balance_unconfirmed && <p className="note note-warn mb-3">
-        {isBrokerage(account)
-          ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
-          : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
-      </p>}
-      {unverified && (
-        <section className="mb-3 space-y-1 text-sm">
-          <CardStatement key={account.id} account={account} checkpoints={report.checkpoints} onSaved={() => {
-            setNotice('Statement confirmed.')
-            void load()
-            refreshAccount()
-          }} />
-        </section>
-      )}
-      {report && !unverified && !account.balance_unconfirmed && !differences.length && !report.totals?.some((t) => t.pending !== '0') && !report.checkpoints.some((c) => c.cutoff_uncertain) && report.checkpoints.length > 0 && (
-        <p className="mb-3 font-medium text-gain">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>
-      )}
-      {differences.map((cp) => {
-        const unit = symbol(cp.asset_id)
-        const entries = report?.related?.[cp.asset_id] ?? []
-        return (
-          <section key={cp.observation_id} className="mb-4 space-y-3 rounded-lg border border-warn/30 bg-surface p-4 text-sm wrap-anywhere">
-            <h2 className="font-semibold text-warn">{unit} difference · {cp.difference} {unit}</h2>
-            <p>{reportedSubject(cp.source)} {cp.observed_quantity} {unit} on {cp.as_of.slice(0, 10)}. Your ledger on that date shows {cp.ledger} {unit}.</p>
-            <p>Check for missing, pending or duplicate transactions first.</p>
-            {cp.unmatched_transfers && cp.unmatched_transfers.length > 0 && (
-              <div>
-                <h3 className="font-medium">Transfers with no matching entry on the other side</h3>
-                <p className="text-sub">These may explain the difference. Nothing is changed.</p>
-                <ul className="max-h-72 divide-y overflow-auto">
-                  {cp.unmatched_transfers.map((t) => (
-                    <li key={t.id}>
-                      <Link className="flex items-center justify-between gap-2 py-2 hover:bg-muted" to={`/accounts/${accountId}?transaction=${t.id}`}>
-                        <span>{t.date} · {t.description || '—'}</span>
-                        <span className="whitespace-nowrap font-medium">{t.amount} {unit}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <details>
-              <summary className="cursor-pointer py-2 font-medium text-accent">Related transactions ({entries.length})</summary>
-              <ul className="max-h-72 divide-y overflow-auto">
-                {entries.map((r) => (
-                  <li key={r.id} className="py-2">
-                    <span className="float-right ml-2 font-medium">{r.amount} {unit}</span>
-                    {r.date} · {r.description || sourceLabel(r.source)}
-                    <div className="text-xs text-sub">{sourceLabel(r.source)}{r.pending && ' · Pending'}{r.late && ' · Arrived late'}{r.possible_duplicate && ' · Possible duplicate'}</div>
-                  </li>
-                ))}
-              </ul>
-              <Link className="link inline-flex py-2" to={`/accounts/${accountId}`}>Open transactions</Link>
-            </details>
-            {cp.can_confirm && (preview === cp.observation_id ? (
-              <div className="note note-warn space-y-2">
-                <p>Post {cp.difference} {unit} on {cp.as_of.slice(0, 10)}. Today’s ledger will change from {cp.current} to {cp.after} {unit}. This affects net worth from that date, not income or spending.</p>
-                <button type="button" disabled={posting} onClick={() => void confirm(cp)} className="btn btn-primary">Confirm adjustment</button>
-                <button type="button" disabled={posting} onClick={() => setPreview(null)} className="min-h-11 px-4">Cancel</button>
-              </div>
-            ) : (
-              <button type="button" disabled={posting} onClick={() => setPreview(cp.observation_id)} className="btn">Preview adjustment</button>
-            ))}
-            {!cp.can_confirm && <p>Review the existing entry or wait for a new report before adjusting.</p>}
-          </section>
-        )
-      })}
-
-      {error && (
-        <div className="note note-error mt-4">
-          {error}
+    <div className="space-y-4">
+      <section className="card" aria-labelledby="reconciliation-title">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 md:px-5">
+          <h2 id="reconciliation-title" className="card-title">Ledger and reports</h2>
+          <button type="button" className="btn btn-sm" onClick={() => setImporting(true)}><Upload size={15} /> Import statement</button>
         </div>
-      )}
+        {report?.totals?.map((total) => (
+          <Standing
+            key={total.asset_id}
+            total={total}
+            unit={symbol(total.asset_id)}
+            named={(report.totals?.length ?? 0) > 1}
+            checkpoints={report.checkpoints.filter((p) => p.asset_id === total.asset_id)}
+          />
+        ))}
+        {loading && <p role="status" className="empty border-t border-line">Loading…</p>}
+        {!loading && report?.checkpoints.length === 0 && <p className="border-t border-line px-3.5 py-3 text-sub md:px-5">No balances reported yet.</p>}
+        {report?.ledger_as_of && (
+          <p className="border-t border-line px-3.5 py-3 text-xs text-sub md:px-5">
+            Checked {new Date(report.ledger_as_of).toLocaleString()}
+          </p>
+        )}
+      </section>
+      {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={refresh} onUndone={refresh} />}
 
-      {loading && <p className="mt-6 text-sm text-sub">Loading…</p>}
-
-      {!loading && report && report.checkpoints.length === 0 && (
-        <p className="card mt-6 px-4 py-6 text-center text-sm text-sub">
-          No balances reported yet.
+      {error && <p role="alert" className="note note-error">{error}</p>}
+      {notice && <p role="status" className="note">{notice}</p>}
+      {settled && <p className="note note-ok font-medium">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>}
+      {!unverified && account.balance_unconfirmed && (
+        <p className="note note-warn">
+          {isBrokerage(account)
+            ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
+            : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
         </p>
       )}
 
-      {report && report.checkpoints.length > 0 && <details>
-        <summary className="cursor-pointer py-3 font-medium">Balance history ({report.checkpoints.length})</summary>
-        <p className="text-sm text-sub">{unverified ? 'These reports show past balances. Differences here do not call for an adjustment.' : RECONCILIATION_INTRO}</p>
-      {!loading && report && report.checkpoints.length > 0 && wide && (
-        <div className="card table-scroll mt-6">
-          <table className="min-w-full divide-y divide-line text-sm">
-            <thead className="table-head">
-              <tr>
-                <th className="px-4 py-2 text-left">Date</th>
-                <th className="px-4 py-2 text-left">Reported by</th>
-                <th className="px-4 py-2 text-right">Reported balance</th>
-                <th className="px-4 py-2 text-right">Your transactions</th>
-                <th className="px-4 py-2 text-right">Difference</th>
-                <th className="px-4 py-2 text-left">Recorded as</th>
-                <th className="px-4 py-2 text-left">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {report.checkpoints.map((cp) => (
-                <CheckpointRow key={cp.observation_id} {...ackProps(cp)} />
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {differences.map((cp) => (
+        <Difference
+          key={cp.observation_id}
+          cp={cp}
+          unit={symbol(cp.asset_id)}
+          accountId={accountId}
+          entries={report?.related?.[cp.asset_id] ?? []}
+          posting={posting}
+          previewing={preview === cp.observation_id}
+          onPreview={(open) => setPreview(open ? cp.observation_id : null)}
+          onConfirm={() => void confirm(cp)}
+        />
+      ))}
+
+      {unverified && (
+        <CardStatement key={account.id} account={account} checkpoints={report.checkpoints} onSaved={() => {
+          setNotice('Statement confirmed.')
+          void load()
+          refreshAccount()
+        }} />
       )}
 
-      {/* Narrow screens (#512): one stacked card per observation, so the
-          dates, amounts and the acknowledge form are all on screen without
-          scrolling sideways. */}
-      {!loading && report && report.checkpoints.length > 0 && !wide && (
-        <ul className="mt-6 space-y-3" aria-label="Recorded balances">
-          {report.checkpoints.map((cp) => (
-            <CheckpointCard key={cp.observation_id} {...ackProps(cp)} />
-          ))}
-        </ul>
+      <ActivityEvidence key={accountId} accountId={accountId} unit={symbol} changed={refresh} />
+
+      {report && report.checkpoints.length > 0 && (
+        <Disclosure title={`Balance history (${report.checkpoints.length})`}>
+          <p className="px-3.5 pb-3.5 text-[0.8125rem] text-sub md:px-5">
+            {unverified ? 'These reports show past balances. Differences here do not call for an adjustment.' : RECONCILIATION_INTRO}
+          </p>
+          {wide ? (
+            <div className="table-scroll">
+              <table className="min-w-full text-[0.8125rem]">
+                <thead className="table-head">
+                  <tr>
+                    <th className="px-5 py-2 text-left">Date</th>
+                    <th className="px-3 py-2 text-left">Reported by</th>
+                    <th className="px-3 py-2 text-right">Reported balance</th>
+                    <th className="px-3 py-2 text-right">Your transactions</th>
+                    <th className="px-3 py-2 text-right">Difference</th>
+                    <th className="px-3 py-2 text-left">Recorded as</th>
+                    <th className="px-5 py-2 text-left">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {report.checkpoints.map((cp) => <CheckpointRow key={cp.observation_id} {...ackProps(cp)} />)}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            // Narrow screens (#512): one stacked entry per observation, so the
+            // dates, amounts and the acknowledge form fit without scrolling sideways.
+            <ul className="border-t border-line" aria-label="Recorded balances">
+              {report.checkpoints.map((cp) => <CheckpointCard key={cp.observation_id} {...ackProps(cp)} />)}
+            </ul>
+          )}
+        </Disclosure>
       )}
-      </details>}
     </div>
+  )
+}
+
+function Quantity({ value, unit, signed }: { value: string | undefined; unit: string; signed?: boolean }) {
+  return <AmountDisplay amount={value} currency={unit} fractionDigits={value == null ? undefined : exactDigits(value, unit)} signed={signed} />
+}
+
+// Standing sets one asset's ledger beside the last thing reported about it.
+function Standing({ total, unit, named, checkpoints }: {
+  total: NonNullable<ReconciliationReport['totals']>[number]
+  unit: string
+  // The account holds more than one asset, so each says which it is.
+  named: boolean
+  checkpoints: ReconciliationCheckpoint[]
+}) {
+  const latest = checkpoints.find((p) => !p.resolution && p.report_kind !== 'closing')
+  const statement = checkpoints.find((p) => p.resolution || p.report_kind === 'closing')
+  return (
+    <div className="space-y-3 border-t border-line px-3.5 py-4 md:px-5">
+      {named && <h3 className="font-semibold text-ink">{unit}</h3>}
+      <Stats label={`${unit} ledger and report`}>
+        <Stat label="Posted ledger"><Quantity value={total.posted} unit={unit} /></Stat>
+        {total.pending !== '0' && <Stat label="Pending"><Quantity value={total.pending} unit={unit} /></Stat>}
+        {latest && <Stat label="Latest report"><Quantity value={latest.observed_quantity} unit={unit} /></Stat>}
+        {latest?.difference && (
+          <Stat label="Difference"><Gap value={latest.difference} unit={unit} /></Stat>
+        )}
+      </Stats>
+      {latest && (
+        <p className="text-xs text-sub">
+          {sourceLabel(latest.source)} · {new Date(latest.as_of).toLocaleString()}
+          {latest.ledger && latest.ledger !== total.posted && <> · Ledger then <Quantity value={latest.ledger} unit={unit} /></>}
+        </p>
+      )}
+      {statement && (
+        <dl className="inset grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 text-[0.8125rem]">
+          <dt className="font-medium text-ink">Statement · {statement.as_of.slice(0, 10)}</dt>
+          <dd className="text-right font-medium text-ink"><Quantity value={statement.observed_quantity} unit={unit} /></dd>
+          <dt className="text-sub">Ledger at close</dt>
+          <dd className="text-right"><Quantity value={statement.ledger} unit={unit} /></dd>
+          {statement.cutoff_uncertain ? (
+            <dt className="col-span-2 text-warn">Check closing-day entries</dt>
+          ) : (
+            <>
+              <dt className="text-sub">Difference</dt>
+              <dd className="text-right"><Gap value={statement.difference} unit={unit} /></dd>
+              {statement.ledger && (
+                <>
+                  <dt className="text-sub">Posted after close</dt>
+                  <dd className="text-right"><Quantity value={subDecimal(total.posted, statement.ledger)} unit={unit} /></dd>
+                </>
+              )}
+            </>
+          )}
+        </dl>
+      )}
+    </div>
+  )
+}
+
+function Gap({ value, unit }: { value: string | undefined; unit: string }) {
+  if (value === '0') return <span className="text-gain">None</span>
+  return <span className="text-warn"><Quantity value={value} unit={unit} /></span>
+}
+
+// Difference is a reported balance the ledger does not reach: what may explain
+// it, and the adjustment that would close it.
+function Difference({ cp, unit, accountId, entries, posting, previewing, onPreview, onConfirm }: {
+  cp: ReconciliationCheckpoint
+  unit: string
+  accountId: number
+  entries: RelatedEntry[]
+  posting: boolean
+  previewing: boolean
+  onPreview: (open: boolean) => void
+  onConfirm: () => void
+}) {
+  const day = cp.as_of.slice(0, 10)
+  return (
+    <section className="card overflow-clip wrap-anywhere">
+      <div className="space-y-3 p-3.5 md:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="card-title">{unit} difference</h2>
+          <span className="badge badge-warn"><Quantity value={cp.difference} unit={unit} /></span>
+        </div>
+        <Stats label={`${unit} difference on ${day}`}>
+          <Stat label={reportedSubject(cp.source)}><Quantity value={cp.observed_quantity} unit={unit} /></Stat>
+          <Stat label="Your ledger showed"><Quantity value={cp.ledger} unit={unit} /></Stat>
+        </Stats>
+        <p className="text-[0.8125rem] text-sub">On {day}. Check for missing, pending or duplicate transactions first.</p>
+        {cp.can_confirm && (previewing ? (
+          <div className="note note-warn space-y-3">
+            <p>
+              Post <Quantity value={cp.difference} unit={unit} /> on {day}. Today’s ledger will change from <Quantity value={cp.current} unit={unit} /> to{' '}
+              <Quantity value={cp.after} unit={unit} />. This affects net worth from that date, not income or spending.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={posting} onClick={onConfirm} className="btn btn-primary">Confirm adjustment</button>
+              <button type="button" disabled={posting} onClick={() => onPreview(false)} className="btn">Cancel</button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" disabled={posting} onClick={() => onPreview(true)} className="btn">Preview adjustment</button>
+        ))}
+        {!cp.can_confirm && <p className="text-[0.8125rem]">Review the existing entry or wait for a new report before adjusting.</p>}
+      </div>
+      {cp.unmatched_transfers && cp.unmatched_transfers.length > 0 && (
+        <div className="border-t border-line">
+          <div className="px-3.5 py-3 md:px-5">
+            <h3 className="font-semibold text-ink">Transfers with no matching entry on the other side</h3>
+            <p className="text-xs text-sub">These may explain the difference. Nothing is changed.</p>
+          </div>
+          <ul className="max-h-72 overflow-auto">
+            {cp.unmatched_transfers.map((t) => <Entry key={t.id} accountId={accountId} id={t.id} name={t.description || '—'} date={t.date} amount={t.amount} unit={unit} />)}
+          </ul>
+        </div>
+      )}
+      {entries.length > 0 && (
+        <details className="group border-t border-line">
+          <Summary>Related transactions ({entries.length})</Summary>
+          <ul className="max-h-72 overflow-auto">
+            {entries.map((r) => (
+              <Entry
+                key={r.id}
+                accountId={accountId}
+                id={r.id}
+                name={r.description || sourceLabel(r.source)}
+                date={r.date}
+                amount={r.amount}
+                unit={unit}
+                facts={[sourceLabel(r.source), r.pending && 'Pending', r.late && 'Arrived late', r.possible_duplicate && 'Possible duplicate']}
+              />
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  )
+}
+
+// Entry is one transaction that bears on a difference; the row opens it.
+function Entry({ accountId, id, name, date, amount, unit, facts = [] }: {
+  accountId: number
+  id: number
+  name: string
+  date: string
+  amount: string
+  unit: string
+  facts?: (string | false | undefined)[]
+}) {
+  return (
+    <li className="relative flex items-center gap-3 border-t border-line px-3.5 py-2.5 hover:bg-canvas md:px-5">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium text-ink">{name}</div>
+        <div className="text-xs text-sub">{[date, ...facts].filter(Boolean).join(' · ')}</div>
+      </div>
+      <span className="font-medium text-ink"><Quantity value={amount} unit={unit} /></span>
+      <RowLink wide to={`/accounts/${accountId}?transaction=${id}`} label={`Open ${name} ${date}`} />
+    </li>
   )
 }
 
@@ -282,29 +392,29 @@ function CheckpointRow(props: CheckpointProps) {
   return (
     <>
       <tr className={cp.needs_attention ? 'bg-warn-wash' : undefined}>
-        <td className="whitespace-nowrap px-4 py-2">
+        <td className="whitespace-nowrap px-5 py-3">
           <TimeAgo when={cp.as_of} /> · {props.unit}
         </td>
-        <td className="whitespace-nowrap px-4 py-2 text-sub">{sourceLabel(cp.source)}</td>
-        <td className="whitespace-nowrap px-4 py-2 text-right">
-          <AmountDisplay amount={cp.observed_quantity} fractionDigits={2} />
+        <td className="whitespace-nowrap px-3 py-3 text-sub">{sourceLabel(cp.source)}</td>
+        <td className="whitespace-nowrap px-3 py-3 text-right">
+          <Quantity value={cp.observed_quantity} unit={props.unit} />
         </td>
-        <td className="whitespace-nowrap px-4 py-2 text-right text-sub">
-          <AmountDisplay amount={cp.prior_fold} fractionDigits={2} />
+        <td className="whitespace-nowrap px-3 py-3 text-right text-sub">
+          <Quantity value={cp.prior_fold} unit={props.unit} />
         </td>
-        <td className="whitespace-nowrap px-4 py-2 text-right">
-          <AmountDisplay amount={cp.delta} fractionDigits={2} signed />
+        <td className="whitespace-nowrap px-3 py-3 text-right">
+          <Quantity value={cp.delta} unit={props.unit} signed />
         </td>
-        <td className="px-4 py-2">
+        <td className="px-3 py-3">
           {cp.resolution ? explain(cp) : <KindChip kind={cp.kind} />}
         </td>
-        <td className="px-4 py-2">
+        <td className="px-5 py-3">
           <Status {...props} />
         </td>
       </tr>
       {acknowledging && (
         <tr className="bg-warn-wash">
-          <td colSpan={7} className="px-4 pb-3">
+          <td colSpan={7} className="px-5 pb-3">
             <AcknowledgeForm {...props} />
           </td>
         </tr>
@@ -317,24 +427,24 @@ function CheckpointCard(props: CheckpointProps) {
   const { cp, acknowledging } = props
   return (
     <li
-      className={`rounded-lg border px-4 py-3 text-sm ${cp.needs_attention ? 'border-warn/30 bg-warn-wash' : 'border-line bg-surface'}`}
+      className={`border-t border-line px-3.5 py-3 text-[0.8125rem] first:border-t-0 ${cp.needs_attention ? 'bg-warn-wash' : ''}`}
     >
       <div className="flex items-center justify-between gap-2 text-xs text-sub">
-        <TimeAgo when={cp.as_of} /> · {props.unit}
+        <span><TimeAgo when={cp.as_of} /> · {props.unit}</span>
         {!cp.resolution && <KindChip kind={cp.kind} />}
       </div>
       <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
         <dt className="text-sub">{sourceLabel(cp.source)} reported</dt>
         <dd className="text-right font-medium text-ink">
-          <AmountDisplay amount={cp.observed_quantity} fractionDigits={2} />
+          <Quantity value={cp.observed_quantity} unit={props.unit} />
         </dd>
         <dt className="text-sub">Your transactions added up to</dt>
         <dd className="text-right text-body">
-          <AmountDisplay amount={cp.prior_fold} fractionDigits={2} />
+          <Quantity value={cp.prior_fold} unit={props.unit} />
         </dd>
         <dt className="text-sub">Difference</dt>
         <dd className="text-right">
-          <AmountDisplay amount={cp.delta} fractionDigits={2} signed />
+          <Quantity value={cp.delta} unit={props.unit} signed />
         </dd>
       </dl>
       <p className="mt-2 text-xs text-sub">{props.unverified && !cp.kind && !cp.resolution ? 'Balance report only' : explain(cp)}</p>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, Landmark, Plug, RefreshCw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { Link } from 'react-router-dom'
 import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syncItem } from '../api/plaid'
@@ -7,6 +7,7 @@ import { errMsg } from '../lib/errors'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import type { PlaidItem } from '../types/plaid'
+import { ConfirmDialog } from './ConfirmDialog'
 import { PlaidRelinkModal } from './PlaidRelinkModal'
 import { SyncErrorsModal } from './SyncErrorsModal'
 import { TimeAgo } from './TimeAgo'
@@ -15,7 +16,7 @@ export function LinkedInstitutions() {
   const [items, setItems] = useState<PlaidItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [disconnecting, setDisconnecting] = useState<string | null>(null)
+  const [disconnecting, setDisconnecting] = useState<PlaidItem | null>(null)
   const [syncing, setSyncing] = useState<string | null>(null)
   const [relinkItem, setRelinkItem] = useState<PlaidItem | null>(null)
   const [errorModalItem, setErrorModalItem] = useState<PlaidItem | null>(null)
@@ -57,21 +58,6 @@ export function LinkedInstitutions() {
       }
     } finally {
       setSyncing(null)
-    }
-  }
-
-  const onDisconnect = async (item: PlaidItem) => {
-    const label = item.institution_name ?? item.plaid_item_id
-    if (!window.confirm(`Disconnect ${label}? Existing accounts and transactions stay visible.`)) return
-    setDisconnecting(item.plaid_item_id)
-    setError(null)
-    try {
-      await disconnectItem(item.plaid_item_id)
-      await refresh()
-    } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setDisconnecting(null)
     }
   }
 
@@ -140,143 +126,99 @@ export function LinkedInstitutions() {
   }
 
   return (
-    <section id={LINKED_INSTITUTIONS_ID} className="card scroll-mt-16 md:scroll-mt-4">
-      <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <div className="flex items-center gap-2">
-          <Plug size={16} className="text-sub" />
-          <h2 className="text-base font-medium text-ink">Linked Institutions</h2>
-        </div>
-        <Link
-          to="/accounts/add"
-          className="btn"
-        >
-          Connect new
-        </Link>
+    <section id={LINKED_INSTITUTIONS_ID} className="card scroll-mt-16 md:scroll-mt-4" aria-labelledby="institutions-title">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-5">
+        <h2 id="institutions-title" className="card-title">Linked Institutions</h2>
+        <Link to="/accounts/add" className="btn btn-sm"><Plus size={15} /> Connect new</Link>
       </div>
 
-      {error && (
-        <div className="note note-error mx-5 mt-3">
-          {error}
-        </div>
+      {error && <p role="alert" className="note note-error mx-3.5 mb-3 md:mx-5">{error}</p>}
+      {items.length === 0 && (
+        <p className="empty border-t border-line">{loading ? 'Loading…' : 'No linked institutions yet. Use Connect new to add one.'}</p>
       )}
-
-      <div className="divide-y divide-line">
-        {loading && items.length === 0 && (
-          <div className="px-5 py-6 text-center text-sm text-soft">Loading…</div>
-        )}
-        {!loading && items.length === 0 && (
-          <div className="px-5 py-6 text-center text-sm text-soft">
-            No linked institutions yet. Use Connect Bank to add one.
-          </div>
-        )}
-        {items.map((it) => {
-          const errCount = it.unresolved_sync_errors ?? 0
-          const needsReconnect = it.last_sync_status === 'reauth_required'
-          const reauthorizationData = it.reauthorize_for?.map((product) =>
-            product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
-          const label = it.institution_name ?? it.plaid_item_id
-          const duplicate = items.some((other) => other.id !== it.id && (other.institution_name ?? other.plaid_item_id) === label)
-          const connectionDate = duplicate ? new Date(it.created_at).toLocaleString() : null
-          const connectionLabel = connectionDate ? `${label}, connected ${connectionDate}` : label
-          return (
-            <div key={it.id} className={needsReconnect ? 'bg-warn-wash/50' : undefined}>
-              {/* Wraps on narrow screens so the actions drop below the name
-                  and status instead of squeezing them to one word a line. */}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
-                <div className="flex min-w-[12rem] flex-1 items-center gap-4">
-                  <div className="note">
-                    <Landmark size={18} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <div className="truncate font-medium text-ink">{label}</div>
-                      {errCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setErrorModalItem(it)}
-                          className="inline-flex items-center gap-1 rounded-full bg-warn-wash px-2 py-0.5 text-xs font-medium text-warn hover:bg-warn-wash"
-                          aria-label={`Review ${errCount} sync errors for ${label}`}
-                        >
-                          <AlertTriangle size={12} />
-                          {errCount}
-                        </button>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-xs text-sub">
-                      {connectionDate && `Connected ${connectionDate} · `}
-                      {statusSummary(it)}
-                      {/* A reauth row's error is the raw Plaid code
-                          (ITEM_LOGIN_REQUIRED: …) — the summary already says
-                          what to do, so only other statuses show it (#641). */}
-                      {it.last_sync_error && !needsReconnect ? ` · ${it.last_sync_error}` : ''}
-                    </div>
-                    {reauthorizationData && (
-                      <p className="mt-0.5 text-xs text-sub">Reauthorize to share {reauthorizationData}.</p>
-                    )}
-                    {it.replaced && (
-                      <p className="mt-0.5 text-xs text-sub">A newer connection now updates these accounts. You can disconnect this one.</p>
-                    )}
-                  </div>
-                </div>
+      {items.map((it) => {
+        const errCount = it.unresolved_sync_errors ?? 0
+        const needsReconnect = it.last_sync_status === 'reauth_required'
+        const reauthorizationData = it.reauthorize_for?.map((product) =>
+          product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
+        const label = it.institution_name ?? it.plaid_item_id
+        const duplicate = items.some((other) => other.id !== it.id && (other.institution_name ?? other.plaid_item_id) === label)
+        const connectionDate = duplicate ? new Date(it.created_at).toLocaleString() : null
+        const connectionLabel = connectionDate ? `${label}, connected ${connectionDate}` : label
+        return (
+          // Wraps on narrow screens so the actions drop below the name and
+          // status instead of squeezing them to one word a line.
+          <div key={it.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line px-3.5 py-3.5 md:px-5">
+            <div className="flex min-w-64 flex-1 items-start gap-3">
+              <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-md bg-tint text-accent"><Landmark size={18} /></span>
+              <div className="min-w-0 flex-1 wrap-anywhere">
                 <div className="flex flex-wrap items-center gap-2">
-                  {it.needs_relink_review && (
-                    <button
-                      type="button"
-                      onClick={() => setRelinkItem(it)}
-                      className="min-h-[44px] rounded-md bg-warn-wash px-2.5 py-1 text-xs font-medium text-warn md:min-h-0"
-                      aria-label={`Review connection for ${connectionLabel}`}
-                    >
-                      Review connection
+                  <h3 className="font-semibold text-ink">{label}</h3>
+                  {errCount > 0 && (
+                    <button type="button" onClick={() => setErrorModalItem(it)} className="badge badge-warn" aria-label={`Review ${errCount} sync errors for ${label}`}>
+                      <AlertTriangle size={12} /> {errCount}
                     </button>
                   )}
-                  {!needsReconnect && (
-                    <button
-                      type="button"
-                      onClick={() => onSync(it)}
-                      disabled={syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
-                      className="btn btn-sm"
-                      aria-label={`Sync ${connectionLabel}`}
-                    >
-                      <RefreshCw size={14} className={syncing === it.plaid_item_id ? 'animate-spin' : ''} />
-                      {syncing === it.plaid_item_id ? 'Syncing…' : 'Sync'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void onReconnect(it)}
-                    disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
-                    className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
-                      needsReconnect
-                        ? 'bg-series-3 text-white hover:bg-series-3'
-                        : 'border border-stroke text-body hover:bg-muted'
-                    }`}
-                    aria-label={`Reauthorize ${connectionLabel}`}
-                  >
-                    {needsReconnect && <AlertTriangle size={14} aria-hidden="true" />}
-                    {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDisconnect(it)}
-                    disabled={disconnecting === it.plaid_item_id || syncing === it.plaid_item_id}
-                    className="btn btn-sm"
-                    aria-label={`Disconnect ${connectionLabel}`}
-                  >
-                    <Trash2 size={14} />
-                    {disconnecting === it.plaid_item_id ? 'Working…' : 'Disconnect'}
-                  </button>
                 </div>
+                <div className={`mt-0.5 text-xs ${needsReconnect ? 'text-warn' : 'text-sub'}`}>
+                  {connectionDate && `Connected ${connectionDate} · `}
+                  {statusSummary(it)}
+                  {/* A reauth row's error is the raw Plaid code
+                      (ITEM_LOGIN_REQUIRED: …) — the summary already says
+                      what to do, so only other statuses show it (#641). */}
+                  {it.last_sync_error && !needsReconnect ? ` · ${it.last_sync_error}` : ''}
+                </div>
+                {reauthorizationData && <p className="mt-0.5 text-xs text-sub">Reauthorize to share {reauthorizationData}.</p>}
+                {it.replaced && <p className="mt-0.5 text-xs text-sub">A newer connection now updates these accounts. You can disconnect this one.</p>}
               </div>
-              {reconnectError?.itemID === it.plaid_item_id && (
-                <div role="alert" className="note note-warn mx-5 mb-3">
-                  {reconnectError.afterLink ? 'Reauthorization didn’t finish: ' : 'Couldn’t start reauthorization: '}
-                  {reconnectError.message}
-                </div>
-              )}
             </div>
-          )
-        })}
-      </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {it.needs_relink_review && (
+                <button type="button" onClick={() => setRelinkItem(it)} className="btn btn-sm btn-primary" aria-label={`Review connection for ${connectionLabel}`}>
+                  Review connection
+                </button>
+              )}
+              {!needsReconnect && (
+                <button type="button" onClick={() => onSync(it)} disabled={syncing === it.plaid_item_id} className="btn btn-sm" aria-label={`Sync ${connectionLabel}`}>
+                  <RefreshCw size={14} className={syncing === it.plaid_item_id ? 'animate-spin' : ''} />
+                  {syncing === it.plaid_item_id ? 'Syncing…' : 'Sync'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void onReconnect(it)}
+                disabled={reconnectItemID !== null || syncing === it.plaid_item_id}
+                className={`btn btn-sm ${needsReconnect ? 'btn-primary' : ''}`}
+                aria-label={`Reauthorize ${connectionLabel}`}
+              >
+                {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
+              </button>
+              <button type="button" onClick={() => setDisconnecting(it)} disabled={syncing === it.plaid_item_id} className="btn btn-sm btn-ghost btn-quiet-danger" aria-label={`Disconnect ${connectionLabel}`}>
+                Disconnect
+              </button>
+            </div>
+            {reconnectError?.itemID === it.plaid_item_id && (
+              <p role="alert" className="note note-warn w-full">
+                {reconnectError.afterLink ? 'Reauthorization didn’t finish: ' : 'Couldn’t start reauthorization: '}
+                {reconnectError.message}
+              </p>
+            )}
+          </div>
+        )
+      })}
+      {disconnecting && (
+        <ConfirmDialog
+          title={`Disconnect ${disconnecting.institution_name ?? disconnecting.plaid_item_id}?`}
+          action="Disconnect"
+          onConfirm={async () => {
+            await disconnectItem(disconnecting.plaid_item_id)
+            await refresh()
+          }}
+          onClose={() => setDisconnecting(null)}
+        >
+          Its accounts stop updating. Existing accounts and transactions stay visible.
+        </ConfirmDialog>
+      )}
       {relinkItem && (
         <PlaidRelinkModal
           item={relinkItem}

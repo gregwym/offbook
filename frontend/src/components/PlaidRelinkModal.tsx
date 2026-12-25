@@ -51,19 +51,19 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
   return (
     <ModalShell title="Review connection" aria-label="Review Plaid connection" sub={item.institution_name} onClose={onClose} closeDisabled={loading}>
       <div className="sheet-body space-y-4">
-        {error && <p role="alert" className="text-sm text-loss">{error}</p>}
+        {error && <p role="alert" className="note note-error">{error}</p>}
         {review ? (
           <>
-            <p className="text-sm text-body">
+            <p className="font-medium text-ink">
               {review.account.name}{review.account.mask ? ` ····${review.account.mask}` : ''}
             </p>
-            <label className="block text-sm font-medium text-ink">
+            <label className="field-label">
               Which existing account matches?
               <select
                 value={selection}
                 onChange={(event) => setSelection(event.target.value)}
                 disabled={loading}
-                className="input mt-1 block w-full"
+                className="input mt-1.5 block w-full"
               >
                 <option value="">Choose a match</option>
                 <option value="new">This is a separate account</option>
@@ -74,7 +74,7 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
             </label>
           </>
         ) : (
-          <p className="text-sm text-body">{loading ? 'Loading…' : 'No pending matches. You can sync the connection from Settings.'}</p>
+          <p>{loading ? 'Loading…' : 'No pending matches. You can sync the connection from Settings.'}</p>
         )}
       </div>
       <div className="sheet-foot">

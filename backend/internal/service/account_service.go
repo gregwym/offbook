@@ -552,6 +552,10 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		}
 		if priced := values[i]; priced != nil {
 			detail.Value, detail.PriceAsOf = &priced.Value, priced.AsOf
+			if priced.AsOf != nil {
+				price := priced.Value.DivRound(p.Quantity, 8)
+				detail.Price = &price
+			}
 		}
 		details = append(details, detail)
 	}

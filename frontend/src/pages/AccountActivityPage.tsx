@@ -1,15 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
-import { Link, NavLink, Navigate, useParams } from 'react-router-dom'
+import { type ReactNode, useEffect, useState } from 'react'
+import { ChartLine, Upload, Wallet } from 'lucide-react'
+import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { getAccount } from '../api/accounts'
-import { TimeAgo } from '../components/TimeAgo'
-import { AccountBalance, LedgerBalance } from '../components/AccountBalance'
-import { PartialBadge } from '../components/PartialBadge'
-import { accountHoldingsHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
-import { useAssetsStore } from '../store/assetsStore'
-import type { Account } from '../types/account'
-import { assetKindLabel } from '../types/asset'
 import { AccountHoldings } from '../components/AccountHoldings'
+import { AccountFigure } from '../components/accounts/AccountFigure'
+import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
+import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
+import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
+import { AmountDisplay } from '../components/AmountDisplay'
+import { AttentionLink } from '../components/AttentionLink'
+import { BackLink } from '../components/BackLink'
+import { DateDisplay } from '../components/DateDisplay'
+import { ReportedHoldings } from '../components/HoldingSources'
+import { PageHeader } from '../components/PageHeader'
+import { PriceDate } from '../components/PriceDate'
+import { Stat, Stats } from '../components/Stats'
+import { SyncStatusPill } from '../components/SyncStatusPill'
+import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
+import { priceDigits } from '../lib/money'
+import { useAssetsStore } from '../store/assetsStore'
+import { useScopeStore } from '../store/scopeStore'
+import { type Account, accountTypeLabel } from '../types/account'
+import { assetKindLabel } from '../types/asset'
 import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
@@ -25,7 +37,7 @@ export function AccountActivityPage({ view }: { view: View['kind'] }) {
     return (
       <>
         <BackLink to="/accounts" label="Accounts" />
-        <p role="alert" className="mt-4 text-sm text-loss">Invalid account.</p>
+        <p role="alert" className="note note-error">Invalid account.</p>
       </>
     )
   }
@@ -40,8 +52,12 @@ function positiveID(value: string | undefined) {
 }
 
 function AccountActivity({ accountId, view }: { accountId: number; view: View }) {
+  const navigate = useNavigate()
   const [load, setLoad] = useState<AccountLoad>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  // Goes up when an action here changed what the open tab lists.
+  const [version, setVersion] = useState(0)
+  const [action, setAction] = useState<AccountAction | null>(null)
 
   useEffect(() => {
     let active = true
@@ -56,9 +72,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       <>
         <BackLink to="/accounts" label="Accounts" />
         {load.status === 'loading' ? (
-          <p role="status" className="mt-4 text-sm text-sub">Loading account…</p>
+          <p role="status" className="text-sub">Loading account…</p>
         ) : (
-          <div role="alert" className="note note-error mt-4">
+          <div role="alert" className="note note-error">
             Could not load this account.{' '}
             <button type="button" className="min-h-10 font-medium underline" onClick={() => {
               setLoad({ status: 'loading' })
@@ -73,82 +89,108 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const { account } = load
   const refreshAccount = () => setAttempt((previous) => previous + 1)
   const transactionsPath = accountTransactionsHref(account.id)
-  if ((view.kind === 'holdings' || view.kind === 'asset') && !isBrokerage(account)) return <Navigate to={transactionsPath} replace />
+  const brokerage = isBrokerage(account)
+  if ((view.kind === 'holdings' || view.kind === 'asset') && !brokerage) return <Navigate to={transactionsPath} replace />
+
+  const dialog = action && (
+    <AccountDialog
+      account={account}
+      action={action}
+      onClose={() => setAction(null)}
+      onChange={() => {
+        refreshAccount()
+        setVersion((previous) => previous + 1)
+      }}
+      onDeleted={() => navigate('/accounts')}
+    />
+  )
+  const main = brokerage
+    ? <button type="button" onClick={() => setAction('trade')} className="btn btn-primary"><ChartLine size={16} /> Record trade</button>
+    : <button type="button" onClick={() => setAction('balance')} className="btn btn-primary"><Wallet size={16} /> Update balance</button>
+
   if (view.kind === 'asset') {
     return view.assetId === null ? (
       <>
         <BackLink to={accountHoldingsHref(account.id)} label="Holdings" />
-        <p role="alert" className="mt-4 text-sm text-loss">Invalid asset.</p>
+        <p role="alert" className="note note-error">Invalid asset.</p>
       </>
-    ) : <AssetActivity key={view.assetId} account={account} assetId={view.assetId} refreshAccount={refreshAccount} />
+    ) : (
+      <>
+        <AssetActivity key={view.assetId} account={account} assetId={view.assetId} version={version} refreshAccount={refreshAccount}>{main}</AssetActivity>
+        {dialog}
+      </>
+    )
   }
 
   return (
     <>
       <BackLink to="/accounts" label="Accounts" />
       <section aria-label={`Account ${account.name}`}>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <PageTitle key={view.kind} title={account.name} />
-          {view.kind !== 'holdings' && !account.holdings_pending && (
-            <div className="flex flex-wrap items-center gap-1.5 text-sm text-sub">
-              <span>Balance</span>
-              <div aria-label="Account balance" className="font-semibold text-ink">
-                <LedgerBalance account={account} />
-              </div>
-              {!account.balance_complete && <PartialBadge />}
-            </div>
-          )}
-        </div>
-        <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-line text-sm">
-          <NavLink end to={transactionsPath} className={viewLink}>Transactions</NavLink>
-          {isBrokerage(account) && <NavLink to={accountHoldingsHref(account.id)} className={viewLink}>Holdings</NavLink>}
-          {view.kind === 'reconciliation' && (
-            <NavLink to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</NavLink>
-          )}
+        <PageHeader
+          key={view.kind}
+          focus
+          title={account.name}
+          sub={[accountTypeLabel(account.account_type), account.last_four && `••${account.last_four}`, !account.is_active && 'Inactive'].filter(Boolean).join(' · ')}
+        >
+          <button type="button" onClick={() => setAction('import')} className="btn"><Upload size={16} /> Import</button>
+          {main}
+          <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} />
+        </PageHeader>
+        <Standing account={account} />
+        <nav aria-label="Account views" className="tabbar my-4">
+          <NavLink end to={transactionsPath}>Transactions</NavLink>
+          {brokerage && <NavLink to={accountHoldingsHref(account.id)}>Holdings</NavLink>}
+          <NavLink to={accountReconciliationHref(account.id)}>Reconciliation</NavLink>
         </nav>
-        {view.kind !== 'reconciliation' && (
-          <Link to={`${transactionsPath}/reconciliation`} className={`mb-3 flex min-h-10 flex-wrap items-center gap-x-2 rounded-md px-3 py-2 text-sm ${account.needs_attention ? 'bg-warn-wash text-warn' : 'bg-muted text-sub'}`}>
-            <span className="font-medium">Reconciliation</span>
-            {account.last_observed_balance != null && (
-              account.card_balance
-                ? <span>Bank reported <AccountBalance liability balance={account.last_observed_balance} currency={account.currency} /> {account.last_observed_at && <TimeAgo when={account.last_observed_at} />}</span>
-                : <span className="wrap-anywhere">{isBrokerage(account) ? 'Reported cash' : 'Reported'} {account.last_observed_balance} {account.currency}</span>
-            )}
-            {account.balance_unconfirmed && <span>Missing report · unverified</span>}
-            <span className="font-medium underline">{account.needs_attention
-              ? 'Review differences'
-              : account.statement_status === 'unverified'
-                ? (account.card_balance?.statement_day ? 'Statement confirmed · ' + account.card_balance.statement_day : 'Statement not verified')
-                : account.last_observed_at && !account.balance_unconfirmed && !account.holdings_notice
-                ? `Matched · ${account.last_observed_at.slice(0, 10)}`
-                : 'View history'}</span>
-          </Link>
-        )}
       </section>
-      {view.kind === 'transactions' && <TransactionsPage scope={{ account, refreshAccount }} />}
+      {view.kind === 'transactions' && <TransactionsPage scope={{ account, version, refreshAccount }} />}
       {view.kind === 'holdings' && <AccountHoldings account={account} refreshAccount={refreshAccount} />}
-      {view.kind === 'reconciliation' && <ReconciliationPage key={account.id} account={account} refreshAccount={refreshAccount} />}
+      {view.kind === 'reconciliation' && <ReconciliationPage key={version} account={account} refreshAccount={refreshAccount} />}
+      {dialog}
     </>
   )
 }
 
-const viewLink = 'inline-flex min-h-11 items-center border-b-2 border-transparent font-medium text-sub hover:text-accent-hover aria-[current=page]:border-accent aria-[current=page]:text-accent focus-visible:outline-2 focus-visible:outline-accent'
-
-function BackLink({ to, label }: { to: string; label: string }) {
+// Standing is what the account holds now and how far that can be trusted.
+function Standing({ account }: { account: Account }) {
+  const householdId = useScopeStore((s) => s.householdId)
   return (
-    <Link to={to} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-sm text-sub hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-accent">
-      <ArrowLeft size={14} aria-hidden="true" /> Back to {label}
-    </Link>
+    <div className="card card-pad flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+      <div className="min-w-0">
+        <div className="text-[0.8125rem] text-sub">Current balance</div>
+        <div aria-label="Account balance" className="mt-1 text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2rem]">
+          <AccountFigure account={account} />
+        </div>
+        <PriceDate value={account.holdings_pending ? undefined : account.prices_from} label="Oldest price" />
+        <ReportedProvenance account={account} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Checked account={account} />
+        {account.last_sync_status === null ? <span className="badge">Manual</span> : <SyncStatusPill account={account} />}
+        {householdId != null && <AccountVisibilityChip accountID={account.id} householdID={householdId} />}
+      </div>
+    </div>
   )
 }
 
-function PageTitle({ title }: { title: string }) {
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { heading.current?.focus({ preventScroll: true }) }, [title])
-  return <h1 ref={heading} tabIndex={-1} className="wrap-anywhere text-2xl font-semibold text-ink focus:outline-none">{title}</h1>
+// Checked says how the ledger compares with the last report.
+function Checked({ account: a }: { account: Account }) {
+  if (a.needs_attention) return <AttentionLink account={a} />
+  if (a.balance_unconfirmed) return <span className="badge badge-warn">Missing report · unverified</span>
+  if (a.statement_status === 'unverified') {
+    return <span className="badge">{a.card_balance?.statement_day ? `Statement confirmed · ${a.card_balance.statement_day}` : 'Statement not verified'}</span>
+  }
+  if (!a.last_observed_at || a.holdings_notice) return null
+  return <span className="badge badge-gain">Matched · {a.last_observed_at.slice(0, 10)}</span>
 }
 
-function AssetActivity({ account, assetId, refreshAccount }: { account: Account; assetId: number; refreshAccount: () => void }) {
+function AssetActivity({ account, assetId, version, refreshAccount, children }: {
+  account: Account
+  assetId: number
+  version: number
+  refreshAccount: () => void
+  children: ReactNode
+}) {
   const { assets, loaded, error, fetch } = useAssetsStore()
   const position = account.positions?.find((item) => item.asset_id === assetId)
   const asset = position ?? assets.find((item) => item.id === assetId)
@@ -160,23 +202,39 @@ function AssetActivity({ account, assetId, refreshAccount }: { account: Account;
     <>
       <BackLink to={accountHoldingsHref(account.id)} label="Holdings" />
       {asset ? (
-        <>
-          <PageTitle title={asset.symbol} />
-          <p className="mb-4 mt-1 text-sm text-sub">
-            {asset.display_name && asset.display_name !== asset.symbol ? `${asset.display_name} · ` : ''}
-            {assetKindLabel(asset.kind)} · {account.name}
-          </p>
-          <TransactionsPage scope={{ account, assetId, refreshAccount }} />
-        </>
+        <div className="space-y-4">
+          <PageHeader
+            focus
+            title={asset.symbol}
+            sub={[asset.display_name !== asset.symbol && asset.display_name, assetKindLabel(asset.kind), account.name].filter(Boolean).join(' · ')}
+          >
+            {children}
+          </PageHeader>
+          {position && (
+            <div className="card card-pad">
+              <Stats label="Holding">
+                <Stat label="Value">{position.value === null ? 'No price yet' : <AmountDisplay amount={position.value} currency={account.currency} />}</Stat>
+                <Stat label="Quantity">{position.quantity}</Stat>
+                {position.price && (
+                  <Stat label={<>Price{position.price_as_of && <> · <DateDisplay value={position.price_as_of} /></>}</>}>
+                    <AmountDisplay amount={position.price} currency={account.currency} fractionDigits={priceDigits(position.price)} />
+                  </Stat>
+                )}
+              </Stats>
+            </div>
+          )}
+          <ReportedHoldings account={account} assetId={assetId} refreshAccount={refreshAccount} />
+          <TransactionsPage scope={{ account, assetId, version, refreshAccount }} />
+        </div>
       ) : loaded ? (
-        <p role="alert" className="mt-4 text-sm text-loss">Asset not found.</p>
+        <p role="alert" className="note note-error">Asset not found.</p>
       ) : error ? (
-        <div role="alert" className="mt-4 text-sm text-loss">
+        <div role="alert" className="note note-error">
           Could not load this asset.{' '}
           <button type="button" className="min-h-10 font-medium underline" onClick={() => { void fetch() }}>Try again</button>
         </div>
       ) : (
-        <p role="status" className="mt-4 text-sm text-sub">Loading asset…</p>
+        <p role="status" className="text-sub">Loading asset…</p>
       )}
     </>
   )

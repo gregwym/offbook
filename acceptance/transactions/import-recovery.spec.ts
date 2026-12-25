@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Failed-import recovery journey (#639): a statement with one unreadable row
 // past the first screen of the preview shows that row and says it is skipped;
@@ -79,7 +80,7 @@ test.describe('import recovery', () => {
 })
 
 async function openImport(page: Page) {
-  await page.getByRole('button', { name: 'Import transactions' }).first().click()
+  await accountAction(page, 'Import transactions')
   await page.locator('select').first().selectOption({ label: 'Recov Checking' })
 }
 

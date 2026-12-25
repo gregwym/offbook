@@ -13,7 +13,7 @@ type FormProps = {
   onClose: () => void
   onSubmit: (input: CreateAccountInput | UpdateAccountInput) => Promise<void>
   // Edit mode only: the account's Delete, kept out of the row (#657).
-  onDelete?: () => Promise<void>
+  onDelete?: () => void
 }
 
 // Single form used for both create and edit.
@@ -96,11 +96,9 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         {onDelete && (
           <button
             type="button"
-            onClick={() => {
-              void onDelete().catch((err) => setError(errMsg(err)))
-            }}
+            onClick={onDelete}
             disabled={submitting}
-            className="btn btn-ghost btn-quiet-danger mr-auto"
+            className="btn btn-ghost btn-quiet-danger mr-auto shrink-0 grow-0! basis-auto!"
           >
             <Trash2 size={14} aria-hidden="true" /> Delete account
           </button>

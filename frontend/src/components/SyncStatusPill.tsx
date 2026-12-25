@@ -40,7 +40,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
     return (
       <Link
         to={RECONNECT_PATH}
-        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline ${tone}`}
+        className={`badge hover:underline ${tone}`}
         title="This bank stopped syncing until you sign in again. Reauthorize it in Settings."
       >
         <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(status)}`} />
@@ -53,12 +53,12 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
 
   return (
     <div className="inline-flex flex-col items-start gap-1">
-      <div className="inline-flex items-center">
+      <div className="inline-flex items-center gap-1">
         <button
           type="button"
           disabled={!expandable}
           onClick={() => expandable && setOpen((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${tone} ${expandable ? 'cursor-pointer hover:brightness-95' : 'cursor-default'}`}
+          className={`badge ${tone} ${expandable ? 'hover:underline' : 'cursor-default'}`}
           aria-expanded={expandable ? open : undefined}
         >
           <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(status)}`} />
@@ -72,7 +72,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
         )}
       </div>
       {expandable && open && (
-        <div className={`max-w-xs wrap-anywhere whitespace-pre-wrap rounded-md border px-2 py-1 text-xs ${notice ? 'border-warn/30 bg-warn-wash text-warn' : 'border-loss/30 bg-loss-wash text-loss'}`}>
+        <div className={`note max-w-xs wrap-anywhere whitespace-pre-wrap ${notice ? 'note-warn' : 'note-error'}`}>
           {notice || account.last_sync_error}
         </div>
       )}
@@ -114,7 +114,7 @@ function pillTone(status: NonNullable<Account['last_sync_status']>): string {
     case 'reauth_required':
       return 'badge-warn'
     case 'never':
-      return 'text-body'
+      return ''
   }
 }
 

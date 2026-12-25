@@ -91,6 +91,7 @@ export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
   quantity: string
   balance_unconfirmed?: boolean
   value: string | null
+  price?: string
   price_as_of?: string
 }
 

@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
-import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
+import { chooseAccountAction, expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import { AccountsPage } from './AccountsPage'
 
 describe('AccountsPage smoke', () => {
@@ -26,10 +26,10 @@ describe('AccountsPage smoke', () => {
       ], total: 2,
     })))
     renderPage(<AccountsPage />)
-    const old = (await screen.findByText('Old brokerage')).closest('tr')!
+    const old = (await screen.findByText('Old brokerage')).closest<HTMLElement>('[role=row]')!
     expect(old).toHaveTextContent(/\$550\.00\s*Oldest price Jan 5/)
     expect(within(old).queryByText('partial')).toBeNull()
-    expect(screen.getByText('New brokerage').closest('tr')!).not.toHaveTextContent('Oldest price')
+    expect(screen.getByText('New brokerage').closest('[role=row]')!).not.toHaveTextContent('Oldest price')
   })
 
   it('keeps a card with no reports unverified', async () => {
@@ -37,9 +37,8 @@ describe('AccountsPage smoke', () => {
       data: [{ ...fx.account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: null, last_observed_at: null, card_balance: { posted: null, pending: '-3' }, balance: '9876', balance_complete: false }], total: 1,
     })))
     renderPage(<AccountsPage />)
-    expect(await screen.findByText('Statement not verified')).toBeVisible()
-    expect(screen.queryByText(/Review differences/)).toBeNull()
-    expect(screen.getByText('Balance unknown')).toBeVisible()
+    expect(await screen.findByText('Balance unknown')).toBeVisible()
+    expect(screen.queryByText(/Difference of|differ|Review the reported/)).toBeNull()
     expect(screen.getByText('Bank balance unavailable')).toBeVisible()
     expect(screen.queryByText(/9,876/)).toBeNull()
   })
@@ -53,11 +52,11 @@ describe('AccountsPage smoke', () => {
       ], total: 2,
     })))
     renderPage(<AccountsPage />)
-    const portfolio = (await screen.findByRole('link', { name: 'Portfolio' })).closest('tr')!
+    const portfolio = (await screen.findByRole('link', { name: 'Portfolio' })).closest<HTMLElement>('[role=row]')!
     expect(portfolio).toHaveTextContent('Partial report')
     fireEvent.click(within(portfolio).getAllByRole('button', { name: 'Holdings not updated' })[0])
     expect(portfolio).toHaveTextContent('SYN: conflicting quantities.')
-    const card = screen.getByRole('link', { name: 'Card' }).closest('tr')!
+    const card = screen.getByRole('link', { name: 'Card' }).closest('[role=row]')!
     expect(card).toHaveTextContent(/Reported .+ by your bank/)
     expect(card).not.toHaveTextContent(/Holdings not updated|errors|SYN/)
   })
@@ -96,7 +95,7 @@ describe('AccountsPage smoke', () => {
       data: [{ ...fx.account1, name: 'Brokerage', account_type: 'investment', balance: '0', balance_complete: false, holdings_pending: true }], total: 1,
     })))
     renderPage(<AccountsPage />)
-    const row = (await screen.findByText('Holdings unavailable.')).closest('tr')!
+    const row = (await screen.findByText('Holdings unavailable.')).closest<HTMLElement>('[role=row]')!
     expect(within(row).getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/1/holdings')
     expect(within(row).getByRole('link', { name: 'Check connection' })).toHaveAttribute('href', '/settings#linked-institutions')
   })
@@ -106,7 +105,7 @@ describe('AccountsPage smoke', () => {
       data: [{ ...fx.account1, name: 'Brokerage', account_type: 'investment', balance: '280', balance_complete: false, unpriced_assets: [] }], total: 1,
     })))
     renderPage(<AccountsPage />)
-    const row = (await screen.findByRole('link', { name: 'Brokerage' })).closest('tr')!
+    const row = (await screen.findByRole('link', { name: 'Brokerage' })).closest<HTMLElement>('[role=row]')!
     expect(within(row).getByText('balances unconfirmed')).toBeVisible()
     expect(row).toHaveTextContent('280.00')
   })
@@ -133,7 +132,7 @@ describe('AccountsPage smoke', () => {
       ),
     )
     renderPage(<AccountsPage />)
-    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('tr') as HTMLElement
+    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('[role=row]')
     expect(await row('Mine')).toHaveTextContent(/Reported .+ by you/)
     expect(await row('Linked')).toHaveTextContent(/Reported .+ by your bank/)
     expect(await row('Imported')).toHaveTextContent(/Reported .+ from your statement/)
@@ -159,7 +158,7 @@ describe('AccountsPage smoke', () => {
       ),
     )
     renderPage(<AccountsPage />)
-    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('tr') as HTMLElement
+    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('[role=row]')
     expect(await row('Today')).toHaveTextContent('Reported just now by you')
     expect(await row('Matched')).toHaveTextContent(/You reported \$1,000\.00 for Aug 30/)
     expect(await row('Mismatch')).toHaveTextContent(/You reported \$1,100\.00 for Aug 30/)
@@ -178,7 +177,7 @@ describe('AccountsPage smoke', () => {
       total: 1,
     })))
     renderPage(<AccountsPage />)
-    expect((await screen.findByRole('link', { name: 'Brokerage' })).closest('tr')!).toHaveTextContent('No price yet: VTI')
+    expect((await screen.findByRole('link', { name: 'Brokerage' })).closest('[role=row]')!).toHaveTextContent('No price yet: VTI')
   })
 
   // #655: grouped by kind with exact subtotals and a net-worth summary;
@@ -210,7 +209,7 @@ describe('AccountsPage smoke', () => {
     expect(screen.getByLabelText('Cash total')).toHaveTextContent(/^\$23,092\.30$/)
     expect(screen.getByLabelText('Credit cards total')).toHaveTextContent(/^−\$12,321\.70$/)
     expect(screen.getByLabelText('Loans total')).toHaveTextContent(/^−\$100\.00$/)
-    const row = (name: string) => screen.getByRole('link', { name }).closest('tr')
+    const row = (name: string) => screen.getByRole('link', { name }).closest('[role=row]')
     expect(row('Visa')).toHaveTextContent('−$12,341.70')
     expect(row('Loan')).toHaveTextContent('−$100.00')
     expect(row('Overpaid')).toHaveTextContent('$20.00 credit')
@@ -219,7 +218,7 @@ describe('AccountsPage smoke', () => {
     expect(screen.getByLabelText('Investments total')).toHaveTextContent('$1,200.00')
     expect(within(screen.getByRole('rowgroup', { name: 'Cash' })).getByText('Rainy day')).toBeTruthy()
     expect(screen.getByText('Inactive')).toBeTruthy()
-    expect(await screen.findAllByText('Chase')).not.toHaveLength(0)
+    await waitFor(() => expect(row('Visa')).toHaveTextContent('Chase'))
     expect(screen.queryByText('ins_3')).toBeNull()
     expect(screen.queryByText('manual')).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Active' })).toBeNull()
@@ -269,37 +268,33 @@ describe('AccountsPage smoke', () => {
     expect(screen.getByRole('link', { name: 'Wallet' })).toHaveAttribute('href', '/accounts/5/holdings')
 
     expect(screen.queryByRole('button', { name: /delete/i })).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: 'Last 4' })).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: 'Sync' })).toBeNull()
-    // Every row action names its account.
-    expect(screen.getAllByRole('button', { name: 'Edit QAM Card' }).length).toBeGreaterThan(0)
 
     let deleted = false
     server.use(http.delete('/api/v1/accounts/:id', () => { deleted = true; return new HttpResponse(null, { status: 204 }) }))
-    const confirm = window.confirm
-    window.confirm = () => true
-    try {
-      fireEvent.click(screen.getAllByRole('button', { name: 'Edit QAM Card' })[0])
-      const dialog = await screen.findByRole('dialog')
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete account' }))
-      await waitFor(() => expect(deleted).toBe(true))
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    } finally {
-      window.confirm = confirm
-    }
+    chooseAccountAction('QAM Card', 'Edit account')
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete account' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Delete this account?' })
+    expect(deleted).toBe(false)
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(deleted).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('keeps Last 4 and Sync when some account has them', async () => {
+  it('says how each account is updated and which one it is', async () => {
     server.use(
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({
-          data: [{ ...fx.account1, plaid_item_id: 'item-1', last_sync_status: 'ok', last_synced_at: new Date().toISOString() }],
-          total: 1,
+          data: [
+            { ...fx.account1, id: 1, name: 'Linked', last_four: '4821', plaid_item_id: 'item-1', last_sync_status: 'ok', last_synced_at: new Date().toISOString() },
+            { ...fx.account1, id: 2, name: 'Typed', last_four: null, last_sync_status: null },
+          ],
+          total: 2,
         })),
     )
     renderPage(<AccountsPage />)
-    expect(await screen.findByRole('columnheader', { name: 'Last 4' })).toBeTruthy()
-    expect(screen.getByRole('columnheader', { name: 'Sync' })).toBeTruthy()
+    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('[role=row]')
+    expect(await row('Linked')).toHaveTextContent(/••4821.*Synced just now/)
+    expect(await row('Typed')).toHaveTextContent('Manual')
   })
 
   // #697: the reason is visible text (no hover-only title), the link's name
@@ -319,12 +314,11 @@ describe('AccountsPage smoke', () => {
       ),
     )
     renderPage(<AccountsPage />)
-    const one = await screen.findByRole('link', { name: /needs attention.*Difference of \$20\.37.*review in Reconciliation/ })
+    const one = await screen.findByRole('link', { name: 'Difference of $20.37' })
     expect(one).toHaveAttribute('href', '/accounts/1/reconciliation')
     expect(one).not.toHaveAttribute('title')
-    expect(one.className).toContain('min-h-10')
-    expect(screen.getByRole('link', { name: /3 balances differ/ })).toHaveAttribute('href', '/accounts/2/reconciliation')
-    expect(screen.getByRole('link', { name: /Review the reported balance/ })).toHaveAttribute('href', '/accounts/3/reconciliation')
-    expect(screen.getAllByRole('link', { name: /needs attention/ })).toHaveLength(3)
+    expect(screen.getByRole('link', { name: '3 balances differ' })).toHaveAttribute('href', '/accounts/2/reconciliation')
+    expect(screen.getByRole('link', { name: 'Review the reported balance' })).toHaveAttribute('href', '/accounts/3/reconciliation')
+    expect(within(screen.getByRole('link', { name: 'Fine' }).closest<HTMLElement>('[role=row]')!).getAllByRole('link')).toHaveLength(1)
   })
 })

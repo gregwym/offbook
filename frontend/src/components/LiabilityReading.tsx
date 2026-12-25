@@ -7,7 +7,7 @@ import { liabilityReading } from '../lib/liabilityEntry'
 export function LiabilityReading({ id, entered, currency }: { id?: string; entered: string; currency: string }) {
   const r = liabilityReading(entered)
   return (
-    <span id={id} aria-live="polite" className="mt-1 block text-[11px] text-sub">
+    <span id={id} aria-live="polite" className="mt-1 block text-xs text-sub">
       {r?.kind === 'owed' ? (
         <>
           You owe <AmountDisplay amount={r.amount} currency={currency} className="font-medium text-body" />.

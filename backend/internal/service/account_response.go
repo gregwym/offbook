@@ -91,5 +91,7 @@ type AccountPosition struct {
 	DisplayName    *string          `json:"display_name,omitempty"`
 	Quantity       decimal.Decimal  `json:"quantity"`
 	Value          *decimal.Decimal `json:"value"`
-	PriceAsOf      *time.Time       `json:"price_as_of,omitempty"`
+	// Price is Value for one unit. Absent when the value needed no price.
+	Price     *decimal.Decimal `json:"price,omitempty"`
+	PriceAsOf *time.Time       `json:"price_as_of,omitempty"`
 }

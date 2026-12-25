@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { AccountsPage } from '../pages/AccountsPage'
 import { account1 } from '../test/fixtures'
 import { server } from '../test/server'
-import { renderPage, resetStores } from '../test/testUtils'
+import { chooseAccountAction, renderPage, resetStores } from '../test/testUtils'
 
 describe('Update balance (#504)', () => {
   beforeEach(() => {
@@ -25,7 +25,8 @@ describe('Update balance (#504)', () => {
       }),
     )
     renderPage(<AccountsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Update balance for Checking' }))
+    await screen.findByRole('link', { name: 'Checking' })
+    chooseAccountAction('Checking', 'Update balance')
 
     const input = screen.getByLabelText('Balance (USD)')
     expect(input).toHaveValue('1234.56')
@@ -57,7 +58,8 @@ describe('Update balance (#504)', () => {
       }),
     )
     renderPage(<AccountsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Update balance for Checking' }))
+    await screen.findByRole('link', { name: 'Checking' })
+    chooseAccountAction('Checking', 'Update balance')
     fireEvent.change(screen.getByLabelText('Balance (USD)'), { target: { value: '1000' } })
     fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-05-31' } })
     expect(screen.getByLabelText('As of')).toHaveAccessibleDescription(/Transactions after that date stay as they are/)
@@ -82,7 +84,8 @@ describe('Update balance (#504)', () => {
         })),
     )
     renderPage(<AccountsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Update balance for Checking' }))
+    await screen.findByRole('link', { name: 'Checking' })
+    chooseAccountAction('Checking', 'Update balance')
     fireEvent.change(screen.getByLabelText('Balance (USD)'), { target: { value: '1100' } })
     fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-05-31' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
@@ -110,7 +113,8 @@ describe('Update balance (#504)', () => {
       }),
     )
     renderPage(<AccountsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Update balance for Visa' }))
+    await screen.findByRole('link', { name: 'Visa' })
+    chooseAccountAction('Visa', 'Update balance')
 
     const input = screen.getByLabelText('Amount owed (USD)')
     expect(input).toHaveValue('450')
@@ -130,7 +134,8 @@ describe('Update balance (#504)', () => {
       ),
     )
     renderPage(<AccountsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Update balance for Checking' }))
+    await screen.findByRole('link', { name: 'Checking' })
+    chooseAccountAction('Checking', 'Update balance')
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('must not be in the future'))
     expect(screen.getByRole('button', { name: 'Save balance' })).toBeEnabled()
@@ -143,6 +148,7 @@ describe('Update balance (#504)', () => {
       ),
     )
     renderPage(<AccountsPage />)
-    expect(await screen.findByRole('button', { name: 'Update balance for Checking' })).toBeEnabled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage Checking' }))
+    expect(screen.getByRole('menuitem', { name: 'Update balance' })).toBeEnabled()
   })
 })

@@ -52,20 +52,20 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
         type="button"
         onClick={() => void toggle()}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-body hover:bg-muted"
+        className="flex min-h-11 w-full items-center justify-between rounded-lg px-4 py-3 font-medium hover:bg-canvas"
       >
         <span>Holder and account numbers</span>
         <span className="text-xs text-sub">{expanded ? 'Hide' : 'Show'}</span>
       </button>
       {expanded && (
         <div className="space-y-3 border-t border-line px-4 py-3">
-          {!saved && !error && <div className="text-sm text-sub">Loading…</div>}
-          {error && <div role="alert" className="text-sm text-loss">{error}</div>}
+          {!saved && !error && <div className="text-sub">Loading…</div>}
+          {error && <div role="alert" className="note note-error">{error}</div>}
           {saved && (
             <>
               {FIELDS.map(([field, label]) => (
                 <div key={field}>
-                  <label htmlFor={`identity-${field}`} className="mb-1 block text-xs font-medium text-sub">
+                  <label htmlFor={`identity-${field}`} className="field-label mb-1">
                     {label}
                   </label>
                   <div className="flex items-stretch gap-2">
@@ -75,7 +75,7 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
                       value={edits[field] ?? saved[field]}
                       onChange={(e) => setEdits({ ...edits, [field]: e.target.value })}
                       autoComplete="off"
-                      className="input input-sm min-w-0 flex-1"
+                      className="input min-w-0 flex-1"
                     />
                     <button
                       type="button"

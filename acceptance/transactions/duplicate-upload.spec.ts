@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for duplicate statement upload (Daily Driver charter): re-uploading the
 // same CSV previews as all-duplicate with nothing importable, and an overlapping
@@ -56,7 +57,7 @@ test.describe('duplicate statement upload', () => {
 })
 
 async function openImport(page: Page) {
-  await page.getByRole('button', { name: 'Import transactions' }).first().click()
+  await accountAction(page, 'Import transactions')
   await page.locator('select').first().selectOption({ label: 'Dup Checking' })
 }
 

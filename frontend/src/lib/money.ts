@@ -24,6 +24,14 @@ export function moneyText(amount: string, currency?: string): string {
   return (negative ? '−' : '') + whole + rest
 }
 
+// priceDigits keeps a price under a dollar readable.
+export const priceDigits = (price: string): number => num(price) >= 1 ? 2 : num(price) >= 0.01 ? 4 : 8
+
+// exactDigits keeps every decimal an amount carries, for checks where a small
+// difference matters. Money keeps its cents.
+export const exactDigits = (amount: string, currency: string): number =>
+  Math.max(CURRENCY_SYMBOL[currency] ? FRACTION[currency] ?? 2 : 0, (amount.split('.')[1] ?? '').replace(/0+$/, '').length)
+
 // num is for drawing only: bar heights, line points and shares. Text shows the exact string.
 export const num = (s: string): number => Number.parseFloat(s) || 0
 
