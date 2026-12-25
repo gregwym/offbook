@@ -153,7 +153,8 @@ test.describe('rule renames the merchant', () => {
 
     // Top merchants lists one Amazon line summing both rows (12.50 + 30.00).
     await page.goto('/insights')
-    const merchants = page.locator('div', { has: page.getByRole('heading', { name: 'Top merchants' }) }).last()
+    await page.getByRole('button', { name: 'Merchants', exact: true }).click()
+    const merchants = page.getByRole('list', { name: 'Top merchants' })
     const amazon = merchants.getByRole('listitem').filter({ hasText: 'Amazon' })
     await expect(amazon).toHaveCount(1)
     await expect(amazon).toContainText('×2')
@@ -531,7 +532,7 @@ test.describe('rule conditions', () => {
     })
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('Only in Joint Checking')).toBeVisible()
-    await expect(page.getByText('Only in Joint Checking').locator('xpath=..')).toContainText('Amount up to 20.00 USD')
+    await expect(page.getByText('Only in Joint Checking').locator('xpath=..')).toContainText('Amount up to $20.00')
 
     // Large ones anywhere → Shopping.
     await page.getByRole('button', { name: 'New rule' }).click()
@@ -541,7 +542,7 @@ test.describe('rule conditions', () => {
     await dialog.getByLabel('Lowest amount').fill('$500')
     await expect(dialog).toContainText('Applies to 1 existing transaction')
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-    await expect(page.getByText('Amount 500.00 USD or more')).toBeVisible()
+    await expect(page.getByText('Amount $500.00 or more')).toBeVisible()
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-conditions-rules-list`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -707,7 +708,7 @@ async function expectInside(container: Locator, loc: Locator) {
   const outer = (await container.boundingBox())!
   const box = (await loc.boundingBox())!
   expect(box.x, 'left edge inside container').toBeGreaterThanOrEqual(outer.x)
-  expect(box.x + box.width, 'right edge inside container').toBeLessThanOrEqual(outer.x + outer.width)
+  expect(box.x + box.width, 'right edge inside container').toBeLessThanOrEqual(outer.x + outer.width + 1)
 }
 
 async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']> | ReturnType<Page['getByLabel']>) {

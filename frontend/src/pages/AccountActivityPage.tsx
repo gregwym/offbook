@@ -25,7 +25,7 @@ export function AccountActivityPage({ view }: { view: View['kind'] }) {
     return (
       <>
         <BackLink to="/accounts" label="Accounts" />
-        <p role="alert" className="mt-4 text-sm text-red-700">Invalid account.</p>
+        <p role="alert" className="mt-4 text-sm text-loss">Invalid account.</p>
       </>
     )
   }
@@ -56,9 +56,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       <>
         <BackLink to="/accounts" label="Accounts" />
         {load.status === 'loading' ? (
-          <p role="status" className="mt-4 text-sm text-gray-500">Loading account…</p>
+          <p role="status" className="mt-4 text-sm text-sub">Loading account…</p>
         ) : (
-          <div role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div role="alert" className="note note-error mt-4">
             Could not load this account.{' '}
             <button type="button" className="min-h-10 font-medium underline" onClick={() => {
               setLoad({ status: 'loading' })
@@ -78,7 +78,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
     return view.assetId === null ? (
       <>
         <BackLink to={accountHoldingsHref(account.id)} label="Holdings" />
-        <p role="alert" className="mt-4 text-sm text-red-700">Invalid asset.</p>
+        <p role="alert" className="mt-4 text-sm text-loss">Invalid asset.</p>
       </>
     ) : <AssetActivity key={view.assetId} account={account} assetId={view.assetId} refreshAccount={refreshAccount} />
   }
@@ -90,16 +90,16 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <PageTitle key={view.kind} title={account.name} />
           {view.kind !== 'holdings' && !account.holdings_pending && (
-            <div className="flex flex-wrap items-center gap-1.5 text-sm text-gray-600">
+            <div className="flex flex-wrap items-center gap-1.5 text-sm text-sub">
               <span>Balance</span>
-              <div aria-label="Account balance" className="font-semibold text-gray-900">
+              <div aria-label="Account balance" className="font-semibold text-ink">
                 <LedgerBalance account={account} />
               </div>
               {!account.balance_complete && <PartialBadge />}
             </div>
           )}
         </div>
-        <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-gray-200 text-sm">
+        <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-line text-sm">
           <NavLink end to={transactionsPath} className={viewLink}>Transactions</NavLink>
           {isBrokerage(account) && <NavLink to={accountHoldingsHref(account.id)} className={viewLink}>Holdings</NavLink>}
           {view.kind === 'reconciliation' && (
@@ -107,7 +107,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           )}
         </nav>
         {view.kind !== 'reconciliation' && (
-          <Link to={`${transactionsPath}/reconciliation`} className={`mb-3 flex min-h-10 flex-wrap items-center gap-x-2 rounded-md px-3 py-2 text-sm ${account.needs_attention ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-600'}`}>
+          <Link to={`${transactionsPath}/reconciliation`} className={`mb-3 flex min-h-10 flex-wrap items-center gap-x-2 rounded-md px-3 py-2 text-sm ${account.needs_attention ? 'bg-warn-wash text-warn' : 'bg-muted text-sub'}`}>
             <span className="font-medium">Reconciliation</span>
             {account.last_observed_balance != null && (
               account.card_balance
@@ -132,11 +132,11 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   )
 }
 
-const viewLink = 'inline-flex min-h-11 items-center border-b-2 border-transparent font-medium text-gray-600 hover:text-indigo-700 aria-[current=page]:border-indigo-600 aria-[current=page]:text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600'
+const viewLink = 'inline-flex min-h-11 items-center border-b-2 border-transparent font-medium text-sub hover:text-accent-hover aria-[current=page]:border-accent aria-[current=page]:text-accent focus-visible:outline-2 focus-visible:outline-accent'
 
 function BackLink({ to, label }: { to: string; label: string }) {
   return (
-    <Link to={to} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-sm text-gray-600 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600">
+    <Link to={to} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-sm text-sub hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-accent">
       <ArrowLeft size={14} aria-hidden="true" /> Back to {label}
     </Link>
   )
@@ -145,7 +145,7 @@ function BackLink({ to, label }: { to: string; label: string }) {
 function PageTitle({ title }: { title: string }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus({ preventScroll: true }) }, [title])
-  return <h1 ref={heading} tabIndex={-1} className="wrap-anywhere text-2xl font-semibold text-gray-900 focus:outline-none">{title}</h1>
+  return <h1 ref={heading} tabIndex={-1} className="wrap-anywhere text-2xl font-semibold text-ink focus:outline-none">{title}</h1>
 }
 
 function AssetActivity({ account, assetId, refreshAccount }: { account: Account; assetId: number; refreshAccount: () => void }) {
@@ -162,21 +162,21 @@ function AssetActivity({ account, assetId, refreshAccount }: { account: Account;
       {asset ? (
         <>
           <PageTitle title={asset.symbol} />
-          <p className="mb-4 mt-1 text-sm text-gray-600">
+          <p className="mb-4 mt-1 text-sm text-sub">
             {asset.display_name && asset.display_name !== asset.symbol ? `${asset.display_name} · ` : ''}
             {assetKindLabel(asset.kind)} · {account.name}
           </p>
           <TransactionsPage scope={{ account, assetId, refreshAccount }} />
         </>
       ) : loaded ? (
-        <p role="alert" className="mt-4 text-sm text-red-700">Asset not found.</p>
+        <p role="alert" className="mt-4 text-sm text-loss">Asset not found.</p>
       ) : error ? (
-        <div role="alert" className="mt-4 text-sm text-red-700">
+        <div role="alert" className="mt-4 text-sm text-loss">
           Could not load this asset.{' '}
           <button type="button" className="min-h-10 font-medium underline" onClick={() => { void fetch() }}>Try again</button>
         </div>
       ) : (
-        <p role="status" className="mt-4 text-sm text-gray-500">Loading asset…</p>
+        <p role="status" className="mt-4 text-sm text-sub">Loading asset…</p>
       )}
     </>
   )

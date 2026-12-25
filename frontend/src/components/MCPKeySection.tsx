@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
 import { getMCPKeyStatus, issueMCPKey, mcpEndpoint, revokeMCPKey } from '../api/mcpKey'
 
-const button = 'rounded border border-gray-300 bg-surface px-3 py-2 text-sm font-medium hover:bg-gray-50 disabled:opacity-50'
+const button = 'btn'
 
 function NewKey({ value, onDone }: { value: string; onDone: () => void }) {
   const [visible, setVisible] = useState(false)
 
-  return <div className="space-y-2 rounded bg-gray-50 p-3 text-sm">
+  return <div className="note space-y-2">
     <label className="block">New key
       <input type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} readOnly value={value}
-        onFocus={(e) => e.target.select()} className="mt-1 w-full rounded border border-gray-300 px-2 py-1 font-mono" />
+        onFocus={(e) => e.target.select()} className="input input-sm mt-1 w-full font-mono" />
     </label>
     <p>This is the only time you can copy this key.</p>
     <div className="flex flex-wrap gap-2">
@@ -55,9 +55,9 @@ export function MCPKeySection() {
   }
 
   return <section aria-labelledby="mcp-heading" className="space-y-3">
-    <h2 id="mcp-heading" className="text-lg font-semibold text-gray-900">AI assistant access (MCP)</h2>
-    <div className="space-y-3 rounded-lg border border-gray-200 bg-surface p-4">
-      <p className="text-sm text-gray-600">An assistant with this key can read and change your records. Each change can be undone.</p>
+    <h2 id="mcp-heading" className="text-lg font-semibold text-ink">AI assistant access (MCP)</h2>
+    <div className="card card-pad space-y-3">
+      <p className="text-sm text-sub">An assistant with this key can read and change your records. Each change can be undone.</p>
       {active !== null && <>
         <p aria-live="polite" className="text-sm">{active ? 'Key active.' : 'No active key.'}</p>
         {active && <p className="text-sm">
@@ -71,7 +71,7 @@ export function MCPKeySection() {
         {key && <NewKey value={key} onDone={() => setKey('')} />}
       </>}
       {active === null && !error && <p aria-live="polite">Checking access…</p>}
-      {error && <div role="alert" className="text-sm text-red-700">{error} <button type="button" className={button} onClick={() => { setError(''); setAttempt(attempt + 1) }}>Check again</button></div>}
+      {error && <div role="alert" className="text-sm text-loss">{error} <button type="button" className={button} onClick={() => { setError(''); setAttempt(attempt + 1) }}>Check again</button></div>}
     </div>
   </section>
 }

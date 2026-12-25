@@ -180,9 +180,9 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           {scope
-            ? <h2 className="font-semibold text-gray-900">Transactions</h2>
-            : <h1 className="text-2xl font-semibold text-gray-900">Transactions</h1>}
-          <p className="mt-1 text-sm text-gray-500">{total} total</p>
+            ? <h2 className="font-semibold text-ink">Transactions</h2>
+            : <h1 className="text-2xl font-semibold text-ink">Transactions</h1>}
+          <p className="mt-1 text-sm text-sub">{total} total</p>
         </div>
         {scope?.assetId === undefined && (
           <div className="flex flex-wrap items-center gap-2">
@@ -201,26 +201,26 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               />
             )}
             {scopedAccount?.plaid_item_id && (
-              <button type="button" onClick={() => setDialog({ kind: 'sources' })} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline">
+              <button type="button" onClick={() => setDialog({ kind: 'sources' })} className="link min-h-10 px-2 text-sm">
                 Sources
               </button>
             )}
             <button
               type="button"
               onClick={() => setDialog({ kind: 'import' })}
-              className="inline-flex items-center gap-2 rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              className="btn"
             >
               <Upload size={16} /> Import
             </button>
             <button
               type="button"
               onClick={() => setDialog({ kind: 'add' })}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              className="btn btn-primary"
             >
               <Plus size={16} /> Add transaction
             </button>
             {scopedAccount && canUpdateBalance(scopedAccount) && (
-              <button type="button" onClick={() => setDialog({ kind: 'balance', account: scopedAccount })} className="min-h-10 text-sm font-medium text-indigo-700">
+              <button type="button" onClick={() => setDialog({ kind: 'balance', account: scopedAccount })} className="link min-h-10 text-sm">
                 Update balance
               </button>
             )}
@@ -236,15 +236,15 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         />
       )}
       {error && (
-        <div role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div role="alert" className="note note-error mt-4">
           {error}{scope && <> <button type="button" className="min-h-10 font-medium underline" onClick={reload}>Try again</button></>}
         </div>
       )}
       {filters.spending && <SpendingBanner filters={filters} total={total} spendTotal={spendTotal} />}
       {focusID != null && (
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+        <div className="note note-info mt-4 flex flex-wrap items-center gap-2">
           <span>Showing transaction #{focusID}.</span>
-          <button type="button" onClick={filters.clearFocus} className="font-medium underline hover:text-indigo-700">Show all transactions</button>
+          <button type="button" onClick={filters.clearFocus} className="font-medium underline hover:text-accent-hover">Show all transactions</button>
         </div>
       )}
 
@@ -267,11 +267,11 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       >
         {transactions.map(renderRow)}
         {transactions.length === 0 && loading && (
-          <tr><td colSpan={8} className="px-4 py-6 text-center text-gray-400">Loading…</td></tr>
+          <tr><td colSpan={8} className="px-4 py-6 text-center text-soft">Loading…</td></tr>
         )}
         {transactions.length === 0 && !loading && !(error && total === 0) && (
           <tr>
-            <td colSpan={8} className="px-4 py-10 text-center text-gray-500">
+            <td colSpan={8} className="px-4 py-10 text-center text-sub">
               <EmptyTransactions
                 filters={filters}
                 total={total}

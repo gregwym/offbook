@@ -5,8 +5,16 @@ import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import * as fx from '../test/fixtures'
 import { InsightsPage } from './InsightsPage'
-import { currentMonth, monthLabel, monthWindow, shiftMonth } from '../lib/month'
+import { currentMonth, monthLabel, monthWindow, shiftMonth, shortMonth } from '../lib/month'
 import { dayBefore } from '../lib/spendingLink'
+
+// A card is the section under its heading.
+const card = async (name: string) => (await screen.findByRole('heading', { name })).closest('section') as HTMLElement
+const openTrend = async () => fireEvent.click(within(await card('Spending')).getByRole('button', { name: 'Trend' }))
+const open = async (details: string) => {
+  fireEvent.click(await screen.findByRole('button', { name: details }))
+  return screen.findByRole('dialog')
+}
 
 describe('InsightsPage smoke', () => {
   beforeEach(() => {
@@ -27,11 +35,10 @@ describe('InsightsPage smoke', () => {
       })),
     )
     renderPage(<InsightsPage />)
-    const notice = await screen.findByText(/transactions without an exchange rate/i)
-    const band = notice.closest('section')
+    const band = await card('Spending')
+    expect(await within(band).findByText(/transactions without an exchange rate/i)).toBeVisible()
     expect(band).toHaveTextContent('Travel food')
-    expect(band).toHaveTextContent('0 JPY')
-    expect(band).toHaveTextContent('partial')
+    expect(band).toHaveTextContent('¥0')
     expect(band).not.toHaveTextContent('No spending in this period')
   })
 
@@ -50,13 +57,14 @@ describe('InsightsPage smoke', () => {
       })),
     )
     renderPage(<InsightsPage />)
-    const trend = (await screen.findByText('Travel food')).closest('li')
-    const merchant = (await screen.findByText('Travel market')).closest('li')
-    for (const row of [trend, merchant]) {
-      expect(row).toHaveTextContent('2,800 JPY')
-      expect(row?.closest('ul')?.parentElement).toHaveTextContent(/without an exchange rate/i)
+    const spending = await card('Spending')
+    for (const [view, name] of [['Trend', 'Travel food'], ['Merchants', 'Travel market']]) {
+      fireEvent.click(within(spending).getByRole('button', { name: view }))
+      const row = (await within(spending).findByText(name)).closest('li')
+      expect(row).toHaveTextContent('¥2,800')
+      expect(row).not.toHaveTextContent('%')
+      expect(spending).toHaveTextContent(/without an exchange rate/i)
     }
-    expect(trend).not.toHaveTextContent('%')
   })
 
   it('renders the 5 personal-scope bands without a stuck loading state or error banner', async () => {
@@ -74,8 +82,7 @@ describe('InsightsPage smoke', () => {
       }),
     )
     renderPage(<InsightsPage />)
-    const heading = await screen.findByRole('heading', { name: 'Recurring charges' })
-    const recurring = heading.closest('div')!.parentElement!
+    const recurring = await card('Recurring charges')
     expect(within(recurring).getByRole('status')).toHaveTextContent('Loading…')
     expect(recurring).not.toHaveTextContent('No recurring charges detected yet.')
     release()
@@ -84,16 +91,15 @@ describe('InsightsPage smoke', () => {
   })
 })
 
-// #617: the net-worth card is about balance — cash flow lives only in the
-// Spending card's month tiles — and the footer reads as an inclusive range.
-describe('InsightsPage net-worth card and period footer', () => {
+// #617: the net-worth card is about balance; income and spending have their own card.
+describe('InsightsPage net-worth card', () => {
   beforeEach(() => {
     resetStores()
   })
 
   it('shows no income/spending line on the personal net-worth card', async () => {
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText('Net worth', { selector: 'div' })).closest('section') as HTMLElement
+    const band = await card('Net worth')
     expect(within(band).queryByText(/income/i)).toBeNull()
     expect(within(band).queryByText(/spending/i)).toBeNull()
   })
@@ -101,12 +107,12 @@ describe('InsightsPage net-worth card and period footer', () => {
   it('shows no income/spending line on the household net-worth card', async () => {
     setHouseholdScope(1)
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText('Net worth', { selector: 'div' })).closest('section') as HTMLElement
+    const band = await card('Net worth')
     expect(within(band).queryByText(/income/i)).toBeNull()
     expect(within(band).queryByText(/spending/i)).toBeNull()
   })
 
-  it('formats the exclusive period window as an inclusive range', async () => {
+  it('shows the spending period as an inclusive range', async () => {
     server.use(
       http.get('*/dashboard/summary', () =>
         HttpResponse.json({
@@ -115,8 +121,7 @@ describe('InsightsPage net-worth card and period footer', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    expect(await screen.findByText('This period: Oct 1 – Oct 31, 2026')).toBeInTheDocument()
-    expect(screen.queryByText(/2026-11-01/)).toBeNull()
+    expect(await open('Spending details')).toHaveTextContent('Oct 1 – Oct 31, 2026')
   })
 })
 
@@ -163,15 +168,26 @@ describe('InsightsPage net-worth range selector', () => {
     resetStores()
   })
 
-  // #629: one month-end can't be re-ranged, so the selector waits for two.
-  it('hides the range selector while there is only one month-end', async () => {
+  // A book that starts this month has one month-end but several days.
+  it('reads the days of a first month from its one month-end', async () => {
+    const days = [{ date: '2026-10-29', total: '2500.00', complete: true }, { date: '2026-10-30', total: '2600.10', complete: true }]
     server.use(
-      http.get('*/dashboard/net-worth', () =>
-        HttpResponse.json({ data: [{ date: '2026-10-31', total: '2600.10', complete: true }], total: 1 }),
-      ),
+      http.get('*/dashboard/net-worth', ({ request }) => {
+        const data = new URL(request.url).searchParams.get('interval') === 'day' ? days : [{ ...days[1], date: '2026-10-31' }]
+        return HttpResponse.json({ data, total: data.length })
+      }),
     )
     renderPage(<InsightsPage />)
-    expect(await screen.findByText(/History starts October 2026/)).toBeInTheDocument()
+    const net = await card('Net worth')
+    expect(await within(net).findByText('History starts October 2026. Choose 3M to read it day by day.')).toBeInTheDocument()
+    fireEvent.click(within(net).getByRole('button', { name: '3M' }))
+    expect(await within(net).findByRole('slider', { name: 'Net worth' })).toHaveAttribute('aria-valuemax', '1')
+  })
+
+  it('leaves the range selector out while there is no reading at all', async () => {
+    server.use(http.get('*/dashboard/net-worth', () => HttpResponse.json({ data: [], total: 0 })))
+    renderPage(<InsightsPage />)
+    expect(await screen.findByText(/No trend data yet/)).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Net worth date range' })).toBeNull()
   })
 
@@ -191,6 +207,58 @@ describe('InsightsPage net-worth range selector', () => {
     expect(await screen.findByText(/History starts October 2026/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '3M' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '1Y' })).toBeInTheDocument()
+  })
+
+  // A short range is read finely and a long one coarsely, always from real
+  // points: a day, a week, a month, and a quarter picked from the months.
+  it.each([
+    ['3M', '3:day', 'Daily'],
+    ['6M', '6:week', 'Weekly'],
+    ['3Y', '36:month', 'Quarterly'],
+  ])('asks for the points that suit %s', async (range, request, label) => {
+    const requested: string[] = []
+    const points = Array.from({ length: 36 }, (_, i) => ({ date: `${shiftMonth('2026-10', i - 35)}-28`, total: String(1000 + i), complete: true }))
+    server.use(
+      http.get('*/dashboard/net-worth', ({ request: r }) => {
+        const p = new URL(r.url).searchParams
+        requested.push(`${p.get('months')}:${p.get('interval')}`)
+        return HttpResponse.json({ data: points, total: points.length })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const net = await card('Net worth')
+    fireEvent.click(within(net).getByRole('button', { name: range }))
+    expect(await within(net).findByText(label)).toBeInTheDocument()
+    expect(requested).toEqual(['12:month', request])
+    // 36 months draw 13 points in quarters: each quarter's end and the latest.
+    expect(within(net).getByRole('slider')).toHaveAttribute('aria-valuemax', range === '3Y' ? '13' : '35')
+  })
+
+  it('reads a point without leaving the page and opens the details on it', async () => {
+    const kinds = (cash: string) => [{ kind: 'fiat', value: cash, complete: true }]
+    server.use(
+      http.get('*/dashboard/net-worth', () => HttpResponse.json({
+        data: [
+          { date: '2026-08-31', total: '1000', complete: true, by_kind: kinds('1000') },
+          { date: '2026-09-30', total: '1200', complete: true, by_kind: kinds('1200') },
+          { date: '2026-10-31', total: '1500', complete: true, by_kind: kinds('1500') },
+        ],
+        total: 3,
+      })),
+    )
+    renderPage(<InsightsPage />)
+    const net = await card('Net worth')
+    const chart = await within(net).findByRole('slider', { name: 'Net worth' })
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' })
+    expect(chart).toHaveAttribute('aria-valuetext', 'September 2026: $1,200.00')
+    expect(net).toHaveTextContent('$1,200.00')
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    const details = await open('Net worth details')
+    expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$200.00')
+    // Escape lets the point go first, and closes the drawer after that.
+    fireEvent.keyDown(within(details).getByRole('slider'), { key: 'Escape' })
+    expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$500.00')
   })
 
   it('refetches only the trend with the chosen months and marks it pressed', async () => {
@@ -252,7 +320,7 @@ describe('InsightsPage net-worth asset-class drill-in', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    fireEvent.click(await screen.findByText('By asset class'))
+    await open('Net worth details')
     const row = screen.getByRole('rowheader', { name: 'Stocks' }).closest('tr') as HTMLElement
     expect(row).toHaveTextContent('150.00')
     expect(screen.getByRole('rowheader', { name: /^Cash/ }).closest('tr')).toHaveTextContent('500.00')
@@ -285,7 +353,7 @@ describe('InsightsPage allocation labels', () => {
     await waitFor(() => expect(within(band).getByText('Cash')).toBeTruthy())
     expect(within(band).getByText('Stocks')).toBeTruthy()
     expect(within(band).getByText('Crypto')).toBeTruthy()
-    expect(band).toHaveTextContent('60.0%')
+    expect(band).toHaveTextContent('60%')
     expect(band).not.toHaveTextContent(/fiat|equity/i)
   })
 })
@@ -341,15 +409,13 @@ describe('InsightsPage accounts band labels', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    const band = (await screen.findByRole('heading', { name: /accounts feeding this/i })).closest('section') as HTMLElement
+    const band = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
     await waitFor(() => expect(within(band).getByText('Everyday')).toBeTruthy())
-    expect(within(band).getByText('Checking')).toBeTruthy()
-    expect(within(band).getByText('Manual')).toBeTruthy()
-    expect(within(band).getAllByText('Credit card')).toHaveLength(2)
-    expect(within(band).getByText('Chase')).toBeTruthy()
-    expect(within(band).getByText('Linked bank')).toBeTruthy()
+    expect(within(band).getByText('Manual · Checking')).toBeTruthy()
+    expect(within(band).getByText('Chase · Credit card')).toBeTruthy()
+    expect(within(band).getByText('Linked bank · Credit card')).toBeTruthy()
     expect(band.textContent).not.toMatch(/checking|credit_card|ins_\d|plaid/)
-    expect(within(band).getByText('Rewards Card').closest('li')).toHaveTextContent('-12,341.70 USD')
+    expect(within(band).getByText('Rewards Card').closest('li')).toHaveTextContent('−$12,341.70')
   })
 })
 
@@ -369,7 +435,7 @@ describe('InsightsPage household asset-class drill-in', () => {
       })),
     )
     renderPage(<InsightsPage />)
-    expect(await screen.findAllByText('11,000 JPY')).toHaveLength(2)
+    expect(await screen.findAllByText('¥11,000')).toHaveLength(2)
   })
 
   it('shows the by-asset-class breakdown in household scope', async () => {
@@ -394,7 +460,7 @@ describe('InsightsPage household asset-class drill-in', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    fireEvent.click(await screen.findByText('By asset class'))
+    await open('Net worth details')
     expect(screen.getByRole('rowheader', { name: 'Stocks' }).closest('tr')).toHaveTextContent('150.00')
   })
 })
@@ -419,7 +485,10 @@ describe('InsightsPage spending band refunds', () => {
     renderPage(<InsightsPage />)
     const row = (await screen.findByText('Shopping')).closest('li') as HTMLElement
     expect(row).toHaveTextContent('net refund')
-    const bar = row.querySelector('.bg-indigo-400') as HTMLElement
+    // The ring draws only what was spent, so all of it is Groceries.
+    expect(row).toHaveTextContent('0%')
+    const details = await open('Spending details')
+    const bar = within(details).getByText('Shopping').closest('li')!.querySelector('.meter > span') as HTMLElement
     expect(bar.style.width).toBe('0%')
   })
 
@@ -444,13 +513,12 @@ describe('InsightsPage spending band refunds', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText(/spending by category/i)).closest('section') as HTMLElement
-    const row = within(band).getAllByText('Groceries')[0].closest('li') as HTMLElement
+    const band = await open('Spending details')
+    const row = (await within(band).findByText('Groceries')).closest('li') as HTMLElement
     expect(row).toHaveTextContent('130.00')
     expect(row).not.toHaveTextContent('net refund')
-    expect((row.querySelector('.bg-indigo-400') as HTMLElement).style.width).toBe('100%')
-    // The Income category is not a spending row (the chart legend's "Income" is not a row).
-    expect(within(band).queryByRole('link', { name: 'Income' })).toBeNull()
+    expect((row.querySelector('.meter > span') as HTMLElement).style.width).toBe('100%')
+    expect(within(band).queryByText('Income')).toBeNull()
   })
 })
 
@@ -473,24 +541,39 @@ describe('InsightsPage spending drill-down links', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText(/spending by category/i)).closest('section') as HTMLElement
-    expect(within(band).getByRole('link', { name: 'Groceries' })).toHaveAttribute(
+    const band = await card('Spending')
+    expect(await within(band).findByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
       'href',
       '/transactions?spending=1&category_id=1&from=2026-07-01&to=2026-07-31',
     )
-    expect(within(band).getByRole('link', { name: 'Whole Foods' })).toHaveAttribute(
+    fireEvent.click(within(band).getByRole('button', { name: 'Merchants' }))
+    expect(within(band).getByRole('link', { name: 'Whole Foods transactions' })).toHaveAttribute(
       'href',
       '/transactions?spending=1&merchant=Whole+Foods&from=2026-07-01&to=2026-07-31',
     )
-    const budgets = (await screen.findByText(/budgets · this period/i)).closest('div.rounded-lg') as HTMLElement
-    await waitFor(() => expect(within(budgets).getAllByRole('link').some((a) => a.getAttribute('href')?.startsWith('/transactions?spending=1&category_id=1'))).toBe(true))
+    const budgets = within(await card('Budgets')).getAllByRole('link', { name: /budget transactions$/ })
+    expect(budgets[0].getAttribute('href')).toMatch(/^\/transactions\?spending=1&category_id=1/)
+  })
+
+  it('opens the budgets past the first five in place', async () => {
+    const budgets = Array.from({ length: 7 }, (_, i) => ({ ...fx.budgetSpend1, budget_id: i + 1 }))
+    server.use(http.get('*/budgets/spend', () => HttpResponse.json({ data: budgets, total: 7 })))
+    renderPage(<InsightsPage />)
+    const band = within(await card('Budgets'))
+    const rows = () => band.getAllByRole('link', { name: 'Groceries budget transactions' })
+    expect(rows()).toHaveLength(5)
+    fireEvent.click(band.getByRole('button', { name: 'Show 2 more' }))
+    expect(rows()).toHaveLength(7)
+    fireEvent.click(band.getByRole('button', { name: 'Show fewer' }))
+    expect(rows()).toHaveLength(5)
   })
 
   it('renders household spending without drill-down links', async () => {
     setHouseholdScope(1)
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText(/spending by category/i)).closest('section') as HTMLElement
-    await waitFor(() => expect(within(band).queryAllByRole('link')).toHaveLength(0))
+    const band = await card('Spending')
+    await within(band).findByText('Groceries')
+    expect(within(band).queryAllByRole('link')).toHaveLength(0)
   })
 })
 
@@ -512,7 +595,7 @@ describe('InsightsPage net-worth missing exchange rate', () => {
       },
     })))
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText('EUR → USD')).closest('section')!
+    const band = await card('Net worth')
     expect(band).toHaveTextContent('No exchange rate yet: EUR → USD')
     expect(band).toHaveTextContent('No price yet: MYFUND')
   })
@@ -531,8 +614,8 @@ describe('InsightsPage net-worth missing exchange rate', () => {
       })),
     )
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText('Net worth')).closest('section')!
-    expect(band).toHaveTextContent(complete ? '144.00 USD' : '100.00 USD')
+    const band = await card('Net worth')
+    expect(band).toHaveTextContent(complete ? '$144.00' : '$100.00')
     expect(within(band).queryByText('partial') !== null).toBe(!complete)
     expect(band).not.toHaveTextContent(/balances unconfirmed|No price|No exchange rate/i)
   })
@@ -544,8 +627,9 @@ describe('InsightsPage net-worth missing exchange rate', () => {
       data: { ...fx.dashboardSummary, net_worth: '550', net_worth_currency: 'USD', net_worth_complete: true, net_worth_prices_from: '2026-01-05T21:00:00Z' },
     })))
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText('Net worth')).closest('section')!
-    expect(band).toHaveTextContent(/550\.00 USD\s*Oldest price Jan 5/)
+    const band = await card('Net worth')
+    expect(band).toHaveTextContent('$550.00')
+    expect(band).toHaveTextContent('Oldest price Jan 5')
     expect(within(band).queryByText('partial')).toBeNull()
   })
 
@@ -561,7 +645,7 @@ describe('InsightsPage net-worth missing exchange rate', () => {
       },
     })))
     renderPage(<InsightsPage />)
-    expect(await screen.findByText('EUR → CAD')).toBeVisible()
+    expect(await card('Net worth')).toHaveTextContent('No exchange rate yet: EUR → CAD')
   })
 })
 
@@ -611,29 +695,33 @@ describe('InsightsPage spending month stepper', () => {
     const nav = await screen.findByRole('navigation', { name: 'Spending month' })
     expect(within(nav).getByRole('button', { name: 'Next month' })).toBeDisabled()
     const band = nav.closest('section') as HTMLElement
-    await within(band).findByRole('link', { name: 'Groceries' })
-    const trendOf = (month: string) => screen.getByText(`${monthLabel(month)} vs. average`).parentElement as HTMLElement
-    expect(trendOf(currentMonth())).toHaveTextContent('Groceries120.00 USD▼ 20%')
+    const show = (view: string) => fireEvent.click(within(band).getByRole('button', { name: view }))
+    const trendOf = (month: string) => within(band).getByRole('list', { name: `${monthLabel(month)} vs. average` })
+    await within(band).findByRole('link', { name: 'Groceries transactions' })
+    show('Trend')
+    expect(trendOf(currentMonth())).toHaveTextContent('Groceries$120.00▼ 20%')
+    show('Categories')
 
     fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    const travel = await screen.findByRole('link', { name: 'Travel' })
-    expect(screen.getByRole('heading', { name: `Spending by category · ${monthLabel(prev)}` })).toBeInTheDocument()
-    expect(screen.getByText(`Top merchants · ${monthLabel(prev)}`)).toBeInTheDocument()
+    const travel = await screen.findByRole('link', { name: 'Travel transactions' })
+    // Cash flow and spending are about the same month.
+    expect(screen.getByRole('navigation', { name: 'Cash flow month' })).toHaveTextContent(shortMonth(prev))
     // The trend list follows the stepper too (#611): that month vs. the months before it.
-    expect(trendOf(prev)).toHaveTextContent('Travel410.25 USD▲ 100%')
-    expect(screen.queryByText(`${monthLabel(currentMonth())} vs. average`)).toBeNull()
+    show('Trend')
+    expect(trendOf(prev)).toHaveTextContent('Travel$410.25▲ 100%')
     expect(trendMonths).toEqual([null, prev])
     expect(requested).toContainEqual({ path: '/api/v1/dashboard/spend-by-category', ...prevWindow })
     expect(requested).toContainEqual({ path: '/api/v1/dashboard/top-merchants', ...prevWindow })
 
     const to = dayBefore(prevWindow.to)
     expect(travel.getAttribute('href')).toBe(`/transactions?spending=1&category_id=7&from=${prevWindow.from}&to=${to}`)
-    expect(screen.getByRole('link', { name: 'Air Canada' }).getAttribute('href')).toBe(
+    show('Merchants')
+    expect(screen.getByRole('link', { name: 'Air Canada transactions' }).getAttribute('href')).toBe(
       `/transactions?spending=1&merchant=Air+Canada&from=${prevWindow.from}&to=${to}`,
     )
 
     fireEvent.click(within(nav).getByRole('button', { name: 'This month' }))
-    expect(await within(band).findByRole('link', { name: 'Groceries' })).toBeInTheDocument()
+    expect(await within(band).findByRole('link', { name: 'Whole Foods transactions' })).toBeInTheDocument()
     expect(within(nav).getByRole('button', { name: 'Next month' })).toBeDisabled()
   })
 
@@ -651,7 +739,7 @@ describe('InsightsPage spending month stepper', () => {
     renderPage(<InsightsPage />)
     const nav = await screen.findByRole('navigation', { name: 'Spending month' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(await card('Spending')).findByRole('alert')
     expect(alert).toHaveTextContent(`Couldn’t load spending for ${monthLabel(prev)}`)
     expect(screen.getByText(/asset allocation/i)).toBeInTheDocument()
 
@@ -677,20 +765,21 @@ describe('InsightsPage spending month stepper', () => {
     )
     renderPage(<InsightsPage />)
     const current = await screen.findByLabelText(`${monthLabel(cur)} totals`)
-    expect(current).toHaveTextContent('Income5,000.00 USD')
-    expect(current).toHaveTextContent('Spending120.00 USD')
-    expect(current).toHaveTextContent('Net4,880.00 USD')
-    expect(current).toHaveTextContent('Kept after spending')
+    expect(current).toHaveTextContent('net+$4,880.00')
+    expect(current).toHaveTextContent('Income$5,000.00')
+    expect(current).toHaveTextContent('Spending$120.00')
 
     const nav = screen.getByRole('navigation', { name: 'Spending month' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
     const past = await screen.findByLabelText(`${monthLabel(prev)} totals`)
-    expect(past).toHaveTextContent('Income2,400.10 USD')
-    expect(past).toHaveTextContent('Net-210.45 USD')
-    expect(past).toHaveTextContent('Spent more than came in')
+    expect(past).toHaveTextContent('Income$2,400.10')
+    expect(past).toHaveTextContent('net−$210.45')
     expect(asked).toContain(prev)
-    const link = within(past).getByRole('link', { name: '2,610.55 USD' })
-    expect(link.getAttribute('href')).toBe(`/transactions?spending=1&from=${prevWindow.from}&to=${dayBefore(prevWindow.to)}`)
+    const details = await open('Spending details')
+    expect(details).toHaveTextContent('Total spent$2,610.55')
+    expect(within(details).getByRole('link', { name: `${monthLabel(prev)} spending transactions` })).toHaveAttribute(
+      'href', `/transactions?spending=1&from=${prevWindow.from}&to=${dayBefore(prevWindow.to)}`,
+    )
   })
 
   // #619: household Insights steps months like personal, with no
@@ -726,25 +815,22 @@ describe('InsightsPage spending month stepper', () => {
       }),
     )
     renderPage(<InsightsPage />)
-    await screen.findByText(`Spending by category · ${monthLabel(cur)}`, { exact: false })
     const current = await screen.findByLabelText(`${monthLabel(cur)} totals`)
-    expect(current).toHaveTextContent('Spending55.00 USD')
-    expect(screen.getByText(`${monthLabel(cur)} vs. average`)).toBeInTheDocument()
+    expect(current).toHaveTextContent('Spending$55.00')
 
     const nav = screen.getByRole('navigation', { name: 'Spending month' })
     fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
     const past = await screen.findByLabelText(`${monthLabel(prev)} totals`)
-    expect(past).toHaveTextContent('Income4,100.00 USD')
-    expect(past).toHaveTextContent('Spending310.40 USD')
-    expect(past).toHaveTextContent('Net3,789.60 USD')
-    expect(screen.getByText(`${monthLabel(prev)} vs. average`)).toBeInTheDocument()
+    expect(past).toHaveTextContent('Income$4,100.00')
+    expect(past).toHaveTextContent('Spending$310.40')
+    expect(past).toHaveTextContent('net+$3,789.60')
     expect(asked.spend).toContain(prevWindow.from)
     expect(asked.cash).toContain(prev)
     expect(asked.trend).toContain(prev)
     expect(asked.merchants).toContain(prevWindow.from)
     // Aggregates only: no drill-through links in household scope.
-    expect(within(past).queryByRole('link')).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Dining' })).toBeNull()
+    expect(await screen.findByText('Dining')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /transactions$/ })).toBeNull()
   })
 })
 
@@ -769,17 +855,18 @@ describe('InsightsPage budget rows', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    const band = (await screen.findByText(/budgets · this period/i)).closest('div.rounded-lg') as HTMLElement
+    const band = await card('Budgets')
     const rows = await within(band).findAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toMatch(/230\.00.*\/.*240\.00/)
     expect(rows[0].textContent).not.toMatch(/\/\s*200\.00/)
-    expect(rows[0].textContent).toMatch(/includes 40\.00.*rolled over/)
+    expect(rows[0].textContent).toMatch(/includes \$40\.00.*rolled over/)
     expect(rows[0].textContent).not.toMatch(/weekly/)
-    expect(rows[0].querySelector('.text-red-700')).toBeNull()
+    expect(rows[0].querySelector('.text-loss')).toBeNull()
     expect(rows[1].textContent).toMatch(/weekly/)
     expect(rows[1].textContent).not.toMatch(/rolled over/)
-    expect(rows[1].querySelector('.text-red-700')?.textContent).toMatch(/60\.00.*\/.*50\.00/)
+    expect(rows[1].textContent).toMatch(/\$60\.00 \/ \$50\.00/)
+    expect(rows[1].querySelector('.text-loss')?.textContent).toBe('$60.00')
   })
 })
 
@@ -899,11 +986,11 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(refreshButton()).toBeNull()
   })
 
-  it('collapses a single asset class to one line instead of a donut', async () => {
-    const { container } = renderPage(<InsightsPage />)
-    const band = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
-    expect(band).toHaveTextContent('Cash · 10,000.00 USD · 100%')
-    expect(container.querySelector('.recharts-pie')).toBeNull()
+  it('collapses a single asset class to one line instead of a chart', async () => {
+    renderPage(<InsightsPage />)
+    const band = await card('Asset allocation')
+    expect(band).toHaveTextContent('Cash · $10,000.00 · 100%')
+    expect(within(band).queryByRole('button', { name: /Cash/ })).toBeNull()
   })
 })
 
@@ -941,8 +1028,10 @@ describe('InsightsPage recurring charges', () => {
     const active = screen.getByRole('list', { name: 'Active recurring charges' })
     expect(within(active).getByText('Netflix')).toBeInTheDocument()
     expect(within(active).queryByText('Gym Co')).toBeNull()
+    expect(screen.queryByText('Gym Co')).toBeNull()
 
-    const stopped = screen.getByRole('list', { name: 'Recurring charges that stopped' })
+    const details = await open('Recurring charge details')
+    const stopped = within(details).getByRole('list', { name: 'Recurring charges that stopped' })
     expect(within(stopped).getByText('Gym Co')).toBeInTheDocument()
     expect(within(stopped).getByText(/last on/)).toHaveTextContent(/Mar 5/)
     expect(within(stopped).queryByText('/mo')).toBeNull()
@@ -961,7 +1050,7 @@ describe('InsightsPage recurring charges', () => {
   })
 })
 
-// #658: the income-vs-spending trend is readable without hover, follows the
+// #658: the income-vs-spending chart is readable without a mouse, follows the
 // month stepper, and a book with no history shows no empty chart.
 describe('InsightsPage income vs. spending trend', () => {
   beforeEach(() => {
@@ -979,7 +1068,7 @@ describe('InsightsPage income vs. spending trend', () => {
       }
     })
 
-  it('labels months, names the colours and shows each net as text, following the stepper', async () => {
+  it('reads each month in place and follows the stepper', async () => {
     const cur = currentMonth()
     const prev = shiftMonth(cur, -1)
     const asked: (string | null)[] = []
@@ -992,31 +1081,34 @@ describe('InsightsPage income vs. spending trend', () => {
       }),
     )
     renderPage(<InsightsPage />)
-    const chart = await screen.findByRole('group', { name: 'Income vs. spending by month' })
-    const legend = within(chart).getByRole('list', { name: 'Legend' })
-    expect(legend).toHaveTextContent('Income')
-    expect(legend).toHaveTextContent('Spending')
-    expect(chart.textContent).not.toMatch(/\d{4}-\d{2}/)
-    const nets = within(chart).getByRole('list', { name: 'Net by month' })
-    const shortName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })
-    const selected = within(nets).getAllByRole('listitem').find((li) => li.getAttribute('aria-current') === 'date')!
-    // The last month's net is 100 - 5 × 9 = 55.75, shown as text.
-    expect(selected).toHaveTextContent(`${shortName(cur)}55.75 USD`)
-    // A text alternative lists every month by name.
-    expect(within(chart).getByRole('table')).toHaveTextContent(monthLabel(cur))
+    const flow = await card('Cash flow')
+    const chart = await within(flow).findByRole('slider', { name: 'Income and spending' })
+    expect(chart).toHaveAttribute('aria-valuetext', `${monthLabel(cur)}: income $1,005.00, spending $950.25, net $55.75`)
 
-    const nav = screen.getByRole('navigation', { name: 'Spending month' })
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
+    // Reading an earlier month shows its figures in place; the page stays on this month.
+    fireEvent.keyDown(chart, { key: 'Home' })
+    const first = shiftMonth(cur, -5)
+    expect(within(flow).getByLabelText(`${monthLabel(first)} totals`)).toHaveTextContent('net · ' + monthLabel(first) + '+$100.75')
+    expect(screen.getByRole('navigation', { name: 'Spending month' })).toHaveTextContent(shortMonth(cur))
+    fireEvent.pointerDown(document.body)
+    expect(within(flow).getByLabelText(`${monthLabel(cur)} totals`)).toHaveTextContent('Income$1,005.00')
+
+    // The window then ends at the stepped-to month.
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Spending month' })).getByRole('button', { name: 'Previous month' }))
     await waitFor(() => expect(asked).toContain(`6:${prev}`))
-    await waitFor(() => {
-      const on = within(screen.getByRole('list', { name: 'Net by month' }))
-        .getAllByRole('listitem')
-        .find((li) => li.getAttribute('aria-current') === 'date')
-      expect(on).toHaveTextContent(shortName(prev))
-    })
-    // The window now ends at the stepped-to month.
-    const items = within(screen.getByRole('list', { name: 'Net by month' })).getAllByRole('listitem')
-    expect(items.at(-1)).toHaveAttribute('aria-current', 'date')
+    await waitFor(() => expect(within(flow).getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining(monthLabel(prev))))
+  })
+
+  it('lists every month in the details, each with the transactions behind its spending', async () => {
+    const cur = currentMonth()
+    server.use(http.get('*/dashboard/cash-flow', () => HttpResponse.json({ data: series(cur), total: 6 })))
+    renderPage(<InsightsPage />)
+    const table = await within(await open('Cash flow details')).findByRole('table', { name: 'Month by month' })
+    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual([0, 1, 2, 3, 4, 5].map((back) => monthLabel(shiftMonth(cur, -back))))
+    const { from, to } = monthWindow(cur)
+    expect(within(table).getByRole('link', { name: `${monthLabel(cur)} spending transactions` })).toHaveAttribute(
+      'href', `/transactions?spending=1&from=${from}&to=${dayBefore(to)}`,
+    )
   })
 
   it('shows "Not enough history yet." instead of an empty chart for a new book', async () => {
@@ -1028,10 +1120,9 @@ describe('InsightsPage income vs. spending trend', () => {
       }),
     )
     renderPage(<InsightsPage />)
-    const chart = await screen.findByRole('group', { name: 'Income vs. spending by month' })
-    expect(within(chart).getByText('Not enough history yet.')).toBeInTheDocument()
-    expect(within(chart).queryByRole('list', { name: 'Legend' })).toBeNull()
-    expect(within(chart).queryByRole('list', { name: 'Net by month' })).toBeNull()
+    const flow = await card('Cash flow')
+    expect(await within(flow).findByText('Not enough history yet.')).toBeInTheDocument()
+    expect(within(flow).queryByRole('slider')).toBeNull()
   })
 
   it('starts at the first month with activity instead of listing earlier months as 0.00 (#692)', async () => {
@@ -1048,11 +1139,9 @@ describe('InsightsPage income vs. spending trend', () => {
       }),
     )
     renderPage(<InsightsPage />)
-    const chart = await screen.findByRole('group', { name: 'Income vs. spending by month' })
-    const items = within(within(chart).getByRole('list', { name: 'Net by month' })).getAllByRole('listitem')
-    expect(items).toHaveLength(2)
-    expect(within(chart).getByText(`History starts ${monthLabel(start)}.`)).toBeInTheDocument()
-    expect(within(chart).getAllByRole('row')).toHaveLength(3) // header + 2 months in the text alternative
+    const flow = await card('Cash flow')
+    expect(await within(flow).findByText(`History starts ${monthLabel(start)}.`)).toBeInTheDocument()
+    expect(within(flow).getByRole('slider')).toHaveAttribute('aria-valuemax', '1')
   })
 })
 
@@ -1065,7 +1154,7 @@ describe('InsightsPage month vs. average (#692)', () => {
       ),
     )
   const listOf = async () =>
-    (await screen.findByText(`${monthLabel(currentMonth())} vs. average`)).parentElement as HTMLElement
+    openTrend().then(() => card('Spending'))
 
   it('says there is nothing to compare when the book has no earlier month', async () => {
     trend([{ category_id: 3, name: 'Groceries', this_month: '113.550000000000000000', trailing_average: '0', trailing_months: 0 }])
@@ -1082,8 +1171,8 @@ describe('InsightsPage month vs. average (#692)', () => {
     ])
     renderPage(<InsightsPage />)
     const list = await listOf()
-    await waitFor(() => expect(list).toHaveTextContent('Groceries140.00 USD▲ 100%'))
-    expect(list).toHaveTextContent('Pets12.34 USDnew')
+    await waitFor(() => expect(list).toHaveTextContent('Groceries$140.00▲ 100%'))
+    expect(list).toHaveTextContent('Pets$12.34new')
     expect(list).toHaveTextContent('Compared with the average of the previous 3 months.')
   })
 })
@@ -1097,7 +1186,7 @@ describe('InsightsPage month in progress vs. typical (#695)', () => {
       ),
     )
   const listOf = async () =>
-    (await screen.findByText(`${monthLabel(currentMonth())} vs. average`)).parentElement as HTMLElement
+    openTrend().then(() => card('Spending'))
   const partial = { trailing_months: 3, partial_month: true, elapsed_days: 3, days_in_month: 30 }
 
   it('compares month-to-date with the pro-rated average, not the full month', async () => {
@@ -1109,12 +1198,12 @@ describe('InsightsPage month in progress vs. typical (#695)', () => {
     ])
     renderPage(<InsightsPage />)
     const list = await listOf()
-    await waitFor(() => expect(list).toHaveTextContent('Groceries30.00 USDon pace'))
+    await waitFor(() => expect(list).toHaveTextContent('Groceries$30.00on pace'))
     expect(list).not.toHaveTextContent('90%')
-    expect(list).toHaveTextContent('Dining45.00 USD▲ 50%')
-    expect(list).toHaveTextContent('Fuel15.00 USD▼ 50%')
+    expect(list).toHaveTextContent('Dining$45.00▲ 50%')
+    expect(list).toHaveTextContent('Fuel$15.00▼ 50%')
     // Nothing spent yet this month: neutral, never a green ▼ 100%.
-    expect(list).toHaveTextContent('Uncategorized0.00 USDnothing yet')
+    expect(list).toHaveTextContent('Uncategorized$0.00nothing yet')
     expect(list).not.toHaveTextContent('100%')
     expect(list).toHaveTextContent('So far vs. typical by this date: the average of the previous 3 months, scaled to 3 of 30 days.')
   })

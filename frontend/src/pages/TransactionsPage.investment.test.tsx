@@ -73,9 +73,9 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   const buy = await screen.findByRole('row', { name: /Buy SIM/ })
   const sell = screen.getByRole('row', { name: /Sell SIM/ })
   expect(buy).toHaveTextContent('+0.0001255 SIM')
-  expect(buy).toHaveTextContent('-25.00 USD')
-  expect(sell).toHaveTextContent('-0.125 SIM')
-  expect(sell).toHaveTextContent('+12.50 USD')
+  expect(buy).toHaveTextContent('−$25.00')
+  expect(sell).toHaveTextContent('−0.125 SIM')
+  expect(sell).toHaveTextContent('+$12.50')
   expect(screen.getByText('Cash withdrawal')).toBeVisible()
   expect(screen.getByText('Brokerage fee')).toBeVisible()
   expect(screen.getByRole('link', { name: 'adjustment' })).toBeVisible()
@@ -89,7 +89,7 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   expect(within(securityRow).getByText('SIM in')).toBeVisible()
   expect(within(cashRow).getByText('USD out')).toBeVisible()
   expect(within(securityRow).getAllByText('+0.0001255 SIM')).toHaveLength(2)
-  expect(within(cashRow).getAllByText('-25.00 USD')).toHaveLength(2)
+  expect(within(cashRow).getAllByText('−$25.00')).toHaveLength(2)
   for (const row of executionRows) {
     expect(within(row).getAllByTitle('DEBIT')).toHaveLength(2)
     expect(within(row).getAllByRole('button', { name: 'Category for DEBIT' }).length).toBeGreaterThan(0)
@@ -101,8 +101,8 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   fireEvent.click(within(sell).getByRole('button', { name: 'Expand trade' }))
   const sold = screen.getByRole('row', { name: /SIM out/ })
   const received = screen.getByRole('row', { name: /USD in/ })
-  expect(within(sold).getAllByText('-0.125 SIM')).toHaveLength(2)
-  expect(within(received).getAllByText('+12.50 USD')).toHaveLength(2)
+  expect(within(sold).getAllByText('−0.125 SIM')).toHaveLength(2)
+  expect(within(received).getAllByText('+$12.50')).toHaveLength(2)
   for (const row of [sold, received]) {
     expect(within(row).getAllByTitle('CREDIT')).toHaveLength(2)
   }
@@ -110,13 +110,13 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   fireEvent.click(screen.getByRole('link', { name: 'Holdings' }))
   fireEvent.click(await screen.findByRole('link', { name: /SIM.*Stocks.*transactions/ }))
   const assetBuy = await screen.findByRole('row', { name: /Buy SIM/ })
-  expect(assetBuy).toHaveTextContent('-25.00 USD')
+  expect(assetBuy).toHaveTextContent('−$25.00')
   fireEvent.click(within(assetBuy).getByRole('button', { name: 'Expand trade' }))
   expect(screen.getByRole('row', { name: /SIM in/ })).toHaveTextContent('+0.0001255 SIM')
-  expect(screen.getByRole('row', { name: /USD out/ })).toHaveTextContent('-25.00 USD')
+  expect(screen.getByRole('row', { name: /USD out/ })).toHaveTextContent('−$25.00')
   expect(screen.queryByRole('row', { name: /Sell SIM/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Last page' }))
-  expect(await screen.findByRole('row', { name: /Sell SIM/ })).toHaveTextContent('+12.50 USD')
+  expect(await screen.findByRole('row', { name: /Sell SIM/ })).toHaveTextContent('+$12.50')
   const holdingQueries = accountQueries.filter((params) => params.has('asset_id'))
   expect(holdingQueries.length).toBeGreaterThan(0)
   expect(holdingQueries.every((params) => params.get('asset_id') === '2' && !params.has('group_trades'))).toBe(true)
@@ -191,7 +191,7 @@ it('refreshes new securities in a warm session so an opening and its trade leg k
   server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })))
 
   renderPage(<TransactionsPage />, '/transactions')
-  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('-50.00 USD')
+  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('−$50.00')
   await waitFor(() => expect(useAssetsStore.getState().loaded).toBe(true))
   expect(counts.assets).toBe(1)
 
@@ -204,7 +204,7 @@ it('refreshes new securities in a warm session so an opening and its trade leg k
   expect(opening).not.toHaveTextContent('USD')
   const trade = await screen.findByRole('row', { name: /Buy DEMO/ })
   expect(within(trade).getAllByText('+12.349 DEMO').length).toBeGreaterThan(0)
-  expect(within(trade).getAllByText('-123.49 USD').length).toBeGreaterThan(0)
+  expect(within(trade).getAllByText('−$123.49').length).toBeGreaterThan(0)
   expect(counts.assets).toBe(2)
 })
 
@@ -221,7 +221,7 @@ it('keeps fractional quantities out of the account currency while the catalog re
   server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })))
 
   renderPage(<TransactionsPage />, '/transactions')
-  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('-50.00 USD')
+  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('−$50.00')
   await waitFor(() => expect(useAssetsStore.getState().loaded).toBe(true))
 
   rows = [demoOpening, demoTradeLeg, tradeCashLeg]
@@ -232,13 +232,13 @@ it('keeps fractional quantities out of the account currency while the catalog re
   expect(within(opening).getAllByText('12.349 —').length).toBeGreaterThan(0)
   expect(opening).not.toHaveTextContent('USD')
   expect(screen.getAllByText('+12.349 —').length).toBeGreaterThan(0)
-  expect(screen.queryByText('+12.349 USD')).not.toBeInTheDocument()
+  expect(screen.queryByText('+$12.349')).not.toBeInTheDocument()
 
   await act(async () => { resolveCatalog?.(); await new Promise((resolve) => setTimeout(resolve, 30)) })
   expect(await screen.findByRole('row', { name: /Trade/ })).toBeVisible()
   expect(within(opening).getAllByText('12.349 —').length).toBeGreaterThan(0)
   expect(opening).not.toHaveTextContent('USD')
-  expect(screen.queryByText('+12.349 USD')).not.toBeInTheDocument()
+  expect(screen.queryByText('+$12.349')).not.toBeInTheDocument()
   expect(counts.assets).toBe(2)
 })
 
@@ -252,7 +252,7 @@ it('stops refreshing when the catalog request fails and keeps noncash quantities
   server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })))
 
   renderPage(<TransactionsPage />, '/transactions')
-  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('-50.00 USD')
+  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('−$50.00')
   await waitFor(() => expect(useAssetsStore.getState().loaded).toBe(true))
 
   rows = [demoOpening, demoTradeLeg, tradeCashLeg]
@@ -262,7 +262,7 @@ it('stops refreshing when the catalog request fails and keeps noncash quantities
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)) })
   expect(within(opening).getAllByText('12.349 —').length).toBeGreaterThan(0)
   expect(opening).not.toHaveTextContent('USD')
-  expect(screen.queryByText('+12.349 USD')).not.toBeInTheDocument()
+  expect(screen.queryByText('+$12.349')).not.toBeInTheDocument()
   expect(counts.assets).toBe(2)
 })
 
@@ -281,8 +281,8 @@ it('shows two securities with their own effective precision, keeps cash and pair
   server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })))
 
   renderPage(<TransactionsPage />, '/transactions')
-  expect(await screen.findByRole('row', { name: /Coffee cash/ })).toHaveTextContent('-12.50 USD')
-  expect(screen.getByRole('row', { name: /Cash opening/ })).toHaveTextContent('25.50 USD')
+  expect(await screen.findByRole('row', { name: /Coffee cash/ })).toHaveTextContent('−$12.50')
+  expect(screen.getByRole('row', { name: /Cash opening/ })).toHaveTextContent('$25.50')
   const demoRow = screen.getByRole('row', { name: /Opening DEMO/ })
   const simRow = screen.getByRole('row', { name: /Opening SIM/ })
   expect(within(demoRow).getAllByText('12.349 DEMO').length).toBeGreaterThan(0)
@@ -291,18 +291,18 @@ it('shows two securities with their own effective precision, keeps cash and pair
   expect(simRow).not.toHaveTextContent('DEMO')
   const buy = screen.getByRole('row', { name: /Buy SIM/ })
   expect(buy).toHaveTextContent('+0.0001255 SIM')
-  expect(buy).toHaveTextContent('-25.00 USD')
+  expect(buy).toHaveTextContent('−$25.00')
   fireEvent.click(within(buy).getByRole('button', { name: 'Expand trade' }))
   const securityLeg = screen.getByRole('row', { name: /SIM in/ })
   const cashLeg = screen.getByRole('row', { name: /USD out/ })
   expect(within(securityLeg).getAllByText('+0.0001255 SIM')).toHaveLength(2)
-  expect(within(cashLeg).getAllByText('-25.00 USD')).toHaveLength(2)
+  expect(within(cashLeg).getAllByText('−$25.00')).toHaveLength(2)
   expect(counts.assets).toBe(1)
 
   fireEvent.change(screen.getByLabelText('Account'), { target: { value: String(fx.account1.id) } })
   await waitFor(() => expect(screen.queryByRole('row', { name: /Opening DEMO/ })).not.toBeInTheDocument())
-  expect(screen.getByRole('row', { name: /Coffee cash/ })).toHaveTextContent('-12.50 USD')
-  expect(screen.getByRole('row', { name: /Cash opening/ })).toHaveTextContent('25.50 USD')
+  expect(screen.getByRole('row', { name: /Coffee cash/ })).toHaveTextContent('−$12.50')
+  expect(screen.getByRole('row', { name: /Cash opening/ })).toHaveTextContent('$25.50')
   expect(screen.queryByRole('row', { name: /Opening SIM/ })).not.toBeInTheDocument()
 
   fireEvent.change(screen.getByLabelText('Account'), { target: { value: String(portfolio.id) } })
@@ -322,7 +322,7 @@ it('refreshes a security that first appears only inside a trade_partner', async 
   server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })))
 
   renderPage(<TransactionsPage />, '/transactions')
-  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('-50.00 USD')
+  expect(await screen.findByRole('row', { name: /Grocery run/ })).toHaveTextContent('−$50.00')
   await waitFor(() => expect(useAssetsStore.getState().loaded).toBe(true))
 
   const partner = { ...demoTradeLeg, id: 20, transfer_pair_id: 21 }
@@ -332,7 +332,7 @@ it('refreshes a security that first appears only inside a trade_partner', async 
 
   const trade = await screen.findByRole('row', { name: /Buy DEMO/ })
   expect(within(trade).getAllByText('+12.349 DEMO').length).toBeGreaterThan(0)
-  expect(within(trade).getAllByText('-123.49 USD').length).toBeGreaterThan(0)
+  expect(within(trade).getAllByText('−$123.49').length).toBeGreaterThan(0)
   expect(counts.assets).toBe(2)
 })
 

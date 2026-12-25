@@ -140,32 +140,32 @@ export function LinkedInstitutions() {
   }
 
   return (
-    <section id={LINKED_INSTITUTIONS_ID} className="scroll-mt-16 rounded-lg border border-gray-200 bg-surface md:scroll-mt-4">
-      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+    <section id={LINKED_INSTITUTIONS_ID} className="card scroll-mt-16 md:scroll-mt-4">
+      <div className="flex items-center justify-between border-b border-line px-5 py-3">
         <div className="flex items-center gap-2">
-          <Plug size={16} className="text-gray-500" />
-          <h2 className="text-base font-medium text-gray-900">Linked Institutions</h2>
+          <Plug size={16} className="text-sub" />
+          <h2 className="text-base font-medium text-ink">Linked Institutions</h2>
         </div>
         <Link
           to="/accounts/add"
-          className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          className="btn"
         >
           Connect new
         </Link>
       </div>
 
       {error && (
-        <div className="mx-5 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error mx-5 mt-3">
           {error}
         </div>
       )}
 
-      <div className="divide-y divide-gray-100">
+      <div className="divide-y divide-line">
         {loading && items.length === 0 && (
-          <div className="px-5 py-6 text-center text-sm text-gray-400">Loading…</div>
+          <div className="px-5 py-6 text-center text-sm text-soft">Loading…</div>
         )}
         {!loading && items.length === 0 && (
-          <div className="px-5 py-6 text-center text-sm text-gray-400">
+          <div className="px-5 py-6 text-center text-sm text-soft">
             No linked institutions yet. Use Connect Bank to add one.
           </div>
         )}
@@ -179,22 +179,22 @@ export function LinkedInstitutions() {
           const connectionDate = duplicate ? new Date(it.created_at).toLocaleString() : null
           const connectionLabel = connectionDate ? `${label}, connected ${connectionDate}` : label
           return (
-            <div key={it.id} className={needsReconnect ? 'bg-amber-50/50' : undefined}>
+            <div key={it.id} className={needsReconnect ? 'bg-warn-wash/50' : undefined}>
               {/* Wraps on narrow screens so the actions drop below the name
                   and status instead of squeezing them to one word a line. */}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
                 <div className="flex min-w-[12rem] flex-1 items-center gap-4">
-                  <div className="rounded-md bg-gray-50 p-2 text-gray-500">
+                  <div className="note">
                     <Landmark size={18} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <div className="truncate font-medium text-gray-900">{label}</div>
+                      <div className="truncate font-medium text-ink">{label}</div>
                       {errCount > 0 && (
                         <button
                           type="button"
                           onClick={() => setErrorModalItem(it)}
-                          className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 hover:bg-amber-200"
+                          className="inline-flex items-center gap-1 rounded-full bg-warn-wash px-2 py-0.5 text-xs font-medium text-warn hover:bg-warn-wash"
                           aria-label={`Review ${errCount} sync errors for ${label}`}
                         >
                           <AlertTriangle size={12} />
@@ -202,7 +202,7 @@ export function LinkedInstitutions() {
                         </button>
                       )}
                     </div>
-                    <div className="mt-0.5 text-xs text-gray-500">
+                    <div className="mt-0.5 text-xs text-sub">
                       {connectionDate && `Connected ${connectionDate} · `}
                       {statusSummary(it)}
                       {/* A reauth row's error is the raw Plaid code
@@ -211,10 +211,10 @@ export function LinkedInstitutions() {
                       {it.last_sync_error && !needsReconnect ? ` · ${it.last_sync_error}` : ''}
                     </div>
                     {reauthorizationData && (
-                      <p className="mt-0.5 text-xs text-gray-500">Reauthorize to share {reauthorizationData}.</p>
+                      <p className="mt-0.5 text-xs text-sub">Reauthorize to share {reauthorizationData}.</p>
                     )}
                     {it.replaced && (
-                      <p className="mt-0.5 text-xs text-gray-500">A newer connection now updates these accounts. You can disconnect this one.</p>
+                      <p className="mt-0.5 text-xs text-sub">A newer connection now updates these accounts. You can disconnect this one.</p>
                     )}
                   </div>
                 </div>
@@ -223,7 +223,7 @@ export function LinkedInstitutions() {
                     <button
                       type="button"
                       onClick={() => setRelinkItem(it)}
-                      className="min-h-[44px] rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-800 md:min-h-0"
+                      className="min-h-[44px] rounded-md bg-warn-wash px-2.5 py-1 text-xs font-medium text-warn md:min-h-0"
                       aria-label={`Review connection for ${connectionLabel}`}
                     >
                       Review connection
@@ -234,7 +234,7 @@ export function LinkedInstitutions() {
                       type="button"
                       onClick={() => onSync(it)}
                       disabled={syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
-                      className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 md:min-h-0"
+                      className="btn btn-sm"
                       aria-label={`Sync ${connectionLabel}`}
                     >
                       <RefreshCw size={14} className={syncing === it.plaid_item_id ? 'animate-spin' : ''} />
@@ -247,8 +247,8 @@ export function LinkedInstitutions() {
                     disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
                     className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
                       needsReconnect
-                        ? 'bg-amber-600 text-white hover:bg-amber-700'
-                        : 'border border-gray-300 text-gray-700 hover:bg-gray-50'
+                        ? 'bg-series-3 text-white hover:bg-series-3'
+                        : 'border border-stroke text-body hover:bg-muted'
                     }`}
                     aria-label={`Reauthorize ${connectionLabel}`}
                   >
@@ -259,7 +259,7 @@ export function LinkedInstitutions() {
                     type="button"
                     onClick={() => onDisconnect(it)}
                     disabled={disconnecting === it.plaid_item_id || syncing === it.plaid_item_id}
-                    className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 md:min-h-0"
+                    className="btn btn-sm"
                     aria-label={`Disconnect ${connectionLabel}`}
                   >
                     <Trash2 size={14} />
@@ -268,7 +268,7 @@ export function LinkedInstitutions() {
                 </div>
               </div>
               {reconnectError?.itemID === it.plaid_item_id && (
-                <div role="alert" className="mx-5 mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <div role="alert" className="note note-warn mx-5 mb-3">
                   {reconnectError.afterLink ? 'Reauthorization didn’t finish: ' : 'Couldn’t start reauthorization: '}
                   {reconnectError.message}
                 </div>
@@ -309,7 +309,7 @@ function statusSummary(it: PlaidItem): ReactNode {
         ? <>Synced <TimeAgo when={it.last_synced_at} />{pending}</>
         : `Synced${pending}`
     case 'ok_with_errors':
-      if (it.holdings_notice) return <span className="text-amber-800">{it.holdings_notice}</span>
+      if (it.holdings_notice) return <span className="text-warn">{it.holdings_notice}</span>
       return it.last_synced_at
         ? <>Synced <TimeAgo when={it.last_synced_at} /> (with errors){pending}</>
         : `Synced (with errors)${pending}`

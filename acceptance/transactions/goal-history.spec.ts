@@ -16,7 +16,7 @@ test.describe('goal contribution history', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/savings-goals')
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: 'Emergency fund', exact: true }) }).last()
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Emergency fund', exact: true }) }).last()
     await expect(card).toBeVisible()
 
     // #686: the card's actions name their goal and are thumb-sized on phones.
@@ -52,11 +52,11 @@ test.describe('goal contribution history', () => {
 
     const items = list.getByRole('listitem')
     await expect(items.nth(0)).toContainText('Withdrawal')
-    await expect(items.nth(0)).toContainText('−100.50')
-    await expect(items.nth(0)).toContainText('Total 149.75')
+    await expect(items.nth(0)).toContainText('−$100.50')
+    await expect(items.nth(0)).toContainText('Total $149.75')
     await expect(items.nth(1)).toContainText('Contribution')
-    await expect(items.nth(1)).toContainText('+250.25')
-    await expect(items.nth(1)).toContainText('Total 250.25')
+    await expect(items.nth(1)).toContainText('+$250.25')
+    await expect(items.nth(1)).toContainText('Total $250.25')
     // The card's headline total matches the newest running total.
     await expect(card).toContainText('149.75')
     await expectNoOverflow(page)
@@ -66,7 +66,7 @@ test.describe('goal contribution history', () => {
     await page.reload()
     await card.getByRole('button', { name: /^History/ }).click()
     await expect(list.getByRole('listitem')).toHaveCount(2)
-    await expect(list.getByRole('listitem').nth(0)).toContainText('Total 149.75')
+    await expect(list.getByRole('listitem').nth(0)).toContainText('Total $149.75')
     await expectNoOverflow(page)
     await testInfo.attach('goal-history-reloaded-open', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await card.getByRole('button', { name: /Hide history/ }).click()

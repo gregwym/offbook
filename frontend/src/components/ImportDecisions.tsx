@@ -30,21 +30,21 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
   const closing = result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance
   if (!rows.length && !result.changes?.length && !closing) return null
   return <fieldset disabled={busy} className="space-y-3 text-sm" aria-busy={busy}>
-    {!!rows.length && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3">
+    {!!rows.length && <div className="note note-warn">
       <h3 className="pt-3 font-medium">Check overlapping activity</h3>
       <p className="pb-2 text-xs">Rows left for review keep their evidence without posting. A match adds evidence to the existing entry.</p>
-      <div className="max-h-72 divide-y divide-amber-200 overflow-auto">
+      <div className="max-h-72 divide-y divide-warn/30 overflow-auto">
         {rows.map((r) => <div key={r.line} className="space-y-1 py-2">
           <p>Line {r.line} · {r.date.slice(0, 10)} · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
           {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
-            <select aria-label={`Handle line ${r.line}`} className="w-full rounded border bg-surface p-2"
+            <select aria-label={`Handle line ${r.line}`} className="input w-full"
               value={r.match ?? review.matches?.[r.line] ?? 0}
               onChange={(e) => revise({ ...review, matches: { ...review.matches, [r.line]: Number(e.target.value) } })}>
               <MatchOptions candidates={r.candidates} distinct />
             </select> : null}
           {r.early && !r.match && <label className="block"><input type="checkbox" checked={!!review.not_covered?.includes(r.line)}
             onChange={(e) => revise({ ...review, not_covered: include(review.not_covered, r.line, e.target.checked) })} /> This entry was missing from the opening. Let it change later balances.</label>}
-          {r.error && <p className="text-amber-900">{r.error}</p>}
+          {r.error && <p className="text-warn">{r.error}</p>}
         </div>)}
       </div>
     </div>}
@@ -57,15 +57,15 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
 }
 
 export function OpeningEffects({ changes, account, review, revise }: { changes?: OpeningChange[] } & Partial<Pick<Props, 'account' | 'review' | 'revise'>>) {
-  return changes?.map((v) => <section key={v.asset_id} className="w-full space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm tabular-nums">
+  return changes?.map((v) => <section key={v.asset_id} className="note w-full space-y-2 tabular-nums">
     <h3 className="font-semibold">Opening · {account?.primary_quote_asset_id === v.asset_id ? account.currency : account?.positions?.find((p) => p.asset_id === v.asset_id)?.symbol ?? `Asset #${v.asset_id}`}</h3>
     <p>{v.day.slice(0, 10)} · {v.before} → {v.start.slice(0, 10)} · {v.after}</p>
     <p>{v.proof ?? `Already included before ${v.anchor.slice(0, 10)}. Missing months remain unverified.`}</p>
-    {v.blocked && <p className="font-semibold text-amber-900">Preview only. No opening or adjustment will change. {v.blocked}.</p>}
+    {v.blocked && <p className="font-semibold text-warn">Preview only. No opening or adjustment will change. {v.blocked}.</p>}
     {v.adjustments?.map((a) => <div key={a.id}>
       <p>{a.day.slice(0, 10)} · Adjustment #{a.id} · {a.before} → {a.after}{a.after === '0' && ' (withdrawn)'}</p>
       <p className="text-xs">{a.reason}</p>
-      {review && revise && a.reason !== 'Unchanged' && <select aria-label={`Adjustment #${a.id}`} className="mt-1 w-full rounded border bg-surface p-2"
+      {review && revise && a.reason !== 'Unchanged' && <select aria-label={`Adjustment #${a.id}`} className="input mt-1 w-full"
         value={review.related?.includes(a.id) ? 'related' : review.independent?.includes(a.id) ? 'independent' : ''}
         onChange={(e) => revise({ ...review, related: include(review.related, a.id, e.target.value === 'related'), independent: include(review.independent, a.id, e.target.value === 'independent') })}>
         <option value="">Unverified · defer this group</option>

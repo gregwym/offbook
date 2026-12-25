@@ -24,7 +24,8 @@ const PAGES = [
   { slug: 'h-settings', path: '/h/settings', heading: 'Household settings' },
 ] as const
 
-const TAILWIND_GRAY_500 = 'oklch(55.1% 0.027 264.364)'
+// The light values of canvas, surface and sub in frontend/src/index.css.
+const LIGHT = { canvas: 'rgb(246, 247, 251)', surface: 'rgb(255, 255, 255)', sub: 'rgb(95, 105, 129)' }
 
 test.describe('dark mode appearance', () => {
   test('saved dark preference is applied before the app script runs', async ({ page }, testInfo) => {
@@ -179,15 +180,15 @@ test.describe('dark mode appearance', () => {
     await page.locator('#appearance').getByRole('radio', { name: 'Dark' }).check()
     await expectDarkPage(page)
 
-    // Narrow 390px Transactions with the mobile drawer open.
+    // Narrow 390px Transactions with the book menu open.
     await page.setViewportSize({ width: 390, height: 844 })
     await gotoPage(page, '/transactions', 'Transactions')
-    await page.getByRole('button', { name: 'Open menu' }).click()
-    await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible()
+    await page.getByRole('main').getByRole('button', { name: /^Switch book/ }).click()
+    await expect(page.getByRole('menu', { name: 'Books' })).toBeVisible()
     await expectDarkPage(page)
     await expectNoBrightBackgrounds(page, '/transactions 390px menu')
     await snap('transactions-390-menu.png')
-    await page.getByRole('button', { name: 'Close menu' }).click()
+    await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 1280, height: 900 })
 
     // Signing out keeps the device preference, so /signin stays dark too.
@@ -320,7 +321,7 @@ async function expectNoBrightBackgrounds(page: Page, label: string) {
 }
 
 async function expectLightTokens(page: Page, label: string) {
-  const tokens = await page.evaluate((gray500) => {
+  const tokens = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 1
     canvas.height = 1
@@ -339,17 +340,16 @@ async function expectLightTokens(page: Page, label: string) {
       const rect = el.getBoundingClientRect()
       return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
     }
-    const card = Array.from(document.querySelectorAll('.bg-surface, .bg-white')).find(visible)
-    const muted = Array.from(document.querySelectorAll('.text-gray-500')).find(visible)
+    const card = Array.from(document.querySelectorAll('.card')).find(visible)
+    const muted = Array.from(document.querySelectorAll('.text-sub')).find(visible)
     const body = window.getComputedStyle(document.body)
     return {
       bodyBg: normalize(body.backgroundColor),
       cardBg: card ? normalize(window.getComputedStyle(card).backgroundColor) : null,
       mutedColor: muted ? normalize(window.getComputedStyle(muted).color) : null,
-      expectedMuted: normalize(gray500),
     }
-  }, TAILWIND_GRAY_500)
-  expect(tokens.bodyBg, `${label} body background stays #f9fafb in Light`).toBe('rgb(249, 250, 251)')
-  expect(tokens.cardBg, `${label} card background stays #ffffff in Light`).toBe('rgb(255, 255, 255)')
-  expect(tokens.mutedColor, `${label} muted text stays Tailwind gray-500 in Light`).toBe(tokens.expectedMuted)
+  })
+  expect(tokens.bodyBg, `${label} page background in Light`).toBe(LIGHT.canvas)
+  expect(tokens.cardBg, `${label} card background in Light`).toBe(LIGHT.surface)
+  expect(tokens.mutedColor, `${label} muted text in Light`).toBe(LIGHT.sub)
 }

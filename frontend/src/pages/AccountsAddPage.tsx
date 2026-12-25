@@ -130,13 +130,13 @@ export function AccountsAddPage() {
       <div className="flex items-center gap-3">
         <Link
           to="/accounts"
-          className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700"
+          className="inline-flex items-center gap-1 text-sm text-sub hover:text-body"
         >
           <ArrowLeft size={14} /> Back to accounts
         </Link>
       </div>
-      <h1 className="mt-2 text-2xl font-semibold text-gray-900">Add an account</h1>
-      <p className="mt-1 text-sm text-gray-500">
+      <h1 className="mt-2 text-2xl font-semibold text-ink">Add an account</h1>
+      <p className="mt-1 text-sm text-sub">
         Connect your bank, credit card, or brokerage through Plaid, or add an account manually.
       </p>
 
@@ -165,7 +165,7 @@ export function AccountsAddPage() {
       )}
 
       {linkToken && <NewLink token={linkToken} onSuccess={runExchangeAndSync} onExit={onExit} />}
-      {notice && <p role="status" className="mt-3 text-sm text-amber-800">{notice}</p>}
+      {notice && <p role="status" className="mt-3 text-sm text-warn">{notice}</p>}
 
       {mode !== 'picker' && (
         <ManualAccountForm
@@ -215,16 +215,16 @@ function Tile({
   linked,
   onInvestments,
 }: TileProps) {
-  const ring = primary ? 'border-indigo-300 hover:border-indigo-500' : 'border-gray-200 hover:border-gray-400'
+  const ring = primary ? 'border-accent/35 hover:border-accent' : 'border-line hover:border-stroke'
   return (
     <div className={`rounded-lg border bg-surface p-5 ${ring}`}>
       <div className="flex items-start gap-3">
-        <div className="rounded-md bg-indigo-50 p-2 text-indigo-700">{icon}</div>
+        <div className="note note-info">{icon}</div>
         <div className="min-w-0 flex-1">
-          <div className="text-base font-medium text-gray-900">{title}</div>
-          <p className="mt-1 text-sm text-gray-500">{description}</p>
+          <div className="text-base font-medium text-ink">{title}</div>
+          <p className="mt-1 text-sm text-sub">{description}</p>
           {error ? (
-            <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            <div className="note note-error mt-3">
               <div role="alert" className="font-medium">
                 {linked ? 'Connected, but the import didn’t finish' : 'Couldn’t connect through Plaid'}
               </div>
@@ -234,7 +234,7 @@ function Tile({
                   <button
                     type="button"
                     onClick={onRetry}
-                    className="rounded-md bg-red-600 px-3 py-1 text-xs font-medium text-white hover:bg-red-700"
+                    className="btn btn-sm btn-danger"
                   >
                     {linked ? 'Retry import' : 'Retry'}
                   </button>
@@ -243,14 +243,14 @@ function Tile({
                   <button type="button" className="underline" onClick={onInvestments}>Retry with investments only</button>
                 )}
                 {linked && (
-                  <Link to="/accounts" className="text-xs font-medium text-red-800 underline">
+                  <Link to="/accounts" className="text-xs font-medium text-loss underline">
                     Go to accounts
                   </Link>
                 )}
               </div>
             </div>
           ) : busyLabel ? (
-            <p role="status" className="mt-3 text-sm text-gray-700">{busyLabel}</p>
+            <p role="status" className="mt-3 text-sm text-body">{busyLabel}</p>
           ) : linked ? null : (
             <button
               type="button"
@@ -259,8 +259,8 @@ function Tile({
               className={[
                 'mt-4 inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium',
                 primary
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60'
-                  : 'border border-gray-300 bg-surface text-gray-700 hover:bg-gray-50',
+                  ? 'bg-accent text-white hover:bg-accent-hover disabled:opacity-60'
+                  : 'border border-stroke bg-surface text-body hover:bg-muted',
               ].join(' ')}
             >
               {title}
@@ -365,9 +365,9 @@ function ManualAccountForm({
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="mt-6 max-w-lg rounded-lg border border-gray-200 bg-surface p-5">
+    <form onSubmit={(e) => void submit(e)} noValidate className="card card-pad mt-6 max-w-lg">
       {dismissed && (
-        <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <div className="note note-warn mb-4">
           Plaid was dismissed. You can finish adding the account manually here.
           <div className="mt-2 flex flex-wrap gap-3">
             <button type="button" onClick={onRetry} className="underline">Try Plaid again</button>
@@ -375,14 +375,14 @@ function ManualAccountForm({
           </div>
         </div>
       )}
-      <h2 className="text-base font-medium text-gray-900">Add an account manually</h2>
-      <p className="mt-1 text-sm text-gray-500">
+      <h2 className="text-base font-medium text-ink">Add an account manually</h2>
+      <p className="mt-1 text-sm text-sub">
         You can add the holder name and full account number later from Accounts.
       </p>
 
       <div className="mt-4 space-y-3">
         {error && (
-          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div role="alert" className="note note-error">
             {error}
           </div>
         )}
@@ -440,7 +440,7 @@ function ManualAccountForm({
             <LiabilityReading id="manual-balance-hint" entered={balance} currency={currency.trim().toUpperCase() || 'USD'} />
           </div>
         ) : (
-          <p id="manual-balance-hint" className="-mt-2 text-[11px] text-gray-500">
+          <p id="manual-balance-hint" className="-mt-2 text-[11px] text-sub">
             What the bank shows today. You can update it later.
           </p>
         )}
@@ -450,14 +450,14 @@ function ManualAccountForm({
         <button
           type="button"
           onClick={onBack}
-          className="rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700"
+          className="btn"
         >
           Back
         </button>
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="btn btn-primary"
         >
           {submitting ? 'Creating…' : 'Create account'}
         </button>
@@ -466,8 +466,7 @@ function ManualAccountForm({
   )
 }
 
-const inputClass =
-  'w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none'
+const inputClass = 'input w-full'
 
 function plaidLabel(s: PlaidStep): string | undefined {
   switch (s) {

@@ -28,14 +28,14 @@ export function ColumnMapper({ headers, shape, mapping, onShape, onMapping }: {
   onMapping: (mapping: Partial<ColumnMapping>) => void
 }) {
   return (
-    <div className="rounded-md border border-amber-200 bg-amber-50 p-3">
-      <p className="mb-2 text-sm font-medium text-amber-900">Map your columns</p>
+    <div className="note note-warn">
+      <p className="mb-2 text-sm font-medium text-warn">Map your columns</p>
       {headers.every((name, index) => name === `Column ${index + 1}`) && (
-        <p className="mb-2 text-sm text-gray-700">Match the numbered columns from left to right in your file, then preview the first transaction.</p>
+        <p className="mb-2 text-sm text-body">Match the numbered columns from left to right in your file, then preview the first transaction.</p>
       )}
       <fieldset className="mb-2">
-        <legend className="mb-1 text-xs font-medium text-gray-600">How does the file show amounts?</legend>
-        <div className="flex flex-col gap-1 text-sm text-gray-800 sm:flex-row sm:gap-4">
+        <legend className="mb-1 text-xs font-medium text-sub">How does the file show amounts?</legend>
+        <div className="flex flex-col gap-1 text-sm text-ink sm:flex-row sm:gap-4">
           <label className="flex items-center gap-1.5">
             <input type="radio" name="amount-shape" checked={shape === 'single'} onChange={() => onShape('single')} />
             One amount column

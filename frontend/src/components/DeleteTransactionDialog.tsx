@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { Transaction } from '../types/transaction'
 import { ModalShell } from './ModalShell'
 
@@ -20,16 +20,8 @@ type Props = {
 export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const cancelRef = useRef<HTMLButtonElement>(null)
   const synced = tx.source === 'plaid'
   const label = tx.merchant_name || tx.description || 'this transaction'
-
-  useEffect(() => {
-    cancelRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const run = async (action: () => Promise<void>, failure: string) => {
     setBusy(true)
@@ -43,16 +35,15 @@ export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide
     }
   }
 
-  const btn = 'min-h-10 rounded-md px-3 py-2 text-sm font-medium disabled:opacity-50'
   return (
-    <ModalShell sheet size="md" aria-labelledby="delete-tx-title">
-      <div className="px-5 pt-4">
-        <h2 id="delete-tx-title" className="text-lg font-semibold text-gray-900">
-          {synced ? 'Delete this bank transaction?' : 'Delete this transaction?'}
-        </h2>
-        <p className="mt-0.5 truncate text-sm text-gray-600">{label}</p>
-      </div>
-      <div className="space-y-2 px-5 py-3 text-sm text-gray-700">
+    <ModalShell
+      look="dialog"
+      title={synced ? 'Delete this bank transaction?' : 'Delete this transaction?'}
+      sub={label}
+      onClose={onClose}
+      closeDisabled={busy}
+    >
+      <div className="sheet-body space-y-2">
         {synced ? (
           <>
             <p>
@@ -71,16 +62,16 @@ export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide
         )}
         {tx.kind === 'trade_leg' && <p>Both sides of the trade are deleted: the asset and the cash.</p>}
         {error && (
-          <p role="alert" className="rounded border border-red-200 bg-red-50 px-2 py-1 text-red-700">{error}</p>
+          <p role="alert" className="note note-error">{error}</p>
         )}
       </div>
-      <div className="flex flex-col-reverse gap-2 border-t border-gray-200 px-5 py-3 sm:flex-row sm:justify-end">
+      <div className="sheet-foot">
         <button
-          ref={cancelRef}
+          autoFocus
           type="button"
           onClick={onClose}
           disabled={busy}
-          className={`${btn} border border-gray-300 text-gray-700 hover:bg-gray-50`}
+          className="btn"
         >
           Cancel
         </button>
@@ -89,7 +80,7 @@ export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide
             type="button"
             onClick={() => void run(onHide, 'Could not hide the transaction. Try again.')}
             disabled={busy}
-            className={`${btn} border border-indigo-300 text-indigo-700 hover:bg-indigo-50`}
+            className="btn btn-tint"
           >
             Hide instead
           </button>
@@ -98,7 +89,7 @@ export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide
           type="button"
           onClick={() => void run(onDelete, 'Could not delete the transaction. Try again.')}
           disabled={busy}
-          className={`${btn} bg-red-600 text-white hover:bg-red-700`}
+          className="btn btn-danger"
         >
           Delete
         </button>

@@ -60,7 +60,7 @@ test.describe('budgets journey', () => {
     await create(gas.name, '50.00')
 
     const card = (name: string) =>
-      page.locator('div.rounded-lg', { has: page.getByRole('heading', { name, exact: true }) }).last()
+      page.locator('.card', { has: page.getByRole('heading', { name, exact: true }) }).last()
     // Groceries: 150 - 30 refund = 120 of 200, 60%, 80 remaining; transfer not counted.
     const g = card(groceries.name)
     await expect(g).toContainText('120.00')
@@ -73,7 +73,7 @@ test.describe('budgets journey', () => {
     await expect(p).toContainText('60.00')
     await expect(p).toContainText('120% used')
     await expect(p).not.toContainText('120% over')
-    await expect(p).toContainText('10.00 USD over budget')
+    await expect(p).toContainText('$10.00 over budget')
     await expect(p).not.toContainText('-10.00')
 
     await page.reload()

@@ -96,7 +96,7 @@ export function AccountsPage() {
     <div>
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Accounts</h1>
+          <h1 className="text-2xl font-semibold text-ink">Accounts</h1>
         </div>
         {/* New accounts originate from /accounts/add per v6 §03 — keep the
             inline edit modal for changing existing accounts, but route fresh
@@ -104,31 +104,31 @@ export function AccountsPage() {
             entry point. */}
         <Link
           to="/accounts/add"
-          className="inline-flex shrink-0 items-center whitespace-nowrap gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          className="btn btn-primary shrink-0"
         >
           <Plus size={16} /> Add account
         </Link>
       </div>
 
       {error && (
-        <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error mt-4">
           {error}
         </div>
       )}
 
       {justCreated && (
-        <div role="status" className="mt-4 flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
-          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-emerald-600" aria-hidden="true" />
+        <div role="status" className="note note-ok mt-4 flex items-start gap-3">
+          <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-gain" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-emerald-900">{justCreated.name} added.</div>
-            <div className="mt-0.5 text-emerald-800">
+            <div className="font-medium text-gain">{justCreated.name} added.</div>
+            <div className="mt-0.5 text-gain">
               Next, bring in its transactions: import a statement from your bank (CSV, PDF or photo).
             </div>
             <button
               type="button"
               onClick={() => createdAccount && setImportingInto(createdAccount)}
               disabled={!createdAccount}
-              className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="btn btn-primary mt-2"
             >
               <Upload size={14} /> Import transactions
             </button>
@@ -137,7 +137,7 @@ export function AccountsPage() {
             type="button"
             onClick={() => setJustCreated(null)}
             aria-label="Dismiss"
-            className="-m-1 p-1 text-emerald-700 hover:text-emerald-900"
+            className="icon-btn"
           >
             <X size={16} />
           </button>
@@ -147,7 +147,7 @@ export function AccountsPage() {
       {summary && (
         <dl
           aria-label="Accounts summary"
-          className="mt-6 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-surface sm:grid sm:grid-cols-3 sm:gap-3 sm:divide-y-0 sm:border-0 sm:bg-transparent"
+          className="card mt-6 divide-y divide-line sm:grid sm:grid-cols-3 sm:gap-3 sm:divide-y-0 sm:border-0 sm:bg-transparent"
         >
           <SummaryTile label="Assets" amount={summary.assets} currency={summary.currency} complete={summary.complete} />
           <SummaryTile
@@ -161,17 +161,17 @@ export function AccountsPage() {
         </dl>
       )}
       {!summary && accounts.length > 0 && (
-        <p className="mt-6 text-sm text-gray-600">
+        <p className="mt-6 text-sm text-sub">
           Your accounts use more than one currency.{' '}
-          <Link to="/insights" className="font-medium text-indigo-600 hover:text-indigo-800">
+          <Link to="/insights" className="link">
             See net worth in one currency on Insights
           </Link>
         </p>
       )}
 
-      <div className="table-scroll mt-4 rounded-lg border border-gray-200 bg-surface">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
+      <div className="card table-scroll mt-4">
+        <table className="min-w-full divide-y divide-line text-sm">
+          <thead className="table-head">
             <tr>
               <th className="px-4 py-2 text-left">Name</th>
               <th className="hidden px-4 py-2 text-left md:table-cell">Institution</th>
@@ -186,17 +186,17 @@ export function AccountsPage() {
           {accounts.length === 0 && (
           <tbody>
             {loading && (
-              <tr><td colSpan={columns} className="px-4 py-6 text-center text-gray-400">Loading…</td></tr>
+              <tr><td colSpan={columns} className="px-4 py-6 text-center text-soft">Loading…</td></tr>
             )}
             {!loading && (
               <tr><td colSpan={columns} className="px-4 py-8 text-center">
-                <div className="text-gray-700">No accounts yet.</div>
-                <div className="mt-1 text-sm text-gray-500">
+                <div className="text-body">No accounts yet.</div>
+                <div className="mt-1 text-sm text-sub">
                   Connect a bank or add one manually.
                 </div>
                 <Link
                   to="/accounts/add"
-                  className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                  className="btn btn-primary mt-3"
                 >
                   <Plus size={16} /> Add your first account
                 </Link>
@@ -206,29 +206,29 @@ export function AccountsPage() {
           )}
           {groups.map((g) => (
           <Fragment key={g.key}>
-          <tbody aria-label={g.label} className="divide-y divide-gray-100 border-t border-gray-200">
-            <tr className="bg-gray-50/70">
-              <th scope="rowgroup" className="px-4 py-2 text-left text-sm font-semibold text-gray-700">
+          <tbody aria-label={g.label} className="divide-y divide-line border-t border-line">
+            <tr className="bg-muted/70">
+              <th scope="rowgroup" className="px-4 py-2 text-left text-sm font-semibold text-body">
                 {g.label}
-                <span className="ml-1.5 text-xs font-normal text-gray-400">{g.accounts.length}</span>
+                <span className="ml-1.5 text-xs font-normal text-soft">{g.accounts.length}</span>
               </th>
               <td colSpan={showLastFour ? 3 : 2} className="hidden md:table-cell" />
-              <td className="px-4 py-2 text-right text-sm font-semibold text-gray-900" aria-label={`${g.label} total`}>
+              <td className="px-4 py-2 text-right text-sm font-semibold text-ink" aria-label={`${g.label} total`}>
                 <Subtotals totals={g.subtotals} liability={g.key === 'credit' || g.key === 'loans'} />
               </td>
               <td colSpan={columns - (showLastFour ? 5 : 4)} className="hidden md:table-cell" />
             </tr>
             {g.accounts.map((a) => (
-              <tr key={a.id} className="hover:bg-gray-50">
-                <td className="px-4 py-2 align-top font-medium text-gray-900 max-md:wrap-anywhere">
+              <tr key={a.id} className="hover:bg-muted">
+                <td className="px-4 py-2 align-top font-medium text-ink max-md:wrap-anywhere">
                   <Link
                     to={isBrokerage(a) ? accountHoldingsHref(a.id) : accountTransactionsHref(a.id)}
-                    className="-my-2 inline-flex min-h-10 items-center text-gray-900 underline decoration-gray-300 underline-offset-2 hover:text-indigo-700 hover:decoration-indigo-400 md:min-h-0"
+                    className="-my-2 inline-flex min-h-10 items-center text-ink underline decoration-stroke underline-offset-2 hover:text-accent-hover hover:decoration-accent md:min-h-0"
                   >
                     {a.name}
                   </Link>
                   {!a.is_active && (
-                    <span className="ml-1.5 inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-gray-500">
+                    <span className="badge ml-1.5">
                       Inactive
                     </span>
                   )}
@@ -244,7 +244,7 @@ export function AccountsPage() {
                       (#511); stack the details, sync state and labelled
                       actions here instead of behind a sideways scroll. */}
                   <div className="mt-1 space-y-1.5 font-normal md:hidden">
-                    <div className="text-xs text-gray-500">
+                    <div className="text-xs text-sub">
                       {[accountTypeLabel(a.account_type), institutionLabel(a, plaidNames), a.last_four ? `••${a.last_four}` : null]
                         .filter(Boolean)
                         .join(' · ')}
@@ -255,25 +255,25 @@ export function AccountsPage() {
                     )}
                     <div className="flex flex-wrap gap-x-3 text-xs">
                       {isBrokerage(a) && (
-                        <button type="button" onClick={() => setTradingOn(a)} aria-label={`Record trade in ${a.name}`} className="min-h-10 text-indigo-700 underline">
+                        <button type="button" onClick={() => setTradingOn(a)} aria-label={`Record trade in ${a.name}`} className="link min-h-10">
                           Trade
                         </button>
                       )}
-                      <button type="button" onClick={() => setImportingInto(a)} aria-label={`Import transactions into ${a.name}`} className="min-h-10 text-indigo-700 underline">
+                      <button type="button" onClick={() => setImportingInto(a)} aria-label={`Import transactions into ${a.name}`} className="link min-h-10">
                         Import
                       </button>
-                      <button type="button" onClick={() => setEditing(a)} aria-label={`Edit ${a.name}`} className="min-h-10 text-indigo-700 underline">
+                      <button type="button" onClick={() => setEditing(a)} aria-label={`Edit ${a.name}`} className="link min-h-10">
                         Edit
                       </button>
                     </div>
                   </div>
                 </td>
-                <td className="hidden px-4 py-2 align-top text-gray-700 md:table-cell">{institutionLabel(a, plaidNames)}</td>
-                <td className="hidden px-4 py-2 align-top text-gray-700 md:table-cell">{accountTypeLabel(a.account_type)}</td>
-                {showLastFour && <td className="hidden px-4 py-2 align-top text-gray-700 md:table-cell">{a.last_four ?? '—'}</td>}
+                <td className="hidden px-4 py-2 align-top text-body md:table-cell">{institutionLabel(a, plaidNames)}</td>
+                <td className="hidden px-4 py-2 align-top text-body md:table-cell">{accountTypeLabel(a.account_type)}</td>
+                {showLastFour && <td className="hidden px-4 py-2 align-top text-body md:table-cell">{a.last_four ?? '—'}</td>}
                 <td className="px-4 py-2 text-right align-top">
                   {a.holdings_pending ? (
-                    <div className="text-sm text-amber-700">
+                    <div className="text-sm text-warn">
                       {a.holdings_notice ? 'No confirmed holdings yet.' : (
                         <>Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link></>
                       )}
@@ -288,7 +288,7 @@ export function AccountsPage() {
                     <>
                       <PartialBadge label={a.unpriced_assets?.length ? undefined : 'balances unconfirmed'} />
                       {(a.unpriced_assets ?? []).map((u) => (
-                        <div key={u.asset_id} className="mt-0.5 text-xs text-amber-700">
+                        <div key={u.asset_id} className="mt-0.5 text-xs text-warn">
                           No price yet: <span className="font-medium">{u.symbol}</span>
                         </div>
                       ))}
@@ -296,14 +296,14 @@ export function AccountsPage() {
                   )}
                   <ReportedProvenance account={a} />
                   {a.statement_status === 'unverified' && (
-                    <div className="mt-0.5 text-xs text-gray-500">{a.card_balance?.statement_day ? 'Statement confirmed · ' + a.card_balance.statement_day : 'Statement not verified'}</div>
+                    <div className="mt-0.5 text-xs text-sub">{a.card_balance?.statement_day ? 'Statement confirmed · ' + a.card_balance.statement_day : 'Statement not verified'}</div>
                   )}
                   {canUpdateBalance(a) && (
                     <button
                       type="button"
                       onClick={() => setBalancing(a)}
                       aria-label={`Update balance for ${a.name}`}
-                      className="mt-0.5 block w-full text-right text-[11px] font-medium text-indigo-600 hover:text-indigo-800"
+                      className="link mt-0.5 block w-full text-right text-[11px]"
                     >
                       Update balance
                     </button>
@@ -412,4 +412,4 @@ export function AccountsPage() {
 
 type CreatedAccount = { id: number; name: string }
 
-const iconButtonClass = 'inline-flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-indigo-700'
+const iconButtonClass = 'inline-flex h-10 w-10 items-center justify-center rounded-md text-sub hover:bg-muted hover:text-accent-hover'

@@ -14,6 +14,12 @@ export function monthLabel(month: string): string {
   return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 }
 
+// shortMonth is the month as "Dec 2026".
+export function shortMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
 // monthWindow is the month's [from, to) window as YYYY-MM-DD dates.
 export function monthWindow(month: string): { from: string; to: string } {
   return { from: `${month}-01`, to: `${shiftMonth(month, 1)}-01` }

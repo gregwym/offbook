@@ -11,6 +11,7 @@ import type {
   NetWorthPoint,
   RecurringItem,
   SpendByCategoryItem,
+  TrendInterval,
 } from '../types/dashboard'
 import type { Scope } from '../types/scope'
 
@@ -30,8 +31,8 @@ export const getSpendByCategory = (scope: Scope, window?: DateWindow) =>
 export const getCashFlow = (scope: Scope, months: number, month?: string) =>
   unwrap(apiClient.get<ApiItem<CashFlowMonth[]>>('/dashboard/cash-flow', inScope(scope, { months, month })))
 
-export const getNetWorth = (scope: Scope, months: number) =>
-  unwrap(apiClient.get<ApiItem<NetWorthPoint[]>>('/dashboard/net-worth', inScope(scope, { months })))
+export const getNetWorth = (scope: Scope, months: number, interval: TrendInterval) =>
+  unwrap(apiClient.get<ApiItem<NetWorthPoint[]>>('/dashboard/net-worth', inScope(scope, { months, interval })))
 
 export const getAllocation = (scope: Scope) => unwrap(apiClient.get<ApiItem<AssetClassAllocation[]>>('/dashboard/allocation', inScope(scope)))
 

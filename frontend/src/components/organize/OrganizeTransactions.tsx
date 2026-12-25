@@ -18,9 +18,9 @@ const steps = [
   { name: 'Review', title: 'Review transactions' },
   { name: 'Apply', title: 'Apply changes' },
 ]
-const link = 'min-h-10 font-medium text-indigo-700 disabled:text-gray-400'
-const primary = 'min-h-10 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600'
-const bar = 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2'
+const link = 'link min-h-10'
+const primary = 'btn btn-primary'
+const bar = 'inset flex flex-wrap items-center justify-between gap-2'
 
 export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   // Shown on the button, so that open questions are seen without opening it.
@@ -56,32 +56,26 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   }
 
   return <>
-    <button type="button" disabled={!!busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={open}>
+    <button type="button" disabled={!!busy} className="link min-h-10 px-2 text-sm" onClick={open}>
       Organize transactions{unsettled > 0 && ` · ${number(unsettled)}`}
     </button>
-    {o.open && <ModalShell size="6xl" fullscreen aria-label="Organize transactions">
-      <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-semibold">Organize transactions</h2>
-          <button type="button" className="min-h-11 text-sm text-indigo-700" onClick={o.close}>Close</button>
-        </div>
-        {reviewing && <ol className="flex gap-1.5 text-xs font-medium">
-          {steps.map(({ name }, i) => i >= first && <li key={name} aria-current={current === i ? 'step' : undefined}
-            className={'grow border-t-4 pt-1 ' + (current >= i ? 'border-indigo-600 text-indigo-700' : 'border-gray-200 text-gray-500')}>
-            {current > i ? '✓' : i - first + 1} {name}
-          </li>)}
-        </ol>}
-      </header>
-      <div key={reviewing ? current : 'status'} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm text-gray-700">
-        {busy && <p role="status" className="rounded-xl bg-gray-50 p-4">{busy}</p>}
-        {o.failure && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
+    {o.open && <ModalShell look="full" title="Organize transactions" onClose={o.close}
+      headerExtra={reviewing && <ol className="mt-3 flex gap-2 text-xs font-medium">
+        {steps.map(({ name }, i) => i >= first && <li key={name} aria-current={current === i ? 'step' : undefined}
+          className={'grow border-t-[3px] pt-1.5 ' + (current >= i ? 'border-accent text-accent' : 'border-line text-sub')}>
+          {current > i ? '✓' : i - first + 1} {name}
+        </li>)}
+      </ol>}>
+      <div key={reviewing ? current : 'status'} className="sheet-body space-y-4">
+        {busy && <p role="status" className="note">{busy}</p>}
+        {o.failure && <div role="alert" className="note note-warn space-y-2">
           <p>{o.failure.text}</p>
           <button type="button" disabled={!!busy} className={link} onClick={o.failure.retry}>Try again</button>
         </div>}
-        {o.message && <p role="status" className="rounded-xl bg-gray-50 p-4">{o.message}</p>}
+        {o.message && <p role="status" className="note">{o.message}</p>}
         {saved && <>
-          <p role="status" className="rounded-xl bg-gray-50 p-4">{savedText(saved, view?.unsettled)}</p>
-          {saved.refused.length > 0 && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
+          <p role="status" className="note">{savedText(saved, view?.unsettled)}</p>
+          {saved.refused.length > 0 && <div role="alert" className="note note-warn space-y-2">
             <p className="font-medium">These could not be saved. Your choices are still here.</p>
             <ul className="space-y-1">
               {saved.refused.map(r => <li key={r.merchant} className="break-words"><b>{r.merchant}</b>: {r.reason}</li>)}
@@ -98,7 +92,7 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
         {(o.estimate || o.editing) && view && <PreferencesPanel model={model} estimate={o.estimate} preferences={view.preferences} rules={view.rules}
           busy={!!busy} onSave={text => void o.savePreferences(text)} onCancel={o.closePanel} />}
         {working && opening && view.model && <section aria-label="Analysis" className={bar}>
-          <span className="text-gray-600">{view.pending
+          <span className="text-sub">{view.pending
             ? `${number(view.pending)} ${view.pending === 1 ? 'merchant' : 'merchants'} not analyzed yet. Nothing is sent to ${model} until you choose.`
             : 'Changed models or categories?'}</span>
           <div className="flex flex-wrap items-center gap-3">
@@ -111,7 +105,7 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
         {working && opening && changes.length > 0 && <CategorySuggestions suggestions={changes} onApply={o.accept} onDismiss={o.dismiss} />}
         {working && !rows.length && !changes.length && <p role="status">Nothing to organize.</p>}
         {reviewing && <>
-          {(current > 0 || suggested.length > 0) && <h3 className="text-xl font-semibold text-gray-900">{steps[current].title}</h3>}
+          {(current > 0 || suggested.length > 0) && <h3 className="text-xl font-semibold text-ink">{steps[current].title}</h3>}
           {current === 0 && suggested.map(p => <NewCategoryEditor key={p.key} proposal={p} options={view.options}
             onChange={next => o.change({ ...draft, created: { ...draft.created, [p.key]: next } })} />)}
           {current === 1 && <ReviewTable rows={rows} options={view.options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName}
@@ -119,12 +113,12 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
           {current === 2 && <Impact rows={selected} options={view.options} unsettled={view.unsettled} />}
         </>}
       </div>
-      {reviewing && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">
-        {current === 0 && problem && <p role="alert" className="mb-2 text-red-700">{problem}</p>}
+      {reviewing && <footer className="sheet-foot block">
+        {current === 0 && problem && <p role="alert" className="mb-2 text-loss">{problem}</p>}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {current > first && <button type="button" disabled={!!busy} className="min-h-11 px-2 text-indigo-700" onClick={() => setStep(current - 1)}>Back</button>}
+          {current > first && <button type="button" disabled={!!busy} className="link min-h-11 px-2" onClick={() => setStep(current - 1)}>Back</button>}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-            {current === 1 && <span className="text-xs text-gray-600">
+            {current === 1 && <span className="text-xs text-sub">
               {number(selected.length)} {selected.length === 1 ? 'merchant' : 'merchants'} · {transactions(count)} selected
             </span>}
             <button key={current} type="button" disabled={!!busy || current === 0 && !!problem || current > 0 && !count} className={primary + ' min-h-11'}

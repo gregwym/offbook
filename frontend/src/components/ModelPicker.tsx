@@ -106,13 +106,13 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
   return (
     <div ref={root} className="block text-sm" onKeyDown={rootKey}>
       <label htmlFor={inputId} className="block">
-        <span className="mb-1 block font-medium text-gray-700">{label}</span>
+        <span className="mb-1 block font-medium text-body">{label}</span>
       </label>
       <div className="flex items-stretch gap-1.5">
         <input
           id={inputId}
           type="text"
-          className="block min-h-11 w-full min-w-0 flex-1 rounded-md border border-gray-300 px-3 py-2 text-base focus:border-indigo-500 focus:outline-none sm:text-sm"
+          className="input block w-full min-w-0 flex-1"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={inputKey}
@@ -131,13 +131,13 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
           aria-controls={open ? listId : undefined}
           disabled={disabled}
           onClick={() => (open ? close() : show())}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-gray-300 bg-surface px-2.5 text-sm text-gray-700 hover:bg-gray-50 disabled:bg-gray-50 disabled:text-gray-500"
+          className="btn shrink-0"
         >
           <ChevronDown size={14} aria-hidden="true" /> Browse
         </button>
       </div>
       {open && (
-        <div className="mt-1 rounded-lg border border-gray-300 bg-surface shadow-lg">
+        <div className="mt-1 rounded-lg border border-stroke bg-surface shadow-float">
           <input
             autoFocus
             type="search"
@@ -151,7 +151,7 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
             aria-autocomplete="list"
             onChange={(e) => { setQuery(e.target.value); setActive(0) }}
             onKeyDown={searchKey}
-            className="min-h-11 w-full min-w-0 rounded-t-lg border-b border-gray-200 px-3 text-base outline-none"
+            className="min-h-11 w-full min-w-0 rounded-t-lg border-b border-line px-3 text-base outline-none"
           />
           <ul id={listId} role="listbox" aria-label="Models" className="max-h-72 overflow-y-auto overscroll-contain py-1">
             {items.map((model, i) => (
@@ -164,22 +164,22 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
                 onClick={() => choose(model)}
                 onMouseMove={() => setActive(i)}
                 className={'flex min-h-11 cursor-pointer items-center break-all px-3 text-sm ' +
-                  (i === active ? 'bg-indigo-50 ' : '') +
-                  (model === value ? 'font-semibold text-indigo-700' : 'text-gray-900')}
+                  (i === active ? 'bg-tint ' : '') +
+                  (model === value ? 'font-semibold text-accent' : 'text-ink')}
               >
                 {model}
               </li>
             ))}
-            {stateText && <li className="px-3 py-2 text-gray-500">{stateText}</li>}
+            {stateText && <li className="px-3 py-2 text-sub">{stateText}</li>}
           </ul>
         </div>
       )}
-      {hint && <p id={hintId} className="mt-1 text-xs text-gray-500">{hint}</p>}
+      {hint && <p id={hintId} className="mt-1 text-xs text-sub">{hint}</p>}
       {(failed || empty) && onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="mt-1 inline-flex items-center gap-1 rounded border border-indigo-300 bg-surface px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+          className="btn btn-sm btn-tint mt-1"
         >
           <RefreshCw size={12} aria-hidden="true" /> Retry loading models
         </button>

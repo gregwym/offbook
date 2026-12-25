@@ -9,7 +9,7 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
   onExtractAgain: () => void
 }) {
   return (
-    <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+    <div role="alert" className="note note-warn">
       <p className="font-medium">You already imported this exact statement. Nothing was sent.</p>
       <p className="mt-0.5">
         {prior?.file_name ? `Previous file: “${prior.file_name}”` : 'A matching import is in this account’s history.'}
@@ -18,7 +18,7 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
       <button
         type="button"
         onClick={onShowHistory}
-        className="mt-2 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+        className="btn btn-sm btn-primary mt-2"
       >
         View previous import
       </button>
@@ -31,7 +31,7 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
           type="button"
           onClick={onExtractAgain}
           disabled={disabled}
-          className="mt-1.5 rounded-md border border-amber-400 bg-surface px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+          className="btn btn-sm mt-1.5"
         >
           Extract again
         </button>
@@ -42,7 +42,7 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
 
 export function MatchesEarlierImport({ prior }: { prior: PriorImport }) {
   return (
-    <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+    <div role="status" className="note note-warn">
       This file matches a statement already imported
       {prior.file_name ? ` (“${prior.file_name}”` : ''}
       {prior.imported_at ? `${prior.file_name ? ', ' : ' ('}${new Date(prior.imported_at).toLocaleDateString()}` : ''}

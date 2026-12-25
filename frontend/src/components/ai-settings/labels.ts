@@ -66,6 +66,6 @@ export function errorMessage(err: unknown): string {
   return (err as { message?: string })?.message ?? 'Could not load AI settings.'
 }
 
-export const inputClass = 'block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none'
-export const primaryClass = 'rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50'
-export const secondaryClass = 'rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50'
+export const inputClass = 'input block w-full'
+export const primaryClass = 'btn btn-primary'
+export const secondaryClass = 'btn'

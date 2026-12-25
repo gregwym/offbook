@@ -72,13 +72,13 @@ test.describe('delete and merge categories', () => {
 
     // Insights spending: all three rows under Cafes.
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
+    const band = page.getByRole('region', { name: 'Spending', exact: true })
     await expect(band.getByRole('listitem').filter({ hasText: cafesName }).first()).toContainText('27.50')
     await expect(band.getByRole('listitem').filter({ hasText: coffeeName })).toHaveCount(0)
 
     // Budgets: Coffee's 50.00 folded into Cafes' 30.00.
     await page.goto('/budgets')
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: cafesName, exact: true }) }).last()
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: cafesName, exact: true }) }).last()
     await expect(card).toContainText('27.50')
     await expect(card).toContainText('80.00')
     await expect(page.getByRole('heading', { name: coffeeName, exact: true })).toHaveCount(0)

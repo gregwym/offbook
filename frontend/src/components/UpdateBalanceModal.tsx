@@ -67,13 +67,10 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
   }
 
   return (
-    <ModalShell size="md" aria-labelledby="update-balance-title">
-      <div id="update-balance-title" className="border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">
-        Update balance: {account.name}
-      </div>
+    <ModalShell title={`Update balance: ${account.name}`} onClose={onClose} closeDisabled={submitting}>
       {result ? (
         <>
-          <div className="space-y-2 px-5 py-4 text-sm text-gray-700" role="status">
+          <div className="sheet-body space-y-2 text-sm text-body" role="status">
             {saved && (
               <p>
                 Saved{' '}
@@ -108,16 +105,16 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
             )}
             <Link
               to={`/accounts/${account.id}/reconciliation`}
-              className="inline-block font-medium text-indigo-600 hover:text-indigo-800"
+              className="link inline-block"
             >
               View reconciliation
             </Link>
           </div>
-          <div className="flex justify-end border-t border-gray-200 px-5 py-3">
+          <div className="sheet-foot">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+              className="btn btn-primary"
             >
               Done
             </button>
@@ -125,12 +122,12 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
         </>
       ) : (
         <>
-          <div className="space-y-3 px-5 py-4">
-            <p className="text-xs text-gray-500">
+          <div className="sheet-body space-y-4">
+            <p className="text-xs text-sub">
               {liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'} The first report can set an opening balance.
             </p>
             {error && (
-              <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <div role="alert" className="note note-error">
                 {error}
               </div>
             )}
@@ -165,21 +162,21 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
               />
             </Field>
             {asOf && asOf < todayISO() && (
-              <p id="update-balance-past" className="-mt-2 text-xs text-gray-500">
+              <p id="update-balance-past" className="-mt-2 text-xs text-sub">
                 Offbook checks this against your transactions up to {formatDay(asOf)}. Transactions after that date
                 stay as they are.
               </p>
             )}
           </div>
-          <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
-            <button type="button" onClick={onClose} disabled={submitting} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">
+          <div className="sheet-foot">
+            <button type="button" onClick={onClose} disabled={submitting} className="btn">
               Cancel
             </button>
             <button
               type="button"
               onClick={() => void submit()}
               disabled={submitting}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="btn btn-primary"
             >
               {submitting ? 'Saving…' : 'Save balance'}
             </button>

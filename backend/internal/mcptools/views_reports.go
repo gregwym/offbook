@@ -80,7 +80,7 @@ func (src Sources) reportViews() []View {
 			scope
 			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
 		}) ([]service.NetWorthPoint, error) {
-			return src.Dashboard.NetWorth(ctx, book, monthsInput{Months: in.Months}.count())
+			return src.Dashboard.NetWorth(ctx, book, monthsInput{Months: in.Months}.count(), service.EveryMonth)
 		}),
 		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CashFlowMonth, error) {
 			return src.Dashboard.CashFlow(ctx, book, day(in.To), in.count())

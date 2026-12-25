@@ -12,7 +12,7 @@ export function PartialBadge({ title, label }: { title?: string; label?: string 
         title ??
         'Partial value. Some balances or prices are unavailable.'
       }
-      className="ml-1.5 inline-flex cursor-help items-center rounded border border-amber-200 bg-amber-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-amber-700"
+      className="badge badge-warn ml-1.5 cursor-help"
     >
       {label ?? 'partial'}
     </span>

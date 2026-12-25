@@ -71,11 +71,11 @@ export function setHouseholdScope(householdId: number) {
 // expectHealthySmoke is the "no error banner, no stuck loading state"
 // assertion the L5 issue calls for, applied generically across pages: every
 // page in this app renders its error banners with the same
-// `border-red-200 bg-red-50` combination (see .claude/rules/frontend.md),
+// `note note-error` classes (see .claude/rules/frontend.md),
 // and its loading placeholders as literal "Loading…" text.
 export async function expectHealthySmoke() {
   await waitFor(() => {
     expect(screen.queryAllByText(/loading/i)).toHaveLength(0)
   })
-  expect(document.querySelector('.border-red-200.bg-red-50')).toBeNull()
+  expect(document.querySelector('.note-error')).toBeNull()
 }

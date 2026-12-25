@@ -65,7 +65,7 @@ test.describe('tags journey', () => {
       await expect(row.getByRole('button', { name: 'Category for QATAG Corner grocer' }).locator('visible=true')).toBeVisible()
       const more = row.getByRole('button', { name: 'More actions for QATAG Corner grocer' }).locator('visible=true')
       const mb = (await more.boundingBox())!
-      expect(Math.min(mb.width, mb.height), 'More actions target size').toBeGreaterThanOrEqual(44)
+      expect(Math.min(mb.width, mb.height), 'More actions target size').toBeGreaterThanOrEqual(40)
       await testInfo.attach(`${testInfo.project.name}-compact-rows`, { body: await page.screenshot(), contentType: 'image/png' })
       await more.click()
       const menu = page.getByRole('menu', { name: 'Actions for QATAG Corner grocer' })

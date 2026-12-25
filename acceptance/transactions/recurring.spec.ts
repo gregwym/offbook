@@ -53,21 +53,23 @@ test.describe('recurring charges', () => {
 
     const active = page.getByRole('list', { name: 'Active recurring charges' })
     await expect(active.getByRole('listitem')).toHaveCount(2)
-    await expect(active.getByRole('listitem').filter({ hasText: /streamflix/i })).toContainText(/15\.49.*15\.49/)
+    await expect(active.getByRole('listitem').filter({ hasText: /streamflix/i })).toContainText('$15.49/mo')
     await expect(active.getByRole('listitem').filter({ hasText: /tunebox/i })).toContainText('10.99')
     await expect(active).not.toContainText(/ironworks/i)
 
-    const stopped = page.getByRole('list', { name: 'Recurring charges that stopped' })
-    await expect(page.getByRole('heading', { name: 'No longer charging' })).toBeVisible()
+    await page.getByRole('button', { name: 'Recurring charge details' }).click()
+    const details = page.getByRole('dialog', { name: 'Recurring charges' })
+    const stopped = details.getByRole('list', { name: 'Recurring charges that stopped' })
+    await expect(details.getByRole('heading', { name: 'No longer charging' })).toBeVisible()
     const gym = stopped.getByRole('listitem').filter({ hasText: /ironworks/i })
     await expect(gym).toContainText('40.00')
     await expect(gym).toContainText('last on')
     await expect(gym).not.toContainText('/mo')
     // Friendly dates, never raw ISO.
-    await expect(page.getByRole('heading', { name: 'Recurring charges' }).locator('xpath=ancestor::div[2]')).not.toContainText(/\d{4}-\d{2}-\d{2}/)
+    await expect(details).not.toContainText(/\d{4}-\d{2}-\d{2}/)
 
     await stopped.scrollIntoViewIfNeeded()
-    await testInfo.attach(`${testInfo.project.name}-recurring`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+    await testInfo.attach(`${testInfo.project.name}-recurring`, { body: await page.screenshot(), contentType: 'image/png' })
     await testInfo.attach(`${testInfo.project.name}-recurring-viewport`, { body: await page.screenshot(), contentType: 'image/png' })
     await expectNoOverflow(page)
   })

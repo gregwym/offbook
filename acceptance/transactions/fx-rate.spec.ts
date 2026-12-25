@@ -31,7 +31,7 @@ test.describe('missing exchange rate', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Net worth' }).first()
+    const band = page.getByRole('region', { name: 'Net worth', exact: true })
     // Only the USD cash counts; the foreign balance is left out and named.
     await expect(band).toContainText('1,000.00')
     await expect(band.getByText('partial', { exact: true }).first()).toBeVisible()

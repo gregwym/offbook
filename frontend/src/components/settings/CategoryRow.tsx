@@ -83,15 +83,15 @@ export function CategoryRow({ category, parentID, parentName, canManage, groups,
             aria-label={`New name for ${category.name}`}
             onChange={(e) => { setDraft(e.target.value); if (error) setError(null) }}
             onKeyDown={(e) => { if (e.key === 'Escape') { setEditing(false); setDraft(category.name); setParentDraft(parentText); setError(null) } }}
-            className="min-h-9 min-w-0 flex-1 rounded-md border border-gray-300 px-2 py-1 text-sm"
+            className="input input-sm min-w-0 flex-1"
           />
-          {!roleProtected && <label className="text-xs text-gray-600">
+          {!roleProtected && <label className="text-xs text-sub">
             <span className="sr-only">Group for {category.name}</span>
             <select
               aria-label={`Group for ${category.name}`}
               value={parentDraft}
               onChange={(e) => { setParentDraft(e.target.value); if (error) setError(null) }}
-              className="min-h-9 rounded-md border border-gray-300 bg-surface px-2 text-sm"
+              className="input input-sm"
             >
               <option value="">None</option>
               {groups.filter((g) => g.id !== category.id).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -100,19 +100,19 @@ export function CategoryRow({ category, parentID, parentName, canManage, groups,
           <button
             type="submit"
             disabled={saving}
-            className="min-h-9 rounded-md bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="btn btn-primary"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
           <button
             type="button"
             onClick={() => { setEditing(false); setDraft(category.name); setParentDraft(parentText); setError(null) }}
-            className="min-h-9 rounded-md px-3 text-sm text-gray-700 hover:bg-gray-100"
+            className="btn btn-ghost"
           >
             Cancel
           </button>
         </form>
-        {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="mt-1 text-sm text-loss">{error}</p>}
       </div>
     )
   }
@@ -146,16 +146,16 @@ export function CategoryRow({ category, parentID, parentName, canManage, groups,
             aria-expanded={expanded ? true : false}
             aria-controls={controlsID}
             aria-label={`${expanded ? 'Collapse' : 'Expand'} ${category.name}`}
-            className="-ml-1 inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+            className="icon-btn shrink-0"
           >
             {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
           </button>
         )}
         <span className="min-w-0 break-words wrap-anywhere">
-          <span className="font-medium text-gray-900">{category.name}</span>
-          {childCount != null && <span className="ml-1 text-xs tabular-nums text-gray-500">({childCount})</span>}
-          {parentName && <span className="ml-2 text-xs text-gray-500">in {parentName}</span>}
-          {roleProtected && <span className="ml-2 text-xs text-gray-500">accounting role</span>}
+          <span className="font-medium text-ink">{category.name}</span>
+          {childCount != null && <span className="ml-1 text-xs tabular-nums text-sub">({childCount})</span>}
+          {parentName && <span className="ml-2 text-xs text-sub">in {parentName}</span>}
+          {roleProtected && <span className="ml-2 text-xs text-sub">accounting role</span>}
         </span>
       </span>
       {canManage && (
@@ -164,7 +164,7 @@ export function CategoryRow({ category, parentID, parentName, canManage, groups,
             type="button"
             onClick={startEditing}
             aria-label={`Rename ${category.name}`}
-            className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-gray-700 hover:bg-gray-100"
+            className="btn btn-ghost"
           >
             <Pencil size={14} /> Rename
           </button>
@@ -173,7 +173,7 @@ export function CategoryRow({ category, parentID, parentName, canManage, groups,
               type="button"
               onClick={() => setDeleting(true)}
               aria-label={`Delete or merge ${category.name}`}
-              className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-red-700 hover:bg-red-50"
+              className="btn btn-ghost btn-quiet-danger"
             >
               <Trash2 size={14} /> Delete
             </button>

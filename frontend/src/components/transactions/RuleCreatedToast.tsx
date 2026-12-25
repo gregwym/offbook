@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Sparkles } from 'lucide-react'
+import { Sparkles, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { formatApplyResult } from '../../lib/ruleChanges'
 import { useRulesStore } from '../../store/rulesStore'
@@ -26,25 +26,25 @@ export function RuleCreatedToast({ pattern, onApplied, onDismiss }: {
     }
   }
   return (
-    <div className="fixed bottom-4 right-4 z-30 flex max-w-md items-start gap-3 rounded-md border border-emerald-200 bg-surface px-4 py-3 text-sm shadow-lg">
-      <Sparkles size={18} className="mt-0.5 text-emerald-600" />
+    <div className="toast items-start">
+      <Sparkles size={18} className="mt-0.5 text-gain" />
       <div className="flex-1">
-        <div className="font-medium text-gray-900">{message}</div>
+        <div className="font-medium text-ink">{message}</div>
         <div className="mt-2 flex gap-2">
-          <Link to="/rules" className="rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-50" onClick={onDismiss}>
+          <Link to="/rules" className="btn btn-sm" onClick={onDismiss}>
             View rules
           </Link>
           <button
             type="button"
             disabled={busy}
             onClick={() => void apply()}
-            className="rounded-md bg-emerald-600 px-2 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+            className="btn btn-sm btn-primary"
           >
             {busy ? 'Applying…' : 'Apply to existing transactions'}
           </button>
         </div>
       </div>
-      <button type="button" onClick={onDismiss} className="ml-1 text-gray-400 hover:text-gray-700" aria-label="Dismiss">×</button>
+      <button type="button" onClick={onDismiss} className="icon-btn -mr-2 -mt-1" aria-label="Dismiss"><X size={16} /></button>
     </div>
   )
 }

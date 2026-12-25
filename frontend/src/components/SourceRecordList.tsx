@@ -116,10 +116,10 @@ export function SourceRecordList({ accountID, transactionID }: { accountID: numb
       {transactionID === undefined && (
         <div className="flex flex-wrap items-end gap-3">
           <label className="grid gap-1">From
-            <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); resetView() }} className="min-h-10 rounded border border-gray-300 px-2" />
+            <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); resetView() }} className="input" />
           </label>
           <label className="grid gap-1">To
-            <input type="date" value={to} onChange={(e) => { setTo(e.target.value); resetView() }} className="min-h-10 rounded border border-gray-300 px-2" />
+            <input type="date" value={to} onChange={(e) => { setTo(e.target.value); resetView() }} className="input" />
           </label>
           <label className="inline-flex min-h-10 items-center gap-2">
             <input type="checkbox" checked={unbooked} onChange={(e) => { setUnbooked(e.target.checked); resetView() }} />
@@ -137,21 +137,21 @@ export function SourceRecordList({ accountID, transactionID }: { accountID: numb
             }}>Try again</button></p>
           )}
           {list.kind === 'ready' && list.data.data.length === 0 && (
-            <p className="text-gray-600">{from || to || unbooked
+            <p className="text-sub">{from || to || unbooked
               ? 'No sources match these filters.'
               : 'Nothing has been synced or imported here yet.'}</p>
           )}
           {list.kind === 'ready' && list.data.data.length > 0 && (
-            <ul inert={changingPage} className="divide-y divide-gray-200 rounded border border-gray-200 inert:opacity-50">
+            <ul inert={changingPage} className="divide-y divide-line rounded border border-line inert:opacity-50">
               {list.data.data.map((row) => (
                 <li key={row.id} className="p-3">
                   <button type="button" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? undefined : row.id)}
-                    className="w-full text-left font-medium text-indigo-700 hover:underline">
+                    className="link w-full text-left">
                     {row.booked_date && <><DateDisplay value={row.booked_date} /> · </>}{row.origin || row.source.toUpperCase()}
-                    {' '}<span className="ml-2 font-normal text-gray-600">{labels(row)}</span>
+                    {' '}<span className="ml-2 font-normal text-sub">{labels(row)}</span>
                   </button>
                   {row.description && <p className="break-words">{row.description}</p>}
-                  {row.reason && row.outcome !== 'booked' && <p className="text-gray-600">{REASONS[row.reason] ?? row.reason.replaceAll('_', ' ')}</p>}
+                  {row.reason && row.outcome !== 'booked' && <p className="text-sub">{REASONS[row.reason] ?? row.reason.replaceAll('_', ' ')}</p>}
                   {selected === row.id && <OriginalRecord accountID={accountID} recordID={row.id} />}
                 </li>
               ))}
@@ -184,13 +184,13 @@ function OriginalRecord({ accountID, recordID }: { accountID: number; recordID: 
   return (
     <div className="mt-3 min-w-0 space-y-2">
       {row.first_seen_at && (
-        <p className="text-gray-600">First received <time dateTime={row.first_seen_at}>{new Date(row.first_seen_at).toLocaleString()}</time>.
+        <p className="text-sub">First received <time dateTime={row.first_seen_at}>{new Date(row.first_seen_at).toLocaleString()}</time>.
           {row.last_seen_at && row.last_seen_at !== row.first_seen_at && <> Last received <time dateTime={row.last_seen_at}>{new Date(row.last_seen_at).toLocaleString()}</time>.</>}
         </p>
       )}
       {row.supplemental_description && (
         <div>
-          <p className="text-gray-600">Bank description received later on{' '}
+          <p className="text-sub">Bank description received later on{' '}
             <time dateTime={row.supplemental_description.received_at}>{new Date(row.supplemental_description.received_at).toLocaleString()}</time>
           </p>
           <p className="whitespace-pre-wrap break-words">{row.supplemental_description.text}</p>
@@ -199,14 +199,14 @@ function OriginalRecord({ accountID, recordID }: { accountID: number; recordID: 
       {row.entries.length > 0 && (
         <ul aria-label="Associated ledger entries">
           {row.entries.map((entry) => (
-            <li key={entry.id}><DateDisplay value={entry.date} /> · <AmountDisplay amount={entry.amount} currency={entry.symbol} signed />{entry.deleted && ' · Deleted'}</li>
+            <li key={entry.id}><DateDisplay value={entry.date} /> · <AmountDisplay amount={entry.amount} currency={entry.symbol} inflow />{entry.deleted && ' · Deleted'}</li>
           ))}
         </ul>
       )}
-      <pre aria-label="Original record" className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{row.payload}</pre>
+      <pre aria-label="Original record" className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{row.payload}</pre>
       {row.security && <details>
-        <summary className="cursor-pointer text-indigo-700">Original security</summary>
-        <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{row.security}</pre>
+        <summary className="cursor-pointer text-accent">Original security</summary>
+        <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{row.security}</pre>
       </details>}
     </div>
   )

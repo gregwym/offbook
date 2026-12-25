@@ -109,16 +109,16 @@ export function CategoriesSection() {
   }
 
   return (
-    <section id="categories" aria-labelledby="categories-heading" className="rounded-lg border border-gray-200 bg-surface">
-      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+    <section id="categories" aria-labelledby="categories-heading" className="card">
+      <div className="flex items-center justify-between border-b border-line px-5 py-3">
         <div className="flex items-center gap-2">
-          <Tag size={16} className="text-gray-500" />
-          <h2 id="categories-heading" className="text-base font-medium text-gray-900">Categories</h2>
+          <Tag size={16} className="text-sub" />
+          <h2 id="categories-heading" className="text-base font-medium text-ink">Categories</h2>
         </div>
       </div>
 
       <div className="space-y-4 px-5 py-4">
-        <p className="text-sm text-gray-600">
+        <p className="text-sm text-sub">
           {canManage
             ? 'All accounts share this category catalog. Add, rename, move, merge or delete categories here; they show up wherever anyone picks a category.'
             : 'All accounts share this category catalog. An instance administrator manages its names and hierarchy; you can pick any existing category for your transactions, rules and budgets.'}
@@ -126,7 +126,7 @@ export function CategoriesSection() {
 
         {canManage && <form onSubmit={(e) => void add(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="flex-1 text-sm">
-            <span className="mb-1 block font-medium text-gray-700">New category</span>
+            <span className="mb-1 block font-medium text-body">New category</span>
             <input
               type="text"
               value={name}
@@ -135,15 +135,15 @@ export function CategoriesSection() {
               placeholder="e.g. Coffee"
               aria-invalid={addError ? true : undefined}
               aria-describedby={addError ? 'category-add-error' : undefined}
-              className="min-h-10 w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
+              className="input w-full"
             />
           </label>
           <label className="text-sm sm:w-56">
-            <span className="mb-1 block font-medium text-gray-700">Group under (optional)</span>
+            <span className="mb-1 block font-medium text-body">Group under (optional)</span>
             <select
               value={parentID}
               onChange={(e) => setParentID(e.target.value)}
-              className="min-h-10 w-full rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm"
+              className="input w-full"
             >
               <option value="">None</option>
               {groups.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -152,30 +152,30 @@ export function CategoriesSection() {
           <button
             type="submit"
             disabled={adding}
-            className="inline-flex min-h-10 items-center justify-center gap-1 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="btn btn-primary"
           >
             <Plus size={16} /> {adding ? 'Adding…' : 'Add category'}
           </button>
         </form>}
         {addError && (
-          <p id="category-add-error" role="alert" className="text-sm text-red-700">{addError}</p>
+          <p id="category-add-error" role="alert" className="text-sm text-loss">{addError}</p>
         )}
 
         <div>
           {/* The note sits by the list, not in the header, so it stays in
               view on a phone after a delete deep in the list. */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium text-gray-900">All categories</h3>
+            <h3 className="text-sm font-medium text-ink">All categories</h3>
             {flash && (
-              <span role="status" className="inline-flex items-center gap-1 text-xs text-emerald-700">
+              <span role="status" className="inline-flex items-center gap-1 text-xs text-gain">
                 <Check size={14} /> {flash}
               </span>
             )}
           </div>
-          {!loaded && !loadError && <p className="mt-2 text-sm text-gray-400">Loading categories…</p>}
-          {loadError && <p className="mt-2 text-sm text-red-700">Couldn't load categories: {loadError}</p>}
+          {!loaded && !loadError && <p className="mt-2 text-sm text-soft">Loading categories…</p>}
+          {loadError && <p className="mt-2 text-sm text-loss">Couldn't load categories: {loadError}</p>}
           {loaded && categories.length === 0 && (
-            <p className="mt-2 text-sm text-gray-500">No categories yet.</p>
+            <p className="mt-2 text-sm text-sub">No categories yet.</p>
           )}
           {categories.length > 0 && (
             <div className="mt-3 space-y-2">
@@ -191,10 +191,10 @@ export function CategoriesSection() {
                 }}
                 placeholder="Search categories"
                 aria-label="Search categories"
-                className="min-h-10 w-full rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm"
+                className="input w-full"
               />
               {visibleTree.length > 0 ? (
-                <ul aria-label="Categories" className="divide-y divide-gray-100 rounded-md border border-gray-200">
+                <ul aria-label="Categories" className="divide-y divide-line rounded-lg border border-line">
                   {visibleTree.flatMap((node) => {
                     const c = node.category
                     const children = node.children
@@ -224,7 +224,7 @@ export function CategoriesSection() {
                           <li
                             key={child.category.id}
                             id={childRowIDs[index]}
-                            className="bg-gray-50/50"
+                            className="bg-muted/50"
                           >
                             <CategoryRow
                               category={child.category}
@@ -246,7 +246,7 @@ export function CategoriesSection() {
                   })}
                 </ul>
               ) : (
-                <p className="mt-2 text-sm text-gray-500">No matching categories</p>
+                <p className="mt-2 text-sm text-sub">No matching categories</p>
               )}
             </div>
           )}

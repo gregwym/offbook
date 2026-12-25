@@ -22,6 +22,7 @@ import { institutionLabel } from '../lib/accountGroups'
 import { errMsg } from '../lib/errors'
 import type { UnpricedAsset } from '../types/account'
 import type { BudgetSpend } from '../types/budget'
+import type { Category } from '../types/category'
 import type {
   AssetClassAllocation,
   CashFlowMonth,
@@ -30,6 +31,7 @@ import type {
   NetWorthPoint,
   RecurringItem,
   SpendByCategoryItem,
+  TrendInterval,
 } from '../types/dashboard'
 import type { SavingsGoal } from '../types/savingsGoal'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
@@ -67,6 +69,8 @@ export type InsightsData = {
   income: string
   spending: string
   net_worth_trend: NetWorthPoint[]
+  trend_interval: TrendInterval
+  categories: ReadonlyMap<number, Category>
   allocation: AssetClassAllocation[]
   budgets: (BudgetSpend & { category_name: string })[]
   goals: SavingsGoal[]
@@ -107,12 +111,19 @@ type Result =
   | { state: 'error'; error: string }
   | { state: 'ready'; data: InsightsData }
 
+// A short range has a real point per day, a longer one per week or month. The
+// chart draws 3Y by quarter; its months stay in the details.
 export const TREND_RANGES = [
-  { months: 3, label: '3M' },
-  { months: 6, label: '6M' },
-  { months: 12, label: '1Y' },
-  { months: 36, label: '3Y' },
+  { months: 3, label: '3M', interval: 'day' },
+  { months: 6, label: '6M', interval: 'week' },
+  { months: 12, label: '1Y', interval: 'month' },
+  { months: 36, label: '3Y', interval: 'month' },
 ] as const
+
+async function loadTrend(scope: Scope, months: number) {
+  const interval: TrendInterval = TREND_RANGES.find((r) => r.months === months)?.interval ?? 'month'
+  return { net_worth_trend: await getNetWorth(scope, months, interval), trend_interval: interval }
+}
 
 // The range the page opens on (1Y).
 export const DEFAULT_TREND_MONTHS = 12
@@ -152,9 +163,9 @@ export function useScopedInsights(): Result & { reload: () => void; householdMis
       setTrendLoading(true)
       setTrendError(false)
       const seq = ++trendSeq.current
-      getNetWorth(scope, months)
-        .then((net_worth_trend) => {
-          if (seq === trendSeq.current) patch(() => ({ net_worth_trend }))
+      loadTrend(scope, months)
+        .then((trend) => {
+          if (seq === trendSeq.current) patch(() => trend)
         })
         .catch(() => {
           if (seq !== trendSeq.current) return
@@ -200,16 +211,16 @@ export function useScopedInsights(): Result & { reload: () => void; householdMis
 }
 
 async function loadCore(scope: Scope, trendMonths: number): Promise<InsightsData> {
-  const [summary, net_worth_trend, allocation, budgets, goals, categories, accounts] = await Promise.all([
+  const [summary, trend, allocation, budgets, goals, categories, accounts] = await Promise.all([
     getDashboardSummary(scope, 'current_month'),
-    getNetWorth(scope, trendMonths),
+    loadTrend(scope, trendMonths),
     getAllocation(scope),
     listBudgetSpend(scope).catch(() => []),
     listGoals(scope),
     listCategories(),
     scope === SCOPE_HOUSEHOLD ? householdAccounts(scope) : ownAccounts(),
   ])
-  const categoryName = new Map(categories.map((c) => [c.id, c.name]))
+  const byID = new Map(categories.map((c) => [c.id, c]))
   return {
     scope,
     period: { from: summary.period.from, to: summary.period.to },
@@ -220,11 +231,12 @@ async function loadCore(scope: Scope, trendMonths: number): Promise<InsightsData
     net_worth_currency: summary.net_worth_currency,
     income: summary.income,
     spending: summary.spending,
-    net_worth_trend,
+    ...trend,
     allocation,
+    categories: byID,
     budgets: budgets
       .filter((b) => b.is_active)
-      .map((b) => ({ ...b, category_name: categoryName.get(b.category_id) ?? '—' })),
+      .map((b) => ({ ...b, category_name: byID.get(b.category_id)?.name ?? '—' })),
     goals,
     accounts,
     ...NO_DEPTH,

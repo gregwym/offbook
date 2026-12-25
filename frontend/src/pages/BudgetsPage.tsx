@@ -46,10 +46,10 @@ export function BudgetsPage() {
 
   if (householdMissing) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
-        <Target size={28} className="mx-auto text-gray-300 mb-2" />
-        <h1 className="text-base font-medium text-gray-900">No household yet</h1>
-        <p className="text-sm text-gray-500 mt-1">
+      <div className="card p-8 text-center">
+        <Target size={28} className="mx-auto text-soft mb-2" />
+        <h1 className="text-base font-medium text-ink">No household yet</h1>
+        <p className="text-sm text-sub mt-1">
           Use the scope switcher in the sidebar to create or join a household.
         </p>
       </div>
@@ -100,7 +100,7 @@ export function BudgetsPage() {
     <div>
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">
+          <h1 className="text-2xl font-semibold text-ink">
             {isHousehold ? 'Shared budgets' : 'Budgets'}
           </h1>
         </div>
@@ -108,7 +108,7 @@ export function BudgetsPage() {
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            className="btn btn-primary shrink-0"
           >
             <Plus size={16} /> {isHousehold ? 'New shared budget' : 'New budget'}
           </button>
@@ -120,7 +120,7 @@ export function BudgetsPage() {
       )}
       {/* Each past month shows the limit that applied then (#580). */}
       {month && rows.length > 0 && notShown > 0 && (
-        <p className="mt-2 text-xs text-gray-500">
+        <p className="mt-2 text-xs text-sub">
           {`${notShown} weekly, annual or paused ${notShown === 1 ? 'budget is' : 'budgets are'} only shown for the current period.`}
         </p>
       )}
@@ -136,16 +136,16 @@ export function BudgetsPage() {
         />
       )}
       {summaryFailed && !loading && (
-        <p className="mt-4 text-sm text-gray-500">
+        <p className="mt-4 text-sm text-sub">
           The month’s totals didn’t load.{' '}
-          <button type="button" onClick={() => void reload()} className="font-medium text-indigo-600 hover:text-indigo-800">
+          <button type="button" onClick={() => void reload()} className="link">
             Try again
           </button>
         </p>
       )}
 
       {(error || rowError) && (
-        <div className="mt-4 flex items-start justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error mt-4 flex items-start justify-between">
           <span>{error ?? rowError}</span>
           <button
             type="button"
@@ -153,7 +153,7 @@ export function BudgetsPage() {
               clearError()
               setRowError(null)
             }}
-            className="ml-3 text-red-600 hover:text-red-800"
+            className="ml-3 text-loss hover:text-loss"
           >
             ×
           </button>
@@ -165,16 +165,16 @@ export function BudgetsPage() {
         className={['mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3', loading && rows.length > 0 ? 'opacity-60' : ''].join(' ')}
       >
         {loading && rows.length === 0 && (
-          <div className="rounded-lg border border-gray-200 bg-surface px-4 py-6 text-center text-gray-400">Loading…</div>
+          <div className="card px-4 py-6 text-center text-soft">Loading…</div>
         )}
         {!loading && month && rows.length > 0 && shown.length === 0 && (
-          <div className="rounded-lg border border-dashed border-gray-300 bg-surface px-4 py-6 text-center text-gray-500">
+          <div className="rounded-lg border border-dashed border-stroke bg-surface px-4 py-6 text-center text-sub">
             No monthly budgets to show for {monthLabel(month)}.
           </div>
         )}
         {!loading && rows.length === 0 && (
-          <div className="rounded-lg border border-dashed border-gray-300 bg-surface px-4 py-6 text-center text-gray-500">
-            <Target size={24} className="mx-auto mb-1 text-gray-300" />
+          <div className="rounded-lg border border-dashed border-stroke bg-surface px-4 py-6 text-center text-sub">
+            <Target size={24} className="mx-auto mb-1 text-soft" />
             {isHousehold
               ? canMutate
                 ? 'No shared budgets yet — create one to start tracking household spending.'
@@ -185,7 +185,7 @@ export function BudgetsPage() {
                 <button
                   type="button"
                   onClick={() => setAdding(true)}
-                  className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                  className="btn btn-primary mt-3"
                 >
                   <Plus size={16} /> {isHousehold ? 'Create the first shared budget' : 'Create your first budget'}
                 </button>
@@ -198,8 +198,8 @@ export function BudgetsPage() {
 
       {otherCards.length > 0 && (
         <section aria-labelledby="other-periods" className="mt-8">
-          <h2 id="other-periods" className="text-sm font-semibold text-gray-900">Other periods</h2>
-          <p className="mt-0.5 text-xs text-gray-500">
+          <h2 id="other-periods" className="text-sm font-semibold text-ink">Other periods</h2>
+          <p className="mt-0.5 text-xs text-sub">
             Weekly and annual budgets run on their own dates, so they aren’t part of this month’s totals.
           </p>
           <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

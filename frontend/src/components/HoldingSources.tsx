@@ -20,17 +20,17 @@ export function HoldingSources({ account, refreshAccount, label, sources }: Prop
   const diff = reported !== null && ledger !== null && sources[0].target_id !== null ? subDecimal(reported, ledger) : null
   return (
     <details className="wrap-anywhere px-3 pb-2 text-sm sm:px-4">
-      <summary className="cursor-pointer py-1 text-indigo-700">
+      <summary className="cursor-pointer py-1 text-accent">
         {label} · {sources.every((s) => s.activity_only) ? 'Historical activity' : 'Plaid details'}
-        {diff && diff !== '0' && <span className="text-amber-800"> · Difference to review: {diff}</span>}
+        {diff && diff !== '0' && <span className="text-warn"> · Difference to review: {diff}</span>}
       </summary>
       {diff && diff !== '0' && <p>Plaid {reported} · Ledger {ledger}</p>}
       {sources.map((source) => (
-        <section key={source.id} className="mt-2 rounded bg-gray-50 p-3">
+        <section key={source.id} className="note mt-2">
           <p className="font-medium">{source.symbol}{source.security_name && source.security_name !== source.symbol && ' · ' + source.security_name} · {source.activity_only ? 'Ledger ' + source.activity_units + ' · No current report' : source.quantity ?? 'Quantity unconfirmed'} · {
             source.chosen_asset_id ? 'Chosen by you' : source.target_id ? 'Automatic' : 'Needs a match'
           }</p>
-          <p className="text-xs text-gray-600">{source.activity_only ? 'Last activity update' : 'Source #' + source.id + ' · Reported'} {new Date(source.as_of).toLocaleString()}</p>
+          <p className="text-xs text-sub">{source.activity_only ? 'Last activity update' : 'Source #' + source.id + ' · Reported'} {new Date(source.as_of).toLocaleString()}</p>
           <ul className="list-inside list-disc tabular-nums">
             {source.parts.map((part, i) => <li key={i}>{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}</li>)}
           </ul>
@@ -49,7 +49,7 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
   const current = source.chosen_asset_id ?? 0
   if (choice === null) {
     return (
-      <button aria-label={`Change match for ${source.symbol}`} className="py-2 text-indigo-700 underline" onClick={() => { void fetch(); setChoice(current) }}>
+      <button aria-label={`Change match for ${source.symbol}`} className="link py-2" onClick={() => { void fetch(); setChoice(current) }}>
         Change match
       </button>
     )
@@ -78,7 +78,7 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
     <fieldset className="mt-2 space-y-2" disabled={saving}>
       <label>
         Match {source.symbol} to
-        <select className="block w-full rounded border p-2" value={choice} onChange={(e) => setChoice(Number(e.target.value))}>
+        <select className="input block w-full" value={choice} onChange={(e) => setChoice(Number(e.target.value))}>
           <option value={0}>Automatic</option>
           {assets.filter((a) => a.kind !== 'fiat' && (!source.activity_only || account.holding_sources?.some((s) => !s.activity_only && s.target_id === a.id && s.quantity != null))).map((a) => (
             <option key={a.id} value={a.id}>{a.symbol} · {a.display_name ?? a.kind} ({a.kind})</option>
@@ -90,7 +90,7 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
       )}
       {projected != null && preview != null && <p>Ledger {projected} · Difference {subDecimal(preview, projected)}</p>}
       {failed && <p role="alert">Could not save. Refresh and review the latest quantities.</p>}
-      <button className="rounded bg-indigo-700 px-3 py-2 text-white disabled:opacity-50" disabled={current === choice || (!!target && !asset)} onClick={save}>Save match</button>
+      <button className="btn btn-primary" disabled={current === choice || (!!target && !asset)} onClick={save}>Save match</button>
       <button className="ml-3 py-2" onClick={() => { setChoice(null); setFailed(false) }}>Cancel</button>
     </fieldset>
   )

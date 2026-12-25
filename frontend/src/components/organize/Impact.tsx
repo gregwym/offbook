@@ -31,10 +31,10 @@ export function Impact({ rows, options, unsettled }: { rows: OrganizeRow[], opti
   const created = [...new Set(rows.flatMap(r => r.target?.kind === 'create' ? [targetPath(r.target, options)] : []))]
   const left = unsettled - rows.flatMap(r => r.selected).filter(t => t.unsettled).length
   return <>
-    {groupBy(moves, m => m.label).map(([label, list]) => <div key={label} className="space-y-1 border-b border-gray-200 pb-3">
+    {groupBy(moves, m => m.label).map(([label, list]) => <div key={label} className="space-y-1 border-b border-line pb-3">
       <p className="font-medium">{label}</p>
       <Totals list={list.map(m => m.transaction)} />
-      {list[0].budgets && <p className="text-gray-600">{list[0].budgets}</p>}
+      {list[0].budgets && <p className="text-sub">{list[0].budgets}</p>}
     </div>)}
     {kept > 0 && <p>{transactions(kept)} keep {kept === 1 ? 'its' : 'their'} category</p>}
     {created.length > 0 && <p>New {created.length === 1 ? 'category' : 'categories'} · {created.join(', ')}</p>}

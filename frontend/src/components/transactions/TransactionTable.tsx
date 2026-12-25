@@ -11,9 +11,9 @@ export function TransactionTable({ showAccount, allSelected, onSelectAll, childr
 }) {
   return (
     // table-scroll keeps absolutely positioned screen-reader labels inside.
-    <div className="table-scroll mt-4 rounded-lg border border-gray-200 bg-surface">
-      <table className="min-w-full divide-y divide-gray-200 text-sm">
-        <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
+    <div className="card table-scroll mt-4">
+      <table className="min-w-full divide-y divide-line text-sm">
+        <thead className="table-head">
           <tr>
             <th className="w-9 px-2 py-2 md:w-10 md:px-3">
               <input
@@ -39,7 +39,7 @@ export function TransactionTable({ showAccount, allSelected, onSelectAll, childr
             <th className="hidden px-3 py-2 md:table-cell"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-gray-100">{children}</tbody>
+        <tbody className="divide-y divide-line">{children}</tbody>
       </table>
     </div>
   )

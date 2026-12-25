@@ -57,15 +57,15 @@ export function CardStatement({ account, checkpoints, onSaved }: {
         ? <p>Statement confirmed · {last.as_of.slice(0, 10)} · {amount(last.observed_quantity)} · {last.resolution.action === 'opening' ? 'Opening corrected' : last.resolution.action === 'adjustment' ? 'Adjustment recorded' : 'Matched'}</p>
         : <h2 className="font-medium">Statement not verified</h2>}
       <form onSubmit={event => { event.preventDefault(); void submit([]) }}>
-        <fieldset disabled={busy} className="space-y-3 rounded-lg border border-gray-200 bg-surface p-4">
+        <fieldset disabled={busy} className="card card-pad space-y-3">
           <legend className="px-1 font-semibold">Reconcile a closed statement</legend>
           <p>Use the closing balance on your statement. Leave out payments and charges made after it closed.</p>
           <div className="flex flex-wrap items-end gap-3">
-            <label>Closing date<input type="date" required value={day} onChange={e => { setDay(e.target.value); setPreview(undefined) }} className="block rounded border p-2" /></label>
-            <label>Amount owed ({account.currency})<input type="text" inputMode="decimal" required pattern="-?[0-9]{1,12}([.][0-9]{1,18})?" value={owed} onChange={e => { setOwed(e.target.value); setPreview(undefined) }} className="block w-40 rounded border p-2" /></label>
-            <button className="rounded border border-indigo-600 px-3 py-2 text-indigo-700" type="submit">Preview statement</button>
+            <label>Closing date<input type="date" required value={day} onChange={e => { setDay(e.target.value); setPreview(undefined) }} className="input block" /></label>
+            <label>Amount owed ({account.currency})<input type="text" inputMode="decimal" required pattern="-?[0-9]{1,12}([.][0-9]{1,18})?" value={owed} onChange={e => { setOwed(e.target.value); setPreview(undefined) }} className="input block w-40" /></label>
+            <button className="btn btn-tint" type="submit">Preview statement</button>
           </div>
-          <p className="text-xs text-gray-600">Enter debt as positive and a credit as negative.</p>
+          <p className="text-xs text-sub">Enter debt as positive and a credit as negative.</p>
           {error && <p role="alert">{error}</p>}
           {preview && <>
             {preview.closing_day.length > 0 && <div>
@@ -81,7 +81,7 @@ export function CardStatement({ account, checkpoints, onSaved }: {
               <label className="block"><input type="radio" name="resolution" checked={action === 'opening'} onChange={() => setAction('opening')} /> Correct opening from {amount(preview.opening)} to {amount(addDecimal(preview.opening, preview.difference))}. This changes balances and net worth from the beginning.</label>
               <label className="block"><input type="radio" name="resolution" checked={action === 'adjustment'} onChange={() => setAction('adjustment')} /> Record an adjustment on {day}. Keep the opening and all earlier balances.</label>
             </>}
-            <button type="button" disabled={!match && !action} onClick={() => void submit(excluded, true)} className="rounded bg-indigo-700 px-3 py-2 text-white disabled:opacity-40">Confirm statement</button>
+            <button type="button" disabled={!match && !action} onClick={() => void submit(excluded, true)} className="btn btn-primary">Confirm statement</button>
           </>}
         </fieldset>
       </form>

@@ -42,7 +42,7 @@ test.describe('CSV amount signs', () => {
     await page.getByRole('button', { name: 'Preview' }).click()
     const warning = page.getByRole('alert').filter({ hasText: 'Most rows are money in' })
     await expect(warning).toBeVisible()
-    await expect(warning).toContainText('Money in 174.55 USD (2)')
+    await expect(warning).toContainText('Money in $174.55 (2)')
     await expectInViewport(page, page.getByRole('checkbox', { name: 'Flip signs' }))
     await expectNoOverflow(page)
     // #554: every preview column, Status included, sits inside the modal;
@@ -65,7 +65,7 @@ test.describe('CSV amount signs', () => {
 
     await page.getByRole('checkbox', { name: 'Flip signs' }).check()
     await expect(warning).toBeHidden()
-    await expect(page.getByText('Money in 500.00 USD (1) · Money out 174.55 USD (2)')).toBeVisible()
+    await expect(page.getByText('Money in $500.00 (1) · Money out $174.55 (2)')).toBeVisible()
     await expect(page.getByRole('checkbox', { name: 'Flip signs' })).toBeChecked()
     await testInfo.attach(`${testInfo.project.name}-sign-flipped`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -92,7 +92,7 @@ test.describe('CSV amount signs', () => {
     })
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('“Out” as money out and “In” as money in')).toBeVisible()
-    await expect(page.getByText('Money in 2,100.00 USD (1) · Money out 18.40 USD (1)')).toBeVisible()
+    await expect(page.getByText('Money in $2,100.00 (1) · Money out $18.40 (1)')).toBeVisible()
     await page.getByRole('button', { name: 'Import 2 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
     expect(await amounts(cookie, checking.data.id)).toEqual({ 'Sign Pharmacy': -18.4, 'Sign Payroll': 2100 })

@@ -335,7 +335,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(section).toHaveTextContent('VTI')
     expect(section).toHaveTextContent('new asset')
     expect(section).toHaveTextContent('Opening balance +12.5')
-    expect(section).toHaveTextContent('Opening balance 1,000.00 USD')
+    expect(section).toHaveTextContent('Opening balance $1,000.00')
     expect(section).toHaveTextContent('unparseable quantity "lots" — skipped')
     fireEvent.click(screen.getByRole('button', { name: 'Save statement' }))
     await waitFor(() => expect(commit).toHaveBeenCalledOnce())
@@ -590,8 +590,8 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Most rows are money in')
-    expect(alert).toHaveTextContent('Money in 174.55 USD (2)')
-    expect(alert).toHaveTextContent('Money out 500.00 USD (1)')
+    expect(alert).toHaveTextContent('Money in $174.55 (2)')
+    expect(alert).toHaveTextContent('Money out $500.00 (1)')
     expect(seen[0].flip_sign).toBeUndefined()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
@@ -599,7 +599,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     expect(seen[1].flip_sign).toBe('true')
     expect(seen[1].commit).toBe('false')
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in 500.00 USD (1) · Money out 174.55 USD (2)')
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $500.00 (1) · Money out $174.55 (2)')
     expect(screen.getByRole('checkbox', { name: 'Flip signs' })).toBeChecked()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
@@ -943,7 +943,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Most rows are money in')
     expect(alert).toHaveTextContent('On a credit card or loan, purchases should be money out')
-    expect(alert).toHaveTextContent('Money in 524.50 USD (3)')
+    expect(alert).toHaveTextContent('Money in $524.50 (3)')
   })
 
   it('clears a row category selection when signs are flipped and re-previews without it', async () => {

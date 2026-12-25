@@ -12,17 +12,17 @@ export function ReportedProvenance({ account: a }: { account: Account }) {
   const line = reportedLine(a)
   if (line.kind === 'none') return null
   if (line.kind === 'when' && a.card_balance && a.last_observed_balance != null) {
-    return <div className="mt-0.5 text-xs text-gray-500">Bank reported <AccountBalance liability balance={a.last_observed_balance} currency={a.currency} /> <TimeAgo when={line.at} /></div>
+    return <div className="mt-0.5 text-xs text-sub">Bank reported <AccountBalance liability balance={a.last_observed_balance} currency={a.currency} /> <TimeAgo when={line.at} /></div>
   }
   if (line.kind === 'when') {
     return (
-      <div className="mt-0.5 text-xs text-gray-500">
+      <div className="mt-0.5 text-xs text-sub">
         {a.holdings_notice ? 'Partial report' : 'Reported'} <TimeAgo when={line.at} /> {reportedBy(a.last_observed_source)}
       </div>
     )
   }
   return (
-    <div className="mt-0.5 text-xs text-gray-500">
+    <div className="mt-0.5 text-xs text-sub">
       {reportedSubject(a.last_observed_source)}{' '}
       <AccountBalance accountType={a.account_type} balance={line.amount} currency={a.currency} />{' '}
       {line.day ? <span className="whitespace-nowrap">for {formatReportedDay(line.day)}</span> : <TimeAgo when={line.at} />}

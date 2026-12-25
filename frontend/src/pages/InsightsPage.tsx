@@ -1,14 +1,17 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
-import { rangeLabel } from '../lib/month'
 import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights'
-import { AllocationBand } from '../components/insights/AllocationBand'
+import { PageHeader } from '../components/PageHeader'
+import { AccountsCard } from '../components/insights/AccountsCard'
+import { AllocationCard, AllocationDetail } from '../components/insights/AllocationCard'
+import { CashFlowCard, CashFlowDetail } from '../components/insights/CashFlowCard'
+import { NetWorthCard, NetWorthDetail, type TrendRangeProps } from '../components/insights/NetWorthCard'
+import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
+import { RecurringCard, RecurringDetail } from '../components/insights/RecurringCard'
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
-import { NetWorthBand, type TrendRangeProps } from '../components/insights/NetWorthBand'
-import { SpendingBand } from '../components/insights/SpendingBand'
-import { BudgetsGoalsBand } from '../components/insights/BudgetsGoalsBand'
-import { AccountsBand } from '../components/insights/AccountsBand'
+import { SpendingCard, SpendingDetail, type SpendingView } from '../components/insights/SpendingCard'
+import { useMonthView } from '../components/insights/useMonthView'
 
 export function InsightsPage() {
   const result = useScopedInsights()
@@ -16,85 +19,78 @@ export function InsightsPage() {
 
   if (result.householdMissing) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
-        <Wallet size={28} className="mx-auto text-gray-300 mb-2" />
-        <h1 className="text-base font-medium text-gray-900">No household yet</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Use the scope switcher in the sidebar to create or join a household.
-        </p>
+      <div className="card empty">
+        <Wallet size={28} className="mx-auto mb-2 text-soft" />
+        <h1 className="card-title">No household yet</h1>
+        <p className="mt-1">Use the book switcher to create or join a household.</p>
       </div>
     )
   }
 
   const needsPrices = result.state === 'ready' && hasPriceableAssets(result.data)
-  // Month-end totals can be complete while the refresh still reports missing days.
+  // The trend can be complete while the refresh still reports missing days.
   const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
     !isFreshSignup(result.data) && (historyIncomplete || result.data.net_worth_trend.some((p) => !p.complete))
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Insights</h1>
-        </div>
+    <>
+      <PageHeader title="Insights">
         {(needsPrices || needsHistory) && (
-          <div className="flex shrink-0 flex-wrap items-start gap-2">
-            <RefreshPricesButton onRefreshed={(incomplete) => {
-              setHistoryIncomplete(incomplete)
-              result.reload()
-            }} />
-          </div>
+          <RefreshPricesButton onRefreshed={(incomplete) => {
+            setHistoryIncomplete(incomplete)
+            result.reload()
+          }} />
         )}
-      </div>
+      </PageHeader>
 
-      {result.state === 'loading' && (
-        <div className="rounded-lg border border-gray-200 bg-surface px-5 py-8 text-center text-sm text-gray-400">
-          Loading…
-        </div>
-      )}
-
-      {result.state === 'error' && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {result.error}
-        </div>
-      )}
-
-      {result.state === 'ready' && (
-        <InsightsBody
+      {result.state === 'loading' && <div className="card empty">Loading…</div>}
+      {result.state === 'error' && <div className="note note-error">{result.error}</div>}
+      {result.state === 'ready' && (isFreshSignup(result.data) ? <FreshSignupEmpty /> : (
+        <Cards
           data={result.data}
           trendMonths={result.trendMonths}
           trendLoading={result.trendLoading}
           trendError={result.trendError}
           onTrendMonths={result.setTrendMonths}
         />
-      )}
-    </div>
+      ))}
+    </>
   )
 }
 
-function InsightsBody({
-  data,
-  ...range
-}: { data: InsightsData } & TrendRangeProps) {
-  // Personal fresh-signup state: no accounts at all → single primary CTA
-  // per v6 §02 A2, instead of five empty bands. Household scope keeps its
-  // existing "share an account" empty state on the AccountsBand.
-  if (isFreshSignup(data)) {
-    return <FreshSignupEmpty />
-  }
+type Detail = 'net-worth' | 'cash-flow' | 'spending' | 'allocation' | 'recurring'
 
+function Cards({ data, ...range }: { data: InsightsData } & TrendRangeProps) {
+  const view = useMonthView(data)
+  const [tab, setTab] = useState<SpendingView>('categories')
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [day, setDay] = useState<string>()
+  const close = () => setDetail(null)
+  const spending = { data, view, tab, onTab: setTab }
   return (
     <>
-      <NetWorthBand data={data} {...range} />
-      <AllocationBand data={data} />
-      <SpendingBand data={data} />
-      <BudgetsGoalsBand data={data} />
-      <AccountsBand data={data} />
-      <p className="text-xs text-gray-400">
-        This period: {rangeLabel(data.period.from, data.period.to)}
-      </p>
+      <div className="grid gap-4 md:grid-cols-12 lg:gap-5">
+        <Cell at="md:col-span-7"><NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} /></Cell>
+        <Cell at="md:col-span-5"><CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} /></Cell>
+        <Cell at="md:col-span-7"><SpendingCard {...spending} onOpen={() => setDetail('spending')} /></Cell>
+        <Cell at="md:col-span-5"><BudgetsCard data={data} /></Cell>
+        <Cell at="md:col-span-6 lg:col-span-4"><AllocationCard data={data} onOpen={() => setDetail('allocation')} /></Cell>
+        <Cell at="md:col-span-6 lg:col-span-4"><RecurringCard data={data} onOpen={() => setDetail('recurring')} /></Cell>
+        <Cell at="md:col-span-12 lg:col-span-4"><GoalsCard data={data} /></Cell>
+        <Cell at="md:col-span-12"><AccountsCard data={data} /></Cell>
+      </div>
+      {detail === 'net-worth' && <NetWorthDetail data={data} at={day} {...range} onClose={close} />}
+      {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} onClose={close} />}
+      {detail === 'spending' && <SpendingDetail {...spending} onClose={close} />}
+      {detail === 'allocation' && <AllocationDetail data={data} onClose={close} />}
+      {detail === 'recurring' && <RecurringDetail data={data} onClose={close} />}
     </>
   )
+}
+
+// Cell places a card; cards in a row are equally tall.
+function Cell({ at, children }: { at: string; children: ReactNode }) {
+  return <div className={`grid min-w-0 ${at}`}>{children}</div>
 }
 
 // hasPriceableAssets is true when the scope holds something a price or an
@@ -115,15 +111,15 @@ function isFreshSignup(data: InsightsData): boolean {
 
 function FreshSignupEmpty() {
   return (
-    <div className="rounded-lg border border-dashed border-gray-300 bg-surface p-10 text-center">
-      <Wallet size={32} className="mx-auto text-gray-300 mb-3" />
-      <h2 className="text-lg font-medium text-gray-900">Add your first account</h2>
-      <p className="mt-1 text-sm text-gray-500">
+    <div className="card empty">
+      <Wallet size={32} className="mx-auto text-soft mb-3" />
+      <h2 className="card-title">Add your first account</h2>
+      <p className="mt-1">
         Connect a bank or add one manually.
       </p>
       <Link
         to="/accounts/add"
-        className="mt-6 inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+        className="btn btn-primary mt-6"
       >
         Add your first account →
       </Link>

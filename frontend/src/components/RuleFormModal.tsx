@@ -234,12 +234,14 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
   return (
     // Only the body scrolls, so Create/Save stay reachable on a phone
     // however long the form gets.
-    <ModalShell aria-label={mode === 'create' ? 'New rule' : `Edit rule "${rule?.pattern}"`}>
-      <div className="shrink-0 border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">
-        {mode === 'create' ? 'New rule' : `Edit "${rule?.pattern}"`}
-      </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
-        {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+    <ModalShell
+      title={mode === 'create' ? 'New rule' : `Edit "${rule?.pattern}"`}
+      aria-label={mode === 'create' ? 'New rule' : `Edit rule "${rule?.pattern}"`}
+      onClose={onClose}
+      closeDisabled={submitting}
+    >
+      <div className="sheet-body space-y-4">
+        {error && <div className="note note-error">{error}</div>}
         <Field label="Pattern" error={patternError}>
           <input
             className={inputClass}
@@ -247,7 +249,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             onChange={(e) => setPattern(e.target.value)}
             placeholder={matchType === 'regex' ? 'e.g. ^AMZN\\s' : 'e.g. WHOLEFDS'}
           />
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-sub">
             {matchType === 'contains' && 'Case-insensitive substring match on description or merchant.'}
             {matchType === 'exact' && 'Case-insensitive exact match on description or merchant.'}
             {matchType === 'regex' && 'Go regexp; case-sensitive unless you prefix (?i).'}
@@ -260,7 +262,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             ))}
           </select>
         </Field>
-        <p className="text-xs text-gray-500">
+        <p className="text-xs text-sub">
           {mode === 'create'
             ? 'New rules run first; reorder them on the Rules page.'
             : 'Saving keeps this rule\u2019s place in the run order; reorder rules on the Rules page.'}{' '}
@@ -282,7 +284,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             onNew={canManageCategories ? (name) => setCreatingCategory(name) : undefined}
           />
           {keepCategory && (
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-sub">
               Matches keep their category. Use this for a rule that only renames, tags or hides.
             </p>
           )}
@@ -294,8 +296,8 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             onCancel={() => setCreatingCategory(null)}
           />
         )}
-        <fieldset className="rounded-md border border-gray-200 px-3 pb-3 pt-1">
-          <legend className="px-1 text-xs font-medium text-gray-600">Only when (optional)</legend>
+        <fieldset className="rounded-lg border border-line px-3 pb-3 pt-1">
+          <legend className="px-1 text-xs font-medium text-sub">Only when (optional)</legend>
           <Field label="Account">
             <select
               className={inputClass}
@@ -312,7 +314,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             </select>
           </Field>
           <div className="mt-2">
-            <span id="rule-amount-label" className="mb-1 block text-xs font-medium text-gray-600">Amount between</span>
+            <span id="rule-amount-label" className="mb-1 block text-xs font-medium text-sub">Amount between</span>
             <div className="flex items-center gap-2" role="group" aria-labelledby="rule-amount-label">
               <input
                 className={inputClass}
@@ -323,7 +325,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
                 aria-label="Lowest amount"
                 aria-invalid={amountError ? true : undefined}
               />
-              <span className="text-xs text-gray-500">and</span>
+              <span className="text-xs text-sub">and</span>
               <input
                 className={inputClass}
                 inputMode="decimal"
@@ -334,9 +336,9 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
                 aria-invalid={amountError ? true : undefined}
               />
             </div>
-            {amountError && <span role="alert" className="mt-1 block text-xs text-red-600">{amountError}</span>}
+            {amountError && <span role="alert" className="mt-1 block text-xs text-loss">{amountError}</span>}
           </div>
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-sub">
             Amounts ignore the sign, so a refund of the same size matches too. Both ends are included. Use two rules on one merchant to send small and large charges to different categories.
           </p>
         </fieldset>
@@ -347,21 +349,21 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             onChange={(e) => setRenameMerchant(e.target.value)}
             placeholder="e.g. Amazon"
           />
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-sub">
             Matching transactions show this merchant in the list, Top merchants and Recurring. Leave blank to keep the bank&rsquo;s name.
           </p>
         </Field>
         <div>
-          <label className="flex items-center gap-2 text-sm text-gray-700">
+          <label className="flex items-center gap-2 text-sm text-body">
             <input type="checkbox" checked={hideMatches} onChange={(e) => setHideMatches(e.target.checked)} />
             Also hide matching transactions
           </label>
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="mt-1 text-xs text-sub">
             Hidden transactions stay in the list and account balance but leave spending, budgets and Top merchants.
           </p>
         </div>
         <div>
-          <label htmlFor="rule-add-tags" className="mb-1 block text-xs font-medium text-gray-600">Also add tags (optional)</label>
+          <label htmlFor="rule-add-tags" className="mb-1 block text-xs font-medium text-sub">Also add tags (optional)</label>
           <input
             id="rule-add-tags"
             className={inputClass}
@@ -371,7 +373,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             maxLength={MAX_TAG_LENGTH * 12}
             aria-describedby="rule-add-tags-help"
           />
-          {tagsError && <span role="alert" className="mt-1 block text-xs text-red-600">{tagsError}</span>}
+          {tagsError && <span role="alert" className="mt-1 block text-xs text-loss">{tagsError}</span>}
           {tagSuggestions.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1.5">
               {tagSuggestions.map((s) => (
@@ -380,22 +382,22 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
                   type="button"
                   onClick={() => addSuggestion(s.name)}
                   aria-label={`Add tag ${s.name} to this rule`}
-                  className="min-h-7 rounded-full border border-gray-300 px-2 text-xs text-gray-700 hover:bg-gray-50"
+                  className="btn btn-sm"
                 >
                   + {s.name}
                 </button>
               ))}
             </div>
           )}
-          <p id="rule-add-tags-help" className="mt-1 text-xs text-gray-500">
+          <p id="rule-add-tags-help" className="mt-1 text-xs text-sub">
             Separate tags with commas.
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+        <label className="flex items-center gap-2 text-sm text-body">
           <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
           Active
         </label>
-        <div aria-live="polite" className="rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-700">
+        <div aria-live="polite" className="note">
           {!isActive ? (
             'Inactive rules don\u2019t change anything.'
           ) : impactLoading ? (
@@ -404,7 +406,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             <>
               <p>{describeDraftImpact(impactData, { rename, tags: ruleTags, keepCategory })}</p>
               {impactData.samples.length > 0 && (
-                <ul className="mt-1 list-disc pl-4 text-gray-500">
+                <ul className="mt-1 list-disc pl-4 text-sub">
                   {impactData.samples.map((s, i) => (
                     <li key={i} className="truncate">{s}</li>
                   ))}
@@ -420,13 +422,13 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
           )}
         </div>
       </div>
-      <div className="flex shrink-0 justify-end gap-2 border-t border-gray-200 px-5 py-3">
-        <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">Cancel</button>
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} className="btn">Cancel</button>
         <button
           type="button"
           onClick={submit}
           disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="btn btn-primary"
         >
           {submitting ? 'Saving…' : mode === 'create' ? 'Create' : 'Save'}
         </button>

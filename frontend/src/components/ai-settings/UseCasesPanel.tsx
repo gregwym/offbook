@@ -24,9 +24,9 @@ export function UseCasesPanel({ connections, useCases, catalogs, busy, run, load
 
   return (
     <section aria-labelledby="ai-use-cases-heading">
-      <h3 id="ai-use-cases-heading" className="text-sm font-semibold text-gray-900">Use cases</h3>
-      <p className="text-xs text-gray-600">Each one has its own connection and model, shared by everyone on this instance.</p>
-      <ul className="mt-3 divide-y divide-gray-100 rounded-md border border-gray-200">
+      <h3 id="ai-use-cases-heading" className="text-sm font-semibold text-ink">Use cases</h3>
+      <p className="text-xs text-sub">Each one has its own connection and model, shared by everyone on this instance.</p>
+      <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
         {USE_CASES.map((key) => {
           const uc = useCases.find((u) => u.key === key) ?? { key, enabled: false, model: '', effort: null }
           const conn = connections.find((c) => c.id === uc.connection_id)
@@ -36,17 +36,17 @@ export function UseCasesPanel({ connections, useCases, catalogs, busy, run, load
                 type="button"
                 aria-expanded={open === key}
                 onClick={() => toggle(uc)}
-                className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left hover:bg-gray-50"
+                className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left hover:bg-muted"
               >
                 <div>
-                  <p className="font-medium text-gray-900">{USE_CASE_LABELS[key]}</p>
-                  <p className="mt-0.5 text-xs text-gray-600">
+                  <p className="font-medium text-ink">{USE_CASE_LABELS[key]}</p>
+                  <p className="mt-0.5 text-xs text-sub">
                     {uc.enabled
                       ? `${conn ? connectionLabel(conn, connections) : (uc.connection_name || 'Connection')} · ${uc.model || 'Model default'} · ${effortLabel(uc.effort)}`
                       : 'Off'}
                   </p>
                 </div>
-                <span className="text-xs text-indigo-700">{open === key ? 'Close' : 'Edit'}</span>
+                <span className="text-xs text-accent">{open === key ? 'Close' : 'Edit'}</span>
               </button>
               {open === key && (
                 <UseCaseForm uc={uc} connections={connections} catalogs={catalogs} busy={busy} run={run} loadModels={loadModels} onClose={() => setOpen(null)} />
@@ -106,8 +106,8 @@ function UseCaseForm({ uc, connections, catalogs, busy, run, loadModels, onClose
   }
 
   return (
-    <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3">
-      <p className="text-xs text-gray-600">{USE_CASE_DATA[uc.key]}</p>
+    <div className="space-y-3 border-t border-line bg-muted px-3 py-3">
+      <p className="text-xs text-sub">{USE_CASE_DATA[uc.key]}</p>
       <Field label="Connection">
         <select className={inputClass} value={connectionID} onChange={(e) => pickConnection(e.target.value)}>
           <option value="">Off</option>
@@ -149,9 +149,9 @@ function UseCaseForm({ uc, connections, catalogs, busy, run, loadModels, onClose
               {options.map((o) => <option key={o} value={o}>{effortLabel(o)}</option>)}
             </select>
           </Field>
-          {dropped && <p role="status" className="text-xs text-amber-900">This model does not accept {effortLabel(dropped)}, so it now uses the model default.</p>}
+          {dropped && <p role="status" className="text-xs text-warn">This model does not accept {effortLabel(dropped)}, so it now uses the model default.</p>}
           {uc.key === 'categorization' && !uc.enabled && (
-            <p className="text-xs text-amber-900">Turning this on categorizes new transactions automatically for everyone from now on. Earlier ones stay as they are.</p>
+            <p className="text-xs text-warn">Turning this on categorizes new transactions automatically for everyone from now on. Earlier ones stay as they are.</p>
           )}
         </>
       )}

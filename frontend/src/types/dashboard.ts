@@ -41,12 +41,15 @@ export type CashFlowMonth = {
   net: string
 }
 
+// How far apart the points of a net-worth trend are.
+export type TrendInterval = 'day' | 'week' | 'month'
+
 export type NetWorthPoint = {
-  date: string // YYYY-MM-DD (month-end)
+  date: string // YYYY-MM-DD, the day whose closing value this is
   total: string
-  // The latest month also reflects a pending first holdings snapshot.
+  // The latest point also reflects a pending first holdings snapshot.
   complete: boolean
-  // Month-end value split by asset kind (#374 drill-in); slices sum to total.
+  // The same value split by asset kind (#374 drill-in); slices sum to total.
   by_kind?: { kind: string; value: string; complete: boolean }[]
 }
 

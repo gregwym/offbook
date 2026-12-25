@@ -2,9 +2,652 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  /* Card, modal and sidebar surface: white in light, deep gray in dark. */
+@font-face {
+  font-family: Inter;
+  src: url("./assets/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/*
+ * Design tokens. Colors are named by role and every one has a light and a dark
+ * value, so a component never picks a shade per theme. Tailwind's own palette
+ * is off: a class such as bg-gray-50 does nothing.
+ */
+@theme static {
+  --color-*: initial;
+  --color-white: #fff;
+  --color-black: #000;
+
+  /* Surfaces and lines */
+  --color-canvas: #f6f7fb;
   --color-surface: #ffffff;
+  --color-muted: #f2f4f8;
+  --color-line: #e5e8f0;
+  --color-stroke: #d7dce6;
+
+  /* Ink, strongest first */
+  --color-ink: #171c30;
+  --color-body: #333c53;
+  --color-sub: #5f6981;
+  --color-soft: #6c7790;
+
+  /* What can be acted on */
+  --color-accent: #5846da;
+  --color-accent-hover: #4431bf;
+  --color-on-accent: #ffffff;
+  --color-tint: #f0edff;
+
+  /* Navigation rail */
+  --color-rail: #16182e;
+  --color-rail-ink: #bbbfd5;
+  --color-rail-active: #302c59;
+
+  /* Status: text, its wash, and a solid for destructive buttons */
+  --color-gain: #067c61;
+  --color-gain-wash: #e3f7ee;
+  --color-loss: #b4433c;
+  --color-loss-wash: #fff0ed;
+  --color-warn: #8f4f0d;
+  --color-warn-wash: #fff3df;
+  --color-danger: #c24239;
+  --color-danger-hover: #9d302c;
+
+  /* Chart series. Fills only, never text. */
+  --color-chart: #6652ef;
+  --color-income: #20b59b;
+  --color-spending: #9b94ef;
+  --color-series-1: #6856e8;
+  --color-series-2: #29b59f;
+  --color-series-3: #ffac5b;
+  --color-series-4: #6c9cf3;
+  --color-series-5: #df79a1;
+  --color-series-6: #b4bcd0;
+
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+
+  --radius: 0.5rem;
+  --radius-sm: 0.4375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.1875rem;
+  --radius-2xl: 1.5rem;
+
+  /* md: icon rail, lg: full rail. Below md the navigation is a bottom bar. */
+  --breakpoint-md: 46rem;
+  --breakpoint-lg: 70rem;
+
+  --shadow-card: 0 2px 5px #19184204, 0 1px 2px #19184206;
+  --shadow-float: 0 8px 30px #14172e24;
+  --shadow-sheet: -12px 0 50px #0a0f2817;
+}
+
+.dark {
+  color-scheme: dark;
+  --color-canvas: #111424;
+  --color-surface: #1c2033;
+  --color-muted: #262c41;
+  --color-line: #30364c;
+  --color-stroke: #424961;
+  --color-ink: #f5f6ff;
+  --color-body: #d8dcef;
+  --color-sub: #aab2cb;
+  --color-soft: #a1abc8;
+  --color-accent: #b2a6ff;
+  --color-accent-hover: #c5bdff;
+  --color-on-accent: #15122d;
+  --color-tint: #34305b;
+  --color-rail: #101225;
+  --color-rail-ink: #c6c9df;
+  --color-rail-active: #322e5f;
+  --color-gain: #62dbb6;
+  --color-gain-wash: #193c38;
+  --color-loss: #ff9c92;
+  --color-loss-wash: #482b37;
+  --color-warn: #ffc77e;
+  --color-warn-wash: #442f25;
+  --color-chart: #a396ff;
+  --color-income: #49c9ae;
+  --color-spending: #7468c9;
+  --color-series-1: #9380ff;
+  --color-series-2: #41c9b1;
+  --color-series-3: #ffbb76;
+  --color-series-4: #87b1ff;
+  --color-series-5: #f188b4;
+  --color-series-6: #828ea9;
+  --shadow-card: none;
+  --shadow-float: 0 8px 30px #00000066;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.48;
+    letter-spacing: -0.011em;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    color: var(--color-body);
+    background: var(--color-canvas);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--color-ink);
+    letter-spacing: -0.02em;
+  }
+
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label:has(input[type="checkbox"], input[type="radio"], input[type="file"]) {
+    cursor: pointer;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-accent);
+  }
+
+  :focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--color-accent) 60%, transparent);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+/*
+ * One look per job. Layout (margins, width, flex) stays in utilities next to
+ * the class, which win over these.
+ */
+@layer components {
+  .page-title {
+    font-size: 1.625rem;
+    line-height: 1.22;
+    font-weight: 680;
+    letter-spacing: -0.04em;
+    color: var(--color-ink);
+    @variant md {
+      font-size: 1.9375rem;
+    }
+  }
+
+  .card {
+    min-width: 0;
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-card);
+  }
+  .card-pad {
+    padding: 1rem 1.125rem;
+    @variant md {
+      padding: 1.25rem;
+    }
+    @variant lg {
+      padding: 1.375rem 1.5625rem;
+    }
+  }
+  .card-title {
+    font-size: 1rem;
+    line-height: 1.3;
+    font-weight: 630;
+    letter-spacing: -0.028em;
+    color: var(--color-ink);
+    @variant lg {
+      font-size: 1.0625rem;
+    }
+  }
+  /* A quieter box inside a card or a sheet */
+  .inset {
+    background: var(--color-muted);
+    border-radius: var(--radius-lg);
+    padding: 0.875rem 1rem;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4375rem;
+    min-height: 2.5rem;
+    padding: 0.5rem 0.875rem;
+    border: 1px solid var(--color-stroke);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-body);
+    font-size: 0.8125rem;
+    font-weight: 560;
+    line-height: 1.25;
+    text-align: center;
+    transition: background 160ms, color 160ms, border-color 160ms;
+    &:hover:not(:disabled) {
+      background: var(--color-muted);
+      color: var(--color-ink);
+    }
+    &:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+    &:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    @media (pointer: coarse) {
+      min-height: 2.75rem;
+    }
+  }
+  .btn-sm {
+    min-height: 2rem;
+    padding: 0.3125rem 0.625rem;
+    font-size: 0.75rem;
+    border-radius: 0.5625rem;
+    @media (pointer: coarse) {
+      min-height: 2.5rem;
+    }
+  }
+  .btn-primary {
+    background: var(--color-accent);
+    border-color: transparent;
+    color: var(--color-on-accent);
+    &:hover:not(:disabled) {
+      background: var(--color-accent-hover);
+      color: var(--color-on-accent);
+    }
+  }
+  .btn-tint {
+    background: var(--color-tint);
+    border-color: transparent;
+    color: var(--color-accent);
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface));
+      color: var(--color-accent);
+    }
+  }
+  .btn-danger {
+    background: var(--color-danger);
+    border-color: transparent;
+    color: #fff;
+    &:hover:not(:disabled) {
+      background: var(--color-danger-hover);
+      color: #fff;
+    }
+  }
+  .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--color-sub);
+  }
+  .btn-quiet-danger {
+    color: var(--color-loss);
+    &:hover:not(:disabled) {
+      background: var(--color-loss-wash);
+      color: var(--color-loss);
+    }
+  }
+
+  /* An icon on its own */
+  .icon-btn {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.125rem;
+    height: 2.125rem;
+    border-radius: 0.5625rem;
+    color: var(--color-sub);
+    transition: background 160ms, color 160ms;
+    &:hover:not(:disabled) {
+      background: var(--color-tint);
+      color: var(--color-accent);
+    }
+    &:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    @media (pointer: coarse) {
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+  }
+  .card-open {
+    background: var(--color-tint);
+    color: var(--color-accent);
+    @media (hover: hover) {
+      &:hover:not(:disabled) {
+        background: var(--color-accent);
+        color: var(--color-on-accent);
+      }
+    }
+  }
+  .icon-btn-boxed {
+    width: 2.375rem;
+    height: 2.375rem;
+    background: var(--color-surface);
+    border: 1px solid var(--color-stroke);
+    border-radius: var(--radius-md);
+  }
+
+  .link {
+    color: var(--color-accent);
+    font-weight: 560;
+    text-underline-offset: 3px;
+    &:hover:not(:disabled) {
+      text-decoration: underline;
+    }
+    &:disabled {
+      opacity: 0.45;
+    }
+  }
+
+  /* A choice of a few views or ranges. Buttons carry aria-pressed or aria-selected. */
+  .segmented {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    max-width: 100%;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background: var(--color-muted);
+    overflow-x: auto;
+    scrollbar-width: none;
+    & > * {
+      position: relative;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.375rem;
+      min-height: 1.8125rem;
+      padding: 0.3125rem 0.6875rem;
+      border-radius: 0.4375rem;
+      color: var(--color-sub);
+      font-size: 0.75rem;
+      font-weight: 560;
+      line-height: 1.2;
+      white-space: nowrap;
+      @media (pointer: coarse) {
+        min-height: 2.25rem;
+      }
+    }
+    & > :hover:not(:disabled) {
+      color: var(--color-ink);
+    }
+    & > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], [aria-current="true"]) {
+      background: var(--color-surface);
+      color: var(--color-accent);
+      box-shadow: 0 1px 4px #17152e19;
+    }
+  }
+  .dark .segmented > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], [aria-current="true"]) {
+    background: var(--color-tint);
+    box-shadow: none;
+  }
+
+  /* Sections of one page */
+  .tabbar {
+    display: flex;
+    gap: 1.375rem;
+    border-bottom: 1px solid var(--color-stroke);
+    overflow-x: auto;
+    scrollbar-width: none;
+    & > * {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4375rem;
+      min-height: 2.75rem;
+      border-bottom: 2px solid transparent;
+      color: var(--color-sub);
+      font-weight: 545;
+      white-space: nowrap;
+    }
+    & > :hover {
+      color: var(--color-ink);
+    }
+    & > :is([aria-selected="true"], [aria-current="page"], [aria-pressed="true"]) {
+      color: var(--color-accent);
+      border-bottom-color: currentColor;
+    }
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.1875rem 0.5rem;
+    border-radius: var(--radius-sm);
+    background: var(--color-muted);
+    color: var(--color-body);
+    font-size: 0.71875rem;
+    font-weight: 560;
+    line-height: 1.32;
+    white-space: nowrap;
+  }
+  .badge-accent {
+    background: var(--color-tint);
+    color: var(--color-accent);
+  }
+  .badge-gain {
+    background: var(--color-gain-wash);
+    color: var(--color-gain);
+  }
+  .badge-warn {
+    background: var(--color-warn-wash);
+    color: var(--color-warn);
+  }
+  .badge-loss {
+    background: var(--color-loss-wash);
+    color: var(--color-loss);
+  }
+
+  /* What an action did, over the page. Clear of the navigation on a phone. */
+  .toast {
+    position: fixed;
+    inset-inline: 1rem;
+    bottom: calc(5rem + env(safe-area-inset-bottom));
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-float);
+    font-size: 0.8125rem;
+    @variant md {
+      left: auto;
+      bottom: 1.25rem;
+      max-width: 28rem;
+    }
+  }
+
+  /* A message in the page. Say what happened, then what to do. */
+  .note {
+    padding: 0.75rem 0.9375rem;
+    border-radius: 0.75rem;
+    background: var(--color-muted);
+    color: var(--color-body);
+    font-size: 0.8125rem;
+    line-height: 1.52;
+  }
+  .note-error {
+    background: var(--color-loss-wash);
+    color: var(--color-loss);
+  }
+  .note-warn {
+    background: var(--color-warn-wash);
+    color: var(--color-warn);
+  }
+  .note-ok {
+    background: var(--color-gain-wash);
+    color: var(--color-gain);
+  }
+  .note-info {
+    background: var(--color-tint);
+    color: var(--color-accent);
+  }
+
+  .field-label {
+    display: block;
+    color: var(--color-body);
+    font-size: 0.8125rem;
+    font-weight: 550;
+  }
+  .input {
+    min-width: 0;
+    min-height: 2.6875rem;
+    padding: 0.5625rem 0.75rem;
+    border: 1px solid var(--color-stroke);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-ink);
+    /* 16 px on phones: iOS zooms the page into anything smaller. */
+    font-size: 1rem;
+    @variant md {
+      font-size: 0.875rem;
+    }
+    &::placeholder {
+      color: var(--color-soft);
+    }
+    &:hover:not(:disabled) {
+      border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-stroke));
+    }
+    &:focus-visible {
+      outline-offset: 0;
+      border-color: var(--color-accent);
+    }
+    &:is(:disabled, :read-only):not(select) {
+      background: var(--color-muted);
+      color: var(--color-sub);
+    }
+    &[aria-invalid="true"] {
+      border-color: var(--color-loss);
+    }
+  }
+  select.input {
+    appearance: none;
+    padding-right: 2.125rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23808aa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+  }
+  .input-sm {
+    min-height: 2.25rem;
+    padding-block: 0.375rem;
+    @variant md {
+      font-size: 0.8125rem;
+    }
+  }
+
+  .meter {
+    height: 0.4375rem;
+    border-radius: 0.375rem;
+    background: var(--color-muted);
+    overflow: hidden;
+    & > * {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--color-chart);
+      transition: width 220ms;
+    }
+  }
+
+  .dot {
+    display: inline-block;
+    flex: none;
+    width: 0.5625rem;
+    height: 0.5625rem;
+    border-radius: 50%;
+    background: var(--color-soft);
+  }
+
+  /* Parts of a ModalShell. The middle is .sheet-body. */
+  .sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    flex: none;
+    padding: 1.0625rem 1.125rem;
+    background: var(--color-surface);
+    border-bottom: 1px solid var(--color-line);
+    @variant md {
+      padding: 1.25rem 1.5rem;
+    }
+  }
+  .sheet-body {
+    flex: 1 0 auto;
+    padding: 1.125rem;
+    @variant md {
+      padding: 1.375rem 1.5rem;
+    }
+  }
+  .sheet-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.625rem;
+    margin-top: auto;
+    padding: 0.875rem 1.125rem calc(0.875rem + env(safe-area-inset-bottom));
+    background: var(--color-surface);
+    border-top: 1px solid var(--color-line);
+    @variant md {
+      padding: 1rem 1.5rem;
+    }
+    @variant max-md {
+      & > .btn {
+        flex: 1;
+      }
+    }
+  }
+
+  /* Small heading over a group of rows */
+  .eyebrow {
+    color: var(--color-sub);
+    font-size: 0.71875rem;
+    font-weight: 560;
+  }
+
+  .table-head {
+    background: var(--color-canvas);
+    border-block: 1px solid var(--color-line);
+    color: var(--color-sub);
+    font-size: 0.71875rem;
+    font-weight: 530;
+  }
+
+  .empty {
+    padding: 2.5rem 1.125rem;
+    text-align: center;
+    color: var(--color-sub);
+  }
 }
 
 /* Wide tables own their horizontal overflow and their hidden labels. */
@@ -13,143 +656,21 @@
   overflow-x: auto;
 }
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
+@keyframes sheet-side {
+  from {
+    transform: translateX(16px);
+    opacity: 0.4;
+  }
 }
-
-body {
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  color: var(--color-gray-900);
-  background: var(--color-gray-50);
+@keyframes sheet-up {
+  from {
+    transform: translateY(16px);
+    opacity: 0.5;
+  }
 }
-
-.dark {
-  color-scheme: dark;
-  --color-surface: oklch(21% 0.034 264.665);
-  --color-gray-50: oklch(13% 0.028 261.692);
-  --color-gray-100: oklch(21% 0.034 264.665);
-  --color-gray-200: oklch(27.8% 0.033 256.848);
-  --color-gray-300: oklch(37.3% 0.034 259.733);
-  --color-gray-400: oklch(44.6% 0.03 256.802);
-  --color-gray-600: oklch(70.7% 0.022 261.325);
-  --color-gray-700: oklch(87.2% 0.01 258.338);
-  --color-gray-800: oklch(92.8% 0.006 264.531);
-  --color-gray-900: oklch(96.7% 0.003 264.542);
-  --color-gray-950: oklch(98.5% 0.002 247.839);
-
-  /* red: light tints become deep backgrounds, dark ink becomes light ink; 500/600 stay solid. */
-  --color-red-50: oklch(25.8% 0.092 26.042);
-  --color-red-100: oklch(39.6% 0.141 25.723);
-  --color-red-200: oklch(44.4% 0.177 26.899);
-  --color-red-300: oklch(57.7% 0.245 27.325);
-  --color-red-700: oklch(80.8% 0.114 19.571);
-  --color-red-800: oklch(88.5% 0.062 18.334);
-  --color-red-900: oklch(93.6% 0.032 17.717);
-  --color-red-950: oklch(97.1% 0.013 17.38);
-  /* amber */
-  --color-amber-50: oklch(27.9% 0.077 45.635);
-  --color-amber-100: oklch(41.4% 0.112 45.904);
-  --color-amber-200: oklch(47.3% 0.137 46.201);
-  --color-amber-300: oklch(66.6% 0.179 58.318);
-  --color-amber-700: oklch(87.9% 0.169 91.605);
-  --color-amber-800: oklch(92.4% 0.12 95.746);
-  --color-amber-900: oklch(96.2% 0.059 95.617);
-  --color-amber-950: oklch(98.7% 0.022 95.277);
-  /* emerald */
-  --color-emerald-50: oklch(26.2% 0.051 172.552);
-  --color-emerald-100: oklch(37.8% 0.077 168.94);
-  --color-emerald-200: oklch(43.2% 0.095 166.913);
-  --color-emerald-300: oklch(59.6% 0.145 163.225);
-  --color-emerald-700: oklch(84.5% 0.143 164.978);
-  --color-emerald-800: oklch(90.5% 0.093 164.15);
-  --color-emerald-900: oklch(95% 0.052 163.051);
-  --color-emerald-950: oklch(97.9% 0.021 166.113);
-  /* indigo */
-  --color-indigo-50: oklch(25.7% 0.09 281.288);
-  --color-indigo-100: oklch(35.9% 0.144 278.697);
-  --color-indigo-200: oklch(39.8% 0.195 277.366);
-  --color-indigo-300: oklch(51.1% 0.262 276.966);
-  --color-indigo-700: oklch(78.5% 0.115 274.713);
-  --color-indigo-800: oklch(87% 0.065 274.039);
-  --color-indigo-900: oklch(93% 0.034 272.788);
-  --color-indigo-950: oklch(96.2% 0.018 272.314);
-  /* blue */
-  --color-blue-50: oklch(28.2% 0.091 267.935);
-  --color-blue-100: oklch(37.9% 0.146 265.522);
-  --color-blue-200: oklch(42.4% 0.199 265.638);
-  --color-blue-300: oklch(54.6% 0.245 262.881);
-  --color-blue-700: oklch(80.9% 0.105 251.813);
-  --color-blue-800: oklch(88.2% 0.059 254.128);
-  --color-blue-900: oklch(93.2% 0.032 255.585);
-  --color-blue-950: oklch(97% 0.014 254.604);
-  /* sky */
-  --color-sky-50: oklch(29.3% 0.066 243.157);
-  --color-sky-100: oklch(39.1% 0.09 240.876);
-  --color-sky-200: oklch(44.3% 0.11 240.79);
-  --color-sky-300: oklch(58.8% 0.158 241.966);
-  --color-sky-700: oklch(82.8% 0.111 230.318);
-  --color-sky-800: oklch(90.1% 0.058 230.902);
-  --color-sky-900: oklch(95.1% 0.026 236.824);
-  --color-sky-950: oklch(97.7% 0.013 236.62);
-  /* violet */
-  --color-violet-50: oklch(28.3% 0.141 291.089);
-  --color-violet-100: oklch(38% 0.189 293.745);
-  --color-violet-200: oklch(43.2% 0.232 292.759);
-  --color-violet-300: oklch(54.1% 0.281 293.009);
-  --color-violet-700: oklch(81.1% 0.111 293.571);
-  --color-violet-800: oklch(89.4% 0.057 293.283);
-  --color-violet-900: oklch(94.3% 0.029 294.588);
-  --color-violet-950: oklch(96.9% 0.016 293.756);
-  /* green */
-  --color-green-50: oklch(26.6% 0.065 152.934);
-  --color-green-100: oklch(39.3% 0.095 152.535);
-  --color-green-200: oklch(44.8% 0.119 151.328);
-  --color-green-300: oklch(62.7% 0.194 149.214);
-  --color-green-700: oklch(87.1% 0.15 154.449);
-  --color-green-800: oklch(92.5% 0.084 155.995);
-  --color-green-900: oklch(96.2% 0.044 156.743);
-  --color-green-950: oklch(98.2% 0.018 155.826);
-  /* slate */
-  --color-slate-50: oklch(12.9% 0.042 264.695);
-  --color-slate-100: oklch(20.8% 0.042 265.755);
-  --color-slate-200: oklch(27.9% 0.041 260.031);
-  --color-slate-300: oklch(44.6% 0.043 257.281);
-  --color-slate-700: oklch(86.9% 0.022 252.894);
-  --color-slate-800: oklch(92.9% 0.013 255.508);
-  --color-slate-900: oklch(96.8% 0.007 247.896);
-  --color-slate-950: oklch(98.4% 0.003 247.858);
+@utility animate-sheet {
+  animation: sheet-up 0.2s;
+  @variant md {
+    animation: sheet-side 0.2s;
+  }
 }
-
-/*
- * Palette shades are shared by backgrounds and ink. The reverses above make
- * text-*-600 / text-*-500 and solid bg-*-700 buttons collide with their
- * light-mode role, so those utilities keep their readable color: text stays
- * light, solid 600/700 buttons keep white text readable.
- */
-/* Muted ink (gray-400/500) stays readable on deep surfaces instead of
-   becoming nearly invisible; headings and body text use the reversed 600+. */
-.dark .text-gray-400,
-.dark .text-gray-500 { color: oklch(70.7% 0.022 261.325); }
-
-.dark .text-red-600 { color: oklch(70.4% 0.191 22.216); }
-.dark .text-indigo-600,
-.dark .text-indigo-500 { color: oklch(67.3% 0.182 276.935); }
-.dark .text-indigo-200 { color: oklch(87% 0.065 274.039); }
-.dark .text-emerald-600 { color: oklch(76.5% 0.177 163.223); }
-.dark .text-amber-600 { color: oklch(82.8% 0.189 84.429); }
-.dark .text-slate-600 { color: oklch(70.4% 0.04 256.788); }
-
-.dark .bg-indigo-700,
-.dark .hover\:bg-indigo-700:hover { background-color: oklch(45.7% 0.24 277.023); }
-.dark .bg-red-700,
-.dark .hover\:bg-red-700:hover { background-color: oklch(50.5% 0.213 27.518); }
-.dark .bg-amber-700,
-.dark .hover\:bg-amber-700:hover { background-color: oklch(55.5% 0.163 48.998); }
-.dark .bg-emerald-700,
-.dark .hover\:bg-emerald-700:hover { background-color: oklch(50.8% 0.118 165.612); }
-
-/* Recharts' default pie label ink is a light-mode gray. */
-.dark .recharts-pie-label-text { fill: oklch(70.7% 0.022 261.325); }

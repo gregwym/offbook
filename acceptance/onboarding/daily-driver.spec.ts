@@ -117,9 +117,9 @@ test.describe('daily driver journey', () => {
     // 4. Insights: the month's totals and category amounts honor the split.
     await page.goto('/insights')
     const totals = page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)
-    await expect(totals).toContainText('Spending198.80')
-    await expect(totals).toContainText('Income2,500.00')
-    const spending = page.locator('section', { hasText: 'Spending by category' }).first()
+    await expect(totals).toContainText('Spending$198.80')
+    await expect(totals).toContainText('Income$2,500.00')
+    const spending = page.getByRole('region', { name: 'Spending', exact: true })
     await expect(categoryRow(spending, 'Groceries')).toContainText('113.55')
     await expect(categoryRow(spending, 'Shopping')).toContainText('40.15')
     await expect(categoryRow(spending, 'Gas')).toContainText('45.10')
@@ -127,20 +127,19 @@ test.describe('daily driver journey', () => {
     // average (not a 0.00 average repeating the amounts above), and the
     // income-vs-spending trend starts here instead of listing empty months
     // as 0.00.
-    const vsAverage = spending.getByText(/ vs\. average$/).locator('..')
-    await expect(vsAverage).toContainText('No earlier month to compare with yet')
-    await expect(vsAverage.getByText('Groceries')).toHaveCount(0)
-    const cashFlow = spending.getByRole('group', { name: 'Income vs. spending by month' })
-    await expect(cashFlow.getByRole('list', { name: 'Net by month' }).getByRole('listitem')).toHaveCount(1)
+    await spending.getByRole('button', { name: 'Trend', exact: true }).click()
+    await expect(spending).toContainText('No earlier month to compare with yet')
+    await expect(spending.getByRole('listitem')).toHaveCount(0)
+    const cashFlow = page.getByRole('region', { name: 'Cash flow', exact: true })
+    await expect(cashFlow.getByRole('slider')).toHaveAttribute('aria-valuemax', '0')
     await expect(cashFlow).toContainText('History starts')
-    await expect(cashFlow.getByRole('list', { name: 'Net by month' })).toContainText('2,301.20')
-    // #629: a cash-only book has nothing to price, a single month-end can't
-    // be re-ranged, and one asset class is a line, not a donut — so the
-    // month's spending sits near the top, even on a phone.
+    await expect(totals).toContainText('+$2,301.20')
+    // #629: a cash-only book has nothing to price and one asset class is a
+    // line, not a donut — so the month's spending sits near the top, even on
+    // a phone.
     await expect(page.getByRole('button', { name: 'Refresh prices' })).toHaveCount(0)
-    await expect(page.getByRole('group', { name: 'Net worth date range' })).toHaveCount(0)
-    await expect(page.locator('section', { hasText: 'Asset allocation' }).first()).toContainText('Cash · 4,301.20 USD · 100%')
-    const heading = await page.getByRole('heading', { name: /Spending by category/ }).boundingBox()
+    await expect(page.getByRole('region', { name: 'Asset allocation', exact: true })).toContainText('Cash · $4,301.20 · 100%')
+    const heading = await cashFlow.getByRole('heading', { name: 'Cash flow' }).boundingBox()
     expect(heading?.y ?? Infinity).toBeLessThan(900)
     await expectNoClipping(page, 'insights populated')
     await shot('insights')
@@ -151,7 +150,7 @@ test.describe('daily driver journey', () => {
     await chooseCategory(page.getByRole('dialog', { name: 'New budget' }), 'Category', 'Groceries')
     await page.getByLabel('Amount').fill('150.00')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: 'Groceries', exact: true }) }).last()
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Groceries', exact: true }) }).last()
     await expect(card).toContainText('113.55')
     await expect(card).toContainText('150.00')
     await expect(card).toContainText('36.45')
@@ -161,7 +160,7 @@ test.describe('daily driver journey', () => {
 
     // Insights' budget band agrees with the Budgets card.
     await page.goto('/insights')
-    const budgetBand = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: /budgets · this period/i }) }).last()
+    const budgetBand = page.getByRole('region', { name: 'Budgets', exact: true })
     const budgetRow = budgetBand.getByRole('listitem').filter({ hasText: 'Groceries' })
     await expect(budgetRow).toContainText('113.55')
     await expect(budgetRow).toContainText('150.00')
@@ -173,7 +172,7 @@ test.describe('daily driver journey', () => {
     const series: { total: string }[] = (await (await trend).json()).data
     expect(series.length).toBeGreaterThan(0)
     expect(series[series.length - 1].total).toMatch(/^4301\.2/)
-    const netWorth = page.locator('section', { hasText: 'Net worth' }).first()
+    const netWorth = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(netWorth).toContainText('4,301.20')
     await expect(netWorth).not.toContainText('partial')
     await expectNoClipping(page, 'insights with budget')

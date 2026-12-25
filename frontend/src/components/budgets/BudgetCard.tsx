@@ -24,50 +24,50 @@ export function BudgetCard({ row, currency, category, includes, canMutate, drill
   const used = spend?.pct ?? 0
   const over = used >= 1
   const warning = used >= 0.8 && !over
-  const barClass = over ? 'bg-red-500' : warning ? 'bg-amber-500' : 'bg-indigo-500'
+  const barClass = over ? 'bg-loss' : warning ? 'bg-series-3' : 'bg-chart'
   const name = category?.name ?? `#${row.category_id}`
   return (
-    <div className="rounded-lg border border-gray-200 bg-surface p-4 shadow-sm">
+    <div className="card card-pad">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold text-gray-900">{name}</h2>
-          <p className="mt-0.5 text-xs text-gray-500">
+          <h2 className="truncate text-base font-semibold text-ink">{name}</h2>
+          <p className="mt-0.5 text-xs text-sub">
             {row.period}{row.rollover ? ' · rollover' : ''}{!row.is_active ? ' · paused' : ''}
           </p>
           {includes.length > 0 && (
-            <p className="mt-0.5 text-xs text-gray-500">Includes {includes.join(', ')}</p>
+            <p className="mt-0.5 text-xs text-sub">Includes {includes.join(', ')}</p>
           )}
         </div>
         {canMutate && (
-          <div className="flex shrink-0 items-center gap-1 text-gray-400">
+          <div className="flex shrink-0 items-center gap-1 text-soft">
             {/* 40px touch targets on phones, 32px on desktop; names say which budget (#630). */}
-            <button type="button" onClick={onEdit} aria-label={`Edit ${name} budget`} className="inline-flex h-10 w-10 items-center justify-center rounded hover:bg-gray-100 hover:text-gray-700 sm:h-8 sm:w-8"><Pencil size={16} /></button>
-            <button type="button" onClick={onDelete} aria-label={`Delete ${name} budget`} className="inline-flex h-10 w-10 items-center justify-center rounded hover:bg-gray-100 hover:text-red-700 sm:h-8 sm:w-8"><Trash2 size={16} /></button>
+            <button type="button" onClick={onEdit} aria-label={`Edit ${name} budget`} className="icon-btn"><Pencil size={16} /></button>
+            <button type="button" onClick={onDelete} aria-label={`Delete ${name} budget`} className="icon-btn hover:text-loss"><Trash2 size={16} /></button>
           </div>
         )}
       </div>
       <div className="mt-3 flex items-baseline justify-between text-sm">
-        {spend ? <AmountDisplay amount={spend.spent} currency={currency} /> : <span className="text-gray-400">—</span>}
-        <span className="text-xs text-gray-500">of <AmountDisplay amount={spend?.available ?? row.amount} currency={spend ? currency : 'USD'} /></span>
+        {spend ? <AmountDisplay amount={spend.spent} currency={currency} /> : <span className="text-soft">—</span>}
+        <span className="text-xs text-sub">of <AmountDisplay amount={spend?.available ?? row.amount} currency={spend ? currency : 'USD'} /></span>
       </div>
       {spend?.spending_complete === false && <PartialSpendingNote />}
       {row.rollover && spend && Number(spend.carryover) > 0 && (
-        <p className="mt-1 text-xs text-emerald-700">
+        <p className="mt-1 text-xs text-gain">
           Includes <AmountDisplay amount={spend.carryover} currency={currency} /> rolled over
           {Number(row.rollover_start) > 0 ? ' (starting balance plus unspent from earlier periods)' : ' from earlier periods'}
         </p>
       )}
-      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-gray-100">
+      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
         <div className={['h-full', barClass].join(' ')} style={{ width: `${Math.min(100, Math.round(used * 100))}%` }} />
       </div>
       <div className="mt-1 flex justify-between text-xs">
-        <span className={over ? 'text-red-700' : warning ? 'text-amber-700' : 'text-gray-500'}>
+        <span className={over ? 'text-loss' : warning ? 'text-warn' : 'text-sub'}>
           {/* The share of the budget used, never "N% over": 60 of 50 is 120%
               used and 20% over, and the right-hand caption already names the
               overspend (#706). */}
           {spend ? `${Math.round(used * 100)}% used` : '—'}
         </span>
-        <span className="text-gray-500">
+        <span className="text-sub">
           {!spend
             ? ''
             : Number(spend.remaining) < 0
@@ -77,12 +77,12 @@ export function BudgetCard({ row, currency, category, includes, canMutate, drill
       </div>
       {spend && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-          <span className="text-gray-400">
+          <span className="text-soft">
             {/* period_end is exclusive; rangeLabel shows the last day covered. */}
             {rangeLabel(spend.period_start, spend.period_end)}
           </span>
           {drillHref && (
-            <Link to={drillHref} className="font-medium text-indigo-600 hover:text-indigo-800">
+            <Link to={drillHref} className="link">
               See transactions →
             </Link>
           )}

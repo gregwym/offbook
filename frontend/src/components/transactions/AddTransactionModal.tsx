@@ -59,10 +59,9 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
   }
 
   return (
-    <ModalShell aria-label="Add transaction">
-      <div className="border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">Add transaction</div>
-      <div className="space-y-3 px-5 py-4">
-        {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+    <ModalShell title="Add transaction" onClose={onClose} closeDisabled={submitting}>
+      <div className="sheet-body space-y-4">
+        {error && <div className="note note-error">{error}</div>}
         <Field label="Account">
           <select className={inputClass} value={accountID} onChange={(e) => setAccountID(e.target.value)}>
             <option value="">(none)</option>
@@ -95,13 +94,13 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
           </Field>
         </div>
       </div>
-      <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
-        <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">Cancel</button>
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} className="btn">Cancel</button>
         <button
           type="button"
           onClick={submit}
           disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="btn btn-primary"
         >
           {submitting ? 'Saving…' : 'Create'}
         </button>

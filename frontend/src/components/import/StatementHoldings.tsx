@@ -21,7 +21,7 @@ function describeEffect(effect: ReconcileEffect, money?: { currency?: string }):
 }
 
 function effectCell(p: NonNullable<ImportResult['positions']>[number]) {
-  if (p.error) return <span className="text-red-600">{p.error} — skipped</span>
+  if (p.error) return <span className="text-loss">{p.error} — skipped</span>
   return p.effect ? describeEffect(p.effect) : ''
 }
 
@@ -32,49 +32,49 @@ export function StatementHoldings({ result, currency }: { result: ImportResult; 
   const balance = result.closing_balance
   if (positions.length === 0 && !balance) return null
   return (
-    <section aria-label="Statement holdings" className="space-y-2 rounded-md border border-gray-200 p-3">
-      <h3 className="text-sm font-medium text-gray-800">Holdings &amp; balance from this statement</h3>
+    <section aria-label="Statement holdings" className="space-y-2 rounded-lg border border-line p-3">
+      <h3 className="text-sm font-medium text-ink">Holdings &amp; balance from this statement</h3>
       {balance && (
-        <p className="text-sm text-gray-700">
+        <p className="text-sm text-body">
           Closing balance <AmountDisplay amount={balance.reported} currency={currency} signed /> as of{' '}
           <DateDisplay value={balance.as_of} /> —{' '}
-          <span className="text-gray-500">{describeEffect(balance.effect, { currency })}</span>
+          <span className="text-sub">{describeEffect(balance.effect, { currency })}</span>
         </p>
       )}
       {positions.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="text-xs uppercase text-gray-500">
+            <thead className="table-head">
               <tr>
                 <th className="py-1 pr-3 font-medium">Holding</th>
                 <th className="hidden py-1 pr-3 text-right font-medium sm:table-cell">Quantity</th>
                 <th className="hidden py-1 font-medium sm:table-cell">Ledger effect</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-line">
               {positions.map((p) => (
-                <tr key={p.line} className={p.error ? 'bg-red-50/40' : p.needs_review ? 'bg-amber-50/50' : undefined}>
-                  <td className="py-1 pr-3 text-gray-700">
+                <tr key={p.line} className={p.error ? 'bg-loss-wash/40' : p.needs_review ? 'bg-warn-wash/50' : undefined}>
+                  <td className="py-1 pr-3 text-body">
                     <span className="font-medium">{p.symbol}</span>
                     {p.asset_status === 'new' && (
-                      <span className="ml-2 whitespace-nowrap rounded border border-blue-300 bg-blue-50 px-1.5 py-0.5 text-xs text-blue-800">
+                      <span className="badge badge-accent ml-2 border-accent/35 bg-tint text-accent">
                         new asset
                       </span>
                     )}
                     {p.needs_review && !p.error && (
-                      <span title={`low confidence: ${(p.confidence * 100).toFixed(0)}%`} className="ml-1.5 text-amber-600">
+                      <span title={`low confidence: ${(p.confidence * 100).toFixed(0)}%`} className="ml-1.5 text-warn">
                         <AlertTriangle size={13} className="inline" />
                       </span>
                     )}
-                    <div className="mt-0.5 break-all text-xs text-gray-500 sm:hidden">
-                      {!p.error && <span className="tabular-nums text-gray-700">Qty {p.quantity} · </span>}
+                    <div className="mt-0.5 break-all text-xs text-sub sm:hidden">
+                      {!p.error && <span className="tabular-nums text-body">Qty {p.quantity} · </span>}
                       {effectCell(p)}
                     </div>
                   </td>
-                  <td className="hidden whitespace-nowrap py-1 pr-3 text-right tabular-nums text-gray-700 sm:table-cell">
+                  <td className="hidden whitespace-nowrap py-1 pr-3 text-right tabular-nums text-body sm:table-cell">
                     {p.error ? '' : p.quantity}
                   </td>
-                  <td className="hidden py-1 text-gray-500 sm:table-cell">{effectCell(p)}</td>
+                  <td className="hidden py-1 text-sub sm:table-cell">{effectCell(p)}</td>
                 </tr>
               ))}
             </tbody>

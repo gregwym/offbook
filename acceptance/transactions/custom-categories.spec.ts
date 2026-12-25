@@ -69,7 +69,7 @@ test.describe('custom categories', () => {
 
     // Insights spending groups them under it.
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
+    const band = page.getByRole('region', { name: 'Spending', exact: true })
     await expect(band.getByRole('listitem').filter({ hasText: coffee }).first()).toContainText('22.50')
 
     // Rename keeps the category and its transactions. Settings opens with

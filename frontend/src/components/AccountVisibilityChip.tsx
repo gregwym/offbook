@@ -33,9 +33,9 @@ const OPTIONS: Array<{ value: AccountShareVisibility; label: string; description
 ]
 
 const STYLES: Record<AccountShareVisibility, string> = {
-  private: 'bg-gray-100 text-gray-700',
-  balance_only: 'bg-amber-100 text-amber-800',
-  balance_and_txns: 'bg-emerald-100 text-emerald-800',
+  private: 'text-body',
+  balance_only: 'badge-warn',
+  balance_and_txns: 'badge-gain',
 }
 
 // AccountVisibilityChip shows what the household sees of an account
@@ -107,7 +107,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
       {open && (
         <div
           role="listbox"
-          className="absolute right-0 z-10 mt-1 w-64 rounded-md border border-gray-200 bg-surface p-1 shadow-lg"
+          className="absolute right-0 z-10 mt-1 w-64 rounded-lg border border-line bg-surface p-1 shadow-float"
         >
           {OPTIONS.map((opt) => {
             const Opt = opt.icon
@@ -121,13 +121,13 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
                 onClick={() => void choose(opt.value)}
                 className={[
                   'flex w-full items-start gap-2 rounded px-2 py-2 text-left text-xs',
-                  active ? 'bg-indigo-50' : 'hover:bg-gray-50',
+                  active ? 'bg-tint' : 'hover:bg-muted',
                 ].join(' ')}
               >
                 <Opt size={14} />
                 <div className="min-w-0">
-                  <div className="font-medium text-gray-900">{opt.label}</div>
-                  <div className="text-[11px] text-gray-500">{opt.description}</div>
+                  <div className="font-medium text-ink">{opt.label}</div>
+                  <div className="text-[11px] text-sub">{opt.description}</div>
                 </div>
               </button>
             )

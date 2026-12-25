@@ -134,23 +134,22 @@ test.describe('acceptance month fixture', () => {
     for (const r of rows) per[r.account] += r.cents
     // Insights: headline net worth + spending, and per-category spend.
     await page.goto('/insights')
-    const nw = page.locator('section', { hasText: 'Net worth' }).first()
+    const nw = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(nw).toContainText(fmt(netWorth))
     await expect(nw).not.toContainText('partial')
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Spending${fmt(spending)}`)
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Income${fmt(income)}`)
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Spending$${fmt(spending)}`)
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Income$${fmt(income)}`)
+    const band = page.getByRole('region', { name: 'Spending', exact: true })
     for (const slug of budgeted) {
       await expect(band.getByRole('listitem').filter({ hasText: cat(slug).name }).first()).toContainText(fmt(spend[slug]))
     }
     // #659: the accounts band names an account the way Accounts does.
-    const feeding = page.locator('section', { has: page.getByRole('heading', { name: 'Accounts feeding this' }) })
+    const feeding = page.getByRole('region', { name: 'Accounts', exact: true })
     const checkingRow = feeding.getByRole('listitem').filter({ hasText: 'QAM Checking' })
-    await expect(checkingRow.getByText('Checking', { exact: true })).toBeVisible()
-    await expect(checkingRow.getByText('Manual', { exact: true })).toBeVisible()
+    await expect(checkingRow.getByText('Manual · Checking', { exact: true })).toBeVisible()
     const insightCard = feeding.getByRole('listitem').filter({ hasText: 'QAM Card' })
-    await expect(insightCard.getByText('Credit card', { exact: true })).toBeVisible()
-    await expect(insightCard).toContainText(`${fmt(per.card)} USD`)
+    await expect(insightCard.getByText('Manual · Credit card', { exact: true })).toBeVisible()
+    await expect(insightCard).toContainText(fmt(Math.abs(per.card)))
     await expect(feeding.getByText(/^(checking|savings|credit_card|investment|manual)$/)).toHaveCount(0)
     await expectNoClipping(page, 'insights')
     await snap(page, testInfo, 'insights')
@@ -158,9 +157,9 @@ test.describe('acceptance month fixture', () => {
     // Budgets: each actual equals the fixture; 500.00 remaining on each.
     await page.goto('/budgets')
     for (const slug of budgeted) {
-      const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: cat(slug).name, exact: true }) }).last()
+      const card = page.locator('.card', { has: page.getByRole('heading', { name: cat(slug).name, exact: true }) }).last()
       await expect(card).toContainText(fmt(spend[slug]))
-      await expect(card).toContainText('500.00 USD remaining')
+      await expect(card).toContainText('$500.00 remaining')
     }
     await expectNoClipping(page, 'budgets')
     await snap(page, testInfo, 'budgets')
@@ -178,12 +177,12 @@ test.describe('acceptance month fixture', () => {
     await expect(summary).toContainText(fmt(per.checking + per.savings + per.brokerage))
     expect(per.card, 'the card has debt').toBeLessThan(0)
     const liabilities = summary.locator('div', { has: page.getByText('Liabilities', { exact: true }) })
-    await expect(liabilities.locator('dd')).toHaveText(`${fmt(per.card)} USD`)
+    await expect(liabilities.locator('dd')).toHaveText(`−$${fmt(Math.abs(per.card))}`)
     await expect(summary).toContainText(fmt(netWorth))
     await expect(page.getByLabel('Cash total').locator('visible=true')).toContainText(fmt(per.checking + per.savings))
-    await expect(page.getByLabel('Credit cards total').locator('visible=true')).toHaveText(`${fmt(per.card)} USD`)
+    await expect(page.getByLabel('Credit cards total').locator('visible=true')).toHaveText(`−$${fmt(Math.abs(per.card))}`)
     const cardRow = page.getByRole('rowgroup', { name: 'Credit cards' }).getByRole('row').filter({ hasText: 'QAM Card' })
-    await expect(cardRow).toContainText(`${fmt(per.card)} USD`)
+    await expect(cardRow).toContainText(fmt(Math.abs(per.card)))
     await expect(page.getByLabel('Investments total').locator('visible=true')).toContainText(fmt(per.brokerage))
     await expect(page.getByRole('rowgroup', { name: 'Credit cards' })).toContainText('QAM Card')
     await expect(page.getByText('manual', { exact: true })).toHaveCount(0)
@@ -199,7 +198,7 @@ test.describe('acceptance month fixture', () => {
     const header = page.getByRole('region', { name: 'Account QAM Card' })
     await expect(header.getByRole('heading', { name: 'QAM Card' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Back to Accounts' })).toHaveAttribute('href', '/accounts')
-    await expect(header.getByLabel('Account balance')).toHaveText(`${fmt(per.card)} USD`)
+    await expect(header.getByLabel('Account balance')).toHaveText(`−$${fmt(Math.abs(per.card))}`)
     await expect(page.getByText(`${cardRows} total`, { exact: true })).toBeVisible()
     await expect(page.getByText(`${PREFIX} `).locator('visible=true').first()).toBeVisible()
     await expectNoClipping(page, 'account-transactions')
@@ -232,8 +231,8 @@ test.describe('acceptance month fixture', () => {
 
     // A reload changes nothing.
     await page.goto('/insights')
-    await expect(page.locator('section', { hasText: 'Net worth' }).first()).toContainText(fmt(netWorth))
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Spending${fmt(spending)}`)
+    await expect(page.getByRole('region', { name: 'Net worth', exact: true })).toContainText(fmt(netWorth))
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Spending$${fmt(spending)}`)
   })
 })
 

@@ -42,7 +42,7 @@ test.describe('holding prices', () => {
     await testInfo.attach('accounts-old-price', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Net worth' }).first()
+    const band = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(band).toContainText('1,020.00')
     await expect(band).toContainText('Oldest price')
 

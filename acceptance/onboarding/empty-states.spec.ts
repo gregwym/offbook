@@ -119,11 +119,11 @@ async function signIn(page: Page, email: string, password: string) {
   await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
 }
 
-// No error banner (the shared `border-red-200 bg-red-50` markup) and no
+// No error banner (the shared `.note-error` markup) and no
 // horizontal page scroll.
 async function expectHealthy(page: Page) {
   await expect(page.getByText('Loading…')).toHaveCount(0)
-  await expect(page.locator('.border-red-200.bg-red-50')).toHaveCount(0)
+  await expect(page.locator('.note-error')).toHaveCount(0)
   const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
   expect(o, 'no horizontal overflow').toBe(false)
 }

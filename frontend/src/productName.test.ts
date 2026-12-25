@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import indexHtml from '../index.html?raw'
 import { AppShell } from './components/AppShell'
@@ -29,17 +29,11 @@ describe('product name', () => {
     expect(titles[0][1].trim()).toBe('Offbook')
   })
 
-  it('shows Offbook in the desktop sidebar, mobile header, and mobile menu', () => {
+  it('names the product once, in the sidebar', () => {
     renderPage(createElement(AppShell), '/insights')
-    expect(screen.getAllByText('Offbook')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: 'Open menu' })).toBeVisible()
+    expect(screen.getAllByText('Offbook')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'Offbook' })).toHaveAttribute('href', '/insights')
     expect(document.body).not.toHaveTextContent(/\bfrontend\b/i)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }))
-    const menu = screen.getByRole('dialog', { name: 'Navigation' })
-    expect(within(menu).getByText('Offbook')).toBeVisible()
-    expect(within(menu).getByRole('button', { name: 'Close menu' })).toBeVisible()
-    expect(screen.getAllByText('Offbook')).toHaveLength(3)
   })
 
   it('shows Offbook on sign-in without changing the rest of the copy', () => {

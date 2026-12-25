@@ -163,25 +163,25 @@ export function PlaidOAuthReturnPage() {
 
   return (
     <div className="max-w-xl">
-      <h1 className="text-2xl font-semibold text-gray-900">
+      <h1 className="text-2xl font-semibold text-ink">
         {mode === 'update' ? 'Reauthorizing your connection' : 'Connecting your bank'}
       </h1>
-      <div className="mt-6 rounded-lg border border-gray-200 bg-surface p-5">
+      <div className="card card-pad mt-6">
         <div className="flex items-start gap-3">
-          <div className="rounded-md bg-indigo-50 p-2 text-indigo-700">
+          <div className="note note-info">
             <Landmark className="h-5 w-5" aria-hidden="true" />
           </div>
           <div className="flex-1">
             {busy ? (
-              <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-gray-700">
+              <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-body">
                 <span
                   aria-hidden="true"
-                  className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600"
+                  className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-accent/35 border-t-accent"
                 />
                 {stepLabel(step)}
               </div>
             ) : (
-              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+              <div className="note note-error">
                 <div role="alert" className="font-medium">
                   {loadFailed ? 'Plaid couldn’t load' : problemTitle(step, itemId)}
                 </div>
@@ -192,18 +192,18 @@ export function PlaidOAuthReturnPage() {
                       <button
                         type="button"
                         onClick={() => void runSyncs(itemId)}
-                        className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                        className="btn btn-sm btn-danger"
                       >
                         Retry import
                       </button>
-                      <Link to="/accounts" className="text-xs font-medium text-red-800 underline">
+                      <Link to="/accounts" className="text-xs font-medium text-loss underline">
                         Go to accounts
                       </Link>
                     </>
                   ) : (
                     <Link
                       to={backTo}
-                      className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                      className="btn btn-sm btn-danger"
                     >
                       {backLabel}
                     </Link>

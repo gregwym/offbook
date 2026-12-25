@@ -4,7 +4,7 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 / #374 journey: Insights shows an exact net-worth
 // headline for manual accounts with dated history, the range selector
-// (3M/6M/1Y/3Y) refetches a longer series without breaking the headline,
+// (3M by day, 6M by week, 1Y and 3Y by month) refetches without breaking the headline,
 // the choice survives nothing it shouldn't (reload resets to the default),
 // earlier month-ends include the opening balance (#528), the trend starts
 // at the first month with data instead of a run of $0 points (#618), and
@@ -44,7 +44,7 @@ test.describe('net worth history journey', () => {
     const first = trendResponse(12)
     await page.goto('/insights')
     const series1Y: { date: string; total: string }[] = (await (await first).json()).data
-    const band = page.locator('section', { hasText: 'Net worth' }).first()
+    const band = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(band).toContainText(expected)
     await expect(band).not.toContainText('partial')
     const group = page.getByRole('group', { name: 'Net worth date range' })
@@ -65,8 +65,12 @@ test.describe('net worth history journey', () => {
       const last = body.data[body.data.length - 1]
       expect(last.total).toMatch(/^3680\.4/)
     }
-    expect(lens['6M']).toBeGreaterThan(lens['3M'])
-    expect(lens['3Y']).toBeGreaterThanOrEqual(lens['6M'])
+    // Three months stand day by day and six week by week. The book is eight
+    // months old, so three years hold its nine month-ends.
+    expect(lens['3M']).toBeGreaterThan(80)
+    expect(lens['6M']).toBeGreaterThan(24)
+    expect(lens['6M']).toBeLessThan(30)
+    expect(lens['3Y']).toBe(9)
 
     // #528: opening balances are dated today but are the day-0 anchor, so
     // month-ends that hold older rows include the starting balance instead
@@ -92,7 +96,7 @@ test.describe('net worth history journey', () => {
     await expectNoOverflow(page)
 
     await page.reload()
-    await expect(page.locator('section', { hasText: 'Net worth' }).first()).toContainText(expected)
+    await expect(page.getByRole('region', { name: 'Net worth', exact: true })).toContainText(expected)
   })
 })
 

@@ -58,7 +58,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
       amount={tx.amount}
       currency={currency}
       fractionDigits={isCash ? undefined : effectiveDecimals(tx.amount)}
-      signed
+      inflow
     />
   )
   // opening_balance/adjustment rows are reconciliation facts (ADR-0017), not
@@ -92,8 +92,8 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
       onClick={onSplit}
       aria-label={stale ? `Re-split ${label}: amount changed` : `Edit split for ${label}`}
       className={stale
-        ? 'min-h-9 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-sm text-amber-900 hover:bg-amber-100'
-        : 'min-h-9 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-sm text-indigo-800 hover:bg-indigo-100'}
+        ? 'btn btn-sm'
+        : 'btn btn-sm btn-tint'}
     >
       {stale ? 'Amount changed · re-split' : `Split · ${splitCount} categories`}
     </button>
@@ -131,7 +131,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
     { key: 'delete', ariaLabel: `Delete ${label}`, label: <><Trash2 size={16} /> Delete</>, onSelect: onDelete, danger: true },
   ]
   return (
-    <tr id={`transaction-${tx.id}`} data-focused={focused ? 'true' : undefined} className={`hover:bg-gray-50 ${focused ? 'bg-indigo-50 ring-2 ring-indigo-500 ring-inset' : ''} ${isReconciling ? 'bg-amber-50/60' : ''} ${hidden ? 'text-gray-500 opacity-60' : ''}`}>
+    <tr id={`transaction-${tx.id}`} data-focused={focused ? 'true' : undefined} className={`hover:bg-muted ${focused ? 'bg-tint ring-2 ring-accent ring-inset' : ''} ${isReconciling ? 'bg-warn-wash/60' : ''} ${hidden ? 'text-sub opacity-60' : ''}`}>
       <td className="px-2 py-2 align-top md:px-3">
         {tx.kind === 'flow' && onSelect && (
           <input
@@ -143,8 +143,8 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
           />
         )}
       </td>
-      <td className={`hidden whitespace-nowrap px-3 py-2 align-top text-gray-700 md:table-cell ${indented ? 'pl-8' : ''}`}><DateDisplay value={tx.transaction_date} /></td>
-      <td className="px-2 py-2 align-top text-gray-900 max-md:wrap-anywhere md:px-3">
+      <td className={`hidden whitespace-nowrap px-3 py-2 align-top text-body md:table-cell ${indented ? 'pl-8' : ''}`}><DateDisplay value={tx.transaction_date} /></td>
+      <td className="px-2 py-2 align-top text-ink max-md:wrap-anywhere md:px-3">
         {/* A phone has no Amount column: the amount sits on the name line so
             the category picker below gets the row's full width (#590). */}
         <div className={trade ? 'flex flex-wrap items-start gap-2' : 'flex items-start gap-2'}>
@@ -154,7 +154,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
               <Link
                 to={`/accounts/${account.id}/reconciliation`}
                 title="Reconciliation row — see the account's reconciliation view."
-                className="ml-1.5 inline-flex items-center rounded border border-amber-200 bg-amber-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-amber-700 hover:bg-amber-100"
+                className="ml-1.5 inline-flex items-center rounded border border-warn/30 bg-warn-wash px-1 py-px align-middle text-[10px] font-medium leading-4 text-warn hover:bg-warn-wash"
               >
                 {tx.kind === 'opening_balance' ? 'opening balance' : 'adjustment'}
               </Link>
@@ -162,7 +162,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
             {tx.pending && (
               <span
                 title={PENDING_HINT}
-                className="ml-1.5 inline-flex items-center rounded border border-sky-200 bg-sky-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-sky-700"
+                className="badge badge-accent ml-1.5 border-accent/35 bg-tint text-accent"
               >
                 pending
               </span>
@@ -170,7 +170,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
             {hidden && (
               <span
                 title="You hid this transaction. It still counts toward the account balance but not spending, income or budgets."
-                className="ml-1.5 inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-gray-600"
+                className="badge ml-1.5"
               >
                 hidden
               </span>
@@ -181,7 +181,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
                 onClick={onEditDetails}
                 title={note}
                 aria-label={`Note: ${note}. Edit details for ${label}`}
-                className="ml-1.5 hidden items-center md:inline-flex rounded border border-amber-200 bg-amber-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-amber-800 hover:bg-amber-100"
+                className="ml-1.5 hidden items-center md:inline-flex rounded border border-warn/30 bg-warn-wash px-1 py-px align-middle text-[10px] font-medium leading-4 text-warn hover:bg-warn-wash"
               >
                 note
               </button>
@@ -189,13 +189,13 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
             {movesMoney && (
               <span
                 title="This category is not counted in spending, income or budgets."
-                className="ml-1.5 inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-gray-600"
+                className="badge ml-1.5"
               >
                 not in spending
               </span>
             )}
             {restoredAfterDelete && (
-              <div className="mt-0.5 text-xs text-amber-800">
+              <div className="mt-0.5 text-xs text-warn">
                 You deleted this, then your bank sent it again. Choose a category to keep it, or hide it to keep it out of spending.
               </div>
             )}
@@ -208,7 +208,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
                     onClick={() => onTagClick?.(name)}
                     aria-label={`Show transactions tagged ${name}`}
                     title={`Show transactions tagged ${name}`}
-                    className="inline-flex max-w-full items-center gap-1 truncate rounded-full border border-violet-200 bg-violet-50 px-2 py-px text-[11px] font-medium leading-4 text-violet-800 hover:bg-violet-100"
+                    className="inline-flex max-w-full items-center gap-1 truncate rounded-full border border-accent/35 bg-tint px-2 py-px text-[11px] font-medium leading-4 text-accent hover:bg-tint"
                   >
                     <Tag size={10} aria-hidden="true" />
                     {name}
@@ -224,7 +224,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
         {/* Narrow screens drop the Merchant/Account/Category columns; show
             them stacked under the description instead of a squeezed table. */}
         <div className="mt-1 space-y-1.5 md:hidden">
-          <div className="text-xs text-gray-500">
+          <div className="text-xs text-sub">
             <DateDisplay value={tx.transaction_date} />
             {rawDescription && (
               <> · {trade && 'Source: '}<span className="break-all" title={rawDescription}>{rawDescription}</span></>
@@ -232,7 +232,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
             {showAccount && account?.name && ` · ${account.name}`}
           </div>
           {/* No hover on touch screens: spell out what the chip's tooltip says. */}
-          {tx.pending && <div className="text-xs text-sky-700">{PENDING_HINT}</div>}
+          {tx.pending && <div className="text-xs text-accent">{PENDING_HINT}</div>}
           {/* No hover on a phone: the note is written out (one line) and
               tapping it opens Edit details, instead of a chip (#569). */}
           {note !== '' && (
@@ -240,7 +240,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
               type="button"
               onClick={onEditDetails}
               title={note}
-              className="block w-full truncate text-left text-xs italic text-gray-600"
+              className="block w-full truncate text-left text-xs italic text-sub"
             >
               {note}
             </button>
@@ -253,20 +253,20 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
           </div>
         </div>
       </td>
-      <td className="hidden max-w-56 px-3 py-2 align-top text-xs text-gray-500 md:table-cell">
+      <td className="hidden max-w-56 px-3 py-2 align-top text-xs text-sub md:table-cell">
         {/* Empty when the name already is the bank string — no repeat. */}
         {rawDescription && <div className="truncate" title={rawDescription}>{rawDescription}</div>}
       </td>
       <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top md:table-cell">
         {amount}
       </td>
-      {showAccount && <td className="hidden px-3 py-2 align-top text-gray-700 md:table-cell">{account?.name ?? `#${tx.account_id}`}</td>}
+      {showAccount && <td className="hidden px-3 py-2 align-top text-body md:table-cell">{account?.name ?? `#${tx.account_id}`}</td>}
       <td className="hidden px-3 py-2 align-top md:table-cell">{categorySelect}</td>
       <td className="hidden px-3 py-2 align-top md:table-cell">
         {/* One "More actions" menu, as on the phone, so a row is one line of
             controls (#563). */}
         <div className="flex justify-end">
-          <RowActionsMenu label={label} actions={rowActions} compact />
+          <RowActionsMenu label={label} actions={rowActions} />
         </div>
       </td>
     </tr>
