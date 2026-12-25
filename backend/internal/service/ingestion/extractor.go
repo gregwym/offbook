@@ -72,6 +72,9 @@ type Extraction struct {
 	// absent. Reconciled against the account's cash asset on commit.
 	ClosingBalance   *decimal.Decimal `json:"closing_balance,omitempty"`
 	ClosingBalanceAt *time.Time       `json:"closing_balance_at,omitempty"`
+	// ClosingBalanceUnsigned is set when the file does not show whether the
+	// balance is held or owed. The account type decides.
+	ClosingBalanceUnsigned bool `json:"closing_balance_unsigned,omitempty"`
 	// Statement carries non-ledger metadata and source checks for the preview
 	// (#960). It never writes account profile fields.
 	Statement *StatementMetadata `json:"statement,omitempty"`
@@ -190,12 +193,16 @@ func (CSVExtractor) Extract(_ context.Context, doc Document) (*Extraction, error
 	if err != nil {
 		return nil, err
 	}
-	return &Extraction{
+	ext := &Extraction{
 		Source:  "csv",
 		Rows:    res.Rows,
 		Mapping: res.Mapping,
 		Headers: res.Headers,
-	}, nil
+	}
+	if b := res.Closing; b != nil {
+		ext.ClosingBalance, ext.ClosingBalanceAt, ext.ClosingBalanceUnsigned = &b.closing, &b.at, b.unsigned
+	}
+	return ext, nil
 }
 
 // Registry routes a Document to the Extractor that handles its MIME type. The

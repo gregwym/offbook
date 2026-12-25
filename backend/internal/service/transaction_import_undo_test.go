@@ -28,9 +28,9 @@ func stmtExtraction(closing string) *ingestion.Extraction {
 	}
 }
 
-// An independent owner confirmation is not a posting made by the file.
-// The observation must remain available as evidence for that adjustment.
-func TestUndoImport_ProtectsLaterConfirmation(t *testing.T) {
+// Undoing a statement takes back what it alone called for, and the opening the
+// owner had before it.
+func TestUndoImport_TakesTheAdjustmentAlong(t *testing.T) {
 	svc, userID, accountID, g := newImportSvc(t)
 	svc = svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 	ctx := context.Background()
@@ -71,8 +71,8 @@ func TestUndoImport_ProtectsLaterConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	if res.AdjustmentsWritten != 0 || !fold().Equal(decimal.NewFromInt(850)) || !posQty().Equal(decimal.NewFromInt(850)) {
-		t.Fatalf("after import adj=%d fold=%s pos=%s, want 0/850/850", res.AdjustmentsWritten, fold(), posQty())
+	if fold().String() != "900" || posQty().String() != "900" {
+		t.Fatalf("after import fold=%s pos=%s, want 900", fold(), posQty())
 	}
 	var tagged int64
 	g.Model(&model.Transaction{}).Where("import_job_id = ?", *res.JobID).Count(&tagged)
@@ -81,38 +81,38 @@ func TestUndoImport_ProtectsLaterConfirmation(t *testing.T) {
 	}
 
 	accounts := repository.NewAccountRepository(g)
-	recon := service.NewReconciliationService(txRepo, repository.NewBalanceObservationRepository(g), accounts, 0.01)
+	recon := service.NewReconciliationService(txRepo, repository.NewBalanceObservationRepository(g), accounts, 0.01).WithDB(g)
 	owner := service.NewAccountService(g, accounts, repository.NewAssetRepository(g), repository.NewPositionRepository(g))
-	preview := func() service.DifferencePreview {
-		t.Helper()
-		report, err := recon.Report(ctx, userID, accountID)
-		if err != nil || !report.NeedsAttention || len(report.Checkpoints) != 1 {
-			t.Fatalf("expected one unresolved report: %+v, %v", report, err)
+	report, err := recon.Report(ctx, userID, accountID)
+	if err != nil || report.NeedsAttention || len(report.Checkpoints) != 1 {
+		t.Fatalf("report: %+v, %v", report, err)
+	}
+	cp := report.Checkpoints[0]
+	if !cp.Difference.IsZero() || cp.CanConfirm || cp.Kind != model.KindAdjustment || cp.Delta.String() != "50" {
+		t.Fatalf("checkpoint: %+v", cp)
+	}
+	// Nothing is left to confirm.
+	if _, err := owner.ConfirmDifference(ctx, userID, accountID, service.DifferencePreview{AssetID: cp.AssetID, ObservationID: cp.ObservationID, Current: &cp.Ledger, Difference: &cp.Difference}); !errors.Is(err, service.ErrDifferenceChanged) {
+		t.Fatalf("confirming a settled statement: %v", err)
+	}
+	look, err := svc.Reviewing(service.ImportReview{Preview: true}).UndoImport(ctx, userID, *res.JobID)
+	if err != nil || look.UndoneAt != nil || look.Balance == nil || look.Balance.Before.String() != "900" || look.Balance.After.String() != "1000" {
+		t.Fatalf("undo preview: %+v, %v", look, err)
+	}
+	if fold().String() != "900" {
+		t.Fatalf("the preview changed the ledger to %s", fold())
+	}
+	if _, err := svc.UndoImport(ctx, userID, *res.JobID); err != nil {
+		t.Fatal(err)
+	}
+	if fold().String() != "1000" || posQty().String() != "1000" {
+		t.Fatalf("after undo fold=%s pos=%s, want 1000", fold(), posQty())
+	}
+	for _, left := range []any{&model.AccountBalanceObservation{}, &model.BalanceAnchor{}} {
+		var n int64
+		if err := g.Model(left).Where("account_id = ?", accountID).Count(&n).Error; err != nil || n != 0 {
+			t.Errorf("%T left after undo: %d, %v", left, n, err)
 		}
-		cp := report.Checkpoints[0]
-		if !cp.CanConfirm || cp.Difference.String() != "50" || cp.Current.String() != "850" {
-			t.Fatalf("unexpected preview: %+v", cp)
-		}
-		return service.DifferencePreview{AssetID: cp.AssetID, ObservationID: cp.ObservationID, Current: &cp.Current, Difference: &cp.Difference}
-	}
-	first := preview()
-	if _, err := owner.ConfirmDifference(ctx, userID, accountID, first); err != nil || fold().String() != "900" || posQty().String() != "900" {
-		t.Fatalf("confirmation fold=%s position=%s err=%v", fold(), posQty(), err)
-	}
-	// A newer owner decision depends on this observation. Withdrawing just
-	// the file must not erase that decision, its evidence or the postings.
-	if _, err := svc.UndoImport(ctx, userID, *res.JobID); !errors.Is(err, service.ErrDifferenceChanged) {
-		t.Fatalf("wanted decision conflict, got %v", err)
-	}
-	if fold().String() != "900" || posQty().String() != "900" {
-		t.Fatal("withdrawal changed a confirmed balance")
-	}
-	var n int64
-	if err := g.Model(&model.AccountBalanceObservation{}).Where("id=? AND account_id=?", first.ObservationID, accountID).Count(&n).Error; err != nil || n != 1 {
-		t.Fatal("missing confirmed report")
-	}
-	if _, err := owner.ConfirmDifference(ctx, userID, accountID, first); !errors.Is(err, service.ErrDifferenceChanged) {
-		t.Fatalf("old preview: %v", err)
 	}
 }
 
@@ -155,9 +155,9 @@ func TestUndoImport_RevertsStatementPositions(t *testing.T) {
 	}
 }
 
-// TestUndoImport_BlocksOlderWhileNewerStands is the #489 repro: undoing import
-// #1 while import #2 stands is refused; unwinding newest-first works.
-func TestUndoImport_BlocksOlderWhileNewerStands(t *testing.T) {
+// Statements do not depend on each other, so either can go first (it used to be
+// the newest, #489).
+func TestUndoImport_AnyOrder(t *testing.T) {
 	svc, userID, accountID, g := newImportSvc(t)
 	svc = svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 	ctx := context.Background()
@@ -187,48 +187,34 @@ func TestUndoImport_BlocksOlderWhileNewerStands(t *testing.T) {
 		ClosingBalance:   &bal,
 		ClosingBalanceAt: &at,
 	}
-	res2, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("jun.pdf", "jun-bytes"), ex2, true)
-	if err != nil {
+	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("jun.pdf", "jun-bytes"), ex2, true); err != nil {
 		t.Fatalf("import 2: %v", err)
 	}
-	// History says so before the user tries (#522): the older import names the
-	// newer one as its blocker; the newer one is undoable.
-	assertHistory := func(label string, wantOlderBlockedBy *int64, wantOlderCanUndo bool) {
-		t.Helper()
-		h, err := svc.ListImportHistory(ctx, userID, accountID)
-		if err != nil || len(h) != 2 {
-			t.Fatalf("%s: history len=%d err=%v", label, len(h), err)
-		}
-		older := h[1]
-		if older.JobID != *res1.JobID {
-			t.Fatalf("%s: history order = %d,%d", label, h[0].JobID, h[1].JobID)
-		}
-		if older.CanUndo != wantOlderCanUndo {
-			t.Errorf("%s: older can_undo = %v, want %v", label, older.CanUndo, wantOlderCanUndo)
-		}
-		switch {
-		case wantOlderBlockedBy == nil && older.UndoBlockedBy != nil:
-			t.Errorf("%s: older undo_blocked_by = %d, want none", label, *older.UndoBlockedBy)
-		case wantOlderBlockedBy != nil && (older.UndoBlockedBy == nil || *older.UndoBlockedBy != *wantOlderBlockedBy):
-			t.Errorf("%s: older undo_blocked_by = %v, want %d", label, older.UndoBlockedBy, *wantOlderBlockedBy)
-		}
-		if h[0].UndoBlockedBy != nil {
-			t.Errorf("%s: newest import reported blocked by %d", label, *h[0].UndoBlockedBy)
-		}
-		if h[0].UndoneAt == nil && !h[0].CanUndo {
-			t.Errorf("%s: newest standing import should be undoable", label)
+	txRepo := repository.NewTransactionRepository(g)
+	assertFold(t, txRepo, userID, accountID, acct.PrimaryQuoteAssetID, "880")
+	h, err := svc.ListImportHistory(ctx, userID, accountID)
+	if err != nil || len(h) != 2 {
+		t.Fatalf("history len=%d err=%v", len(h), err)
+	}
+	for _, e := range h {
+		if !e.CanUndo || e.UndoBlockedBy != nil {
+			t.Errorf("import %d can_undo=%v blocked by %v", e.JobID, e.CanUndo, e.UndoBlockedBy)
 		}
 	}
-	assertHistory("both standing", res2.JobID, false)
-
-	if _, err := svc.UndoImport(ctx, userID, *res1.JobID); !errors.Is(err, service.ErrImportNotUndoable) {
-		t.Fatalf("undo older err = %v, want ErrImportNotUndoable", err)
-	}
-	if _, err := svc.UndoImport(ctx, userID, *res2.JobID); err != nil {
-		t.Fatalf("undo newest: %v", err)
-	}
-	assertHistory("newest undone", nil, true)
 	if _, err := svc.UndoImport(ctx, userID, *res1.JobID); err != nil {
-		t.Fatalf("undo older after newest: %v", err)
+		t.Fatalf("undo older: %v", err)
 	}
+	// June still says 880, and one adjustment covers what May explained.
+	assertFold(t, txRepo, userID, accountID, acct.PrimaryQuoteAssetID, "880")
+	var adjustments []model.Transaction
+	if err := g.Where("account_id = ? AND kind = ?", accountID, model.KindAdjustment).Find(&adjustments).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(adjustments) != 1 || adjustments[0].Amount.String() != "-100" {
+		t.Errorf("adjustments = %+v, want one of -100", adjustments)
+	}
+	if _, err := svc.UndoImport(ctx, userID, h[0].JobID); err != nil {
+		t.Fatalf("undo newer: %v", err)
+	}
+	assertFold(t, txRepo, userID, accountID, acct.PrimaryQuoteAssetID, "1000")
 }

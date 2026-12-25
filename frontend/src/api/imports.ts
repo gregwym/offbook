@@ -149,6 +149,7 @@ export async function importTransactions(
   if (opts.mapping?.description) form.append('description_col', opts.mapping.description)
   if (opts.mapping?.debit) form.append('debit_col', opts.mapping.debit)
   if (opts.mapping?.credit) form.append('credit_col', opts.mapping.credit)
+  if (opts.mapping?.balance) form.append('balance_col', opts.mapping.balance)
   if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
 
   try {

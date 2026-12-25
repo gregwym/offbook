@@ -1,6 +1,6 @@
 import { apiClient, type ApiItem } from './client'
 import type { ReconciliationCheckpoint, ReconciliationReport, RelatedEntry } from '../types/reconciliation'
-import type { Transaction } from '../types/transaction'
+import type { BalanceChange, Transaction } from '../types/transaction'
 
 export async function getReconciliation(accountId: number): Promise<ReconciliationReport> {
   const res = await apiClient.get<ApiItem<ReconciliationReport>>(`/accounts/${accountId}/reconciliation`)
@@ -13,10 +13,9 @@ export async function acknowledgeAdjustment(transactionId: number, note?: string
 }
 
 export type StatementPreview = {
-  opening: string
   ledger: string
   difference: string
-  current: string
+  balance?: BalanceChange
   closing_day: RelatedEntry[]
   version: string
 }
@@ -25,7 +24,7 @@ export async function cardStatement(accountId: number, input: {
   day: string
   balance: string
   excluded: number[]
-  action?: string
+  save?: boolean
   version?: string
 }) {
   const res = await apiClient.post<ApiItem<StatementPreview>>(`/accounts/${accountId}/reconciliation/statement`, input)

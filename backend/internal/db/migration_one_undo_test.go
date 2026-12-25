@@ -75,6 +75,7 @@ func TestMigration000093_RunsCanStillBeUndone(t *testing.T) {
 	change(run("auto", "{}", "2026-05-03"), taken)
 
 	mustMigrateTo(t, m, 93)
+	mustMigrateTo(t, m, 94) // the undo code reads the newest tables
 	db, err := gorm.Open(postgres.Open(ephemeral), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)

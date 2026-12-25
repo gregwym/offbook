@@ -831,3 +831,55 @@ func TestTablesAreDocumented(t *testing.T) {
 		}
 	}
 }
+
+// A statement decides the adjustments, also when the assistant changes what
+// they follow from and takes it back.
+func TestStatementsSettleChanges(t *testing.T) {
+	b := newBook(t)
+	usd := testutil.LookupUSDAssetID(t, b.db)
+	account := b.account("checking", "")
+	statement := func(day, balance string) int64 {
+		at, err := time.Parse(time.DateOnly, day)
+		b.ok(err)
+		o := model.AccountBalanceObservation{UserID: b.user, AccountID: account, AssetID: usd, AsOf: at, ObservedQuantity: decimal.RequireFromString(balance), Source: "statement", ReportKind: "closing"}
+		b.ok(b.db.Create(&o).Error)
+		return o.ID
+	}
+	statement("2026-01-31", "100")
+	march := statement("2026-03-31", "80")
+	b.ok(service.SettleStatements(t.Context(), b.db))
+	ledger := func(want string) {
+		t.Helper()
+		var rows []model.Transaction
+		b.ok(b.db.Where("account_id = ?", account).Order("transaction_date, id").Find(&rows).Error)
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.Kind+" "+r.Amount.String())
+		}
+		if s := strings.Join(got, ", "); s != want {
+			t.Errorf("ledger is %s, want %s", s, want)
+		}
+	}
+	ledger("opening_balance 100, adjustment -20")
+
+	added := b.change(edit("transactions", "create", 0, fields{"account_id": account, "amount": "-5", "transaction_date": "2026-02-03"}))
+	ledger("opening_balance 100, flow -5, adjustment -15")
+	corrected := b.change(edit("balance_reports", "update", march, fields{"balance": "95"}))
+	ledger("opening_balance 100, flow -5")
+	b.undo(corrected)
+	ledger("opening_balance 100, flow -5, adjustment -15")
+	b.undo(added)
+	ledger("opening_balance 100, adjustment -20")
+	gone := b.change(edit("balance_reports", "delete", march, nil))
+	ledger("opening_balance 100")
+	b.holds(account, usd, "100")
+	b.undo(gone)
+	ledger("opening_balance 100, adjustment -20")
+	b.holds(account, usd, "80")
+
+	// Deleting the adjustment does not make the statement wrong.
+	var adjustment model.Transaction
+	b.ok(b.db.Where("account_id = ? AND kind = 'adjustment'", account).Take(&adjustment).Error)
+	b.change(edit("transactions", "delete", adjustment.ID, nil))
+	b.holds(account, usd, "80")
+}

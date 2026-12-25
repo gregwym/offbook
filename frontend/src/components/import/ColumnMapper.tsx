@@ -46,7 +46,7 @@ export function ColumnMapper({ headers, shape, mapping, onShape, onMapping }: {
           </label>
         </div>
       </fieldset>
-      <div className={`grid grid-cols-1 gap-2 ${shape === 'split' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`}>
+      <div className={`grid grid-cols-1 gap-2 sm:grid-cols-2`}>
         {FIELDS[shape].map((f) => (
           <Field key={f.key} label={f.label}>
             <select
@@ -59,6 +59,12 @@ export function ColumnMapper({ headers, shape, mapping, onShape, onMapping }: {
             </select>
           </Field>
         ))}
+        <Field label="Balance after each line (optional)">
+          <select className={inputClass} value={mapping.balance ?? ''} onChange={(e) => onMapping({ ...mapping, balance: e.target.value })}>
+            <option value="">(find it for me)</option>
+            {headers.map((h) => <option key={h} value={h}>{h}</option>)}
+          </select>
+        </Field>
       </div>
     </div>
   )

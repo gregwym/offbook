@@ -151,7 +151,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         <p className="note note-warn">
           {isBrokerage(account)
             ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
-            : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
+            : 'Opening balance unconfirmed. This total shows recorded transactions only. Import a statement, or a CSV that shows balances, to settle it.'}
         </p>
       )}
 
@@ -434,7 +434,8 @@ function Entry({ accountId, id, name, date, amount, unit, facts = [] }: {
 
 const RECONCILIATION_INTRO =
   'Each time your bank, a statement or you report a balance, Offbook compares it with what your transactions add up ' +
-  'to. The first report may set an opening balance. Only you can confirm a later adjustment.'
+  'to. In a bank or card account, a statement sets the opening balance and at most one adjustment for its period. ' +
+  'Only you can confirm any other adjustment.'
 
 function recordedAsLabel(kind: string | undefined): string {
   if (kind === 'opening_balance') return 'Opening balance'
@@ -536,7 +537,7 @@ function explain(cp: ReconciliationCheckpoint): string {
     const original = subDecimal(cp.observed_quantity, cp.resolution.ledger)
     return `Confirmed statement · adjustment ${original} · Now ${cp.delta} · Remaining gap ${cp.difference ?? 'unknown'}`
   }
-  if (cp.resolution) return 'Confirmed statement · ' + cp.resolution.action
+  if (cp.resolution) return ['Confirmed statement', cp.resolution.action ?? (cp.kind && recordedAsLabel(cp.kind).toLowerCase())].filter(Boolean).join(' · ')
   if (cp.kind === 'opening_balance') return 'The difference was recorded as this account’s opening balance.'
   if (cp.kind === 'adjustment') return 'The difference was recorded as an adjustment.'
   return cp.difference && cp.difference !== '0' ? 'No adjustment was recorded.' : 'Your transactions matched.'

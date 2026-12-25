@@ -2,7 +2,7 @@
 // (#370). Money/quantity fields are decimal strings — format via
 // AmountDisplay, never parse to Number.
 export type ReconciliationCheckpoint = {
-  resolution?: { action: 'match' | 'opening' | 'adjustment'; ledger: string; previous_opening: string; excluded?: number[] }
+  resolution?: { action?: 'match' | 'opening' | 'adjustment'; ledger: string; previous_opening: string; excluded?: number[] }
   report_kind?: string
   cutoff_uncertain?: boolean
   observation_id: number

@@ -52,6 +52,7 @@ func importAccount(c *gin.Context) (int64, bool) {
 //	description_col — optional header-name override for the description (CSV)
 //	debit_col       — optional money-out column, with credit_col: split-column
 //	credit_col        statements instead of one signed amount (CSV, #542)
+//	balance_col     — optional column with the balance after each line (CSV)
 //	flip_sign       — "true" negates every amount, for exports that list
 //	                  purchases as positive (CSV, #542)
 //
@@ -92,6 +93,7 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			Debit:       c.PostForm("debit_col"),
 			Credit:      c.PostForm("credit_col"),
 			Description: c.PostForm("description_col"),
+			Balance:     c.PostForm("balance_col"),
 			FlipSign:    c.PostForm("flip_sign") == "true",
 		},
 	}

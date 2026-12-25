@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -90,6 +92,41 @@ type ReconciliationService struct {
 	obsRepo          repository.BalanceObservationRepository
 	acctRepo         repository.AccountRepository
 	flagPctThreshold decimal.Decimal
+	db               *gorm.DB
+}
+
+// WithDB lets the report tell which of two statements for one day counts.
+func (s *ReconciliationService) WithDB(db *gorm.DB) *ReconciliationService {
+	s.db = db
+	return s
+}
+
+// settledBalances is what the ledger holds at each statement of a cash account.
+func (s *ReconciliationService) settledBalances(ctx context.Context, account *model.Account, observations []model.AccountBalanceObservation) (map[int64]decimal.Decimal, error) {
+	out := map[int64]decimal.Decimal{}
+	if model.IsPortfolioAccountType(account.AccountType) {
+		return out, nil
+	}
+	byAsset := map[int64][]model.AccountBalanceObservation{}
+	for _, o := range observations {
+		if statementClosing(o) {
+			byAsset[o.AssetID] = append(byAsset[o.AssetID], o)
+		}
+	}
+	for asset, statements := range byAsset {
+		b := &balanceBook{account: account, reports: statements}
+		if s.db != nil {
+			var err error
+			if b, err = readBalanceBook(ctx, s.db, account, asset); err != nil {
+				return nil, err
+			}
+		}
+		counted := b.statements()
+		for _, o := range statements {
+			out[o.ID] = counted[dayOf(o.AsOf)].ObservedQuantity
+		}
+	}
+	return out, nil
 }
 
 func NewReconciliationService(
@@ -109,7 +146,7 @@ func NewReconciliationService(
 // comparedReport picks the report the ledger should match, from one asset's
 // reports, newest first. It is the newest one, except on a linked card: the
 // bank's live figure proves nothing there, so only a balance the owner entered
-// counts, until it is settled or a later statement is confirmed. settled holds
+// counts, until it is settled or a later statement arrives. settled holds
 // the reports that already have an opening or adjustment.
 func comparedReport(a *model.Account, reports []model.AccountBalanceObservation, settled map[int64]bool) *model.AccountBalanceObservation {
 	for i := range reports {
@@ -117,7 +154,7 @@ func comparedReport(a *model.Account, reports []model.AccountBalanceObservation,
 		if statementStatus(a) == "" {
 			return o
 		}
-		if o.CardResolution != nil || o.Source == "manual" && settled[o.ID] {
+		if o.Source == "statement" || o.Source == "manual" && settled[o.ID] {
 			return nil
 		}
 		if o.Source == "manual" {
@@ -150,6 +187,12 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	observations, err := s.obsRepo.ListByAccount(ctx, userID, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list observations: %w", err)
+	}
+	// A note about the start of a period only dates the opening.
+	observations = slices.DeleteFunc(observations, func(o model.AccountBalanceObservation) bool { return o.ReportKind == "opening" })
+	balances, err := s.settledBalances(ctx, account, observations)
+	if err != nil {
+		return nil, fmt.Errorf("statement balances: %w", err)
 	}
 	reconciling, err := s.txRepo.ListReconciling(ctx, userID, accountID)
 	if err != nil {
@@ -253,6 +296,9 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 					break
 				}
 			}
+		}
+		if balance, ok := balances[o.ID]; ok {
+			cp.Ledger, cp.CutoffUncertain = balance, false
 		}
 		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
 		if !cp.Difference.IsZero() {

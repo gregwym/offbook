@@ -2,9 +2,11 @@ package records
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -56,10 +58,21 @@ func (s *session) reverse(receiptID int64) error {
 			return service.ErrCategoryAdminRequired
 		}
 	}
+	touched, err := s.balancesOf(rows)
+	if err != nil {
+		return err
+	}
+	// Statements come back before the entries that follow from them.
+	slices.SortStableFunc(rows, func(a, b changeRow) int { return cmp.Compare(restoredFirst(a), restoredFirst(b)) })
 	for _, r := range rows {
 		// Positions follow from the ledger and are worked out at the end.
 		if r.TableName == "positions" {
 			positions = append(positions, r)
+			continue
+		}
+		if derived, err := s.derived(r); err != nil {
+			return err
+		} else if derived {
 			continue
 		}
 		if r.TableName == "budgets" || r.TableName == "savings_goals" {
@@ -76,6 +89,18 @@ func (s *session) reverse(receiptID int64) error {
 			if errors.As(err, &pg) && strings.HasPrefix(pg.Code, "23") {
 				return service.NewInputError("%s %d cannot be restored next to records added since", r.TableName, r.RowID)
 			}
+			return err
+		}
+	}
+	after, err := s.balancesOf(rows)
+	if err != nil {
+		return err
+	}
+	for key := range maps.Keys(after) {
+		touched[key] = true
+	}
+	for _, key := range slices.SortedFunc(maps.Keys(touched), balanceKey.compare) {
+		if err := s.settle(key); err != nil {
 			return err
 		}
 	}

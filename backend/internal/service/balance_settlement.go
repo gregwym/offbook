@@ -1,0 +1,603 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+)
+
+// A statement says what an account held at the end of its closing day. Between
+// two statements the entries explain the change, or one adjustment covers what
+// they do not. The opening covers what happened before the first of them. All
+// of it follows from the statements and the entries that exist now, so the
+// order they arrived in does not matter (ADR 0051).
+
+// transitDays is how long an entry can take to reach a statement.
+const transitDays = 10
+
+const adjustmentDescription = "Adjustment to the statement balance"
+
+// balanceBook is what decides the balance of one asset in one account.
+type balanceBook struct {
+	account *model.Account
+	asset   int64
+	rows    []model.Transaction
+	reports []model.AccountBalanceObservation
+	anchor  *model.BalanceAnchor
+	// listed names the entries each import's file shows.
+	listed map[int64]map[int64]bool
+	// exports are the imports of a transaction export. A statement of the same
+	// day is worth more.
+	exports map[int64]bool
+}
+
+func statementClosing(o model.AccountBalanceObservation) bool {
+	return o.Source == "statement" && o.ReportKind != "opening" && o.ReportKind != "position"
+}
+
+func statementOpening(o model.AccountBalanceObservation) bool {
+	return o.Source == "statement" && o.ReportKind == "opening"
+}
+
+func dayOf(t time.Time) string { return t.UTC().Format(time.DateOnly) }
+
+// countedOn is the day an entry reached the account. A card purchase counts
+// from the day it was posted.
+func countedOn(t model.Transaction) string {
+	day := dayOf(t.TransactionDate)
+	if t.PostedDate != nil {
+		day = max(day, dayOf(*t.PostedDate))
+	}
+	return day
+}
+
+func readBalanceBook(ctx context.Context, db *gorm.DB, account *model.Account, asset int64) (*balanceBook, error) {
+	b := &balanceBook{account: account, asset: asset, listed: map[int64]map[int64]bool{}, exports: map[int64]bool{}}
+	var err error
+	if b.rows, err = repository.NewTransactionRepository(db).ListByAccountAndAsset(ctx, account.UserID, account.ID, asset); err != nil {
+		return nil, err
+	}
+	scope := func() *gorm.DB {
+		return db.WithContext(ctx).Where("user_id = ? AND account_id = ?", account.UserID, account.ID)
+	}
+	if err := scope().Where("asset_id = ?", asset).Order("id").Find(&b.reports).Error; err != nil {
+		return nil, err
+	}
+	var anchors []model.BalanceAnchor
+	if err := scope().Where("asset_id = ?", asset).Find(&anchors).Error; err != nil {
+		return nil, err
+	}
+	if len(anchors) > 0 {
+		b.anchor = &anchors[0]
+	}
+	var jobs []int64
+	for _, o := range b.reports {
+		if o.Source == "statement" && o.ImportJobID != nil {
+			jobs = append(jobs, *o.ImportJobID)
+		}
+	}
+	if len(jobs) == 0 {
+		return b, nil
+	}
+	var records []model.SourceRecord
+	if err := scope().Select("job_id", "transaction_id").
+		Where("current AND job_id IN ? AND transaction_id IS NOT NULL", jobs).Find(&records).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range records {
+		b.list(*r.JobID, *r.TransactionID)
+	}
+	var exports []int64
+	if err := scope().Model(&model.IngestionJob{}).Where("id IN ? AND source = 'csv'", jobs).Pluck("id", &exports).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range exports {
+		b.exports[id] = true
+	}
+	return b, nil
+}
+
+func (b *balanceBook) list(job, entry int64) {
+	if b.listed[job] == nil {
+		b.listed[job] = map[int64]bool{}
+	}
+	b.listed[job][entry] = true
+}
+
+// statements picks one closing balance per day: what the owner confirmed, else
+// a statement before an export, else the file that shows more, else the newer.
+func (b *balanceBook) statements() map[string]model.AccountBalanceObservation {
+	rank := func(o model.AccountBalanceObservation) []int {
+		var job int64
+		if o.ImportJobID != nil {
+			job = *o.ImportJobID
+		}
+		r := []int{0, 1, len(b.listed[job]), int(o.ID)}
+		if o.CardResolution != nil {
+			r[0] = 1
+		}
+		if b.exports[job] {
+			r[1] = 0
+		}
+		return r
+	}
+	out := map[string]model.AccountBalanceObservation{}
+	for _, o := range b.reports {
+		if !statementClosing(o) {
+			continue
+		}
+		if held, ok := out[dayOf(o.AsOf)]; !ok || slices.Compare(rank(o), rank(held)) > 0 {
+			out[dayOf(o.AsOf)] = o
+		}
+	}
+	return out
+}
+
+type checkpoint struct {
+	report   int64
+	day      string
+	quantity decimal.Decimal
+	excluded []int64
+	job      int64
+}
+
+func (b *balanceBook) checkpoints() []checkpoint {
+	var out []checkpoint
+	for day, o := range b.statements() {
+		c := checkpoint{report: o.ID, day: day, quantity: o.ObservedQuantity}
+		if o.CardResolution != nil {
+			c.excluded = o.CardResolution.Excluded
+		}
+		if o.ImportJobID != nil {
+			c.job = *o.ImportJobID
+		}
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b checkpoint) int { return cmp.Compare(a.day, b.day) })
+	// A file can also say what the account held before its first line. That
+	// matters only when no statement covers an earlier day.
+	var first *checkpoint
+	for _, o := range b.reports {
+		if day := dayOf(o.AsOf.AddDate(0, 0, -1)); statementOpening(o) && (first == nil || day <= first.day) {
+			first = &checkpoint{report: o.ID, day: day, quantity: o.ObservedQuantity}
+		}
+	}
+	if first != nil && (len(out) == 0 || first.day < out[0].day) {
+		out = slices.Insert(out, 0, *first)
+	}
+	if b.anchor == nil {
+		return out
+	}
+	a := checkpoint{report: b.anchor.ObservationID, day: dayOf(b.anchor.Day), quantity: b.anchor.Quantity}
+	switch {
+	case len(out) == 0 || a.day < out[0].day:
+		return slices.Insert(out, 0, a)
+	case a.day <= out[len(out)-1].day:
+		return out
+	case statementStatus(b.account) != "" && out[len(out)-1].day >= dayOf(b.anchor.Starts):
+		// A linked card's live figure proves nothing (ADR 0028), and the bank
+		// reported every entry since this statement.
+		return out
+	}
+	return append(out, a)
+}
+
+type balanceEntry struct {
+	report int64
+	day    time.Time
+	amount decimal.Decimal
+}
+
+// balancePlan is what the statements ask the ledger to hold.
+type balancePlan struct {
+	opening     balanceEntry
+	adjustments []balanceEntry
+}
+
+// derived reports whether settle owns an adjustment: one it wrote, or one that
+// was confirmed inside a period that a statement now closes.
+func (b *balanceBook) derived() func(t model.Transaction) bool {
+	causes := map[int64]bool{}
+	first, last := "", ""
+	for _, o := range b.reports {
+		if statementClosing(o) {
+			causes[o.ID] = true
+			last = max(last, dayOf(o.AsOf))
+		}
+	}
+	if b.anchor != nil {
+		causes[b.anchor.ObservationID] = true
+	}
+	if points := b.checkpoints(); len(points) > 0 {
+		first = points[0].day
+	}
+	return func(t model.Transaction) bool {
+		if t.Kind != model.KindAdjustment || t.Source != "system" {
+			return false
+		}
+		day := dayOf(t.TransactionDate)
+		return first < day && day <= last || t.CausedByObservationID != nil && causes[*t.CausedByObservationID]
+	}
+}
+
+func (b *balanceBook) opening() *model.Transaction {
+	for i := range b.rows {
+		if b.rows[i].Kind == model.KindOpeningBalance {
+			return &b.rows[i]
+		}
+	}
+	return nil
+}
+
+// plan returns nil when no statement speaks about this asset.
+func (b *balanceBook) plan() *balancePlan {
+	points := b.checkpoints()
+	if len(points) == 0 {
+		return nil
+	}
+	derived, opening := b.derived(), b.opening()
+	type entry struct {
+		id     int64
+		day    string
+		amount decimal.Decimal
+	}
+	var entries []entry
+	first, _ := time.Parse(time.DateOnly, points[0].day)
+	start := first
+	if b.anchor != nil && b.anchor.Starts.Before(start) {
+		start = b.anchor.Starts
+	}
+	for i := range b.rows {
+		t := &b.rows[i]
+		if t.Pending || t == opening || derived(*t) {
+			continue
+		}
+		if t.Kind == model.KindOpeningBalance {
+			entries = append(entries, entry{t.ID, "", t.Amount})
+			continue
+		}
+		entries = append(entries, entry{t.ID, countedOn(*t), t.Amount})
+		if t.TransactionDate.Before(start) {
+			start = t.TransactionDate
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b entry) int { return cmp.Compare(a.day, b.day) })
+
+	// What the entries leave open at each statement. An entry just before the
+	// close that the statement does not show may belong to the next one, so
+	// there are two readings: counted, and still on its way.
+	offsets := make([][2]decimal.Decimal, len(points))
+	sum, seen := decimal.Zero, 0
+	for k, p := range points {
+		for ; seen < len(entries) && entries[seen].day <= p.day; seen++ {
+			sum = sum.Add(entries[seen].amount)
+		}
+		open := p.quantity.Sub(sum)
+		listed := b.listed[p.job]
+		from := ""
+		for _, e := range entries[:seen] {
+			if slices.Contains(p.excluded, e.id) {
+				open = open.Add(e.amount)
+			}
+			if from == "" && listed[e.id] {
+				from = e.day
+			}
+		}
+		waiting := decimal.Zero
+		if from != "" {
+			closed, _ := time.Parse(time.DateOnly, p.day)
+			from = max(from, dayOf(closed.AddDate(0, 0, -transitDays)))
+			for i := seen - 1; i >= 0 && entries[i].day >= from; i-- {
+				if !listed[entries[i].id] && !slices.Contains(p.excluded, entries[i].id) {
+					waiting = waiting.Add(entries[i].amount)
+				}
+			}
+		}
+		offsets[k] = [2]decimal.Decimal{open, open.Add(waiting)}
+	}
+	// Take the readings that need the fewest adjustments.
+	cost := make([][2]int, len(points))
+	from := make([][2]int, len(points))
+	for k := 1; k < len(points); k++ {
+		for c := range 2 {
+			best := len(points)
+			for p := range 2 {
+				n := cost[k-1][p]
+				if !offsets[k][c].Equal(offsets[k-1][p]) {
+					n++
+				}
+				if n <= best {
+					best, from[k][c] = n, p
+				}
+			}
+			cost[k][c] = best
+		}
+	}
+	last := len(points) - 1
+	c := 1
+	if cost[last][0] < cost[last][1] {
+		c = 0
+	}
+	chosen := make([]decimal.Decimal, len(points))
+	for k := last; k >= 0; k-- {
+		chosen[k] = offsets[k][c]
+		c = from[k][c]
+	}
+
+	out := &balancePlan{opening: balanceEntry{report: points[0].report, day: start, amount: chosen[0]}}
+	if b.anchor != nil {
+		out.opening.report = b.anchor.ObservationID
+	}
+	for k := 1; k < len(points); k++ {
+		if gap := chosen[k].Sub(chosen[k-1]); !gap.IsZero() {
+			day, _ := time.Parse(time.DateOnly, points[k].day)
+			out.adjustments = append(out.adjustments, balanceEntry{report: points[k].report, day: day, amount: gap})
+		}
+	}
+	return out
+}
+
+// note finds what the bank or the owner said the account held, before a
+// statement moves the opening that came from it. The report is nil when a
+// statement is the first to say anything.
+func (b *balanceBook) note() (*model.BalanceAnchor, *model.AccountBalanceObservation) {
+	opening := b.opening()
+	var first *model.AccountBalanceObservation
+	switch {
+	case opening == nil:
+		if len(b.reports) == 0 || b.reports[0].Source == "statement" {
+			return nil, nil
+		}
+		first = &b.reports[0]
+	case opening.CausedByObservationID != nil:
+		if i := slices.IndexFunc(b.reports, func(o model.AccountBalanceObservation) bool { return o.ID == *opening.CausedByObservationID }); i >= 0 {
+			if first = &b.reports[i]; first.Source == "statement" {
+				return nil, nil
+			}
+		}
+	}
+	a := &model.BalanceAnchor{UserID: b.account.UserID, AccountID: b.account.ID, AssetID: b.asset}
+	if first != nil {
+		a.ObservationID = first.ID
+		a.Day, _ = time.Parse(time.DateOnly, dayOf(first.AsOf))
+	} else {
+		// The owner wrote this opening without a report.
+		a.Day = opening.TransactionDate.AddDate(0, 0, -1)
+	}
+	a.Starts = a.Day
+	for _, t := range b.rows {
+		if t.Pending || t.Kind != model.KindOpeningBalance && countedOn(t) > dayOf(a.Day) {
+			continue
+		}
+		a.Quantity = a.Quantity.Add(t.Amount)
+		if t.TransactionDate.Before(a.Starts) {
+			a.Starts = t.TransactionDate
+		}
+	}
+	if opening != nil {
+		a.Starts = opening.TransactionDate
+	}
+	if first == nil {
+		first = &model.AccountBalanceObservation{UserID: a.UserID, AccountID: a.AccountID, AssetID: a.AssetID, AsOf: a.Day, ObservedQuantity: a.Quantity, Source: "manual", ReportKind: "opening"}
+	}
+	return a, first
+}
+
+// saveNote stores the note, in place of an older one if replaces names it.
+func (b *balanceBook) saveNote(ctx context.Context, db *gorm.DB, replaces ...int64) error {
+	a, report := b.note()
+	if a == nil {
+		return nil
+	}
+	if a.ObservationID == 0 {
+		if err := repository.NewBalanceObservationRepository(db).Insert(ctx, report); err != nil {
+			return err
+		}
+		a.ObservationID = report.ID
+	}
+	for _, id := range replaces {
+		a.ID = id
+	}
+	if err := db.WithContext(ctx).Save(a).Error; err != nil {
+		return fmt.Errorf("note the balance before statements: %w", err)
+	}
+	b.anchor = a
+	return nil
+}
+
+// write brings the ledger to the plan. It touches only what differs.
+func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) error {
+	db = db.WithContext(ctx)
+	put := func(t *model.Transaction, e balanceEntry) error {
+		if t.Amount.Equal(e.amount) && dayOf(t.TransactionDate) == dayOf(e.day) {
+			return nil
+		}
+		return db.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", t.ID, t.UserID).
+			Updates(map[string]any{"amount": e.amount, "transaction_date": e.day}).Error
+	}
+	add := func(e balanceEntry, kind, description string) error {
+		t := model.Transaction{
+			UserID: b.account.UserID, AccountID: b.account.ID, AssetID: b.asset, Source: "system", Kind: kind,
+			Amount: e.amount, TransactionDate: e.day, Description: &description, CausedByObservationID: &e.report,
+		}
+		if kind == model.KindAdjustment {
+			t.AcknowledgedAt = new(time.Now().UTC())
+		}
+		return repository.NewTransactionRepository(db).Create(ctx, &t)
+	}
+	drop := func(t *model.Transaction) error {
+		return db.Unscoped().Where("id = ? AND user_id = ?", t.ID, t.UserID).Delete(&model.Transaction{}).Error
+	}
+	var err error
+	switch o := b.opening(); {
+	case o == nil && !p.opening.amount.IsZero():
+		err = add(p.opening, model.KindOpeningBalance, "Opening balance")
+	case o != nil && p.opening.amount.IsZero() && b.anchor == nil:
+		err = drop(o)
+	case o != nil:
+		err = put(o, p.opening)
+	}
+	if err != nil {
+		return fmt.Errorf("settle opening: %w", err)
+	}
+	wanted := map[int64]balanceEntry{}
+	for _, e := range p.adjustments {
+		wanted[e.report] = e
+	}
+	derived := b.derived()
+	for i := range b.rows {
+		t := &b.rows[i]
+		if !derived(*t) {
+			continue
+		}
+		var e balanceEntry
+		ok := false
+		if t.CausedByObservationID != nil {
+			e, ok = wanted[*t.CausedByObservationID]
+		}
+		if ok {
+			delete(wanted, e.report)
+			err = put(t, e)
+		} else {
+			err = drop(t)
+		}
+		if err != nil {
+			return fmt.Errorf("settle adjustment: %w", err)
+		}
+	}
+	for _, e := range p.adjustments {
+		if _, missing := wanted[e.report]; missing {
+			if err := add(e, model.KindAdjustment, adjustmentDescription); err != nil {
+				return fmt.Errorf("settle adjustment: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// RefreshBalance brings the opening and the adjustments in line with the
+// statements, then the position in line with the ledger (ADR-0017: a position
+// is the sum of its entries). Every write to a ledger ends here.
+func RefreshBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) error {
+	settled, err := Settled(ctx, tx, uid, aid, asset)
+	if err != nil {
+		return err
+	}
+	if settled {
+		b, err := openBalanceBook(ctx, tx, uid, aid, asset)
+		if err != nil {
+			return err
+		}
+		if p := b.plan(); p != nil {
+			if err := b.write(ctx, tx, p); err != nil {
+				return err
+			}
+		}
+	}
+	quantity, err := repository.NewTransactionRepository(tx).FoldQuantity(ctx, uid, aid, asset)
+	if err != nil {
+		return fmt.Errorf("fold position: %w", err)
+	}
+	if err := repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{UserID: uid, AccountID: aid, AssetID: asset, Quantity: quantity}); err != nil {
+		return fmt.Errorf("refresh position: %w", err)
+	}
+	return nil
+}
+
+// Settled reports whether statements decide this balance. An investment
+// account is worth its holdings, so they never do there.
+func Settled(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) (bool, error) {
+	var settled bool
+	err := tx.WithContext(ctx).Raw(`SELECT EXISTS (SELECT FROM accounts a WHERE a.id = @account AND a.user_id = @owner AND a.account_type NOT IN ('investment', 'crypto') AND (
+		EXISTS (SELECT FROM account_balance_observations o WHERE o.user_id = a.user_id AND o.account_id = a.id AND o.asset_id = @asset AND o.source = 'statement')
+		OR EXISTS (SELECT FROM balance_anchors n WHERE n.user_id = a.user_id AND n.account_id = a.id AND n.asset_id = @asset)))`,
+		map[string]any{"owner": uid, "account": aid, "asset": asset}).Scan(&settled).Error
+	return settled, err
+}
+
+func openBalanceBook(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) (*balanceBook, error) {
+	account, err := repository.NewAccountRepository(tx).GetByID(ctx, uid, aid)
+	if err != nil {
+		return nil, err
+	}
+	return readBalanceBook(ctx, tx, account, asset)
+}
+
+// NoteBalance keeps the balance a cash account has before a file arrives.
+func NoteBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) error {
+	b, err := openBalanceBook(ctx, tx, uid, aid, asset)
+	if err != nil || b.anchor != nil {
+		return err
+	}
+	return b.saveNote(ctx, tx)
+}
+
+// renoteBalance keeps an opening that the owner wrote over the noted balance.
+func renoteBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) error {
+	b, err := openBalanceBook(ctx, tx, uid, aid, asset)
+	if err != nil || b.anchor == nil {
+		return err
+	}
+	old := b.anchor
+	b.anchor = nil
+	if a, _ := b.note(); a == nil {
+		return tx.WithContext(ctx).Delete(old).Error
+	}
+	return b.saveNote(ctx, tx, old.ID)
+}
+
+// RemoveReport deletes a balance report and what followed from it alone.
+func RemoveReport(ctx context.Context, tx *gorm.DB, uid int64, o model.AccountBalanceObservation) error {
+	settled, err := Settled(ctx, tx, uid, o.AccountID, o.AssetID)
+	if err != nil {
+		return err
+	}
+	if settled && o.Source == "statement" {
+		if err := tx.WithContext(ctx).Unscoped().
+			Where("user_id = ? AND caused_by_observation_id = ? AND source = 'system'", uid, o.ID).
+			Delete(&model.Transaction{}).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.WithContext(ctx).Delete(&o).Error; err != nil {
+		return err
+	}
+	if !settled {
+		return nil
+	}
+	return RefreshBalance(ctx, tx, uid, o.AccountID, o.AssetID)
+}
+
+// SettleStatements settles every cash account that has a statement. It runs at
+// start, for statements that an earlier version recorded, and changes nothing
+// the second time.
+func SettleStatements(ctx context.Context, db *gorm.DB) error {
+	var stated []struct{ UserID, AccountID, AssetID int64 }
+	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT o.user_id, o.account_id, o.asset_id
+		FROM account_balance_observations o JOIN accounts a ON a.id = o.account_id AND a.deleted_at IS NULL
+		WHERE o.source = 'statement' AND a.account_type NOT IN ('investment', 'crypto') ORDER BY 1, 2, 3`).Scan(&stated).Error; err != nil {
+		return err
+	}
+	for _, k := range stated {
+		if err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := repository.LockLedger(ctx, tx, k.UserID); err != nil {
+				return err
+			}
+			if err := NoteBalance(ctx, tx, k.UserID, k.AccountID, k.AssetID); err != nil {
+				return err
+			}
+			return RefreshBalance(ctx, tx, k.UserID, k.AccountID, k.AssetID)
+		}); err != nil {
+			return fmt.Errorf("settle account %d: %w", k.AccountID, err)
+		}
+	}
+	return nil
+}

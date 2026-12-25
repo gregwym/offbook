@@ -80,13 +80,7 @@ func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID in
 		if rec != nil {
 			recorded = &RecordedBalanceTxn{ID: rec.ID, Kind: rec.Kind, Amount: rec.Amount}
 		}
-		qty, err := txRepo.FoldQuantity(ctx, userID, a.ID, a.PrimaryQuoteAssetID)
-		if err != nil {
-			return fmt.Errorf("fold position: %w", err)
-		}
-		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
-			UserID: userID, AccountID: a.ID, AssetID: a.PrimaryQuoteAssetID, Quantity: qty,
-		})
+		return RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID)
 	}); err != nil {
 		return nil, fmt.Errorf("update balance: %w", err)
 	}

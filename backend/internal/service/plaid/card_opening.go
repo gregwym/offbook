@@ -9,6 +9,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // Only newly booked history can move an automatic opening. Later live reports are
@@ -61,22 +62,22 @@ func reconcileCard(ctx context.Context, db *gorm.DB, a model.Account, report *de
 			}
 		}
 	}
-	if anchored && len(fresh) > 0 {
+	settled, err := service.Settled(ctx, db, a.UserID, a.ID, asset)
+	if err != nil {
+		return err
+	}
+	if anchored && !settled && len(fresh) > 0 {
 		if err := extendAutomaticOpening(ctx, db, a.UserID, a.ID, asset, fresh, true); err != nil {
 			return err
 		}
 	}
-	qty, err := rows.FoldQuantity(ctx, a.UserID, a.ID, asset)
-	if err != nil {
-		return err
-	}
-	return repository.NewPositionRepository(db).Upsert(ctx, &model.Position{UserID: a.UserID, AccountID: a.ID, AssetID: asset, Quantity: qty})
+	return service.RefreshBalance(ctx, db, a.UserID, a.ID, asset)
 }
 
 // Called inside the sync transaction for bank and credit card accounts.
 // Investment openings use extendInvestmentOpenings, which also checks both
-// trade legs and the original holdings report. A match records a cutoff, not
-// an edited opening. Offset only history earlier than every matched statement.
+// trade legs and the original holdings report. Once a statement speaks for the
+// account, RefreshBalance decides its opening instead.
 func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset int64, fresh []int64, card bool) error {
 	var h struct {
 		ReportID, OpeningID int64
@@ -84,7 +85,7 @@ func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset in
 		Net                 decimal.Decimal
 	}
 	result := db.WithContext(ctx).Raw(`WITH reports AS (
-		SELECT id, source, (as_of AT TIME ZONE 'UTC')::date AS day, card_resolution->>'action' AS action
+		SELECT id, source, (as_of AT TIME ZONE 'UTC')::date AS day
 		FROM account_balance_observations WHERE user_id=@owner AND account_id=@account AND asset_id=@asset
 	), first_report AS (
 		SELECT id, day FROM reports WHERE source='plaid' ORDER BY id LIMIT 1
@@ -108,8 +109,7 @@ func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset in
             WHERE j.user_id=t.user_id AND j.account_id=t.account_id
               AND entry->>'opening_id'=p.id::text AND t.transaction_date < (entry->>'anchor')::date
           ))))
-	  AND NOT EXISTS (SELECT FROM reports s WHERE s.source <> 'plaid'
-	    AND (s.action IS DISTINCT FROM 'match' OR s.id < b.id OR t.transaction_date >= s.day))
+	  AND NOT EXISTS (SELECT FROM reports s WHERE s.source <> 'plaid')
 	  AND NOT EXISTS (SELECT FROM entries e WHERE e.id IS DISTINCT FROM p.id)
 	  AND (p.id IS NULL OR (p.source='system' AND p.import_job_id IS NULL AND p.deleted_at IS NULL
 	    AND p.caused_by_observation_id=b.id AND NOT EXISTS (SELECT FROM ingestion_jobs j,

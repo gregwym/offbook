@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ const (
 	// columns. Signed amount = |credit| − |debit|.
 	FieldDebit  = "debit"
 	FieldCredit = "credit"
+	// FieldBalance is the balance after each line. Most exports have none.
+	FieldBalance = "balance"
 )
 
 // ColumnMapping ties logical fields to source-CSV header names (matched
@@ -45,6 +48,7 @@ type ColumnMapping struct {
 	Debit       string `json:"debit,omitempty"`
 	Credit      string `json:"credit,omitempty"`
 	Description string `json:"description"`
+	Balance     string `json:"balance,omitempty"`
 	FlipSign    bool   `json:"flip_sign,omitempty"`
 }
 
@@ -59,6 +63,8 @@ var headerAliases = map[string][]string{
 	FieldDescription: {"description", "name", "merchant", "merchant name", "payee", "memo", "details", "narrative"},
 	FieldDebit:       {"debit", "debits", "debit amount", "withdrawal", "withdrawals", "withdrawal amount", "money out", "paid out"},
 	FieldCredit:      {"credit", "credits", "credit amount", "deposit", "deposits", "deposit amount", "money in", "paid in"},
+	FieldBalance: {"balance", "running balance", "running bal.", "ledger balance", "account balance", "closing balance",
+		"balance after transaction", "current balance", "balance (usd)", "available balance"},
 }
 
 // dateLayouts are tried in order. Slash-separated dates are assumed US-style
@@ -121,6 +127,8 @@ type ParseResult struct {
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
 	Rows    []ParsedRow   `json:"rows"`
+	// Closing is the last balance of the file, if it shows balances.
+	Closing *runningBalance `json:"-"`
 }
 
 // ErrNoHeader / ErrUnmappable are domain errors the handler maps to 4xx.
@@ -154,17 +162,45 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 	cr.FieldsPerRecord = -1 // tolerate ragged rows; we validate per-row
 	cr.TrimLeadingSpace = true
 
-	header, firstData, err := statementHeader(cr)
+	header, records, err := statementHeader(cr)
 	if err != nil {
 		return nil, err
+	}
+	headless := len(records) > 0
+	for {
+		rec, err := cr.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			var malformed *csv.ParseError
+			if !errors.As(err, &malformed) {
+				return nil, fmt.Errorf("read statement: %w", err)
+			}
+			records = append(records, csvRecord{line: malformed.StartLine, err: err})
+			continue
+		}
+		if isBlank(rec) {
+			continue
+		}
+		line, _ := cr.FieldPos(0)
+		records = append(records, csvRecord{line: line, fields: rec})
+	}
+	if headless && requested == (ColumnMapping{FlipSign: requested.FlipSign}) {
+		requested = inferColumns(header, records, requested)
 	}
 	mapping, idx, err := resolveMapping(header, requested)
 	if err != nil {
 		return nil, err
 	}
 	res := &ParseResult{Mapping: mapping, Headers: header}
-	addRecord := func(line int, rec []string) {
-		row := parseRecord(line, rec, idx)
+	for _, record := range records {
+		if record.err != nil {
+			res.Rows = append(res.Rows, ParsedRow{Line: record.line, Err: fmt.Sprintf("malformed row: %v", record.err)})
+			continue
+		}
+		rec := record.fields
+		row := parseRecord(record.line, rec, idx)
 		row.Raw = rec
 		row.Confidence = 1
 		row.Reference = field(rec, idx.reference)
@@ -179,31 +215,21 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 		}
 		res.Rows = append(res.Rows, row)
 	}
-	for _, record := range firstData {
-		addRecord(record.line, record.fields)
-	}
-	for {
-		rec, err := cr.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			var malformed *csv.ParseError
-			if !errors.As(err, &malformed) {
-				return nil, fmt.Errorf("read statement: %w", err)
-			}
-			res.Rows = append(res.Rows, ParsedRow{Line: malformed.StartLine, Err: fmt.Sprintf("malformed row: %v", err)})
-			continue
-		}
-		if isBlank(rec) {
-			continue
-		}
-		line, _ := cr.FieldPos(0)
-		addRecord(line, rec)
-	}
 
 	if len(res.Rows) == 0 {
 		return nil, ErrNoDataRows
+	}
+	var free []int
+	for i := range header {
+		if !idx.uses(i) {
+			free = append(free, i)
+		}
+	}
+	res.Closing = readRunningBalance(res.Rows, idx.balance, free)
+	if res.Closing == nil {
+		res.Mapping.Balance = ""
+	} else {
+		res.Mapping.Balance = header[res.Closing.column]
 	}
 	return res, nil
 }
@@ -211,6 +237,7 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 type csvRecord struct {
 	line   int
 	fields []string
+	err    error
 }
 
 // Find the table before applying the user's mapping. Preview and commit then
@@ -282,7 +309,15 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 // fieldIndex holds the resolved column positions for each logical field.
 // amount is -1 in split mode, where debit/credit hold the positions instead
 // (either may be -1 when only one side was mapped).
-type fieldIndex struct{ date, amount, debit, credit, description, activity, symbol, kind, units, reference, currency int }
+type fieldIndex struct {
+	date, amount, debit, credit, description, balance  int
+	activity, symbol, kind, units, reference, currency int
+}
+
+// uses reports whether a column already has a meaning.
+func (f fieldIndex) uses(i int) bool {
+	return slices.Contains([]int{f.date, f.amount, f.debit, f.credit, f.description, f.activity, f.symbol, f.kind, f.units, f.reference, f.currency}, i)
+}
 
 func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fieldIndex, error) {
 	lower := make(map[string]int, len(header))
@@ -365,6 +400,11 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 		} else {
 			idx.description = idx.activity
 		}
+	}
+	if name, i := resolve(FieldBalance, requested.Balance); i >= 0 && !idx.uses(i) {
+		out.Balance, idx.balance = name, i
+	} else if idx.balance = -1; requested.Balance != "" {
+		missing = append(missing, FieldBalance)
 	}
 
 	if len(missing) > 0 {

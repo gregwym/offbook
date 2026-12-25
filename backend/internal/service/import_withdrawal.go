@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"time"
 
@@ -29,6 +30,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		if job.CompletedAt == nil || job.UndoneAt != nil || job.Status != "completed" {
 			return ErrImportNotUndoable
 		}
+		settled := !model.IsPortfolioAccountType(a.AccountType)
 		var later int64
 		if err := ts.db.Model(&model.IngestionJob{}).Where("user_id=? AND account_id=? AND status='completed' AND undone_at IS NULL AND (created_at,id)>(?,?)", uid, aid, job.CreatedAt, jobID).
 			Where("EXISTS (SELECT FROM account_balance_observations o WHERE o.import_job_id=ingestion_jobs.id AND o.user_id=ingestion_jobs.user_id)").Count(&later).Error; err != nil {
@@ -48,6 +50,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		}
 		preserved := map[int64]bool{}
 		affected := map[int64]bool{}
+		touched := map[int64]bool{}
 		for _, e := range b.Links {
 			if e.TransactionID == nil {
 				continue
@@ -59,7 +62,16 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 				preserved[id] = true
 			}
 		}
+		stated := map[int64]bool{}
+		for _, o := range b.Reports {
+			if o.ImportJobID != nil && *o.ImportJobID == jobID {
+				stated[o.ID], touched[o.AssetID] = true, true
+			}
+		}
 		for _, t := range b.Rows {
+			if settled && t.Kind == model.KindAdjustment {
+				continue // follows the statements that remain
+			}
 			if t.ImportJobID != nil && *t.ImportJobID == jobID {
 				if t.Kind == model.KindAdjustment || t.Kind == model.KindOpeningBalance {
 					return ErrDifferenceChanged
@@ -88,7 +100,6 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			}
 		}
 		removed := map[int64]bool{}
-		touched := map[int64]bool{}
 		for _, t := range b.Rows {
 			if !affected[t.ID] {
 				continue
@@ -101,21 +112,28 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			receipt.Removed = append(receipt.Removed, t.ID)
 			touched[t.AssetID] = true
 		}
-		changes, err := b.reverseChanges(receipt, removed, entries, job)
-		if err != nil {
-			return err
+		var changes []OpeningChange
+		if !settled {
+			if changes, err = b.reverseChanges(receipt, removed, entries, job); err != nil {
+				return err
+			}
 		}
-		if later > 0 && (len(removed) > 0 || len(changes) > 0) {
+		if !settled && later > 0 && (len(removed) > 0 || len(changes) > 0) {
 			return ErrImportNotLatest
 		}
 		result.Changes = changes
 		result.RowsUndone = len(receipt.Removed)
 		result.Version = checksum(uid, aid, jobID, b, receipt.Removed, changes)
-		if s.review.Preview {
+		preview := s.review.Preview
+		if preview && !settled {
 			return nil
 		}
-		if (s.review.Version != "" || len(changes) > 0) && s.review.Version != result.Version {
+		if !preview && (s.review.Version != "" || len(changes) > 0) && s.review.Version != result.Version {
 			return ErrDifferenceChanged
+		}
+		before, err := ts.repo.FoldQuantity(ctx, uid, aid, a.PrimaryQuoteAssetID)
+		if err != nil {
+			return err
 		}
 		now := time.Now().UTC()
 		if err := ts.db.Model(&model.SourceRecord{}).Where("user_id=? AND account_id=? AND job_id=?", uid, aid, jobID).Update("current", false).Error; err != nil {
@@ -136,6 +154,17 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			}
 			touched[v.AssetID] = true
 		}
+		if settled {
+			// What only this statement called for goes with it.
+			for _, t := range b.Rows {
+				if t.Source == "system" && t.CausedByObservationID != nil && stated[*t.CausedByObservationID] {
+					touched[t.AssetID] = true
+					if err := ts.db.Unscoped().Where("id=? AND user_id=?", t.ID, uid).Delete(&model.Transaction{}).Error; err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if err := repository.NewBalanceObservationRepository(ts.db).DeleteByImportJob(ctx, uid, jobID); err != nil {
 			return err
 		}
@@ -143,6 +172,30 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			if err := ts.refreshPosition(ctx, uid, aid, id); err != nil {
 				return err
 			}
+		}
+		if settled {
+			// Without a file or a statement, the account is back to what the
+			// bank and the owner report.
+			if err := ts.db.Where(`user_id=? AND account_id=?
+				AND NOT EXISTS (SELECT FROM ingestion_jobs j WHERE j.user_id=balance_anchors.user_id AND j.account_id=balance_anchors.account_id AND j.status='completed' AND j.undone_at IS NULL AND j.id<>?)
+				AND NOT EXISTS (SELECT FROM account_balance_observations o WHERE o.account_id=balance_anchors.account_id AND o.asset_id=balance_anchors.asset_id AND o.source='statement')`,
+				uid, aid, jobID).Delete(&model.BalanceAnchor{}).Error; err != nil {
+				return err
+			}
+			if err := ts.db.Where(`user_id=? AND account_id=? AND source='manual' AND report_kind='opening'
+				AND NOT EXISTS (SELECT FROM balance_anchors n WHERE n.observation_id=account_balance_observations.id)`,
+				uid, aid).Delete(&model.AccountBalanceObservation{}).Error; err != nil {
+				return err
+			}
+		}
+		if preview {
+			// The statements that remain decide the rest, so try it and see.
+			after, err := ts.repo.FoldQuantity(ctx, uid, aid, a.PrimaryQuoteAssetID)
+			if err != nil {
+				return err
+			}
+			result.Balance = &BalanceChange{Before: before, After: after}
+			return errPreviewed
 		}
 		receipt.Undo = changes
 		job.Reconciliation, err = json.Marshal(receipt)
@@ -156,8 +209,14 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		result.UndoneAt = &now
 		return nil
 	})
+	if errors.Is(err, errPreviewed) {
+		err = nil
+	}
 	return &result, err
 }
+
+// errPreviewed takes back what a preview wrote.
+var errPreviewed = errors.New("previewed")
 
 func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]bool, entries map[int64]BookedEntry, job model.IngestionJob) ([]OpeningChange, error) {
 	var changes []OpeningChange

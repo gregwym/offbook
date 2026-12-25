@@ -124,6 +124,9 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 			settled[id] = true
 		}
 		latest := comparedReport(account, reports, settled)
+		if latest != nil && latest.Source == "statement" && !model.IsPortfolioAccountType(account.AccountType) {
+			return ErrDifferenceChanged // settled by itself (ADR 0051)
+		}
 		if latest == nil || latest.ID != in.ObservationID || in.Current == nil || !in.Current.Equal(current) {
 			return ErrDifferenceChanged
 		}
@@ -167,7 +170,16 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 			return err
 		}
 		recorded = RecordedBalanceTxn{ID: row.ID, Kind: row.Kind, Amount: delta}
-		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{UserID: userID, AccountID: accountID, AssetID: in.AssetID, Quantity: current.Add(delta)})
+		var noted int64
+		if err := tx.Model(&model.BalanceAnchor{}).Where("user_id=? AND observation_id=?", userID, latest.ID).Count(&noted).Error; err != nil {
+			return err
+		}
+		if noted > 0 {
+			if err := renoteBalance(ctx, tx, userID, accountID, in.AssetID); err != nil {
+				return err
+			}
+		}
+		return RefreshBalance(ctx, tx, userID, accountID, in.AssetID)
 	})
 	if err != nil {
 		return nil, err

@@ -129,6 +129,11 @@ func (s *TransactionService) Create(ctx context.Context, userID int64, in Create
 		if err := ts.repo.Create(ctx, t); err != nil {
 			return fmt.Errorf("create transaction: %w", err)
 		}
+		if t.Kind == model.KindOpeningBalance {
+			if err := ts.renote(ctx, t); err != nil {
+				return err
+			}
+		}
 		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
 	})
 	if err != nil {
@@ -259,27 +264,24 @@ func (s *TransactionService) filer(ctx context.Context, userID int64) (*Filer, e
 	return LoadFiler(ctx, s.db, userID)
 }
 
-// refreshPosition re-materializes the (account, asset) position from the
-// ledger fold (ADR-0017: positions.quantity == Σ non-deleted transactions) so
-// account balance and net worth follow manual edits instead of staying at
-// 0.00 until a statement or sync lands (#446). No-op without db wiring (unit
-// tests that don't exercise valuation).
+// refreshPosition settles the (account, asset) balance after a write, so
+// account balance and net worth follow manual edits (#446). No-op without db
+// wiring (unit tests that don't exercise valuation).
 func (s *TransactionService) refreshPosition(ctx context.Context, userID, accountID, assetID int64) error {
 	if s.db == nil {
 		return nil
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		qty, err := repository.NewTransactionRepository(tx).FoldQuantity(ctx, userID, accountID, assetID)
-		if err != nil {
-			return fmt.Errorf("fold position: %w", err)
-		}
-		if err := repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
-			UserID: userID, AccountID: accountID, AssetID: assetID, Quantity: qty,
-		}); err != nil {
-			return fmt.Errorf("refresh position: %w", err)
-		}
-		return nil
+		return RefreshBalance(ctx, tx, userID, accountID, assetID)
 	})
+}
+
+// renote follows an opening that the owner changed.
+func (s *TransactionService) renote(ctx context.Context, opening *model.Transaction) error {
+	if s.db == nil {
+		return nil
+	}
+	return renoteBalance(ctx, s.db, opening.UserID, opening.AccountID, opening.AssetID)
 }
 
 // inTx runs fn against a copy of the service whose repositories (and db) are
@@ -459,6 +461,9 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		t.AcknowledgedAt = new(time.Now().UTC())
 	}
 	moved := t.AccountID != previous.AccountID || t.AssetID != previous.AssetID
+	// The day an entry counts from decides which statement it belongs to.
+	recounted := moved || in.Amount != nil || in.Kind != nil || countedOn(*t) != countedOn(previous)
+	restated := t.Kind == model.KindOpeningBalance && (!t.Amount.Equal(previous.Amount) || !t.TransactionDate.Equal(previous.TransactionDate))
 
 	var result *model.Transaction
 	err = s.inTx(ctx, func(ts *TransactionService) error {
@@ -473,7 +478,12 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 				return err
 			}
 		}
-		if moved || in.Amount != nil {
+		if restated {
+			if err := ts.renote(ctx, t); err != nil {
+				return err
+			}
+		}
+		if recounted {
 			if err := ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
 				return err
 			}
@@ -610,6 +620,11 @@ func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) e
 		}
 		if err := ts.repo.SoftDelete(ctx, userID, id); err != nil {
 			return fmt.Errorf("delete transaction: %w", err)
+		}
+		if t.Kind == model.KindOpeningBalance {
+			if err := ts.renote(ctx, t); err != nil {
+				return err
+			}
 		}
 		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
 	})
