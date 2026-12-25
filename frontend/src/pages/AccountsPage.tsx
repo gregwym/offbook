@@ -204,7 +204,9 @@ function AccountRow({ account: a, institution, changes, onSelect }: {
 }) {
   const known = typeof changes === 'object'
   const change = known && a.balance_complete ? changes.get(a.id) : undefined
-  const moved = change !== undefined && <AmountDisplay amount={change} currency={a.currency} signed={Number(change) !== 0} showPlus />
+  const moved = change !== undefined
+    ? <AmountDisplay amount={change} currency={a.currency} signed={Number(change) !== 0} showPlus />
+    : known && <span className="text-sub" title="Not known for all of these days">—</span>
   return (
     // The name's link covers the row; the other controls lie above it.
     <div role="row" className={`relative border-t border-line py-3 hover:bg-canvas ${ROW}`}>
@@ -231,7 +233,7 @@ function AccountRow({ account: a, institution, changes, onSelect }: {
         {syncNeedsNotice(a) && <SyncStatusPill account={a} />}
       </div>
       <div role="cell" className="justify-self-end text-right text-[0.8125rem] @max-3xl:hidden">
-        {moved || (known && <span className="text-sub" title="Not known for all of these days">—</span>)}
+        {moved}
       </div>
       <div role="cell" className="max-w-52 justify-self-end text-right font-semibold text-ink @max-3xl:col-start-2 @max-3xl:row-start-1 @max-3xl:max-w-36">
         <AccountFigure account={a} />
