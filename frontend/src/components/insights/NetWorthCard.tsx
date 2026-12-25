@@ -178,7 +178,7 @@ function Points({ at, ...props }: Props & { at?: string }) {
 
 // KindTable says what drove the change: each asset class at the start of the
 // period and at its end, or on the picked date (#374).
-export function KindTable({ at, ...props }: Props & { at?: string }) {
+export function KindTable({ at, caption, ...props }: Props & { at?: string; caption?: string | null }) {
   const { data, view } = props
   const points = pointsOf(props)
   const first = points[0]
@@ -188,7 +188,7 @@ export function KindTable({ at, ...props }: Props & { at?: string }) {
   const before = new Map((first.by_kind ?? []).map((k) => [k.kind, k.value]))
   const amount = (value: string, showPlus = false) => <AmountDisplay amount={value} currency={data.net_worth_currency} showPlus={showPlus} />
   return (
-    <DetailTable caption="By asset class" head={['Class', on(first.date), on(last.date), 'Change']}>
+    <DetailTable caption={caption ?? 'By asset class'} head={['Class', on(first.date), on(last.date), 'Change']}>
       {last.by_kind.map((k) => (
         <tr key={k.kind} className="border-t border-line">
           <th scope="row" className="py-2 text-left font-normal text-body">{assetKindLabel(k.kind)}{!k.complete && <PartialBadge />}</th>

@@ -73,6 +73,8 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	spend(partnerFull, "Partner market", food, 5)
 	spend(balanceOnly, "SECRET savings shop", secret, 111)
 	spend(private, "SECRET private shop", secret, 222)
+	create(t, db, &model.Transaction{UserID: partner, AccountID: balanceOnly.ID, AssetID: usd, Kind: model.KindFlow, Source: "manual",
+		Amount: decimal.NewFromInt(-111), TransactionDate: month.AddDate(-1, 0, 0)})
 	spend(outside, "SECRET outside shop", secret, 333)
 
 	limit := func(plans repository.PlanOwner, category *model.Category) {
@@ -101,6 +103,10 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		if summary.NetWorth != "1230" || summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 0 ||
 			summary.Spending != "15" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
 			t.Errorf("summary for %d: %+v", reader, summary)
+		}
+		// When a balance-only account began is a date of its transactions.
+		if first := month.AddDate(0, -3, 0).Format(time.DateOnly); summary.HistoryFrom == nil || *summary.HistoryFrom != first {
+			t.Errorf("history for %d starts %v, want %s", reader, summary.HistoryFrom, first)
 		}
 		var accounts []service.AccountBalance
 		a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)

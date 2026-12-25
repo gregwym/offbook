@@ -48,7 +48,8 @@ type DashboardSummary struct {
 	Income             string     `json:"income"`
 	Spending           string     `json:"spending"`
 	// HistoryFrom is the day of the first entry in the ledger, and FlowsFrom that
-	// of the first income or spending. Before them nothing is known.
+	// of the first income or spending. Both come only from accounts that share
+	// their transactions: the date of one is a detail of a transaction.
 	HistoryFrom      *string                         `json:"history_from"`
 	FlowsFrom        *string                         `json:"flows_from"`
 	AccountCount     int64                           `json:"account_count"`
@@ -154,7 +155,7 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		return nil, err
 	}
 
-	history, err := s.repo.EarliestEntryDate(ctx, book.Balances)
+	history, err := s.repo.EarliestEntryDate(ctx, book)
 	if err != nil {
 		return nil, err
 	}

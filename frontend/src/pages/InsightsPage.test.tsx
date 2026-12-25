@@ -398,6 +398,12 @@ describe('InsightsPage net-worth asset-class drill-in', () => {
     expect(screen.getByRole('rowheader', { name: /^Cash/ }).closest('tr')).toHaveTextContent('500.00')
     // #524: storage codes never reach the user.
     expect(screen.queryByRole('rowheader', { name: /fiat|equity/i })).toBeNull()
+
+    // The allocation is today's, so its details name the days of the change.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    const allocation = await open('Asset allocation details')
+    expect(within(allocation).getByRole('heading', { name: 'Today' })).toBeVisible()
+    expect(within(allocation).getByRole('table', { name: 'Change by asset class, Sep 1 – Sep 30, 2026' })).toHaveTextContent('+$500.00')
   })
 })
 

@@ -294,6 +294,9 @@ func TestEveryView(t *testing.T) {
 		}
 		got := c.read(name, input)
 		contains(t, got, want)
+		if name == "reports.cash_flow" {
+			contains(t, got, `"month":"`+today().Format("2006-01")+`-01"`)
+		}
 		lacks(t, got, "owner-private", "member-private", "owner-balance-merchant", "member-own", "former-home")
 	}
 }

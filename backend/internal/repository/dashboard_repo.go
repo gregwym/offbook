@@ -373,23 +373,23 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 // EarliestFlowDate is where the book's income and spending history starts, or
 // nil when it has none. Averages skip the months before it (#692).
 func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book.Flows, "MIN(transaction_date) FILTER (WHERE kind = 'flow')")
+	return r.transactionDate(ctx, book, "MIN(transaction_date) FILTER (WHERE kind = 'flow')")
 }
 
-// EarliestEntryDate is the day of the accounts' first ledger entry of any kind,
-// or nil when there is none.
-func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, accounts AccountSet) (*time.Time, error) {
-	return r.transactionDate(ctx, accounts, "MIN(transaction_date)")
+// EarliestEntryDate is the day of the first ledger entry of any kind that the
+// book may show, or nil when there is none.
+func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, book Book) (*time.Time, error) {
+	return r.transactionDate(ctx, book, "MIN(transaction_date)")
 }
 
 // LatestTransactionDate is how far the book's data reaches, or nil when it is
 // empty. A charge has stopped only when the book has moved past it (#653).
 func (r *DashboardRepository) LatestTransactionDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book.Flows, "MAX(transaction_date)")
+	return r.transactionDate(ctx, book, "MAX(transaction_date)")
 }
 
-func (r *DashboardRepository) transactionDate(ctx context.Context, accounts AccountSet, aggregate string) (*time.Time, error) {
-	condition, value := accounts.where("user_id", "account_id")
+func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, aggregate string) (*time.Time, error) {
+	condition, value := book.Flows.where("user_id", "account_id")
 	var date sql.NullTime
 	err := r.db.WithContext(ctx).Raw(
 		`SELECT `+aggregate+` FROM transactions WHERE deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
