@@ -755,6 +755,36 @@ describe('InsightsPage spending month stepper', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('leads Cash flow back to this month while a bar stays picked and without any history', async () => {
+    const cur = currentMonth()
+    const money = { inflow: '100.000000000000000000', outflow: '40.000000000000000000', net: '60.000000000000000000' }
+    let empty = false
+    server.use(http.get('*/dashboard/cash-flow', ({ request }) => {
+      const month = new URL(request.url).searchParams.get('month') ?? cur
+      const data = month !== cur && empty ? [] : [shiftMonth(month, -1), month].map((m) => ({ month: `${m}-01`, ...money }))
+      return HttpResponse.json({ data, total: data.length })
+    }))
+    renderPage(<InsightsPage />)
+    const flow = await card('Cash flow')
+    const nav = within(flow).getByRole('navigation', { name: 'Cash flow month' })
+    const backToThisMonth = async () => {
+      fireEvent.click(within(flow).getByRole('button', { name: 'This month' }))
+      await waitFor(() => expect(nav).toHaveTextContent(shortMonth(cur)))
+      expect(within(flow).queryByRole('button', { name: 'This month' })).toBeNull()
+    }
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
+    await within(flow).findByLabelText(`${monthLabel(prev)} totals`)
+    fireEvent.keyDown(within(flow).getByRole('slider'), { key: 'Home' })
+    expect(within(flow).getByLabelText(`${monthLabel(shiftMonth(prev, -1))} totals`)).toBeInTheDocument()
+    await backToThisMonth()
+
+    empty = true
+    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
+    expect(await within(flow).findByText('Not enough history yet.')).toBeInTheDocument()
+    await backToThisMonth()
+  })
+
   // #609: the month's income, spending and net, as figures that follow the stepper.
   it('shows the month totals for the current and an earlier month, with spending drilling in', async () => {
     const asked: (string | null)[] = []

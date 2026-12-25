@@ -211,7 +211,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           )}
           {organizes && <button type="button" onClick={() => setDialog({ kind: 'import' })} className="btn"><Upload size={16} /> Import</button>}
           <button type="button" onClick={() => setDialog({ kind: 'add' })} aria-label="Add transaction" className={`btn ${organizes ? 'btn-primary' : ''}`}>
-            <Plus size={16} /> Add<span className="max-md:hidden"> transaction</span>
+            <Plus size={16} /> <span>Add<span className="max-md:hidden"> transaction</span></span>
           </button>
         </>
   )
@@ -234,7 +234,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onShowAll={() => filters.setAccountID('')}
         />
       )}
-      {error && (
+      {error && !shown && (
         <div role="alert" className="note note-error mb-4">
           {error}{scope && <> <button type="button" className="min-h-10 font-medium underline" onClick={reload}>Try again</button></>}
         </div>
@@ -297,6 +297,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {shown && (
         <TransactionDrawer
           tx={shown}
+          error={error}
           account={accountByID.get(shown.account_id)}
           asset={assetByID.get(shown.asset_id)}
           {...categoryEdits(shown)}
@@ -305,7 +306,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onEdit={() => setDialog({ kind: 'details', tx: shown })}
           onRecords={() => setDialog({ kind: 'records', tx: shown })}
           onCreateRule={() => setDialog({ kind: 'rule', tx: shown })}
-          onToggleHidden={() => { void update(shown.id, { hidden: shown.hidden_at == null }) }}
+          onToggleHidden={() => { void update(shown.id, { hidden: shown.hidden_at == null }).catch(() => { /* the drawer says why */ }) }}
           onTagClick={filterByTag}
           onDelete={() => setDialog({ kind: 'delete', tx: shown })}
           onClose={() => setOpen({ trade: open.trade })}

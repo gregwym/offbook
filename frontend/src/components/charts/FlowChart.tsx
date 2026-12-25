@@ -11,7 +11,7 @@ const AXIS_WIDTH = 42
 // FlowChart stands income next to spending for each month or quarter. The
 // selected one is darker. The card around it shows the numbers of the one
 // being read.
-export function FlowChart({ periods, selected, currency, height, reading }: { periods: FlowPeriod[]; selected?: string; currency?: string; height: number; reading: Reading }) {
+export function FlowChart({ periods, selected, currency, height, reading }: { periods: FlowPeriod[]; selected?: string; currency?: string; height?: number; reading: Reading }) {
   const data = periods.map((p) => ({ ...p, income: num(p.inflow), spending: num(p.outflow) }))
   const top = Math.max(...data.flatMap((d) => [d.income, d.spending]), 1)
   const { ticks, label } = moneyScale(Math.min(0, ...data.flatMap((d) => [d.income, d.spending])), top, currency)
@@ -19,7 +19,7 @@ export function FlowChart({ periods, selected, currency, height, reading }: { pe
   const strong = on ?? selected
   const faded = (key: string) => (on && on !== key ? 0.4 : 1)
   return (
-    <div className="relative">
+    <div className="relative flex flex-1 flex-col">
       <ChartBox height={height}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} barGap={3} barCategoryGap="22%" maxBarSize={20} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>

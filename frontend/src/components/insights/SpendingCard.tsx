@@ -6,7 +6,7 @@ import { rangeLabel } from '../../lib/month'
 import { spendingHref } from '../../lib/spendingLink'
 import type { CategoryTrendItem } from '../../types/dashboard'
 import { AmountDisplay } from '../AmountDisplay'
-import { CardHeader } from '../CardHeader'
+import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryIcon } from '../CategoryIcon'
 import { Donut } from '../charts/Donut'
 import { ModalShell } from '../ModalShell'
@@ -33,12 +33,15 @@ export function SpendingCard({ onOpen, ...props }: Props & { onOpen: () => void 
     <section aria-label="Spending" className="card card-pad flex flex-col">
       <CardHeader
         title="Spending"
-        beside={<MonthStepper month={view.month} onChange={view.setMonth} label="Spending month" />}
         detail={{ label: 'Spending details', onOpen }}
       >
         <Segmented label="Spending view" value={tab} options={VIEWS} onChange={onTab} />
       </CardHeader>
       <Body {...props} onMore={onOpen} />
+      <CardFoot>
+        <MonthStepper month={view.month} onChange={view.setMonth} label="Spending month" className="-ml-2" />
+        {tab === 'categories' && view.categories.length > 0 && <span>{view.categories.length} {view.categories.length === 1 ? 'category' : 'categories'}</span>}
+      </CardFoot>
     </section>
   )
 }

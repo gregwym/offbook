@@ -10,13 +10,13 @@ import { CardHeader } from '../CardHeader'
 import { FlowChart } from '../charts/FlowChart'
 import { useReading } from '../charts/useReading'
 import { ModalShell } from '../ModalShell'
-import { MonthStepper } from '../MonthStepper'
+import { MonthStepper, ThisMonth } from '../MonthStepper'
 import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
 import { DetailTable } from './DetailTable'
 import { FlowTotals } from './FlowTotals'
-import { MonthFailed } from './MonthFailed'
+import { LoadFailed, MonthFailed } from './MonthFailed'
 import type { MonthView } from './useMonthView'
 
 export function CashFlowCard({ data, view, onOpen }: { data: InsightsData; view: MonthView; onOpen: () => void }) {
@@ -24,7 +24,7 @@ export function CashFlowCard({ data, view, onOpen }: { data: InsightsData; view:
     <section aria-label="Cash flow" className="card card-pad flex flex-col">
       <CardHeader
         title="Cash flow"
-        beside={<MonthStepper month={view.month} onChange={view.setMonth} label="Cash flow month" />}
+        pick={<MonthStepper month={view.month} onChange={view.setMonth} label="Cash flow month" back={false} />}
         detail={{ label: 'Cash flow details', onOpen }}
       />
       {/* Another month draws other bars, so nothing stays picked. */}
@@ -37,16 +37,20 @@ function Flow({ data, view }: { data: InsightsData; view: MonthView }) {
   const reading = useReading()
   const currency = data.net_worth_currency
   const periods = byMonth(activeMonths(view.flow))
-  if (view.failed) return <MonthFailed view={view} what="cash flow" />
-  if (view.waiting('cash_flow')) return <p className="empty" role="status">Loading…</p>
-  if (periods.length === 0) return <p className="empty">Not enough history yet.</p>
+  // The way back to this month stays in every state of the card.
+  const back = (at: string) => view.month && <ThisMonth onChange={view.setMonth} className={at} />
+  if (view.failed) return <><MonthFailed view={view} what="cash flow" />{back('self-center')}</>
+  if (view.waiting('cash_flow')) return <><p className="empty" role="status">Loading…</p>{back('self-center')}</>
+  if (periods.length === 0) return <><p className="empty">Not enough history yet.</p>{back('self-center')}</>
   const on = reading.at == null ? undefined : periods[reading.at]
   const totals = on ?? view.totals
   return (
     <>
-      {totals && <FlowTotals totals={totals} label={on?.label ?? view.label} reading={on != null} currency={currency} />}
-      <div className="mt-4 flex flex-1 flex-col justify-end">
-        <FlowChart periods={periods} selected={view.shown} currency={currency} height={180} reading={reading} />
+      {totals
+        ? <FlowTotals totals={totals} label={on?.label ?? view.label} reading={on != null} currency={currency}>{back('ml-auto self-end')}</FlowTotals>
+        : back('self-end')}
+      <div className="mt-4 flex flex-1 flex-col">
+        <FlowChart periods={periods} selected={view.shown} currency={currency} reading={reading} />
         {periods.length < view.flow.length && <p className="mt-1.5 text-xs text-sub">History starts {periods[0].label}.</p>}
       </div>
     </>
@@ -58,6 +62,7 @@ const RANGES = [{ value: 6, label: '6M' }, { value: 12, label: '1Y' }, { value: 
 export function CashFlowDetail({ data, view, onClose }: { data: InsightsData; view: MonthView; onClose: () => void }) {
   const [range, setRange] = useState<number>(12)
   const [loaded, setLoaded] = useState<{ range: number; months: CashFlowMonth[] | null } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const reading = useReading()
   const { scope } = data
   const { month } = view
@@ -67,7 +72,7 @@ export function CashFlowDetail({ data, view, onClose }: { data: InsightsData; vi
       if (!cancelled) setLoaded({ range, months })
     })
     return () => { cancelled = true }
-  }, [scope, range, month])
+  }, [scope, range, month, attempt])
   const months = activeMonths(loaded?.months ?? [])
   const currency = data.net_worth_currency
   // Three years of months are too thin to read, so they stand in quarters.
@@ -80,7 +85,7 @@ export function CashFlowDetail({ data, view, onClose }: { data: InsightsData; vi
         {!loaded ? (
           <p className="empty" role="status">Loading…</p>
         ) : loaded.months == null ? (
-          <p className="note note-warn mt-4" role="alert">Couldn’t load cash flow. Choose a range to try again.</p>
+          <LoadFailed what="cash flow" retry={() => setAttempt((n) => n + 1)} />
         ) : months.length === 0 ? (
           <p className="empty">Not enough history yet.</p>
         ) : (

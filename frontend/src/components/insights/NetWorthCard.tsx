@@ -66,7 +66,7 @@ export function NetWorthCard({ onOpen, ...props }: Props & { onOpen: (date?: str
           })}
         </ul>
       )}
-      <Trend {...props} height={196} reading={reading} />
+      <Trend {...props} reading={reading} />
       {points.length > 1 && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-sub">
           <span className="flex items-center gap-1.5"><span className="h-0.75 w-4 rounded-full bg-chart" />{STEP[step]}</span>
@@ -120,7 +120,7 @@ function Change({ data }: Props) {
   )
 }
 
-function Trend({ data, trendError, height, reading }: Props & { height: number; reading: Reading }) {
+function Trend({ data, trendError, height, reading }: Props & { height?: number; reading: Reading }) {
   const trend = data.net_worth_trend
   const { points, step } = plotted(data)
   return (

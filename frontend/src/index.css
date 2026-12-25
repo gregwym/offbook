@@ -373,7 +373,7 @@
     scrollbar-width: none;
     & > * {
       position: relative;
-      flex: none;
+      flex: 1 0 auto;
       display: inline-flex;
       align-items: center;
       justify-content: center;

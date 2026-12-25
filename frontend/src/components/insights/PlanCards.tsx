@@ -3,7 +3,7 @@ import type { InsightsData } from '../../hooks/useScopedInsights'
 import { goalPercent } from '../../lib/money'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
-import { CardHeader } from '../CardHeader'
+import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryIcon } from '../CategoryIcon'
 import { DateDisplay } from '../DateDisplay'
 import { PartialSpendingNote } from '../PartialSpendingNote'
@@ -15,7 +15,7 @@ const LIMIT = 5
 function useFirst<T>(items: T[]) {
   const [all, setAll] = useState(false)
   const more = items.length > LIMIT && (
-    <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="btn btn-sm btn-ghost mt-3">
+    <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="btn btn-sm btn-ghost">
       {all ? 'Show fewer' : `Show ${items.length - LIMIT} more`}
     </button>
   )
@@ -26,17 +26,17 @@ export function BudgetsCard({ data }: { data: InsightsData }) {
   const over = data.budgets.filter((b) => b.pct > 1).length
   const { shown, more } = useFirst(data.budgets)
   return (
-    <section aria-label="Budgets" className="card card-pad">
-      <CardHeader title="Budgets" beside={over > 0 && <span className="badge badge-loss">{over} over budget</span>} detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
+    <section aria-label="Budgets" className="card card-pad flex flex-col">
+      <CardHeader title="Budgets" detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
       {data.budgets.length === 0 ? (
         <p className="empty">No active budgets — create one to start tracking spend.</p>
       ) : (
-        <ul className="mt-3 space-y-3.5">
+        <ul className="@container mt-3 space-y-3.5">
           {shown.map((b) => {
             const carried = Number(b.carryover) > 0
             return (
               <li key={b.budget_id} className="flex items-center gap-2.5 text-[0.8125rem]">
-                <CategoryIcon category={data.categories.get(b.category_id)} />
+                <span className="@max-[18rem]:hidden"><CategoryIcon category={data.categories.get(b.category_id)} /></span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                     <span className="min-w-0 truncate font-medium text-ink">
@@ -63,7 +63,12 @@ export function BudgetsCard({ data }: { data: InsightsData }) {
           })}
         </ul>
       )}
-      {more}
+      {data.budgets.length > 0 && (
+        <CardFoot>
+          {over > 0 ? <span className="badge badge-loss">{over} over budget</span> : <span className="badge badge-gain">On track</span>}
+          {more || <span>{data.budgets.length} {data.budgets.length === 1 ? 'budget' : 'budgets'}</span>}
+        </CardFoot>
+      )}
     </section>
   )
 }
@@ -100,7 +105,7 @@ export function GoalsCard({ data }: { data: InsightsData }) {
           })}
         </ul>
       )}
-      {more}
+      {more && <div className="mt-3">{more}</div>}
     </section>
   )
 }

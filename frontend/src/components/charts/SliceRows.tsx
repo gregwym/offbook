@@ -18,9 +18,9 @@ export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; s
           <button
             type="button"
             aria-pressed={pick.pinned === p.key}
-            onClick={() => pick.pin(pick.pinned === p.key ? null : p.key)}
-            onPointerEnter={(e) => { if (e.pointerType === 'mouse') pick.hover(p.key) }}
-            onPointerLeave={() => pick.hover(null)}
+            onClick={() => pick.toggle(p.key)}
+            onMouseEnter={() => pick.hover(p.key)}
+            onMouseLeave={() => pick.hover(null)}
             className={`-ml-2 flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[0.8125rem] pointer-coarse:min-h-11 ${on === p ? 'bg-tint' : ''}`}
           >
             <span className="dot" style={{ background: p.color }} />
@@ -31,11 +31,11 @@ export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; s
             </span>
             <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(p.value, sum)}</span>
           </button>
-          {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="w-8.5 shrink-0" />}
+          {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="-mr-1.5 w-8.5 shrink-0" />}
         </li>
       ))}
     </ul>
   )
 }
 
-export type Pick = { pinned: string | null; hover: (key: string | null) => void; pin: (key: string | null) => void }
+export type Pick = { pinned: string | null; hover: (key: string | null) => void; toggle: (key: string) => void }

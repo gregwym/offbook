@@ -182,7 +182,7 @@ describe('book routes', () => {
   // The routes load their pages lazily; a cold import can outlast findBy.
   beforeAll(() => Promise.all([
     import('./pages/AccountsPage'), import('./pages/BudgetsPage'), import('./pages/HouseholdMembersPage'), import('./pages/HouseholdSettingsPage'),
-    import('./pages/InsightsPage'), import('./pages/SavingsGoalsPage'), import('./pages/SettingsPage'),
+    import('./pages/InsightsPage'), import('./pages/RulesPage'), import('./pages/SavingsGoalsPage'), import('./pages/SettingsPage'),
   ]), 30_000)
 
   it('HouseholdDeepLinks: opens and refreshes /h/budgets in the household book without personal requests', async () => {
@@ -301,6 +301,20 @@ describe('book routes', () => {
     expect(path()).toBe('/savings-goals')
     expect(requested('GET', '/savings-goals?scope=household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('PersonalDeepLinks: /rules stands under Transactions and /savings-goals under More', async () => {
+    installBookHandlers({ active: 'personal' })
+    const rules = renderAt('/rules')
+    await screen.findByRole('heading', { name: 'Rules' })
+    expect(navLink('Transactions')).toHaveAttribute('aria-current', 'page')
+    rules.unmount()
+
+    renderAt('/savings-goals')
+    await screen.findByRole('heading', { name: 'Goals' })
+    expect(navLink('Goals')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-accent')
+    expect(screen.getByRole('button', { name: 'More' })).not.toHaveClass('text-sub')
   })
 
   it('PersonalDeepLinks: redirects both dashboard paths and shows both settings paths in their own books', async () => {
