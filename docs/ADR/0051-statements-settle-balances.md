@@ -16,13 +16,15 @@ A CSV export often shows the balance after each line. It was read past.
 
 **One balance per day counts.** What the owner confirmed for a card comes first, then a statement before an export, then the file that shows more entries, then the newer one.
 
-**An entry can be on its way.** One that a statement does not list, dated in its last ten days, may belong to the next statement. Both readings are tried and the one with fewer adjustments is used.
+**An entry can be on its way.** One that a statement does not list, dated in its last ten days, may belong to the next statement. Both readings are tried and the one with fewer adjustments is used. If that does not decide it, the entry waits only when a file that goes on after the close shows it. Otherwise it counts, and the balance is the one on the statement.
 
 **An export states a balance too.** The last balance of a CSV is its closing balance. The column is found by its heading, or by its numbers when every line follows from another one. A file without headings is read the same way. The same arithmetic tells the direction of the file and whether the figure is money held or owed.
 
 **What was known before stays.** The first import notes the balance that the bank or the owner reported (`balance_anchors`). It counts as the starting point before the first statement, and as the latest figure after the last one. A linked card's live figure proves nothing ([ADR 0028](0028-linked-card-statements.md)), so there it counts only where no statement reaches. Undoing every file brings that balance back.
 
 **The preview shows all of it**: the balance before and after, the opening and each adjustment that is added, changed or removed. There is nothing to choose.
+
+**What the owner confirmed is set aside, not lost.** An adjustment confirmed before, inside a period that a statement now closes, gives way to the one of that period. It is kept as a deleted entry (`deleted_by = 'statement'`) and counts again when the statement goes.
 
 ## Alternatives
 

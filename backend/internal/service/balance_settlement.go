@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -68,6 +69,11 @@ func readBalanceBook(ctx context.Context, db *gorm.DB, account *model.Account, a
 	scope := func() *gorm.DB {
 		return db.WithContext(ctx).Where("user_id = ? AND account_id = ?", account.UserID, account.ID)
 	}
+	var aside []model.Transaction
+	if err := scope().Unscoped().Where("asset_id = ? AND deleted_by = ?", asset, model.DeletedByStatement).Order("id").Find(&aside).Error; err != nil {
+		return nil, err
+	}
+	b.rows = append(b.rows, aside...)
 	if err := scope().Where("asset_id = ?", asset).Order("id").Find(&b.reports).Error; err != nil {
 		return nil, err
 	}
@@ -78,25 +84,19 @@ func readBalanceBook(ctx context.Context, db *gorm.DB, account *model.Account, a
 	if len(anchors) > 0 {
 		b.anchor = &anchors[0]
 	}
-	var jobs []int64
-	for _, o := range b.reports {
-		if o.Source == "statement" && o.ImportJobID != nil {
-			jobs = append(jobs, *o.ImportJobID)
-		}
-	}
-	if len(jobs) == 0 {
+	if !slices.ContainsFunc(b.reports, func(o model.AccountBalanceObservation) bool { return o.Source == "statement" }) {
 		return b, nil
 	}
 	var records []model.SourceRecord
 	if err := scope().Select("job_id", "transaction_id").
-		Where("current AND job_id IN ? AND transaction_id IS NOT NULL", jobs).Find(&records).Error; err != nil {
+		Where("current AND job_id IS NOT NULL AND transaction_id IS NOT NULL").Find(&records).Error; err != nil {
 		return nil, err
 	}
 	for _, r := range records {
 		b.list(*r.JobID, *r.TransactionID)
 	}
 	var exports []int64
-	if err := scope().Model(&model.IngestionJob{}).Where("id IN ? AND source = 'csv'", jobs).Pluck("id", &exports).Error; err != nil {
+	if err := scope().Model(&model.IngestionJob{}).Where("source = 'csv'").Pluck("id", &exports).Error; err != nil {
 		return nil, err
 	}
 	for _, id := range exports {
@@ -202,29 +202,30 @@ type balancePlan struct {
 	adjustments []balanceEntry
 }
 
-// derived reports whether settle owns an adjustment: one it wrote, or one that
-// was confirmed inside a period that a statement now closes.
+// written reports whether settling wrote this adjustment. A statement's own
+// adjustment counts too when an earlier version asked the owner first.
+func (b *balanceBook) written(t model.Transaction) bool {
+	if t.Kind != model.KindAdjustment || t.Source != "system" || t.CausedByObservationID == nil {
+		return false
+	}
+	cause := *t.CausedByObservationID
+	if b.anchor != nil && cause == b.anchor.ObservationID {
+		return t.Description != nil && *t.Description == adjustmentDescription
+	}
+	return slices.ContainsFunc(b.reports, func(o model.AccountBalanceObservation) bool { return o.ID == cause && statementClosing(o) })
+}
+
+// derived reports whether the plan takes the place of an adjustment: one that
+// settling wrote, or one the owner confirmed inside a period that a statement
+// now closes. The latter is set aside, and counts again when the statement goes.
 func (b *balanceBook) derived() func(t model.Transaction) bool {
-	causes := map[int64]bool{}
-	first, last := "", ""
-	for _, o := range b.reports {
-		if statementClosing(o) {
-			causes[o.ID] = true
-			last = max(last, dayOf(o.AsOf))
-		}
-	}
-	if b.anchor != nil {
-		causes[b.anchor.ObservationID] = true
-	}
-	if points := b.checkpoints(); len(points) > 0 {
-		first = points[0].day
-	}
+	points := b.checkpoints()
 	return func(t model.Transaction) bool {
 		if t.Kind != model.KindAdjustment || t.Source != "system" {
 			return false
 		}
 		day := dayOf(t.TransactionDate)
-		return first < day && day <= last || t.CausedByObservationID != nil && causes[*t.CausedByObservationID]
+		return b.written(t) || len(points) > 0 && points[0].day < day && day <= points[len(points)-1].day
 	}
 }
 
@@ -274,7 +275,31 @@ func (b *balanceBook) plan() *balancePlan {
 	// What the entries leave open at each statement. An entry just before the
 	// close that the statement does not show may belong to the next one, so
 	// there are two readings: counted, and still on its way.
+	// Between two equal readings, an entry waits only if a file that goes on
+	// after the close shows it.
 	offsets := make([][2]decimal.Decimal, len(points))
+	against := make([][2]int, len(points))
+	reach := map[int64]string{}
+	for job, listed := range b.listed {
+		for _, e := range entries {
+			if listed[e.id] {
+				reach[job] = max(reach[job], e.day)
+			}
+		}
+	}
+	for _, p := range points {
+		if p.job != 0 {
+			reach[p.job] = max(reach[p.job], p.day)
+		}
+	}
+	shownLater := func(id int64, day string) bool {
+		for job, listed := range b.listed {
+			if listed[id] && reach[job] > day {
+				return true
+			}
+		}
+		return false
+	}
 	sum, seen := decimal.Zero, 0
 	for k, p := range points {
 		for ; seen < len(entries) && entries[seen].day <= p.day; seen++ {
@@ -291,30 +316,36 @@ func (b *balanceBook) plan() *balancePlan {
 				from = e.day
 			}
 		}
-		waiting := decimal.Zero
+		waiting, later := decimal.Zero, 0
 		if from != "" {
 			closed, _ := time.Parse(time.DateOnly, p.day)
 			from = max(from, dayOf(closed.AddDate(0, 0, -transitDays)))
 			for i := seen - 1; i >= 0 && entries[i].day >= from; i-- {
 				if !listed[entries[i].id] && !slices.Contains(p.excluded, entries[i].id) {
 					waiting = waiting.Add(entries[i].amount)
+					if !shownLater(entries[i].id, p.day) {
+						later = 1
+					}
 				}
 			}
 		}
+		against[k] = [2]int{1 - later, later}
 		offsets[k] = [2]decimal.Decimal{open, open.Add(waiting)}
 	}
 	// Take the readings that need the fewest adjustments.
+	adjustment := len(points) + 1
 	cost := make([][2]int, len(points))
 	from := make([][2]int, len(points))
+	cost[0] = against[0]
 	for k := 1; k < len(points); k++ {
 		for c := range 2 {
-			best := len(points)
+			best := math.MaxInt
 			for p := range 2 {
-				n := cost[k-1][p]
+				n := cost[k-1][p] + against[k][c]
 				if !offsets[k][c].Equal(offsets[k-1][p]) {
-					n++
+					n += adjustment
 				}
-				if n <= best {
+				if n < best {
 					best, from[k][c] = n, p
 				}
 			}
@@ -322,9 +353,9 @@ func (b *balanceBook) plan() *balancePlan {
 		}
 	}
 	last := len(points) - 1
-	c := 1
-	if cost[last][0] < cost[last][1] {
-		c = 0
+	c := 0
+	if cost[last][1] < cost[last][0] {
+		c = 1
 	}
 	chosen := make([]decimal.Decimal, len(points))
 	for k := last; k >= 0; k-- {
@@ -374,7 +405,7 @@ func (b *balanceBook) note() (*model.BalanceAnchor, *model.AccountBalanceObserva
 	}
 	a.Starts = a.Day
 	for _, t := range b.rows {
-		if t.Pending || t.Kind != model.KindOpeningBalance && countedOn(t) > dayOf(a.Day) {
+		if t.Pending || t.DeletedAt.Valid || t.Kind != model.KindOpeningBalance && countedOn(t) > dayOf(a.Day) {
 			continue
 		}
 		a.Quantity = a.Quantity.Add(t.Amount)
@@ -452,18 +483,12 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 	for _, e := range p.adjustments {
 		wanted[e.report] = e
 	}
-	derived := b.derived()
 	for i := range b.rows {
 		t := &b.rows[i]
-		if !derived(*t) {
+		if !b.written(*t) {
 			continue
 		}
-		var e balanceEntry
-		ok := false
-		if t.CausedByObservationID != nil {
-			e, ok = wanted[*t.CausedByObservationID]
-		}
-		if ok {
+		if e, ok := wanted[*t.CausedByObservationID]; ok {
 			delete(wanted, e.report)
 			err = put(t, e)
 		} else {
@@ -478,6 +503,27 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 			if err := add(e, model.KindAdjustment, adjustmentDescription); err != nil {
 				return fmt.Errorf("settle adjustment: %w", err)
 			}
+		}
+	}
+	return nil
+}
+
+// setAside takes the adjustments out of the ledger that the plan replaces and
+// the owner confirmed, and brings back those it no longer replaces.
+func (b *balanceBook) setAside(ctx context.Context, db *gorm.DB) error {
+	derived := b.derived()
+	for i := range b.rows {
+		t := &b.rows[i]
+		aside := derived(*t) && !b.written(*t)
+		if t.DeletedAt.Valid == aside {
+			continue
+		}
+		change := map[string]any{"deleted_at": nil, "deleted_by": nil}
+		if aside {
+			change = map[string]any{"deleted_at": time.Now().UTC(), "deleted_by": model.DeletedByStatement}
+		}
+		if err := db.WithContext(ctx).Unscoped().Model(&model.Transaction{}).Where("id = ? AND user_id = ?", t.ID, t.UserID).Updates(change).Error; err != nil {
+			return fmt.Errorf("set aside adjustment: %w", err)
 		}
 	}
 	return nil
@@ -501,6 +547,9 @@ func RefreshBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) err
 				return err
 			}
 		}
+		if err := b.setAside(ctx, tx); err != nil {
+			return err
+		}
 	}
 	quantity, err := repository.NewTransactionRepository(tx).FoldQuantity(ctx, uid, aid, asset)
 	if err != nil {
@@ -518,8 +567,9 @@ func Settled(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) (bool, err
 	var settled bool
 	err := tx.WithContext(ctx).Raw(`SELECT EXISTS (SELECT FROM accounts a WHERE a.id = @account AND a.user_id = @owner AND a.account_type NOT IN ('investment', 'crypto') AND (
 		EXISTS (SELECT FROM account_balance_observations o WHERE o.user_id = a.user_id AND o.account_id = a.id AND o.asset_id = @asset AND o.source = 'statement')
-		OR EXISTS (SELECT FROM balance_anchors n WHERE n.user_id = a.user_id AND n.account_id = a.id AND n.asset_id = @asset)))`,
-		map[string]any{"owner": uid, "account": aid, "asset": asset}).Scan(&settled).Error
+		OR EXISTS (SELECT FROM balance_anchors n WHERE n.user_id = a.user_id AND n.account_id = a.id AND n.asset_id = @asset)
+		OR EXISTS (SELECT FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.asset_id = @asset AND t.deleted_by = @aside)))`,
+		map[string]any{"owner": uid, "account": aid, "asset": asset, "aside": model.DeletedByStatement}).Scan(&settled).Error
 	return settled, err
 }
 

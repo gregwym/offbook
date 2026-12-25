@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
@@ -179,6 +180,47 @@ func TestStatementBalances_AdjustmentFollowsTheEntries(t *testing.T) {
 	_, err = b.svc.Create(t.Context(), b.uid, service.CreateTransactionInput{AccountID: b.aid, Amount: decimal.NewFromInt(-7), TransactionDate: day})
 	b.ok(err)
 	b.is("opening 04-03 1100, adjusted 05-31 -20, total 943")
+}
+
+// An entry added late in a period that needs an adjustment either way makes it
+// smaller. The balance stays what the statement says.
+func TestStatementBalances_LateEntryShrinksTheAdjustment(t *testing.T) {
+	b := newStatementBook(t)
+	b.add("april", statementFile{"", "1000", "2026-04-30", []string{"2026-04-03 -100 Food"}}.extraction())
+	b.add("may", statementFile{"", "950", "2026-05-31", []string{"2026-05-22 -30 Food"}}.extraction())
+	b.is("opening 04-03 1100, adjusted 05-31 -20, total 950")
+	day, _ := time.Parse(time.DateOnly, "2026-05-24")
+	_, err := b.svc.Create(t.Context(), b.uid, service.CreateTransactionInput{AccountID: b.aid, Amount: decimal.NewFromInt(-10), TransactionDate: day})
+	b.ok(err)
+	b.is("opening 04-03 1100, adjusted 05-31 -10, total 950")
+	b.consistent()
+}
+
+// An adjustment the owner confirmed gives way to a statement and comes back,
+// the same entry, when that statement goes.
+func TestStatementBalances_ConfirmedAdjustmentComesBack(t *testing.T) {
+	b := newStatementBook(t)
+	b.add("january", statementFile{"", "1000", "2026-01-31", []string{"2026-01-05 -100 Food"}}.extraction())
+	day, _ := time.Parse(time.DateOnly, "2026-02-15")
+	o := model.AccountBalanceObservation{UserID: b.uid, AccountID: b.aid, AssetID: b.asset, AsOf: day, ObservedQuantity: decimal.NewFromInt(1050), Source: "manual"}
+	b.ok(b.db.Create(&o).Error)
+	fifty, current := decimal.NewFromInt(50), b.total()
+	owner := service.NewAccountService(b.db, repository.NewAccountRepository(b.db), repository.NewAssetRepository(b.db), repository.NewPositionRepository(b.db))
+	kept, err := owner.ConfirmDifference(t.Context(), b.uid, b.aid, service.DifferencePreview{AssetID: b.asset, ObservationID: o.ID, Difference: &fifty, Current: &current})
+	b.ok(err)
+	const before = "opening 01-05 1100, adjusted 02-15 50, total 1050"
+	b.is(before)
+	february := b.add("february", statementFile{"", "1050", "2026-02-28", nil}.extraction())
+	b.is("opening 01-05 1100, adjusted 02-28 50, total 1050")
+	_, err = b.svc.UndoImport(t.Context(), b.uid, *february.JobID)
+	b.ok(err)
+	b.is(before)
+	b.consistent()
+	var row model.Transaction
+	b.ok(b.db.First(&row, kept.ID).Error)
+	if row.AcknowledgedAt == nil || row.DeletedBy != nil {
+		t.Errorf("the entry came back as %+v", row)
+	}
 }
 
 // A payment made just before the close can be on the next statement.

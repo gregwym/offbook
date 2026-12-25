@@ -17,3 +17,9 @@ CREATE TABLE balance_anchors (
 
 CREATE TRIGGER record_change AFTER INSERT OR UPDATE OR DELETE ON balance_anchors FOR EACH ROW
 WHEN (current_setting('offbook.receipt_id', TRUE) <> '') EXECUTE FUNCTION record_change();
+
+-- An adjustment that the owner confirmed inside a period a statement closes is
+-- set aside, so that it can come back when the statement goes.
+ALTER TABLE transactions
+    DROP CONSTRAINT ck_transactions_deleted_by,
+    ADD CONSTRAINT ck_transactions_deleted_by CHECK (deleted_by IN ('user', 'sync', 'import_undo', 'statement'));

@@ -102,11 +102,25 @@ func TestBalancePlan(t *testing.T) {
 		f.report("statement", "2026-11-30", "550", 2)
 		f.want("500", "2026-10-05")
 	})
-	t.Run("an entry the last statement does not show yet stays on top of it", func(t *testing.T) {
+	t.Run("between equal readings an unlisted entry counts, and the balance is the statement's", func(t *testing.T) {
 		f := newBookBuilder(t, "checking")
 		f.entry("2026-10-05", "100", 1)
-		f.entry("2026-10-30", "-20")
 		f.report("statement", "2026-10-31", "600", 1)
+		f.entry("2026-11-22", "-30", 2)
+		f.report("statement", "2026-11-30", "550", 2)
+		f.want("500", "2026-10-05", "2026-11-30 -20")
+		f.entry("2026-11-24", "-10")
+		f.want("500", "2026-10-05", "2026-11-30 -10")
+		f.entry("2026-11-25", "5")
+		f.want("500", "2026-10-05", "2026-11-30 -15")
+	})
+	t.Run("a file that goes on after the close shows that the entry waits", func(t *testing.T) {
+		f := newBookBuilder(t, "checking")
+		f.entry("2026-10-05", "100", 1)
+		f.entry("2026-10-30", "-20", 3)
+		f.report("statement", "2026-10-31", "600", 1)
+		f.want("520", "2026-10-05")
+		f.entry("2026-11-05", "-3", 3)
 		f.want("500", "2026-10-05")
 	})
 	t.Run("a card purchase counts from its posting day", func(t *testing.T) {
@@ -152,6 +166,10 @@ func TestBalancePlan(t *testing.T) {
 		f.report("statement", "2026-10-31", "600", 1)
 		f.entry("2026-11-10", "7")
 		f.b.rows[0].Kind, f.b.rows[0].Source = model.KindAdjustment, "system"
+		f.want("600", "2026-10-31")
+		if f.b.derived()(f.b.rows[0]) {
+			t.Error("the correction gave way before a statement closed its period")
+		}
 		f.report("statement", "2026-11-30", "605", 2)
 		f.want("600", "2026-10-31", "2026-11-30 5")
 	})

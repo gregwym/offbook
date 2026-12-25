@@ -1011,7 +1011,7 @@ Schema version: `000094` (golang-migrate head)
 
 **Constraints**
 
-- `ck_transactions_deleted_by`: `CHECK ((deleted_by = ANY (ARRAY['user'::text, 'sync'::text, 'import_undo'::text])))`
+- `ck_transactions_deleted_by`: `CHECK ((deleted_by = ANY (ARRAY['user'::text, 'sync'::text, 'import_undo'::text, 'statement'::text])))`
 - `transactions_account_id_fkey`: `FOREIGN KEY (account_id) REFERENCES accounts(id)`
 - `transactions_asset_id_fkey`: `FOREIGN KEY (asset_id) REFERENCES assets(id)`
 - `transactions_categorization_rule_id_fkey`: `FOREIGN KEY (categorization_rule_id) REFERENCES categorization_rules(id) ON DELETE SET NULL`

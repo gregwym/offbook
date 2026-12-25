@@ -34,7 +34,9 @@ type BalanceMove struct {
 func (b *balanceBook) change(added []model.Transaction) *BalanceChange {
 	c := &BalanceChange{}
 	for _, t := range b.rows {
-		c.Before = c.Before.Add(t.Amount)
+		if !t.DeletedAt.Valid {
+			c.Before = c.Before.Add(t.Amount)
+		}
 	}
 	current := b.opening()
 	b.rows = append(slices.Clone(b.rows), added...)
@@ -66,8 +68,10 @@ func (b *balanceBook) change(added []model.Transaction) *BalanceChange {
 		t := &b.rows[i]
 		switch {
 		case derived(*t):
-			m := move(t.TransactionDate)
-			m.Before = m.Before.Add(t.Amount)
+			if !t.DeletedAt.Valid {
+				m := move(t.TransactionDate)
+				m.Before = m.Before.Add(t.Amount)
+			}
 		case current == nil || t.ID != current.ID:
 			c.After = c.After.Add(t.Amount)
 		}
