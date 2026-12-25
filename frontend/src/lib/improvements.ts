@@ -29,7 +29,7 @@ export function moved({ impact = [] }: Improvement): { currency: string, amount:
 // each pair of budgets.
 export const budgetMoves = ({ impact = [] }: Improvement): string[] => [...new Set(impact
   .filter(i => (i.budget_from ?? '') !== (i.budget_to ?? ''))
-  .map(i => `Budget · ${i.budget_from || 'No active budget'} → ${i.budget_to || 'No active budget'}`))]
+  .map(i => `Budget ${i.budget_from || 'none'} → ${i.budget_to || 'none'}`))]
 
 const plural = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`
 

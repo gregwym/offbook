@@ -252,7 +252,7 @@ it('applies an improvement on its own, moves choices with a merge, and can undo 
   press('Back')
   const line = within(screen.getByRole('article', { name: 'Merge Travel › Hotels into Travel' }))
   expect(line.getByText(/^Same thing/).closest('p')).toHaveTextContent(
-    'Same thing · 2 transactions · Reports · −$84.50 Travel › Hotels → Travel · Budget · No active budget → Travel · Includes 1 rule')
+    'Same thing · 2 transactions · Moves −$84.50 in reports · Budget none → Travel · Includes 1 rule')
   expect(line.queryByText('Night train')).toBeNull()
   fireEvent.click(line.getByRole('button', { name: /^Show transactions/ }))
   expect(line.getByText('Night train')).toBeVisible()
@@ -310,8 +310,7 @@ it('tells rules and spelling fixes apart from what changes reports', async () =>
   expect(line('Always file Corner Cafe under Dining')).toHaveTextContent('You filed the rest yourself; those stay as they are.')
   expect(line('Merge tag trip into Trip')).toHaveTextContent('1 transaction · Reports and budgets stay the same')
   expect(within(line('Remove Hobbies')).queryByRole('button', { name: /^Show/ })).toBeNull()
-  expect(line('File Market under Dining')).toHaveTextContent('Reports · −$25.00')
-  expect(line('File Market under Dining')).toHaveTextContent('from 2 categories · Budget · No active budget → Food')
+  expect(line('File Market under Dining')).toHaveTextContent('Moves −$25.00, −CA$7.00 in reports from 2 categories · Budget none → Food')
   expect(screen.queryByText('Nothing to organize.')).toBeNull()
 })
 

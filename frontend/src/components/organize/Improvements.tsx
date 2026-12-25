@@ -27,6 +27,8 @@ export function Improvements({ list, ...shared }: Shared & { list: Improvement[]
   </section>
 }
 
+const opener = 'icon-btn -mx-1.5 -my-1 shrink-0 pointer-coarse:-my-2.5'
+
 function Line({ v, options, busy, accountName, onApply, onDismiss }: Shared & { v: Improvement }) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
@@ -47,8 +49,8 @@ function Line({ v, options, busy, accountName, onApply, onDismiss }: Shared & { 
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <div className="flex min-w-0 grow basis-72 items-start gap-1.5">
         {facts ? <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} transactions for ${title}`}
-          className="icon-btn -mx-1.5 -my-1 shrink-0"><ChevronRight size={16} className={open ? 'rotate-90' : ''} /></button>
-          : <span className="w-5 shrink-0" />}
+          className={opener}><ChevronRight size={16} className={open ? 'rotate-90' : ''} /></button>
+          : <span aria-hidden="true" className={opener + ' invisible'} />}
         <div className="min-w-0">
           <p className="break-words font-medium text-ink">{title}</p>
           <p className="break-words text-xs text-sub"><Why v={v} /></p>
@@ -79,13 +81,14 @@ function Why({ v }: { v: Improvement }) {
   const parts = [
     v.reason,
     v.count ? transactions(v.count) : v.kind === 'rule' ? 'New transactions only' : '',
-    totals.length > 0 && <>{'Reports · '}{totals.map((t, i) => <span key={t.currency}>{i > 0 && ', '}<AmountDisplay amount={t.amount} currency={t.currency} /></span>)}
-      {from.length > 1 ? ` from ${from.length} categories` : ` ${from[0].from} → ${from[0].to}`}</>,
+    totals.length > 0 && <>Moves {totals.map((t, i) => <span key={t.currency}>{i > 0 && ', '}<AmountDisplay amount={t.amount} currency={t.currency} /></span>)} in
+      reports{v.category_id ? '' : from.length > 1 ? ` from ${from.length} categories` : ` from ${from[0].from}`}</>,
     ...budgetMoves(v),
     totals.length ? '' : 'Reports and budgets stay the same',
     alongside(v),
   ].filter(Boolean)
-  return <>{parts.map((part, i) => <span key={i}>{i > 0 && ' · '}{part}</span>)}</>
+  // The dot stays with the words before it when a line breaks.
+  return <>{parts.map((part, i) => <span key={i}>{part}{i < parts.length - 1 && '\u00a0· '}</span>)}</>
 }
 
 // Scope tells what changes from what only explains the suggestion.

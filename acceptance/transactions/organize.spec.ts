@@ -152,7 +152,7 @@ test('each suggestion says what it does and is applied, undone or dismissed as a
   await page.goto('/transactions')
   await page.getByRole('button', { name: 'Organize transactions · 4' }).click()
   await expect(dialog.getByRole('article')).toHaveCount(4)
-  await expect(line(/^Merge/)).toContainText('Same meaning · 2 transactions · Reports · −$260.00')
+  await expect(line(/^Merge/)).toContainText('Same meaning · 2 transactions · Moves −$260.00 in reports')
   await expectFits(page)
   await page.screenshot({ path: testInfo.outputPath('suggestions.png') })
 
