@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -158,6 +159,27 @@ func TestSignupWithInvite_AcceptRace(t *testing.T) {
 	// token doesn't fail on the unique constraint.
 	if _, signinErr := svc.Signin(ctx, email, "guest-password"); !errors.Is(signinErr, auth.ErrInvalidCredentials) {
 		t.Errorf("user not cleaned up — Signin err = %v, want ErrInvalidCredentials", signinErr)
+	}
+}
+
+// Someone who already has an account is told so, and the invite stays unused
+// for them to accept after they sign in.
+func TestSignupWithInvite_EmailTaken(t *testing.T) {
+	svc, g := newTestService(t)
+	truncateAuthState(t, g)
+	ctx := context.Background()
+	email := uniqueEmail("admin")
+	if _, err := svc.SetupAdmin(ctx, auth.SetupAdminInput{Email: email, Password: "a-strong-password", SignupMode: model.SignupModeInviteOnly}); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	stub := &stubInviteAcceptor{}
+	svc.WithInviteAcceptor(stub)
+	_, err := svc.SignupWithInvite(ctx, auth.SignupWithInviteInput{Email: strings.ToUpper(email), Password: "another-password", InviteToken: "raw-token-abc"})
+	if !errors.Is(err, auth.ErrEmailTaken) || stub.acceptCalls != 0 {
+		t.Fatalf("err = %v after %d accepts, want ErrEmailTaken after none", err, stub.acceptCalls)
+	}
+	if _, err := svc.Signin(ctx, email, "a-strong-password"); err != nil {
+		t.Errorf("the account changed: %v", err)
 	}
 }
 

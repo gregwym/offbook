@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,36 @@ func TestInvite(t *testing.T) {
 	}
 	a.households.SetClock(func() time.Time { return time.Now().Add(household.InviteTTL + time.Minute) })
 	wantErr(t, "old invite", a.households.ValidateInvite(ctx, theirs.Token), household.ErrInviteExpired)
+}
+
+// The page tells people apart who opened a used, an old or a broken link.
+func TestAcceptInviteAnswers(t *testing.T) {
+	a := newApp(t)
+	owner, guest, late := seedUser(t, a.db, "owner"), seedUser(t, a.db, "guest"), seedUser(t, a.db, "late")
+	a.family(t, owner)
+	invite, err := a.households.CreateInvite(t.Context(), owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := fmt.Sprintf(`{"token":%q}`, invite.Token)
+	for _, tc := range []struct {
+		what, path, body string
+		user             int64
+		status           int
+		says             string
+	}{
+		{"no token", "/invites/accept", `{}`, guest, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"a broken link", "/invites/accept", `{"token":"nope"}`, guest, http.StatusNotFound, "INVITE_NOT_FOUND"},
+		{"already in a household", "/invites/accept", link, owner, http.StatusConflict, "ALREADY_MEMBER"},
+		{"the token in the path", "/invites/" + invite.Token + "/accept", "", guest, http.StatusNotFound, ""},
+		{"the invited person", "/invites/accept", link, guest, http.StatusOK, `"role":"contributor"`},
+		{"someone after them", "/invites/accept", link, late, http.StatusConflict, "INVITE_ACCEPTED"},
+	} {
+		res := a.send(t, tc.user, http.MethodPost, tc.path, tc.body)
+		if res.Code != tc.status || !strings.Contains(res.Body.String(), tc.says) {
+			t.Errorf("%s: HTTP %d %s", tc.what, res.Code, res.Body)
+		}
+	}
 }
 
 func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {

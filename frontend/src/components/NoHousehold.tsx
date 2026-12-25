@@ -6,7 +6,7 @@ export function NoHousehold() {
     <div className="card empty">
       <House size={26} className="mx-auto mb-2 text-soft" aria-hidden="true" />
       <h1 className="font-semibold text-ink">No household yet</h1>
-      <p className="mt-1">Use the book switcher to create or join a household.</p>
+      <p className="mt-1">Create one from the book switcher, or open the invite link you were sent.</p>
     </div>
   )
 }

@@ -42,7 +42,7 @@ type AuthState = {
 async function signedIn(): Promise<AuthUser | null> {
   try {
     const me = await getMe()
-    return { id: me.id, is_admin: me.is_admin === true }
+    return { id: me.id, email: me.email, is_admin: me.is_admin === true }
   } catch (err) {
     if (isAxiosError(err) && (err.response?.status === 401 || err.response?.status === 403)) return null
     throw err

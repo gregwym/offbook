@@ -28,7 +28,7 @@ export async function createInvite(role: HouseholdRole): Promise<CreateInviteRes
 }
 
 export async function acceptInvite(token: string): Promise<unknown> {
-  const res = await apiClient.post<ApiItem<unknown>>(`/invites/${encodeURIComponent(token)}/accept`)
+  const res = await apiClient.post<ApiItem<unknown>>('/invites/accept', { token })
   return res.data.data
 }
 

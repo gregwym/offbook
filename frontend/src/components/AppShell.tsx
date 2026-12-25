@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
-import { HouseholdJoinModal } from './HouseholdJoinModal'
+import { HouseholdCreateModal } from './HouseholdCreateModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
 import { useAuthStore } from '../store/authStore'
@@ -100,7 +100,7 @@ export function AppShell() {
     if (active !== effective) syncActive(effective)
   }, [hydrated, householdUnavailable, active, effective, syncActive])
 
-  const [joinOpen, setJoinOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
 
   const handleSignout = async () => {
     await signout()
@@ -173,9 +173,9 @@ export function AppShell() {
           onSelect: () => void handleSwitch(SCOPE_HOUSEHOLD),
         }
       : {
-          key: 'join',
-          label: <><UserPlus size={17} aria-hidden="true" />Create or join a household</>,
-          onSelect: () => setJoinOpen(true),
+          key: 'create',
+          label: <><UserPlus size={17} aria-hidden="true" />Create a household</>,
+          onSelect: () => setCreateOpen(true),
         },
   ]
   const account: MenuItem[] = [
@@ -313,7 +313,7 @@ export function AppShell() {
           />
         )}
       </nav>
-      {joinOpen && <HouseholdJoinModal onClose={() => setJoinOpen(false)} />}
+      {createOpen && <HouseholdCreateModal onClose={() => setCreateOpen(false)} />}
     </div>
   )
 }

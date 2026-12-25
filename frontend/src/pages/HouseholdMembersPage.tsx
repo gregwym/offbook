@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, UserPlus, UserRound, X } from 'lucide-react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DateDisplay } from '../components/DateDisplay'
@@ -13,6 +13,7 @@ import { useAuthStore } from '../store/authStore'
 import { useHouseholdStore } from '../store/householdStore'
 import { useScopeStore } from '../store/scopeStore'
 import type { CreateInviteResult, HouseholdMember, HouseholdRole } from '../types/household'
+import { copyField } from '../lib/copy'
 import { errMsg } from '../lib/errors'
 import { Field } from '../components/Field'
 import { inputClass } from '../components/fieldStyles'
@@ -131,6 +132,7 @@ function InviteModal({ onClose }: { onClose: () => void }) {
   const [invite, setInvite] = useState<CreateInviteResult | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [copied, showCopied] = useFlash<boolean>(1500)
+  const link = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
 
   const create = async () => {
@@ -146,13 +148,7 @@ function InviteModal({ onClose }: { onClose: () => void }) {
   }
 
   const copy = async () => {
-    if (!invite) return
-    try {
-      await navigator.clipboard.writeText(invite.token)
-      showCopied(true)
-    } catch {
-      // Clipboard API unavailable in non-secure contexts — manual select still works.
-    }
+    if (link.current && await copyField(link.current)) showCopied(true)
   }
 
   return (
@@ -160,17 +156,14 @@ function InviteModal({ onClose }: { onClose: () => void }) {
       <div className="sheet-body space-y-4">
         {invite ? (
           <>
-            <Field label="Invite token" plain>
-              <div className="flex items-center gap-2">
-                <code className="inset min-w-0 flex-1 font-mono text-xs text-ink break-all">{invite.token}</code>
-                <button type="button" onClick={() => void copy()} className="btn">
-                  {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy'}
-                </button>
-              </div>
+            <Field label="Invite link">
+              <input ref={link} readOnly value={`${window.location.origin}/invite#${invite.token}`} onFocus={(e) => e.target.select()} className={inputClass} />
             </Field>
+            <button type="button" onClick={() => void copy()} className="btn btn-primary w-full">
+              {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy link'}
+            </button>
             <p className="text-sub">
-              Send it to the person you’re inviting. Someone new enters it when they sign up; someone who already
-              uses Offbook picks “Create or join a household” in the book switcher. It works once and expires{' '}
+              Send it only to the person you’re inviting: whoever has the link can join. It works once and expires{' '}
               <TimeAgo when={invite.invite.expires_at} />.
             </p>
           </>

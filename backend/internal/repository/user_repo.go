@@ -5,12 +5,17 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
+// ErrEmailTaken means a user with this email exists.
+var ErrEmailTaken = errors.New("an account with this email already exists")
+
 type UserRepository interface {
+	// Create adds a user, or returns ErrEmailTaken.
 	Create(ctx context.Context, u *model.User) error
 	GetByID(ctx context.Context, id int64) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
@@ -34,7 +39,11 @@ func NewUserRepository(db *gorm.DB) UserRepository {
 
 func (r *userRepo) Create(ctx context.Context, u *model.User) error {
 	u.Email = strings.ToLower(strings.TrimSpace(u.Email))
-	return r.db.WithContext(ctx).Create(u).Error
+	err := r.db.WithContext(ctx).Create(u).Error
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok && pg.Code == "23505" {
+		return ErrEmailTaken
+	}
+	return err
 }
 
 func (r *userRepo) GetByID(ctx context.Context, id int64) (*model.User, error) {
