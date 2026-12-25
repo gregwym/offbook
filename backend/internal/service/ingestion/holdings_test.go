@@ -34,6 +34,11 @@ func TestReadHoldings(t *testing.T) {
 			"Symbol,Last Price $,Quantity,Value $\nNVDA,150,10,1500\n12/01/2025,150,6,900\n12/05/2025,150,4,600\nOLD,3,0,0\nBAD,1,-2,-2\nCASH,,,75\n",
 			`NVDA 10 worth 1500 on 2026-12-24; OLD 0 worth 0 on 2026-12-24; "BAD" negative quantity; cash 75 on 2026-12-24`,
 		},
+		{
+			"dated shares and undated cash",
+			"Symbol,Quantity,Value,As Of\nVTI,1,100,2026-05-20\nCash,,25,\nDate downloaded Dec-22-2026\n",
+			"VTI 1 worth 100 on 2026-05-20; cash 25 on 2026-05-20",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ext, ok, err := readHoldings([]byte(tc.file), today)
@@ -79,6 +84,7 @@ func TestReadHoldings(t *testing.T) {
 		"bare names, one header":   "Symbol,Quantity\nIndividual\nVTI,1\nRoth IRA\nVTI,1\n",
 		"a name above and a name":  "Account: Taxable\nSymbol,Quantity\nVTI,1\nAccount: Roth IRA\nVTI,1\n",
 		"only the second is named": "Symbol,Quantity\nVTI,1\nRoth IRA\nVTI,1\n",
+		"one name inside another":  "Symbol,Quantity\nIRA\nVTI,1\nRoth IRA\nVTI,1\n",
 		"totals under one header":  "Symbol,Quantity,Value\nVTI,1,100\nAccount Total,,100\nVTI,1,100\nAccount Total,,100\n",
 		"repeated headers, column": "Account,Symbol,Quantity\nA,VTI,1\nAccount,Symbol,Quantity\nB,VTI,1\n",
 	} {

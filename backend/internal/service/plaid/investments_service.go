@@ -44,7 +44,7 @@ func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB
 		for _, key := range portfolio.closed {
 			if err := obs.Insert(ctx, &model.AccountBalanceObservation{
 				UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
-				ObservedQuantity: decimal.Zero, AsOf: portfolio.asOf, Source: "plaid", ReportKind: service.ReportKindBank,
+				ObservedQuantity: decimal.Zero, AsOf: portfolio.asOf, Source: "plaid",
 			}); err != nil {
 				return err
 			}
@@ -288,7 +288,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 				cashAliases[h.PlaidAccountID] = assetID
 				if err := repository.NewBalanceObservationRepository(tx).Insert(ctx, &model.AccountBalanceObservation{
 					UserID: userID, AccountID: ref.ID, AssetID: assetID,
-					ObservedQuantity: h.Quantity, AsOf: asOf, Source: "plaid", ReportKind: service.ReportKindBank,
+					ObservedQuantity: h.Quantity, AsOf: asOf, Source: "plaid",
 				}); err != nil {
 					return result, err
 				}

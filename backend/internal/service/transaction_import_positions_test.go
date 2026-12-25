@@ -565,8 +565,8 @@ func TestImportHoldingsLeftOut(t *testing.T) {
 	}
 }
 
-// Cash says the day of a file that lists nothing else.
-func TestImportHoldingsOnlyCashKeepsItsDay(t *testing.T) {
+// What was bought after the day of a file is not missing from it.
+func TestImportHoldingsKeepTheirDay(t *testing.T) {
 	svc, userID, accountID, db := newAtomicImportSvc(t)
 	symbol := "C" + time.Now().Format("150405000000")
 	t.Cleanup(func() { db.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{}) })
@@ -584,14 +584,19 @@ func TestImportHoldingsOnlyCashKeepsItsDay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for day, want := range map[string]int{"2026-05-20": 0, "2026-05-31": 1} {
-		doc, ext := holdingsFile(t, "Cash,25.50,"+day+"\n")
+	for file, want := range map[string]int{
+		"Cash,25.50,2026-05-20\n":                0,
+		"Cash,25.50,2026-05-31\n":                1,
+		symbol + "X,1,2026-05-20\nCash,25.50,\n": 0,
+		symbol + "X,1,2026-05-31\nCash,25.50,\n": 1,
+	} {
+		doc, ext := holdingsFile(t, file)
 		preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(preview.Absent) != want {
-			t.Fatalf("on %s left out %+v, want %d", day, preview.Absent, want)
+			t.Fatalf("%q left out %+v, want %d", file, preview.Absent, want)
 		}
 	}
 }

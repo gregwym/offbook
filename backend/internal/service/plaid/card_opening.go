@@ -9,7 +9,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // Only newly booked history can move an automatic opening. Later live reports are
@@ -51,7 +50,7 @@ func reconcileCard(ctx context.Context, db *gorm.DB, a model.Account, report *de
 		}
 	}
 	if report != nil {
-		o := model.AccountBalanceObservation{UserID: a.UserID, AccountID: a.ID, AssetID: asset, AsOf: now, Source: "plaid", ReportKind: service.ReportKindBank, ObservedQuantity: *report}
+		o := model.AccountBalanceObservation{UserID: a.UserID, AccountID: a.ID, AssetID: asset, AsOf: now, Source: "plaid", ObservedQuantity: *report}
 		if err := repository.NewBalanceObservationRepository(db).Insert(ctx, &o); err != nil {
 			return err
 		}

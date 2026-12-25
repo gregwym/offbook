@@ -72,8 +72,9 @@ func holdingsHeader(fields []string) (holdingColumns, bool) {
 
 // readHoldings reads an export of what an account held on one day (#720). ok is
 // false when the file is something else. Market values never become money: only
-// a cash line states cash. Lines without a day of their own take the one the
-// file mentions around the table, or else today.
+// a cash line states cash. Lines without a day of their own take the
+// latest one on another line, else the one the file mentions around the table,
+// or else today.
 func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err error) {
 	input := bufio.NewReader(bytes.NewReader(data))
 	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
@@ -96,18 +97,21 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			accounts = append(accounts, name)
 		}
 	}
+	numbered := false // title is an account number
 	mention := func(fields []string) {
 		text := strings.ToLower(strings.TrimSpace(strings.Join(fields, " ")))
-		name := ""
+		name, number := "", false
 		if m := accountNumber.FindStringSubmatch(text); m != nil {
-			name = m[1]
+			name, number = m[1], true
 		} else if accountTitle.MatchString(text) {
 			name = text
 		}
 		if name != "" {
-			// One account can be written in full and by its last digits.
-			next = held && (title == "" || (!strings.HasSuffix(title, name) && !strings.HasSuffix(name, title)))
-			title = name
+			// One number can be written in full and by its last digits. Names
+			// must be equal: "IRA" and "Roth IRA" are two accounts.
+			same := name == title || (number && numbered && (strings.HasSuffix(title, name) || strings.HasSuffix(name, title)))
+			next = held && !same
+			title, numbered = name, number
 		}
 		if at, found := mentionedDay(strings.Join(fields, " ")); found && day.IsZero() {
 			day = at
@@ -194,7 +198,23 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 	if len(positions) == 0 && len(cash) == 0 {
 		return nil, true, ErrNoDataRows
 	}
-	if day.IsZero() {
+	// A line without a day belongs with the lines that have one, then with the
+	// day the file mentions.
+	dated := time.Time{}
+	for _, p := range positions {
+		if p.Valid() && p.AsOf.After(dated) {
+			dated = p.AsOf
+		}
+	}
+	for _, r := range cash {
+		if r.Valid() && r.Date.After(dated) {
+			dated = r.Date
+		}
+	}
+	switch {
+	case !dated.IsZero():
+		day = dated
+	case day.IsZero():
 		day = today
 	}
 	ext = &Extraction{Source: "csv", Headers: header, Rows: []ParsedRow{}}
@@ -223,21 +243,7 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 		}
 		ext.Rows = append(ext.Rows, r)
 	}
-	var at time.Time
-	for _, p := range ext.Positions {
-		if p.Valid() && p.AsOf.After(at) {
-			at = p.AsOf
-		}
-	}
-	for _, r := range ext.Rows {
-		if r.Valid() && r.Date.After(at) {
-			at = r.Date
-		}
-	}
-	if at.IsZero() {
-		at = day
-	}
-	ext.HoldingsAt = &at
+	ext.HoldingsAt = &day
 	return ext, true, nil
 }
 

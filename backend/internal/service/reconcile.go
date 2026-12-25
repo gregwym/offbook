@@ -16,12 +16,6 @@ import (
 // activity to date it.
 const ReportKindHolding = "holding"
 
-// ReportKindBank marks a quantity that a Plaid response contained. Older rows
-// have no kind: some of them repeat a cached cash balance (#740). In a
-// portfolio it never marks an opening made without earlier activity: late
-// history is matched against that opening by its kind.
-const ReportKindBank = "bank"
-
 // ReconcilePosition records a report in the caller's transaction. Only the
 // first observation can establish an opening, even when it matched exactly.
 // All subsequent differences are read from the ledger (ADR-0023).
@@ -37,27 +31,6 @@ func ReconcilePosition(
 	reported decimal.Decimal,
 	asOf time.Time,
 	source string,
-	fallbackDate ...time.Time,
-) (*model.Transaction, error) {
-	return recordReport(ctx, txRepo, obsRepo, userID, accountID, assetID, reported, asOf, source, "", fallbackDate...)
-}
-
-// ReconcileBankBalance records the cash a bank connection reported for an
-// account outside a portfolio.
-func ReconcileBankBalance(ctx context.Context, txRepo repository.TransactionRepository, obsRepo repository.BalanceObservationRepository,
-	userID, accountID, assetID int64, reported decimal.Decimal, asOf time.Time,
-) (*model.Transaction, error) {
-	return recordReport(ctx, txRepo, obsRepo, userID, accountID, assetID, reported, asOf, "plaid", ReportKindBank)
-}
-
-func recordReport(
-	ctx context.Context,
-	txRepo repository.TransactionRepository,
-	obsRepo repository.BalanceObservationRepository,
-	userID, accountID, assetID int64,
-	reported decimal.Decimal,
-	asOf time.Time,
-	source, kind string,
 	fallbackDate ...time.Time,
 ) (*model.Transaction, error) {
 	fold, err := txRepo.FoldQuantityThrough(ctx, userID, accountID, assetID, asOf)
@@ -98,10 +71,6 @@ func recordReport(
 		ObservedQuantity: reported,
 		AsOf:             asOf,
 		Source:           source,
-		ReportKind:       kind,
-	}
-	if source == "plaid" && (anchored || delta.IsZero() || usedActivity) {
-		obs.ReportKind = ReportKindBank
 	}
 	if !fallback.IsZero() && source == "plaid" && !anchored && !delta.IsZero() && !usedActivity {
 		obs.ReportKind = ReportKindHolding
