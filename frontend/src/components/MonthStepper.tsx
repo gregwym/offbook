@@ -8,12 +8,15 @@ export function MonthStepper({
   onChange,
   label,
   className = '',
+  back = true,
 }: {
   month: string | null
   onChange: (month: string | null) => void
   // Accessible name for the control group, e.g. "Budget month".
   label: string
   className?: string
+  // False where there is no room for ThisMonth and it stands apart.
+  back?: boolean
 }) {
   const shown = month ?? currentMonth()
   const step = (delta: number) => {
@@ -31,11 +34,11 @@ export function MonthStepper({
       <button type="button" className="icon-btn size-7.5" onClick={() => step(1)} disabled={month == null} aria-label="Next month">
         <ChevronRight size={16} />
       </button>
-      {month && (
-        <button type="button" onClick={() => onChange(null)} className="link ml-1.5 text-xs">
-          This month
-        </button>
-      )}
+      {back && month && <ThisMonth onChange={onChange} className="ml-1.5" />}
     </nav>
   )
 }
+
+export const ThisMonth = ({ onChange, className = '' }: { onChange: (month: null) => void; className?: string }) => (
+  <button type="button" onClick={() => onChange(null)} className={`link text-xs ${className}`}>This month</button>
+)

@@ -5,7 +5,7 @@ import { Summary } from '../Disclosure'
 import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
 import { Stat, Stats } from '../Stats'
-import { budgetTone } from './budgetView'
+import type { BudgetRow } from '../../hooks/useScopedBudgets'
 import type { Category } from '../../types/category'
 import type { BudgetMonthSummary, BudgetPeriod } from '../../types/budget'
 import { spendingHref } from '../../lib/spendingLink'
@@ -14,10 +14,12 @@ import { spendingHref } from '../../lib/spendingLink'
 // budgeted, spent against it, left, and spent outside any budget, with that
 // last figure broken down by category. Every figure comes from the server
 // as an exact decimal; nothing is summed here.
-export function MonthTotals({ summary, label, categoriesById, otherPeriod, drill, busy }: {
+export function MonthTotals({ summary, label, categoriesById, budgets, otherPeriod, drill, busy }: {
   summary: BudgetMonthSummary
   label: string
   categoriesById: Map<number, Category>
+  // The month's budgets, which divide the bar.
+  budgets: BudgetRow[]
   // Categories whose only active budget is weekly or annual, so they read
   // as "not in a budget" for the month; the breakdown says why.
   otherPeriod: Map<number, BudgetPeriod>
@@ -50,7 +52,17 @@ export function MonthTotals({ summary, label, categoriesById, otherPeriod, drill
           </Stats>
         </div>
         {used !== null && (
-          <div aria-hidden="true" className="meter mt-4"><span className={budgetTone(used).bar} style={{ width: `${Math.min(Math.max(used, 0), 1) * 100}%` }} /></div>
+          <div aria-hidden="true" className="mt-4 h-2.5 rounded-[3px] bg-muted">
+            <div className="flex h-full gap-0.5" style={{ width: `${Math.min(Math.max(used, 0), 1) * 100}%` }}>
+              {budgets.filter((b) => Number(b.spend?.spent) > 0).map((b) => (
+                <span
+                  key={b.id}
+                  className="min-w-1 rounded-[3px]"
+                  style={{ flexGrow: Number(b.spend?.spent), flexBasis: 0, background: categoriesById.get(b.category_id)?.color || 'var(--color-soft)' }}
+                />
+              ))}
+            </div>
+          </div>
         )}
         <p className="mt-2.5 text-xs text-sub">All spending in {label}: {amount(summary.total_spending)}</p>
       </div>

@@ -129,7 +129,7 @@ export function AccountsAddPage() {
   const plaidBusy = plaidStep !== 'idle' && plaidStep !== 'done'
 
   return (
-    <div className="max-w-4xl">
+    <div>
       <BackLink to="/accounts" label="Accounts" />
       <PageHeader title="Add an account" sub="Connect a bank, credit card or brokerage through Plaid, or enter an account yourself." />
 

@@ -31,7 +31,7 @@ export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; s
             </span>
             <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(p.value, sum)}</span>
           </button>
-          {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="w-8.5 shrink-0" />}
+          {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="-mr-1.5 w-8.5 shrink-0" />}
         </li>
       ))}
     </ul>

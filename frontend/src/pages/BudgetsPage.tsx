@@ -79,7 +79,7 @@ export function BudgetsPage() {
   return (
     <div>
       <PageHeader title={isHousehold ? 'Shared budgets' : 'Budgets'}>
-        {(rows.length > 0 || month) && <MonthStepper month={month} onChange={setMonth} label="Budget month" />}
+        {(rows.length > 0 || month) && <MonthStepper month={month} onChange={setMonth} label="Budget month" className="min-h-10 rounded-md border border-stroke bg-surface px-1 pointer-coarse:min-h-11" />}
         {canMutate && (
           <button type="button" onClick={() => setAdding(true)} className="btn btn-primary">
             <Plus size={16} /> {isHousehold ? 'New shared budget' : 'New budget'}
@@ -99,6 +99,7 @@ export function BudgetsPage() {
             summary={summary}
             label={monthLabel(summary.month)}
             categoriesById={categoriesById}
+            budgets={monthly}
             otherPeriod={new Map(rows.filter((r) => r.is_active && r.period !== 'monthly').map((r) => [r.category_id, r.period]))}
             drill={!isHousehold}
             busy={loading}

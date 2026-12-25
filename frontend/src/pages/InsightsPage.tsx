@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
 import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights'
@@ -69,15 +69,19 @@ function Cards({ data, ...range }: { data: InsightsData } & TrendRangeProps) {
   const spending = { data, view, tab, onTab: setTab }
   return (
     <>
-      <div className="grid gap-4 md:grid-cols-12 lg:gap-5">
-        <Cell at="md:col-span-7"><NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} /></Cell>
-        <Cell at="md:col-span-5"><CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} /></Cell>
-        <Cell at="md:col-span-7"><SpendingCard {...spending} onOpen={() => setDetail('spending')} /></Cell>
-        <Cell at="md:col-span-5"><BudgetsCard data={data} /></Cell>
-        <Cell at="md:col-span-6 lg:col-span-4"><AllocationCard data={data} onOpen={() => setDetail('allocation')} /></Cell>
-        <Cell at="md:col-span-6 lg:col-span-4"><RecurringCard data={data} onOpen={() => setDetail('recurring')} /></Cell>
-        <Cell at="md:col-span-12 lg:col-span-4"><GoalsCard data={data} /></Cell>
-        <Cell at="md:col-span-12"><AccountsCard data={data} /></Cell>
+      <div className="grid gap-4 lg:gap-5">
+        <div className="grid gap-4 *:min-w-0 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
+          <NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} />
+          <CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} />
+          <SpendingCard {...spending} onOpen={() => setDetail('spending')} />
+          <BudgetsCard data={data} />
+        </div>
+        <div className="grid gap-4 *:min-w-0 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
+          <AllocationCard data={data} onOpen={() => setDetail('allocation')} />
+          <RecurringCard data={data} onOpen={() => setDetail('recurring')} />
+          <GoalsCard data={data} />
+        </div>
+        <AccountsCard data={data} />
       </div>
       {detail === 'net-worth' && <NetWorthDetail data={data} at={day} {...range} onClose={close} />}
       {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} onClose={close} />}
@@ -86,11 +90,6 @@ function Cards({ data, ...range }: { data: InsightsData } & TrendRangeProps) {
       {detail === 'recurring' && <RecurringDetail data={data} onClose={close} />}
     </>
   )
-}
-
-// Cell places a card; cards in a row are equally tall.
-function Cell({ at, children }: { at: string; children: ReactNode }) {
-  return <div className={`grid min-w-0 ${at}`}>{children}</div>
 }
 
 // hasPriceableAssets is true when the scope holds something a price or an

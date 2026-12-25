@@ -10,7 +10,7 @@ export function GoalProgress({ goal }: { goal: SavingsGoal }) {
     <>
       <div className="flex flex-wrap items-baseline gap-x-2 text-sub">
         <span className="text-[1.75rem] font-semibold leading-tight tracking-[-0.04em] text-ink"><AmountDisplay amount={goal.current_amount} currency="USD" /></span>
-        of <AmountDisplay amount={goal.target_amount} currency="USD" />
+        <span>of <AmountDisplay amount={goal.target_amount} currency="USD" /></span>
       </div>
       <div className="meter mt-3">
         <span className={saved >= 100 ? 'bg-income' : 'bg-chart'} style={{ width: `${Math.min(Math.max(saved, 0), 100)}%` }} />

@@ -23,7 +23,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
   step: TrendStep
   label: string
   currency?: string
-  height: number
+  height?: number
   reading: Reading
 }) {
   const fill = useId()
@@ -36,7 +36,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
   // The box stands where the line isn't.
   const tipBelow = on != null && (on.value - low) / (high - low || 1) > 0.55
   return (
-    <div className="relative">
+    <div className="relative flex flex-1 flex-col">
       <ChartBox height={height}>
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: TOP, right: RIGHT, bottom: 0, left: 0 }}>

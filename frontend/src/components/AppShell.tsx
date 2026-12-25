@@ -15,7 +15,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { HouseholdJoinModal } from './HouseholdJoinModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
@@ -181,33 +181,38 @@ export function AppShell() {
     </span>
   )
 
+  // Rules belong to Transactions but have an address of their own.
+  const place = pathname === '/rules' ? '/transactions' : pathname
+  const here = (to: string) => (place === to || place.startsWith(`${to}/`) ? 'page' : undefined)
+
   const railLink = ({ to, label, icon: Icon }: NavItem) => (
-    <NavLink
+    <Link
       key={to}
       to={to}
+      aria-current={here(to)}
       title={label}
-      className="group flex min-h-11 items-center gap-4 rounded-xl px-3 font-medium text-rail-ink transition-colors hover:bg-rail-active/60 hover:text-white aria-[current=page]:bg-rail-active aria-[current=page]:text-white max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
+      className="group flex min-h-11 items-center gap-4 rounded-md px-3 font-medium text-rail-ink transition-colors hover:bg-rail-active/60 hover:text-white aria-[current=page]:bg-rail-active aria-[current=page]:text-white max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
     >
       <Icon size={20} aria-hidden="true" className="shrink-0 group-aria-[current=page]:text-[#a99aff]" />
       <span className="max-lg:sr-only">{label}</span>
-    </NavLink>
+    </Link>
   )
 
   return (
     <div className="flex min-h-dvh">
       {/* Computer: icons with names. Tablet: icons only. Phone: the bar below. */}
       <aside className="sticky top-0 hidden h-dvh w-[4.75rem] shrink-0 flex-col self-start bg-rail px-3 pb-4 pt-7 md:flex lg:w-[13.875rem] lg:px-4">
-        <NavLink to={items[0].to} aria-label="Offbook" className="mb-7 flex items-center gap-3 self-center text-[1.4375rem] font-semibold tracking-[-0.05em] text-white lg:mb-9 lg:self-start lg:px-3">
+        <Link to={items[0].to} aria-label="Offbook" className="mb-7 flex items-center gap-3 self-center text-[1.4375rem] font-semibold tracking-[-0.05em] text-white lg:mb-9 lg:self-start lg:px-3">
           <OffbookMark size={34} bare />
           <span className="max-lg:hidden">Offbook</span>
-        </NavLink>
+        </Link>
         <div className="mb-6 flex flex-col">
           <Menu
             label="Books"
             triggerLabel={`Switch book · ${bookName}`}
             title={bookName}
             align="start"
-            triggerClassName="flex min-h-11 items-center gap-2.5 rounded-xl border border-white/15 px-3 font-medium text-white hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
+            triggerClassName="flex min-h-11 items-center gap-2.5 rounded-md border border-white/15 px-3 font-medium text-white hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
             trigger={<>
               <BookIcon size={19} aria-hidden="true" className="text-rail-ink" />
               <span className="max-lg:hidden">{bookName}</span>
@@ -226,7 +231,7 @@ export function AppShell() {
             label="Account"
             triggerLabel="Account menu"
             align="start"
-            triggerClassName="flex min-h-12 items-center gap-3 rounded-xl px-2 text-left hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
+            triggerClassName="flex min-h-12 items-center gap-3 rounded-md px-2 text-left hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
             trigger={<>
               {avatar}
               <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-rail-ink max-lg:hidden">{user?.email ?? 'Account'}</span>
@@ -246,7 +251,7 @@ export function AppShell() {
             label="Books"
             triggerLabel={`Switch book · ${bookName}`}
             align="start"
-            triggerClassName="-ml-1 flex min-h-11 items-center gap-2.5 rounded-xl px-1 font-medium text-ink"
+            triggerClassName="-ml-1 flex min-h-11 items-center gap-2.5 rounded-md px-1 font-medium text-ink"
             trigger={<>
               <span className="grid size-8 place-items-center rounded-[0.625rem] bg-[#16182e]"><OffbookMark size={22} bare /></span>
               {bookName}
@@ -277,16 +282,16 @@ export function AppShell() {
         className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface/95 px-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-lg md:hidden"
       >
         {docked.map(({ to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} className={`${DOCK} aria-[current=page]:font-semibold aria-[current=page]:text-accent`}>
+          <Link key={to} to={to} aria-current={here(to)} className={`${DOCK} font-medium text-sub aria-[current=page]:font-semibold aria-[current=page]:text-accent`}>
             <Icon size={21} aria-hidden="true" />
             {label}
-          </NavLink>
+          </Link>
         ))}
         {more.length > 0 && (
           <Menu
             label="More pages"
             triggerLabel="More"
-            triggerClassName={`${DOCK} ${more.some((item) => pathname.startsWith(item.to)) ? 'font-semibold text-accent' : ''}`}
+            triggerClassName={`${DOCK} ${more.some((item) => here(item.to)) ? 'font-semibold text-accent' : 'font-medium text-sub'}`}
             trigger={<><Ellipsis size={21} aria-hidden="true" />More</>}
             items={more.map(({ to, label, icon: Icon }) => ({
               key: to,
@@ -301,4 +306,4 @@ export function AppShell() {
   )
 }
 
-const DOCK = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[0.65625rem] font-medium text-sub'
+const DOCK = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[0.65625rem]'

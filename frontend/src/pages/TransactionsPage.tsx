@@ -211,7 +211,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           )}
           {organizes && <button type="button" onClick={() => setDialog({ kind: 'import' })} className="btn"><Upload size={16} /> Import</button>}
           <button type="button" onClick={() => setDialog({ kind: 'add' })} aria-label="Add transaction" className={`btn ${organizes ? 'btn-primary' : ''}`}>
-            <Plus size={16} /> Add<span className="max-md:hidden"> transaction</span>
+            <Plus size={16} /> <span>Add<span className="max-md:hidden"> transaction</span></span>
           </button>
         </>
   )

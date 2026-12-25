@@ -10,7 +10,7 @@ import { CardHeader } from '../CardHeader'
 import { FlowChart } from '../charts/FlowChart'
 import { useReading } from '../charts/useReading'
 import { ModalShell } from '../ModalShell'
-import { MonthStepper } from '../MonthStepper'
+import { MonthStepper, ThisMonth } from '../MonthStepper'
 import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
@@ -24,7 +24,7 @@ export function CashFlowCard({ data, view, onOpen }: { data: InsightsData; view:
     <section aria-label="Cash flow" className="card card-pad flex flex-col">
       <CardHeader
         title="Cash flow"
-        beside={<MonthStepper month={view.month} onChange={view.setMonth} label="Cash flow month" />}
+        pick={<MonthStepper month={view.month} onChange={view.setMonth} label="Cash flow month" back={false} />}
         detail={{ label: 'Cash flow details', onOpen }}
       />
       {/* Another month draws other bars, so nothing stays picked. */}
@@ -44,9 +44,12 @@ function Flow({ data, view }: { data: InsightsData; view: MonthView }) {
   const totals = on ?? view.totals
   return (
     <>
-      {totals && <FlowTotals totals={totals} label={on?.label ?? view.label} reading={on != null} currency={currency} />}
-      <div className="mt-4 flex flex-1 flex-col justify-end">
-        <FlowChart periods={periods} selected={view.shown} currency={currency} height={180} reading={reading} />
+      <div className="relative">
+        {view.month && !on && <ThisMonth onChange={view.setMonth} className="absolute top-2.5 right-0" />}
+        {totals && <FlowTotals totals={totals} label={on?.label ?? view.label} reading={on != null} currency={currency} />}
+      </div>
+      <div className="mt-4 flex flex-1 flex-col">
+        <FlowChart periods={periods} selected={view.shown} currency={currency} reading={reading} />
         {periods.length < view.flow.length && <p className="mt-1.5 text-xs text-sub">History starts {periods[0].label}.</p>}
       </div>
     </>
