@@ -1,20 +1,32 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { type ReactNode, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
+import { usePeriodReport } from '../hooks/usePeriodReport'
 import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights'
+import { type PeriodChoice, periodOf, readChoice, writeChoice } from '../lib/period'
+import { todayISO } from '../lib/today'
+import { DateDisplay } from '../components/DateDisplay'
 import { PageHeader } from '../components/PageHeader'
 import { AccountsCard } from '../components/insights/AccountsCard'
 import { AllocationCard, AllocationDetail } from '../components/insights/AllocationCard'
 import { CashFlowCard, CashFlowDetail } from '../components/insights/CashFlowCard'
-import { NetWorthCard, NetWorthDetail, type TrendRangeProps } from '../components/insights/NetWorthCard'
+import { NetWorthCard, NetWorthDetail } from '../components/insights/NetWorthCard'
+import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
 import { RecurringCard, RecurringDetail } from '../components/insights/RecurringCard'
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
 import { SpendingCard, SpendingDetail, type SpendingView } from '../components/insights/SpendingCard'
-import { useMonthView } from '../components/insights/useMonthView'
+import type { PeriodView } from '../components/insights/view'
 
 export function InsightsPage() {
   const result = useScopedInsights()
+  const [params, setParams] = useSearchParams()
+  const choice = readChoice(params)
+  const loaded = result.state === 'ready' ? result.data : null
+  const chosen = periodOf(choice, todayISO(), loaded?.history_from)
+  // Only all time needs to know where the history starts.
+  const known = result.ready && (choice.key !== 'all' || loaded != null)
+  const { report, loading, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
 
   if (result.householdMissing) {
@@ -30,11 +42,17 @@ export function InsightsPage() {
   const needsPrices = result.state === 'ready' && hasPriceableAssets(result.data)
   // The trend can be complete while the refresh still reports missing days.
   const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
-    !isFreshSignup(result.data) && (historyIncomplete || result.data.net_worth_trend.some((p) => !p.complete))
+    !isFreshSignup(result.data) && (historyIncomplete || (report?.net_worth ?? []).some((p) => !p.complete))
+
+  const pick = (next: PeriodChoice) => setParams((now) => writeChoice(now, next), { replace: true })
+  const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={pick} />
+  const view = { period: report?.period ?? chosen, report, loading, retry }
+  const started = loaded != null && !isFreshSignup(loaded)
 
   return (
     <>
-      <PageHeader title="Insights">
+      <PageHeader title="Insights" sub={started && chosen.label}>
+        {started && picker}
         {(needsPrices || needsHistory) && (
           <RefreshPricesButton onRefreshed={(incomplete) => {
             setHistoryIncomplete(incomplete)
@@ -45,24 +63,14 @@ export function InsightsPage() {
 
       {result.state === 'loading' && <div className="card empty">Loading…</div>}
       {result.state === 'error' && <div className="note note-error">{result.error}</div>}
-      {result.state === 'ready' && (isFreshSignup(result.data) ? <FreshSignupEmpty /> : (
-        <Cards
-          data={result.data}
-          reload={result.reload}
-          trendMonths={result.trendMonths}
-          trendLoading={result.trendLoading}
-          trendError={result.trendError}
-          onTrendMonths={result.setTrendMonths}
-        />
-      ))}
+      {loaded && (started ? <Cards data={loaded} view={view} picker={picker} reload={result.reload} /> : <FreshSignupEmpty />)}
     </>
   )
 }
 
 type Detail = 'net-worth' | 'cash-flow' | 'spending' | 'allocation' | 'recurring'
 
-function Cards({ data, reload, ...range }: { data: InsightsData; reload: () => void } & TrendRangeProps) {
-  const view = useMonthView(data, reload)
+function Cards({ data, view, picker, reload }: { data: InsightsData; view: PeriodView; picker: ReactNode; reload: () => void }) {
   const [tab, setTab] = useState<SpendingView>('categories')
   const [detail, setDetail] = useState<Detail | null>(null)
   const [day, setDay] = useState<string>()
@@ -72,10 +80,14 @@ function Cards({ data, reload, ...range }: { data: InsightsData; reload: () => v
     <>
       <div className="grid gap-4 lg:gap-5">
         <div className="grid gap-4 *:min-w-0 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
-          <NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} />
+          <NetWorthCard data={data} view={view} onOpen={(date) => { setDay(date); setDetail('net-worth') }} />
           <CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} />
           <SpendingCard {...spending} onOpen={() => setDetail('spending')} />
-          <BudgetsCard data={data} retry={reload} />
+          <BudgetsCard data={data} view={view} />
+        </div>
+        <div className="mt-2 flex items-baseline justify-between gap-3">
+          <h2 className="text-xl font-semibold tracking-[-0.03em]">Today</h2>
+          <span className="text-xs text-sub"><DateDisplay value={todayISO()} hideYearWhenCurrent={false} /></span>
         </div>
         <div className="grid gap-4 *:min-w-0 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
           <AllocationCard data={data} onOpen={() => setDetail('allocation')} />
@@ -84,10 +96,10 @@ function Cards({ data, reload, ...range }: { data: InsightsData; reload: () => v
         </div>
         <AccountsCard data={data} />
       </div>
-      {detail === 'net-worth' && <NetWorthDetail data={data} at={day} {...range} onClose={close} />}
-      {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} onClose={close} />}
-      {detail === 'spending' && <SpendingDetail {...spending} onClose={close} />}
-      {detail === 'allocation' && <AllocationDetail data={data} onClose={close} />}
+      {detail === 'net-worth' && <NetWorthDetail data={data} view={view} picker={picker} at={day} onClose={close} />}
+      {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} picker={picker} onClose={close} />}
+      {detail === 'spending' && <SpendingDetail {...spending} picker={picker} onClose={close} />}
+      {detail === 'allocation' && <AllocationDetail data={data} view={view} onClose={close} />}
       {detail === 'recurring' && <RecurringDetail data={data} onClose={close} />}
     </>
   )

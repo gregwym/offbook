@@ -1,14 +1,13 @@
 import { useId } from 'react'
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { moneyScale, moneyText, num } from '../../lib/money'
-import { monthLabel } from '../../lib/month'
+import { closingLabel, type Interval, stepTick } from '../../lib/period'
 import { AmountDisplay } from '../AmountDisplay'
 import { ChartBox, ChartTip } from './chart'
 import { Reader } from './Reader'
 import { AXIS, GRID } from './style'
 import type { Reading } from './useReading'
 
-export type TrendStep = 'day' | 'week' | 'month' | 'quarter'
 type Point = { date: string; total: string; complete: boolean }
 
 const TOP = 10
@@ -20,7 +19,7 @@ const AXIS_HEIGHT = 30
 // a smooth curve would show values that never happened (#618).
 export function TrendChart({ points, step, label: name, currency, height, reading }: {
   points: Point[]
-  step: TrendStep
+  step: Interval
   label: string
   currency?: string
   height?: number
@@ -47,7 +46,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
               </linearGradient>
             </defs>
             <CartesianGrid {...GRID} />
-            <XAxis dataKey="date" ticks={dateTicks(points.map((p) => p.date))} interval="preserveStartEnd" tickFormatter={(d) => tickLabel(String(d), step)} tick={AXIS} tickLine={false} axisLine={false} height={AXIS_HEIGHT} tickMargin={9} minTickGap={14} />
+            <XAxis dataKey="date" ticks={dateTicks(points.map((p) => p.date))} interval="preserveStartEnd" tickFormatter={(d) => stepTick(String(d), step === 'quarter' ? 'month' : step)} tick={AXIS} tickLine={false} axisLine={false} height={AXIS_HEIGHT} tickMargin={9} minTickGap={14} />
             <YAxis ticks={ticks} domain={[low, high]} tickFormatter={label} tick={AXIS} tickLine={false} axisLine={false} width={AXIS_WIDTH} />
             <Area
               isAnimationActive={false}
@@ -72,7 +71,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
         reading={reading}
         count={data.length}
         label={name}
-        valueText={(at) => `${pointDate(points[at].date, step)}: ${moneyText(points[at].total, currency)}${points[at].complete ? '' : ', partial'}`}
+        valueText={(at) => `${closingLabel(points[at].date, step)}: ${moneyText(points[at].total, currency)}${points[at].complete ? '' : ', partial'}`}
         inset={{ top: TOP, right: RIGHT, bottom: AXIS_HEIGHT, left: AXIS_WIDTH }}
       >
         {on && (
@@ -81,7 +80,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
             // Shifted by its own share of the width, so it never leaves the chart.
             style={{ left: `${across}%`, transform: `translateX(-${across}%)` }}
           >
-            <ChartTip title={pointDate(on.date, step)} value={<AmountDisplay amount={on.total} currency={currency} />} note={on.complete ? undefined : 'Partial value'} />
+            <ChartTip title={closingLabel(on.date, step)} value={<AmountDisplay amount={on.total} currency={currency} />} note={on.complete ? undefined : 'Partial value'} />
           </div>
         )}
       </Reader>
@@ -95,15 +94,3 @@ function dateTicks(dates: string[]): string[] {
   const n = Math.min(5, last)
   return n < 1 ? dates : [...new Set(Array.from({ length: n + 1 }, (_, i) => dates[Math.round((i * last) / n)]))]
 }
-
-const format = (date: string, options: Intl.DateTimeFormatOptions) =>
-  new Date(`${date.slice(0, 10)}T12:00:00Z`).toLocaleString('en-US', { ...options, timeZone: 'UTC' })
-
-function tickLabel(date: string, step: TrendStep): string {
-  return step === 'month' || step === 'quarter' ? format(date, { month: 'short', year: '2-digit' }).replace(' ', ' ’') : format(date, { month: 'short', day: 'numeric' })
-}
-
-// pointDate names a point: the day it was valued, or the month it closes,
-// which for the month in progress has not ended yet.
-const pointDate = (date: string, step: TrendStep) =>
-  step === 'month' || step === 'quarter' ? monthLabel(date.slice(0, 7)) : format(date, { month: 'short', day: 'numeric', year: 'numeric' })

@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { goalPercent } from '../../lib/money'
-import { spendingHref } from '../../lib/spendingLink'
+import { shortMonth } from '../../lib/month'
+import { dayBefore, spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryIcon } from '../CategoryIcon'
 import { DateDisplay } from '../DateDisplay'
-import { LoadFailed } from '../LoadFailed'
 import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
+import { PeriodFailed } from './PeriodFailed'
+import { type PeriodView, whileLoading } from './view'
 
 const LIMIT = 5
 
@@ -23,19 +25,25 @@ function useFirst<T>(items: T[]) {
   return { shown: all ? items : items.slice(0, LIMIT), more }
 }
 
-export function BudgetsCard({ data, retry }: { data: InsightsData; retry: () => void }) {
-  const over = data.budgets.filter((b) => b.pct > 1).length
-  const { shown, more } = useFirst(data.budgets)
+// BudgetsCard shows the budgets of the month the period ends in.
+export function BudgetsCard({ data, view }: { data: InsightsData; view: PeriodView }) {
+  const budgets = view.report?.budgets ?? []
+  const over = budgets.filter((b) => b.pct > 1).length
+  const { shown, more } = useFirst(budgets)
+  const month = shortMonth(dayBefore(view.period.to).slice(0, 7))
   return (
-    <section aria-label="Budgets" className="card card-pad flex flex-col">
-      <CardHeader title="Budgets" detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
-      {data.failed.has('budgets') ? (
-        <LoadFailed what="budgets" retry={retry} />
-      ) : data.budgets.length === 0 ? (
-        <p className="empty">No active budgets — create one to start tracking spend.</p>
+    <section aria-label="Budgets" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
+      <CardHeader title="Budgets" pick={<span className="text-xs text-sub">{month}</span>} detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
+      {!view.report ? (
+        <p className="empty" role="status">Loading…</p>
+      ) : !view.report.budgets ? (
+        <PeriodFailed view={view} what="budgets" />
+      ) : budgets.length === 0 ? (
+        <p className="empty">{view.period.past ? `No budgets in ${month}.` : 'No active budgets — create one to start tracking spend.'}</p>
       ) : (
         <ul className="@container mt-3 space-y-3.5">
           {shown.map((b) => {
+            const name = data.categories.get(b.category_id)?.name ?? '—'
             const carried = Number(b.carryover) > 0
             return (
               <li key={b.budget_id} className="flex items-center gap-2.5 text-[0.8125rem]">
@@ -43,7 +51,7 @@ export function BudgetsCard({ data, retry }: { data: InsightsData; retry: () => 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                     <span className="min-w-0 truncate font-medium text-ink">
-                      {b.category_name}
+                      {name}
                       {b.period !== 'monthly' && <span className="ml-1.5 text-xs font-normal text-sub">{b.period}</span>}
                     </span>
                     {/* Spent of available, limit plus rollover, as on the Budgets page (#613). */}
@@ -58,7 +66,7 @@ export function BudgetsCard({ data, retry }: { data: InsightsData; retry: () => 
                 {data.scope === 'personal' && (
                   <RowLink
                     to={spendingHref({ start: b.period_start, end: b.period_end, categoryID: b.category_id, subcategoryIDs: b.category_ids.filter((id) => id !== b.category_id) })}
-                    label={`${b.category_name} budget transactions`}
+                    label={`${name} budget transactions`}
                   />
                 )}
               </li>
@@ -66,10 +74,10 @@ export function BudgetsCard({ data, retry }: { data: InsightsData; retry: () => 
           })}
         </ul>
       )}
-      {data.budgets.length > 0 && (
+      {budgets.length > 0 && (
         <CardFoot>
           {over > 0 ? <span className="badge badge-loss">{over} over budget</span> : <span className="badge badge-gain">On track</span>}
-          {more || <span>{data.budgets.length} {data.budgets.length === 1 ? 'budget' : 'budgets'}</span>}
+          {more || <span>{budgets.length} {budgets.length === 1 ? 'budget' : 'budgets'}</span>}
         </CardFoot>
       )}
     </section>

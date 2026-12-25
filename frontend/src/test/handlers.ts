@@ -67,7 +67,6 @@ export const handlers = [
   http.get(`${API}/dashboard/spend-by-category`, () => list(fx.spendByCategory)),
   http.get(`${API}/dashboard/net-worth`, () => list(fx.netWorthTrend)),
   http.get(`${API}/dashboard/allocation`, () => list(fx.allocation)),
-  http.get(`${API}/dashboard/category-trend`, () => list(fx.categoryTrend)),
   http.get(`${API}/dashboard/top-merchants`, () => list(fx.topMerchants)),
   http.get(`${API}/dashboard/cash-flow`, () => list(fx.cashFlow)),
   http.get(`${API}/dashboard/recurring`, () => list(fx.recurring)),

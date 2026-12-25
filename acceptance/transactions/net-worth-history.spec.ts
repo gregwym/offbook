@@ -1,15 +1,15 @@
 import { expect, test } from '@playwright/test'
+import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 / #374 journey: Insights shows an exact net-worth
-// headline for manual accounts with dated history, the range selector
-// (3M by day, 6M by week, 1Y and 3Y by month) refetches without breaking the headline,
-// the choice survives nothing it shouldn't (reload resets to the default),
-// earlier month-ends include the opening balance (#528), the trend starts
-// at the first month with data instead of a run of $0 points (#618), and
-// neither viewport overflows. Throwaway user; desktop + mobile projects.
+// headline for manual accounts with dated history, the page's time period
+// (3M by day, 6M by week, 1Y by month, 3Y by quarter) refetches without
+// breaking the headline, a reload keeps the choice, earlier closes include the
+// opening balance (#528), the trend starts at the first day with data instead
+// of a run of $0 points (#618), and neither viewport overflows. Throwaway user; desktop + mobile projects.
 
 test.describe('net worth history journey', () => {
   test('headline is exact and the range selector extends the trend', async ({ page }, testInfo) => {
@@ -39,57 +39,38 @@ test.describe('net worth history journey', () => {
     const expected = '3,680.40'
 
     await signIn(page, user.email, user.password)
-    const trendResponse = (months: number) =>
-      page.waitForResponse((r) => r.url().includes('/dashboard/net-worth') && r.url().includes(`months=${months}`))
-
-    const first = trendResponse(12)
     await page.goto('/insights')
-    const series1Y: { date: string; total: string }[] = (await (await first).json()).data
     const band = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(band).toContainText(expected)
     await expect(band).not.toContainText('partial')
-    const group = page.getByRole('group', { name: 'Net worth date range' })
-    await expect(group.getByRole('button', { name: '1Y' })).toHaveAttribute('aria-pressed', 'true')
 
-    const lens: Record<string, number> = {}
-    let series: { date: string; total: string }[] = []
-    for (const [label, months] of [['3M', 3], ['6M', 6], ['3Y', 36]] as const) {
-      const resp = trendResponse(months)
-      await group.getByRole('button', { name: label }).click()
-      const body = await (await resp).json()
-      lens[label] = body.data.length
-      if (label === '3Y') series = body.data
-      await expect(group.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true')
-      await expect(page.getByRole('alert').filter({ hasText: 'range' })).toHaveCount(0)
-      // Headline never changes with the chart window.
+    const series: Record<string, { date: string; total: string }[]> = {}
+    for (const [label, interval] of [['3M', 'day'], ['6M', 'week'], ['1Y', 'month'], ['3Y', 'quarter']] as const) {
+      const response = page.waitForResponse((r) => r.url().includes('/dashboard/net-worth') && r.url().includes(`interval=${interval}`))
+      await choosePeriod(page, label)
+      const points = (series[label] = (await (await response).json()).data)
+      await expect(band.getByRole('slider')).toHaveAttribute('aria-valuemax', String(points.length - 1))
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      // The headline is today's and never changes with the period.
       await expect(band).toContainText(expected)
-      const last = body.data[body.data.length - 1]
-      expect(last.total).toMatch(/^3680\.4/)
+      expect(points.at(-1)!.total).toMatch(/^3680\.4/)
+      // #618: nothing before the oldest row, so no $0 run-up.
+      expect(points.every((p) => Number(p.total) > 0)).toBe(true)
     }
-    // Three months stand day by day and six week by week. The book is eight
-    // months old, so three years hold its nine month-ends.
-    expect(lens['3M']).toBeGreaterThan(80)
-    expect(lens['6M']).toBeGreaterThan(24)
-    expect(lens['6M']).toBeLessThan(30)
-    expect(lens['3Y']).toBe(9)
+    expect(series['3M'].length).toBeGreaterThan(88)
+    expect(series['6M'].length).toBeGreaterThan(26)
+    expect(series['6M'].length).toBeLessThan(30)
+    // The book is eight months old: nine month-ends, in three or four quarters.
+    expect(series['1Y']).toHaveLength(9)
+    expect([3, 4]).toContain(series['3Y'].length)
+    expect(series['1Y'][0].date.slice(0, 7)).toBe(monthsAgo(8).slice(0, 7))
 
     // #528: opening balances are dated today but are the day-0 anchor, so
     // month-ends that hold older rows include the starting balance instead
     // of only the flows (which would read 179.75 / 300.00 here).
-    const pointAt = (m: number) => {
-      const month = monthsAgo(m).slice(0, 7)
-      return series.find((p: { date: string }) => p.date.startsWith(month))?.total
-    }
+    const pointAt = (m: number) => series['1Y'].find((p) => p.date.startsWith(monthsAgo(m).slice(0, 7)))?.total
     expect(pointAt(2)).toMatch(/^3680\.4/)
     expect(pointAt(5)).toMatch(/^2800\.55/)
-    // #618: nothing before the oldest row (8 months ago) — no $0 run-up on
-    // 1Y or 3Y; the first point is that month and every point is real money.
-    expect(pointAt(9)).toBeUndefined()
-    for (const s of [series1Y, series]) {
-      expect(s[0].date.slice(0, 7)).toBe(monthsAgo(8).slice(0, 7))
-      expect(s.every((p) => Number(p.total) > 0)).toBe(true)
-    }
-    expect(series).toHaveLength(series1Y.length)
     await band.scrollIntoViewIfNeeded()
     await testInfo.attach(`${testInfo.project.name}-net-worth-3y`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -97,6 +78,7 @@ test.describe('net worth history journey', () => {
     await expectNoOverflow(page)
 
     await page.reload()
-    await expect(page.getByRole('region', { name: 'Net worth', exact: true })).toContainText(expected)
+    await expect(band).toContainText(expected)
+    await expect(band).toContainText('Quarterly')
   })
 })

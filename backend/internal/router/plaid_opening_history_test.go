@@ -19,6 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
@@ -252,7 +253,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					var summary struct{ Data service.DashboardSummary }
 					check(json.Unmarshal(call(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &summary))
 					var history struct{ Data []service.NetWorthPoint }
-					check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=2", "", 200).Body.Bytes(), &history))
+					check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?"+testutil.LastMonths(1), "", 200).Body.Bytes(), &history))
 					if view.Balance.String() != "20" || view.Positions == nil || len(*view.Positions) != 1 || (*view.Positions)[0].Symbol != prefix+"-B" ||
 						summary.Data.NetWorth != "20" || len(history.Data) != 2 || history.Data[0].Total != "120" || history.Data[1].Total != "20" {
 						t.Errorf("step %d: account=%s net worth=%s history=%+v, want 20, 20 and [120, 20]", step, view.Balance, summary.Data.NetWorth, history.Data)
@@ -369,7 +370,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 				latestTotal = "100"
 			}
 			var history struct{ Data []service.NetWorthPoint }
-			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=3", "", 200).Body.Bytes(), &history))
+			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?"+testutil.LastMonths(2), "", 200).Body.Bytes(), &history))
 			if len(history.Data) != 3 || history.Data[0].Total != pastTotal || history.Data[1].Total != pastTotal || history.Data[2].Total != latestTotal {
 				t.Fatalf("wrong month-end history: %+v", history.Data)
 			}

@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,11 +12,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
-// TestDashboard_MonthValidation covers the ?month= anchor on GET
-// /dashboard/cash-flow (#609) and /dashboard/category-trend (#611): the
-// branches that return before the repository runs. The anchored windows
-// themselves are covered by the service DB tests.
-func TestDashboard_MonthValidation(t *testing.T) {
+// TestDashboard_SpanValidation: a report over time says which days or interval
+// it cannot use, before it reads anything.
+func TestDashboard_SpanValidation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	api := r.Group("/api/v1")
@@ -27,26 +24,20 @@ func TestDashboard_MonthValidation(t *testing.T) {
 	})
 	handler.NewDashboardHandler(service.NewDashboardService(nil, nil), handler.NewBooks(noHousehold)).Register(api)
 
-	nextMonth := time.Now().UTC().AddDate(0, 1, 0).Format("2006-01")
-	tests := []struct {
-		name, month string
-	}{
-		{"malformed", "2026-13"},
-		{"full date", "2026-05-01"},
-		{"not a month", "last-month"},
-		{"future", nextMonth},
-	}
-	for _, route := range []string{"cash-flow", "category-trend"} {
-		for _, tc := range tests {
-			t.Run(route+"/"+tc.name, func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodGet, "/api/v1/dashboard/"+route+"?months=1&month="+tc.month, nil)
+	for name, query := range map[string]string{
+		"no days":          "interval=day",
+		"malformed day":    "from=2026-13-01&to=2026-12-31&interval=day",
+		"ends first":       "from=2026-05-02&to=2026-05-01&interval=day",
+		"no interval":      "from=2026-05-01&to=2026-05-02",
+		"unknown interval": "from=2026-05-01&to=2026-05-02&interval=hour",
+		"too many steps":   "from=2016-05-01&to=2026-05-01&interval=day",
+	} {
+		for _, route := range []string{"cash-flow", "net-worth"} {
+			t.Run(route+"/"+name, func(t *testing.T) {
 				w := httptest.NewRecorder()
-				r.ServeHTTP(w, req)
-				if w.Code != http.StatusBadRequest {
-					t.Fatalf("status = %d, want 400 (%s)", w.Code, w.Body.String())
-				}
-				if got := codeOf(t, w.Body.Bytes()); got != "INVALID_REQUEST" {
-					t.Errorf("code = %q, want INVALID_REQUEST", got)
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/dashboard/"+route+"?"+query, nil))
+				if w.Code != http.StatusBadRequest || codeOf(t, w.Body.Bytes()) != "INVALID_REQUEST" {
+					t.Fatalf("HTTP %d %s, want 400 INVALID_REQUEST", w.Code, w.Body)
 				}
 			})
 		}

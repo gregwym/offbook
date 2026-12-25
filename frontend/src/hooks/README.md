@@ -15,3 +15,10 @@ for the household's shared one (`/h/budgets`). The scope only decides which book
 
 `useScopedInsights` reads its account list from two places: an owner sees how each account is
 connected, a household member only sees its balance.
+
+## Insights: one period
+
+`lib/period.ts` turns the choice in the address (`?period=`, or `from` and `to`) into two ranges of
+days: the ones shown and the ones they are compared with. `usePeriodReport` reads net worth, cash
+flow, categories, merchants and the month's budgets for them in one go, so the cards never show
+different days. Everything else on the page is about today and stands under that heading.

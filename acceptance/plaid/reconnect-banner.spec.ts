@@ -47,7 +47,7 @@ test.describe('reconnect a bank that needs re-auth', () => {
     await expectNoClipping(page, 'insights with reconnect banner')
     // #658: a book with no history shows a sentence, not an empty chart.
     const trend = page.getByRole('region', { name: 'Cash flow', exact: true })
-    await expect(trend).toContainText('Not enough history yet.')
+    await expect(trend).toContainText('No income or spending yet.')
     await expect(trend.getByRole('slider')).toHaveCount(0)
     await testInfo.attach('reconnect-banner-insights', { body: await page.screenshot(), contentType: 'image/png' })
 

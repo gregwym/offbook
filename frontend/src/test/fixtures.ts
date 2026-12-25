@@ -9,8 +9,7 @@ import type { CategorizationRule } from '../types/categorizationRule'
 import type {
   AccountBalance,
   AssetClassAllocation,
-  CashFlowMonth,
-  CategoryTrendItem,
+  CashFlowStep,
   DashboardSummary,
   MerchantSpendItem,
   NetWorthPoint,
@@ -209,6 +208,8 @@ export const dashboardSummary: DashboardSummary = {
   spending: '3000.000000000000000000',
   account_count: 1,
   transaction_count: 1,
+  history_from: '2024-01-15',
+  flows_from: '2024-01-15',
   // Signed ledger sums, as the real endpoint returns (outflows negative).
   by_category: [{ complete: true, category_id: 1, name: 'Groceries', amount: '-120.000000000000000000' }],
 }
@@ -226,29 +227,15 @@ export const allocation: AssetClassAllocation[] = [
   { kind: 'fiat', value: '10000.000000000000000000', complete: true },
 ]
 
-export const categoryTrend: CategoryTrendItem[] = [
-  {
-    complete: true,
-    category_id: 1,
-    name: 'Groceries',
-    months: [
-      { month: '2026-06-01', amount: '100.000000000000000000' },
-      { month: '2026-07-01', amount: '120.000000000000000000' },
-    ],
-    this_month: '120.000000000000000000',
-    trailing_average: '100.000000000000000000',
-    trailing_months: 1,
-  },
-]
-
 export const topMerchants: MerchantSpendItem[] = [
   { merchant: 'Whole Foods', amount: '120.000000000000000000', count: 3, complete: true },
 ]
 
-export const cashFlow: CashFlowMonth[] = [
+export const cashFlow: CashFlowStep[] = [
   {
     complete: true,
-    month: '2026-07-01',
+    from: '2026-07-01',
+    to: '2026-08-01',
     inflow: '5000.000000000000000000',
     outflow: '3000.000000000000000000',
     net: '2000.000000000000000000',

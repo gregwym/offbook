@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,7 +280,7 @@ func TestDashboard_CashFlow_EmptyMonthsPaddedZeros(t *testing.T) {
 	// Transfer in May must NOT count.
 	seedChartTxn(t, g, userID, accountID, nil, time.Date(2026, 5, 7, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-9999), true)
 
-	rows, err := svc.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 12)
+	rows, err := svc.CashFlow(ctx, repository.PersonalBook(userID), svc.LastMonths(time.Time{}, 12))
 	if err != nil {
 		t.Fatalf("CashFlow: %v", err)
 	}
@@ -287,9 +288,9 @@ func TestDashboard_CashFlow_EmptyMonthsPaddedZeros(t *testing.T) {
 		t.Fatalf("got %d rows, want 12", len(rows))
 	}
 	// Find the rows by month.
-	byMonth := map[string]service.CashFlowMonth{}
+	byMonth := map[string]service.CashFlowStep{}
 	for _, r := range rows {
-		byMonth[r.Month] = r
+		byMonth[r.From] = r
 	}
 	may := byMonth["2026-05-01"]
 	if may.Inflow != "500" || may.Outflow != "50" || may.Net != "450" {
@@ -344,7 +345,7 @@ func TestDashboard_CashFlowThrough_AnchorsWindow(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, err := svc.CashFlow(ctx, repository.PersonalBook(userID), tc.through, 1)
+			rows, err := svc.CashFlow(ctx, repository.PersonalBook(userID), svc.LastMonths(tc.through, 1))
 			if err != nil {
 				t.Fatalf("CashFlowThrough: %v", err)
 			}
@@ -352,8 +353,8 @@ func TestDashboard_CashFlowThrough_AnchorsWindow(t *testing.T) {
 				t.Fatalf("got %d rows, want 1", len(rows))
 			}
 			got := rows[0]
-			if got.Month != "2025-09-01" || got.Inflow != "2400.1" || got.Outflow != "200.5" || got.Net != "2199.6" {
-				t.Errorf("Sep 2025 = %+v, want month=2025-09-01 inflow=2400.1 outflow=200.5 net=2199.6", got)
+			if got.From != "2025-09-01" || got.To != "2025-10-01" || got.Inflow != "2400.1" || got.Outflow != "200.5" || got.Net != "2199.6" {
+				t.Errorf("Sep 2025 = %+v, want from=2025-09-01 inflow=2400.1 outflow=200.5 net=2199.6", got)
 			}
 		})
 	}
@@ -376,7 +377,7 @@ func TestDashboard_NetWorth_TradeStepsWithFlatPrices(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindOpeningBalance, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), "1000")
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindFlow, time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), "500")
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), svc.LastMonths(time.Time{}, 2)) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -427,7 +428,7 @@ func TestDashboard_NetWorth_OpeningBalanceAnchorsDayZero(t *testing.T) {
 	})
 	seedNetWorthTxn(t, g, userID, other.ID, usdID, model.KindOpeningBalance, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), "250.50")
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 4, service.EveryMonth) // Feb, Mar, Apr, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), svc.LastMonths(time.Time{}, 3)) // Feb, Mar, Apr, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -461,7 +462,7 @@ func TestDashboard_NetWorth_PriceMovesWithNoTrades(t *testing.T) {
 	insertNetWorthPrice(t, g, eurID, usdID, "1.20", time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
 	insertNetWorthPrice(t, g, eurID, usdID, "1.50", time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC))
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), svc.LastMonths(time.Time{}, 2)) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -481,10 +482,9 @@ func TestDashboard_NetWorth_PriceMovesWithNoTrades(t *testing.T) {
 	}
 }
 
-// TestDashboard_NetWorth_DayAndWeek: a shorter range has a real point per day or
-// week, each from that day's ledger and close, and agrees with the month-end
+// TestDashboard_OverTime_Steps: a shorter range has a real point per day or week, each from that day's ledger and close, and agrees with the month-end
 // report on the days both show.
-func TestDashboard_NetWorth_DayAndWeek(t *testing.T) {
+func TestDashboard_OverTime_Steps(t *testing.T) {
 	svc, userID, accountID, g := newDashboardSvc(t)
 	ctx := context.Background()
 	book := repository.PersonalBook(userID)
@@ -498,9 +498,10 @@ func TestDashboard_NetWorth_DayAndWeek(t *testing.T) {
 	insertNetWorthPrice(t, g, eurID, usdID, "1.20", on(4, 30))
 	insertNetWorthPrice(t, g, eurID, usdID, "1.30", on(5, 3))
 
+	span := func(every string) service.Span { return service.Span{From: on(4, 15), To: on(7, 1), Every: every} }
 	points := func(every string) map[string]string {
 		t.Helper()
-		rows, err := svc.NetWorth(ctx, book, 1, every)
+		rows, err := svc.NetWorth(ctx, book, span(every))
 		if err != nil {
 			t.Fatalf("NetWorth by %s: %v", every, err)
 		}
@@ -530,8 +531,54 @@ func TestDashboard_NetWorth_DayAndWeek(t *testing.T) {
 	if want := map[string]string{"2026-05-02": "1080", "2026-05-09": "1090", "2026-05-15": "1090"}; !maps.Equal(weekly, want) {
 		t.Errorf("weekly = %v, want %v", weekly, want)
 	}
-	if _, err := svc.NetWorth(ctx, book, 1, "hour"); err == nil {
-		t.Error("an unknown interval was accepted")
+	if quarterly, want := points(service.EveryQuarter), map[string]string{"2026-05-15": "1090"}; !maps.Equal(quarterly, want) {
+		t.Errorf("quarterly = %v, want %v", quarterly, want)
+	}
+	// A past span ends with its own last day, not today.
+	past, err := svc.NetWorth(ctx, book, service.Span{From: on(4, 30), To: on(5, 2), Every: service.EveryMonth})
+	if err != nil || len(past) != 3 || past[0].Date != "2026-04-29" || past[1].Date != "2026-04-30" || past[2].Date != "2026-05-01" || past[2].Total != "1120" {
+		t.Errorf("past = %+v, %v; want Apr 29, which it starts from, Apr 30 and May 1", past, err)
+	}
+
+	// Income and spending fall in the same steps, cut where the span ends.
+	flow := func(from, to time.Time, every string) string {
+		t.Helper()
+		rows, err := svc.CashFlow(ctx, book, service.Span{From: from, To: to, Every: every})
+		if err != nil {
+			t.Fatalf("CashFlow by %s: %v", every, err)
+		}
+		var out []string
+		for _, row := range rows {
+			out = append(out, row.From[5:]+" "+row.To[5:]+" "+row.Outflow)
+		}
+		return strings.Join(out, ", ")
+	}
+	for _, tc := range []struct {
+		from, to    time.Time
+		every, want string
+	}{
+		{on(5, 1), on(5, 4), service.EveryDay, "05-01 05-02 0, 05-02 05-03 40, 05-03 05-04 0"},
+		{on(4, 30), on(5, 5), service.EveryWeek, "04-30 05-03 40, 05-03 05-05 0"},
+		{on(4, 15), on(6, 1), service.EveryMonth, "04-15 05-01 0, 05-01 06-01 40"},
+		{on(2, 10), on(8, 1), service.EveryQuarter, "02-10 04-01 0, 04-01 07-01 40, 07-01 08-01 0"},
+	} {
+		if got := flow(tc.from, tc.to, tc.every); got != tc.want {
+			t.Errorf("by %s = %s, want %s", tc.every, got, tc.want)
+		}
+	}
+
+	for name, bad := range map[string]service.Span{
+		"an unknown interval": span("hour"),
+		"an empty span":       {From: on(5, 1), To: on(5, 1), Every: service.EveryDay},
+		"too many steps":      {From: on(1, 1).AddDate(-9, 0, 0), To: on(5, 1), Every: service.EveryDay},
+	} {
+		if _, err := svc.CashFlow(ctx, book, bad); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	summary, err := svc.Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil || summary.HistoryFrom == nil || *summary.HistoryFrom != "2026-04-28" || summary.FlowsFrom == nil || *summary.FlowsFrom != "2026-05-02" {
+		t.Errorf("summary = %+v, %v; want history from Apr 28 and flows from May 2", summary, err)
 	}
 }
 
@@ -556,7 +603,7 @@ func TestDashboard_NetWorth_TenantIsolation(t *testing.T) {
 	usdID := testutil.LookupUSDAssetID(t, g)
 	seedNetWorthTxn(t, g, userB, accB.ID, usdID, model.KindOpeningBalance, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "9999")
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 3, service.EveryMonth)
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), svc.LastMonths(time.Time{}, 2))
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -598,12 +645,12 @@ func TestDashboard_NetWorth_StartsAtFirstKnownMonth(t *testing.T) {
 		{"no rows", func() {}, nil, nil},
 		{"first row in April", func() {
 			seedNetWorthTxn(t, g, userA, accountA, usdID, model.KindOpeningBalance, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), "2600.10")
-		}, []string{"2026-04-30", "2026-05-31"}, []string{"2600.1", "2600.1"}},
+		}, []string{"2026-04-30", "2026-05-15"}, []string{"2600.1", "2600.1"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.seed()
-			rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 5, service.EveryMonth) // Jan … May
+			rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), svc.LastMonths(time.Time{}, 4)) // Jan … May
 			if err != nil {
 				t.Fatalf("NetWorth: %v", err)
 			}
@@ -1200,7 +1247,7 @@ func TestDashboard_NetWorth_ByKindSumsToTotal(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, eurID, model.KindOpeningBalance, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "100")
 	insertNetWorthPrice(t, g, eurID, usdID, "1.50", time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), svc.LastMonths(time.Time{}, 2)) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -1269,7 +1316,7 @@ func TestDashboard_CardPayment_NotSpendingAndNetWorthUnchanged(t *testing.T) {
 		t.Errorf("spending=%s income=%s, want 50/0 (card payment is not spending or income)", sum.Spending, sum.Income)
 	}
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), svc.LastMonths(time.Time{}, 2)) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}

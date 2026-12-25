@@ -1,0 +1,75 @@
+package service
+
+import (
+	"time"
+)
+
+// How far apart the figures of a report over time are.
+const (
+	EveryDay     = "day"
+	EveryWeek    = "week"
+	EveryMonth   = "month"
+	EveryQuarter = "quarter"
+)
+
+// maxSteps keeps a report over time readable and its cost bounded.
+const maxSteps = 500
+
+// Span is the days [From, To) a report covers, in steps of a day, a week that
+// starts on Sunday, a calendar month or a calendar quarter.
+type Span struct {
+	From, To time.Time
+	Every    string
+}
+
+// LastMonths spans the last `months` calendar months, up to the one that holds
+// `through`. A zero `through` means now.
+func (s *DashboardService) LastMonths(through time.Time, months int) Span {
+	if through.IsZero() {
+		through = s.now()
+	}
+	if months <= 0 {
+		months = 12
+	}
+	end := time.Date(through.UTC().Year(), through.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	return Span{From: end.AddDate(0, -months, 0), To: end, Every: EveryMonth}
+}
+
+// step is one part [from, to) of a span. The first and the last are cut where
+// the span ends.
+type step struct{ from, to time.Time }
+
+// utcDay is the start of the day that holds t. Reports count days in UTC.
+func utcDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
+
+func (p Span) steps() ([]step, error) {
+	from, to := utcDay(p.From), utcDay(p.To)
+	if !from.Before(to) {
+		return nil, NewInputError("from must be before to")
+	}
+	var out []step
+	for at := from; at.Before(to); {
+		var next time.Time
+		switch p.Every {
+		case EveryDay:
+			next = at.AddDate(0, 0, 1)
+		case EveryWeek:
+			next = at.AddDate(0, 0, 7-int(at.Weekday()))
+		case EveryMonth:
+			next = time.Date(at.Year(), at.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+		case EveryQuarter:
+			next = time.Date(at.Year(), at.Month()+3-(at.Month()-1)%3, 1, 0, 0, 0, 0, time.UTC)
+		default:
+			return nil, NewInputError("interval must be day, week, month or quarter")
+		}
+		if next.After(to) {
+			next = to
+		}
+		if len(out) == maxSteps {
+			return nil, NewInputError("too many steps for these days: choose a longer interval")
+		}
+		out = append(out, step{from: at, to: next})
+		at = next
+	}
+	return out, nil
+}

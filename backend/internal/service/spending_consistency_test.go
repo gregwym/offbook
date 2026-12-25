@@ -135,7 +135,7 @@ func TestSpending_SurfacesAgreeOnSyntheticMonth(t *testing.T) {
 	})
 
 	t.Run("cash flow", func(t *testing.T) {
-		months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 1)
+		months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), dash.LastMonths(time.Time{}, 1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func TestSpending_SurfacesAgreeOnRefundsAndHiddenRows(t *testing.T) {
 		}
 	})
 	t.Run("cash flow", func(t *testing.T) {
-		months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 1)
+		months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), dash.LastMonths(time.Time{}, 1))
 		if err != nil || len(months) != 1 {
 			t.Fatalf("months=%v err=%v", months, err)
 		}

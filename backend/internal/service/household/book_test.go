@@ -18,9 +18,16 @@ import (
 // reportPaths is every report of a book. A report added to DashboardHandler
 // belongs here too.
 var reportPaths = []string{
-	"/dashboard/summary", "/dashboard/accounts", "/dashboard/allocation", "/dashboard/net-worth",
-	"/dashboard/cash-flow", "/dashboard/spend-by-category", "/dashboard/category-trend",
+	"/dashboard/summary", "/dashboard/accounts", "/dashboard/allocation", "/dashboard/net-worth?" + testutil.LastMonths(3),
+	"/dashboard/cash-flow?" + testutil.LastMonths(3), "/dashboard/spend-by-category",
 	"/dashboard/top-merchants", "/dashboard/recurring", "/budgets/spend", "/budgets/summary",
+}
+
+func shared(path string) string {
+	if strings.Contains(path, "?") {
+		return path + "&scope=household"
+	}
+	return path + "?scope=household"
 }
 
 // Every report of a household covers the accounts its members share and no
@@ -79,7 +86,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	for _, reader := range []int64{owner, partner} {
 		for _, path := range reportPaths {
 			var ignored any
-			body := a.get(t, reader, path+"?scope=household", &ignored)
+			body := a.get(t, reader, shared(path), &ignored)
 			if strings.Contains(body, "SECRET") {
 				t.Errorf("%s names something that is not shared: %s", path, body)
 			}
@@ -117,7 +124,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 
 	loner := seedUser(t, db, "loner")
 	for _, path := range reportPaths {
-		if res := a.send(t, loner, http.MethodGet, path+"?scope=household", ""); res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "NO_HOUSEHOLD") {
+		if res := a.send(t, loner, http.MethodGet, shared(path), ""); res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "NO_HOUSEHOLD") {
 			t.Errorf("%s without a household: HTTP %d %s", path, res.Code, res.Body)
 		}
 	}

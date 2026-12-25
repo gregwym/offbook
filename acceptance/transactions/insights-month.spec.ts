@@ -1,14 +1,15 @@
 import { expect, test } from '@playwright/test'
+import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 
-// Insights month stepper (#607): the user steps cash flow and spending back to
-// last month for the month-end review, opens that month's rows (the banner
-// total equals the figure), and "This month" returns. Income, spending and net
-// (#609), merchants and the trend against the average (#611) follow, and the
-// average spans only months since the book's first activity (#692). Once
-// stepped back, no figure still shows this month (#617). Reading a chart never
+// Insights last month (#607): the user moves the whole page back to last month
+// for the month-end review, opens that month's rows (the banner total equals
+// the figure), and the way back keeps the month. Net worth, income, spending
+// and net (#609), merchants and the change against the days before (#611)
+// follow, and nothing is compared with days before the book's first activity
+// (#692). No figure still shows this month (#617). Reading a chart never
 // leaves the page. Throwaway user; desktop and mobile.
 
 test.describe('insights spending month', () => {
@@ -29,12 +30,12 @@ test.describe('insights spending month', () => {
     const now = new Date()
     const ymd = (monthOffset: number, d: number) =>
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d)).toISOString().slice(0, 10)
-    const label = (monthOffset: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, 1))
-        .toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-    const short = (monthOffset: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, 1))
-        .toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+    const day = (monthOffset: number, d: number, year: boolean) =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d))
+        .toLocaleString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' })
+    const lastMonth = `${day(-1, 1, false)} – ${day(0, 0, true)}`
+    const today = now.getUTCDate()
+    const soFar = today === 1 ? day(0, 1, true) : `${day(0, 1, false)} – ${day(0, today, true)}`
     const tx = (amount: string, description: string, date: string, category_id?: number, merchant_name?: string) =>
       call(cookie, 'POST', '/transactions', {
         account_id: acct, amount, description, transaction_date: date, source: 'csv', category_id, merchant_name,
@@ -51,72 +52,59 @@ test.describe('insights spending month', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/insights')
-    const stepper = page.getByRole('navigation', { name: 'Spending month' })
     const cashFlow = page.getByRole('region', { name: 'Cash flow', exact: true })
     const band = page.getByRole('region', { name: 'Spending', exact: true })
     const row = (name: string) => band.getByRole('listitem').filter({ hasText: name })
     const show = (view: 'Categories' | 'Merchants' | 'Trend') => band.getByRole('button', { name: view, exact: true }).click()
     const reader = cashFlow.getByRole('slider')
 
-    await expect(stepper).toContainText(short(0))
-    await expect(stepper.getByRole('button', { name: 'Next month' })).toBeDisabled()
     await expect(row(groceries.name)).toContainText('40.00')
     await expect(row(travel.name)).toHaveCount(0)
     // #617: the period is an inclusive human range, not the raw [from, to) window.
-    const day = (monthOffset: number, d: number, year: boolean) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d))
-        .toLocaleString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' })
     await band.getByRole('button', { name: 'Spending details' }).click()
     const details = page.getByRole('dialog', { name: 'Spending' })
-    await expect(details).toContainText(`${day(0, 1, false)} – ${day(1, 0, true)}`)
+    await expect(details).toContainText(soFar)
     await details.getByRole('button', { name: 'Close' }).click()
     // This month: nothing in yet, 40 out (#609).
-    const totals = (monthOffset: number) => cashFlow.getByLabel(`${label(monthOffset)} totals`)
-    await expect(totals(0)).toContainText('Income$0.00')
-    await expect(totals(0)).toContainText('Spending$40.00')
-    await expect(totals(0)).toContainText('−$40.00')
-    // #658: the chart names the month and its figures as text.
-    await expect(reader).toHaveAttribute('aria-valuetext', new RegExp(`${label(0)}.*−\\$40\\.00`))
+    const totals = cashFlow.getByLabel(`${soFar} totals`)
+    const lastTotals = cashFlow.getByLabel(`${lastMonth} totals`)
+    await expect(totals).toContainText('Income$0.00')
+    await expect(totals).toContainText('Spending$40.00')
+    await expect(totals).toContainText('−$40.00')
+    // #658: the chart names each day and its figures as text.
+    await reader.press('Home')
+    await expect(reader).toHaveAttribute('aria-valuetext', `${day(0, 1, true)}: income $0.00, spending $40.00, net −$40.00`)
     await expect(cashFlow).not.toContainText(/\d{4}-\d{2}/)
-    // A tap reads last month in place and goes nowhere; a second tap lets go.
+    await reader.press('Escape')
+    // A tap reads a day in place and goes nowhere; a second tap lets go.
     const box = (await reader.boundingBox())!
-    const first = { x: box.x + box.width / 4, y: box.y + box.height / 2 }
+    const first = { x: box.x + 4, y: box.y + box.height / 2 }
     await page.mouse.click(first.x, first.y)
-    await expect(totals(-1)).toContainText('+$2,659.75')
+    await expect(cashFlow.getByLabel(`${day(0, 1, true)} totals`)).toContainText(`net · ${day(0, 1, true)}`)
     await expect(page).toHaveURL(/\/insights$/)
     await page.mouse.click(first.x, first.y)
     await page.mouse.move(box.x, box.y - 80)
-    await expect(totals(0)).toContainText('−$40.00')
-    // 40 so far this month vs. last month's 130. The book starts last month,
-    // so the average is that one month (#692), not 130 spread over 5 months.
-    // This month is in progress, so the 130 is pro-rated to today (#695):
-    // 130 × day/days-in-month, not the full month (which read as ▼ 69% on
-    // the 1st whatever the pace).
-    const today = now.getUTCDate()
-    const monthDays = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
-    const typical = (130 * today) / monthDays
-    const pct = ((40 - typical) / typical) * 100
+    await expect(totals).toContainText('−$40.00')
+    // 40 so far against the same days of last month, not the whole of it (#695).
+    const before = (today >= 10 ? 150 : 0) - (today >= 12 ? 20 : 0)
     await show('Trend')
     await expect(row(groceries.name)).toContainText('40.00')
-    await expect(row(groceries.name)).toContainText(
-      Math.abs(pct) < 1 ? 'on pace' : `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(0)}%`)
-    await expect(band).toContainText(
-      `So far vs. typical by this date: the average of the previous month, scaled to ${today} of ${monthDays} days.`)
+    await expect(row(groceries.name)).toContainText(before ? `−$${(before - 40).toFixed(2)} ▼ ${(((before - 40) / before) * 100).toFixed(0)}%` : '+$40.00 new')
+    await expect(band).toContainText('Compared with')
     await band.scrollIntoViewIfNeeded()
     await testInfo.attach(`${testInfo.project.name}-insights-this-month-so-far`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
     await show('Categories')
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
-    await expect(stepper).toContainText(short(-1))
+    await choosePeriod(page, 'Last month')
     await expect(row(travel.name)).toContainText('410.25')
     await expect(row(groceries.name)).toContainText('130.00')
     await expect(row('Income')).toHaveCount(0)
-    await expect(stepper.getByRole('button', { name: 'Next month' })).toBeEnabled()
     // Tapping a part of the ring reads it in the middle, a second tap lets go.
     const middle = band.getByText('Total spent')
     await expect(middle).toBeVisible()
+    await band.locator('.recharts-surface').scrollIntoViewIfNeeded()
     const ring = (await band.locator('.recharts-surface').boundingBox())!
     const press = async () => {
       const [x, y] = [ring.x + ring.width / 2 + Math.min(ring.width, ring.height) * 0.42, ring.y + ring.height / 2]
@@ -129,24 +117,25 @@ test.describe('insights spending month', () => {
     await press()
     if (!testInfo.project.use.hasTouch) await page.mouse.move(0, 0)
     await expect(middle).toBeVisible()
-    await expect(page).toHaveURL(/\/insights$/)
+    await expect(page).toHaveURL(/\/insights\?period=last-month$/)
     // Last month's totals: salary in, 410.25 + 130.00 out, the rest kept.
-    await expect(totals(-1)).toContainText('Income$3,200.00')
-    await expect(totals(-1)).toContainText('Spending$540.25')
-    await expect(totals(-1)).toContainText('+$2,659.75')
-    // The chart now ends at last month.
-    await expect(reader).toHaveAttribute('aria-valuemax', '0')
-    await expect(reader).toHaveAttribute('aria-valuetext', new RegExp(label(-1)))
+    await expect(lastTotals).toContainText('Income$3,200.00')
+    await expect(lastTotals).toContainText('Spending$540.25')
+    await expect(lastTotals).toContainText('+$2,659.75')
+    // Net worth stands where it closed, and the chart ends there.
+    const netWorth = page.getByRole('region', { name: 'Net worth', exact: true })
+    await expect(netWorth).toContainText(`on ${day(0, 0, false)}`)
+    await expect(netWorth).toContainText('$2,659.75')
     // #617: neither card that follows the month still shows this month's 40.00.
     await expect(cashFlow.getByText(/(^|[^\d,.])\$40\.00/)).toHaveCount(0)
     await expect(band.getByText(/(^|[^\d,.])\$40\.00/)).toHaveCount(0)
     await show('Merchants')
     await expect(row('Month Airline')).toContainText('410.25')
     await expect(row('Month Grocer')).toContainText('130.00')
-    // The trend follows the stepper (#611). Last month is the book's first
-    // month, so there is nothing earlier to compare with (#692).
+    // Last month is the book's first month, so there is nothing earlier to
+    // compare with (#692).
     await show('Trend')
-    await expect(band).toContainText('No earlier month to compare with yet')
+    await expect(band).toContainText('No history to compare with')
     await expect(row(travel.name)).toHaveCount(0)
     await show('Categories')
     await band.scrollIntoViewIfNeeded()
@@ -167,9 +156,8 @@ test.describe('insights spending month', () => {
 
     // Last month's spending total opens every row behind it, and only those.
     await page.goBack()
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
     await band.getByRole('button', { name: 'Spending details' }).click()
-    await details.getByRole('link', { name: `${label(-1)} spending transactions` }).click()
+    await details.getByRole('link', { name: `${lastMonth} spending transactions` }).click()
     await expect(banner.getByTestId('spend-total')).toContainText('540.25')
     await expect(banner).toContainText('3 transactions')
     await expect(page.getByText('Month Salary')).toHaveCount(0)
@@ -179,22 +167,17 @@ test.describe('insights spending month', () => {
 
     // The merchant figure opens the same month too.
     await page.goBack()
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
     await show('Merchants')
     await expect(row('Month Airline')).toContainText('410.25')
     await row('Month Airline').getByRole('link', { name: 'Month Airline transactions' }).click()
     await expect(banner.getByTestId('spend-total')).toContainText('410.25')
     await expect(banner).toContainText('1 transaction')
 
-    // Two months back is empty and says so; "This month" returns.
-    await page.goto('/insights')
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
-    await expect(band.getByText(`No spending in ${label(-2)}.`)).toBeVisible()
-    await expect(totals(-2)).toHaveCount(0)
-    await stepper.getByRole('button', { name: 'This month' }).click()
-    await expect(stepper).toContainText(short(0))
+    // Days before the first activity are empty and say so; "This month" returns.
+    await page.goto('/insights?period=custom&from=2020-01-01&to=2020-01-31')
+    await expect(band.getByText('No spending in these days.')).toBeVisible()
+    await expect(cashFlow.getByText('No income or spending in these days.')).toBeVisible()
+    await choosePeriod(page, 'This month')
     await expect(row(groceries.name)).toContainText('40.00')
-    await expect(stepper.getByRole('button', { name: 'Next month' })).toBeDisabled()
   })
 })

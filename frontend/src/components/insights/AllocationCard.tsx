@@ -10,6 +10,7 @@ import { ModalShell } from '../ModalShell'
 import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
 import { KindTable } from './NetWorthCard'
+import type { PeriodView } from './view'
 
 export function AllocationCard({ data, onOpen }: { data: InsightsData; onOpen: () => void }) {
   return (
@@ -47,13 +48,13 @@ function Allocation({ data }: { data: InsightsData }) {
   )
 }
 
-export function AllocationDetail({ data, onClose }: { data: InsightsData; onClose: () => void }) {
+export function AllocationDetail({ data, view, onClose }: { data: InsightsData; view: PeriodView; onClose: () => void }) {
   const invested = data.accounts.filter((a) => a.account_type === 'investment' || a.account_type === 'crypto')
   return (
-    <ModalShell title="Asset allocation" onClose={onClose} dismissable>
+    <ModalShell title="Asset allocation" sub="Today" onClose={onClose} dismissable>
       <div className="sheet-body">
         <Allocation data={data} />
-        <KindTable data={data} />
+        <KindTable data={data} view={view} />
         {data.scope === 'personal' && invested.length > 0 && (
           <>
             <h3 className="mt-6 text-sm font-semibold">Holdings by account</h3>

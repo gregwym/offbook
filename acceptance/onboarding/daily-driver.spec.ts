@@ -120,23 +120,20 @@ test.describe('daily driver journey', () => {
 
     // 4. Insights: the month's totals and category amounts honor the split.
     await page.goto('/insights')
-    const totals = page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)
+    const totals = page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)
     await expect(totals).toContainText('Spending$198.80')
     await expect(totals).toContainText('Income$2,500.00')
     const spending = page.getByRole('region', { name: 'Spending', exact: true })
     await expect(categoryRow(spending, 'Groceries')).toContainText('113.55')
     await expect(categoryRow(spending, 'Shopping')).toContainText('40.15')
     await expect(categoryRow(spending, 'Gas')).toContainText('45.10')
-    // #692: the book starts this month, so there is no earlier month to
-    // average (not a 0.00 average repeating the amounts above), and the
-    // income-vs-spending trend starts here instead of listing empty months
-    // as 0.00.
+    // #692: the book starts this month, so there is nothing earlier to compare
+    // with, and the chart starts here instead of listing empty days as 0.00.
     await spending.getByRole('button', { name: 'Trend', exact: true }).click()
-    await expect(spending).toContainText('No earlier month to compare with yet')
+    await expect(spending).toContainText('No history to compare with')
     await expect(spending.getByRole('listitem')).toHaveCount(0)
     const cashFlow = page.getByRole('region', { name: 'Cash flow', exact: true })
-    await expect(cashFlow.getByRole('slider')).toHaveAttribute('aria-valuemax', '0')
-    await expect(cashFlow).toContainText('History starts')
+    await expect(totals).not.toContainText('Change from')
     await expect(totals).toContainText('+$2,301.20')
     // #629: a cash-only book has nothing to price and one asset class is a
     // line, not a donut — so the month's spending sits near the top, even on
@@ -171,7 +168,7 @@ test.describe('daily driver journey', () => {
 
     // 6. Net worth: opening balance + the month's net flow, exactly, and the
     // trend's latest point is the same figure.
-    const trend = page.waitForResponse((r) => r.url().includes('/dashboard/net-worth') && r.url().includes('months='))
+    const trend = page.waitForResponse((r) => r.url().includes('/dashboard/net-worth') && r.url().includes('interval=day'))
     await page.reload()
     const series: { total: string }[] = (await (await trend).json()).data
     expect(series.length).toBeGreaterThan(0)

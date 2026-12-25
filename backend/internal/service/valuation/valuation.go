@@ -195,42 +195,6 @@ func (s *Service) valuePositions(ctx context.Context, positions []model.Position
 	return out, nil
 }
 
-// MonthEndGrid returns the last instant of each of the trailing `months`
-// calendar months ending in now's month, oldest first. Each boundary is the
-// month's final nanosecond in UTC, so a price/transaction dated anywhere that
-// day is included. Shared by personal and household trends so the same account
-// set yields the same asOf grid (#282). months <= 0 defaults to 12.
-func MonthEndGrid(now time.Time, months int) []time.Time {
-	if months <= 0 {
-		months = 12
-	}
-	now = now.UTC()
-	startMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -months+1, 0)
-	out := make([]time.Time, 0, months)
-	for i := 0; i < months; i++ {
-		firstOfNext := startMonth.AddDate(0, i+1, 0)
-		out = append(out, firstOfNext.Add(-time.Nanosecond))
-	}
-	return out
-}
-
-// DayGrid returns the last instant of every step-th day of the trailing
-// `months` months, oldest first, always ending with today. Steps of a week end
-// on Saturday, so every reading is after that week's last market close.
-func DayGrid(now time.Time, months, step int) []time.Time {
-	now = now.UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	day := today.AddDate(0, -months, 0)
-	if step == 7 {
-		day = day.AddDate(0, 0, int(time.Saturday-day.Weekday()))
-	}
-	var out []time.Time
-	for ; day.Before(today); day = day.AddDate(0, 0, step) {
-		out = append(out, day.AddDate(0, 0, 1).Add(-time.Nanosecond))
-	}
-	return append(out, today.AddDate(0, 0, 1).Add(-time.Nanosecond))
-}
-
 // AccountBalance returns the sum of the account's positions valued at
 // asOf in the account's primary_quote_asset_id. A position that never had a
 // price contributes 0.

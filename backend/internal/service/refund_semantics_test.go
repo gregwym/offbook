@@ -64,7 +64,7 @@ func TestRefund_NetsAgainstCategoryNotIncome(t *testing.T) {
 		t.Fatal("category missing from breakdown")
 	}
 
-	months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 1)
+	months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), dash.LastMonths(time.Time{}, 1))
 	if err != nil {
 		t.Fatal(err)
 	}

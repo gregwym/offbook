@@ -192,10 +192,10 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	check(db.Create(&model.Price{AssetID: stable.ID, QuoteAssetID: account.PrimaryQuoteAssetID,
 		Price: decimal.NewFromFloat(1.25), AsOf: parsed, Source: "manual"}).Error)
 	report := func() string {
-		return request("GET", "/dashboard/cash-flow?months=4", "", 200).Body.String()
+		return request("GET", "/dashboard/cash-flow?"+testutil.LastMonths(4), "", 200).Body.String()
 	}
 	beforeReport := report()
-	beforeHistory := request("GET", "/dashboard/net-worth?months=4", "", 200).Body.String()
+	beforeHistory := request("GET", "/dashboard/net-worth?"+testutil.LastMonths(3), "", 200).Body.String()
 	if !strings.Contains(beforeReport, `"outflow":"100"`) || !strings.Contains(beforeReport, `"inflow":"12.5"`) {
 		t.Fatalf("cash flow did not value the unit's movements or counted the trade cash leg: %s", beforeReport)
 	}
@@ -269,7 +269,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		request("POST", syncPath, "", 204)
 		assertLedger(expectedCurrent, 0)
 	}
-	if report() != beforeReport || request("GET", "/dashboard/net-worth?months=4", "", 200).Body.String() != beforeHistory {
+	if report() != beforeReport || request("GET", "/dashboard/net-worth?"+testutil.LastMonths(3), "", 200).Body.String() != beforeHistory {
 		t.Fatal("replaying the same provider source changed historical balances or cash flow")
 	}
 	replayed := getSources()
@@ -327,7 +327,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		check(json.Unmarshal(request("GET", path, "", 200).Body.Bytes(), &out))
 		return len(out.Data) > 1 && !slices.ContainsFunc(out.Data[:len(out.Data)-1], func(m struct{ Complete bool }) bool { return !m.Complete })
 	}
-	pastReports := []string{"/dashboard/cash-flow?months=4", "/dashboard/net-worth?months=4"}
+	pastReports := []string{"/dashboard/cash-flow?" + testutil.LastMonths(4), "/dashboard/net-worth?" + testutil.LastMonths(3)}
 	for _, path := range pastReports {
 		if complete(path) {
 			t.Fatalf("%s valued a code without a price or match", path)

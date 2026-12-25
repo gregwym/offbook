@@ -2,6 +2,7 @@ package mcptools
 
 import (
 	"context"
+	"time"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -80,10 +81,10 @@ func (src Sources) reportViews() []View {
 			scope
 			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
 		}) ([]service.NetWorthPoint, error) {
-			return src.Dashboard.NetWorth(ctx, book, monthsInput{Months: in.Months}.count(), service.EveryMonth)
+			return src.Dashboard.NetWorth(ctx, book, src.Dashboard.LastMonths(time.Time{}, monthsInput{Months: in.Months}.count()))
 		}),
-		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CashFlowMonth, error) {
-			return src.Dashboard.CashFlow(ctx, book, day(in.To), in.count())
+		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CashFlowStep, error) {
+			return src.Dashboard.CashFlow(ctx, book, src.Dashboard.LastMonths(day(in.To), in.count()))
 		}),
 		report(src, "reports.spending", "Spending by category. This month when no days are given.", func(ctx context.Context, book repository.Book, in scopedDays) ([]service.SpendByCategoryItem, error) {
 			from, until, err := in.period()

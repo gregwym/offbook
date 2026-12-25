@@ -59,8 +59,8 @@ test.describe('insights spending band', () => {
     expect(w, 'groceries bar has width').toBeGreaterThan(0)
     await details.getByRole('button', { name: 'Close' }).click()
     // The 500 move filed under Transfer is not spending.
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending$130.00')
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).not.toContainText('Spending$630.00')
+    await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).toContainText('Spending$130.00')
+    await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).not.toContainText('Spending$630.00')
 
     // Top merchants nets the refund (100 - 30 = 70, two rows) and lists
     // neither the salary nor the transfer legs, so its rows add up to the

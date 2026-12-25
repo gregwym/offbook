@@ -1,16 +1,30 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import * as fx from '../test/fixtures'
 import { InsightsPage } from './InsightsPage'
-import { currentMonth, monthLabel, monthWindow, shiftMonth, shortMonth } from '../lib/month'
-import { dayBefore } from '../lib/spendingLink'
+
+// Every test runs on Oct 30, 2026.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 30, 12) }) })
+afterEach(() => { vi.useRealTimers() })
 
 // A card is the section under its heading.
 const card = async (name: string) => (await screen.findByRole('heading', { name })).closest('section') as HTMLElement
-const openTrend = async () => fireEvent.click(within(await card('Spending')).getByRole('button', { name: 'Trend' }))
+const twoPoints = [
+  { date: '2026-09-30', total: '2500.00', complete: true },
+  { date: '2026-10-29', total: '2600.10', complete: true },
+]
+const pick = (period: string) => {
+  fireEvent.click(screen.getByRole('button', { name: /^Analysis period: / }))
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Analysis period' })).getByRole('button', { name: period }))
+}
+const json = (data: unknown) => HttpResponse.json({ data })
+// read answers a report with what it is asked for.
+const read = (path: string, answer: (q: URLSearchParams) => unknown) =>
+  http.get(`*/dashboard/${path}`, ({ request }) => json(answer(new URL(request.url).searchParams)))
+const flow = (from: string, to: string, inflow: string, outflow: string, net: string) => ({ from, to, inflow, outflow, net, complete: true })
 const open = async (details: string) => {
   fireEvent.click(await screen.findByRole('button', { name: details }))
   return screen.findByRole('dialog')
@@ -34,7 +48,7 @@ describe('InsightsPage smoke', () => {
         data: { ...fx.dashboardSummary, net_worth_currency: 'JPY' },
       })),
       http.get('*/dashboard/cash-flow', () => HttpResponse.json({
-        data: [{ month: currentMonth() + '-01', inflow: '0', outflow: '0', net: '0', complete: false }],
+        data: [{ from: '2026-10-30', to: '2026-10-31', inflow: '0', outflow: '0', net: '0', complete: false }],
       })),
       http.get('*/dashboard/spend-by-category', () => HttpResponse.json({
         data: [{ category_id: 1, name: 'Travel food', amount: '0', complete: false }],
@@ -45,18 +59,17 @@ describe('InsightsPage smoke', () => {
     expect(await within(band).findByText(/transactions without an exchange rate/i)).toBeVisible()
     expect(band).toHaveTextContent('Travel food')
     expect(band).toHaveTextContent('¥0')
-    expect(band).not.toHaveTextContent('No spending in this period')
+    expect(band).not.toHaveTextContent('No spending in these days')
   })
 
-  it('labels household trend and merchant amounts in yen and marks unpriced reports', async () => {
+  it('labels household changes and merchant amounts in yen and marks unpriced reports', async () => {
     setHouseholdScope(1)
     server.use(
       http.get('*/dashboard/summary', () => HttpResponse.json({
         data: { ...fx.dashboardSummary, net_worth_currency: 'JPY' },
       })),
-      http.get('*/dashboard/category-trend', () => HttpResponse.json({
-        data: [{ category_id: 1, name: 'Travel food', months: [], this_month: '2800',
-          trailing_average: '1000', trailing_months: 1, complete: false }],
+      http.get('*/dashboard/spend-by-category', () => HttpResponse.json({
+        data: [{ category_id: 1, name: 'Travel food', amount: '2800', complete: false }],
       })),
       http.get('*/dashboard/top-merchants', () => HttpResponse.json({
         data: [{ merchant: 'Travel market', amount: '2800', count: 3, complete: false }],
@@ -119,33 +132,31 @@ describe('InsightsPage net-worth card', () => {
   })
 
   it('shows the spending period as an inclusive range', async () => {
-    server.use(
-      http.get('*/dashboard/summary', () =>
-        HttpResponse.json({
-          data: { ...fx.dashboardSummary, period: { key: 'current_month', from: '2026-10-01T00:00:00Z', to: '2026-11-01T00:00:00Z' } },
-        }),
-      ),
-    )
     renderPage(<InsightsPage />)
-    expect(await open('Spending details')).toHaveTextContent('Oct 1 – Oct 31, 2026')
+    expect(await open('Spending details')).toHaveTextContent('Oct 1 – Oct 30, 2026')
   })
 })
 
-// #618: a single known month-end reads as where history starts, not a line.
+// #618: a single known day reads as where history starts, not a line. The last
+// point is always the headline, so one point means a period that is over.
 describe('InsightsPage net-worth history start', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('names the start month instead of drawing a one-point line', async () => {
-    server.use(
-      http.get('*/dashboard/net-worth', () =>
-        HttpResponse.json({ data: [{ date: '2026-10-31', total: '2600.10', complete: true }], total: 1 }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    expect(await screen.findByText(/History starts October 2026/)).toBeInTheDocument()
-    expect(screen.queryByText(/No trend data yet/)).toBeNull()
+  it('names the first day instead of drawing a one-point line', async () => {
+    server.use(http.get('*/dashboard/net-worth', () => json([{ date: '2026-09-30', total: '2600.10', complete: true }])))
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    await waitFor(() => expect(net).toHaveTextContent('History starts Sep 30.'))
+  })
+
+  it('says where history starts when the period has none', async () => {
+    server.use(http.get('*/dashboard/net-worth', () => json([])))
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    await waitFor(() => expect(net).toHaveTextContent('No net worth in these days. History starts Jan 15, 2024.'))
+    expect(net).not.toHaveTextContent('$')
   })
 })
 
@@ -164,97 +175,134 @@ describe('InsightsPage first run', () => {
   })
 })
 
-const twoPoints = [
-  { date: '2026-09-30', total: '2500.00', complete: true },
-  { date: '2026-10-31', total: '2600.10', complete: true },
-]
-
-describe('InsightsPage net-worth range selector', () => {
+// One choice of days for net worth, cash flow and spending.
+describe('InsightsPage time period', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  // A book that starts this month has one month-end but several days.
-  it('reads the days of a first month from its one month-end', async () => {
-    const days = [{ date: '2026-10-29', total: '2500.00', complete: true }, { date: '2026-10-30', total: '2600.10', complete: true }]
-    server.use(
-      http.get('*/dashboard/net-worth', ({ request }) => {
-        const data = new URL(request.url).searchParams.get('interval') === 'day' ? days : [{ ...days[1], date: '2026-10-31' }]
-        return HttpResponse.json({ data, total: data.length })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const net = await card('Net worth')
-    expect(await within(net).findByText('History starts October 2026. Choose 3M to read it day by day.')).toBeInTheDocument()
-    fireEvent.click(within(net).getByRole('button', { name: '3M' }))
-    expect(await within(net).findByRole('slider', { name: 'Net worth' })).toHaveAttribute('aria-valuemax', '1')
-  })
-
-  it('leaves the range selector out while there is no reading at all', async () => {
-    server.use(http.get('*/dashboard/net-worth', () => HttpResponse.json({ data: [], total: 0 })))
-    renderPage(<InsightsPage />)
-    expect(await screen.findByText(/No trend data yet/)).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Net worth date range' })).toBeNull()
-  })
-
-  it('keeps the selector after picking a range that returns one point, so the user can switch back', async () => {
-    let calls = 0
-    server.use(
-      http.get('*/dashboard/net-worth', () => {
-        calls += 1
-        return HttpResponse.json(
-          calls === 1 ? { data: twoPoints, total: 2 } : { data: [twoPoints[1]], total: 1 },
-        )
-      }),
-    )
-    renderPage(<InsightsPage />)
-    await screen.findByRole('group', { name: 'Net worth date range' })
-    fireEvent.click(screen.getByRole('button', { name: '3M' }))
-    expect(await screen.findByText(/History starts October 2026/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '3M' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: '1Y' })).toBeInTheDocument()
-  })
-
-  // A short range is read finely and a long one coarsely, always from real
-  // points: a day, a week, a month, and a quarter picked from the months.
+  // A short period is read finely and a long one coarsely, always from real
+  // points.
   it.each([
-    ['3M', '3:day', 'Daily'],
-    ['6M', '6:week', 'Weekly'],
-    ['3Y', '36:month', 'Quarterly'],
-  ])('asks for the points that suit %s', async (range, request, label) => {
-    const requested: string[] = []
-    const points = Array.from({ length: 36 }, (_, i) => ({ date: `${shiftMonth('2026-10', i - 35)}-28`, total: String(1000 + i), complete: true }))
+    ['This month', '2026-10-01 2026-10-31 day', 'Daily'],
+    ['Last month', '2026-09-01 2026-10-01 day', 'Daily'],
+    ['3M', '2026-07-30 2026-10-31 day', 'Daily'],
+    ['6M', '2026-04-26 2026-10-31 week', 'Weekly'],
+    ['1Y', '2025-11-01 2026-10-31 month', 'Monthly'],
+    ['3Y', '2024-01-01 2026-10-31 quarter', 'Quarterly'],
+    ['All time', '2024-01-15 2026-10-31 quarter', 'Quarterly'],
+  ])('%s asks every card for the same days in fitting steps', async (choice, asked, step) => {
+    const requests: Record<string, string[]> = {}
+    const note = (path: string, rows: unknown) => read(path, (q) => {
+      (requests[path] ??= []).push([q.get('from'), q.get('to'), q.get('interval')].filter(Boolean).join(' '))
+      return rows
+    })
+    const [from, to] = asked.split(' ')
     server.use(
-      http.get('*/dashboard/net-worth', ({ request: r }) => {
-        const p = new URL(r.url).searchParams
-        requested.push(`${p.get('months')}:${p.get('interval')}`)
-        return HttpResponse.json({ data: points, total: points.length })
-      }),
+      note('net-worth', [...twoPoints]),
+      note('cash-flow', [flow(from, to, '10', '4', '6')]),
+      note('spend-by-category', fx.spendByCategory),
+      note('top-merchants', fx.topMerchants),
     )
     renderPage(<InsightsPage />)
+    await screen.findByRole('button', { name: /^Analysis period: / })
+    if (choice !== 'This month') pick(choice)
     const net = await card('Net worth')
-    fireEvent.click(within(net).getByRole('button', { name: range }))
-    expect(await within(net).findByText(label)).toBeInTheDocument()
-    expect(requested).toEqual(['12:month', request])
-    // 36 months draw 13 points in quarters: each quarter's end and the latest.
-    expect(within(net).getByRole('slider')).toHaveAttribute('aria-valuemax', range === '3Y' ? '13' : '35')
+    expect(await within(net).findByText(step)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Spending' })).toHaveAttribute('aria-busy', 'false'))
+    expect(requests['net-worth']).toContain(asked)
+    expect(requests['cash-flow']).toContain(asked)
+    expect(requests['spend-by-category']).toContain(`${from} ${to}`)
+    expect(requests['top-merchants']).toContain(`${from} ${to}`)
+    expect(screen.getByRole('button', { name: `Analysis period: ${choice}` })).toBeInTheDocument()
+  })
+
+  it('shows every card for a past month: its closing net worth, its totals and what changed', async () => {
+    const past = (q: URLSearchParams) => q.get('from') === '2026-09-01'
+    server.use(
+      read('net-worth', (q) => (past(q) ? [{ date: '2026-08-31', total: '2000', complete: true }, { date: '2026-09-30', total: '2500', complete: true }] : twoPoints)),
+      read('cash-flow', (q) => [past(q) ? flow('2026-09-08', '2026-09-09', '2400.10', '2610.55', '-210.45') : flow('2026-10-05', '2026-10-06', '5000', '2000', '3000')]),
+      read('spend-by-category', (q) => (past(q)
+        ? [{ category_id: 7, name: 'Travel', amount: '2210.55', complete: true }, { category_id: 1, name: 'Groceries', amount: '400', complete: true }]
+        : [{ category_id: 1, name: 'Groceries', amount: '500', complete: true }])),
+      read('top-merchants', (q) => (past(q) ? [{ merchant: 'Air Canada', amount: '2210.55', count: 1, complete: true }] : fx.topMerchants)),
+    )
+    renderPage(<InsightsPage />)
+    expect(await screen.findByLabelText('Oct 1 – Oct 30, 2026 totals')).toHaveTextContent('net+$3,000.00')
+    pick('Last month')
+    const totals = await screen.findByLabelText('Sep 1 – Sep 30, 2026 totals')
+    expect(totals).toHaveTextContent('Income$2,400.10−$2,599.90')
+    expect(totals).toHaveTextContent('Spending$2,610.55+$610.55')
+    expect(totals).toHaveTextContent('net−$210.45')
+    expect(totals).toHaveTextContent('Change from Aug 1 – Aug 31, 2026')
+
+    const net = await card('Net worth')
+    expect(net).toHaveTextContent('on Sep 30')
+    expect(net).toHaveTextContent('$2,500.00')
+    expect(net).toHaveTextContent('+$500.00since Aug 31')
+
+    const spending = within(await card('Spending'))
+    const days = 'from=2026-09-01&to=2026-09-30'
+    expect(spending.getByRole('link', { name: 'Travel transactions' })).toHaveAttribute('href', `/transactions?spending=1&category_id=7&${days}`)
+    fireEvent.click(spending.getByRole('button', { name: 'Merchants' }))
+    expect(spending.getByRole('link', { name: 'Air Canada transactions' })).toHaveAttribute('href', `/transactions?spending=1&merchant=Air+Canada&${days}`)
+    fireEvent.click(spending.getByRole('button', { name: 'Trend' }))
+    const changes = within(spending.getByRole('list', { name: 'Change from Aug 1 – Aug 31, 2026' })).getAllByRole('listitem')
+    expect(changes.map((li) => li.textContent)).toEqual(['Travel$2,210.55+$2,210.55 new', 'Groceries$400.00−$100.00 ▼ 20%'])
+    fireEvent.click(spending.getByRole('button', { name: 'Categories' }))
+
+    const details = await open('Spending details')
+    expect(details).toHaveTextContent('Total spent$2,610.55')
+    expect(within(details).getByRole('link', { name: 'Sep 1 – Sep 30, 2026 spending transactions' })).toHaveAttribute('href', `/transactions?spending=1&${days}`)
+  })
+
+  it('compares nothing when the history starts inside the days before', async () => {
+    server.use(
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, history_from: '2026-09-10', flows_from: '2026-09-10' })),
+      http.get('*/dashboard/cash-flow', () => json([flow('2026-10-05', '2026-10-06', '0', '120', '-120')])),
+    )
+    renderPage(<InsightsPage />)
+    const totals = await screen.findByLabelText('Oct 1 – Oct 30, 2026 totals')
+    expect(totals).not.toHaveTextContent('Change from')
+    const spending = await card('Spending')
+    fireEvent.click(within(spending).getByRole('button', { name: 'Trend' }))
+    expect(spending).toHaveTextContent('No history to compare with for Sep 1 – Sep 30, 2026.')
+    pick('All time')
+    expect(await within(spending).findByText(/All time has no earlier days/)).toBeInTheDocument()
+  })
+
+  it('takes custom days, keeps them in the address, and refuses days to come', async () => {
+    renderPage(<InsightsPage />, '/?period=6m')
+    await screen.findByRole('button', { name: /^Analysis period: / })
+    pick('Custom')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Custom period' }))
+    expect(dialog.getByLabelText('From')).toHaveValue('2026-04-26')
+    fireEvent.change(dialog.getByLabelText('To'), { target: { value: '2026-11-02' } })
+    expect(dialog.getByRole('alert')).toHaveTextContent('still to come')
+    expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled()
+    fireEvent.change(dialog.getByLabelText('From'), { target: { value: '2026-10-05' } })
+    fireEvent.change(dialog.getByLabelText('To'), { target: { value: '2026-10-14' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+    expect(await within(await card('Spending')).findByText('Oct 5 – Oct 14, 2026')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('reads a point without leaving the page and opens the details on it', async () => {
     const kinds = (cash: string) => [{ kind: 'fiat', value: cash, complete: true }]
     server.use(
-      http.get('*/dashboard/net-worth', () => HttpResponse.json({
-        data: [
-          { date: '2026-08-31', total: '1000', complete: true, by_kind: kinds('1000') },
-          { date: '2026-09-30', total: '1200', complete: true, by_kind: kinds('1200') },
-          { date: '2026-10-31', total: '1500', complete: true, by_kind: kinds('1500') },
-        ],
-        total: 3,
-      })),
+      http.get('*/dashboard/net-worth', () => json([
+        { date: '2026-08-31', total: '1000', complete: true, by_kind: kinds('1000') },
+        { date: '2026-09-30', total: '1200', complete: true, by_kind: kinds('1200') },
+        { date: '2026-10-30', total: '1490', complete: true, by_kind: kinds('1490') },
+      ])),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '1500' })),
+      http.get('*/dashboard/allocation', () => json(kinds('1500'))),
     )
-    renderPage(<InsightsPage />)
+    renderPage(<InsightsPage />, '/?period=1y')
     const net = await card('Net worth')
     const chart = await within(net).findByRole('slider', { name: 'Net worth' })
+    // The line ends on the headline.
+    expect(chart).toHaveAttribute('aria-valuetext', 'Oct 30, 2026: $1,500.00')
     fireEvent.keyDown(chart, { key: 'ArrowLeft' })
     expect(chart).toHaveAttribute('aria-valuetext', 'September 2026: $1,200.00')
     expect(net).toHaveTextContent('$1,200.00')
@@ -267,36 +315,54 @@ describe('InsightsPage net-worth range selector', () => {
     expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$500.00')
   })
 
-  it('refetches only the trend with the chosen months and marks it pressed', async () => {
-    const requested: string[] = []
-    server.use(
-      http.get('*/dashboard/net-worth', ({ request }) => {
-        requested.push(new URL(request.url).searchParams.get('months') ?? '')
-        return HttpResponse.json({ data: twoPoints, total: 2 })
-      }),
-    )
+  it('says which cards could not be read instead of calling them empty, and reads them again', async () => {
+    const boom = () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
+    let fail = true
+    const failing = (path: string) => http.get(`*/${path}`, () => (fail ? boom() : undefined))
+    server.use(...['dashboard/recurring', 'dashboard/net-worth', 'dashboard/cash-flow', 'dashboard/spend-by-category', 'budgets/spend'].map(failing))
     renderPage(<InsightsPage />)
-    const group = await screen.findByRole('group', { name: 'Net worth date range' })
-    expect(screen.getByRole('button', { name: '1Y' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(5))
+    expect(screen.queryByText(/No recurring charges|No active budgets|No spending in these days|No income or spending|No trend data/)).toBeNull()
+    expect(within(await card('Spending')).getByRole('alert')).toHaveTextContent('Couldn’t load spending for Oct 1 – Oct 30, 2026.')
+    const recurring = within(await card('Recurring charges')).getByRole('alert')
+    expect(recurring).toHaveTextContent('Couldn’t load recurring charges.')
 
-    fireEvent.click(screen.getByRole('button', { name: '3M' }))
-    await waitFor(() => expect(requested).toContain('3'))
-    expect(screen.getByRole('button', { name: '3M' })).toHaveAttribute('aria-pressed', 'true')
-    expect(group).toBeInTheDocument()
+    fail = false
+    fireEvent.click(within(recurring).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
-  it('keeps the previous series and shows an error when the range fetch fails', async () => {
-    server.use(http.get('*/dashboard/net-worth', () => HttpResponse.json({ data: twoPoints, total: 2 })))
+  it('keeps the last days on screen until the new ones are here', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.get('*/dashboard/spend-by-category', async ({ request }) => {
+      if (new URL(request.url).searchParams.get('from') !== '2026-09-01') return json(fx.spendByCategory)
+      await gate
+      return json([{ category_id: 7, name: 'Travel', amount: '410.25', complete: true }])
+    }))
+    renderPage(<InsightsPage />, '/?period=1y')
+    const spending = await card('Spending')
+    await within(spending).findByText('Groceries')
+    pick('Last month')
+    expect(spending).toHaveAttribute('aria-busy', 'true')
+    expect(spending).toHaveTextContent('Nov 1, 2025 – Oct 30, 2026')
+    release()
+    expect(await within(spending).findByText('Travel')).toBeInTheDocument()
+    expect(spending).toHaveAttribute('aria-busy', 'false')
+    expect(spending).toHaveTextContent('Sep 1 – Sep 30, 2026')
+  })
+
+  it('moves the household book the same way, with no links into a member’s rows', async () => {
+    setHouseholdScope(1)
+    server.use(read('spend-by-category', (q) => [{ category_id: 2, name: 'Dining', amount: q.get('from') === '2026-09-01' ? '310.40' : '55.00', complete: true }]))
     renderPage(<InsightsPage />)
-    await screen.findByRole('group', { name: 'Net worth date range' })
-    server.use(
-      http.get('*/dashboard/net-worth', () =>
-        HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 }),
-      ),
-    )
-    fireEvent.click(screen.getByRole('button', { name: '6M' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn.t load that range/)
-    expect(screen.getByRole('button', { name: '1Y' })).toHaveAttribute('aria-pressed', 'true')
+    await screen.findByLabelText('Oct 1 – Oct 30, 2026 totals')
+    pick('Last month')
+    await screen.findByLabelText('Sep 1 – Sep 30, 2026 totals')
+    expect(await card('Spending')).toHaveTextContent('Dining$310.40')
+    expect(screen.queryByRole('link', { name: /transactions$/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cash flow details' }))
+    expect(within(await screen.findByRole('dialog')).queryAllByRole('link')).toHaveLength(0)
   })
 })
 
@@ -325,7 +391,7 @@ describe('InsightsPage net-worth asset-class drill-in', () => {
         }),
       ),
     )
-    renderPage(<InsightsPage />)
+    renderPage(<InsightsPage />, '/?period=last-month')
     await open('Net worth details')
     const row = screen.getByRole('rowheader', { name: 'Stocks' }).closest('tr') as HTMLElement
     expect(row).toHaveTextContent('150.00')
@@ -450,9 +516,9 @@ describe('InsightsPage household asset-class drill-in', () => {
       http.get('*/dashboard/net-worth', () =>
         HttpResponse.json({
           data: [
-            { date: '2026-03-31T00:00:00Z', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+            { date: '2026-03-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
             {
-              date: '2026-05-31T00:00:00Z',
+              date: '2026-05-31',
               total: '1650',
               complete: true,
               by_kind: [
@@ -465,7 +531,7 @@ describe('InsightsPage household asset-class drill-in', () => {
         }),
       ),
     )
-    renderPage(<InsightsPage />)
+    renderPage(<InsightsPage />, '/?period=last-month')
     await open('Net worth details')
     expect(screen.getByRole('rowheader', { name: 'Stocks' }).closest('tr')).toHaveTextContent('150.00')
   })
@@ -536,26 +602,16 @@ describe('InsightsPage spending drill-down links', () => {
   })
 
   it('links categories, merchants and budgets to the spending lens for the period', async () => {
-    server.use(
-      http.get('*/dashboard/summary', () =>
-        HttpResponse.json({
-          data: {
-            ...fx.dashboardSummary,
-            period: { key: 'current_month', from: '2026-07-01T00:00:00Z', to: '2026-08-01T00:00:00Z' },
-          },
-        }),
-      ),
-    )
     renderPage(<InsightsPage />)
     const band = await card('Spending')
     expect(await within(band).findByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&from=2026-07-01&to=2026-07-31',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
     )
     fireEvent.click(within(band).getByRole('button', { name: 'Merchants' }))
     expect(within(band).getByRole('link', { name: 'Whole Foods transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&merchant=Whole+Foods&from=2026-07-01&to=2026-07-31',
+      '/transactions?spending=1&merchant=Whole+Foods&from=2026-10-01&to=2026-10-30',
     )
     const budgets = within(await card('Budgets')).getAllByRole('link', { name: /budget transactions$/ })
     expect(budgets[0].getAttribute('href')).toMatch(/^\/transactions\?spending=1&category_id=1/)
@@ -655,239 +711,6 @@ describe('InsightsPage net-worth missing exchange rate', () => {
   })
 })
 
-// #607: personal spending steps back a month for the month-end review.
-describe('InsightsPage spending month stepper', () => {
-  beforeEach(() => {
-    resetStores()
-  })
-
-  const prev = shiftMonth(currentMonth(), -1)
-  const prevWindow = monthWindow(prev)
-
-  it('loads the earlier month for categories and merchants and drills into that month', async () => {
-    const requested: { path: string; from: string | null; to: string | null }[] = []
-    const trendMonths: (string | null)[] = []
-    const record = (request: Request) => {
-      const u = new URL(request.url)
-      requested.push({ path: u.pathname, from: u.searchParams.get('from'), to: u.searchParams.get('to') })
-    }
-    server.use(
-      http.get('*/dashboard/spend-by-category', ({ request }) => {
-        record(request)
-        const past = new URL(request.url).searchParams.get('from') != null
-        return HttpResponse.json({
-          data: [{ category_id: 7, name: past ? 'Travel' : 'Groceries', amount: past ? '410.250000000000000000' : '120.000000000000000000' }],
-          total: 1,
-        })
-      }),
-      http.get('*/dashboard/top-merchants', ({ request }) => {
-        record(request)
-        const past = new URL(request.url).searchParams.get('from') != null
-        return HttpResponse.json({
-          data: [{ merchant: past ? 'Air Canada' : 'Whole Foods', amount: '410.250000000000000000', count: 1 }],
-          total: 1,
-        })
-      }),
-      http.get('*/dashboard/category-trend', ({ request }) => {
-        const month = new URL(request.url).searchParams.get('month')
-        trendMonths.push(month)
-        const item = month
-          ? { category_id: 7, name: 'Travel', this_month: '410.250000000000000000', trailing_average: '205.125000000000000000', trailing_months: 5 }
-          : { category_id: 3, name: 'Groceries', this_month: '120.000000000000000000', trailing_average: '150.000000000000000000', trailing_months: 5 }
-        return HttpResponse.json({ data: [{ ...item, months: [] }], total: 1 })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const nav = await screen.findByRole('navigation', { name: 'Spending month' })
-    expect(within(nav).getByRole('button', { name: 'Next month' })).toBeDisabled()
-    const band = nav.closest('section') as HTMLElement
-    const show = (view: string) => fireEvent.click(within(band).getByRole('button', { name: view }))
-    const trendOf = (month: string) => within(band).getByRole('list', { name: `${monthLabel(month)} vs. average` })
-    await within(band).findByRole('link', { name: 'Groceries transactions' })
-    show('Trend')
-    expect(trendOf(currentMonth())).toHaveTextContent('Groceries$120.00▼ 20%')
-    show('Categories')
-
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    const travel = await screen.findByRole('link', { name: 'Travel transactions' })
-    // Cash flow and spending are about the same month.
-    expect(screen.getByRole('navigation', { name: 'Cash flow month' })).toHaveTextContent(shortMonth(prev))
-    // The trend list follows the stepper too (#611): that month vs. the months before it.
-    show('Trend')
-    expect(trendOf(prev)).toHaveTextContent('Travel$410.25▲ 100%')
-    expect(trendMonths).toEqual([null, prev])
-    expect(requested).toContainEqual({ path: '/api/v1/dashboard/spend-by-category', ...prevWindow })
-    expect(requested).toContainEqual({ path: '/api/v1/dashboard/top-merchants', ...prevWindow })
-
-    const to = dayBefore(prevWindow.to)
-    expect(travel.getAttribute('href')).toBe(`/transactions?spending=1&category_id=7&from=${prevWindow.from}&to=${to}`)
-    show('Merchants')
-    expect(screen.getByRole('link', { name: 'Air Canada transactions' }).getAttribute('href')).toBe(
-      `/transactions?spending=1&merchant=Air+Canada&from=${prevWindow.from}&to=${to}`,
-    )
-
-    fireEvent.click(within(nav).getByRole('button', { name: 'This month' }))
-    expect(await within(band).findByRole('link', { name: 'Whole Foods transactions' })).toBeInTheDocument()
-    expect(within(nav).getByRole('button', { name: 'Next month' })).toBeDisabled()
-  })
-
-  it('says which cards could not be read instead of calling them empty, and reads them again', async () => {
-    const boom = () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
-    server.use(
-      http.get('*/dashboard/recurring', boom, { once: true }),
-      http.get('*/dashboard/cash-flow', boom, { once: true }),
-      http.get('*/dashboard/spend-by-category', boom, { once: true }),
-      http.get('*/budgets/spend', boom, { once: true }),
-    )
-    renderPage(<InsightsPage />)
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(4))
-    expect(screen.queryByText(/No recurring charges|No active budgets|No spending in this period|Not enough history/)).toBeNull()
-    const recurring = within(await card('Recurring charges')).getByRole('alert')
-    expect(recurring).toHaveTextContent('Couldn’t load recurring charges.')
-
-    fireEvent.click(within(recurring).getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-  })
-
-  it('shows an inline error with Retry when the earlier month fails, keeping the page healthy', async () => {
-    let fail = true
-    server.use(
-      http.get('*/dashboard/spend-by-category', ({ request }) => {
-        if (new URL(request.url).searchParams.get('from') == null) {
-          return HttpResponse.json({ data: fx.spendByCategory, total: 1 })
-        }
-        if (fail) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
-        return HttpResponse.json({ data: [{ category_id: 9, name: 'Dining', amount: '55.000000000000000000' }], total: 1 })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const nav = await screen.findByRole('navigation', { name: 'Spending month' })
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    const alert = await within(await card('Spending')).findByRole('alert')
-    expect(alert).toHaveTextContent(`Couldn’t load spending for ${monthLabel(prev)}`)
-    expect(screen.getByText(/asset allocation/i)).toBeInTheDocument()
-
-    fail = false
-    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('Dining')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
-
-  it('leads Cash flow back to this month while a bar stays picked and without any history', async () => {
-    const cur = currentMonth()
-    const money = { inflow: '100.000000000000000000', outflow: '40.000000000000000000', net: '60.000000000000000000' }
-    let empty = false
-    server.use(http.get('*/dashboard/cash-flow', ({ request }) => {
-      const month = new URL(request.url).searchParams.get('month') ?? cur
-      const data = month !== cur && empty ? [] : [shiftMonth(month, -1), month].map((m) => ({ month: `${m}-01`, ...money }))
-      return HttpResponse.json({ data, total: data.length })
-    }))
-    renderPage(<InsightsPage />)
-    const flow = await card('Cash flow')
-    const nav = within(flow).getByRole('navigation', { name: 'Cash flow month' })
-    const backToThisMonth = async () => {
-      fireEvent.click(within(flow).getByRole('button', { name: 'This month' }))
-      await waitFor(() => expect(nav).toHaveTextContent(shortMonth(cur)))
-      expect(within(flow).queryByRole('button', { name: 'This month' })).toBeNull()
-    }
-
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    await within(flow).findByLabelText(`${monthLabel(prev)} totals`)
-    fireEvent.keyDown(within(flow).getByRole('slider'), { key: 'Home' })
-    expect(within(flow).getByLabelText(`${monthLabel(shiftMonth(prev, -1))} totals`)).toBeInTheDocument()
-    await backToThisMonth()
-
-    empty = true
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    expect(await within(flow).findByText('Not enough history yet.')).toBeInTheDocument()
-    await backToThisMonth()
-  })
-
-  // #609: the month's income, spending and net, as figures that follow the stepper.
-  it('shows the month totals for the current and an earlier month, with spending drilling in', async () => {
-    const asked: (string | null)[] = []
-    const cur = currentMonth()
-    server.use(
-      http.get('*/dashboard/cash-flow', ({ request }) => {
-        const month = new URL(request.url).searchParams.get('month')
-        asked.push(month)
-        const row = month
-          ? { month: `${month}-01`, inflow: '2400.100000000000000000', outflow: '2610.550000000000000000', net: '-210.450000000000000000' }
-          : { month: `${cur}-01`, inflow: '5000.000000000000000000', outflow: '120.000000000000000000', net: '4880.000000000000000000' }
-        return HttpResponse.json({ data: [row], total: 1 })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const current = await screen.findByLabelText(`${monthLabel(cur)} totals`)
-    expect(current).toHaveTextContent('net+$4,880.00')
-    expect(current).toHaveTextContent('Income$5,000.00')
-    expect(current).toHaveTextContent('Spending$120.00')
-
-    const nav = screen.getByRole('navigation', { name: 'Spending month' })
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    const past = await screen.findByLabelText(`${monthLabel(prev)} totals`)
-    expect(past).toHaveTextContent('Income$2,400.10')
-    expect(past).toHaveTextContent('net−$210.45')
-    expect(asked).toContain(prev)
-    const details = await open('Spending details')
-    expect(details).toHaveTextContent('Total spent$2,610.55')
-    expect(within(details).getByRole('link', { name: `${monthLabel(prev)} spending transactions` })).toHaveAttribute(
-      'href', `/transactions?spending=1&from=${prevWindow.from}&to=${dayBefore(prevWindow.to)}`,
-    )
-  })
-
-  // #619: household Insights steps months like personal, with no
-  // drill-through links.
-  it('steps the household spending band back a month with the same tiles and titles', async () => {
-    setHouseholdScope(1)
-    const asked: Record<string, (string | null)[]> = { spend: [], cash: [], trend: [], merchants: [] }
-    const cur = currentMonth()
-    server.use(
-      http.get('*/dashboard/spend-by-category', ({ request }) => {
-        const from = new URL(request.url).searchParams.get('from')
-        asked.spend.push(from)
-        return HttpResponse.json({
-          data: [{ category_id: 2, name: 'Dining', amount: from ? '310.40' : '55.00' }],
-          total: 1,
-        })
-      }),
-      http.get('*/dashboard/cash-flow', ({ request }) => {
-        const month = new URL(request.url).searchParams.get('month')
-        asked.cash.push(month)
-        const row = month
-          ? { month: `${month}-01`, inflow: '4100.000000000000000000', outflow: '310.400000000000000000', net: '3789.600000000000000000' }
-          : { month: `${cur}-01`, inflow: '0', outflow: '55.000000000000000000', net: '-55.000000000000000000' }
-        return HttpResponse.json({ data: [row], total: 1 })
-      }),
-      http.get('*/dashboard/category-trend', ({ request }) => {
-        asked.trend.push(new URL(request.url).searchParams.get('month'))
-        return HttpResponse.json({ data: [], total: 0 })
-      }),
-      http.get('*/dashboard/top-merchants', ({ request }) => {
-        asked.merchants.push(new URL(request.url).searchParams.get('from'))
-        return HttpResponse.json({ data: [], total: 0 })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const current = await screen.findByLabelText(`${monthLabel(cur)} totals`)
-    expect(current).toHaveTextContent('Spending$55.00')
-
-    const nav = screen.getByRole('navigation', { name: 'Spending month' })
-    fireEvent.click(within(nav).getByRole('button', { name: 'Previous month' }))
-    const past = await screen.findByLabelText(`${monthLabel(prev)} totals`)
-    expect(past).toHaveTextContent('Income$4,100.00')
-    expect(past).toHaveTextContent('Spending$310.40')
-    expect(past).toHaveTextContent('net+$3,789.60')
-    expect(asked.spend).toContain(prevWindow.from)
-    expect(asked.cash).toContain(prev)
-    expect(asked.trend).toContain(prev)
-    expect(asked.merchants).toContain(prevWindow.from)
-    // Aggregates only: no drill-through links in household scope.
-    expect(await screen.findByText('Dining')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /transactions$/ })).toBeNull()
-  })
-})
-
 // #613: an Insights budget row reads like its Budgets card — spent of
 // available (limit + rollover), the figure pct and the bar measure against,
 // and a non-monthly budget names its period.
@@ -941,13 +764,11 @@ describe('InsightsPage cash-only hierarchy', () => {
 
   it.each([false, true])('refreshes sold holdings in 3Y history (missing daily price after first refresh: %s)', async (gap) => {
     let refreshes = 0
-    const ranges: string[] = []
+    let reads = 0
     server.use(
-      http.get('*/dashboard/net-worth', ({ request }) => {
-        const months = new URL(request.url).searchParams.get('months') ?? ''
-        ranges.push(months)
-        const complete = months !== '36' || refreshes > 0
-        return HttpResponse.json({ data: [{ ...twoPoints[0], complete }, twoPoints[1]], total: 2 })
+      read('net-worth', () => {
+        reads++
+        return [{ ...twoPoints[0], complete: refreshes > 0 }, twoPoints[1]]
       }),
       http.post('*/prices/refresh', () => {
         refreshes++
@@ -956,16 +777,15 @@ describe('InsightsPage cash-only hierarchy', () => {
         })
       }),
     )
-    renderPage(<InsightsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: '3Y' }))
+    renderPage(<InsightsPage />, '/?period=3y')
     await screen.findByText(/those totals are partial/)
     fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
     await waitFor(() => expect(screen.queryByText(/those totals are partial/)).toBeNull())
-    expect(ranges).toEqual(['12', '36', '36'])
+    expect(reads).toBe(2)
     if (gap) {
       expect(screen.getByText(/Refresh again to retry/)).toBeVisible()
       fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
-      await waitFor(() => expect(ranges).toEqual(['12', '36', '36', '36']))
+      await waitFor(() => expect(reads).toBe(3))
     }
     expect(screen.queryByText(/Refresh again to retry/)).toBeNull()
     expect(refreshButton()).toBeNull()
@@ -1104,161 +924,55 @@ describe('InsightsPage recurring charges', () => {
   })
 })
 
-// #658: the income-vs-spending chart is readable without a mouse, follows the
-// month stepper, and a book with no history shows no empty chart.
-describe('InsightsPage income vs. spending trend', () => {
+// #658: the income-vs-spending chart is readable without a mouse, and a book
+// with no history shows no empty chart.
+describe('InsightsPage income and spending over time', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  const series = (through: string) =>
-    [5, 4, 3, 2, 1, 0].map((back, i) => {
-      const m = shiftMonth(through, -back)
-      return {
-        month: `${m}-01`,
-        inflow: `${1000 + i}.000000000000000000`,
-        outflow: `${900 + i * 10}.250000000000000000`,
-        net: `${100 - i * 9}.750000000000000000`,
-      }
-    })
+  const months = [
+    flow('2026-08-01', '2026-09-01', '1000', '900.25', '99.75'),
+    flow('2026-09-01', '2026-10-01', '1001', '910.25', '90.75'),
+    flow('2026-10-01', '2026-10-31', '1002', '920.25', '81.75'),
+  ]
 
-  it('reads each month in place and follows the stepper', async () => {
-    const cur = currentMonth()
-    const prev = shiftMonth(cur, -1)
-    const asked: (string | null)[] = []
-    server.use(
-      http.get('*/dashboard/cash-flow', ({ request }) => {
-        const p = new URL(request.url).searchParams
-        asked.push(`${p.get('months')}:${p.get('month')}`)
-        const rows = series(p.get('month') ?? cur)
-        return HttpResponse.json({ data: rows, total: rows.length })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const flow = await card('Cash flow')
-    const chart = await within(flow).findByRole('slider', { name: 'Income and spending' })
-    expect(chart).toHaveAttribute('aria-valuetext', `${monthLabel(cur)}: income $1,005.00, spending $950.25, net $55.75`)
-
-    // Reading an earlier month shows its figures in place; the page stays on this month.
+  it('reads each step in place and lists it in the details with its transactions', async () => {
+    server.use(http.get('*/dashboard/cash-flow', () => json(months)))
+    renderPage(<InsightsPage />, '/?period=1y')
+    const band = await card('Cash flow')
+    const chart = await within(band).findByRole('slider', { name: 'Income and spending' })
     fireEvent.keyDown(chart, { key: 'Home' })
-    const first = shiftMonth(cur, -5)
-    expect(within(flow).getByLabelText(`${monthLabel(first)} totals`)).toHaveTextContent('net · ' + monthLabel(first) + '+$100.75')
-    expect(screen.getByRole('navigation', { name: 'Spending month' })).toHaveTextContent(shortMonth(cur))
+    expect(within(band).getByLabelText('August 2026 totals')).toHaveTextContent('net · August 2026+$99.75')
     fireEvent.pointerDown(document.body)
-    expect(within(flow).getByLabelText(`${monthLabel(cur)} totals`)).toHaveTextContent('Income$1,005.00')
+    expect(within(band).getByLabelText('Nov 1, 2025 – Oct 30, 2026 totals')).toHaveTextContent('Income$3,003.00')
 
-    // The window then ends at the stepped-to month.
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Spending month' })).getByRole('button', { name: 'Previous month' }))
-    await waitFor(() => expect(asked).toContain(`6:${prev}`))
-    await waitFor(() => expect(within(flow).getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining(monthLabel(prev))))
+    const table = within(await open('Cash flow details')).getByRole('table', { name: 'Month by month' })
+    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Oct 1 – Oct 30, 2026', 'September 2026', 'August 2026'])
+    expect(within(table).getByRole('link', { name: 'September 2026 spending transactions' })).toHaveAttribute('href', '/transactions?spending=1&from=2026-09-01&to=2026-09-30')
   })
 
-  it('lists every month in the details, each with the transactions behind its spending', async () => {
-    const cur = currentMonth()
-    server.use(http.get('*/dashboard/cash-flow', () => HttpResponse.json({ data: series(cur), total: 6 })))
+  it('lists only the days with income or spending', async () => {
+    server.use(http.get('*/dashboard/cash-flow', () => json([flow('2026-10-01', '2026-10-02', '0', '0', '0'), flow('2026-10-02', '2026-10-03', '0', '12', '-12')])))
     renderPage(<InsightsPage />)
-    const table = await within(await open('Cash flow details')).findByRole('table', { name: 'Month by month' })
-    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual([0, 1, 2, 3, 4, 5].map((back) => monthLabel(shiftMonth(cur, -back))))
-    const { from, to } = monthWindow(cur)
-    expect(within(table).getByRole('link', { name: `${monthLabel(cur)} spending transactions` })).toHaveAttribute(
-      'href', `/transactions?spending=1&from=${from}&to=${dayBefore(to)}`,
-    )
+    const table = within(await open('Cash flow details')).getByRole('table', { name: 'Days with income or spending' })
+    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Oct 2, 2026'])
   })
 
-  it('shows "Not enough history yet." instead of an empty chart for a new book', async () => {
-    const cur = currentMonth()
+  it('shows no chart for a new book, and starts the first one where its history does (#692)', async () => {
+    let start: string | null = null
     server.use(
-      http.get('*/dashboard/cash-flow', () => {
-        const rows = [5, 4, 3, 2, 1, 0].map((b) => ({ month: `${shiftMonth(cur, -b)}-01`, inflow: '0', outflow: '0', net: '0' }))
-        return HttpResponse.json({ data: rows, total: rows.length })
-      }),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, flows_from: start })),
+      http.get('*/dashboard/cash-flow', () => json(months)),
     )
-    renderPage(<InsightsPage />)
-    const flow = await card('Cash flow')
-    expect(await within(flow).findByText('Not enough history yet.')).toBeInTheDocument()
-    expect(within(flow).queryByRole('slider')).toBeNull()
-  })
-
-  it('starts at the first month with activity instead of listing earlier months as 0.00 (#692)', async () => {
-    const cur = currentMonth()
-    const start = shiftMonth(cur, -1)
-    server.use(
-      http.get('*/dashboard/cash-flow', () => {
-        const rows = [5, 4, 3, 2, 1, 0].map((b) =>
-          b > 1
-            ? { month: `${shiftMonth(cur, -b)}-01`, inflow: '0', outflow: '0', net: '0' }
-            : { month: `${shiftMonth(cur, -b)}-01`, inflow: '2500.000000000000000000', outflow: '198.800000000000000000', net: '2301.200000000000000000' },
-        )
-        return HttpResponse.json({ data: rows, total: rows.length })
-      }),
-    )
-    renderPage(<InsightsPage />)
-    const flow = await card('Cash flow')
-    expect(await within(flow).findByText(`History starts ${monthLabel(start)}.`)).toBeInTheDocument()
-    expect(within(flow).getByRole('slider')).toHaveAttribute('aria-valuemax', '1')
-  })
-})
-
-describe('InsightsPage month vs. average (#692)', () => {
-  beforeEach(resetStores)
-  const trend = (rows: Array<Record<string, unknown>>) =>
-    server.use(
-      http.get('*/dashboard/category-trend', () =>
-        HttpResponse.json({ data: rows.map((r) => ({ months: [], ...r })), total: rows.length }),
-      ),
-    )
-  const listOf = async () =>
-    openTrend().then(() => card('Spending'))
-
-  it('says there is nothing to compare when the book has no earlier month', async () => {
-    trend([{ category_id: 3, name: 'Groceries', this_month: '113.550000000000000000', trailing_average: '0', trailing_months: 0 }])
-    renderPage(<InsightsPage />)
-    const list = await listOf()
-    await waitFor(() => expect(list).toHaveTextContent('No earlier month to compare with yet'))
-    expect(within(list).queryByText('Groceries')).toBeNull()
-  })
-
-  it('marks a category with no earlier spend "new" and names the months averaged', async () => {
-    trend([
-      { category_id: 3, name: 'Groceries', this_month: '140.000000000000000000', trailing_average: '70.000000000000000000', trailing_months: 3 },
-      { category_id: 8, name: 'Pets', this_month: '12.340000000000000000', trailing_average: '0', trailing_months: 3 },
-    ])
-    renderPage(<InsightsPage />)
-    const list = await listOf()
-    await waitFor(() => expect(list).toHaveTextContent('Groceries$140.00▲ 100%'))
-    expect(list).toHaveTextContent('Pets$12.34new')
-    expect(list).toHaveTextContent('Compared with the average of the previous 3 months.')
-  })
-})
-
-
-describe('InsightsPage month in progress vs. typical (#695)', () => {
-  const trend = (rows: Array<Record<string, unknown>>) =>
-    server.use(
-      http.get('*/dashboard/category-trend', () =>
-        HttpResponse.json({ data: rows.map((r) => ({ months: [], ...r })), total: rows.length }),
-      ),
-    )
-  const listOf = async () =>
-    openTrend().then(() => card('Spending'))
-  const partial = { trailing_months: 3, partial_month: true, elapsed_days: 3, days_in_month: 30 }
-
-  it('compares month-to-date with the pro-rated average, not the full month', async () => {
-    trend([
-      { category_id: 3, name: 'Groceries', this_month: '30', trailing_average: '300', expected_by_now: '30', ...partial },
-      { category_id: 4, name: 'Dining', this_month: '45', trailing_average: '300', expected_by_now: '30', ...partial },
-      { category_id: 5, name: 'Fuel', this_month: '15', trailing_average: '300', expected_by_now: '30', ...partial },
-      { category_id: 6, name: 'Uncategorized', this_month: '0', trailing_average: '50', expected_by_now: '5', ...partial },
-    ])
-    renderPage(<InsightsPage />)
-    const list = await listOf()
-    await waitFor(() => expect(list).toHaveTextContent('Groceries$30.00on pace'))
-    expect(list).not.toHaveTextContent('90%')
-    expect(list).toHaveTextContent('Dining$45.00▲ 50%')
-    expect(list).toHaveTextContent('Fuel$15.00▼ 50%')
-    // Nothing spent yet this month: neutral, never a green ▼ 100%.
-    expect(list).toHaveTextContent('Uncategorized$0.00nothing yet')
-    expect(list).not.toHaveTextContent('100%')
-    expect(list).toHaveTextContent('So far vs. typical by this date: the average of the previous 3 months, scaled to 3 of 30 days.')
+    const first = renderPage(<InsightsPage />, '/?period=1y')
+    expect(await within(await card('Cash flow')).findByText('No income or spending yet.')).toBeInTheDocument()
+    expect(within(await card('Cash flow')).queryByRole('slider')).toBeNull()
+    first.unmount()
+    start = '2026-09-12'
+    renderPage(<InsightsPage />, '/?period=1y')
+    const band = await card('Cash flow')
+    await waitFor(() => expect(band).toHaveTextContent('History starts Sep 12'))
+    expect(within(band).getByRole('slider')).toHaveAttribute('aria-valuemax', '1')
   })
 })

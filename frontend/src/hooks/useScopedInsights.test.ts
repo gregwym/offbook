@@ -1,5 +1,5 @@
 // One failing source inside the Insights fan-out must not blank the whole page
-// (#266): budget spending and the depth bands only fail in their own card.
+// (#266): budget spending and recurring charges only fail in their own card.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { renderHook, waitFor } from '@testing-library/react'
@@ -11,11 +11,11 @@ import * as fx from '../test/fixtures'
 
 const API = '/api/v1'
 
-// Ready with every depth band (#814) settled.
+// Ready, with the slow recurring read (#814) settled.
 function settled(result: { current: ReturnType<typeof useScopedInsights> }) {
   return waitFor(() => {
     expect(result.current.state).toBe('ready')
-    if (result.current.state === 'ready') expect(result.current.data.pending.size).toBe(0)
+    if (result.current.state === 'ready') expect(result.current.data.recurring).not.toBeNull()
   })
 }
 
@@ -38,7 +38,7 @@ describe('useScopedInsights (personal scope)', () => {
 
   it('surfaces an error state with the backend message on a 404', async () => {
     server.use(
-      http.get(`${API}/dashboard/net-worth`, () =>
+      http.get(`${API}/dashboard/allocation`, () =>
         HttpResponse.json({ error: 'not found', code: 'NOT_FOUND' }, { status: 404 }),
       ),
     )
@@ -49,34 +49,6 @@ describe('useScopedInsights (personal scope)', () => {
     }
   })
 
-  it('leaves the budgets band empty when spending fails (partial success)', async () => {
-    server.use(http.get(`${API}/budgets/spend`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
-    const { result } = renderHook(() => useScopedInsights())
-    await waitFor(() => expect(result.current.state).toBe('ready'))
-    if (result.current.state !== 'ready') throw new Error('unreachable')
-    // The page still surfaces the other four bands — this is the assertion
-    // that would have caught #266: one broken fan-out call degrades its own
-    // band, it doesn't blank the page.
-    expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
-    expect(result.current.data.budgets).toEqual([])
-    expect([...result.current.data.failed]).toEqual(['budgets'])
-  })
-
-  it('drops the spending-depth bands instead of failing the whole page when category-trend errors (#367)', async () => {
-    server.use(
-      http.get(`${API}/dashboard/category-trend`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
-    )
-    const { result } = renderHook(() => useScopedInsights())
-    await settled(result)
-    if (result.current.state !== 'ready') throw new Error('unreachable')
-    expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
-    expect(result.current.data.category_trend).toEqual([])
-    expect([...result.current.data.failed]).toEqual(['category_trend'])
-    // Sibling fan-out calls (top merchants, cash flow) still succeed.
-    expect(result.current.data.top_merchants).toEqual(fx.topMerchants)
-    expect(result.current.data.cash_flow).toEqual(fx.cashFlow)
-  })
-
   it('drops the recurring band instead of failing the whole page when recurring errors (#368)', async () => {
     server.use(http.get(`${API}/dashboard/recurring`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
     const { result } = renderHook(() => useScopedInsights())
@@ -84,8 +56,7 @@ describe('useScopedInsights (personal scope)', () => {
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
     expect(result.current.data.recurring).toEqual([])
-    // Sibling fan-out calls still succeed.
-    expect(result.current.data.category_trend).toEqual(fx.categoryTrend)
+    expect(result.current.data.recurring_failed).toBe(true)
   })
 
   it('returns the full computed shape on full success', async () => {
@@ -95,12 +66,7 @@ describe('useScopedInsights (personal scope)', () => {
     const { data } = result.current
     expect(data.scope).toBe('personal')
     expect(data.net_worth).toBe(fx.dashboardSummary.net_worth)
-    expect(data.income).toBe(fx.dashboardSummary.income)
-    expect(data.spending).toBe(fx.dashboardSummary.spending)
-    expect(data.by_category).toEqual(fx.spendByCategory)
-    expect(data.net_worth_trend).toEqual(fx.netWorthTrend)
     expect(data.allocation).toEqual(fx.allocation)
-    expect(data.budgets).toEqual([{ ...fx.budgetSpend1, category_name: fx.categoryGroceries.name }])
     expect(data.goals).toEqual(fx.goals)
     expect(data.accounts).toEqual([
       {
@@ -114,9 +80,6 @@ describe('useScopedInsights (personal scope)', () => {
         needs_attention: false,
       },
     ])
-    expect(data.category_trend).toEqual(fx.categoryTrend)
-    expect(data.top_merchants).toEqual(fx.topMerchants)
-    expect(data.cash_flow).toEqual(fx.cashFlow)
     expect(data.recurring).toEqual(fx.recurring)
   })
 
@@ -130,14 +93,10 @@ describe('useScopedInsights (personal scope)', () => {
       }),
     )
     const { result } = renderHook(() => useScopedInsights())
-    await waitFor(() => {
-      expect(result.current.state).toBe('ready')
-      if (result.current.state === 'ready') expect([...result.current.data.pending]).toEqual(['recurring'])
-    })
+    await waitFor(() => expect(result.current.state).toBe('ready'))
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
-    expect(result.current.data.cash_flow).toEqual(fx.cashFlow)
-    expect(result.current.data.recurring).toEqual([])
+    expect(result.current.data.recurring).toBeNull()
     release()
     await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
@@ -169,8 +128,8 @@ describe('useScopedInsights (household scope)', () => {
     expect(result.current.data.accounts).toEqual([
       expect.objectContaining({ id: 1, name: 'Checking', balance_checked_on: '2026-07-01', institution: null }),
     ])
-    const books = asked.filter((r) => /^\/(dashboard|budgets|savings-goals)/.test(r))
-    expect(books).toHaveLength(11)
+    const books = asked.filter((r) => /^\/(dashboard|savings-goals)/.test(r))
+    expect(books).toHaveLength(5)
     expect(books.filter((r) => !r.endsWith(' household'))).toEqual([])
     // A member's own account list never feeds the shared page.
     expect(asked.some((r) => r.startsWith('/accounts '))).toBe(false)
