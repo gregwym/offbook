@@ -1,13 +1,15 @@
 import { expect } from '@playwright/test'
 
 export async function expectNoOverflow(page) {
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
   expect(wide, 'no horizontal overflow').toBe(false)
 }
 
-// expectInViewport checks that a control can be reached without scrolling sideways.
+// expectInViewport checks that a control lies within the width of the screen as
+// the page stands. It must not scroll first: that would bring a control into
+// view from the side of a wrapper that scrolls sideways (#511).
 export async function expectInViewport(page, locator) {
-  await locator.scrollIntoViewIfNeeded()
+  await expect(locator).toBeVisible()
   const box = await locator.boundingBox()
   expect(box, 'control is rendered').not.toBeNull()
   expect(box.x, 'control starts on screen').toBeGreaterThanOrEqual(0)
