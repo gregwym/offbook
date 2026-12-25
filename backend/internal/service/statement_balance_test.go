@@ -223,6 +223,45 @@ func TestStatementBalances_ConfirmedAdjustmentComesBack(t *testing.T) {
 	}
 }
 
+// An earlier version asked the owner to confirm the adjustment of a statement.
+// It stays as it is while it fits, gives way to a fuller statement of the same
+// day, and is the same entry again when that one goes.
+func TestStatementBalances_ConfirmedForAStatement(t *testing.T) {
+	b := newStatementBook(t)
+	b.add("april", statementFile{"", "1000", "2026-04-30", []string{"2026-04-03 -100 Food"}}.extraction())
+	may := b.add("may", statementFile{"", "950", "2026-05-31", []string{"2026-05-09 -30 Food"}}.extraction())
+	const before = "opening 04-03 1100, adjusted 05-31 -20, total 950"
+	b.is(before)
+	var kept model.Transaction
+	find := func() (row model.Transaction) {
+		b.ok(b.db.Unscoped().Where("account_id = ? AND description = 'Confirmed statement adjustment'", b.aid).First(&row).Error)
+		return row
+	}
+	b.ok(b.db.Exec("UPDATE transactions SET description = 'Confirmed statement adjustment' WHERE account_id = ? AND kind = 'adjustment'", b.aid).Error)
+	kept = find()
+	b.ok(service.SettleStatements(t.Context(), b.db))
+	b.is(before)
+	if row := find(); row.DeletedAt.Valid || !row.UpdatedAt.Equal(kept.UpdatedAt) {
+		t.Errorf("the start touched the confirmed entry: %+v", row)
+	}
+	fuller := b.add("may again", statementFile{"", "940", "2026-05-31", []string{"2026-05-09 -30 Food", "2026-05-12 -5 Tea"}}.extraction())
+	b.is("opening 04-03 1100, adjusted 05-31 -25, total 940")
+	_, err := b.svc.UndoImport(t.Context(), b.uid, *fuller.JobID)
+	b.ok(err)
+	b.is(before)
+	b.consistent()
+	if row := find(); row.ID != kept.ID || row.DeletedAt.Valid || row.DeletedBy != nil || row.AcknowledgedAt == nil {
+		t.Errorf("the confirmed entry came back as %+v", row)
+	}
+	// Without its statement it goes, and the history keeps it.
+	_, err = b.svc.UndoImport(t.Context(), b.uid, *may.JobID)
+	b.ok(err)
+	b.is("opening 04-03 1100, total 1000")
+	if row := find(); row.DeletedBy == nil || *row.DeletedBy != model.DeletedByImportUndo {
+		t.Errorf("the withdrawn entry is %+v", row)
+	}
+}
+
 // A payment made just before the close can be on the next statement.
 func TestStatementBalances_PaymentOnItsWay(t *testing.T) {
 	files := []statementFile{

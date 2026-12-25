@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -156,13 +157,8 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		}
 		if settled {
 			// What only this statement called for goes with it.
-			for _, t := range b.Rows {
-				if t.Source == "system" && t.CausedByObservationID != nil && stated[*t.CausedByObservationID] {
-					touched[t.AssetID] = true
-					if err := ts.db.Unscoped().Where("id=? AND user_id=?", t.ID, uid).Delete(&model.Transaction{}).Error; err != nil {
-						return err
-					}
-				}
+			if err := dropEntries(ctx, ts.db, uid, slices.Collect(maps.Keys(stated)), model.DeletedByImportUndo); err != nil {
+				return err
 			}
 		}
 		if err := repository.NewBalanceObservationRepository(ts.db).DeleteByImportJob(ctx, uid, jobID); err != nil {

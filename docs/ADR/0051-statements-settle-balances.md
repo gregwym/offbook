@@ -24,7 +24,7 @@ A CSV export often shows the balance after each line. It was read past.
 
 **The preview shows all of it**: the balance before and after, the opening and each adjustment that is added, changed or removed. There is nothing to choose.
 
-**What the owner confirmed is set aside, not lost.** An adjustment confirmed before, inside a period that a statement now closes, gives way to the one of that period. It is kept as a deleted entry (`deleted_by = 'statement'`) and counts again when the statement goes.
+**What the owner confirmed is set aside, not lost.** An adjustment confirmed before, inside a period that a statement now closes, stays when it is the one the period needs. Otherwise it gives way. It is kept as a deleted entry (`deleted_by = 'statement'`) and counts again when it fits or the statement goes.
 
 ## Alternatives
 

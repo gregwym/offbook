@@ -202,17 +202,29 @@ type balancePlan struct {
 	adjustments []balanceEntry
 }
 
-// written reports whether settling wrote this adjustment. A statement's own
-// adjustment counts too when an earlier version asked the owner first.
+// written reports whether settling wrote this adjustment. The others are the
+// owner's: each was confirmed.
 func (b *balanceBook) written(t model.Transaction) bool {
-	if t.Kind != model.KindAdjustment || t.Source != "system" || t.CausedByObservationID == nil {
-		return false
+	return t.Kind == model.KindAdjustment && t.Source == "system" && t.Description != nil && *t.Description == adjustmentDescription
+}
+
+// standing finds the confirmed adjustments that are what the plan asks for.
+// They stay, and settling writes none next to them.
+func (b *balanceBook) standing(p *balancePlan) map[int64]balanceEntry {
+	out := map[int64]balanceEntry{}
+	if p == nil {
+		return out
 	}
-	cause := *t.CausedByObservationID
-	if b.anchor != nil && cause == b.anchor.ObservationID {
-		return t.Description != nil && *t.Description == adjustmentDescription
+	derived := b.derived()
+	for _, e := range p.adjustments {
+		for _, t := range b.rows {
+			if derived(t) && !b.written(t) && dayOf(t.TransactionDate) == dayOf(e.day) && t.Amount.Equal(e.amount) {
+				out[t.ID] = e
+				break
+			}
+		}
 	}
-	return slices.ContainsFunc(b.reports, func(o model.AccountBalanceObservation) bool { return o.ID == cause && statementClosing(o) })
+	return out
 }
 
 // derived reports whether the plan takes the place of an adjustment: one that
@@ -483,12 +495,19 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 	for _, e := range p.adjustments {
 		wanted[e.report] = e
 	}
+	for _, e := range b.standing(p) {
+		delete(wanted, e.report)
+	}
 	for i := range b.rows {
 		t := &b.rows[i]
 		if !b.written(*t) {
 			continue
 		}
-		if e, ok := wanted[*t.CausedByObservationID]; ok {
+		var cause int64
+		if t.CausedByObservationID != nil {
+			cause = *t.CausedByObservationID
+		}
+		if e, ok := wanted[cause]; ok {
 			delete(wanted, e.report)
 			err = put(t, e)
 		} else {
@@ -510,11 +529,12 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 
 // setAside takes the adjustments out of the ledger that the plan replaces and
 // the owner confirmed, and brings back those it no longer replaces.
-func (b *balanceBook) setAside(ctx context.Context, db *gorm.DB) error {
-	derived := b.derived()
+func (b *balanceBook) setAside(ctx context.Context, db *gorm.DB, p *balancePlan) error {
+	derived, standing := b.derived(), b.standing(p)
 	for i := range b.rows {
 		t := &b.rows[i]
-		aside := derived(*t) && !b.written(*t)
+		_, stands := standing[t.ID]
+		aside := derived(*t) && !b.written(*t) && !stands
 		if t.DeletedAt.Valid == aside {
 			continue
 		}
@@ -542,12 +562,13 @@ func RefreshBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) err
 		if err != nil {
 			return err
 		}
-		if p := b.plan(); p != nil {
+		p := b.plan()
+		if p != nil {
 			if err := b.write(ctx, tx, p); err != nil {
 				return err
 			}
 		}
-		if err := b.setAside(ctx, tx); err != nil {
+		if err := b.setAside(ctx, tx, p); err != nil {
 			return err
 		}
 	}
@@ -604,6 +625,18 @@ func renoteBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) erro
 	return b.saveNote(ctx, tx, old.ID)
 }
 
+// dropEntries removes what only these reports called for. An adjustment that
+// the owner confirmed stays in the history as a deleted entry.
+func dropEntries(ctx context.Context, tx *gorm.DB, uid int64, reports []int64, by string) error {
+	caused := func() *gorm.DB {
+		return tx.WithContext(ctx).Unscoped().Where("user_id = ? AND caused_by_observation_id IN ? AND source = 'system'", uid, reports)
+	}
+	if err := caused().Where("kind <> ? OR description = ?", model.KindAdjustment, adjustmentDescription).Delete(&model.Transaction{}).Error; err != nil {
+		return err
+	}
+	return caused().Model(&model.Transaction{}).Updates(map[string]any{"deleted_at": time.Now().UTC(), "deleted_by": by}).Error
+}
+
 // RemoveReport deletes a balance report and what followed from it alone.
 func RemoveReport(ctx context.Context, tx *gorm.DB, uid int64, o model.AccountBalanceObservation) error {
 	settled, err := Settled(ctx, tx, uid, o.AccountID, o.AssetID)
@@ -611,9 +644,7 @@ func RemoveReport(ctx context.Context, tx *gorm.DB, uid int64, o model.AccountBa
 		return err
 	}
 	if settled && o.Source == "statement" {
-		if err := tx.WithContext(ctx).Unscoped().
-			Where("user_id = ? AND caused_by_observation_id = ? AND source = 'system'", uid, o.ID).
-			Delete(&model.Transaction{}).Error; err != nil {
+		if err := dropEntries(ctx, tx, uid, []int64{o.ID}, model.DeletedByUser); err != nil {
 			return err
 		}
 	}
