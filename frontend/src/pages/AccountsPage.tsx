@@ -27,8 +27,8 @@ import { type Account, accountTypeLabel, isLiabilityType } from '../types/accoun
 type CreatedAccount = { id: number; name: string }
 
 // One grid for the head and every row. In a narrow list each row is its own
-// grid: the name and the balance, and a line below when something needs notice.
-// Sharing is then on the account's own page.
+// grid: the name and the balance, and a line below for sharing and for a
+// connection that needs notice.
 const ALONE = '@3xl:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]'
 const SHARING = '@3xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_auto_minmax(0,1fr)_auto]'
 const ROW = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-3.5 md:px-5 @3xl:col-span-full @3xl:grid-cols-subgrid @3xl:gap-x-5'
@@ -189,6 +189,7 @@ function AccountRow({ account: a, institution, householdId, onSelect }: {
   // connection says already.
   // Cards and loans stand under a heading that names their kind.
   const about = [institution === 'Manual' ? null : institution, isLiabilityType(a.account_type) ? null : accountTypeLabel(a.account_type), a.last_four ? `••${a.last_four}` : null]
+  const notice = needsNotice(a)
   return (
     // The name's link covers the row; the other controls lie above it.
     <div role="row" className={`relative border-t border-line py-3 hover:bg-canvas ${ROW}`}>
@@ -204,14 +205,14 @@ function AccountRow({ account: a, institution, householdId, onSelect }: {
           <div className="text-xs text-sub wrap-anywhere">{about.filter(Boolean).join(' · ')}</div>
         </div>
       </div>
-      <div className={`contents ${needsNotice(a) ? '@max-3xl:col-span-full @max-3xl:row-start-2 @max-3xl:relative @max-3xl:z-1 @max-3xl:ml-12 @max-3xl:mt-1.5 @max-3xl:flex @max-3xl:justify-self-start' : '@max-3xl:hidden'}`}>
-        <div role="cell" className="relative z-1 flex flex-wrap items-center gap-1.5 justify-self-start">
+      <div className={`contents ${notice || householdId != null ? '@max-3xl:col-span-full @max-3xl:row-start-2 @max-3xl:relative @max-3xl:z-1 @max-3xl:ml-12 @max-3xl:mt-1.5 @max-3xl:flex @max-3xl:flex-wrap @max-3xl:items-center @max-3xl:gap-1.5 @max-3xl:justify-self-start' : '@max-3xl:hidden'}`}>
+        <div role="cell" className={`relative z-1 flex flex-wrap items-center gap-1.5 justify-self-start ${notice ? '' : '@max-3xl:hidden'}`}>
           {!a.is_active && <span className="badge">Inactive</span>}
           {a.needs_attention && <AttentionLink account={a} />}
           {a.last_sync_status === null ? <span className="badge">Manual</span> : <SyncStatusPill account={a} />}
         </div>
         {householdId != null && (
-          <div role="cell" className="relative z-1 @max-3xl:hidden"><AccountVisibilityChip accountID={a.id} householdID={householdId} /></div>
+          <div role="cell" className="relative z-1"><AccountVisibilityChip accountID={a.id} householdID={householdId} /></div>
         )}
       </div>
       <div role="cell" className="flex items-center gap-2 justify-self-end text-right font-semibold text-ink @max-3xl:col-start-2 @max-3xl:row-start-1">

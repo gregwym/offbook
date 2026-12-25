@@ -87,8 +87,22 @@ test.describe('household insights spending month', () => {
     })
     await expectNoClipping(page, 'household insights last month')
 
-    await stepper.getByRole('button', { name: 'This month' }).click()
+    // A bar that stays picked leaves the way back to this month in reach.
+    const flow = page.getByRole('region', { name: 'Cash flow', exact: true })
+    await flow.getByRole('slider').press('Home')
+    await expectNoClipping(page, 'cash flow with a picked bar')
+    await page.screenshot({ path: testInfo.outputPath('cash-flow-picked.png') })
+    await flow.getByRole('button', { name: 'This month' }).click()
     await expect(totals(0)).toContainText('Spending$25.00')
+
+    // The account list changes what the household sees, on a phone too.
+    await page.goto('/accounts')
+    const joint = page.getByRole('row').filter({ hasText: 'HH Month Joint' })
+    await joint.getByRole('button', { name: 'Household visibility: Balance + transactions' }).click()
+    await expectNoClipping(page, 'accounts of a household')
+    await page.getByRole('menuitemradio', { name: 'Balance-only' }).click()
+    await expect(joint.getByRole('button', { name: 'Household visibility: Balance-only' })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('accounts-sharing.png'), fullPage: true })
   })
 })
 
