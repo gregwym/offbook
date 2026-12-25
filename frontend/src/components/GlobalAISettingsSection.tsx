@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getGlobalAISettings } from '../api/aiSettings'
+import { useFlash } from '../hooks/useFlash'
 import type { GlobalAISettings } from '../types/aiSettings'
 import { ClassificationSample } from './ai-settings/ClassificationSample'
 import { ConnectionsPanel } from './ai-settings/ConnectionsPanel'
@@ -14,7 +15,7 @@ import { SettingsCard } from './settings/SettingsCard'
 export function GlobalAISettingsSection() {
   const [settings, setSettings] = useState<GlobalAISettings | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, showNotice] = useFlash<string>(3500)
   const { catalogs, load } = useModelCatalogs()
 
   const refresh = useCallback(() => getGlobalAISettings()
@@ -25,8 +26,7 @@ export function GlobalAISettingsSection() {
   const run: RunSave = async (save, done) => {
     await save()
     await refresh()
-    setNotice(done)
-    window.setTimeout(() => setNotice(null), 3500)
+    showNotice(done)
   }
 
   return (

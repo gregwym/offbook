@@ -1,12 +1,14 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
-import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
+import { randomBytes } from 'node:crypto'
+import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
 // The user reads what stands out in the period and follows each line down to
 // the transactions and back (#1098). A period without anything unusual says
-// nothing. Throwaway user; desktop and mobile.
+// nothing. On a phone the first screen still holds net worth and cash flow, also
+// with a bank that needs a new sign-in and on a short phone. Throwaway user; desktop and mobile.
 
 test('each line of the summary leads to what is behind it, and back', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
@@ -29,6 +31,15 @@ test('each line of the summary leads to what is behind it, and back', async ({ p
   await spend(1, 9, '80.00', travel)
   await spend(1, 12, '450.00', groceries)
   await call(cookie, 'POST', '/budgets', { category_id: groceries.id, period: 'monthly', amount: '400.00' })
+  const bank = `qa-stands-out-${randomBytes(6).toString('hex')}`
+  await withQAClient(async (client) => {
+    await client.query(
+      `INSERT INTO plaid_items (user_id, plaid_item_id, access_token_enc, institution_name, status, last_sync_status, last_synced_at)
+       VALUES ($1, $2, '\\x00'::bytea, 'QA Reauth Bank', 'active', 'reauth_required', NOW() - INTERVAL '2 days')`,
+      [user.id, bank],
+    )
+    await client.query('UPDATE accounts SET plaid_item_id = $1 WHERE id = $2', [bank, account])
+  })
 
   await signIn(page, user.email, user.password)
   const main = page.getByRole('main')
@@ -38,6 +49,22 @@ test('each line of the summary leads to what is behind it, and back', async ({ p
   await choosePeriod(page, 'Last month')
   await expect(lines.getByRole('listitem')).toHaveCount(2)
   await expectNoClipping(page, 'insights with a summary')
+  if (testInfo.project.name === 'mobile-chromium') {
+    await expect(page.getByRole('status').filter({ hasText: 'QA Reauth Bank' })).toBeVisible()
+    const spent = await page.getByRole('region', { name: 'Cash flow', exact: true }).getByText('$650.00', { exact: true }).boundingBox()
+    const bar = await page.getByRole('navigation').filter({ visible: true }).boundingBox()
+    expect(spent!.y + spent!.height, 'cash flow is above the bottom bar').toBeLessThanOrEqual(bar!.y)
+    // The smallest phones show both figures first, then what stands out.
+    const size = page.viewportSize()!
+    await page.setViewportSize({ width: 375, height: 667 })
+    const bottom = async (box: Locator) => { const b = await box.boundingBox(); return b!.y + b!.height }
+    const net = page.getByRole('region', { name: 'Cash flow', exact: true }).getByText('−$650.00', { exact: true })
+    await expect.poll(async () => await bottom(net) <= (await page.getByRole('navigation').filter({ visible: true }).boundingBox())!.y, 'net cash flow on a short phone').toBe(true)
+    await expect(page.getByRole('region', { name: 'Net worth', exact: true })).toBeInViewport()
+    expect(await bottom(net)).toBeLessThan((await lines.boundingBox())!.y)
+    await testInfo.attach('short-phone', { body: await page.screenshot(), contentType: 'image/png' })
+    await page.setViewportSize(size)
+  }
   await testInfo.attach(`${testInfo.project.name}-what-stands-out`, { body: await page.screenshot(), contentType: 'image/png' })
 
   await test.step('less spent, down to the transactions', async () => {

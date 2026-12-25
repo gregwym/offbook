@@ -8,6 +8,7 @@ import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
 import { TimeAgo } from '../components/TimeAgo'
 import { createInvite, removeMember, updateMemberRole } from '../api/households'
+import { useFlash } from '../hooks/useFlash'
 import { useAuthStore } from '../store/authStore'
 import { useHouseholdStore } from '../store/householdStore'
 import { useScopeStore } from '../store/scopeStore'
@@ -129,7 +130,7 @@ function InviteModal({ onClose }: { onClose: () => void }) {
   const [role, setRole] = useState<HouseholdRole>('contributor')
   const [invite, setInvite] = useState<CreateInviteResult | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copied, showCopied] = useFlash<boolean>(1500)
   const [error, setError] = useState<string | null>(null)
 
   const create = async () => {
@@ -148,8 +149,7 @@ function InviteModal({ onClose }: { onClose: () => void }) {
     if (!invite) return
     try {
       await navigator.clipboard.writeText(invite.token)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
+      showCopied(true)
     } catch {
       // Clipboard API unavailable in non-secure contexts — manual select still works.
     }

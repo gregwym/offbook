@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* A phone whose first screen has no room for everything above the figures. */
+@custom-variant short (@media (width < 46rem) and (height < 51rem));
 
 @font-face {
   font-family: Inter;

@@ -52,7 +52,8 @@ export function InsightsPage() {
 
   return (
     <>
-      <PageHeader title="Insights" sub={started && chosen.label}>
+      {/* A phone names these days in the picker only, except the ones picked by hand. */}
+      <PageHeader title="Insights" sub={started && <span className={choice.key === 'custom' ? undefined : 'max-md:hidden'}>{chosen.label}</span>}>
         {started && picker}
         {(needsPrices || needsHistory) && (
           <RefreshPricesButton onRefreshed={(incomplete) => {
@@ -91,9 +92,10 @@ function Cards({ data, view, picker, reload }: { data: InsightsData; view: Perio
   const spending = { data, view, tab, onTab: (next: SpendingView) => write({ spending: next === 'categories' ? undefined : next }) }
   return (
     <>
-      <div className="grid gap-4 lg:gap-5">
+      <div className="grid gap-3 md:gap-4 lg:gap-5">
         <Summary data={data} view={view} onCompare={(id) => write({ detail: 'compare', category: String(id ?? 'none') })} onUpcoming={() => open('upcoming')} />
-        <div className="grid gap-4 *:min-w-0 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
+        {/* A short phone shows both figures first, then what stands out. */}
+        <div className="grid gap-3 *:min-w-0 short:contents short:*:nth-[-n+2]:order-first md:gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
           <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
           <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
           <SpendingCard {...spending} onOpen={() => open('spending')} />
@@ -103,7 +105,7 @@ function Cards({ data, view, picker, reload }: { data: InsightsData; view: Perio
           <h2 className="text-xl font-semibold tracking-[-0.03em]">Today</h2>
           <span className="text-xs text-sub"><DateDisplay value={todayISO()} hideYearWhenCurrent={false} /></span>
         </div>
-        <div className="grid gap-4 *:min-w-0 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
+        <div className="grid gap-3 *:min-w-0 md:gap-4 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
           <AllocationCard data={data} onOpen={() => open('allocation')} />
           <RecurringCard data={data} retry={reload} onOpen={() => open('recurring')} />
           <GoalsCard data={data} />

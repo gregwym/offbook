@@ -11,10 +11,11 @@ export function ChartTip({ title, value, note }: { title: string; value: ReactNo
   )
 }
 
-// ChartBox sizes a chart: a height, or the room its card has left. The drawing
-// is hidden from screen readers; the Reader over it says the values.
-export function ChartBox({ height, children }: { height?: number; children: ReactNode }) {
+// ChartBox sizes a chart: a height, or the room its card has left and at least
+// as much as `least` says. The drawing is hidden from screen readers; the
+// Reader over it says the values.
+export function ChartBox({ height, least = 'min-h-45', children }: { height?: number; least?: string; children: ReactNode }) {
   const box = 'w-full select-none [&_.recharts-surface]:outline-none'
   if (height) return <div aria-hidden="true" className={box} style={{ height }}>{children}</div>
-  return <div aria-hidden="true" className={`relative min-h-45 flex-1 ${box}`}><div className="absolute inset-0">{children}</div></div>
+  return <div aria-hidden="true" className={`relative ${least} flex-1 ${box}`}><div className="absolute inset-0">{children}</div></div>
 }
