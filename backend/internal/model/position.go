@@ -26,6 +26,9 @@ type Position struct {
 	// BalanceUnconfirmed marks a current projection backed only by imported
 	// activity whose starting or current balance was never confirmed.
 	BalanceUnconfirmed bool `gorm:"->;-:migration" json:"-"`
+	// UnitsDiffer marks a current projection where the bank last reported other
+	// units than the ledger holds, so its cost may belong to those.
+	UnitsDiffer bool `gorm:"->;-:migration" json:"-"`
 }
 
 func (Position) TableName() string { return "positions" }

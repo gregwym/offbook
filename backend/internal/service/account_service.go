@@ -508,6 +508,19 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 	return nil
 }
 
+// tradedCost is what the entries say the units in the ledger cost, or nil when
+// they don't say it for every unit.
+func tradedCost(ctx context.Context, db *gorm.DB, userID, accountID, assetID, primaryAssetID int64) (*decimal.Decimal, error) {
+	result, err := valuation.Recompute(ctx, repository.NewTransactionRepository(db), repository.NewPriceRepository(db), userID, accountID, assetID, primaryAssetID)
+	if err != nil {
+		return nil, fmt.Errorf("cost of asset %d: %w", assetID, err)
+	}
+	if !result.HasCostBasis {
+		return nil, nil
+	}
+	return &result.CostBasis, nil
+}
+
 func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r *AccountResponse) error {
 	if s.valuationSvc == nil {
 		r.UnpricedAssets = []UnpricedAsset{}
@@ -564,9 +577,15 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 				price := priced.Value.DivRound(p.Quantity, 8)
 				detail.Price = &price
 			}
-			if p.CostBasis != nil && primary == r.PrimaryQuoteAssetID {
-				gain := priced.Value.Sub(*p.CostBasis)
-				detail.Cost, detail.Gain = p.CostBasis, &gain
+			cost := p.CostBasis
+			if p.UnitsDiffer {
+				if cost, err = tradedCost(ctx, s.db, userID, r.ID, a.ID, primary); err != nil {
+					return err
+				}
+			}
+			if cost != nil && primary == r.PrimaryQuoteAssetID {
+				gain := priced.Value.Sub(*cost)
+				detail.Cost, detail.Gain = cost, &gain
 			}
 		}
 		switch {

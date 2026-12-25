@@ -229,7 +229,8 @@ units in place, which made the gain look too large. Now:
   the holding is sold out.
 - Saving a new quantity without a cost clears the old cost.
 - A cost from the bank counts only when it is in the owner's primary currency and
-  for as many units as the ledger holds.
+  for as many units as the ledger holds. For other units, the recorded purchases
+  give the cost if they cover every unit.
 - A reported cost of 0 is a cost; one the bank leaves out is unknown.
 - Undoing a trade puts the bank's cost back when the units are the same again.
 - A holding the bank reports in several parts shows no cost: the page counts the

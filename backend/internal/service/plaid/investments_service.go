@@ -78,6 +78,10 @@ func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB
 			if err := tx.WithContext(ctx).Model(&model.Position{}).Where("account_id = ? AND asset_id = ?", key.accountID, key.assetID).Update("cost_basis", nil).Error; err != nil {
 				return fmt.Errorf("plaid: clear cost: %w", err)
 			}
+			// The entries may still say what every unit cost.
+			if _, err := service.RefreshTraded(ctx, tx, userID, key.accountID, key.assetID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
