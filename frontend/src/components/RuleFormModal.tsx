@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { listAccounts } from '../api/accounts'
 import { previewDraftRule } from '../api/categorizationRules'
@@ -10,6 +10,7 @@ import type { Account } from '../types/account'
 import type { TagCount } from '../types/transaction'
 import type { Category } from '../types/category'
 import { CategoryPicker } from './CategoryPicker'
+import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
 import { NewCategoryDialog } from './NewCategoryDialog'
 import {
@@ -81,13 +82,11 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
   // transaction tag editor; the user's existing tags are one-tap suggestions.
   const [tagsText, setTagsText] = useState((rule?.add_tags ?? defaults?.add_tags ?? []).join(', '))
   const [knownTags, setKnownTags] = useState<TagCount[]>([])
-  useEffect(() => {
-    let live = true
-    listTransactionTags()
-      .then((t) => { if (live) setKnownTags(t) })
-      .catch(() => {})
-    return () => { live = false }
-  }, [])
+  const [tagsFailed, setTagsFailed] = useState(false)
+  const loadTags = useCallback(() => listTransactionTags()
+    .then((read) => { setKnownTags(read); setTagsFailed(false) })
+    .catch(() => setTagsFailed(true)), [])
+  useEffect(() => { void loadTags() }, [loadTags])
   const parsedTags = mergeTags([], tagsText, knownTags)
   const ruleTags = parsedTags.next ?? []
   // Stable string form of ruleTags for the preview effect's dependencies.
@@ -96,14 +95,12 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
   const addSuggestion = (name: string) => setTagsText((cur) => (cur.trim() ? `${cur.trim().replace(/,$/, '')}, ${name}` : name))
   // Optional conditions (#550): one account, and a band of |amount|.
   const [accountID, setAccountID] = useState<number | ''>(rule?.account_id ?? defaults?.account_id ?? '')
-  const [accounts, setAccounts] = useState<Account[]>([])
-  useEffect(() => {
-    let live = true
-    listAccounts({ limit: 200 })
-      .then(({ items }) => { if (live) setAccounts(items) })
-      .catch(() => {})
-    return () => { live = false }
-  }, [])
+  const [accounts, setAccounts] = useState<Account[] | null>(null)
+  const [accountsFailed, setAccountsFailed] = useState(false)
+  const loadAccounts = useCallback(() => listAccounts({ limit: 200 })
+    .then(({ items }) => { setAccounts(items); setAccountsFailed(false) })
+    .catch(() => setAccountsFailed(true)), [])
+  useEffect(() => { void loadAccounts() }, [loadAccounts])
   const [amountMinText, setAmountMinText] = useState(trimDecimal(rule?.amount_min))
   const [amountMaxText, setAmountMaxText] = useState(trimDecimal(rule?.amount_max))
   const amountMin = amountMinText.trim().replace(/[$,]/g, '')
@@ -308,14 +305,15 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
               onChange={(e) => setAccountID(e.target.value === '' ? '' : Number(e.target.value))}
             >
               <option value="">Any account</option>
-              {accounts.map((a) => (
+              {accounts?.map((a) => (
                 <option key={a.id} value={a.id}>{a.name}</option>
               ))}
-              {accountID !== '' && accounts.length > 0 && !accounts.some((a) => a.id === accountID) && (
-                <option value={accountID}>Deleted account</option>
+              {accountID !== '' && !accounts?.some((a) => a.id === accountID) && (
+                <option value={accountID}>{accounts ? 'Deleted account' : 'The chosen account'}</option>
               )}
             </select>
           </Field>
+          {accountsFailed && <LoadFailed what="your accounts" retry={() => void loadAccounts()} />}
           <div className="mt-3">
             <span id="rule-amount-label" className="field-label mb-1 block">Amount between</span>
             <div className="flex items-center gap-2" role="group" aria-labelledby="rule-amount-label">
@@ -377,6 +375,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
             aria-describedby="rule-add-tags-help"
           />
           {tagsError && <span role="alert" className="mt-1 block text-xs text-loss">{tagsError}</span>}
+          {tagsFailed && <LoadFailed what="your tags" retry={() => void loadTags()} />}
           {tagSuggestions.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1.5">
               {tagSuggestions.map((s) => (

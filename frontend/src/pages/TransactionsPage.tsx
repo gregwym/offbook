@@ -5,6 +5,7 @@ import { listTransactionTags } from '../api/transactions'
 import { DeleteTransactionDialog } from '../components/DeleteTransactionDialog'
 import { EditDetailsModal } from '../components/EditDetailsModal'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
+import { LoadFailed } from '../components/LoadFailed'
 import { NewCategoryDialog } from '../components/NewCategoryDialog'
 import { OrganizeTransactions } from '../components/organize/OrganizeTransactions'
 import { PageHeader } from '../components/PageHeader'
@@ -66,22 +67,31 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     transactions, total, spendTotal, loading, error, filter, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
   } = useStore(store)
-  const { accounts: allAccounts, fetch: fetchAccounts } = useAccountsStore()
+  const { accounts: allAccounts, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
   const scopedAccount = scope?.account
   const accounts = useMemo(() => scopedAccount ? [scopedAccount] : allAccounts, [allAccounts, scopedAccount])
-  const { categories, fetch: fetchCategories } = useCategoriesStore()
+  const { categories, fetch: fetchCategories, error: categoriesError } = useCategoriesStore()
   const { rules, fetch: fetchRules, create: createRule } = useRulesStore()
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
   const [tags, setTags] = useState<TagCount[]>([])
+  const [tagsFailed, setTagsFailed] = useState(false)
   const refreshTags = useCallback(() => {
-    void listTransactionTags().then(setTags).catch(() => { /* the tag filter stays empty */ })
+    void listTransactionTags()
+      .then((read) => { setTags(read); setTagsFailed(false) })
+      .catch(() => setTagsFailed(true))
   }, [])
-  useEffect(() => {
+  const loadChoices = useCallback(() => {
     refreshTags()
     if (!scopedAccount) void fetchAccounts()
     void fetchCategories()
     void fetchRules()
   }, [fetchAccounts, fetchCategories, fetchRules, refreshTags, scopedAccount])
+  useEffect(loadChoices, [loadChoices])
+  const missing = [
+    !scopedAccount && accountsError && 'your accounts',
+    categoriesError && 'your categories',
+    tagsFailed && 'your tags',
+  ].filter((name) => typeof name === 'string')
 
   const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, categories, remembered: filter, apply: setFilter })
   const { focusID } = filters
@@ -239,6 +249,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           {error}{scope && <> <button type="button" className="min-h-10 font-medium underline" onClick={reload}>Try again</button></>}
         </div>
       )}
+      {missing.length > 0 && <div className="mb-4"><LoadFailed what={missing.join(' and ')} retry={loadChoices} /></div>}
       {filters.spending && <SpendingBanner filters={filters} total={total} spendTotal={spendTotal} />}
       {focusID != null && (
         <div className="note note-info mb-4 flex flex-wrap items-center gap-2">

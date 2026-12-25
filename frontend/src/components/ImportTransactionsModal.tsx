@@ -10,6 +10,7 @@ import type { GlobalAISettings } from '../types/aiSettings'
 import type { ColumnMapping, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport } from '../types/transaction'
 import type { PickerCategory } from './CategoryPicker'
 import { ImportDecisions } from './ImportDecisions'
+import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
 import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices'
@@ -59,6 +60,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const [review, setReview] = useState<ImportReview>({})
   const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
   const [categories, setCategories] = useState<PickerCategory[]>([])
+  const [categoriesFailed, setCategoriesFailed] = useState(false)
   const [job, setJob] = useState<ImportJob | null>(null)
   const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit' | 'discard'>(false)
   const [error, setError] = useState<string | null>(null)
@@ -98,15 +100,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
   useEffect(() => { void loadAISettings() }, [loadAISettings])
 
-  useEffect(() => {
-    let cancelled = false
-    listCategories()
-      .then((list) => {
-        if (!cancelled) setCategories(list.map((c) => ({ id: c.id, name: c.name, parent_id: c.parent_id })))
-      })
-      .catch(() => { /* category choices stay unavailable; import still works */ })
-    return () => { cancelled = true }
-  }, [])
+  const loadCategories = useCallback(() => listCategories()
+    .then((list) => {
+      setCategories(list.map((c) => ({ id: c.id, name: c.name, parent_id: c.parent_id })))
+      setCategoriesFailed(false)
+    })
+    .catch(() => setCategoriesFailed(true)), [])
+  useEffect(() => { void loadCategories() }, [loadCategories])
 
   useEffect(() => {
     if (!accountID) return
@@ -477,6 +477,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             <StatementChecks issues={preview.statement?.issues ?? []} />
           </>}
           <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />
+          {categoriesFailed && <LoadFailed what="your categories" retry={() => void loadCategories()} />}
           <PreviewSummary
             result={preview}
             currency={account?.currency}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
@@ -951,6 +951,27 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const review = JSON.parse(seen[2].review) as Record<string, unknown>
     expect(review.version).toBe('v1')
     expect(review.row_categories).toBeUndefined()
+  })
+
+  it('says when the categories could not be read and offers them after a retry', async () => {
+    let down = true
+    server.use(
+      http.get(`${API}/categories`, () => down
+        ? new HttpResponse(null, { status: 500 })
+        : HttpResponse.json({ data: cardCategories, total: cardCategories.length })),
+      http.post(`${API}/imports`, () => previewResponse([coffeePurchase, refundNeeds])),
+    )
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const notice = (await screen.findByText('Couldn’t load your categories.')).closest('div')!
+    down = false
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText('Couldn’t load your categories.')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 3)' }))
+    expect(await screen.findByRole('option', { name: 'Shopping' })).toBeVisible()
   })
 
   it('imports money in without a category when none is chosen', async () => {
