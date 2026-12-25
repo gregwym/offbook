@@ -22,7 +22,7 @@ Open [Offbook](http://localhost:5173) to set up the first administrator. Check [
 
 ## Install on a phone
 
-Open your Offbook address in the phone's browser, then add it to the home screen. On an iPhone, use Safari: **Share**, then **Add to Home Screen**. On Android, use Chrome: **Add to Home screen** in the menu, which needs an HTTPS address. Offbook then opens full screen with its own icon. You may have to sign in there once, even if the browser is signed in. It still needs a connection to your server.
+Open your Offbook address in the phone's browser, then add it to the home screen. On an iPhone, use Safari: **Share**, then **Add to Home Screen**, and leave **Open as Web App** on if it is shown. On Android, use Chrome: **Add to Home screen** in the menu, which needs an HTTPS address. Offbook then opens full screen with its own icon. You may have to sign in there once, even if the browser is signed in. It still needs a connection to your server.
 
 ## Import bank and credit card transactions
 
