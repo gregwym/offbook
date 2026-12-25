@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -27,7 +29,6 @@ func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/cash-flow", h.CashFlow)
 	g.GET("/dashboard/net-worth", h.NetWorth)
 	g.GET("/dashboard/allocation", h.Allocation)
-	g.GET("/dashboard/category-trend", h.CategoryTrend)
 	g.GET("/dashboard/top-merchants", h.TopMerchants)
 	g.GET("/dashboard/recurring", h.Recurring)
 	g.GET("/dashboard/accounts", h.Accounts)
@@ -106,30 +107,6 @@ func readFromToParams(c *gin.Context) (from, to time.Time, ok bool) {
 	return from, to, true
 }
 
-// CategoryTrend handles ?months=6&month=YYYY-MM (months default 6, capped
-// at 36) — the month-over-month category spending trend (#367). month
-// anchors the window's last month (#611); omitted = the current month.
-func (h *DashboardHandler) CategoryTrend(c *gin.Context) {
-	book, ok := h.books.read(c)
-	if !ok {
-		return
-	}
-	months := readMonthsParam(c, 6, service.MaxDashboardTrendMonths)
-	if months < 0 {
-		return
-	}
-	through, ok := readMonthParam(c)
-	if !ok {
-		return
-	}
-	items, err := h.svc.CategoryTrend(c.Request.Context(), book, through, months)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
-}
-
 // TopMerchants handles ?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=10. Bounds
 // default to the current calendar month; limit defaults to 10, capped at 50.
 func (h *DashboardHandler) TopMerchants(c *gin.Context) {
@@ -175,42 +152,26 @@ func (h *DashboardHandler) Recurring(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
 }
 
-// CashFlow handles ?months=12&month=YYYY-MM. Cap to a sane upper bound to
-// keep the query bounded. month anchors the window's last month (#609);
-// omitted = the current month.
-func (h *DashboardHandler) CashFlow(c *gin.Context) {
-	book, ok := h.books.read(c)
+// CashFlow handles ?from=YYYY-MM-DD&to=YYYY-MM-DD&interval=month: income and
+// spending of each step.
+func (h *DashboardHandler) CashFlow(c *gin.Context) { overTime(c, h.books, h.svc.CashFlow) }
+
+// NetWorth handles the same days and interval: net worth at the end of each
+// step.
+func (h *DashboardHandler) NetWorth(c *gin.Context) { overTime(c, h.books, h.svc.NetWorth) }
+
+// overTime answers with a report over [from, to), exclusive, in steps of a day,
+// week, month or quarter. All three are required.
+func overTime[T any](c *gin.Context, books Books, read func(context.Context, repository.Book, service.Span) ([]T, error)) {
+	book, ok := books.read(c)
 	if !ok {
 		return
 	}
-	months := readMonthsParam(c, 12, service.MaxDashboardTrendMonths)
-	if months < 0 {
+	from, to, ok := readFromToParams(c)
+	if !ok {
 		return // handler already responded
 	}
-	through, ok := readMonthParam(c)
-	if !ok {
-		return
-	}
-	items, err := h.svc.CashFlow(c.Request.Context(), book, through, months)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
-}
-
-// NetWorth handles ?months=12&interval=month (same cap as CashFlow). The
-// interval is day, week or month.
-func (h *DashboardHandler) NetWorth(c *gin.Context) {
-	book, ok := h.books.read(c)
-	if !ok {
-		return
-	}
-	months := readMonthsParam(c, 12, service.MaxDashboardTrendMonths)
-	if months < 0 {
-		return
-	}
-	items, err := h.svc.NetWorth(c.Request.Context(), book, months, c.DefaultQuery("interval", service.EveryMonth))
+	items, err := read(c.Request.Context(), book, service.Span{From: from, To: to, Every: c.Query("interval")})
 	if invalid, ok := errors.AsType[*service.InputError](err); ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": invalid.Error(), "code": "INVALID_REQUEST"})
 		return
@@ -220,42 +181,6 @@ func (h *DashboardHandler) NetWorth(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
-}
-
-// readMonthParam parses a ?month=YYYY-MM anchor (#609, #611). Writes a 400
-// response and returns ok=false on a malformed or future month.
-// Without one it returns the zero time, which means the current month.
-func readMonthParam(c *gin.Context) (time.Time, bool) {
-	v := c.Query("month")
-	if v == "" {
-		return time.Time{}, true
-	}
-	through, err := time.Parse("2006-01", v)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "month must be YYYY-MM", "code": "INVALID_REQUEST"})
-		return time.Time{}, false
-	}
-	if through.After(time.Now().UTC()) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "month must not be in the future", "code": "INVALID_REQUEST"})
-		return time.Time{}, false
-	}
-	return through, true
-}
-
-func readMonthsParam(c *gin.Context, def, max int) int {
-	v := c.Query("months")
-	if v == "" {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "months must be a positive integer", "code": "INVALID_REQUEST"})
-		return -1
-	}
-	if n > max {
-		n = max
-	}
-	return n
 }
 
 // Summary handles GET /dashboard/summary.

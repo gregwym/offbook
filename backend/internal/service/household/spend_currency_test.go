@@ -10,6 +10,8 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -95,21 +97,45 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		return row
 	}
 
+	// trend is the one category of the book the current reader sees.
+	trend := func(t *testing.T, of repository.Book, months int) service.CategoryTrendItem {
+		t.Helper()
+		items, err := a.reports.CategoryTrend(t.Context(), of, time.Time{}, months)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("category trend: %+v, %v; want one category", items, err)
+		}
+		return items[0]
+	}
+	home := func(t *testing.T) repository.Book {
+		t.Helper()
+		of, err := a.households.Book(t.Context(), reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return of
+	}
+
 	check := func(t *testing.T, priced bool) {
+		own, shared := trend(t, repository.PersonalBook(reader), 1), trend(t, home(t), 1)
+		wantOwn, wantShared := "8", "28"
+		if !priced {
+			wantOwn, wantShared = "0", "20"
+		}
+		if own.ThisMonth != wantOwn || shared.ThisMonth != wantShared || own.Complete != priced || shared.Complete != priced {
+			t.Errorf("category trend: own %+v, shared %+v; want %s and %s, complete %t", own, shared, wantOwn, wantShared, priced)
+		}
 		for _, tc := range []struct {
 			path, field, want, partialWant, flag string
 			list                                 bool
 		}{
-			{"/dashboard/category-trend?months=1", "this_month", "8", "0", "complete", true},
 			{"/dashboard/top-merchants", "amount", "8", "0", "complete", true},
-			{"/dashboard/category-trend?scope=household&months=1", "this_month", "28", "20", "complete", true},
 			{"/dashboard/top-merchants?scope=household", "amount", "28", "20", "complete", true},
 			{"/dashboard/spend-by-category", "amount", "8", "0", "complete", true},
-			{"/dashboard/cash-flow?months=1", "outflow", "8", "0", "complete", true},
+			{"/dashboard/cash-flow?from=2001-01-01&to=2001-02-01&interval=month", "outflow", "8", "0", "complete", true},
 			{"/dashboard/summary", "spending", "8", "0", "flow_complete", false},
 			{"/dashboard/summary?scope=household", "spending", "28", "20", "flow_complete", false},
 			{"/dashboard/spend-by-category?scope=household", "amount", "28", "20", "complete", true},
-			{"/dashboard/cash-flow?scope=household&months=1", "outflow", "28", "20", "complete", true},
+			{"/dashboard/cash-flow?scope=household&from=2001-01-01&to=2001-02-01&interval=month", "outflow", "28", "20", "complete", true},
 			{"/budgets/summary?scope=household&month=2001-01", "spent_in_budgets", "28", "20", "spending_complete", false},
 			{"/budgets/spend?scope=household&on=2001-01-15", "spent", "28", "20", "spending_complete", true},
 			{"/budgets/summary?month=2001-01", "spent_in_budgets", "8", "0", "spending_complete", false},
@@ -182,7 +208,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			}
 		}
 		reader = member
-		for _, path := range []string{"/dashboard/summary?scope=household", "/budgets/summary?scope=household&month=2001-01", "/budgets/spend?scope=household&on=2001-01-15", "/dashboard/cash-flow?scope=household"} {
+		for _, path := range []string{"/dashboard/summary?scope=household", "/budgets/summary?scope=household&month=2001-01", "/budgets/spend?scope=household&on=2001-01-15", "/dashboard/cash-flow?scope=household&from=2001-01-01&to=2001-02-01&interval=month"} {
 			res := a.send(t, outsider, http.MethodGet, path, "")
 			if res.Code != http.StatusForbidden {
 				t.Errorf("outsider %s: HTTP %d %s", path, res.Code, res.Body.String())
@@ -224,11 +250,12 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	t.Run("household insight details use the household currency", func(t *testing.T) {
 		for _, id := range []int64{owner, member} {
 			reader = id
-			for path, field := range map[string]string{"/dashboard/category-trend?scope=household&months=1": "this_month", "/dashboard/top-merchants?scope=household": "amount"} {
-				row := read(t, path, true)
-				if string(row[field]) != `"2800"` || string(row["complete"]) != "true" {
-					t.Errorf("%s: %s=%s, complete=%s; want 2800 JPY and complete", path, field, row[field], row["complete"])
-				}
+			row := read(t, "/dashboard/top-merchants?scope=household", true)
+			if string(row["amount"]) != `"2800"` || string(row["complete"]) != "true" {
+				t.Errorf("top merchant %s, complete=%s; want 2800 JPY and complete", row["amount"], row["complete"])
+			}
+			if item := trend(t, home(t), 1); item.ThisMonth != "2800" || !item.Complete {
+				t.Errorf("category trend %+v; want 2800 JPY and complete", item)
 			}
 		}
 	})
@@ -269,15 +296,13 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			}
 		}
 		checkCarry("100", false)
-		trend := read(t, "/dashboard/category-trend?scope=household&months=2", true)
-		if string(trend["this_month"]) != `"28"` || string(trend["complete"]) != "false" {
-			t.Fatalf("historical gap must mark the comparison partial: %v", trend)
+		if item := trend(t, home(t), 2); item.ThisMonth != "28" || item.Complete {
+			t.Fatalf("historical gap must mark the comparison partial: %+v", item)
 		}
 		insertPrice(t, db, jpy, usd, "0.02", prior.Add(-time.Hour))
 		checkCarry("94", true)
-		trend = read(t, "/dashboard/category-trend?scope=household&months=2", true)
-		if string(trend["trailing_average"]) != `"6"` || string(trend["complete"]) != "true" {
-			t.Fatalf("prior month should now contribute 6 USD: %v", trend)
+		if item := trend(t, home(t), 2); item.TrailingAverage != "6" || !item.Complete {
+			t.Fatalf("prior month should now contribute 6 USD: %+v", item)
 		}
 		setCurrency(t, db, owner, jpy)
 		setCurrency(t, db, member, jpy)

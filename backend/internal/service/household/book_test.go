@@ -18,9 +18,16 @@ import (
 // reportPaths is every report of a book. A report added to DashboardHandler
 // belongs here too.
 var reportPaths = []string{
-	"/dashboard/summary", "/dashboard/accounts", "/dashboard/allocation", "/dashboard/net-worth",
-	"/dashboard/cash-flow", "/dashboard/spend-by-category", "/dashboard/category-trend",
+	"/dashboard/summary", "/dashboard/accounts", "/dashboard/allocation", "/dashboard/net-worth?" + testutil.LastMonths(3),
+	"/dashboard/cash-flow?" + testutil.LastMonths(3), "/dashboard/spend-by-category",
 	"/dashboard/top-merchants", "/dashboard/recurring", "/budgets/spend", "/budgets/summary",
+}
+
+func shared(path string) string {
+	if strings.Contains(path, "?") {
+		return path + "&scope=household"
+	}
+	return path + "?scope=household"
 }
 
 // Every report of a household covers the accounts its members share and no
@@ -66,6 +73,8 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	spend(partnerFull, "Partner market", food, 5)
 	spend(balanceOnly, "SECRET savings shop", secret, 111)
 	spend(private, "SECRET private shop", secret, 222)
+	create(t, db, &model.Transaction{UserID: partner, AccountID: balanceOnly.ID, AssetID: usd, Kind: model.KindFlow, Source: "manual",
+		Amount: decimal.NewFromInt(-111), TransactionDate: month.AddDate(-1, 0, 0)})
 	spend(outside, "SECRET outside shop", secret, 333)
 
 	limit := func(plans repository.PlanOwner, category *model.Category) {
@@ -79,7 +88,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	for _, reader := range []int64{owner, partner} {
 		for _, path := range reportPaths {
 			var ignored any
-			body := a.get(t, reader, path+"?scope=household", &ignored)
+			body := a.get(t, reader, shared(path), &ignored)
 			if strings.Contains(body, "SECRET") {
 				t.Errorf("%s names something that is not shared: %s", path, body)
 			}
@@ -94,6 +103,10 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		if summary.NetWorth != "1230" || summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 0 ||
 			summary.Spending != "15" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
 			t.Errorf("summary for %d: %+v", reader, summary)
+		}
+		// When a balance-only account began is a date of its transactions.
+		if first := month.AddDate(0, -3, 0).Format(time.DateOnly); summary.HistoryFrom == nil || *summary.HistoryFrom != first {
+			t.Errorf("history for %d starts %v, want %s", reader, summary.HistoryFrom, first)
 		}
 		var accounts []service.AccountBalance
 		a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)
@@ -117,7 +130,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 
 	loner := seedUser(t, db, "loner")
 	for _, path := range reportPaths {
-		if res := a.send(t, loner, http.MethodGet, path+"?scope=household", ""); res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "NO_HOUSEHOLD") {
+		if res := a.send(t, loner, http.MethodGet, shared(path), ""); res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "NO_HOUSEHOLD") {
 			t.Errorf("%s without a household: HTTP %d %s", path, res.Code, res.Body)
 		}
 	}

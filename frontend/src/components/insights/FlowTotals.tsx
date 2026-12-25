@@ -1,19 +1,17 @@
-import type { ReactNode } from 'react'
-import type { CashFlowMonth } from '../../types/dashboard'
+import type { FlowTotals as Totals } from '../../lib/cashFlow'
+import { subDecimal } from '../../lib/decimal'
 import { AmountDisplay } from '../AmountDisplay'
 
-type Totals = Pick<CashFlowMonth, 'inflow' | 'outflow' | 'net' | 'complete'>
-
-// FlowTotals are the figures of one month or quarter: the selected one, or the
-// one being read in the chart below.
-export function FlowTotals({ totals, label, reading = false, currency, children }: {
+// FlowTotals are the figures of the whole period, or of the bar being read in
+// the chart below. `before` is the period they are compared with.
+export function FlowTotals({ totals, label, reading = false, currency, before }: {
   totals: Totals
   label: string
   reading?: boolean
   currency?: string
-  // Stands at the end of the income and spending line.
-  children?: ReactNode
+  before?: { flow: Totals; label: string }
 }) {
+  const than = before?.flow.complete && totals.complete ? before : undefined
   return (
     <dl aria-label={`${label} totals`}>
       <div className="mt-1.5 flex flex-row-reverse items-baseline justify-end gap-2">
@@ -23,20 +21,21 @@ export function FlowTotals({ totals, label, reading = false, currency, children 
         </dd>
       </div>
       <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[0.8125rem]">
-        <Part label="Income" color="var(--color-income)" amount={totals.inflow} currency={currency} />
-        <Part label="Spending" color="var(--color-chart)" amount={totals.outflow} currency={currency} />
-        {children}
+        <Part label="Income" color="var(--color-income)" amount={totals.inflow} before={than?.flow.inflow} currency={currency} />
+        <Part label="Spending" color="var(--color-chart)" amount={totals.outflow} before={than?.flow.outflow} currency={currency} />
       </div>
-      {totals.complete === false && <p className="mt-2 text-xs text-warn">Partial totals. Transactions without an exchange rate on their date are excluded.</p>}
+      {than && <p className="mt-1 text-xs text-sub">Change from {than.label}</p>}
+      {!totals.complete && <p className="mt-2 text-xs text-warn">Partial totals. Transactions without an exchange rate on their date are excluded.</p>}
     </dl>
   )
 }
 
-function Part({ label, color, amount, currency }: { label: string; color: string; amount: string; currency?: string }) {
+function Part({ label, color, amount, before, currency }: { label: string; color: string; amount: string; before?: string; currency?: string }) {
   return (
     <div>
       <dt className="flex items-center gap-1.5 text-xs text-sub"><span className="dot" style={{ background: color }} />{label}</dt>
       <dd className="mt-0.5 text-[0.9375rem] font-semibold text-ink"><AmountDisplay amount={amount} currency={currency} /></dd>
+      {before != null && <dd className="text-xs text-sub"><AmountDisplay amount={subDecimal(amount, before)} currency={currency} showPlus /></dd>}
     </div>
   )
 }

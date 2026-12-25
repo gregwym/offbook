@@ -2,6 +2,7 @@ package mcptools
 
 import (
 	"context"
+	"time"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -20,6 +21,15 @@ type monthsInput struct {
 }
 
 func (in monthsInput) count() int { return min(max(in.Months, 0), service.MaxDashboardTrendMonths) }
+
+// cashFlowMonth is one month of reports.cash_flow. Month is its first day.
+type cashFlowMonth struct {
+	Complete bool   `json:"complete"`
+	Month    string `json:"month"`
+	Inflow   string `json:"inflow"`
+	Outflow  string `json:"outflow"`
+	Net      string `json:"net"`
+}
 
 type scopedDays struct {
 	scope
@@ -80,10 +90,15 @@ func (src Sources) reportViews() []View {
 			scope
 			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
 		}) ([]service.NetWorthPoint, error) {
-			return src.Dashboard.NetWorth(ctx, book, monthsInput{Months: in.Months}.count(), service.EveryMonth)
+			return src.Dashboard.NetWorth(ctx, book, src.Dashboard.LastMonths(time.Time{}, monthsInput{Months: in.Months}.count()))
 		}),
-		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CashFlowMonth, error) {
-			return src.Dashboard.CashFlow(ctx, book, day(in.To), in.count())
+		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]cashFlowMonth, error) {
+			steps, err := src.Dashboard.CashFlow(ctx, book, src.Dashboard.LastMonths(day(in.To), in.count()))
+			months := make([]cashFlowMonth, 0, len(steps))
+			for _, s := range steps {
+				months = append(months, cashFlowMonth{Complete: s.Complete, Month: s.From, Inflow: s.Inflow, Outflow: s.Outflow, Net: s.Net})
+			}
+			return months, err
 		}),
 		report(src, "reports.spending", "Spending by category. This month when no days are given.", func(ctx context.Context, book repository.Book, in scopedDays) ([]service.SpendByCategoryItem, error) {
 			from, until, err := in.period()

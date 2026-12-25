@@ -46,15 +46,18 @@ type CategorySpendItem struct {
 	Amount     decimal.Decimal
 }
 
-// CashFlowMonth is one row of the monthly cash-flow chart. Month is the
-// first-of-month timestamp (UTC). Inflow + Outflow are both positive;
-// Net = Inflow - Outflow.
-type CashFlowMonth struct {
+// CashFlow is income and spending, both positive. Complete is false when an
+// amount in it has no exchange rate for its day.
+type CashFlow struct {
 	Complete bool
-	Month    time.Time
 	Inflow   decimal.Decimal
 	Outflow  decimal.Decimal
-	Net      decimal.Decimal
+}
+
+// CashFlowDay is the CashFlow of one day.
+type CashFlowDay struct {
+	Day time.Time
+	CashFlow
 }
 
 // CategoryMonthAmount is one (category, month) bucket of the month-over-month
@@ -168,11 +171,11 @@ func (r *DashboardRepository) SpendByCategory(ctx context.Context, book Book, fr
 	return reportCategories(db, spendLines(db, book), from, to)
 }
 
-// CashFlowByMonth returns one row for each of the last `months` calendar
-// months ending with the one containing `through`. Quiet months are zero.
-func (r *DashboardRepository) CashFlowByMonth(ctx context.Context, book Book, through time.Time, months int) ([]CashFlowMonth, error) {
+// CashFlowByDay returns the days in [from, to) that have income or spending,
+// oldest first.
+func (r *DashboardRepository) CashFlowByDay(ctx context.Context, book Book, from, to time.Time) ([]CashFlowDay, error) {
 	db := r.db.WithContext(ctx)
-	return reportCashFlow(db, spendLines(db, book), through, months)
+	return reportCashFlow(db, spendLines(db, book), from, to)
 }
 
 // CategoryTrend is spending by (category, month) over the last `months`
@@ -371,6 +374,12 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 // nil when it has none. Averages skip the months before it (#692).
 func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (*time.Time, error) {
 	return r.transactionDate(ctx, book, "MIN(transaction_date) FILTER (WHERE kind = 'flow')")
+}
+
+// EarliestEntryDate is the day of the first ledger entry of any kind that the
+// book may show, or nil when there is none.
+func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, book Book) (*time.Time, error) {
+	return r.transactionDate(ctx, book, "MIN(transaction_date)")
 }
 
 // LatestTransactionDate is how far the book's data reaches, or nil when it is

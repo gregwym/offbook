@@ -44,12 +44,17 @@ type DashboardSummary struct {
 	NetWorthUnpriced []UnpricedAsset `json:"net_worth_unpriced"`
 	NetWorthCurrency string          `json:"net_worth_currency"`
 	// NetWorthPricesFrom is the date of the oldest price in the headline.
-	NetWorthPricesFrom *time.Time                      `json:"net_worth_prices_from,omitempty"`
-	Income             string                          `json:"income"`
-	Spending           string                          `json:"spending"`
-	AccountCount       int64                           `json:"account_count"`
-	TransactionCount   int64                           `json:"transaction_count"`
-	ByCategory         []DashboardCategorySpendingItem `json:"by_category"`
+	NetWorthPricesFrom *time.Time `json:"net_worth_prices_from,omitempty"`
+	Income             string     `json:"income"`
+	Spending           string     `json:"spending"`
+	// HistoryFrom is the day of the first entry in the ledger, and FlowsFrom that
+	// of the first income or spending. Both come only from accounts that share
+	// their transactions: the date of one is a detail of a transaction.
+	HistoryFrom      *string                         `json:"history_from"`
+	FlowsFrom        *string                         `json:"flows_from"`
+	AccountCount     int64                           `json:"account_count"`
+	TransactionCount int64                           `json:"transaction_count"`
+	ByCategory       []DashboardCategorySpendingItem `json:"by_category"`
 }
 
 // PeriodWindow uses "from" inclusive, "to" exclusive (documented in the
@@ -78,23 +83,16 @@ type SpendByCategoryItem struct {
 	Amount     string `json:"amount"`
 }
 
-// CashFlowMonth mirrors repository.CashFlowMonth for the API. Month is
-// the first-of-month timestamp (UTC), formatted as YYYY-MM-DD on the
-// wire.
-type CashFlowMonth struct {
+// CashFlowStep is the income and spending of the days [From, To), both
+// YYYY-MM-DD.
+type CashFlowStep struct {
 	Complete bool   `json:"complete"`
-	Month    string `json:"month"`
+	From     string `json:"from"`
+	To       string `json:"to"`
 	Inflow   string `json:"inflow"`
 	Outflow  string `json:"outflow"`
 	Net      string `json:"net"`
 }
-
-// How far apart the points of a net-worth trend are.
-const (
-	EveryDay   = "day"
-	EveryWeek  = "week"
-	EveryMonth = "month"
-)
 
 // NetWorthPoint is the valuation at the end of a day. Only the latest one also
 // reflects a pending first snapshot. ByKind splits the same value by asset
@@ -157,6 +155,15 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		return nil, err
 	}
 
+	history, err := s.repo.EarliestEntryDate(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+	flows, err := s.repo.EarliestFlowDate(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+
 	items := make([]DashboardCategorySpendingItem, 0, len(agg.ByCategory))
 	for _, row := range agg.ByCategory {
 		items = append(items, DashboardCategorySpendingItem{
@@ -177,10 +184,19 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		NetWorthPricesFrom: worth.oldestPrice,
 		Income:             agg.Income.String(),
 		Spending:           agg.Spending.String(),
+		HistoryFrom:        dateOrNil(history),
+		FlowsFrom:          dateOrNil(flows),
 		AccountCount:       agg.AccountCount,
 		TransactionCount:   agg.TransactionCount,
 		ByCategory:         items,
 	}, nil
+}
+
+func dateOrNil(at *time.Time) *string {
+	if at == nil {
+		return nil
+	}
+	return new(at.Format(time.DateOnly))
 }
 
 // worth is a set of holdings valued in one currency.
@@ -265,51 +281,57 @@ func (s *DashboardService) SpendByCategory(ctx context.Context, book repository.
 	return out, nil
 }
 
-// CashFlow returns in, out and net for the `months` months (12 by default)
-// ending with the one containing `through`. A zero `through` means now; the
-// month-end review steps back to an earlier month (#609).
-func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, through time.Time, months int) ([]CashFlowMonth, error) {
-	if through.IsZero() {
-		through = s.now()
-	}
-	if months <= 0 {
-		months = 12
-	}
-	rows, err := s.repo.CashFlowByMonth(ctx, book, through, months)
+// CashFlow returns in, out and net for each step of the span. A step without
+// any is zero.
+func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, span Span) ([]CashFlowStep, error) {
+	steps, err := span.steps()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]CashFlowMonth, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, CashFlowMonth{
-			Complete: r.Complete,
-			Month:    r.Month.Format("2006-01-02"),
-			Inflow:   r.Inflow.String(),
-			Outflow:  r.Outflow.String(),
-			Net:      r.Net.String(),
+	days, err := s.repo.CashFlowByDay(ctx, book, steps[0].from, steps[len(steps)-1].to)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CashFlowStep, 0, len(steps))
+	for _, step := range steps {
+		complete, inflow, outflow := true, decimal.Zero, decimal.Zero
+		for len(days) > 0 && days[0].Day.Before(step.to) {
+			complete = complete && days[0].Complete
+			inflow, outflow = inflow.Add(days[0].Inflow), outflow.Add(days[0].Outflow)
+			days = days[1:]
+		}
+		out = append(out, CashFlowStep{
+			Complete: complete,
+			From:     step.from.Format(time.DateOnly),
+			To:       step.to.Format(time.DateOnly),
+			Inflow:   inflow.String(),
+			Outflow:  outflow.String(),
+			Net:      inflow.Sub(outflow).String(),
 		})
 	}
 	return out, nil
 }
 
-// NetWorth returns the trailing `months` months of net worth, 12 by default,
-// with a point at the end of every day, week or month. Each point values what
-// the ledger held on that day at that day's prices (#282), so the last one
-// agrees with the headline.
-func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, months int, every string) ([]NetWorthPoint, error) {
-	if months <= 0 {
-		months = 12
+// NetWorth returns what the span started from, at the end of the day before it,
+// and net worth at the end of each step, or today for the step in progress.
+// Each point values what the ledger held on that day at that day's prices
+// (#282), so today's agrees with the headline.
+func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, span Span) ([]NetWorthPoint, error) {
+	now := s.now()
+	tomorrow := utcDay(now).AddDate(0, 0, 1)
+	steps, err := span.steps()
+	if err != nil {
+		return nil, err
 	}
-	var instants []time.Time
-	switch every {
-	case EveryDay:
-		instants = valuation.DayGrid(s.now(), months, 1)
-	case EveryWeek:
-		instants = valuation.DayGrid(s.now(), months, 7)
-	case EveryMonth:
-		instants = valuation.MonthEndGrid(s.now(), months)
-	default:
-		return nil, NewInputError("interval must be day, week or month")
+	instants := []time.Time{steps[0].from.Add(-time.Nanosecond)}
+	for _, step := range steps {
+		if !step.from.Before(tomorrow) {
+			break // Nothing is known about days to come.
+		}
+		if step.to.After(tomorrow) {
+			step.to = tomorrow
+		}
+		instants = append(instants, step.to.Add(-time.Nanosecond))
 	}
 	currency, err := s.repo.Currency(ctx, book)
 	if err != nil {
@@ -323,9 +345,8 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, m
 	if err != nil {
 		return nil, err
 	}
-	last := len(instants) - 1
 	trend := *s
-	trend.val = s.val.ForSeries(instants[last])
+	trend.val = s.val.ForSeries(instants[len(instants)-1])
 	out := make([]NetWorthPoint, 0, len(instants))
 	for i, at := range instants {
 		// Before the first holding the history is unknown, not zero (#618).
@@ -340,7 +361,7 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, m
 		out = append(out, NetWorthPoint{
 			Date:     at.Format(time.DateOnly),
 			Total:    worth.total.String(),
-			Complete: worth.complete && (!pending || i < last),
+			Complete: worth.complete && (!pending || at.Before(now)),
 			ByKind:   worth.byKind,
 		})
 	}

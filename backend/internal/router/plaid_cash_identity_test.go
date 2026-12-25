@@ -201,7 +201,7 @@ func TestPlaidCashIdentity(t *testing.T) {
 			check(db.First(&coin, "symbol = ? AND kind = ?", "USDC", model.AssetKindCrypto).Error)
 			check(db.Create(&model.Price{AssetID: coin.ID, QuoteAssetID: account.PrimaryQuoteAssetID, Price: decimal.NewFromInt(1), AsOf: recent, Source: "plaid"}).Error)
 			var history struct{ Data []service.NetWorthPoint }
-			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=3", "", 200).Body.Bytes(), &history))
+			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?"+testutil.LastMonths(2), "", 200).Body.Bytes(), &history))
 			var summary struct{ Data service.AccountResponse }
 			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &summary))
 			if !summary.Data.BalanceComplete || summary.Data.Balance.String() != "125.0045" || len(history.Data) != 3 {

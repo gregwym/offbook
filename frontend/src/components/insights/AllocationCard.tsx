@@ -10,6 +10,7 @@ import { ModalShell } from '../ModalShell'
 import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
 import { KindTable } from './NetWorthCard'
+import type { PeriodView } from './view'
 
 export function AllocationCard({ data, onOpen }: { data: InsightsData; onOpen: () => void }) {
   return (
@@ -47,16 +48,16 @@ function Allocation({ data }: { data: InsightsData }) {
   )
 }
 
-export function AllocationDetail({ data, onClose }: { data: InsightsData; onClose: () => void }) {
+export function AllocationDetail({ data, view, onClose }: { data: InsightsData; view: PeriodView; onClose: () => void }) {
   const invested = data.accounts.filter((a) => a.account_type === 'investment' || a.account_type === 'crypto')
   return (
     <ModalShell title="Asset allocation" onClose={onClose} dismissable>
       <div className="sheet-body">
+        <h3 className="mb-2 text-sm font-semibold">Today</h3>
         <Allocation data={data} />
-        <KindTable data={data} />
         {data.scope === 'personal' && invested.length > 0 && (
           <>
-            <h3 className="mt-6 text-sm font-semibold">Holdings by account</h3>
+            <h3 className="mt-6 text-sm font-semibold">Holdings by account today</h3>
             <ul className="mt-1 divide-y divide-line text-[0.8125rem]">
               {invested.map((a) => (
                 <li key={a.id} className="flex items-center gap-3 py-1.5">
@@ -68,6 +69,7 @@ export function AllocationDetail({ data, onClose }: { data: InsightsData; onClos
             </ul>
           </>
         )}
+        <KindTable data={data} view={view} caption={view.report && `Change by asset class, ${view.report.period.label}`} />
       </div>
     </ModalShell>
   )

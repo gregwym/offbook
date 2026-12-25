@@ -138,8 +138,8 @@ test.describe('acceptance month fixture', () => {
     const nw = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(nw).toContainText(fmt(netWorth))
     await expect(nw).not.toContainText('partial')
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Spending$${fmt(spending)}`)
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Income$${fmt(income)}`)
+    await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).toContainText(`Spending$${fmt(spending)}`)
+    await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).toContainText(`Income$${fmt(income)}`)
     const band = page.getByRole('region', { name: 'Spending', exact: true })
     for (const slug of budgeted) {
       await expect(band.getByRole('listitem').filter({ hasText: cat(slug).name }).first()).toContainText(fmt(spend[slug]))
@@ -233,7 +233,7 @@ test.describe('acceptance month fixture', () => {
     // A reload changes nothing.
     await page.goto('/insights')
     await expect(page.getByRole('region', { name: 'Net worth', exact: true })).toContainText(fmt(netWorth))
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText(`Spending$${fmt(spending)}`)
+    await expect(page.getByRole('region', { name: 'Cash flow', exact: true }).getByLabel(/ totals$/)).toContainText(`Spending$${fmt(spending)}`)
   })
 })
 

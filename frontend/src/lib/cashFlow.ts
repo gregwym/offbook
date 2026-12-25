@@ -1,39 +1,42 @@
-import type { CashFlowMonth } from '../types/dashboard'
-import { addDecimal } from './decimal'
-import { monthLabel, monthTicks } from './month'
+import type { CashFlowStep, SpendByCategoryItem } from '../types/dashboard'
+import { addDecimal, subDecimal } from './decimal'
 import { num } from './money'
+import { type Interval, stepLabel, stepTick } from './period'
 
-// One month, or one quarter, of income and spending.
-export type FlowPeriod = { key: string; tick: string; label: string; inflow: string; outflow: string; net: string; complete: boolean }
+export type FlowTotals = { inflow: string; outflow: string; net: string; complete: boolean }
 
-// activeMonths starts at the first month with income or spending (#692):
-// earlier months are before the user had any data, not months of zero.
-export function activeMonths(months: CashFlowMonth[]): CashFlowMonth[] {
-  const first = months.findIndex((m) => m.complete === false || num(m.inflow) !== 0 || num(m.outflow) !== 0)
-  return first < 0 ? [] : months.slice(first)
+// One day, week, month or quarter of income and spending.
+export type FlowPeriod = FlowTotals & { key: string; to: string; tick: string; label: string }
+
+// flowPeriods leaves out the steps before `start`, the first day with income or
+// spending (#692): they are from before the user had any data, not zero.
+export function flowPeriods(steps: CashFlowStep[], interval: Interval, start: string | null): FlowPeriod[] {
+  return steps
+    .filter((s) => start != null && s.to > start)
+    .map(({ from, to, ...flow }) => ({ ...flow, key: from, to, tick: stepTick(from, interval), label: stepLabel({ from, to }) }))
 }
 
-export function byMonth(months: CashFlowMonth[]): FlowPeriod[] {
-  const ticks = monthTicks(months.map((m) => m.month))
-  return months.map((m, i) => ({ ...m, key: m.month.slice(0, 7), tick: ticks[i].month, label: monthLabel(m.month.slice(0, 7)), complete: m.complete !== false }))
-}
+export const totalFlow = (steps: FlowTotals[]): FlowTotals =>
+  steps.reduce((sum, s) => ({
+    inflow: addDecimal(sum.inflow, s.inflow),
+    outflow: addDecimal(sum.outflow, s.outflow),
+    net: addDecimal(sum.net, s.net),
+    complete: sum.complete && s.complete,
+  }), { inflow: '0', outflow: '0', net: '0', complete: true })
 
-// byQuarter adds up whole calendar quarters; the first and last can hold fewer months.
-export function byQuarter(months: CashFlowMonth[]): FlowPeriod[] {
-  const out: FlowPeriod[] = []
-  for (const m of months) {
-    const [year, month] = m.month.split('-').map(Number)
-    const quarter = `Q${Math.ceil(month / 3)}`
-    const key = `${year}-${quarter}`
-    const last = out.at(-1)
-    if (last?.key !== key) {
-      out.push({ key, tick: `${quarter} ’${String(year).slice(2)}`, label: `${quarter} ${year}`, inflow: m.inflow, outflow: m.outflow, net: m.net, complete: m.complete !== false })
-      continue
-    }
-    last.inflow = addDecimal(last.inflow, m.inflow)
-    last.outflow = addDecimal(last.outflow, m.outflow)
-    last.net = addDecimal(last.net, m.net)
-    last.complete &&= m.complete !== false
-  }
-  return out
+// CategoryChange is a category's spending against the period before. change is
+// null when either side leaves out transactions.
+export type CategoryChange = SpendByCategoryItem & { before: string; change: string | null }
+
+// categoryChanges lists every category of either period, the largest move first.
+export function categoryChanges(now: SpendByCategoryItem[], before: SpendByCategoryItem[]): CategoryChange[] {
+  const earlier = new Map(before.map((c) => [c.category_id, c]))
+  const gone = before.filter((c) => !now.some((n) => n.category_id === c.category_id))
+  return [...now, ...gone.map((c) => ({ ...c, amount: '0', complete: true }))]
+    .map((c) => {
+      const was = earlier.get(c.category_id)
+      const fair = c.complete && was?.complete !== false
+      return { ...c, before: was?.amount ?? '0', change: fair ? subDecimal(c.amount, was?.amount ?? '0') : null }
+    })
+    .sort((a, b) => Math.abs(num(b.change ?? '0')) - Math.abs(num(a.change ?? '0')))
 }

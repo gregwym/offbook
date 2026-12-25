@@ -17,13 +17,13 @@ const CADENCE = { weekly: 'Weekly', monthly: 'Monthly', annual: 'Yearly' }
 // apart, without a cost (#653).
 export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onOpen: () => void; retry: () => void }) {
   const items = data.recurring
-  const active = items.filter((r) => r.status !== 'lapsed')
+  const active = items?.filter((r) => r.status !== 'lapsed')
   return (
     <section aria-label="Recurring charges" className="card card-pad">
-      <CardHeader title="Recurring charges" detail={items.length > 0 ? { label: 'Recurring charge details', onOpen } : undefined} />
-      {data.pending.has('recurring') ? (
+      <CardHeader title="Recurring charges" detail={items && items.length > 0 ? { label: 'Recurring charge details', onOpen } : undefined} />
+      {!items || !active ? (
         <p className="empty" role="status">Loading…</p>
-      ) : data.failed.has('recurring') ? (
+      ) : data.recurring_failed ? (
         <LoadFailed what="recurring charges" retry={retry} />
       ) : items.length === 0 ? (
         <p className="empty">No recurring charges detected yet.</p>
@@ -76,8 +76,9 @@ function Charge({ item: r, to, last }: { item: RecurringItem; to?: string; last?
 }
 
 export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose: () => void }) {
-  const active = data.recurring.filter((r) => r.status !== 'lapsed')
-  const stopped = data.recurring.filter((r) => r.status === 'lapsed')
+  const items = data.recurring ?? []
+  const active = items.filter((r) => r.status !== 'lapsed')
+  const stopped = items.filter((r) => r.status === 'lapsed')
   return (
     <ModalShell title="Recurring charges" onClose={onClose} dismissable>
       <div className="sheet-body">

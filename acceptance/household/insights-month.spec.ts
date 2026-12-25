@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
+import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
-// Household Insights month stepper (#619): a member steps the shared
-// spending band back to last month and reads the same Income / Spending /
-// Net tiles, month titles and category rows as personal Insights, from
+// Household Insights last month (#619): a member moves the shared page back to
+// last month and reads the same Income / Spending / Net figures and category
+// rows as personal Insights, from
 // shared balance_and_txns accounts only — a balance_only and a private
 // account's spending never shows. Household figures are aggregates, so no
 // figure is a drill-through link. Throwaway household; desktop and mobile.
@@ -40,9 +41,6 @@ test.describe('household insights spending month', () => {
     const now = new Date()
     const ymd = (monthOffset: number, d: number) =>
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d)).toISOString().slice(0, 10)
-    const label = (monthOffset: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, 1))
-        .toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     const tx = (account_id: number, amount: string, description: string, date: string, category_id: number) =>
       call(cookie, 'POST', '/transactions', { account_id, amount, description, transaction_date: date, source: 'csv', category_id })
     const groceries = cat('groceries')
@@ -59,19 +57,18 @@ test.describe('household insights spending month', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/h/insights')
-    const stepper = page.getByRole('navigation', { name: 'Spending month' })
+    const flow = page.getByRole('region', { name: 'Cash flow', exact: true })
+    const totals = flow.getByLabel(/ totals$/)
     const band = page.getByRole('region', { name: 'Spending', exact: true })
-    const totals = (monthOffset: number) => page.getByLabel(`${label(monthOffset)} totals`)
     const row = (name: string) => band.getByRole('listitem').filter({ hasText: name }).first()
 
-    await expect(stepper.getByRole('button', { name: 'Next month' })).toBeDisabled()
-    await expect(totals(0)).toContainText('Spending$25.00')
+    await expect(totals).toContainText('Spending$25.00')
     await expect(row(groceries.name)).toContainText('25.00')
 
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
-    await expect(totals(-1)).toContainText('Income$2,000.00')
-    await expect(totals(-1)).toContainText('Spending$210.40')
-    await expect(totals(-1)).toContainText('+$1,789.60')
+    await choosePeriod(page, 'Last month')
+    await expect(totals).toContainText('Income$2,000.00')
+    await expect(totals).toContainText('Spending$210.40')
+    await expect(totals).toContainText('+$1,789.60')
     await expect(row(groceries.name)).toContainText('150.40')
     await expect(row(travel.name)).toContainText('60.00')
     // Shared balance_and_txns only, and spending, not signed sums.
@@ -87,13 +84,12 @@ test.describe('household insights spending month', () => {
     })
     await expectNoClipping(page, 'household insights last month')
 
-    // A bar that stays picked leaves the way back to this month in reach.
-    const flow = page.getByRole('region', { name: 'Cash flow', exact: true })
+    // A picked bar belongs to its days: other days let it go.
     await flow.getByRole('slider').press('Home')
     await expectNoClipping(page, 'cash flow with a picked bar')
     await page.screenshot({ path: testInfo.outputPath('cash-flow-picked.png') })
-    await flow.getByRole('button', { name: 'This month' }).click()
-    await expect(totals(0)).toContainText('Spending$25.00')
+    await choosePeriod(page, 'This month')
+    await expect(totals).toContainText('Spending$25.00')
 
     // The account list changes what the household sees, on a phone too.
     await page.goto('/accounts')
