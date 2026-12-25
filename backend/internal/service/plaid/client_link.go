@@ -172,6 +172,24 @@ func safePlaidDiagnostic(message string, details plaid.PlaidError) error {
 	return errors.New(message)
 }
 
+// itemNotFoundCode is Plaid's answer for a connection that was removed before
+// or whose access the owner withdrew at the bank
+// (https://plaid.com/docs/errors/item/#item_not_found).
+const itemNotFoundCode = "ITEM_NOT_FOUND"
+
+func (c *SDKClient) RemoveItem(ctx context.Context, accessToken string) error {
+	req := plaid.NewItemRemoveRequest(accessToken)
+	_, _, err := c.api.PlaidApi.ItemRemove(ctx).ItemRemoveRequest(*req).Execute()
+	if err == nil {
+		return nil
+	}
+	details, _ := plaid.ToPlaidError(err)
+	if details.GetErrorCode() == itemNotFoundCode {
+		return nil
+	}
+	return safePlaidDiagnostic("Plaid didn’t confirm the disconnect, so nothing changed in Offbook. Try again.", details)
+}
+
 func (c *SDKClient) ExchangePublicToken(ctx context.Context, publicToken string) (Item, error) {
 	req := plaid.NewItemPublicTokenExchangeRequest(publicToken)
 	resp, _, err := c.api.PlaidApi.ItemPublicTokenExchange(ctx).ItemPublicTokenExchangeRequest(*req).Execute()

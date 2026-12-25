@@ -229,7 +229,7 @@ func parseErrorID(c *gin.Context) (int64, bool) {
 	return id, true
 }
 
-// DisconnectItem stops syncing an Item. An older connection to the same
+// DisconnectItem ends an Item at Plaid and stops syncing it. An older connection to the same
 // accounts takes them back on its next sync.
 func (h *PlaidHandler) DisconnectItem(c *gin.Context) {
 	plaidItemID := c.Param("item_id")

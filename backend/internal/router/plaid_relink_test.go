@@ -34,6 +34,7 @@ type connection struct {
 	removed  []string
 	holdings []fields
 	trades   []fields
+	gone     bool // removed at Plaid
 }
 
 // relinkBank is a bank the owner connects to more than once.
@@ -44,6 +45,7 @@ type relinkBank struct {
 	app         http.Handler
 	session     *http.Cookie
 	connections map[string]*connection
+	refuse      string // the Plaid error code every /item/remove answers with
 }
 
 func newRelinkBank(t *testing.T) *relinkBank {
@@ -81,6 +83,18 @@ func (b *relinkBank) serve(w http.ResponseWriter, r *http.Request) {
 	b.ok(json.NewDecoder(r.Body).Decode(&in))
 	w.Header().Set("Content-Type", "application/json")
 	c := b.connections[in.AccessToken+in.PublicToken]
+	code := ""
+	if c.gone {
+		code = "ITEM_NOT_FOUND"
+	} else if r.URL.Path == "/item/remove" {
+		code = b.refuse
+	}
+	if code != "" {
+		w.WriteHeader(http.StatusBadRequest)
+		b.ok(json.NewEncoder(w).Encode(fields{"error_type": "ITEM_ERROR", "error_code": code,
+			"error_message": "private " + in.AccessToken, "display_message": nil, "request_id": "fixture"}))
+		return
+	}
 	products := []string{"transactions"}
 	if len(c.holdings) > 0 {
 		products = append(products, "investments")
@@ -92,6 +106,8 @@ func (b *relinkBank) serve(w http.ResponseWriter, r *http.Request) {
 	case "/item/public_token/exchange":
 		out = fields{"access_token": c.id, "item_id": c.id, "request_id": "fixture"}
 	case "/item/get", "/accounts/get":
+	case "/item/remove":
+		c.gone, out = true, fields{"request_id": "fixture"}
 	case "/investments/holdings/get":
 		out["holdings"], out["securities"] = c.holdings, securities
 	case "/investments/transactions/get":

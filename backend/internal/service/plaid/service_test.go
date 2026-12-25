@@ -107,7 +107,13 @@ func (r *fakeRepo) FillInstitution(context.Context, int64, int64, *string, *stri
 func (r *fakeRepo) UpdateStatus(context.Context, int64, int64, string, *string) error {
 	return nil
 }
-func (r *fakeRepo) SoftDelete(context.Context, int64, int64) error { return nil }
+func (r *fakeRepo) ListLeftAtPlaid(context.Context, int64) ([]model.PlaidItem, error) {
+	return nil, nil
+}
+func (r *fakeRepo) GetWithDisconnected(ctx context.Context, userID int64, plaidItemID string) (*model.PlaidItem, error) {
+	return r.GetByPlaidItemID(ctx, userID, plaidItemID)
+}
+func (r *fakeRepo) Disconnect(context.Context, int64, string) error { return nil }
 func (r *fakeRepo) UpdateCursor(context.Context, int64, int64, string, time.Time) error {
 	return nil
 }

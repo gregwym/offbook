@@ -39,6 +39,11 @@ type Client interface {
 	// use. The access_token is bearer-equivalent — never log it.
 	ExchangePublicToken(ctx context.Context, publicToken string) (Item, error)
 
+	// RemoveItem ends a connection at Plaid through /item/remove, after which
+	// its access token no longer works. A connection Plaid no longer has
+	// counts as removed.
+	RemoveItem(ctx context.Context, accessToken string) error
+
 	// FetchAccounts pulls /accounts/get and best-effort /identity/get for
 	// the linked item. Identity is optional: if Plaid returns an error
 	// (typically PRODUCTS_NOT_SUPPORTED on sandbox banks without identity),

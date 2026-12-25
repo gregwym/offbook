@@ -26,7 +26,7 @@ The privacy-first stance of the project ([ADR 0046](0046-private-fields-with-the
 
 ## Consequences
 - `internal/crypto/token.go` owns `Encrypt(plaintext []byte) ([]byte, error)` and `Decrypt(ciphertext []byte) ([]byte, error)`. Constructor takes the raw key bytes; key parsing and validation happen in `config.Load()`.
-- `plaid_items.access_token_enc` is `BYTEA`. No view/SELECT returns it to the API surface — it never leaves `plaid_service`.
+- `plaid_items.access_token_enc` is `BYTEA`. No view/SELECT returns it to the API surface — it never leaves `plaid_service`. Disconnecting empties it once Plaid has removed the Item, and not before: the token is the only way to end the Item at Plaid.
 - New env var documented in `.env.example` and `docs/ARCHITECTURE.md`. Operators must `openssl rand -hex 32` to generate one.
 - The encryption helper is generic; future surfaces that need at-rest secrets (refresh tokens for other providers, API keys for AI providers) can reuse it.
 - Rotation: when needed, generate a new key, re-encrypt every row in a one-shot job, swap `PLAID_TOKEN_KEY`. Version byte makes the dual-key window straightforward to implement.
