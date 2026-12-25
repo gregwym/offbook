@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // Daily Driver gate 1 journey (TX-01): a user drafts a categorization rule,
 // sees its live impact before saving, saves it, previews the bulk re-apply
@@ -50,17 +51,16 @@ test.describe('categorization rules journey', () => {
     await expect(dialog).toContainText('1 manual pick stays as it is')
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('QARULE MART', { exact: true }).first()).toBeVisible()
-    await expectInViewport(page, page.getByRole('button', { name: 'Edit' }).first())
-    await expectInViewport(page, page.getByRole('button', { name: 'Delete' }).first())
+    await expectInViewport(page, page.getByRole('button', { name: 'Edit "QARULE MART"' }))
 
     // Dry run reports without changing anything.
-    await page.getByRole('button', { name: 'Preview changes' }).click()
+    await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
     await expect(page.getByText(/^2 transactions: 2 would change category; 1 manual pick stays as it is/)).toBeVisible()
     let rows = await get(cookie, `/transactions?search=QARULE&limit=50`)
     expect(rows.data.filter((t: { category_id: number | null }) => t.category_id === groceries.id)).toHaveLength(0)
 
     // Apply from the preview banner.
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect.poll(async () => {
       rows = await get(cookie, `/transactions?search=QARULE&limit=50`)
       return rows.data.filter((t: { category_id: number | null }) => t.category_id === groceries.id).length
@@ -108,8 +108,7 @@ test.describe('rule renames the merchant', () => {
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('Renames to Amazon')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await reapply(page)
     await expect.poll(async () => {
       const rows = await get(cookie, '/transactions?search=AMZN&limit=50')
       return rows.data.filter((t: { merchant_name: string | null }) => t.merchant_name === 'Amazon').length
@@ -124,7 +123,7 @@ test.describe('rule renames the merchant', () => {
     expect(again.data.updated).toBe(0)
 
     // A rename-only change reads as a rename, not a re-categorization (#552).
-    await page.getByRole('button', { name: 'Edit' }).first().click()
+    await page.getByRole('button', { name: 'Edit "AMZN"' }).click()
     const edit = page.locator('div.fixed.inset-0')
     await expect(edit).toContainText('Saving keeps this rule\u2019s place in the run order')
     await edit.getByLabel(/Rename merchant to/).fill('Amazon.com')
@@ -132,20 +131,20 @@ test.describe('rule renames the merchant', () => {
     await expect(edit).not.toContainText('change category')
     await edit.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('Renames to Amazon.com')).toBeVisible()
-    await page.getByRole('button', { name: 'Preview changes' }).click()
+    await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
     const banner = page.getByText(/^2 transactions: /)
     await expect(banner).toContainText('2 would be renamed.')
     await expect(banner).not.toContainText(/re-categorized|category/)
     await testInfo.attach(`${testInfo.project.name}-rename-only-preview`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect(page.getByText(/Updated 2 transactions: 2 renamed\./)).toBeVisible()
 
     await page.goto('/transactions')
-    await expect(page.locator('tr', { hasText: 'AMZN MKTP US*2K4' })).toContainText('Amazon')
-    await expect(page.locator('tr', { hasText: 'AMZN MKTP US*2K4' })).not.toContainText('AMZN Mktp US')
-    await expect(page.locator('tr', { hasText: 'Corner cafe' })).toContainText('Corner Cafe')
+    await expect(txRow(page, 'AMZN MKTP US*2K4')).toContainText('Amazon')
+    await expect(txRow(page, 'AMZN MKTP US*2K4')).not.toContainText('AMZN Mktp US')
+    await expect(txRow(page, 'Corner cafe')).toContainText('Corner Cafe')
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-rename-transactions`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -204,8 +203,7 @@ test.describe('rule hides matches', () => {
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('Hides matches')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await reapply(page)
     await expect.poll(() => totalSpend(cookie)).toBe(40)
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-hide-rules-list`, {
@@ -220,17 +218,18 @@ test.describe('rule hides matches', () => {
     expect(await totalSpend(cookie)).toBe(40)
 
     await page.goto('/transactions')
-    await expect(page.getByText('QAHIDE SWEEP TO MMF 3').locator('visible=true').first()).toBeVisible()
-    await expect(page.locator('span:visible', { hasText: /^hidden$/ })).toHaveCount(3)
+    await expect(txRow(page, 'QAHIDE SWEEP TO MMF 3')).toBeVisible()
+    await expect(page.locator('span:visible', { hasText: /^Hidden$/ })).toHaveCount(3)
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-hide-transactions`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
     // Unhiding one row counts it again.
-    await rowAction(page, 'QAHIDE SWEEP TO MMF 3', 'Unhide QAHIDE SWEEP TO MMF 3')
+    await txAction(page, 'QAHIDE SWEEP TO MMF 3', 'Unhide QAHIDE SWEEP TO MMF 3')
     await expect.poll(() => totalSpend(cookie)).toBe(240)
-    await expect(page.locator('span:visible', { hasText: /^hidden$/ })).toHaveCount(2)
+    await closeTx(page)
+    await expect(page.locator('span:visible', { hasText: /^Hidden$/ })).toHaveCount(2)
   })
 })
 
@@ -258,25 +257,23 @@ test.describe('rule run order', () => {
     await signIn(page, user.email, user.password)
     await page.goto('/rules')
     await expect(page.getByText(/Rules run top to bottom; the first match wins/)).toBeVisible()
-    const patterns = () => page.locator('tbody tr td:nth-child(2)').allInnerTexts()
+    const patterns = () => rulePatterns(page)
     await expect.poll(patterns).toEqual(['AMAZON', 'AMAZON PRIME'])
-    await expect(page.locator('tbody tr').first().locator('td').first()).toHaveText('1')
     await expect(page.getByRole('button', { name: 'Move "AMAZON" up' })).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Move "AMAZON PRIME" down' })).toBeDisabled()
     const up = page.getByRole('button', { name: 'Move "AMAZON PRIME" up' })
-    // Row actions must sit inside the table's own box, not clipped by its
-    // scroll wrapper (the page-level overflow check can't see that).
-    const table = page.locator('table').last()
-    for (const action of [up, page.getByRole('button', { name: 'Delete' }).last()]) {
+    // Row actions must sit inside the card (the page-level overflow check
+    // can't see that).
+    const card = page.getByRole('region', { name: 'Match order' })
+    for (const action of [up, page.getByRole('button', { name: 'Edit "AMAZON PRIME"' })]) {
       await expectInViewport(page, action)
-      await expectInside(table.locator('xpath=..'), action)
+      await expectInside(card, action)
     }
     await testInfo.attach(`${testInfo.project.name}-order-before`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await reapply(page)
     await expect.poll(categoryOf).toBe(shopping.id)
 
     // Move the specific rule above the broad one; the order sticks.
@@ -294,9 +291,9 @@ test.describe('rule run order', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
+    await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
     await expect(page.getByText(/^1 transaction: 1 would change category\./)).toBeVisible()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect.poll(categoryOf).toBe(subs.id)
 
     // A new matching row follows the new order on import.
@@ -359,8 +356,7 @@ test.describe('rule adds tags', () => {
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('Adds tags: Work trip, reimbursable')).toBeVisible()
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await reapply(page)
     await expect.poll(async () => (await get(cookie, '/transactions?tag=reimbursable&limit=50')).total).toBe(2)
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-tags-rules-list`, {
@@ -375,20 +371,15 @@ test.describe('rule adds tags', () => {
     const fresh = (await tx('QATAGR UBER TRIP 3', '-11.00')).data
     expect(fresh.tags).toEqual(['Work trip', 'reimbursable'])
 
-    // A tag chip filters the list to exactly the rule's matches (the filter
-    // panel itself is collapsed on mobile, #518).
+    // A tag chip filters the list to exactly the rule's matches.
     await page.goto('/transactions')
     await page.getByRole('button', { name: 'Show transactions tagged reimbursable' }).first().click()
-    await expect(page.locator('label', { hasText: /^Tag/ }).locator('select')).toHaveValue('reimbursable')
-    await expect(page.getByText(/QATAGR UBER TRIP/).locator('visible=true')).toHaveCount(3)
-    const vp = page.viewportSize()!
-    if (vp.width < 768) {
-      // The filter stack stays collapsed; a chip says what is applied (#554).
-      await expect(page.getByRole('button', { name: /^Filters/ })).toHaveAttribute('aria-expanded', 'false')
-      await expect(page.getByRole('button', { name: 'Remove filter Tag: reimbursable' })).toBeVisible()
-      const first = (await page.locator('tbody tr').first().boundingBox())!
-      expect(first.y, 'first row starts on the first screen').toBeLessThan(vp.height)
-    }
+    const matches = page.getByRole('button', { name: /^Open QATAGR UBER TRIP/ })
+    await expect(matches).toHaveCount(3)
+    // A chip says what is applied (#554).
+    await expect(page.getByRole('button', { name: 'Remove filter Tag: reimbursable' })).toBeVisible()
+    const first = (await matches.first().boundingBox())!
+    expect(first.y, 'first row starts on the first screen').toBeLessThan(page.viewportSize()!.height)
     await expect(page.getByText('QATAGR Corner shop').locator('visible=true')).toHaveCount(0)
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-tags-filtered`, {
@@ -451,12 +442,12 @@ test.describe('rule keeps the category', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-    const row = page.locator('tr', { hasText: 'Adds tags: reimbursable' })
-    await expect(row.getByText('Category unchanged')).toBeVisible()
+    const row = page.getByRole('listitem').filter({ hasText: 'Adds tags: reimbursable' })
+    await expect(row).toContainText('Category unchanged')
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
+    await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
     await expect(page.getByText(/^2 transactions: 2 would be tagged\./)).toBeVisible()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect.poll(async () => (await get(cookie, '/transactions?tag=reimbursable&limit=50')).total).toBe(2)
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-keep-category-rules-list`, {
@@ -475,8 +466,8 @@ test.describe('rule keeps the category', () => {
     expect(fresh.category_id ?? null).toBeNull()
 
     await page.reload()
-    await expect(page.locator('tr', { hasText: 'Adds tags: reimbursable' }).getByText('Category unchanged')).toBeVisible()
-    await page.locator('tr', { hasText: 'Adds tags: reimbursable' }).getByRole('button', { name: /edit/i }).click()
+    await expect(page.getByRole('listitem').filter({ hasText: 'Adds tags: reimbursable' })).toContainText('Category unchanged')
+    await page.getByRole('button', { name: 'Edit "UBER"' }).first().click()
     await expect(page.locator('div.fixed.inset-0').getByRole('button', { name: 'Category', exact: true })).toContainText('Keep current category')
   })
 })
@@ -548,9 +539,9 @@ test.describe('rule conditions', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    await page.getByRole('button', { name: 'Preview changes' }).click()
+    await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
     await expect(page.getByText(/^2 transactions: 2 would change category\./)).toBeVisible()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect.poll(() => categoryOf(small.id)).toBe(subs.id)
     expect(await categoryOf(big.id)).toBe(shopping.id)
     expect(await categoryOf(mid.id)).toBeNull()
@@ -564,15 +555,14 @@ test.describe('rule conditions', () => {
     expect((await tx(card, 'QACOND AMZN Mktp US 7', '-1200.00')).category_id).toBe(shopping.id)
 
     // Editing shows the stored band and can drop the account condition.
-    const row = page.locator('tbody tr', { hasText: 'Only in Joint Checking' })
-    await row.getByRole('button', { name: 'Edit' }).click()
+    const row = page.getByRole('listitem').filter({ hasText: 'Only in Joint Checking' })
+    await row.getByRole('button', { name: /^Edit / }).click()
     dialog = page.locator('div.fixed.inset-0')
     await expect(dialog.getByLabel('Highest amount')).toHaveValue('20')
     await dialog.getByRole('combobox', { name: /^Account/ }).selectOption({ label: 'Any account' })
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('Only in Joint Checking')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Preview changes' }).click()
-    await page.getByRole('button', { name: 'Apply now' }).click()
+    await reapply(page)
     await expect.poll(() => categoryOf(elsewhere.id)).toBe(subs.id)
   })
 })
@@ -609,12 +599,12 @@ test.describe('undo a rules re-apply', () => {
     await page.goto('/rules')
     await expect(page.getByRole('heading', { name: 'Rules', exact: true })).toBeVisible()
     // Nothing applied yet, so nothing to undo.
-    await expect(page.getByRole('button', { name: 'Undo re-apply' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Runs' })).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Re-apply to all transactions' }).click()
+    await reapply(page)
     await expect(page.getByText(/Updated 3 transactions: 3 changed category, 3 hidden\./)).toBeVisible()
-    await expect(page.getByText('Last re-apply changed 3 transactions.', { exact: false })).toBeVisible()
-    await expectInViewport(page, page.getByRole('button', { name: 'Undo re-apply' }))
+    await expectInViewport(page, page.getByRole('status').getByRole('button', { name: 'Undo' }))
+    await expectInViewport(page, page.getByRole('button', { name: 'Runs' }))
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-undo-offered`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -626,10 +616,11 @@ test.describe('undo a rules re-apply', () => {
 
     // The offer survives a reload.
     await page.reload()
-    await expect(page.getByText('Last re-apply changed 3 transactions.', { exact: false })).toBeVisible()
+    await page.getByRole('button', { name: 'Runs' }).click()
+    await expect(page.getByText('Last re-apply changed 3 transactions.')).toBeVisible()
     await page.getByRole('button', { name: 'Undo re-apply' }).click()
     await expect(page.getByText('Undone: 2 transactions are back as they were; 1 transaction changed since then stays as it is.')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Undo re-apply' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Runs' })).toHaveCount(0)
     await expectNoOverflow(page)
     await testInfo.attach(`${testInfo.project.name}-undo-done`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -719,9 +710,16 @@ async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']> |
   expect(box!.x + box!.width, 'right edge on screen').toBeLessThanOrEqual(vw)
 }
 
-// A row's secondary actions sit behind "More actions" at every width
-// (#554 phone, #563 desktop).
-async function rowAction(page: Page, label: string, name: string) {
-  await page.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-  await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click()
+// Runs the rules on the transactions that are already here, after the dialog
+// has said what would change.
+async function reapply(page: Page) {
+  await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
+  await page.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+}
+
+// The rules in the order they run.
+async function rulePatterns(page: Page) {
+  const names = await page.getByRole('button', { name: /^Edit "/ }).evaluateAll((all) => all.map((el) => el.getAttribute('aria-label')!))
+  return names.map((name) => name.slice(6, -1))
 }

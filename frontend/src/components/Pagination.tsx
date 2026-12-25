@@ -34,7 +34,7 @@ export function Pagination({ page, pages, onPage, loading, range }: Props) {
   }
 
   return (
-    <nav aria-label="Pagination" className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm sm:justify-end">
+    <nav aria-label="Pagination" className="flex flex-wrap items-center justify-center gap-2 text-sm sm:justify-end">
       <div className="flex flex-wrap items-center justify-center gap-1">
         <button type="button" className={button} aria-label="First page" disabled={page === 0} onClick={() => onPage(0)}>
           <ChevronsLeft size={16} />

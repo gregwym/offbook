@@ -85,7 +85,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
     expect(optionsFor('Category for VET CLINIC 22').map((o) => o.textContent)).toEqual(['Food / Coffee', 'Drinks / Coffee', '+ New category'])
     pickOption('Category for VET CLINIC 22', 'Drinks / Coffee')
     await waitFor(() => expect(patched).toEqual([{ category_id: 21 }]))
-    await waitFor(() => expect(trigger).toHaveTextContent('Drinks / Coffee'))
+    await waitFor(() => expect(trigger).toHaveAttribute('title', 'Drinks / Coffee'))
     expect(trigger).toHaveFocus()
 
     fireEvent.click(trigger)
@@ -105,7 +105,8 @@ describe('TransactionsPage nested category picker (#959)', () => {
     renderPage(<TransactionsPage />)
     await screen.findByText('VET CLINIC 22')
     const trigger = screen.getAllByRole('button', { name: 'Category for VET CLINIC 22' })[0]
-    expect(trigger).toHaveTextContent('Food / Coffee')
+    expect(trigger).toHaveTextContent('Coffee')
+    expect(trigger).toHaveAttribute('title', 'Food / Coffee')
     fireEvent.click(trigger)
     pickOption('Category for VET CLINIC 22', 'Uncategorized')
     await waitFor(() => expect(patched).toEqual([{ clear_category: true }]))

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createThrowawayUser, request, signin } from '../fixtures/state.mjs'
+import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 test('account and transaction rows share document scroll and fit on a phone', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE ??= 'qa'
@@ -57,9 +58,10 @@ test('account and transaction rows share document scroll and fit on a phone', as
   await expect(accountDialog).toHaveCount(0)
 
   await navigate('Transactions')
-  const firstRow = main.getByRole('row').filter({ hasText: longMerchant })
+  const firstRow = txRow(page, 'Scroll fixture 50')
   const next = main.getByRole('button', { name: 'Next', exact: true })
   await expect(firstRow).toBeVisible()
+  await expect(firstRow).toContainText(longMerchant)
   await expect(firstRow).toContainText('12.50')
   await expectPageScroll(page, main, 'Transactions', next, mobile)
 
@@ -75,12 +77,11 @@ test('account and transaction rows share document scroll and fit on a phone', as
   await bulk.getByRole('button', { name: 'Clear' }).click()
   await page.evaluate(() => window.scrollTo(0, 0))
 
-  const filters = main.getByRole('button', { name: 'Filters', exact: true })
-  if (mobile) await filters.click()
-  await main.getByRole('combobox', { name: 'Account', exact: true }).selectOption({ label: accountName })
+  await main.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Filters' }).getByLabel('Account').selectOption({ label: accountName })
+  await page.keyboard.press('Escape')
   await expect(main.getByRole('heading', { name: accountName })).toBeVisible()
   if (mobile) {
-    await main.getByRole('button', { name: /^Filters/ }).click()
     await expect(main.getByRole('button', { name: `Remove filter Account: ${accountName}` })).toBeInViewport()
     const filtered = await scrollMetrics(main)
     await testInfo.attach('filtered-scroll-metrics', { body: JSON.stringify(filtered), contentType: 'application/json' })
@@ -89,23 +90,19 @@ test('account and transaction rows share document scroll and fit on a phone', as
   }
 
   await next.click()
-  await expect(main.getByRole('row').filter({ hasText: 'Scroll fixture 0' })).toBeVisible()
-  const search = main.getByRole('textbox', { name: 'Search' })
+  await expect(txRow(page, 'Scroll fixture 0')).toBeVisible()
+  const search = main.getByRole('searchbox', { name: 'Search' })
   await search.fill('Scroll fixture 50')
   await expect(firstRow).toBeInViewport()
   await expect(next).toHaveCount(0)
-  const actions = firstRow.getByRole('button', { name: 'More actions for Scroll fixture 50' })
-  await actions.scrollIntoViewIfNeeded()
-  await expect(actions).toBeInViewport()
-  await actions.click()
-  await page.getByRole('menuitem', { name: 'Edit details for Scroll fixture 50' }).click()
+  await txAction(page, 'Scroll fixture 50', 'Edit details for Scroll fixture 50')
   await expect(page.getByRole('dialog', { name: 'Edit details' })).toBeInViewport()
 })
 
 async function scrollMetrics(main: Locator) {
   return main.evaluate((el) => {
     const doc = document.scrollingElement
-    const table = el.querySelector('table')?.parentElement
+    const table = el.querySelector('table, [role=table]')?.parentElement
     if (!doc || !table) throw new Error('Expected a document and a scrollable table wrapper')
     return {
       documentX: doc.scrollWidth - doc.clientWidth,
@@ -134,8 +131,8 @@ async function expectPageScroll(
   expect.soft(initial.documentY, `${name} can scroll through the document`).toBeGreaterThan(0)
   expect.soft(initial.mainY, `${name} main grows with its content`).toBe(0)
   expect.soft(initial.tableY, `${name} table grows with its rows`).toBe(0)
-  if (mobile) {
-    expect.soft(initial.tableX, `${name} table fits the phone`).toBe(0)
+  if (mobile || name === 'Transactions') {
+    expect.soft(initial.tableX, `${name} table fits its card`).toBe(0)
   } else {
     expect(initial.tableX, `${name} wide columns scroll inside the table`).toBeGreaterThan(0)
     const table = main.getByRole('table')
@@ -158,7 +155,7 @@ async function expectPageScroll(
 
   await main.evaluate((el) => {
     el.scrollTo(400, 350)
-    el.querySelector('table')?.parentElement?.scrollTo(0, 350)
+    el.querySelector('table, [role=table]')?.parentElement?.scrollTo(0, 350)
     window.scrollBy(400, 0)
   })
   const returned = await scrollMetrics(main)

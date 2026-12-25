@@ -66,7 +66,8 @@ export function PreviewSummary({
 
       <StatementHoldings result={result} currency={currency} />
 
-      <div className="overflow-hidden rounded-lg border border-line">
+      {/* Nothing here clips, so a list opened from the last row stays whole. */}
+      <div className="border-b border-line">
         <table className="w-full text-left text-sm">
           <thead className="table-head">
             <tr>

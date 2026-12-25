@@ -33,11 +33,12 @@ export function BulkActionsBar({ rows, actions, categories, categoryByID, onNewC
     <div
       role="region"
       aria-label="Bulk actions"
-      className="note note-info sticky top-2 z-10 mt-4 flex flex-wrap items-center gap-2"
+      className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-t border-line bg-tint px-3.5 py-2.5 md:px-5"
     >
-      <span className="font-medium">{rows.length} selected</span>
+      <span className="mr-1 font-semibold text-accent">{rows.length} selected</span>
       <div className="w-44 max-w-full">
         <CategoryPicker
+          compact
           label="Set category for selected"
           value=""
           placeholder="Set category…"
@@ -71,7 +72,7 @@ function SecondaryButton({ disabled, onClick, children }: { disabled: boolean; o
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="btn btn-sm btn-tint"
+      className="btn btn-sm"
     >
       {children}
     </button>

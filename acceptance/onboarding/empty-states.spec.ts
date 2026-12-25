@@ -33,7 +33,7 @@ test.describe('empty states', () => {
     // Rules: no bulk actions before a rule exists; create the first in place (#627).
     await page.goto('/rules')
     await expect(page.getByText('No rules yet.')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Preview changes' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Re-apply' })).toHaveCount(0)
     await expectOneLine(page.getByRole('button', { name: 'New rule' }))
     const firstRule = page.getByRole('button', { name: 'Create your first rule' })
     await expectInViewport(page, firstRule)
@@ -48,12 +48,12 @@ test.describe('empty states', () => {
     await expect(ruleDialog).toBeHidden()
     await expect(page.getByText('No rules yet.')).toHaveCount(0)
     await expect(page.getByText('WHOLEFDS').first()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Preview changes' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Re-apply' })).toBeVisible()
     // #630: the header button stays on one line, and on desktop the three
     // actions share one row instead of stacking into a column.
     await expectOneLine(page.getByRole('button', { name: 'New rule' }))
     if (!testInfo.project.name.includes('mobile')) {
-      const preview = await page.getByRole('button', { name: 'Preview changes' }).boundingBox()
+      const preview = await page.getByRole('button', { name: 'Re-apply' }).boundingBox()
       const newRule = await page.getByRole('button', { name: 'New rule' }).boundingBox()
       expect(Math.abs(preview!.y - newRule!.y), 'header actions share one row').toBeLessThan(4)
     }

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // New category from the nested picker (#581/#959): on an uncategorised row the
 // user opens the searchable picker, "+ New category", creates "Pet care" in
@@ -42,7 +43,7 @@ test.describe('new category from a picker', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
-    const row = page.locator('tbody tr').filter({ hasText: label })
+    const row = txRow(page, label)
     const picker = row.getByRole('button', { name: `Category for ${label}`, exact: true }).locator('visible=true')
     await expect(picker).toContainText('Uncategorized')
     await picker.click()
@@ -104,8 +105,7 @@ test.describe('new category from a picker', () => {
     expect(tx.categorization_method).toBe('manual')
 
     // Same page, no reload: the rule form picker offers it nested/searchable.
-    await row.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-    await page.getByRole('menu').getByRole('menuitem', { name: `Create rule from ${label}` }).click()
+    await txAction(page, label, `Create rule from ${label}`)
     const ruleDlg = page.getByRole('dialog', { name: 'New rule' })
     const rulePicker = ruleDlg.getByRole('button', { name: 'Category', exact: true })
     await rulePicker.click()
@@ -165,7 +165,7 @@ test.describe('new category from a picker', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
-    const row = page.locator('tbody tr').filter({ hasText: label })
+    const row = txRow(page, label)
     const picker = row.getByRole('button', { name: `Category for ${label}`, exact: true }).locator('visible=true')
     await picker.click()
     await page.getByRole('combobox', { name: 'Search categories' }).fill(petFail)

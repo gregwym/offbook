@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import {
   categoryPath, choose, draftTarget, KEEP, number, pick, targetPath, totals, transactions,
@@ -45,7 +46,8 @@ export function ReviewTable({ rows, ...shared }: Shared & { rows: OrganizeRow[] 
       </span>
     </div>
     <section aria-label="Category changes by merchant" className="space-y-2">
-      {wide ? <div className="overflow-hidden rounded-xl border border-line">
+      {/* Nothing here clips, so a list opened from the last row stays whole. */}
+      {wide ? <div className="border-b border-line">
         <table className="w-full table-fixed text-left text-sm [overflow-wrap:normal]">
           <caption className="sr-only">Category changes by merchant</caption>
           <colgroup>{['w-9', '', 'w-14', 'w-36', 'w-36', 'w-72', 'w-64'].map((w, i) => <col key={i} className={w} />)}</colgroup>
@@ -159,7 +161,7 @@ function PickBox({ row, draft, busy, onChange }: Line) {
 
 function Opener({ row, open, toggle }: Line) {
   return <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} transactions for ${row.group.merchant}`}
-    className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-sub hover:text-ink">{open ? '▾' : '▸'}</button>
+    className="icon-btn -mx-1.5 shrink-0"><ChevronRight size={16} className={open ? 'rotate-90' : ''} /></button>
 }
 
 function Merchant({ row, toggle }: Line) {

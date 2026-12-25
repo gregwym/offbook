@@ -1,32 +1,37 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, Pencil, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
-import { AmountDisplay } from '../components/AmountDisplay'
-import { RuleFormModal } from '../components/RuleFormModal'
+import { ArrowDown, ArrowLeft, ArrowUp, History, Plus, Repeat2, Undo2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { getRuns, undoChange } from '../api/changes'
+import { AmountDisplay } from '../components/AmountDisplay'
+import { CategoryIcon } from '../components/CategoryIcon'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DateDisplay } from '../components/DateDisplay'
+import { ModalShell } from '../components/ModalShell'
+import { PageHeader } from '../components/PageHeader'
+import { RowLink } from '../components/RowLink'
+import { RuleFormModal } from '../components/RuleFormModal'
+import { Toast } from '../components/transactions/Toast'
 import { describeRun, formatApplyResult, formatUndone, runWords } from '../lib/ruleChanges'
+import { mapByID } from '../lib/transactionRows'
 import { useAccountsStore } from '../store/accountsStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
-import type { Category } from '../types/category'
+import type { ApplyResult, CategorizationRule, CreateRuleInput } from '../types/categorizationRule'
 import type { Run } from '../types/change'
-import type {
-  CategorizationRule,
-  CreateRuleInput,
-} from '../types/categorizationRule'
 
+type Dialog = { kind: 'new' | 'runs' | 'reapply' } | { kind: 'edit' | 'delete'; rule: CategorizationRule }
+
+// RulesPage lists the rules in the order they run.
 export function RulesPage() {
   const { rules, loading, error, fetch, create, update, remove, move, apply, clearError } = useRulesStore()
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const { accounts, fetch: fetchAccounts } = useAccountsStore()
-  const [adding, setAdding] = useState(false)
-  const [editing, setEditing] = useState<CategorizationRule | null>(null)
-  const [applying, setApplying] = useState(false)
-  const [moving, setMoving] = useState(false)
-  const [applyMsg, setApplyMsg] = useState<string | null>(null)
-  const [previewed, setPreviewed] = useState(false)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const close = () => { setDialog(null); clearError() }
+  const [busy, setBusy] = useState(false)
   // Runs that can be undone (#565).
   const [runs, setRuns] = useState<Run[]>([])
-  const [undoing, setUndoing] = useState<number>()
+  const [outcome, setOutcome] = useState<{ message: string; receipt?: number } | null>(null)
   const [undoError, setUndoError] = useState<string | null>(null)
 
   // Best-effort: without it the page just doesn't offer Undo.
@@ -39,309 +44,231 @@ export function RulesPage() {
     void loadRuns()
   }, [fetch, fetchCategories, fetchAccounts, loadRuns])
 
-  const categoriesById = useMemo(() => {
-    const m = new Map<number, Category>()
-    for (const c of categories) m.set(c.id, c)
-    return m
-  }, [categories])
+  const categoryByID = useMemo(() => mapByID(categories), [categories])
+  const accountByID = useMemo(() => mapByID(accounts), [accounts])
 
-  const accountsById = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
-
-  // Next priority = (max existing) + 10, or 10 if no rules yet. Matches the
-  // backend's tie-break (priority DESC, id ASC) — new rules outrank old ones
-  // by default but the user can edit.
-  const nextPriority = useMemo(() => {
-    if (rules.length === 0) return 10
-    return rules.reduce((m, r) => Math.max(m, r.priority), 0) + 10
-  }, [rules])
-
-  const runMove = async (id: number, offset: -1 | 1) => {
-    setMoving(true)
+  // The store shows a failure.
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true)
     try {
-      await move(id, offset)
-    } finally {
-      setMoving(false)
+      await action()
+    } catch { /* shown above the list */ } finally {
+      setBusy(false)
     }
   }
 
-  const runApply = async (dryRun = false) => {
-    setApplying(true)
-    setApplyMsg(null)
-    setPreviewed(false)
-    try {
-      const result = await apply(undefined, dryRun)
-      setApplyMsg(formatApplyResult(result))
-      setPreviewed(dryRun)
-      if (result.receipt_id) {
-        setUndoError(null)
-        await loadRuns()
-      }
-    } catch {
-      // store already captured the error; toast it via the error banner
-    } finally {
-      setApplying(false)
-    }
-  }
-
-  const runUndo = async (id: number) => {
-    setUndoing(id)
+  const undo = async (id: number) => {
+    setBusy(true)
     setUndoError(null)
     try {
       const undone = await undoChange(id)
       await loadRuns()
-      setApplyMsg(formatUndone(undone))
-      setPreviewed(false)
+      setOutcome({ message: formatUndone(undone) })
+      close()
     } catch {
       setUndoError('Could not undo that run. Nothing was changed; try again.')
     } finally {
-      setUndoing(undefined)
+      setBusy(false)
+    }
+  }
+
+  const active = rules.filter((r) => r.is_active).length
+  const undoFailed = undoError && <div role="alert" className="note note-error mb-4">{undoError}</div>
+
+  return (
+    <div>
+      <Link to="/transactions" className="link mb-2 inline-flex min-h-8 items-center gap-1.5 text-[0.8125rem]"><ArrowLeft size={15} /> Transactions</Link>
+      <PageHeader title="Rules" sub="Rules run top to bottom; the first match wins. Manual picks always win.">
+        {runs.length > 0 && <button type="button" onClick={() => { setUndoError(null); setDialog({ kind: 'runs' }) }} className="btn"><History size={16} /> Runs</button>}
+        {rules.length > 0 && <button type="button" onClick={() => setDialog({ kind: 'reapply' })} className="btn"><Repeat2 size={16} /> Re-apply</button>}
+        <button type="button" onClick={() => setDialog({ kind: 'new' })} className="btn btn-primary"><Plus size={16} /> New rule</button>
+      </PageHeader>
+
+      {error && (
+        <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
+        </div>
+      )}
+      {dialog?.kind !== 'runs' && undoFailed}
+
+      <section aria-label="Match order" className="card">
+        <div className="flex items-center justify-between border-b border-line px-3.5 py-3.5 md:px-5">
+          <h2 className="card-title">Match order</h2>
+          {rules.length > 0 && <span className="badge badge-gain">{active} enabled</span>}
+        </div>
+        {rules.length === 0 ? (
+          <div className="empty">
+            {loading ? 'Loading…' : (
+              <>
+                <p className="font-semibold text-ink">No rules yet.</p>
+                <p className="mt-1">
+                  A rule categorizes matching transactions for you on every import. You can also make one from any
+                  transaction’s “Create rule” action.
+                </p>
+                <button type="button" onClick={() => setDialog({ kind: 'new' })} className="btn btn-primary mt-4"><Plus size={16} /> Create your first rule</button>
+              </>
+            )}
+          </div>
+        ) : (
+          <ol className="divide-y divide-line">
+            {rules.map((r, i) => {
+              const category = r.category_id == null ? undefined : categoryByID.get(r.category_id)
+              const name = r.pattern || `rule ${i + 1}`
+              return (
+                <li key={r.id} className="relative flex items-center gap-3 px-3.5 py-3 hover:bg-canvas md:px-5">
+                  <span className="relative z-1 -ml-2 flex max-sm:flex-col">
+                    <button type="button" onClick={() => void run(() => move(r.id, -1))} disabled={busy || i === 0} className="icon-btn max-sm:min-h-8" aria-label={`Move "${name}" up`} title="Run earlier"><ArrowUp size={16} /></button>
+                    <button type="button" onClick={() => void run(() => move(r.id, 1))} disabled={busy || i === rules.length - 1} className="icon-btn max-sm:min-h-8" aria-label={`Move "${name}" down`} title="Run later"><ArrowDown size={16} /></button>
+                  </span>
+                  <span className="max-sm:hidden"><CategoryIcon category={category} size={36} /></span>
+                  <div className={`min-w-0 flex-1 ${r.is_active ? '' : 'opacity-60'}`}>
+                    <div className="wrap-anywhere font-semibold text-ink">{r.pattern}</div>
+                    <div className="text-[0.8125rem] text-sub">
+                      {r.match_type} · {r.category_id == null ? 'Category unchanged' : category?.name ?? `#${r.category_id}`}
+                    </div>
+                    <div className="text-xs text-sub *:block">
+                      {r.account_id && <span>Only in {accountByID.get(r.account_id)?.name ?? 'a deleted account'}</span>}
+                      {(r.amount_min || r.amount_max) && (
+                        <span><RuleAmountCondition min={r.amount_min} max={r.amount_max} currency={r.account_id ? accountByID.get(r.account_id)?.currency : undefined} /></span>
+                      )}
+                      {r.rename_merchant && <span>Renames to {r.rename_merchant}</span>}
+                      {r.hide_matches && <span>Hides matches</span>}
+                      {r.add_tags && r.add_tags.length > 0 && <span>Adds tags: {r.add_tags.join(', ')}</span>}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void run(() => update(r.id, { is_active: !r.is_active }))}
+                    disabled={busy}
+                    aria-pressed={r.is_active}
+                    aria-label={`"${name}" enabled`}
+                    className={`btn btn-sm relative z-1 ${r.is_active ? 'btn-tint' : ''}`}
+                  >
+                    {r.is_active ? 'Enabled' : 'Disabled'}
+                  </button>
+                  <RowLink wide onOpen={() => setDialog({ kind: 'edit', rule: r })} label={`Edit "${name}"`} />
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </section>
+
+      {dialog?.kind === 'new' && (
+        <RuleFormModal
+          mode="create"
+          categories={categories}
+          // A new rule comes before the existing ones.
+          defaults={{ priority: Math.max(0, ...rules.map((r) => r.priority)) + 10 }}
+          onClose={close}
+          onSubmit={async (input) => {
+            await create(input as CreateRuleInput)
+            close()
+          }}
+        />
+      )}
+      {(dialog?.kind === 'edit' || dialog?.kind === 'delete') && (
+        <RuleFormModal
+          mode="edit"
+          categories={categories}
+          rule={dialog.rule}
+          onClose={close}
+          onDelete={() => setDialog({ kind: 'delete', rule: dialog.rule })}
+          onSubmit={async (input) => {
+            await update(dialog.rule.id, input)
+            close()
+          }}
+        />
+      )}
+      {dialog?.kind === 'delete' && (
+        <ConfirmDialog title="Delete this rule?" sub={dialog.rule.pattern} onConfirm={() => remove(dialog.rule.id)} onClose={close}>
+          Transactions it already changed stay as they are.
+        </ConfirmDialog>
+      )}
+      {dialog?.kind === 'reapply' && (
+        <ReapplyDialog
+          apply={(dryRun) => apply(undefined, dryRun)}
+          onClose={close}
+          onApplied={(result) => {
+            close()
+            setOutcome({ message: formatApplyResult(result), receipt: result.receipt_id })
+            void loadRuns()
+          }}
+        />
+      )}
+      {dialog?.kind === 'runs' && (
+        <ModalShell look="dialog" title="Runs" sub="The last run of each kind can be undone." dismissable onClose={close}>
+          <div className="sheet-body">
+            {undoFailed}
+            <ul className="divide-y divide-line">
+              {runs.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1 basis-52">
+                    <div className="font-medium text-ink">{describeRun(r)}</div>
+                    <div className="text-xs text-sub"><DateDisplay value={r.created_at} /></div>
+                  </div>
+                  <button type="button" onClick={() => void undo(r.id)} disabled={busy} className="btn"><Undo2 size={16} /> {runWords[r.origin].undo}</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </ModalShell>
+      )}
+      {outcome && (
+        <Toast
+          message={outcome.message}
+          busy={busy}
+          onUndo={outcome.receipt === undefined ? undefined : () => void undo(outcome.receipt!)}
+          onDismiss={() => setOutcome(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+// ReapplyDialog says what the rules would change before they run on the
+// transactions that are already here.
+function ReapplyDialog({ apply, onClose, onApplied }: {
+  apply: (dryRun: boolean) => Promise<ApplyResult>
+  onClose: () => void
+  onApplied: (result: ApplyResult) => void
+}) {
+  const [preview, setPreview] = useState<ApplyResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  // The dialog opens on the preview; its owner stays the same while it is open.
+  const [check] = useState(() => apply)
+  useEffect(() => {
+    let live = true
+    check(true).then((r) => { if (live) setPreview(r) }, () => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [check])
+
+  const start = async () => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      onApplied(await apply(false))
+    } catch {
+      setFailed(true)
+      setBusy(false)
     }
   }
 
   return (
-    <div>
-      {/* Three actions don't fit beside the long subtitle without stacking
-          into a column (#630), so they sit in a row under it at every width. */}
-      <div className="flex flex-col gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-ink">Rules</h1>
-          <p className="mt-1 text-sm text-sub">
-            Rules run top to bottom; the first match wins. Manual picks always win.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Bulk actions only mean something once a rule exists (#627). */}
-          {rules.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => runApply(true)}
-                disabled={applying || rules.length === 0}
-                className="btn shrink-0"
-              >
-                Preview changes
-              </button>
-              <button
-                type="button"
-                onClick={() => runApply(false)}
-                disabled={applying || rules.length === 0}
-                className="btn shrink-0"
-              >
-                <RefreshCw size={16} className={applying ? 'animate-spin' : ''} />
-                {applying ? 'Applying…' : 'Re-apply to all transactions'}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="btn btn-primary shrink-0"
-          >
-            <Plus size={16} /> New rule
-          </button>
-        </div>
+    <ModalShell look="dialog" title="Re-apply rules" sub="To the transactions you already have" onClose={onClose} closeDisabled={busy}>
+      <div className="sheet-body">
+        {failed && <p role="alert" className="note note-error">Could not run the rules. Nothing was changed; try again.</p>}
+        {preview ? <p role="status">{formatApplyResult(preview)}</p> : !failed && <p role="status" className="text-sub">Checking what would change…</p>}
       </div>
-
-      {error && (
-        <div className="note note-error mt-4 flex items-start justify-between">
-          <span>{error}</span>
-          <button type="button" onClick={clearError} className="ml-3 text-loss hover:text-loss">×</button>
-        </div>
-      )}
-      {applyMsg && (
-        <div className="note note-ok mt-4 flex items-start justify-between">
-          <span>
-            {applyMsg}
-            {previewed && (
-              <button
-                type="button"
-                onClick={() => runApply(false)}
-                disabled={applying}
-                className="ml-3 font-medium underline hover:text-gain disabled:opacity-50"
-              >
-                Apply now
-              </button>
-            )}
-          </span>
-          <button type="button" aria-label="Dismiss" onClick={() => { setApplyMsg(null); setPreviewed(false) }} className="ml-3 text-gain hover:text-gain">×</button>
-        </div>
-      )}
-      {undoError && (
-        <div role="alert" className="note note-error mt-4 flex items-start justify-between">
-          <span>{undoError}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setUndoError(null)} className="ml-3 text-loss hover:text-loss">×</button>
-        </div>
-      )}
-      {runs.map(run => (
-        <div key={run.id} className="note mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <span>
-            {describeRun(run)}
-          </span>
-          <button
-            type="button"
-            onClick={() => runUndo(run.id)}
-            disabled={undoing !== undefined || applying}
-            className="btn shrink-0 self-start sm:self-auto"
-          >
-            <Undo2 size={16} />
-            {undoing === run.id ? 'Undoing…' : runWords[run.origin].undo}
-          </button>
-        </div>
-      ))}
-
-      <div className="card table-scroll mt-6">
-        <table className="min-w-full divide-y divide-line text-sm">
-          <thead className="table-head">
-            <tr>
-              <th className="px-2 py-2 text-left sm:px-4">
-                <span aria-hidden="true">#</span>
-                <span className="sr-only">Run order</span>
-              </th>
-              <th className="px-2 py-2 sm:px-4 text-left">Pattern</th>
-              <th className="hidden px-4 py-2 text-left sm:table-cell">Match</th>
-              <th className="px-2 py-2 sm:px-4 text-left">Category</th>
-              <th className="hidden px-4 py-2 text-center sm:table-cell">Active</th>
-              <th className="px-2 py-2 sm:px-4"></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {loading && rules.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-soft">Loading…</td></tr>
-            )}
-            {!loading && rules.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-8 text-center">
-                <div className="text-body">No rules yet.</div>
-                <div className="mt-1 text-sm text-sub">
-                  A rule categorizes matching transactions for you on every import. You can also make one from any
-                  transaction’s “Create rule” action.
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAdding(true)}
-                  className="btn btn-primary mt-3"
-                >
-                  <Plus size={16} /> Create your first rule
-                </button>
-              </td></tr>
-            )}
-            {rules.map((r, i) => (
-              <tr key={r.id} className="hover:bg-muted">
-                <td className="px-2 py-2 font-mono text-body sm:px-4">{i + 1}</td>
-                <td className="px-2 py-2 sm:px-4 font-mono text-ink">
-                  {r.pattern}
-                  {!r.is_active && <span className="ml-2 text-xs text-soft sm:hidden">(inactive)</span>}
-                  {r.account_id && (
-                    <span className="block font-sans text-xs text-sub">
-                      Only in {accountsById.get(r.account_id)?.name ?? 'a deleted account'}
-                    </span>
-                  )}
-                  {(r.amount_min || r.amount_max) && (
-                    <span className="block font-sans text-xs text-sub">
-                      <RuleAmountCondition
-                        min={r.amount_min}
-                        max={r.amount_max}
-                        currency={r.account_id ? accountsById.get(r.account_id)?.currency : undefined}
-                      />
-                    </span>
-                  )}
-                  {r.rename_merchant && (
-                    <span className="block font-sans text-xs text-sub">Renames to {r.rename_merchant}</span>
-                  )}
-                  {r.hide_matches && (
-                    <span className="block font-sans text-xs text-sub">Hides matches</span>
-                  )}
-                  {r.add_tags && r.add_tags.length > 0 && (
-                    <span className="block font-sans text-xs text-sub">Adds tags: {r.add_tags.join(', ')}</span>
-                  )}
-                </td>
-                <td className="hidden px-4 py-2 text-body sm:table-cell">{r.match_type}</td>
-                <td className="px-2 py-2 text-body sm:px-4">
-                  {r.category_id == null ? (
-                    <span className="text-sub">Category unchanged</span>
-                  ) : (
-                    (categoriesById.get(r.category_id)?.name ?? `#${r.category_id}`)
-                  )}
-                </td>
-                <td className="hidden px-4 py-2 text-center sm:table-cell">
-                  <span className={r.is_active ? 'text-gain' : 'text-soft'}>
-                    {r.is_active ? 'yes' : 'no'}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap px-2 py-2 text-right sm:px-4">
-                  <button
-                    type="button"
-                    onClick={() => runMove(r.id, -1)}
-                    disabled={moving || i === 0}
-                    className="icon-btn"
-                    aria-label={`Move "${r.pattern || `rule ${i + 1}`}" up`}
-                    title="Run earlier"
-                  >
-                    <ArrowUp size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => runMove(r.id, 1)}
-                    disabled={moving || i === rules.length - 1}
-                    className="icon-btn sm:mr-1"
-                    aria-label={`Move "${r.pattern || `rule ${i + 1}`}" down`}
-                    title="Run later"
-                  >
-                    <ArrowDown size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditing(r)}
-                    className="icon-btn"
-                    aria-label="Edit"
-                  >
-                    <Pencil size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (window.confirm(`Delete rule "${r.pattern}"?`)) {
-                        await remove(r.id)
-                      }
-                    }}
-                    className="icon-btn hover:text-loss"
-                    aria-label="Delete"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} disabled={busy} className="btn">Cancel</button>
+        <button type="button" onClick={() => void start()} disabled={busy || !preview || preview.updated === 0} className="btn btn-primary">
+          {busy ? 'Applying…' : 'Apply changes'}
+        </button>
       </div>
-
-      {adding && (
-        <RuleFormModal
-          mode="create"
-          categories={categories}
-          defaults={{ priority: nextPriority }}
-          onClose={() => setAdding(false)}
-          onSubmit={async (input) => {
-            await create(input as CreateRuleInput)
-            setAdding(false)
-          }}
-        />
-      )}
-
-      {editing && (
-        <RuleFormModal
-          mode="edit"
-          categories={categories}
-          rule={editing}
-          onClose={() => setEditing(null)}
-          onSubmit={async (input) => {
-            await update(editing.id, input)
-            setEditing(null)
-          }}
-        />
-      )}
-
-    </div>
+    </ModalShell>
   )
 }
 

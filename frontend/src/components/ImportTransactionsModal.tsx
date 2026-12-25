@@ -423,7 +423,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               aria-describedby="import-file-hint"
               disabled={!accountID || working}
               accept=".csv,text/csv,application/pdf,image/png,image/jpeg,image/gif,image/webp"
-              className="block w-full text-sm text-body file:mr-3 file:rounded-md file:border-0 file:bg-tint file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-accent hover:file:bg-tint disabled:opacity-50"
+              className="block w-full cursor-pointer rounded-xl border border-dashed border-stroke bg-canvas px-4 py-5 text-sm text-body file:mr-3 file:rounded-md file:border-0 file:bg-tint file:px-3 file:py-2 file:font-semibold file:text-accent hover:border-accent disabled:cursor-default disabled:opacity-50 disabled:hover:border-stroke"
               onChange={(e) => startOver(e.target.files?.[0] ?? null)}
             />
           </Field>

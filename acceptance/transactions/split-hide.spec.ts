@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, openTx, txAction } from '../fixtures/transactionRow.mjs'
 
 // Daily Driver gate 1/3 journey (TX-02 + splits): a user splits one receipt
 // across two categories and hides a one-off transaction. Spending on Insights
@@ -41,7 +42,7 @@ test.describe('split and hide journey', () => {
     await expect(page.getByText('QASPLIT Superstore').first()).toBeVisible()
 
     // Split $100 into $70 groceries + $30 gas.
-    await rowAction(page, 'QASPLIT Superstore', 'Split QASPLIT Superstore')
+    await txAction(page, 'QASPLIT Superstore', 'Split QASPLIT Superstore')
     const dlg = page.getByRole('dialog', { name: 'Split QASPLIT Superstore' })
     await expect(dlg).toBeVisible()
     // Over-allocating shows a formatted amount (#506).
@@ -53,7 +54,7 @@ test.describe('split and hide journey', () => {
     await expect(dlg).toBeHidden()
 
     // A fresh split auto-fills the last part: one number is enough (#506).
-    await rowAction(page, 'QASPLIT Superstore', 'Split QASPLIT Superstore')
+    await txAction(page, 'QASPLIT Superstore', 'Split QASPLIT Superstore')
     await dlg.getByLabel('Amount for part 1').fill('70.00')
     await expect(dlg.getByLabel('Amount for part 2')).toHaveValue('30.00')
     await chooseCategory(dlg, 'Category for part 2', gas.name)
@@ -62,6 +63,7 @@ test.describe('split and hide journey', () => {
     await testInfo.attach(`${testInfo.project.name}-split-autofill`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await dlg.getByRole('button', { name: 'Save split' }).click()
     await expect(dlg).toBeHidden()
+    await closeTx(page)
     await expect(page.getByRole('button', { name: 'Edit split for QASPLIT Superstore' })).toBeVisible()
 
     let spend = await byCategory(cookie, now)
@@ -69,29 +71,30 @@ test.describe('split and hide journey', () => {
     expect(spend.gas).toBe(70) // 30 from split + 40 gadget
 
     // Hide the gadget: gone from spending, still in the ledger, reversible.
-    await rowAction(page, 'QASPLIT One-off gadget', 'Hide QASPLIT One-off gadget')
-    await expect(page.locator('span:visible', { hasText: /^hidden$/ }).first()).toBeVisible()
+    await txAction(page, 'QASPLIT One-off gadget', 'Hide QASPLIT One-off gadget')
+    await closeTx(page)
+    await expect(page.locator('span:visible', { hasText: /^Hidden$/ }).first()).toBeVisible()
     await expect(page.getByText('QASPLIT One-off gadget').locator('visible=true').first()).toBeVisible()
     await expect.poll(async () => (await byCategory(cookie, now)).gas).toBe(30)
 
     await page.reload()
-    await expect(page.locator('span:visible', { hasText: /^hidden$/ }).first()).toBeVisible()
+    await expect(page.locator('span:visible', { hasText: /^Hidden$/ }).first()).toBeVisible()
 
-    await rowAction(page, 'QASPLIT One-off gadget', 'Unhide QASPLIT One-off gadget')
+    await txAction(page, 'QASPLIT One-off gadget', 'Unhide QASPLIT One-off gadget')
     await expect.poll(async () => (await byCategory(cookie, now)).gas).toBe(70)
-    await expect(page.locator('span:visible', { hasText: /^hidden$/ })).toHaveCount(0)
+    await closeTx(page)
+    await expect(page.locator('span:visible', { hasText: /^Hidden$/ })).toHaveCount(0)
     await expectNoOverflow(page)
 
     // #643: a transfer leg never counts in spending, so it offers no "Hide
     // from spending" (an ordinary row does).
-    await page.getByRole('button', { name: 'More actions for QASPLIT Move to savings' }).locator('visible=true').click()
-    const menu = page.getByRole('menu')
-    await expect(menu.getByRole('menuitem', { name: 'Delete QASPLIT Move to savings', exact: true })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: /^(Un)?hide /i })).toHaveCount(0)
-    await testInfo.attach(`${testInfo.project.name}-transfer-leg-menu`, { body: await page.screenshot(), contentType: 'image/png' })
+    let drawer = await openTx(page, 'QASPLIT Move to savings')
+    await expect(drawer.getByRole('button', { name: 'Delete QASPLIT Move to savings', exact: true })).toBeVisible()
+    await expect(drawer.getByRole('button', { name: /^(Un)?hide /i })).toHaveCount(0)
+    await testInfo.attach(`${testInfo.project.name}-transfer-leg-drawer`, { body: await page.screenshot(), contentType: 'image/png' })
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'More actions for QASPLIT One-off gadget' }).locator('visible=true').click()
-    await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Hide QASPLIT One-off gadget', exact: true })).toBeVisible()
+    drawer = await openTx(page, 'QASPLIT One-off gadget')
+    await expect(drawer.getByRole('button', { name: 'Hide QASPLIT One-off gadget', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     // Bulk Hide skips the transfer leg: selecting only it offers no Hide.
     await page.getByRole('checkbox', { name: 'Select QASPLIT Move to savings' }).locator('visible=true').check()
@@ -146,11 +149,4 @@ async function signIn(page: Page, email: string, password: string) {
 async function expectNoOverflow(page: Page) {
   const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
   expect(o, 'no horizontal overflow').toBe(false)
-}
-
-// A row's secondary actions sit behind "More actions" at every width
-// (#554 phone, #563 desktop).
-async function rowAction(page: Page, label: string, name: string) {
-  await page.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-  await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click()
 }

@@ -3,6 +3,7 @@ import path from 'node:path'
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 import { categoryTrigger } from '../fixtures/categoryPicker.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // #959: the same nested, searchable picker with "+ New category" is used in
 // the transaction row, bulk bar, split modal, rule form and personal budget
@@ -148,12 +149,13 @@ test.describe('nested category picker everywhere (#959)', () => {
     page.on('pageerror', (error) => errors.push(String(error)))
     await mockApp(page, writes)
 
-    // 1. Transaction row picker (shows a long selected path, truncated in the trigger).
+    // 1. Transaction row picker (shows the long category's own name; its path is the tooltip).
     await page.goto('/transactions')
-    const row = page.locator('tbody tr').filter({ hasText: txLabel })
+    const row = txRow(page, txLabel)
     await expect(row).toBeVisible()
     const rowTrigger = categoryTrigger(row, `Category for ${txLabel}`)
-    await expect(rowTrigger).toContainText('Household and Everyday Expenses')
+    await expect(rowTrigger).toContainText('Extremely Long Subscription')
+    await expect(rowTrigger).toHaveAttribute('title', /^Household and Everyday Expenses/)
     await verifyPicker(page, row, `Category for ${txLabel}`, width, 'row', testInfo)
 
     // 2. Bulk action bar picker.
@@ -165,8 +167,7 @@ test.describe('nested category picker everywhere (#959)', () => {
     await bar.getByRole('button', { name: 'Clear' }).click()
 
     // 3. Split modal picker for a part.
-    await page.getByRole('button', { name: `More actions for ${txLabel}` }).locator('visible=true').click()
-    await page.getByRole('menu').getByRole('menuitem', { name: `Split ${txLabel}`, exact: true }).click()
+    await txAction(page, txLabel, `Split ${txLabel}`)
     const split = page.getByRole('dialog', { name: `Split ${txLabel}` })
     await expect(split).toBeVisible()
     await verifyPicker(page, split, 'Category for part 1', width, 'split', testInfo)

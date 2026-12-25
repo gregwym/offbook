@@ -79,7 +79,7 @@ describe('TransactionsPage categories by hand', () => {
     fireEvent.click(picker)
     fireEvent.click(within(screen.getByRole('listbox', { name: 'Category for ALDER FERRY' })).getByRole('option', { name: 'Groceries' }))
     await waitFor(() => expect(body).toEqual({ category_id: fx.categoryGroceries.id }))
-    expect(screen.getAllByText('pending', { exact: true }).length).toBeGreaterThan(0)
+    expect(screen.getByText('Pending')).toBeInTheDocument()
   })
 
   // What the AI is not sure about waits in Organize; the button says how many.
@@ -128,8 +128,8 @@ describe('TransactionsPage transfer chip (#463)', () => {
     await expectHealthySmoke()
     await screen.findByText('CARD PAYMENT')
 
-    expect(screen.getAllByText('not in spending')).toHaveLength(1)
-    expect(screen.getByText('CARD PAYMENT').parentElement).toHaveTextContent('not in spending')
+    expect(screen.getAllByText('Not in spending')).toHaveLength(1)
+    expect(rowFor('CARD PAYMENT')).toHaveTextContent('Not in spending')
   })
 
   // #513: a pending row is marked, and says its edits carry over on posting.
@@ -144,11 +144,9 @@ describe('TransactionsPage transfer chip (#463)', () => {
     await expectHealthySmoke()
     await screen.findByText('CORNER CAFE')
 
-    const chips = screen.getAllByText('pending', { exact: true })
-    expect(chips).toHaveLength(1)
-    expect(screen.getByText('CORNER CAFE').parentElement).toContainElement(chips[0])
-    expect(chips[0]).toHaveAttribute('title', 'Your bank hasn’t posted this yet. Your edits will carry over when it posts.')
-    expect(screen.getByText('POSTED GROCER').parentElement).not.toHaveTextContent(/pending/i)
+    expect(rowFor('CORNER CAFE')).toHaveTextContent('Pending')
+    expect(rowFor('POSTED GROCER')).not.toHaveTextContent('Pending')
+    expect(openRow('CORNER CAFE')).toHaveTextContent('Your bank hasn’t posted this yet. Your edits will carry over when it posts.')
   })
 
   it('hides and unhides a flow row via PATCH and shows a hidden chip', async () => {
@@ -164,13 +162,14 @@ describe('TransactionsPage transfer chip (#463)', () => {
 
     renderPage(<TransactionsPage />)
     await screen.findByText('ONE OFF')
-    expect(screen.queryByText('hidden')).toBeNull()
+    expect(screen.queryByText('Hidden')).toBeNull()
 
-    chooseRowAction('ONE OFF', 'Hide ONE OFF')
-    await screen.findByText('hidden')
+    const drawer = openRow('ONE OFF')
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Hide ONE OFF' }))
+    // The drawer stays open and follows the change.
+    expect(await within(drawer).findByRole('button', { name: 'Unhide ONE OFF' })).toBeInTheDocument()
     expect(body).toEqual({ hidden: true })
-    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for ONE OFF' })[0])
-    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Unhide ONE OFF' })).toBeInTheDocument()
+    expect(rowFor('ONE OFF')).toHaveTextContent('Hidden')
   })
 
   // #643: a transfer leg is already out of spending, so it offers no Hide;
@@ -188,16 +187,16 @@ describe('TransactionsPage transfer chip (#463)', () => {
     )
 
     renderPage(<TransactionsPage />)
-    await screen.findAllByText('not in spending')
-    const menuLabels = (label: string) => {
-      fireEvent.click(screen.getAllByRole('button', { name: `More actions for ${label}` })[0])
-      const names = within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'))
-      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
-      return names
+    await screen.findAllByText('Not in spending')
+    const hideAction = (label: string) => {
+      const drawer = openRow(label)
+      const name = within(drawer).queryByRole('button', { name: /hide /i })?.getAttribute('aria-label')
+      fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+      return name
     }
-    expect(menuLabels('CARD PAYMENT')).not.toContain('Hide CARD PAYMENT')
-    expect(menuLabels('OLD HIDDEN LEG')).toContain('Unhide OLD HIDDEN LEG')
-    expect(menuLabels('GROCER')).toContain('Hide GROCER')
+    expect(hideAction('CARD PAYMENT')).toBeUndefined()
+    expect(hideAction('OLD HIDDEN LEG')).toBe('Unhide OLD HIDDEN LEG')
+    expect(hideAction('GROCER')).toBe('Hide GROCER')
   })
 
   // ONB-01: an empty ledger with no filters is a first-run state with a next
@@ -218,46 +217,38 @@ describe('TransactionsPage transfer chip (#463)', () => {
   })
 })
 
-// #518: on mobile only Search shows up front; Account/Category/From/To sit
-// behind a Filters toggle (md:hidden) so the list stays above the fold.
-describe('TransactionsPage mobile filter toggle (#518)', () => {
+// The search is always there; the other fields open on request, and each one
+// in use has a chip that removes it (#518, #554).
+describe('TransactionsPage filters (#518)', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('keeps secondary filters collapsed below md until the toggle opens them', async () => {
+  it('opens the other fields on request, counts them and shows a removable chip for each', async () => {
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
-    const toggle = screen.getByRole('button', { name: /^filters/i })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(toggle).toHaveClass('md:hidden')
-    const fromField = screen.getByText('From', { selector: 'span' }).closest('label')!
-    expect(fromField).toHaveClass('hidden', 'md:block')
-    expect(screen.getByPlaceholderText(/description or merchant/i).closest('label')).toHaveClass('block')
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('From')).toBeNull()
 
-    fireEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(fromField).toHaveClass('block')
-    expect(fromField).not.toHaveClass('hidden')
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } })
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: /^Show/ }))
+    expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeInTheDocument()
 
-    fireEvent.change(fromField.querySelector('input')!, { target: { value: '2026-01-01' } })
-    expect(toggle).toHaveTextContent('· 1')
+    fireEvent.click(within(screen.getByRole('list', { name: 'Active filters' })).getByRole('button', { name: /^Remove filter/ }))
+    expect(screen.queryByRole('list', { name: 'Active filters' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument()
   })
 
-  // #554: an active filter no longer re-opens the stack; a removable chip
-  // says what is applied instead.
-  it('stays collapsed with a filter set and shows a removable chip', async () => {
-    useTransactionsStore.setState({ filter: { tag: 'reimbursable' } })
+  it('clears every filter at once', async () => {
+    useTransactionsStore.setState({ filter: { tag: 'reimbursable', category_id: 1 } })
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
-    const toggle = screen.getByRole('button', { name: /^filters/i })
-    expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(toggle).toHaveTextContent('· 1')
-    const chips = screen.getByRole('list', { name: 'Active filters' })
-    expect(chips).toHaveClass('md:hidden')
-    fireEvent.click(within(chips).getByRole('button', { name: 'Remove filter Tag: reimbursable' }))
-    expect(screen.queryByRole('list', { name: 'Active filters' })).not.toBeInTheDocument()
-    expect(toggle).not.toHaveTextContent('· 1')
+    expect(within(screen.getByRole('list', { name: 'Active filters' })).getAllByRole('button')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.queryByRole('list', { name: 'Active filters' })).toBeNull()
+    await waitFor(() => expect(useTransactionsStore.getState().filter.tag).toBeUndefined())
   })
 })
 
@@ -295,140 +286,97 @@ describe('TransactionsPage tags (#544)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show transactions tagged vacation' }))
     await waitFor(() => expect(screen.queryByText('GROCER')).toBeNull())
     expect(seenTags).toContain('vacation')
-    const tagSelect = screen.getByText('Tag', { selector: 'span' }).closest('label')!.querySelector('select')!
-    expect(tagSelect).toHaveValue('vacation')
-    expect(screen.getByRole('button', { name: /^filters/i })).toHaveTextContent('· 1')
-
-    fireEvent.change(tagSelect, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Filters · 1' }))
+    expect(screen.getByLabelText('Tag')).toHaveValue('vacation')
+    fireEvent.change(screen.getByLabelText('Tag'), { target: { value: '' } })
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: /^Show/ }))
     await screen.findByText('GROCER')
 
-    chooseRowAction('GROCER', 'Tags for GROCER')
-    const dialog = await screen.findByRole('dialog', { name: 'Tags for GROCER' })
-    expect(dialog).toHaveTextContent('No tags yet.')
+    fireEvent.click(within(openRow('GROCER')).getByRole('button', { name: 'Edit details for GROCER' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add tag Work trip' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Save tags' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // Saving returns to the drawer.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit details' })).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'Transaction GROCER' })).toBeInTheDocument()
     expect(patched).toEqual({ tags: ['Work trip'] })
   })
 })
 
-// #569: a row with a note shows a "note" chip (tooltip on desktop, written
-// out on a phone) that opens Edit details.
+// #569: a row with a note is marked; the drawer shows the note.
 describe('TransactionsPage notes (#569)', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('shows the note and opens Edit details from the chip', async () => {
+  it('shows the note in the drawer and edits it from there', async () => {
     const row = { ...fx.transaction1, id: 52, description: 'NOTE CAFE', notes: 'Coffee with Sam', tags: [] }
     server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })))
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
-    const chip = await screen.findByRole('button', { name: 'Note: Coffee with Sam. Edit details for NOTE CAFE' })
-    expect(chip).toHaveAttribute('title', 'Coffee with Sam')
-    // Phone layout: the note itself is the tap target.
-    expect(screen.getByRole('button', { name: 'Coffee with Sam' })).toBeInTheDocument()
-    fireEvent.click(chip)
+    expect(await screen.findByText('Note: Coffee with Sam')).toBeInTheDocument()
+    const drawer = openRow('NOTE CAFE')
+    expect(within(drawer).getByText('Coffee with Sam')).toBeInTheDocument()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Edit details for NOTE CAFE' }))
     expect(await screen.findByRole('dialog', { name: 'Edit details' })).toBeInTheDocument()
     expect(screen.getByLabelText('Notes')).toHaveValue('Coffee with Sam')
   })
 })
 
-// #554: on a phone the row keeps the category inline and folds the
-// rest into one "More actions" menu with keyboard support.
-describe('TransactionsPage row actions menu (#554)', () => {
+// Everything that can be done with one transaction is in the drawer it opens.
+describe('TransactionsPage drawer', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('opens a menu of secondary actions, moves focus in and back out', async () => {
-    const row = { ...fx.transaction1, id: 51, description: 'CORNER CAFE', tags: [] }
+  it('shows what the bank said, offers every action and returns to the row', async () => {
+    const row = { ...fx.transaction1, id: 51, description: 'SQ *CORNER 22', merchant_name: 'Corner Cafe', tags: [] }
     server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })))
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
-    await screen.findAllByText('CORNER CAFE')
+    await screen.findByText('Corner Cafe')
+    const link = screen.getByRole('button', { name: 'Open SQ *CORNER 22' })
+    link.focus()
+    const drawer = openRow('SQ *CORNER 22')
+    expect(within(drawer).getByText('SQ *CORNER 22')).toBeInTheDocument()
+    for (const name of ['Original records for', 'Edit details for', 'Split', 'Create rule from', 'Hide', 'Delete']) {
+      expect(within(drawer).getByRole('button', { name: `${name} SQ *CORNER 22` })).toBeInTheDocument()
+    }
 
-    // One trigger per layout (phone block + desktop cell); jsdom renders both.
-    const triggers = screen.getAllByRole('button', { name: 'More actions for CORNER CAFE' })
-    expect(triggers).toHaveLength(2)
-    const more = triggers[0]
-    expect(more).toHaveAttribute('aria-haspopup', 'menu')
-    expect(more).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(more)
-    const menu = screen.getByRole('menu', { name: 'Actions for CORNER CAFE' })
-    // Portalled out of the table so a dimmed (hidden) row can't cover it.
-    expect(menu.closest('table')).toBeNull()
-    // A scroll queued while bringing the trigger into view can arrive after opening.
-    fireEvent.scroll(window)
-    expect(menu).toBeInTheDocument()
-    const items = within(menu).getAllByRole('menuitem')
-    expect(items.map((i) => i.getAttribute('aria-label'))).toEqual([
-      'Edit details for CORNER CAFE',
-      'Create rule from CORNER CAFE',
-      'Split CORNER CAFE',
-      'Tags for CORNER CAFE',
-      'Hide CORNER CAFE',
-      'Delete CORNER CAFE',
-    ])
-    expect(items[0]).toHaveFocus()
-    fireEvent.keyDown(menu, { key: 'ArrowUp' })
-    expect(items[5]).toHaveFocus()
-    fireEvent.keyDown(menu, { key: 'Escape' })
-    expect(screen.queryByRole('menu')).toBeNull()
-    expect(more).toHaveFocus()
-
-    fireEvent.click(more)
-    const rect = more.getBoundingClientRect()
-    more.getBoundingClientRect = () => ({ ...rect, top: rect.top - 43 })
-    fireEvent.scroll(window)
-    expect(screen.queryByRole('menu')).toBeNull()
-
-    // Edit details (#569) opens the merchant/notes dialog.
-    fireEvent.click(more)
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Edit details for CORNER CAFE' }))
-    expect(await screen.findByRole('dialog', { name: 'Edit details' })).toBeInTheDocument()
+    // A dialog opens over the drawer and closes back to it.
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Edit details for SQ *CORNER 22' }))
+    expect(screen.getByLabelText('Merchant')).toHaveValue('Corner Cafe')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog', { name: 'Edit details' })).toBeNull()
-
-    // Choosing an item closes the menu and runs the action.
-    fireEvent.click(more)
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Tags for CORNER CAFE' }))
-    expect(screen.queryByRole('menu')).toBeNull()
-    expect(await screen.findByRole('dialog', { name: 'Tags for CORNER CAFE' })).toBeInTheDocument()
-  })
-})
-
-// #563: on desktop every row action sits in the same menu as on a phone, so the actions cell is one line of controls.
-describe('TransactionsPage desktop row actions (#563)', () => {
-  beforeEach(() => {
-    resetStores()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(link).toHaveFocus()
   })
 
-  it('shows More actions inline, nothing else', async () => {
-    const row = { ...fx.transaction1, id: 52, description: 'DESK CAFE', tags: [] }
-    server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })))
+  it('changes the category from the drawer too', async () => {
+    const row = { ...bankRow, id: 52, description: 'DESK CAFE', category_id: null as number | null }
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
+      http.patch(`${API}/transactions/52`, async ({ request }) => {
+        Object.assign(row, await request.json())
+        return HttpResponse.json({ data: row })
+      }),
+    )
     renderPage(<TransactionsPage />)
-    await screen.findAllByText('DESK CAFE')
-
-    const desktopCell = screen.getAllByRole('button', { name: 'More actions for DESK CAFE' })[1].closest('td')!
-    expect(within(desktopCell).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'More actions for DESK CAFE',
-    ])
-    fireEvent.click(within(desktopCell).getByRole('button', { name: 'More actions for DESK CAFE' }))
-    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'))).toEqual([
-      'Edit details for DESK CAFE',
-      'Create rule from DESK CAFE',
-      'Split DESK CAFE',
-      'Tags for DESK CAFE',
-      'Hide DESK CAFE',
-      'Delete DESK CAFE',
-    ])
+    await screen.findByText('DESK CAFE')
+    const drawer = openRow('DESK CAFE')
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for DESK CAFE' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Groceries' }))
+    await waitFor(() => expect(within(rowFor('DESK CAFE')).getByRole('button', { name: 'Category for DESK CAFE' })).toHaveTextContent('Groceries'))
   })
 })
 
-function chooseRowAction(label: string, name: string) {
-  fireEvent.click(screen.getAllByRole('button', { name: `More actions for ${label}` })[0])
-  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name }))
+function rowFor(label: string) {
+  return screen.getByRole('button', { name: `Open ${label}`, hidden: true }).closest<HTMLElement>('[role=row]')!
+}
+
+function openRow(label: string) {
+  fireEvent.click(screen.getByRole('button', { name: `Open ${label}` }))
+  return screen.getByRole('dialog', { name: `Transaction ${label}` })
 }
 
 describe('TransactionsPage bulk edit (#567)', () => {
@@ -646,10 +594,6 @@ describe('TransactionsPage row name (#579)', () => {
     resetStores()
   })
 
-  function rowFor(text: string) {
-    return screen.getAllByText(text)[0].closest('tr')!
-  }
-
   it('leads with the merchant, then the cleaned name, then the bank string', async () => {
     server.use(
       http.get(`${API}/transactions`, () => HttpResponse.json({
@@ -665,24 +609,15 @@ describe('TransactionsPage row name (#579)', () => {
     await expectHealthySmoke()
     await screen.findAllByText('Blue Bottle')
 
-    const first = rowFor('Blue Bottle')
-    // Primary label is the first cell after the checkbox/date; it carries the merchant.
-    const primary = first.querySelector('td:nth-child(3) span.font-medium')!
-    expect(primary).toHaveTextContent('Blue Bottle')
-    // The raw bank string is still in the row (desktop column + phone meta line).
-    expect(within(first).getAllByText('QAEDIT SQ *BLUE BTL 0415').length).toBeGreaterThan(0)
-    // Accessible names keep the bank string so existing journeys still address the row.
-    expect(within(first).getAllByRole('button', { name: 'Category for QAEDIT SQ *BLUE BTL 0415' }).length).toBeGreaterThan(0)
-
-    const second = rowFor('Corner Bakery')
-    expect(second.querySelector('td:nth-child(3) span.font-medium')).toHaveTextContent('Corner Bakery')
-    expect(within(second).getAllByText('TST* CORNER 22').length).toBeGreaterThan(0)
-
-    const third = rowFor('ACH DEPOSIT 991')
-    expect(third.querySelector('td:nth-child(3) span.font-medium')).toHaveTextContent('ACH DEPOSIT 991')
-    // No secondary repeat in the phone meta line when the name is the bank string.
-    // The bank string is the name, so it isn't repeated in the column or meta line.
-    expect(within(third).getAllByText('ACH DEPOSIT 991')).toHaveLength(1)
+    // Buttons keep the bank string in their names, so they stay the same when
+    // the merchant is renamed.
+    const name = (label: string) => rowFor(label).querySelector('.font-semibold')
+    expect(name('QAEDIT SQ *BLUE BTL 0415')).toHaveTextContent('Blue Bottle')
+    expect(name('TST* CORNER 22')).toHaveTextContent('Corner Bakery')
+    expect(name('ACH DEPOSIT 991')).toHaveTextContent('ACH DEPOSIT 991')
+    // The bank string itself is in the drawer.
+    expect(screen.queryByText('TST* CORNER 22')).toBeNull()
+    expect(openRow('TST* CORNER 22')).toHaveTextContent('TST* CORNER 22')
   })
 })
 
@@ -721,7 +656,9 @@ describe('TransactionsPage account filter (#657)', () => {
     expect(within(header).getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('href', '/accounts/3/reconciliation')
     // A credit card is a manual cash-style account: its balance can be updated.
     expect(within(header).getByRole('button', { name: 'Update balance' })).toBeTruthy()
-    expect(screen.getByLabelText('Account')).toHaveValue('3')
+    fireEvent.click(screen.getByRole('button', { name: 'Filters · 1' }))
+    expect(screen.getByRole('combobox', { name: 'Account' })).toHaveValue('3')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(useTransactionsStore.getState().filter.account_id).toBe(3))
     expect(seen).toContain('3')
     await waitFor(() => expect(useTransactionsStore.getState().transactions.every((t) => t.account_id === 3)).toBe(true))
@@ -771,9 +708,8 @@ describe('TransactionsPage account column under a filter (#675)', () => {
     )
     await screen.findByRole('region', { name: 'Account QAM Card' })
     expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull()
-    // The phone meta line no longer repeats the account name.
-    const table = screen.getByRole('table')
-    expect(within(table).queryByText(/· QAM Card/)).toBeNull()
+    // A row no longer repeats the account name.
+    expect(within(screen.getByRole('table')).queryByText(/QAM Card/)).toBeNull()
 
     // Clearing the filter brings both back.
     fireEvent.click(screen.getByRole('button', { name: 'All accounts' }))
@@ -800,8 +736,7 @@ describe('TransactionsPage bank-synced delete (#696)', () => {
     )
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
-    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for SYNCED CAFE' })[0])
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete SYNCED CAFE' }))
+    fireEvent.click(within(openRow('SYNCED CAFE')).getByRole('button', { name: 'Delete SYNCED CAFE' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete this bank transaction?' })
     expect(within(dialog).getByRole('button', { name: 'Hide instead' })).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
@@ -893,12 +828,6 @@ describe('TransactionsPage pagination (#702)', () => {
       })
     }
   })
-
-  it('gives Search two columns of the desktop filter row', async () => {
-    renderPage(<TransactionsPage />)
-    await expectHealthySmoke()
-    expect(screen.getByPlaceholderText(/description or merchant/i).closest('label')).toHaveClass('md:col-span-2')
-  })
 })
 
 // #708: a write that empties the current page (the sole row on page 2 of
@@ -937,7 +866,7 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
     )
     useTransactionsStore.setState({ filter })
     renderPage(<TransactionsPage />)
-    await screen.findByText('51 total')
+    await screen.findByText('51 transactions')
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Pagination' })).getByRole('button', { name: 'Next' }))
     await screen.findByText('PAGED 51')
     await waitFor(() => expect(screen.queryByText('PAGED 1')).not.toBeInTheDocument())
@@ -946,9 +875,8 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
 
   it('returns to the previous page after deleting its only successor, with the search kept', async () => {
     const listCalls = await openPage2({ search: 'PAGED' })
-    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for PAGED 51' })[0])
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete PAGED 51' }))
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(openRow('PAGED 51')).getByRole('button', { name: 'Delete PAGED 51' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: /delete/i })).getByRole('button', { name: 'Delete' }))
     expect(await screen.findByText('PAGED 1')).toBeVisible()
     // 50 fit on one page now: #702's no-pager presentation at a valid page.
     expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument()
@@ -962,6 +890,6 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
     fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Set category for selected' }))
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Groceries' }))
     expect(await screen.findByText('PAGED 1')).toBeInTheDocument()
-    expect(screen.getByText('50 total')).toBeInTheDocument()
+    expect(screen.getByText('50 transactions')).toBeInTheDocument()
   })
 })

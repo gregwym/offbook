@@ -27,6 +27,8 @@ const looks = {
 
 // Open sheets, newest last. Escape and Tab belong to the newest one.
 const open: symbol[] = []
+// The page scrolls again once the last sheet is gone, in whatever order they go.
+let pageOverflow = ''
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])'
 
@@ -69,10 +71,12 @@ export function ModalShell({
   useEffect(() => {
     const id = Symbol('sheet')
     const root = panel.current
+    if (open.length === 0) {
+      pageOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+    }
     open.push(id)
     if (root && !root.contains(document.activeElement)) root.focus({ preventScroll: true })
-    const overflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
 
     const onKey = (e: KeyboardEvent) => {
       if (open.at(-1) !== id || e.defaultPrevented) return
@@ -94,7 +98,7 @@ export function ModalShell({
     return () => {
       window.removeEventListener('keydown', onKey)
       open.splice(open.indexOf(id), 1)
-      document.body.style.overflow = overflow
+      if (open.length === 0) document.body.style.overflow = pageOverflow
       if (opener?.isConnected) opener.focus({ preventScroll: true })
     }
   }, [opener])

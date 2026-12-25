@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Layers } from 'lucide-react'
 import { chooseNew, draftProblem, number, proposals, rowsFor, transactions } from '../../lib/organize'
 import { useAuthStore } from '../../store/authStore'
 import { ModalShell } from '../ModalShell'
@@ -56,8 +57,8 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   }
 
   return <>
-    <button type="button" disabled={!!busy} className="link min-h-10 px-2 text-sm" onClick={open}>
-      Organize transactions{unsettled > 0 && ` · ${number(unsettled)}`}
+    <button type="button" disabled={!!busy} aria-label={`Organize transactions${unsettled > 0 ? ` · ${number(unsettled)}` : ''}`} className="btn" onClick={open}>
+      <Layers size={16} /> Organize{unsettled > 0 && <span className="badge badge-accent -my-1">{number(unsettled)}</span>}
     </button>
     {o.open && <ModalShell look="full" title="Organize transactions" onClose={o.close}
       headerExtra={reviewing && <ol className="mt-3 flex gap-2 text-xs font-medium">

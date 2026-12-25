@@ -36,9 +36,11 @@ test('Organize counts what has no category and follows every change', async ({ p
 test('filing the only row on page 2 shows the remaining 50', async ({ page }, testInfo) => {
   await seed(page, `last-page-${testInfo.project.name}`, Array.from({ length: 51 }, (_, i) => `Paged Row ${String(i + 1).padStart(2, '0')}`))
   await page.goto('/transactions')
-  if (testInfo.project.name.includes('mobile')) await page.getByRole('button', { name: /^Filters/ }).click()
-  await page.locator('label').filter({ hasText: /^Category/ }).locator('select').selectOption('null')
-  await expect(page.getByText('51 total')).toBeVisible()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const filters = page.getByRole('dialog', { name: 'Filters' })
+  await filters.getByLabel('Category').selectOption('null')
+  await filters.getByRole('button', { name: 'Show 51 transactions' }).click()
+  await expect(page.getByText('51 transactions', { exact: true })).toBeVisible()
   const pager = page.getByRole('navigation', { name: 'Pagination' })
   await pager.getByRole('button', { name: 'Next' }).click()
   await expect(pager).toContainText('Page 2 / 2')
@@ -47,13 +49,13 @@ test('filing the only row on page 2 shows the remaining 50', async ({ page }, te
   await pick.check()
   await chooseCategory(page.getByRole('region', { name: 'Bulk actions' }), 'Set category for selected', 'Shopping')
 
-  await expect(page.getByText('50 total')).toBeVisible()
+  await expect(page.getByText('50 transactions', { exact: true })).toBeVisible()
   await expect(pick).toHaveCount(50)
   // 50 fit on one page: no pager (#702), and we are on that page.
   await expect(pager).toHaveCount(0)
   await expectNoOverflow(page)
   await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
-  await expect(page.getByText('51 total')).toBeVisible()
+  await expect(page.getByText('51 transactions', { exact: true })).toBeVisible()
 })
 
 async function seed(page: Page, suite: string, names: string[]) {

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { categoryTrigger, chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, txAction } from '../fixtures/transactionRow.mjs'
 
 // Daily Driver gate 1 as ONE journey (#623): a brand-new user goes from an
 // empty book to a trusted month using only the UI — add an account, import a
@@ -92,7 +93,7 @@ test.describe('daily driver journey', () => {
     await categorize(page, PAYROLL, 'Income')
 
     // Split the superstore receipt: groceries plus household shopping.
-    await rowAction(page, SUPERSTORE, `Split ${SUPERSTORE}`)
+    await txAction(page, SUPERSTORE, `Split ${SUPERSTORE}`)
     const split = page.getByRole('dialog', { name: `Split ${SUPERSTORE}` })
     await expect(split).toBeVisible()
     await chooseCategory(split, 'Category for part 1', 'Groceries')
@@ -104,6 +105,7 @@ test.describe('daily driver journey', () => {
     await shot('split')
     await split.getByRole('button', { name: 'Save split' }).click()
     await expect(split).toBeHidden()
+    await closeTx(page)
     await expect(page.getByRole('button', { name: `Edit split for ${SUPERSTORE}` }).locator('visible=true')).toBeVisible()
 
     // Nothing is left to ask, and a reload shows the same.
@@ -195,11 +197,4 @@ async function signIn(page: Page, email: string, password: string) {
   await page.getByLabel(/password/i).fill(password)
   await page.getByRole('button', { name: /sign in/i }).click()
   await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-// A row's secondary actions sit behind "More actions" at every width
-// (#554 phone, #563 desktop).
-async function rowAction(page: Page, label: string, name: string) {
-  await page.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-  await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click()
 }

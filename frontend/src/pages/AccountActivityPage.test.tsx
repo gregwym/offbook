@@ -84,7 +84,7 @@ it('starts with account history and keeps the selected holding on every request'
   fireEvent.click(screen.getByRole('button', { name: 'Next' }))
   expect(await screen.findByText('Second page purchase')).toBeInTheDocument()
 
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'no match' } })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'no match' } })
   fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
   expect(await screen.findByText('First page purchase')).toBeInTheDocument()
   expect(requests.every((request) => request.get('account_id') === '1' && request.get('asset_id') === '22')).toBe(true)
