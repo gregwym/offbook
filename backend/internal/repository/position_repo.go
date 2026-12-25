@@ -143,7 +143,7 @@ func (r *positionRepo) Upsert(ctx context.Context, p *model.Position) error {
 }
 
 // HeldAsset is an asset in the ledger, with the days of its first and last
-// entry. Held is false once everyone sold all of it.
+// entry, counted from openingDaysSQL. Held is false once everyone sold all of it.
 type HeldAsset struct {
 	AssetID       int64
 	PlaidSecurity bool
@@ -159,11 +159,12 @@ func (r *positionRepo) HeldAssets(ctx context.Context, userIDs []int64) ([]HeldA
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT asset_id, bool_or(plaid_security) AS plaid_security, MIN(first) AS first, MAX(last) AS last, bool_or(held) AS held
 		FROM (?) AS each_person GROUP BY asset_id ORDER BY asset_id`,
-		r.db.Model(&model.Transaction{}).
-			Select(`COALESCE(m.chosen_asset_id, transactions.asset_id) AS asset_id, MIN(transaction_date) AS first, MAX(transaction_date) AS last, SUM(amount) <> 0 AS held,
-				bool_or(source='plaid' AND kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=transactions.id AND s.current AND s.outcome='booked')) AS plaid_security`).
-			Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = transactions.account_id AND m.asset_id = transactions.asset_id").
-			Where("transactions.user_id IN ?", userIDs).Group("transactions.user_id, COALESCE(m.chosen_asset_id, transactions.asset_id)"),
+		r.db.Table("transactions t").
+			Select(`COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id, MIN(`+ledgerDaySQL+`) AS first, MAX(t.transaction_date) AS last, SUM(t.amount) <> 0 AS held,
+				bool_or(t.source='plaid' AND t.kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=t.id AND s.current AND s.outcome='booked')) AS plaid_security`).
+			Joins(openingDaysJoin).
+			Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = t.account_id AND m.asset_id = t.asset_id").
+			Where("t.deleted_at IS NULL AND t.user_id IN ?", userIDs).Group("t.user_id, COALESCE(m.chosen_asset_id, t.asset_id)"),
 	).Scan(&rows).Error
 	return rows, err
 }
