@@ -107,7 +107,7 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await expectNoOverflow(page)
     await page.goto(`/accounts/${accountID}/holdings`)
     await expect(page.getByText('ACME').first()).toBeVisible()
-    await expect(page.getByText('35').first()).toBeVisible()
+    await expect(page.getByText(/35/).filter({ visible: true }).first()).toBeVisible()
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('equity-holdings.png'), fullPage: false })
   } finally {
