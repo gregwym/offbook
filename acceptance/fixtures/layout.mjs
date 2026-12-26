@@ -16,6 +16,26 @@ export async function expectInViewport(page, locator) {
   expect(box.x + box.width, 'control ends on screen').toBeLessThanOrEqual(page.viewportSize().width)
 }
 
+// expectReachable checks that all of an open list can be seen and tapped:
+// nothing cuts it off, and no bar lies over it.
+export async function expectReachable(locator) {
+  await expect(locator).toBeVisible()
+  await expect(async () => {
+    expect(await locator.evaluate((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect()
+      const out = []
+      if (left < 0 || top < 0 || right > window.innerWidth || bottom > window.innerHeight) {
+        out.push(`${[left, top, right, bottom].map(Math.round)} is outside ${window.innerWidth}x${window.innerHeight}`)
+      }
+      for (const [x, y] of [[left + 8, top + 8], [right - 8, top + 8], [left + 8, bottom - 8], [right - 8, bottom - 8]]) {
+        const at = document.elementFromPoint(x, y)
+        if (!el.contains(at)) out.push(`${Math.round(x)},${Math.round(y)} is under ${at?.tagName} ${at?.getAttribute('aria-label') ?? ''}`)
+      }
+      return out
+    })).toEqual([])
+  }).toPass({ timeout: 3_000 })
+}
+
 // clippedBoxes lists what the user can't see without a sideways scroll: the
 // page itself, plus any visible element that clips or side-scrolls its own
 // content (#561). A page-level scrollWidth check alone missed #470, #511,

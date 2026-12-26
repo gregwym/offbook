@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
-import { expectNoClipping } from '../fixtures/layout.mjs'
+import { expectNoClipping, expectReachable } from '../fixtures/layout.mjs'
 import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
 // Household Insights last month (#619): a member moves the shared page back to
@@ -98,8 +98,21 @@ test.describe('household insights spending month', () => {
     const joint = page.getByRole('region', { name: 'Account HH Month Joint' })
     await joint.getByRole('button', { name: 'Household visibility: Balance + transactions' }).click()
     await expectNoClipping(page, 'sharing an account')
+    // On a narrow phone the button wraps to the left, with less room beside it than the menu is wide.
+    const choices = page.getByRole('menu', { name: 'Household visibility' })
+    const screen = page.viewportSize()!
+    await expectReachable(choices)
+    await page.setViewportSize({ width: 320, height: 700 })
+    await expectReachable(choices)
+    for (const [choice, file] of [['Balance-only', 'sharing-balance-only.png'], ['Private', 'sharing-private.png']] as const) {
+      await page.getByRole('menuitemradio', { name: choice }).click()
+      await joint.getByRole('button', { name: `Household visibility: ${choice}` }).click()
+      await expectReachable(choices)
+      await page.screenshot({ path: testInfo.outputPath(file) })
+    }
     await page.getByRole('menuitemradio', { name: 'Balance-only' }).click()
     await expect(joint.getByRole('button', { name: 'Household visibility: Balance-only' })).toBeVisible()
+    await page.setViewportSize(screen)
     await page.screenshot({ path: testInfo.outputPath('accounts-sharing.png'), fullPage: true })
   })
 })
