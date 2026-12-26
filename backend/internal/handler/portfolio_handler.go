@@ -42,15 +42,16 @@ func (h *DashboardHandler) PortfolioActivity(c *gin.Context) {
 	var filter struct {
 		AssetID int64  `form:"asset_id" binding:"gte=0"`
 		Kind    string `form:"kind"`
+	Day     string `form:"day" binding:"omitempty,datetime=2006-01-02"`
 		Limit   int    `form:"limit" binding:"gte=0"`
 		Offset  int    `form:"offset" binding:"gte=0"`
 	}
 	if err := c.ShouldBindQuery(&filter); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "asset_id, limit and offset must be whole numbers", "code": "INVALID_REQUEST"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "use whole numbers for asset_id, limit and offset, and YYYY-MM-DD for day", "code": "INVALID_REQUEST"})
 		return
 	}
 	items, total, err := h.svc.PortfolioActivity(c.Request.Context(), book, service.PortfolioActivityQuery{
-		PortfolioQuery: query, AssetID: filter.AssetID, Kind: filter.Kind, Limit: resolvedLimit(filter.Limit), Offset: filter.Offset,
+		PortfolioQuery: query, AssetID: filter.AssetID, Kind: filter.Kind, Day: filter.Day, Limit: resolvedLimit(filter.Limit), Offset: filter.Offset,
 	})
 	if err != nil {
 		writeReportError(c, err)

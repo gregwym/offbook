@@ -218,6 +218,7 @@ type PortfolioActivityQuery struct {
 	PortfolioQuery
 	AssetID       int64
 	Kind          string
+	Day           string // Filter after replay so the rest of the period still informs the event.
 	Limit, Offset int
 }
 
@@ -228,21 +229,18 @@ func (s *DashboardService) PortfolioActivity(ctx context.Context, book repositor
 	if err != nil {
 		return nil, 0, err
 	}
-	var symbol string
-	if q.AssetID != 0 && run.replay != nil {
-		symbol = run.replay.assets[q.AssetID].Symbol
-	}
-	matches, err := activityFilter(q, symbol)
+	matches, err := activityFilter(q)
 	if err != nil {
 		return nil, 0, err
 	}
 	all := slices.DeleteFunc(run.result.activity, func(a PortfolioActivity) bool { return !matches(a) })
 	slices.Reverse(all)
-	page := all[min(q.Offset, len(all)):min(q.Offset+q.Limit, len(all))]
+	remaining := all[min(max(q.Offset, 0), len(all)):]
+	page := remaining[:min(max(q.Limit, 0), len(remaining))]
 	return append([]PortfolioActivity{}, page...), len(all), nil
 }
 
-func activityFilter(q PortfolioActivityQuery, symbol string) (func(PortfolioActivity) bool, error) {
+func activityFilter(q PortfolioActivityQuery) (func(PortfolioActivity) bool, error) {
 	kinds := []string{q.Kind}
 	switch q.Kind {
 	case "", "deposits":
@@ -254,7 +252,10 @@ func activityFilter(q PortfolioActivityQuery, symbol string) (func(PortfolioActi
 		return nil, NewInputError("kind must be income, deposits, buy, sell, dividend, interest, reward, fee, deposit, withdrawal, added, priced or adjustment")
 	}
 	return func(a PortfolioActivity) bool {
-		if q.AssetID != 0 && a.AssetID != q.AssetID && (symbol == "" || a.CounterSymbol != symbol) {
+		if q.Day != "" && a.Date != q.Day {
+			return false
+		}
+		if q.AssetID != 0 && a.AssetID != q.AssetID && a.counterAssetID != q.AssetID {
 			return false
 		}
 		switch q.Kind {
@@ -729,6 +730,12 @@ func (s *DashboardService) sharedPortfolio(ctx context.Context, book repository.
 		if points, err = s.NetWorth(ctx, book, Span{From: from, To: to.AddDate(0, 0, 1), Every: report.Interval}); err != nil {
 			return nil, err
 		}
+	}
+	// Only the combined value belongs here. Neither the investment mix
+	// nor the opening details of a balance-only account are shared.
+	for i := range points {
+		points[i].ByKind = []KindValue{}
+		points[i].Joined = nil
 	}
 	return &PortfolioShared{Value: total.String(), Complete: complete, Points: points}, nil
 }

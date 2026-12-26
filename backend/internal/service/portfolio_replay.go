@@ -65,7 +65,8 @@ type PortfolioActivity struct {
 	// Internal is a move between two accounts of the portfolio.
 	Internal bool `json:"internal"`
 
-	day time.Time
+	day            time.Time
+	counterAssetID int64
 }
 
 // holdingKey is one asset in one account.
@@ -374,6 +375,7 @@ func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at f
 		a.Kind, main, counter = ActivitySell, out, in
 	}
 	a.TransactionID, a.AccountID, a.AssetID, a.Quantity, a.Label = &main.ID, main.AccountID, main.AssetID, main.Amount, main.Label
+	a.counterAssetID = counter.AssetID
 	a.CounterSymbol, a.CounterQuantity = r.assets[counter.AssetID].Symbol, &counter.Amount
 
 	if paid, ok := r.tradeValue(in, out, day); ok {

@@ -276,6 +276,12 @@ func TestPortfolio_CoinsAndTransfers(t *testing.T) {
 	if h := holdingOf(t, r, unknown); h.Value != nil || h.Price != nil || !h.Quantity.Equal(decimal.NewFromInt(7)) {
 		t.Errorf("unpriced coin %+v", h)
 	}
+	rows, count, err := p.svc.PortfolioActivity(t.Context(), repository.PersonalBook(p.user), service.PortfolioActivityQuery{
+		PortfolioQuery: service.PortfolioQuery{Span: year()}, Day: "2026-04-01", AssetID: late, Limit: 10,
+	})
+	if err != nil || count != 1 || len(rows) != 1 || rows[0].Kind != service.ActivityPriced {
+		t.Fatalf("first price in the original period: %+v, %v", rows, err)
+	}
 	want(t, "swapped coin", holdingOf(t, r, other).Gain.Total, "20") // Worth 100 when bought.
 
 	activity := func(kind string, asset int64) []string {
@@ -382,6 +388,11 @@ func TestPortfolio_Household(t *testing.T) {
 	want(t, "detail", r.End, "100")
 	if r.Shared == nil || r.Shared.Value != "1050" || r.Shared.Points[len(r.Shared.Points)-1].Total != "1050" {
 		t.Fatalf("shared = %+v", r.Shared)
+	}
+	for _, point := range r.Shared.Points {
+		if len(point.ByKind) != 0 || len(point.Joined) != 0 {
+			t.Errorf("shared point exposed details: %+v", point)
+		}
 	}
 	if a := r.Accounts[1]; a.Visibility != model.VisibilityBalanceOnly || a.RecordsFrom != nil || a.Selected || !a.Value.Equal(decimal.NewFromInt(950)) || !a.End.IsZero() {
 		t.Errorf("the balance-only account shows %+v", a)
