@@ -472,9 +472,10 @@ func eqSvcReleases(from, to int) *ingestion.PDFAnalysis {
 		eqSvcRow(map[int]string{0: fmt.Sprintf("01-Jan-%d", from), 1: "Opening Value", 3: "$0.00", 4: shares(from), 5: "$50.00", 6: "$500.00", 7: "$500.00"}),
 	)
 	for year := from; year <= to; year++ {
-		activity = append(activity, eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: fmt.Sprintf("Release (RB%d)", year), 2: "Participant", 4: "10.000000", 7: "$600.00"}),
+		activity = append(activity,
 			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "Dividend (Cash)", 2: "Participant", 3: "$10.00"}),
-			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}))
+			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}),
+			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: fmt.Sprintf("Release (RB%d)", year), 2: "Participant", 4: "10.000000", 7: "$600.00"}))
 	}
 	activity = append(activity,
 		eqSvcRow(map[int]string{0: fmt.Sprintf("31-Dec-%d", to), 1: "Closing Value", 3: "$0.00", 4: shares(to + 1), 5: "$70.00", 6: "$700.00", 7: "$700.00"}),
