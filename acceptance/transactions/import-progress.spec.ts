@@ -85,6 +85,22 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await page.goto(home)
     await expect(imports).toContainText(/2 of 6 pages/, { timeout: 10_000 })
     await shot('2-reading-account')
+    // The server's own check is over within a moment. Holding back its result
+    // stands for a slow one: the page and the window show the last step.
+    let slowCheck = true
+    await page.route(/\/api\/v1\/imports\/\d+$/, async (route) => {
+      const response = await route.fetch()
+      const { data } = await response.json() as { data: { status: string } }
+      await route.fulfill({ response, json: { data: slowCheck && data.status === 'extracted' ? { ...data, status: 'processing', phase: 'checking', preview: undefined } : data } })
+    })
+    await expect(imports).toContainText('Checking “long-statement.pdf”', { timeout: 30_000 })
+    await imports.getByRole('button', { name: 'Show progress' }).click()
+    await expect(steps.getByRole('listitem').filter({ hasText: 'Check' })).toHaveAttribute('aria-current', 'step')
+    await expect(steps).toBeInViewport({ ratio: 1 })
+    await shot('2-checking-window')
+    slowCheck = false
+    await expect(dialog.getByText('90 rows read')).toBeVisible()
+    await close(dialog)
     await page.reload()
     await expect(imports).toContainText('“long-statement.pdf” is ready to review', { timeout: 30_000 })
     await shot('3-ready')

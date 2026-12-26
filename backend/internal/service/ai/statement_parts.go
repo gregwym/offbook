@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,8 +26,9 @@ const (
 	imagePageRows = 25
 	// partsAtOnce are read side by side once the first part answered.
 	partsAtOnce = 3
-	// minReplyTokens is the smallest limit tried when a model refuses more.
-	minReplyTokens = 8192
+	// minReplyTokens is the smallest limit tried when a model refuses more. It
+	// is the smallest one a statement was ever read with.
+	minReplyTokens = 2048
 )
 
 // partRetryWaits is how long a part waits when the provider asks to slow down.
@@ -216,11 +218,13 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 	return buildExtraction(joined, source, doc, method)
 }
 
-// read returns the answers for one part in page order. A part that is cut off
-// is read again as two halves; a single page that is cut off fails the read.
+// read returns the answers for one part in page order. A part that is cut off,
+// or that the model says it did not read completely, is read again as two
+// halves. A single page that is cut off fails the read. One that the model
+// still cannot read completely is named in the preview, as in a short statement.
 func (r *statementReader) read(ctx context.Context, part statementPart) ([]*documentExtraction, error) {
 	answer, err := r.request(ctx, part)
-	if errors.Is(err, errCutOff) && part.first < part.last {
+	if part.first < part.last && (errors.Is(err, errCutOff) || err == nil && part.leftOpen(answer)) {
 		a, b := part.halves()
 		first, err := r.read(ctx, a)
 		if err != nil {
@@ -258,6 +262,14 @@ func (r *statementReader) request(ctx context.Context, part statementPart) (*doc
 			return answer, err
 		}
 	}
+}
+
+// leftOpen reports whether the model says that a page of this part was not read
+// completely. A statement that fits one request keeps its one reading.
+func (p statementPart) leftOpen(answer *documentExtraction) bool {
+	return !p.whole() && slices.ContainsFunc(answer.Pages, func(page documentPage) bool {
+		return page.Page >= p.first && page.Page <= p.last && !page.Complete
+	})
 }
 
 // keepOwn drops what another part answers for, so no line counts twice.

@@ -44,10 +44,14 @@ type IngestionJobRepository interface {
 	// SetProgress records how far a processing job is. It changes nothing on a
 	// job that already ended.
 	SetProgress(ctx context.Context, userID, id int64, meta json.RawMessage, now time.Time) error
+	// MarkAnswered records that the recipient of a processing job answered, so
+	// what follows is the check of its answer.
+	MarkAnswered(ctx context.Context, userID, id int64, now time.Time) error
 	// MarkProcessingInterrupted fails jobs left by an unclean process exit.
 	MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error)
-	// BeginDispatch atomically claims the sending of the user's processing job. It changes at most one row and only when the job is not
-	// discarded and has never been dispatched.
+	// BeginDispatch atomically claims the sending of the user's processing job.
+	// It changes at most one row and only when the job is not discarded and has
+	// never been dispatched.
 	BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error)
 }
 
@@ -153,6 +157,12 @@ func (r *ingestionJobRepo) SetProgress(ctx context.Context, userID, id int64, me
 	return r.db.WithContext(ctx).Model(&model.IngestionJob{}).
 		Where("id = ? AND user_id = ? AND status = ?", id, userID, "processing").
 		Updates(map[string]any{"statement_meta": meta, "updated_at": now}).Error
+}
+
+func (r *ingestionJobRepo) MarkAnswered(ctx context.Context, userID, id int64, now time.Time) error {
+	return r.db.WithContext(ctx).Model(&model.IngestionJob{}).
+		Where("id = ? AND user_id = ? AND status = ?", id, userID, "processing").
+		Updates(map[string]any{"dispatch_state": "received", "updated_at": now}).Error
 }
 
 func (r *ingestionJobRepo) MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error) {

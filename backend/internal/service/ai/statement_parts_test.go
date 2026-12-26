@@ -38,6 +38,8 @@ type partServer struct {
 	closing                string
 	busy                   int  // how many later parts are refused with 429 first
 	stray                  bool // also lists a row of the page before its part
+	skims                  bool // reads only a page asked for alone completely
+	unreadable             int  // the page that it never reads completely
 
 	mu     sync.Mutex
 	asked  []string
@@ -92,7 +94,8 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		from--
 	}
 	for p := from; p <= last; p++ {
-		answer.Pages = append(answer.Pages, documentPage{Page: p, Kind: "transactions", Rows: s.rows, Complete: true})
+		answer.Pages = append(answer.Pages, documentPage{Page: p, Kind: "transactions", Rows: s.rows,
+			Complete: p != s.unreadable && (!s.skims || first == last)})
 		for r := 1; r <= s.rows; r++ {
 			text := fmt.Sprintf("Shop P%dR%d", p, r)
 			answer.Rows = append(answer.Rows, extractedRow{Date: "2026-05-15", Amount: "-1.00", Description: text, Confidence: 0.9, Page: p, SourceText: text})
@@ -186,6 +189,33 @@ func TestCutOffPartIsReadInHalves(t *testing.T) {
 	}
 }
 
+// A reply can end normally and still say that a page was not read completely.
+func TestPageLeftOpenIsReadAgain(t *testing.T) {
+	server := &partServer{pages: 6, rows: 20, fits: 1000, closing: "880.00", skims: true}
+	ext, err := readParts(t, server, longStatement(6, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(server.asked)
+	if got := strings.Join(server.asked, " "); got != "1-1 1-2 2-2 3-3 3-4 4-4 5-5 5-6 6-6" {
+		t.Errorf("asked for pages %s", got)
+	}
+	if len(ext.Rows) != 120 || len(ext.Statement.Issues) != 0 {
+		t.Errorf("rows = %d issues = %+v", len(ext.Rows), ext.Statement.Issues)
+	}
+
+	// The preview names the page that stays unread, and the owner decides.
+	server = &partServer{pages: 6, rows: 20, fits: 1000, closing: "880.00", unreadable: 4}
+	ext, err = readParts(t, server, longStatement(6, 20))
+	if err != nil || len(ext.Rows) != 120 || len(ext.Statement.Issues) != 1 ||
+		ext.Statement.Issues[0].Code != "incomplete" || ext.Statement.Issues[0].Page != 4 {
+		t.Fatalf("extraction = %+v, err = %v", ext, err)
+	}
+	if len(server.asked) != 5 {
+		t.Errorf("asked for pages %v", server.asked)
+	}
+}
+
 func TestOutputLimitFollowsTheModel(t *testing.T) {
 	server := &partServer{pages: 6, rows: 20, fits: 1000, max: 16384, closing: "880.00"}
 	if _, err := readParts(t, server, longStatement(6, 20)); err != nil {
@@ -194,8 +224,13 @@ func TestOutputLimitFollowsTheModel(t *testing.T) {
 	if want := []int{32768, 16384, 16384, 16384}; !slices.Equal(server.limits, want) {
 		t.Errorf("limits = %v, want %v", server.limits, want)
 	}
-	server = &partServer{pages: 1, rows: 1, max: 4096}
-	if _, err := readParts(t, server, longStatement(1, 1)); !errors.Is(err, ErrRejected) || len(server.limits) != 3 {
+	// A small model reads what it could read before, and nothing is asked below.
+	server = &partServer{pages: 1, rows: 1, fits: 1, max: 2048, closing: "999.00"}
+	if _, err := readParts(t, server, longStatement(1, 1)); err != nil || server.limits[len(server.limits)-1] != 2048 {
+		t.Errorf("err = %v after limits %v", err, server.limits)
+	}
+	server = &partServer{pages: 1, rows: 1, max: 1024}
+	if _, err := readParts(t, server, longStatement(1, 1)); !errors.Is(err, ErrRejected) || len(server.limits) != 5 {
 		t.Errorf("err = %v after limits %v", err, server.limits)
 	}
 }

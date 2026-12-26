@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -174,5 +175,50 @@ func TestBeginExtractionDispatch_OnlyOneWinner(t *testing.T) {
 	}
 	if _, err := svc.BeginExtractionDispatch(ctx, userID, job2.ID, "openai"); !errors.Is(err, service.ErrImportJobNotPending) {
 		t.Fatalf("discarded dispatch error = %v, want ErrImportJobNotPending", err)
+	}
+}
+
+// phaseBeforeSave notes what the owner sees of a job until its result is saved.
+type phaseBeforeSave struct {
+	repository.IngestionJobRepository
+	see    func(jobID int64) string
+	phases []string
+}
+
+func (r *phaseBeforeSave) Update(ctx context.Context, job *model.IngestionJob) error {
+	r.phases = append(r.phases, r.see(job.ID))
+	return r.IngestionJobRepository.Update(ctx, job)
+}
+
+// The check of an answer is a step the owner can see, not only a value in memory.
+func TestStatementCheckIsVisibleWhileItRuns(t *testing.T) {
+	svc, userID, accountID, g := newImportSvc(t)
+	ctx := t.Context()
+	jobs := &phaseBeforeSave{IngestionJobRepository: repository.NewIngestionJobRepository(g)}
+	jobs.see = func(jobID int64) string {
+		job, err := svc.GetImportJob(ctx, userID, jobID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return job.Phase
+	}
+	now := time.Now().UTC()
+	doc := ingestion.Document{Filename: "check.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic check")}
+	job, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BeginExtractionDispatch(ctx, userID, job.ID, "openai"); err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs.see(job.ID); got != "extracting" {
+		t.Fatalf("phase before the answer = %q", got)
+	}
+	ext := &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.95)}}
+	if _, err := svc.WithJobRepo(jobs).CompleteExtraction(ctx, userID, job.ID, doc, &fakeExtractor{ext: ext}); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.phases) != 1 || jobs.phases[0] != "checking" {
+		t.Fatalf("phases before the preview was saved = %v", jobs.phases)
 	}
 }

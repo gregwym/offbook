@@ -552,6 +552,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
 
   it('shows the steps from the click and the pages as they are read', async () => {
     const reading = { ...aiJob({}, 22), status: 'processing', phase: 'extracting', file_name: 'long.pdf', preview: undefined }
+    let phase = 'extracting'
     let release = () => {}
     const upload = new Promise<void>((resolve) => { release = resolve })
     server.use(
@@ -559,7 +560,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         await upload
         return HttpResponse.json({ data: reading }, { status: 202 })
       }),
-      http.get(`${API}/imports/22`, () => HttpResponse.json({ data: { ...reading, statement: { processed_pages: 3, page_count: 9 } } })),
+      http.get(`${API}/imports/22`, () => HttpResponse.json({ data: { ...reading, phase, statement: { processed_pages: 3, page_count: 9 } } })),
     )
     const { container } = renderModal()
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], 'long.pdf', { type: 'application/pdf' })] } })
@@ -571,6 +572,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
     release()
     expect(await heading.findByText(/Reading “long.pdf” · 3 of 9 pages… You can close this window/)).toBeVisible()
     expect(heading.getByText('Read').closest('li')).toHaveAttribute('aria-current', 'step')
+    phase = 'checking'
+    await waitFor(() => expect(heading.getByText('Check').closest('li')).toHaveAttribute('aria-current', 'step'), { timeout: 4000 })
   })
 
   it('asks before AI reads an equity plan statement that could not be read here', async () => {
