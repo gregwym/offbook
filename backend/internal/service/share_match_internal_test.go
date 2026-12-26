@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"testing"
@@ -10,20 +11,14 @@ import (
 )
 
 // TestMatchShareTotals_EveryReport goes through each way a bank can report
-// the lines of a day. Shares have to count once, or wait for the owner where
-// two days could be meant. The bank's extra and what it dates too far away
-// count on their own.
+// the lines of a day, with another movement and with lines on the next day
+// that can be mistaken for the first ones. Shares have to count once, or wait
+// for the owner. The expected shares come from what happened. When two of
+// these stories leave the same records, either of their counts will do.
 func TestMatchShareTotals_EveryReport(t *testing.T) {
 	type move struct {
 		day    int
 		shares int64
-	}
-	days := [][]int64{
-		{40}, {40, 15}, {40, -5}, {40, 40}, {40, 15, -5}, {40, -5, -2}, {40, 40, -5}, {40, 15, 7}, {40, 15, -5, -2}, {40, 40, -5, -5}, {40, 15, 7, -5}, {40, 15, 7, 3},
-	}
-	type report struct {
-		name  string
-		moves func(lines []int64) []int64
 	}
 	total := func(part func(int64) bool) func([]int64) []int64 {
 		return func(lines []int64) []int64 {
@@ -39,20 +34,17 @@ func TestMatchShareTotals_EveryReport(t *testing.T) {
 			return []int64{n}
 		}
 	}
-	in, out := func(n int64) bool { return n > 0 }, func(n int64) bool { return n < 0 }
-	reports := []report{
+	net := total(func(int64) bool { return true })
+	in, out := total(func(n int64) bool { return n > 0 }), total(func(n int64) bool { return n < 0 })
+	reports := []struct {
+		name  string
+		moves func(lines []int64) []int64
+	}{
 		{"line by line", func(lines []int64) []int64 { return lines }},
-		{"net", total(func(int64) bool { return true })},
-		{"arrivals", total(in)},
-		{"withheld", total(out)},
-		{"both sides", func(lines []int64) []int64 { return append(total(in)(lines), total(out)(lines)...) }},
-	}
-	moves := func(from []move, id int64) []shareMove {
-		var out []shareMove
-		for i, m := range from {
-			out = append(out, shareMove{id + int64(i), time.Date(2026, 3, 10+m.day, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(m.shares)})
-		}
-		return out
+		{"net", net},
+		{"arrivals", in},
+		{"withheld", out},
+		{"both sides", func(lines []int64) []int64 { return append(in(lines), out(lines)...) }},
 	}
 	sum := func(from []move) (n int64) {
 		for _, m := range from {
@@ -60,73 +52,65 @@ func TestMatchShareTotals_EveryReport(t *testing.T) {
 		}
 		return n
 	}
-	cases, asked, failed := 0, 0, map[string]int{}
-	for _, day := range days {
+	at := func(day int, shares []int64) (out []move) {
+		for _, n := range shares {
+			out = append(out, move{day, n})
+		}
+		return out
+	}
+	type records struct {
+		lines, bank []move
+		wants       map[int64]string // shares, and a story that has them
+		clear       bool             // one day, and nothing else
+	}
+	known := map[string]*records{}
+	var order []string
+	tell := func(story string, lines, bank []move, want int64, clear bool) {
+		bank = slices.Clone(bank)
+		slices.SortFunc(bank, func(a, b move) int { return cmp.Or(a.day-b.day, cmp.Compare(a.shares, b.shares)) })
+		key := fmt.Sprint(lines, bank)
+		if known[key] == nil {
+			known[key] = &records{lines, bank, map[int64]string{}, false}
+			order = append(order, key)
+		}
+		known[key].clear = known[key].clear || clear
+		if known[key].wants[want] == "" {
+			known[key].wants[want] = story
+		}
+	}
+	for _, day := range [][]int64{
+		{40}, {40, 15}, {40, -5}, {40, 40}, {40, 15, -5}, {40, -5, -2}, {40, 40, -5}, {40, 15, 7}, {40, 15, -5, -2}, {40, 40, -5, -5}, {40, 15, 7, -5}, {40, 15, 7, 3},
+	} {
+		arrived := in(day)[0]
+		laters := [][]int64{nil, {day[0]}, {net(day)[0]}, {arrived}, {arrived - 1, 1}, {arrived, -9}, {arrived - 1, 1, -9}}
 		for _, r := range reports {
-			for _, apart := range []int{0, 1, 2, 3, -1, -2, -3} {
-				for _, extra := range []int64{0, day[0], day[len(day)-1], 1000} {
-					// The next day can have a line like the first one, which the
-					// bank leaves out, dates right, or dates like the others.
-					for _, next := range []string{"no", "left out", "own day", "apart"} {
-						lines := []move{}
-						for _, l := range day {
-							lines = append(lines, move{0, l})
+			for apart := -3; apart <= 3; apart++ {
+				far := max(apart, -apart) > shareDayGap
+				for l, later := range laters {
+					for _, reported := range []string{"left out", "own day", "apart"} {
+						if later == nil && reported != "left out" || later != nil && far || l > 1 && slices.ContainsFunc(laters[1:l], func(o []int64) bool { return slices.Equal(o, later) }) {
+							continue
 						}
-						var bank []move
-						for _, n := range r.moves(day) {
-							bank = append(bank, move{apart, n})
-						}
-						far := apart > 2 || apart < -2
+						lines := slices.Concat(at(0, day), at(1, later))
+						bank := at(apart, r.moves(day))
 						want := sum(lines)
 						if far {
 							want += sum(bank)
 						}
-						if next != "no" {
-							if far {
-								continue // another day can be near
-							}
-							lines = append(lines, move{1, day[0]})
-							want += day[0]
-							switch next {
-							case "own day":
-								bank = append(bank, move{1, day[0]})
-							case "apart":
-								bank = append(bank, move{1 + apart, day[0]})
-							}
+						switch reported {
+						case "own day":
+							bank = append(bank, at(1, r.moves(later))...)
+						case "apart":
+							bank = append(bank, at(1+apart, r.moves(later))...)
 						}
-						if extra != 0 {
-							// Without a report of its own the line is this one.
-							if extra == 1000 || !far && len(r.moves(day)) > 0 && (r.name != "arrivals" || extra > 0) && (r.name != "withheld" || extra < 0) {
-								want += extra
-							}
-							bank = append(bank, move{0, extra})
-						}
-						cases++
-						got := sum(lines) + sum(bank)
-						waits, open := false, map[int64]bool{0: false, 1: false, 2: false, 3: false, 4: false}
-						for _, s := range matchShareTotals([][]shareMove{moves(lines, 0)}, open, moves(bank, 0)) {
-							if s.certain {
-								got -= s.total.IntPart()
-							} else {
-								waits = true
-							}
-						}
-						if waits {
-							asked++
-						}
-						// An extra like a line that the bank leaves out is that line.
-						if next == "left out" && extra == day[0] && got == want-extra {
-							got = want
-						}
-						// Nor can a bank be told apart that dates a movement like
-						// each line of the day, by chance.
-						if next == "apart" && len(day) == 2 && slices.Contains(bank, move{0, day[0]}) && slices.Contains(bank, move{0, day[1]}) && got == want+sum(lines[:1]) {
-							got = want
-						}
-						if got != want && !waits || waits && next == "no" {
-							key := fmt.Sprintf("%s, %d lines, %d apart, next %s", r.name, len(day), max(apart, -apart), next)
-							if failed[key]++; failed[key] == 1 {
-								t.Errorf("%s: lines %v and bank %v (extra %d) count %d shares, want %d, waits %t", key, lines, bank, extra, got, want, waits)
+						story := fmt.Sprintf("%s, %d lines, %d apart, next %d lines %s", r.name, len(day), max(apart, -apart), len(later), reported)
+						tell(story, lines, bank, want, later == nil)
+						for _, extra := range []move{{0, day[0]}, {0, day[len(day)-1]}, {0, 1000}, {-1, net(day)[0]}, {1, net(day)[0]}} {
+							tell(story+", one more", lines, append(slices.Clone(bank), extra), want+extra.shares, false)
+							// Shares that the bank leaves out, or dates too far
+							// away, can be this movement.
+							if extra.shares != 1000 && (far || reported == "left out" && later != nil || r.name == "arrivals" || r.name == "withheld") {
+								tell(story+", one more", lines, append(slices.Clone(bank), extra), want, false)
 							}
 						}
 					}
@@ -134,5 +118,68 @@ func TestMatchShareTotals_EveryReport(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d cases, %d wait, %d kinds fail", cases, asked, len(failed))
+
+	asked, alike, byOrder, failed := 0, 0, 0, map[string]int{}
+	for _, key := range order {
+		r := known[key]
+		moves := func(from []move) (out []shareMove) {
+			for i, m := range from {
+				out = append(out, shareMove{int64(i), time.Date(2026, 3, 10+m.day, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(m.shares)})
+			}
+			return out
+		}
+		got, waits, open := sum(r.lines)+sum(r.bank), false, map[int64]bool{}
+		for i := range r.lines {
+			open[int64(i)] = false
+		}
+		for _, s := range matchShareTotals([][]shareMove{moves(r.lines)}, open, moves(r.bank)) {
+			if s.certain {
+				got -= s.total.IntPart()
+			} else {
+				waits = true
+			}
+		}
+		switch {
+		case waits && !r.clear:
+			asked++
+			continue
+		case !waits && r.wants[got] != "":
+			if len(r.wants) > 1 {
+				alike++
+			}
+			continue
+		}
+		// By chance a movement has the shares and the date of another day's
+		// lines, or two have the shares of parts of one day. The order of the
+		// rule decides: the same day first, and the whole day before a part.
+		chance := slices.ContainsFunc([]int{0, 1}, func(day int) bool {
+			var same []int64
+			for _, l := range r.lines {
+				if l.day == day {
+					same = append(same, l.shares)
+				}
+			}
+			has := func(shares []int64, near int) bool {
+				return slices.ContainsFunc(r.bank, func(m move) bool {
+					return slices.Contains(shares, m.shares) && max(m.day-day, day-m.day) <= near
+				})
+			}
+			parts := slices.Concat(in(same), out(same))
+			return has(slices.Concat(same, net(same), parts), 0) || has(net(same), shareDayGap) && !slices.Equal(parts, net(same)) && has(parts, shareDayGap)
+		})
+		if chance {
+			byOrder++
+			continue
+		}
+		for want, story := range r.wants {
+			if failed[story]++; failed[story] == 1 {
+				t.Errorf("%s: lines %v and bank %v count %d shares, want %d, waits %t", story, r.lines, r.bank, got, want, waits)
+			}
+		}
+	}
+	// A change of the order shows here.
+	if byOrder != 1601 {
+		t.Errorf("the order of the rule decides %d records, want 1601", byOrder)
+	}
+	t.Logf("%d different records, %d wait, %d fit two stories, %d by order, %d kinds fail", len(order), asked, alike, byOrder, len(failed))
 }

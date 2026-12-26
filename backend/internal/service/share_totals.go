@@ -88,7 +88,11 @@ func (m shareMove) apart(o shareMove) int {
 	if !m.amount.Equal(o.amount) {
 		return shareDayGap + 1
 	}
-	return int(m.day.Sub(o.day).Abs().Hours() / 24)
+	return daysBetween(m.day, o.day)
+}
+
+func daysBetween(a, b time.Time) int {
+	return int(a.Sub(b).Abs().Hours() / 24)
 }
 
 // near lists the moves that can be m, and whether all have the same date.
@@ -98,6 +102,33 @@ func (m shareMove) near(moves []shareMove) ([]shareMove, bool) {
 	return found, !slices.ContainsFunc(found, func(o shareMove) bool { return !o.day.Equal(found[0].day) })
 }
 
+// oneByOne says that each line has a free movement of its own a day or two
+// apart.
+func oneByOne(lines, bank []shareMove, free func(shareMove) bool) bool {
+	used := map[int64]bool{}
+	return !slices.ContainsFunc(lines, func(m shareMove) bool {
+		i := slices.IndexFunc(bank, func(o shareMove) bool { return m.apart(o) <= shareDayGap && !used[o.id] && free(o) })
+		if i >= 0 {
+			used[bank[i].id] = true
+		}
+		return i < 0
+	})
+}
+
+func (t shareTotal) same(o shareTotal) bool {
+	return slices.Equal(moveIDs(t.lines), moveIDs(o.lines))
+}
+
+// within says that one total is only a part of the other, so that they do
+// not compete for a movement.
+func (t shareTotal) within(o shareTotal) bool {
+	in := func(a, b []shareMove) bool {
+		ids := moveIDs(b)
+		return !slices.ContainsFunc(a, func(m shareMove) bool { return !slices.Contains(ids, m.id) })
+	}
+	return in(t.lines, o.lines) || in(o.lines, t.lines)
+}
+
 // matchShareTotals finds the movements of a bank that the lines of statements
 // are about. paired are lines that have another entry already.
 //
@@ -105,7 +136,8 @@ func (m shareMove) near(moves []shareMove) ([]shareMove, bool) {
 // is compared, then the lines that do not pair: releases of 10, 6 and 4 are a
 // bank's 20 even if it also reports another 4. It never looks for a selection
 // of lines that happens to fit. What no total explains is compared line by
-// line. Each time the same day goes before a day or two apart. Lines of two
+// line. Each time the same day goes before a day or two apart, and a movement
+// that fits the lines of two days is certain for neither. Lines of two
 // statements with the same id are one event.
 func matchShareTotals(statements [][]shareMove, paired map[int64]bool, bank []shareMove) []shareTotal {
 	lines := slices.Concat(statements...)
@@ -132,35 +164,77 @@ func matchShareTotals(statements [][]shareMove, paired map[int64]bool, bank []sh
 		for line, m := range pairs {
 			sameDay[m] = apart[0] > 0 && !taken[line]
 		}
-		for _, days := range [][][]shareMove{whole, rest} {
-			for _, part := range shareParts {
-				var found []shareTotal
-				fits := map[int64]int{}
-				for _, lines := range days {
-					t := shareTotal{day: lines[0].day}
-					for _, m := range otherMoves(lines, taken) {
-						if part(m.amount) {
-							t.lines, t.total = append(t.lines, m), t.total.Add(m.amount)
-						}
-					}
-					if len(t.lines) < 2 || t.total.IsZero() || slices.ContainsFunc(found, func(o shareTotal) bool { return slices.Equal(moveIDs(o.lines), moveIDs(t.lines)) }) {
-						continue
-					}
-					for _, m := range otherMoves(otherMoves(bank, claimed), sameDay) {
-						if d := m.apart(shareMove{day: t.day, amount: t.total}); d >= apart[0] && d <= apart[1] {
-							t.bank = append(t.bank, m)
-							fits[m.id]++
-						}
-					}
-					if len(t.bank) > 0 {
-						found = append(found, t)
+		free := func(m shareMove) bool { return !claimed[m.id] && !sameDay[m.id] }
+		// fits looks for movements that can be these lines together.
+		fits := func(lines []shareMove) (t shareTotal) {
+			t.lines = lines
+			for _, m := range lines {
+				t.day, t.total = m.day, t.total.Add(m.amount)
+			}
+			for _, m := range bank {
+				if d := m.apart(shareMove{day: t.day, amount: t.total}); d >= apart[0] && d <= apart[1] && !t.total.IsZero() && free(m) {
+					t.bank = append(t.bank, m)
+				}
+			}
+			return t
+		}
+		var unlikely []shareTotal
+		sum := func(day []shareMove, part func(decimal.Decimal) bool) shareTotal {
+			left := otherMoves(day, taken)
+			if apart[0] > 0 && oneByOne(left, bank, free) {
+				return shareTotal{}
+			}
+			t := fits(slices.DeleteFunc(left, func(m shareMove) bool { return !part(m.amount) }))
+			if len(t.lines) < 2 || slices.ContainsFunc(unlikely, t.same) {
+				return shareTotal{}
+			}
+			return t
+		}
+		// rivals adds the lines of any day that want the same movements.
+		rivals := func(t shareTotal) []shareTotal {
+			all := []shareTotal{t}
+			for i := 0; i < len(all); i++ {
+				near := func(day []shareMove) bool { return daysBetween(day[0].day, all[i].day) <= 2*apart[1] }
+				add := func(o shareTotal) {
+					if !slices.ContainsFunc(all, o.within) && slices.ContainsFunc(o.bank, func(m shareMove) bool { return slices.Contains(moveIDs(all[i].bank), m.id) }) {
+						all = append(all, o)
 					}
 				}
-				for _, t := range found {
-					t.certain = len(t.bank) == 1 && fits[t.bank[0].id] == 1
-					addMoves(taken, t.lines)
-					addMoves(claimed, t.bank)
-					out = append(out, t)
+				for n := range whole {
+					if !near(whole[n]) {
+						continue
+					}
+					for _, part := range shareParts {
+						add(sum(whole[n], part))
+						add(sum(rest[n], part))
+					}
+					for _, m := range otherMoves(rest[n], taken) {
+						add(fits([]shareMove{m}))
+					}
+				}
+			}
+			return all
+		}
+		for _, days := range [][][]shareMove{whole, rest} {
+			for _, part := range shareParts {
+				for _, day := range days {
+					for t := sum(day, part); len(t.bank) > 0; t = sum(day, part) {
+						all := rivals(t)
+						// Of several, one with a line that has a movement of
+						// its own is the unlikely one.
+						if i := slices.IndexFunc(all, func(o shareTotal) bool {
+							return len(all) > 1 && len(o.lines) > 1 && slices.ContainsFunc(o.lines, func(m shareMove) bool { return paired[m.id] || len(fits([]shareMove{m}).bank) > 0 })
+						}); i >= 0 {
+							unlikely = append(unlikely, all[i])
+							continue
+						}
+						for _, o := range all {
+							o.certain = len(o.bank) == 1 && len(all) == 1
+							addMoves(taken, o.lines)
+							addMoves(claimed, o.bank)
+							out = append(out, o)
+						}
+					}
 				}
 			}
 		}
