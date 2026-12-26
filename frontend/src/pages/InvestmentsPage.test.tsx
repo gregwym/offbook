@@ -120,3 +120,14 @@ it('explains coverage before the first record without presenting a reversed date
   expect(dialog).toHaveTextContent('Records from 2025-04-01')
   expect(dialog).not.toHaveTextContent(/Mar(ch)? 31/)
 })
+
+it('lets a nested detail return to a directly linked panel or close to the portfolio', async () => {
+  renderPage(<InvestmentsPage />, '/investments?panel=performance')
+  const open = async () => fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: /Investment gain/ }))
+  await open()
+  fireEvent.click(await screen.findByRole('button', { name: /Back/ }))
+  await open()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Performance details' })).toBeVisible()
+})
