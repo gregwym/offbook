@@ -1,11 +1,12 @@
 import { apiClient, unwrap, type ApiItem, type ApiList } from './client'
 import { inScope } from './scope'
 import type { Portfolio, PortfolioActivity } from '../types/portfolio'
+import type { Interval } from '../lib/period'
 import type { Scope } from '../types/scope'
 
 // The days [from, to) of one account or of all. Without `from` they start with
 // the records. The steps are the ones that read well.
-export type PortfolioQuery = { from?: string; to: string; account_id?: number }
+export type PortfolioQuery = { from?: string; to: string; account_id?: number; interval?: Interval }
 
 export type ActivityQuery = PortfolioQuery & {
   asset_id?: number

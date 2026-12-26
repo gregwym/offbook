@@ -10,7 +10,7 @@ export function usePortfolio(scope: Scope, query: PortfolioQuery | null) {
   const [loaded, setLoaded] = useState<{ key: string; scope: Scope; report: Portfolio | null } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
-  const key = query && [scope, query.from, query.to, query.account_id, attempt].join()
+  const key = query && [scope, query.from, query.to, query.interval, query.account_id, attempt].join()
 
   useEffect(() => {
     if (!query || !key) return
@@ -38,7 +38,7 @@ const PAGE = 50
 export function useActivity(scope: Scope, query: ActivityQuery, limit = PAGE) {
   const [loaded, setLoaded] = useState<{ key: string; items: PortfolioActivity[]; total: number; failed: boolean } | null>(null)
   const [wanted, setWanted] = useState({ key: '', offset: 0, attempt: 0 })
-  const key = [scope, query.from, query.to, query.account_id, query.asset_id, query.kind, query.day, limit].join()
+  const key = [scope, query.from, query.to, query.interval, query.account_id, query.asset_id, query.kind, query.day, limit].join()
   const { offset, attempt } = wanted.key === key ? wanted : { offset: 0, attempt: 0 }
 
   useEffect(() => {

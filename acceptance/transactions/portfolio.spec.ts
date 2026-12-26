@@ -86,6 +86,16 @@ test('one portfolio combines two accounts and separates money paid in from gain'
   await expect(page).toHaveURL(new RegExp('day=' + ago(4)))
   await dialog.getByRole('link', { name: 'View Investments' }).click()
   await expect(card).toBeVisible()
+  // The account has only 80 days of history. Keep the closing month from
+  // the annual chart even when Investments could show the days separately.
+  const month = new Date(ago(40))
+  month.setUTCMonth(month.getUTCMonth() + 1, 0)
+  const end = month.toISOString().slice(0, 10)
+  await page.goto('/insights?period=custom&from=' + ago(360) + '&to=' + ago(1) + '&detail=net-worth&day=' + end)
+  const dateLabel = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  await expect(dialog.getByRole('slider')).toHaveAttribute('aria-valuetext', new RegExp(dateLabel))
+  await dialog.getByRole('link', { name: 'View Investments' }).click()
+  await expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', new RegExp(dateLabel))
   await page.setViewportSize({ width: 820, height: 1024 })
   await expectNoClipping(page, 'tablet')
 })

@@ -312,7 +312,7 @@ describe('InsightsPage time period', () => {
     const details = await open('Net worth details')
     expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$200.00')
     const link = within(details).getByRole('link', { name: 'View Investments' })
-    expect(link).toHaveAttribute('href', '/investments?period=custom&from=2025-11-01&to=2026-10-30&pin=2026-09-30')
+    expect(link).toHaveAttribute('href', '/investments?period=custom&from=2025-11-01&to=2026-10-30&pin=2026-09-30&interval=month')
     // Escape lets the point go first, and closes the drawer after that.
     fireEvent.keyDown(within(details).getByRole('slider'), { key: 'Escape' })
     expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$500.00')

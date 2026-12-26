@@ -16,7 +16,12 @@ export function investmentLink({ account, asset, period, scope, pin }: {
     params.set('period', 'custom')
     params.set('from', period.from)
     params.set('to', dayBefore(period.to))
-    if (pin) params.set('pin', pin)
+    if (pin) {
+      // A shorter shared history can otherwise turn a month-end point
+      // into a weekly series that has no point on that date.
+      params.set('pin', pin)
+      params.set('interval', period.interval)
+    }
   }
   return (scope === 'household' ? '/h' : '') + '/investments?' + params.toString()
 }
