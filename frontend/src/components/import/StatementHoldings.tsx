@@ -23,6 +23,9 @@ function describeEffect(effect: ReconcileEffect, money?: { currency?: string }):
 
 function effectCell(p: NonNullable<ImportResult['positions']>[number]) {
   if (p.error) return <span className="text-loss">{p.error} — skipped</span>
+  if (p.unvested_explained && p.unvested_quantity) {
+    return `Includes ${p.unvested_quantity} unvested units from this statement — not a difference`
+  }
   return p.effect ? describeEffect(p.effect) : ''
 }
 
@@ -65,6 +68,9 @@ export function StatementHoldings({ result, currency }: { result: ImportResult; 
                       <span className="badge badge-accent ml-2 border-accent/35 bg-tint text-accent">
                         new asset
                       </span>
+                    )}
+                    {p.unvested_quantity && Number(p.unvested_quantity) !== 0 && (
+                      <span className="ml-2 text-xs text-sub">Unvested {p.unvested_quantity}</span>
                     )}
                     {p.needs_review && !p.error && (
                       <span title={`low confidence: ${(p.confidence * 100).toFixed(0)}%`} className="ml-1.5 text-warn">

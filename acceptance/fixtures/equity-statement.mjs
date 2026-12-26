@@ -14,7 +14,7 @@ function row(cells) {
   return cells
 }
 
-function lines(stock) {
+function lines(stock, outstanding) {
   return [
     'Example Holder Account Summary',
     'Summary Period: 01-Jan-2025 to 31-Dec-2025',
@@ -36,6 +36,10 @@ function lines(stock) {
     row({ 0: '30-Jun-2025', 1: 'ESPP Purchase', 2: 'Participant', 4: '5.000000', 7: '$250.00' }),
     row({ 0: '15-Jul-2025', 1: 'Release (RB12345678)', 2: 'Participant', 4: '30.000000', 7: '$1,800.00' }),
     row({ 0: '31-Dec-2025', 1: 'Closing Value', 3: '$0.00', 4: '35.000000', 5: '$70.00', 6: '$2,450.00', 7: '$2,450.00' }),
+    'Summary of Share Units (RSU)',
+    'Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding',
+    '2031-1-RSU-1 $10.00 200 50 0 ' + outstanding,
+    '200 50 0 ' + outstanding,
   ]
 }
 
@@ -43,10 +47,10 @@ function escapePDF(text) {
   return String(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
 }
 
-export function syntheticEquityStatementPDF(stock = 'ACME') {
+export function syntheticEquityStatementPDF(stock = 'ACME', outstanding = '15') {
   const content = []
   let y = 740
-  for (const line of lines(stock)) {
+  for (const line of lines(stock, outstanding)) {
     if (typeof line === 'string') {
       content.push(`BT /F1 10 Tf 1 0 0 1 36 ${y} Tm (${escapePDF(line)}) Tj ET`)
     } else {

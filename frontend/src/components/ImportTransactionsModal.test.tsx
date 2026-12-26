@@ -297,6 +297,29 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(screen.queryByRole('button', { name: /Change symbol/ })).not.toBeInTheDocument()
   })
 
+  it('shows unvested share units separately and explains the extra account total', async () => {
+    const preview = {
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [],
+      positions: [{
+        line: 1, symbol: 'ACME', asset_kind: 'equity', quantity: '35', as_of: '2025-12-31T00:00:00Z', confidence: 1,
+        asset_status: 'existing', unvested_quantity: '15', unvested_explained: true,
+        effect: { current_quantity: '50', adjustment: '-15', kind: 'pending' },
+      }],
+      statement: { page_count: 1, processed_pages: 1, issues: [{ code: 'options_excluded', message: 'Options on this statement are not included in holdings or unvested share units.' }] },
+    }
+    server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 15) })))
+    const { container } = renderModal()
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /Send & preview/ }))
+    expect((await screen.findAllByText(/Includes 15 unvested units from this statement/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Difference for review/)).not.toBeInTheDocument()
+    expect(screen.getByText('Unvested 15')).toBeVisible()
+    expect(screen.getByText(/Options on this statement are not included/)).toBeVisible()
+  })
+
   it('lets the owner confirm an unmatched statement symbol before importing', async () => {
     const preview = {
       committed: false, source: 'pdf', version: 'v-local', mapping: { date: '', amount: '', description: '' }, headers: [],

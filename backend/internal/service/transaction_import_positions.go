@@ -52,6 +52,13 @@ type PositionPreview struct {
 	Error       string           `json:"error,omitempty"`
 	AssetStatus AssetStatus      `json:"asset_status,omitempty"`
 	Effect      *ReconcileEffect `json:"effect,omitempty"`
+	// UnvestedQuantity is the statement's outstanding share units for this
+	// holding, shown separately and never added to the holding quantity.
+	UnvestedQuantity *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	// UnvestedExplained is true when the account total exceeds the statement's
+	// holdings by exactly the outstanding units: the gap is unvested units,
+	// not an unexplained difference.
+	UnvestedExplained bool `json:"unvested_explained,omitempty"`
 }
 
 // BalancePreview is the statement closing balance and its resulting effect on
@@ -271,6 +278,12 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			out.Positions[i].Symbol, out.Positions[i].AssetKind = t.symbol, t.kind
 		}
 	}
+	out.Vesting = slices.Clone(ext.Vesting)
+	for i := range out.Vesting {
+		if t, ok := targets[out.Vesting[i].Symbol]; ok {
+			out.Vesting[i].Symbol = t.symbol
+		}
+	}
 	choices := make([]AccountAssetChoice, 0, len(held))
 	for _, a := range held {
 		choices = append(choices, AccountAssetChoice{Symbol: a.Symbol, Name: value(a.DisplayName)})
@@ -432,6 +445,10 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 	if s.assetRepo == nil {
 		return nil
 	}
+	unvestedBySymbol := map[string]decimal.Decimal{}
+	for _, v := range ext.Vesting {
+		unvestedBySymbol[v.Symbol] = v.UnvestedQuantity
+	}
 	for _, p := range ext.Positions {
 		asset, pv, err := s.readPosition(ctx, account, p)
 		if err != nil {
@@ -453,6 +470,21 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 			}
 			eff := statementEffect(fold, p.Quantity)
 			pv.Effect = &eff
+			if unvested, ok := unvestedBySymbol[p.Symbol]; ok {
+				unvested := unvested
+				pv.UnvestedQuantity = &unvested
+				if unvested.IsPositive() && fold.Sub(p.Quantity).Equal(unvested) {
+					pv.UnvestedExplained = true
+				}
+				if !pv.UnvestedExplained && unvested.IsPositive() && assetID != 0 && s.db != nil {
+					var held decimal.Decimal
+					if qerr := s.db.WithContext(ctx).Model(&model.Position{}).
+						Where("user_id = ? AND account_id = ? AND asset_id = ? AND deleted_at IS NULL", userID, account.ID, assetID).
+						Pluck("quantity", &held).Error; qerr == nil && held.Sub(p.Quantity).Equal(unvested) {
+						pv.UnvestedExplained = true
+					}
+				}
+			}
 			if p.Confidence < reviewConfidenceThreshold {
 				pv.NeedsReview = true
 				res.ReviewCount++
@@ -498,6 +530,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 		asOf     time.Time
 	}
 	var targets []target
+	bySymbol := map[string]int64{}
 	for _, p := range ext.Positions {
 		asset, pv, err := s.readPosition(ctx, account, p)
 		if err != nil {
@@ -516,7 +549,33 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 				return fmt.Errorf("ensure asset %s: %w", p.Symbol, err)
 			}
 		}
+		bySymbol[p.Symbol] = asset.ID
 		targets = append(targets, target{asset.ID, p.Quantity, p.AsOf})
+	}
+	currency := ""
+	if ext.Statement != nil {
+		currency = ext.Statement.Currency
+	}
+	for _, v := range ext.Vesting {
+		assetID, ok := bySymbol[v.Symbol]
+		if !ok {
+			continue
+		}
+		vested, unvested := v.VestedQuantity, v.UnvestedQuantity
+		total, zero := vested.Add(unvested), decimal.Zero
+		row := &model.HoldingVestingEvidence{
+			UserID: userID, AccountID: account.ID, AssetID: assetID, AsOf: v.AsOf.UTC(),
+			Source: model.VestingSourceStatement, Quantity: &total, VestedQuantity: &vested,
+			UnvestedQuantity: &unvested, UnknownQuantity: &zero, Currency: currency,
+			State: model.VestingComplete,
+		}
+		if err := repository.RecordHoldingVestingEvidence(ctx, s.db, row); err != nil {
+			return fmt.Errorf("record statement vesting for %s: %w", v.Symbol, err)
+		}
+		ref := VestingEvidenceRef{AssetID: assetID, AsOf: v.AsOf.UTC(), Source: model.VestingSourceStatement}
+		if !slices.Contains(res.receipt.Vesting, ref) {
+			res.receipt.Vesting = append(res.receipt.Vesting, ref)
+		}
 	}
 	if s.review.AbsentSold {
 		absent, err := s.absentHoldings(ctx, account, ext)

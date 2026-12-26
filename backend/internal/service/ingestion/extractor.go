@@ -63,6 +63,9 @@ type Extraction struct {
 	// Positions are holdings read from a brokerage statement (#375) or a
 	// holdings export (#720). Re-validated like Rows.
 	Positions []ParsedPosition `json:"positions,omitempty"`
+	// Vesting carries the vested/unvested split printed by an equity plan
+	// statement. It never adds holdings or ledger rows.
+	Vesting []ParsedVesting `json:"vesting,omitempty"`
 	// HoldingsAt is the day of a holdings export, which lists an account's
 	// holdings instead of its activity.
 	HoldingsAt *time.Time `json:"holdings_at,omitempty"`
@@ -78,6 +81,17 @@ type Extraction struct {
 	// Statement carries non-ledger metadata and source checks for the preview
 	// (#960). It never writes account profile fields.
 	Statement *StatementMetadata `json:"statement,omitempty"`
+}
+
+// ParsedVesting is one security's statement-reported vesting split at the
+// period end. VestedQuantity is the statement's holding total; UnvestedQuantity
+// is the sum of Share Units Outstanding across its grants.
+type ParsedVesting struct {
+	Symbol           string          `json:"symbol"`
+	Name             string          `json:"name,omitempty"`
+	VestedQuantity   decimal.Decimal `json:"vested_quantity"`
+	UnvestedQuantity decimal.Decimal `json:"unvested_quantity"`
+	AsOf             time.Time       `json:"as_of"`
 }
 
 // StatementIssue is one thing the source checks noticed. It tells the owner

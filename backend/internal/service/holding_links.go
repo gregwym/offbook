@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -83,6 +84,43 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 					ledger = ledger.Add(*rows[i].Ledger)
 				}
 				rows[i].Ledger = &ledger
+			}
+		}
+	}
+	if timeline, err := repository.LoadVestingTimeline(ctx, s.db, repository.Accounts(accountID)); err == nil {
+		at := time.Now().UTC()
+		hasStatement := func(assetID int64) bool {
+			return slices.ContainsFunc(timeline.Records[repository.VestingKey{AccountID: accountID, AssetID: assetID}], func(r model.HoldingVestingEvidence) bool {
+				return r.Source == model.VestingSourceStatement
+			})
+		}
+		apply := func(dst *HoldingSource, split repository.VestingSplit) {
+			dst.VestingState, dst.VestingReason = split.State, split.Reason
+			vested, unvested, unknown := split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
+			dst.VestedQuantity, dst.UnvestedQuantity, dst.UnknownQuantity = &vested, &unvested, &unknown
+			dst.LastVestedQuantity, dst.LastVestingAsOf = nil, nil
+		}
+		for i := range rows {
+			row := &rows[i]
+			if row.Quantity == nil || row.TargetID == nil || !hasStatement(*row.TargetID) {
+				continue
+			}
+			if row.VestingState != "" && row.VestingState != model.VestingUnknown && row.VestingState != model.VestingPartial {
+				continue
+			}
+			split := timeline.Split(*row.Quantity, accountID, *row.TargetID, false, at, false)
+			if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
+				apply(row, split)
+			}
+		}
+		for i := range old {
+			row := &old[i]
+			if row.TargetID == nil || row.Ledger == nil || !hasStatement(*row.TargetID) {
+				continue
+			}
+			split := timeline.Split(*row.Ledger, accountID, *row.TargetID, false, at, false)
+			if split.Tracked {
+				apply(row, split)
 			}
 		}
 	}

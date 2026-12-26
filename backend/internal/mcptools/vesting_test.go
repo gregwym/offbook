@@ -82,3 +82,39 @@ func TestVestingVisibilityMCP(t *testing.T) {
 	}
 	viewer.refuses("balance_at", obj{"account_id": plan.ID, "on": base.Format(time.DateOnly)}, "")
 }
+
+func TestStatementVestingVisibilityMCP(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	owner := w.user("statement-vest-owner")
+	symbol := w.unique("STVEST")
+	stock := add(w, model.Asset{Symbol: symbol, Kind: model.AssetKindEquity, DisplayName: &symbol})
+	plan := w.account(owner, "Equity plan", "investment")
+	base := today().AddDate(0, 0, -2)
+	evAt := base.Add(12 * time.Hour)
+	entry := add(w, model.Transaction{UserID: owner, AccountID: plan.ID, AssetID: stock.ID, Kind: model.KindOpeningBalance,
+		Amount: decimal.NewFromInt(100), TransactionDate: base, Source: "manual"})
+	position := add(w, model.Position{UserID: owner, AccountID: plan.ID, AssetID: stock.ID, Quantity: decimal.NewFromInt(100)})
+	price := add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, Price: decimal.NewFromInt(10), AsOf: base, Source: "test"})
+	evidence := add(w, model.HoldingVestingEvidence{UserID: owner, AccountID: plan.ID, AssetID: stock.ID, AsOf: evAt,
+		Source: model.VestingSourceStatement, Quantity: mcpDec("100"), VestedQuantity: mcpDec("40"),
+		UnvestedQuantity: mcpDec("60"), UnknownQuantity: mcpDec("0"), Currency: "USD", State: model.VestingComplete})
+	t.Cleanup(func() {
+		w.db.Unscoped().Where("account_id = ?", plan.ID).Delete(&model.HoldingVestingEvidence{})
+		w.db.Unscoped().Where("account_id = ?", plan.ID).Delete(&model.AccountShare{})
+		w.db.Unscoped().Delete(&model.Price{}, price.ID)
+		w.db.Unscoped().Delete(&model.Position{}, position.ID)
+		w.db.Unscoped().Delete(&model.Transaction{}, entry.ID)
+		w.db.Unscoped().Delete(&model.HoldingVestingEvidence{}, evidence.ID)
+	})
+	c := w.connect(owner)
+	summary := c.read("reports.summary", obj{})
+	contains(t, summary, `"net_worth":"400"`, `"net_worth_complete":true`)
+	accounts := c.read("reports.accounts", obj{})
+	contains(t, accounts, `"balance":"400"`, `"complete":true`)
+	positions := c.read("positions", obj{})
+	contains(t, positions, `"value":"400"`, `"quantity":"100"`, `"vested_quantity":"40"`, `"unvested_quantity":"60"`, `"vesting_state":"complete"`)
+	portfolio := c.read("reports.portfolio", obj{})
+	contains(t, portfolio, `"end":"400"`, `"vested_quantity":"40"`, `"unvested_quantity":"60"`)
+	balanceAt := c.read("balance_at", obj{"account_id": plan.ID, "on": base.Format(time.DateOnly)})
+	contains(t, balanceAt, `"balance":"400"`, `"vested_quantity":"40"`, `"unvested_quantity":"60"`, `"prices_complete":true`)
+}

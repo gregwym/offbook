@@ -62,6 +62,7 @@ func ReadEquityStatement(pdf *PDFAnalysis) (*Extraction, bool) {
 	if !ok {
 		return nil, false
 	}
+	applyEquityUnvested(lines, periodEnd, ext)
 	return ext, true
 }
 
@@ -888,6 +889,118 @@ func eqBuildCashRow(line int, sec *eqSection, row *eqActivityRow, desc string) (
 	r := NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
 	r = WithActivity(r, name, symbol, "equity", "", cash.String(), desc)
 	return r, r.Valid()
+}
+
+var eqPlainNumber = regexp.MustCompile(`^-?[0-9][0-9,]*(?:\.[0-9]+)?$`)
+
+func eqNumberToken(tok string) (decimal.Decimal, bool) {
+	t := strings.TrimSpace(strings.Trim(tok, "|*"))
+	if t == "" {
+		return decimal.Zero, false
+	}
+	if strings.ContainsAny(t, "$€£") || (len(t) > 1 && (t[0] == 'S' || t[0] == 's') && t[1] >= '0' && t[1] <= '9') {
+		t = strings.NewReplacer("$", "", "€", "", "£", "", "S", "", "s", "").Replace(t)
+	}
+	if strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")") {
+		t = "-" + t[1:len(t)-1]
+	}
+	if !eqPlainNumber.MatchString(t) {
+		return decimal.Zero, false
+	}
+	d, err := parseAmount(t)
+	if err != nil {
+		return decimal.Zero, false
+	}
+	return d, true
+}
+
+// eqGrantOutstanding reads the rightmost numeric cell of one grant row in a
+// Share Units (RSU) table. Total rows have no grant name and begin with a
+// number, so they are skipped instead of counted a second time.
+func eqGrantOutstanding(text string) (decimal.Decimal, bool) {
+	fields := strings.Fields(strings.ReplaceAll(text, "|", " "))
+	if len(fields) < 2 {
+		return decimal.Zero, false
+	}
+	first := strings.Trim(fields[0], ":.,()[]")
+	if first == "" || eqPlainNumber.MatchString(first) || strings.HasPrefix(strings.ToLower(first), "total") {
+		return decimal.Zero, false
+	}
+	var nums []decimal.Decimal
+	for _, tok := range fields[1:] {
+		if d, ok := eqNumberToken(tok); ok {
+			nums = append(nums, d)
+		}
+	}
+	if len(nums) == 0 {
+		return decimal.Zero, false
+	}
+	return nums[len(nums)-1], true
+}
+
+// parseEquityUnvested sums the Share Units Outstanding column across every
+// grant row of a printed Summary of Share Units (RSU) table. A printed zero is
+// a known zero; an absent table is not. It also notes whether an options table
+// was printed so the preview can say options were left out.
+func parseEquityUnvested(lines []eqLine) (present bool, outstanding decimal.Decimal, options bool) {
+	inTable, sawHeader, rowFound := false, false, false
+	for _, l := range lines {
+		text := cleanEqText(eqLineText(l))
+		low := strings.ToLower(text)
+		if strings.Contains(low, "options outstanding") ||
+			strings.Contains(low, "summary of non-qualified") ||
+			strings.Contains(low, "summary of stock option") ||
+			strings.Contains(low, "summary of incentive") ||
+			strings.Contains(low, "summary of options") ||
+			((strings.Contains(low, "stock option") || strings.Contains(low, "non-qualified option")) && strings.Contains(low, "grant price")) {
+			options = true
+		}
+		if strings.Contains(low, "summary of") && strings.Contains(low, "share unit") {
+			inTable, sawHeader = true, false
+			continue
+		}
+		if !inTable {
+			continue
+		}
+		if strings.Contains(low, "share units outstanding") {
+			sawHeader = true
+			continue
+		}
+		if strings.HasPrefix(low, "summary of") || strings.HasPrefix(low, "withdrawal on") ||
+			strings.HasPrefix(low, "activity") || strings.HasPrefix(low, "stock:") ||
+			strings.HasPrefix(low, "all currencies") || strings.HasPrefix(low, "account summary") ||
+			strings.HasPrefix(low, "page ") || strings.HasPrefix(low, "issued through") {
+			inTable = false
+			continue
+		}
+		if d, ok := eqGrantOutstanding(text); ok {
+			outstanding = outstanding.Add(d)
+			rowFound = true
+		}
+	}
+	present = rowFound || sawHeader
+	return present, outstanding, options
+}
+
+func applyEquityUnvested(lines []eqLine, periodEnd time.Time, ext *Extraction) {
+	present, outstanding, options := parseEquityUnvested(lines)
+	if options && ext.Statement != nil {
+		ext.Statement.Issues = append(ext.Statement.Issues, StatementIssue{
+			Code:    "options_excluded",
+			Message: "Options on this statement are not included in holdings or unvested share units.",
+		})
+	}
+	if !present || len(ext.Positions) != 1 {
+		return
+	}
+	p := ext.Positions[0]
+	if !p.Valid() {
+		return
+	}
+	ext.Vesting = []ParsedVesting{{
+		Symbol: p.Symbol, Name: p.Name, VestedQuantity: p.Quantity,
+		UnvestedQuantity: outstanding, AsOf: periodEnd,
+	}}
 }
 
 func buildEquityExtraction(

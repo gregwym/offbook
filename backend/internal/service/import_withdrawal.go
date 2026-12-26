@@ -165,6 +165,28 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			return err
 		}
 		standing := slices.DeleteFunc(slices.Clone(b.Receipts), func(r ImportReceipt) bool { return r.JobID == jobID })
+		keptVesting := map[VestingEvidenceRef]bool{}
+		for _, r := range standing {
+			if r.Undone {
+				continue
+			}
+			for _, v := range r.Vesting {
+				keptVesting[v] = true
+			}
+		}
+		for _, v := range receipt.Vesting {
+			if keptVesting[v] {
+				continue
+			}
+			source := v.Source
+			if source == "" {
+				source = model.VestingSourceStatement
+			}
+			if err := ts.db.Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = ? AND as_of = ?",
+				uid, aid, v.AssetID, source, v.AsOf).Delete(&model.HoldingVestingEvidence{}).Error; err != nil {
+				return err
+			}
+		}
 		assets, err := settleAside(ctx, ts.db, uid, aid, standing)
 		if err != nil {
 			return err
