@@ -271,26 +271,36 @@ func TestStatementVestingMixedSourcesKeepStatement(t *testing.T) {
 
 // Two older complete bank reports do not outrank a newer statement. Reported
 // holdings must show the same split as the current holding, and return to the
-// bank's own split once every source reports again after the statement.
+// bank's own split once every source reports again after the statement. The
+// order in which the statement and the later reports arrive does not matter.
 func TestStatementVestingReportedHoldingsFollowNewestEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		lots []int
-	}{{"two sources", []int{20, 30}}, {"one source", []int{50}}} {
+		// The bank repeats its numbers before the statement is imported.
+		importedLast bool
+	}{
+		{"two sources", []int{20, 30}, false}, {"one source", []int{50}, false},
+		{"two sources, statement imported last", []int{20, 30}, true}, {"one source, statement imported last", []int{50}, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := openPlaidTestDB(t)
 			ctx := t.Context()
 			uid := seedPlaidTestUser(t, db)
 			now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
-			item := fmt.Sprintf("newvest%d", len(tc.lots))
-			symbol := fmt.Sprintf("NEWVEST%d", len(tc.lots))
+			tag := len(tc.lots)
+			if tc.importedLast {
+				tag += 2
+			}
+			item := fmt.Sprintf("newvest%d", tag)
+			symbol := fmt.Sprintf("NEWVEST%d", tag)
 			var securities, holdings []map[string]any
 			for i, quantity := range tc.lots {
 				id := fmt.Sprintf("%s-lot%d", item, i)
 				vested := quantity * 3 / 5
 				securities = append(securities, map[string]any{
 					"security_id": id, "ticker_symbol": symbol, "name": "Synthetic dated lot", "type": "equity",
-					"iso_currency_code": "USD", "isin": fmt.Sprintf("US000000003%d", len(tc.lots)), "cusip": fmt.Sprintf("00000003%d", len(tc.lots)),
+					"iso_currency_code": "USD", "isin": fmt.Sprintf("US000000003%d", tag), "cusip": fmt.Sprintf("00000003%d", tag),
 				})
 				holdings = append(holdings, map[string]any{
 					"account_id": item + "-account", "security_id": id, "quantity": quantity,
@@ -352,6 +362,12 @@ func TestStatementVestingReportedHoldingsFollowNewestEvidence(t *testing.T) {
 				}
 			}
 			check("bank only", "30", "20", "300")
+			if tc.importedLast {
+				if err := f.sync(now.Add(24 * time.Hour)); err != nil {
+					t.Fatalf("repeated sync: %v", err)
+				}
+				check("bank repeats", "30", "20", "300")
+			}
 			if err := db.Create(&model.HoldingVestingEvidence{
 				UserID: uid, AccountID: acct.ID, AssetID: assetID, AsOf: now.Add(time.Hour), Source: model.VestingSourceStatement,
 				Quantity: statementDecimal("50"), VestedQuantity: statementDecimal("35"), UnvestedQuantity: statementDecimal("15"),
@@ -359,9 +375,11 @@ func TestStatementVestingReportedHoldingsFollowNewestEvidence(t *testing.T) {
 			}).Error; err != nil {
 				t.Fatal(err)
 			}
-			check("newer statement", "35", "15", "0")
-			if err := f.sync(now.Add(24 * time.Hour)); err != nil {
-				t.Fatalf("later sync: %v", err)
+			if !tc.importedLast {
+				check("newer statement", "35", "15", "0")
+				if err := f.sync(now.Add(24 * time.Hour)); err != nil {
+					t.Fatalf("later sync: %v", err)
+				}
 			}
 			check("newer bank reports", "30", "20", "300")
 			timeline, err := repository.LoadVestingTimeline(ctx, db, repository.Accounts(acct.ID))

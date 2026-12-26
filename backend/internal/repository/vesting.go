@@ -478,8 +478,10 @@ func SourceVesting(current model.HoldingVestingEvidence, quantity, vested *decim
 }
 
 // RecordHoldingVestingEvidence appends or updates the evidence learned at its
-// timestamp. Repeating the same sync with the same values stores nothing new,
-// unless a statement dated in between makes the repeat the newer evidence.
+// timestamp. A repeat of the same numbers is evidence for a later day, and a
+// statement dated in between can be imported at any time after it, so the bank
+// keeps one row for each day it repeats them. Statements are dated by day, so a
+// repeat within the same day adds nothing.
 func RecordHoldingVestingEvidence(ctx context.Context, tx *gorm.DB, e *model.HoldingVestingEvidence) error {
 	var rows []model.HoldingVestingEvidence
 	if err := tx.WithContext(ctx).Where("account_id = ? AND asset_id = ? AND source = ?", e.AccountID, e.AssetID, e.Source).
@@ -490,19 +492,9 @@ func RecordHoldingVestingEvidence(ctx context.Context, tx *gorm.DB, e *model.Hol
 		latest := rows[0]
 		if latest.AsOf.Equal(e.AsOf) {
 			e.ID = latest.ID
-		} else if e.Source != model.VestingSourceStatement && sameEvidence(latest, *e) {
-			// Statement evidence is kept for every period end even when the
-			// numbers repeat.
-			var statements int64
-			if err := tx.WithContext(ctx).Model(&model.HoldingVestingEvidence{}).
-				Where("account_id = ? AND asset_id = ? AND source = ? AND as_of >= ? AND as_of < ?",
-					e.AccountID, e.AssetID, model.VestingSourceStatement, latest.AsOf, e.AsOf).
-				Count(&statements).Error; err != nil {
-				return err
-			}
-			if statements == 0 {
-				return nil
-			}
+		} else if e.Source != model.VestingSourceStatement && sameEvidence(latest, *e) &&
+			latest.AsOf.UTC().Format(time.DateOnly) == e.AsOf.UTC().Format(time.DateOnly) {
+			return nil
 		}
 	}
 	return tx.WithContext(ctx).Clauses(clause.OnConflict{
