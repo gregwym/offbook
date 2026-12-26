@@ -226,6 +226,31 @@ func TestPortfolio_GainAndReturn(t *testing.T) {
 	}
 }
 
+func TestPortfolio_NoReturnWithoutInvestedValue(t *testing.T) {
+	p := newPortfolio(t)
+	wallet := p.account("Wallet", "crypto")
+	p.entry(wallet, p.coin("PNOQUOTE"), on(1, 10), "7", "transfer")
+	p.entry(wallet, p.usd, on(3, 1), "100", "transfer")
+	p.entry(wallet, p.usd, on(4, 1), "10", "interest")
+	p.settle()
+
+	unpriced := p.read(service.PortfolioQuery{Span: service.Span{From: on(1, 1), To: on(3, 1)}})
+	if unpriced.Complete || unpriced.Return != nil || len(unpriced.Points) == 0 {
+		t.Fatalf("no priced capital: complete %t, return %v, points %d", unpriced.Complete, unpriced.Return, len(unpriced.Points))
+	}
+	for _, pt := range unpriced.Points {
+		if pt.Return != nil {
+			t.Errorf("no priced capital on %s: %v", pt.Date, pt.Return)
+		}
+	}
+
+	funded := p.read(service.PortfolioQuery{Span: year()})
+	if funded.Return == nil {
+		t.Fatal("a later deposit starts a comparable period")
+	}
+	want(t, "return on priced capital", *funded.Return, "0.1")
+}
+
 // Coins are bought with stablecoins, swapped, paid as rewards and moved between
 // accounts, and some have no price.
 func TestPortfolio_CoinsAndTransfers(t *testing.T) {

@@ -265,6 +265,14 @@ func (r *replay) run() replayed {
 			at(key).end = units.Mul(price)
 		}
 	}
+	// Empty days before the first priced investment are neutral in the
+	// product above, but they are not evidence of a zero percent return.
+	for i, d := range out.days {
+		if d.value.IsPositive() || d.deposits.IsPositive() {
+			break
+		}
+		out.days[i].growth.Valid = false
+	}
 	markInternal(out.activity)
 	return out
 }
@@ -439,7 +447,7 @@ func growth(was, is, outside decimal.Decimal) (decimal.Decimal, bool) {
 		is = is.Sub(outside)
 	}
 	if was.IsZero() {
-		return decimal.NewFromInt(1), true
+		return decimal.NewFromInt(1), is.IsZero()
 	}
 	if was.IsNegative() || is.IsNegative() {
 		return decimal.Zero, false

@@ -16,7 +16,7 @@ A person holds the same fund in several accounts and wants to know what all of t
 
 **Net deposits are everything that is not earned.** Money and holdings that cross the edge of the chosen accounts count, at that day's price. A trade moves value from one holding to the other and is worth the money that was paid. A transfer between two chosen accounts cancels out. The report keeps changes in coverage and corrections in a separate `other` subtotal within that bridge. These affect neither actual deposits and withdrawals nor gain: a holding whose history starts later, a holding from its first price on, the unpriced leg of a trade, an adjustment, and a difference between what an account holds now and what its entries add up to.
 
-**The return is time-weighted.** Each day compares the close with the close before. What came in counts as there all day, and what left as there until the close. The days are multiplied, and the result is not annualized. There is no return when an account owes more than it holds.
+**The return is time-weighted.** Each day compares the close with the close before. What came in counts as there all day, and what left as there until the close. The days are multiplied, and the result is not annualized. There is no return before the first positive priced investment, when there is a gain without a starting value or when the portfolio owes more than it holds.
 
 **The period is the one all chosen accounts have in common.** An account that held something before its records start limits the period, and the report names it. An account that began empty limits nothing.
 
