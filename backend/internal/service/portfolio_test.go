@@ -113,7 +113,7 @@ func (p *portfolio) read(q service.PortfolioQuery) *service.Portfolio {
 	if sum := out.Start.Add(out.NetDeposits.Total).Add(out.Gain.Total); !sum.Equal(out.End) {
 		p.Errorf("start %s + net deposits %s + gain %s = %s, but the end is %s", out.Start, out.NetDeposits.Total, out.Gain.Total, sum, out.End)
 	}
-	parts := out.NetDeposits.Deposits.Add(out.NetDeposits.Withdrawals).Add(out.NetDeposits.Internal)
+	parts := out.NetDeposits.Deposits.Add(out.NetDeposits.Withdrawals).Add(out.NetDeposits.Internal).Add(out.NetDeposits.Other)
 	if !parts.Equal(out.NetDeposits.Total) {
 		p.Errorf("the parts of the net deposits %+v do not add up", out.NetDeposits)
 	}
@@ -263,7 +263,9 @@ func TestPortfolio_CoinsAndTransfers(t *testing.T) {
 	want(t, "rewards", r.Gain.Rewards, "10")
 	want(t, "market change", r.Gain.Market, "35")
 	want(t, "internal", r.NetDeposits.Internal, "0")
-	want(t, "withdrawals", r.NetDeposits.Withdrawals, "-10")
+	want(t, "withdrawals", r.NetDeposits.Withdrawals, "0")
+	want(t, "money deposited", r.NetDeposits.Deposits, "1000")
+	want(t, "changes in price coverage", r.NetDeposits.Other, "35")
 	if r.NetDeposits.Transfers != 1 {
 		t.Errorf("%d internal transfers", r.NetDeposits.Transfers)
 	}

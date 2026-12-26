@@ -89,13 +89,16 @@ type PortfolioPoint struct {
 	Complete    bool             `json:"complete"`
 }
 
-// PortfolioDeposits is money and holdings from outside. Internal is what moves
+// PortfolioDeposits separates transfers from changes in coverage. Other is
+// value already held, a correction or a change in what can be priced.
+// Internal is what moves
 // between two of the accounts leave: zero, but for a price that changed on the
 // way.
 type PortfolioDeposits struct {
 	Total       decimal.Decimal `json:"total"`
 	Deposits    decimal.Decimal `json:"deposits"`
 	Withdrawals decimal.Decimal `json:"withdrawals"`
+	Other       decimal.Decimal `json:"other"`
 	Internal    decimal.Decimal `json:"internal"`
 	Transfers   int             `json:"internal_transfers"`
 }
@@ -543,6 +546,8 @@ func (s *DashboardService) portfolioSteps(run *portfolioRun, steps []step) {
 		case a.Internal:
 			out.NetDeposits.Internal = out.NetDeposits.Internal.Add(a.NetDeposit)
 			out.NetDeposits.Transfers++
+		case a.Kind != ActivityDeposit && a.Kind != ActivityWithdrawal:
+			out.NetDeposits.Other = out.NetDeposits.Other.Add(a.NetDeposit)
 		case a.NetDeposit.IsPositive():
 			out.NetDeposits.Deposits = out.NetDeposits.Deposits.Add(a.NetDeposit)
 		default:
