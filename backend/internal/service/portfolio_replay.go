@@ -38,9 +38,6 @@ var incomeKinds = map[string]string{
 
 const feesCategorySlug = "fees-and-charges"
 
-// transferDays is how long money takes at most between two own accounts.
-const transferDays = 5
-
 // PortfolioActivity is one event in an investment account. Money is in the
 // report's currency.
 type PortfolioActivity struct {
@@ -61,11 +58,7 @@ type PortfolioActivity struct {
 	CounterSymbol   string           `json:"counter_symbol,omitempty"`
 	CounterQuantity *decimal.Decimal `json:"counter_quantity,omitempty"`
 	// NetDeposit is how much of it came from outside the portfolio.
-	NetDeposit decimal.Decimal `json:"net_deposit"`
-	// Internal is a move between two accounts of the portfolio.
-	Internal bool `json:"internal"`
-
-	day            time.Time
+	NetDeposit     decimal.Decimal `json:"net_deposit"`
 	counterAssetID int64
 }
 
@@ -172,7 +165,7 @@ func (r *replay) run() replayed {
 		if units.IsZero() {
 			continue
 		}
-		price, ok := r.opening(key.asset, r.since)
+		price, ok := r.price(key.asset, before)
 		if !ok {
 			total.incomplete = true
 			continue
@@ -184,10 +177,14 @@ func (r *replay) run() replayed {
 	out.days = append(out.days, total)
 
 	for day := r.since; !day.After(r.last); day = day.AddDate(0, 0, 1) {
-		outside := decimal.Zero
+		incoming, outgoing := decimal.Zero, decimal.Zero
 		record := func(a PortfolioActivity) {
-			a.day, a.Date, a.Symbol = day, day.Format(time.DateOnly), r.assets[a.AssetID].Symbol
-			outside = outside.Add(a.NetDeposit)
+			a.Date, a.Symbol = day.Format(time.DateOnly), r.assets[a.AssetID].Symbol
+			if a.NetDeposit.IsPositive() {
+				incoming = incoming.Add(a.NetDeposit)
+			} else {
+				outgoing = outgoing.Sub(a.NetDeposit)
+			}
 			out.activity = append(out.activity, a)
 		}
 		// From the first price on, a holding counts with what it was worth then.
@@ -241,7 +238,7 @@ func (r *replay) run() replayed {
 		}
 
 		was := total
-		total = portfolioDay{day: day, growth: was.growth, deposits: was.deposits.Add(outside)}
+		total = portfolioDay{day: day, growth: was.growth, deposits: was.deposits.Add(incoming).Sub(outgoing)}
 		for key, units := range out.units {
 			if units.IsZero() {
 				continue
@@ -255,7 +252,7 @@ func (r *replay) run() replayed {
 		}
 		total.gain = total.value.Sub(out.days[0].value).Sub(total.deposits)
 		if total.growth.Valid {
-			factor, ok := growth(was.value, total.value, outside)
+			factor, ok := growth(was.value.Add(incoming), total.value.Add(outgoing))
 			total.growth = decimal.NullDecimal{Decimal: total.growth.Decimal.Mul(factor).Round(16), Valid: ok}
 		}
 		out.days = append(out.days, total)
@@ -273,7 +270,6 @@ func (r *replay) run() replayed {
 		}
 		out.days[i].growth.Valid = false
 	}
-	markInternal(out.activity)
 	return out
 }
 
@@ -440,12 +436,7 @@ func (r *replay) moneyRank(asset int64) int {
 // growth is how a day changed one unit of money. What came in was there all
 // day, and what left stayed until the close. An empty portfolio has no return,
 // and one that owes more than it holds has none that can be told.
-func growth(was, is, outside decimal.Decimal) (decimal.Decimal, bool) {
-	if outside.IsPositive() {
-		was = was.Add(outside)
-	} else {
-		is = is.Sub(outside)
-	}
+func growth(was, is decimal.Decimal) (decimal.Decimal, bool) {
 	if was.IsZero() {
 		return decimal.NewFromInt(1), is.IsZero()
 	}
@@ -453,25 +444,4 @@ func growth(was, is, outside decimal.Decimal) (decimal.Decimal, bool) {
 		return decimal.Zero, false
 	}
 	return is.DivRound(was, 16), true
-}
-
-// markInternal pairs what left one account with what arrived in another one a
-// few days before or after. The report already nets them; this only names them.
-func markInternal(activity []PortfolioActivity) {
-	moves := func(a PortfolioActivity) bool {
-		return !a.Internal && (a.Kind == ActivityDeposit || a.Kind == ActivityWithdrawal)
-	}
-	for i := range activity {
-		a := &activity[i]
-		if !moves(*a) {
-			continue
-		}
-		for j := i + 1; j < len(activity) && !activity[j].day.After(a.day.AddDate(0, 0, transferDays)); j++ {
-			b := &activity[j]
-			if moves(*b) && b.AccountID != a.AccountID && b.AssetID == a.AssetID && b.Quantity.Equal(a.Quantity.Neg()) {
-				a.Internal, b.Internal = true, true
-				break
-			}
-		}
-	}
 }

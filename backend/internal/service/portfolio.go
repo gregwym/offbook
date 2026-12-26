@@ -91,16 +91,11 @@ type PortfolioPoint struct {
 
 // PortfolioDeposits separates transfers from changes in coverage. Other is
 // value already held, a correction or a change in what can be priced.
-// Internal is what moves
-// between two of the accounts leave: zero, but for a price that changed on the
-// way.
 type PortfolioDeposits struct {
 	Total       decimal.Decimal `json:"total"`
 	Deposits    decimal.Decimal `json:"deposits"`
 	Withdrawals decimal.Decimal `json:"withdrawals"`
 	Other       decimal.Decimal `json:"other"`
-	Internal    decimal.Decimal `json:"internal"`
-	Transfers   int             `json:"internal_transfers"`
 }
 
 // PortfolioGain is a gain and its parts: Market + income - Fees.
@@ -265,7 +260,7 @@ func activityFilter(q PortfolioActivityQuery) (func(PortfolioActivity) bool, err
 		case "":
 			return true
 		case "deposits":
-			return a.Internal || !a.NetDeposit.IsZero()
+			return !a.NetDeposit.IsZero()
 		}
 		return slices.Contains(kinds, a.Kind)
 	}, nil
@@ -543,9 +538,6 @@ func (s *DashboardService) portfolioSteps(run *portfolioRun, steps []step) {
 	out.NetDeposits.Total = end.deposits
 	for _, a := range run.result.activity {
 		switch {
-		case a.Internal:
-			out.NetDeposits.Internal = out.NetDeposits.Internal.Add(a.NetDeposit)
-			out.NetDeposits.Transfers++
 		case a.Kind != ActivityDeposit && a.Kind != ActivityWithdrawal:
 			out.NetDeposits.Other = out.NetDeposits.Other.Add(a.NetDeposit)
 		case a.NetDeposit.IsPositive():
@@ -554,7 +546,6 @@ func (s *DashboardService) portfolioSteps(run *portfolioRun, steps []step) {
 			out.NetDeposits.Withdrawals = out.NetDeposits.Withdrawals.Add(a.NetDeposit)
 		}
 	}
-	out.NetDeposits.Transfers /= 2
 	out.Activities = len(run.result.activity)
 	latest := slices.Clone(run.result.activity[max(0, out.Activities-latestActivities):])
 	slices.Reverse(latest)

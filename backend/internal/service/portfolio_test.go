@@ -113,7 +113,7 @@ func (p *portfolio) read(q service.PortfolioQuery) *service.Portfolio {
 	if sum := out.Start.Add(out.NetDeposits.Total).Add(out.Gain.Total); !sum.Equal(out.End) {
 		p.Errorf("start %s + net deposits %s + gain %s = %s, but the end is %s", out.Start, out.NetDeposits.Total, out.Gain.Total, sum, out.End)
 	}
-	parts := out.NetDeposits.Deposits.Add(out.NetDeposits.Withdrawals).Add(out.NetDeposits.Internal).Add(out.NetDeposits.Other)
+	parts := out.NetDeposits.Deposits.Add(out.NetDeposits.Withdrawals).Add(out.NetDeposits.Other)
 	if !parts.Equal(out.NetDeposits.Total) {
 		p.Errorf("the parts of the net deposits %+v do not add up", out.NetDeposits)
 	}
@@ -287,13 +287,11 @@ func TestPortfolio_CoinsAndTransfers(t *testing.T) {
 	want(t, "gain", r.Gain.Total, "45")
 	want(t, "rewards", r.Gain.Rewards, "10")
 	want(t, "market change", r.Gain.Market, "35")
-	want(t, "internal", r.NetDeposits.Internal, "0")
-	want(t, "withdrawals", r.NetDeposits.Withdrawals, "0")
-	want(t, "money deposited", r.NetDeposits.Deposits, "1000")
+	// ADR 0045: even when the test author knows these belong together,
+	// the ledger only identifies each one's direction.
+	want(t, "withdrawals", r.NetDeposits.Withdrawals, "-100")
+	want(t, "money deposited", r.NetDeposits.Deposits, "1100")
 	want(t, "changes in price coverage", r.NetDeposits.Other, "35")
-	if r.NetDeposits.Transfers != 1 {
-		t.Errorf("%d internal transfers", r.NetDeposits.Transfers)
-	}
 	if r.Complete || len(r.Unpriced) != 2 || r.Unpriced[0].Symbol != "PLATE" || *r.Unpriced[0].PricedFrom != "2026-04-01" || r.Unpriced[1].PricedFrom != nil {
 		t.Errorf("unpriced %+v, complete %t", r.Unpriced, r.Complete)
 	}
@@ -429,5 +427,51 @@ func TestPortfolio_Household(t *testing.T) {
 	}
 	if _, err := p.svc.Portfolio(t.Context(), book, service.PortfolioQuery{Span: year(), AccountID: balance}); err == nil {
 		t.Error("the detail of a balance-only account was reported")
+	}
+}
+
+func TestPortfolio_SameDayFlowsDoNotReduceInvestedCapital(t *testing.T) {
+	p := newPortfolio(t)
+	broker := p.account("Broker", "investment")
+	p.entry(broker, p.usd, on(3, 1), "1000", model.KindOpeningBalance)
+	p.entry(broker, p.usd, on(4, 1), "-1000", "transfer")
+	p.entry(broker, p.usd, on(4, 1), "100", "interest")
+	p.entry(broker, p.usd, on(4, 1), "1000", "transfer")
+	p.settle()
+	r := p.read(service.PortfolioQuery{Span: service.Span{From: on(4, 1), To: on(4, 2)}})
+	want(t, "closing value", r.End, "1100")
+	if r.Return == nil {
+		t.Fatal("expected a return on the starting value and deposit")
+	}
+	want(t, "return on 2000", *r.Return, "0.05")
+}
+
+func TestPortfolio_OppositeFlowsAreNotEvidenceOfAPair(t *testing.T) {
+	p := newPortfolio(t)
+	a, b := p.account("A", "investment"), p.account("B", "investment")
+	p.entry(b, p.usd, on(3, 1), "1000", model.KindOpeningBalance)
+	p.entry(a, p.usd, on(4, 1), "500", "transfer")
+	p.entry(b, p.usd, on(4, 1), "-500", "transfer")
+	p.settle()
+	r := p.read(service.PortfolioQuery{Span: year()})
+	want(t, "incoming", r.NetDeposits.Deposits, "500")
+	want(t, "outgoing", r.NetDeposits.Withdrawals, "-500")
+	want(t, "net", r.NetDeposits.Total, "0")
+}
+
+func TestPortfolio_FirstQuoteCannotPriceYesterday(t *testing.T) {
+	p := newPortfolio(t)
+	broker, fund := p.account("Broker", "investment"), fundAsset(t, p.g, "PFIRST")
+	p.entry(broker, fund, on(3, 1), "5", model.KindOpeningBalance)
+	p.prices(fund, on(4, 1), "10", on(4, 2), "12")
+	p.settle()
+	r := p.read(service.PortfolioQuery{Span: service.Span{From: on(4, 1), To: on(4, 3)}})
+	want(t, "priced before quote", r.Start, "0")
+	want(t, "new coverage", r.NetDeposits.Other, "50")
+	want(t, "market gain", r.Gain.Total, "10")
+	if len(r.Points) != 3 || r.Points[0].Complete || r.Points[0].Date != "2026-03-31" || !r.Points[1].Complete ||
+		len(r.Unpriced) != 1 || r.Unpriced[0].PricedFrom == nil || *r.Unpriced[0].PricedFrom != "2026-04-01" ||
+		len(r.Activity) != 1 || r.Activity[0].Kind != service.ActivityPriced || r.Activity[0].Date != "2026-04-01" {
+		t.Errorf("first price: points %+v, coverage %+v, activity %+v", r.Points, r.Unpriced, r.Activity)
 	}
 }

@@ -42,7 +42,7 @@ func (h *DashboardHandler) PortfolioActivity(c *gin.Context) {
 	var filter struct {
 		AssetID int64  `form:"asset_id" binding:"gte=0"`
 		Kind    string `form:"kind"`
-	Day     string `form:"day" binding:"omitempty,datetime=2006-01-02"`
+		Day     string `form:"day" binding:"omitempty,datetime=2006-01-02"`
 		Limit   int    `form:"limit" binding:"gte=0"`
 		Offset  int    `form:"offset" binding:"gte=0"`
 	}
