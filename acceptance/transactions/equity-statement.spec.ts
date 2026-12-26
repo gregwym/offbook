@@ -121,3 +121,69 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await deleteThrowawayUsers(suite).catch(() => undefined)
   }
 })
+
+test('a duplicate equity statement re-reads locally without AI and adds no rows', async ({ page }, testInfo) => {
+  test.setTimeout(120_000)
+  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+  const suite = `equity-noai-${testInfo.project.name}`
+  await deleteThrowawayUsers(suite)
+  const user = await createThrowawayUser({ suite })
+  const lock = new pg.Client({ connectionString: qaDatabaseURL() })
+  await lock.connect()
+  await lock.query('SELECT pg_advisory_lock(960960)')
+  const pdf = () => ({
+    name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF(),
+  })
+  try {
+    await resetMock()
+    await withQAClient(async (client) => {
+      await client.query('DELETE FROM ai_use_cases')
+      await client.query('DELETE FROM ai_connections')
+    })
+    const cookie = await signin(user.email, user.password)
+    await call(cookie, 'POST', '/accounts', {
+      name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
+    })
+    await signIn(page, user.email, user.password)
+
+    const dialog = await openImport(page)
+    await dialog.getByLabel('File', { exact: true }).setInputFiles(pdf())
+    await expect(dialog.getByRole('button', { name: /Send & preview/ })).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Preview PDF' }).click()
+    await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    await dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+    expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
+    expect((await mockStats()).count).toBe(0)
+
+    const again = await openImport(page)
+    await again.getByLabel('File', { exact: true }).setInputFiles(pdf())
+    await again.getByRole('button', { name: 'Preview PDF' }).click()
+    await expect(again.getByText(/You already imported this exact statement/)).toBeVisible()
+    await again.locator('summary', { hasText: 'Extract again' }).click()
+    await again.getByRole('button', { name: 'Extract again' }).click()
+    await expect(again.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    await expect(again.getByText('0 new')).toBeVisible()
+    const commit = again.getByRole('button', { name: /^(Save statement|Import 0 new)$/ })
+    await expect(commit).toBeEnabled()
+    const commitResponse = page.waitForResponse((res) =>
+      res.request().method() === 'POST' && /\/imports\/\d+\/commit$/.test(new URL(res.url()).pathname))
+    await commit.click()
+    const committed = await commitResponse
+    expect(committed.ok()).toBe(true)
+    const body = await committed.json() as { data?: { inserted_count?: number } }
+    expect(body.data?.inserted_count ?? 0).toBe(0)
+    await expect(page.getByRole('dialog')).toBeHidden()
+    expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
+    expect((await mockStats()).count).toBe(0)
+  } finally {
+    await resetMock().catch(() => undefined)
+    await withQAClient(async (client) => {
+      await client.query('DELETE FROM ai_use_cases')
+      await client.query('DELETE FROM ai_connections')
+    }).catch(() => undefined)
+    await lock.query('SELECT pg_advisory_unlock(960960)').catch(() => undefined)
+    await lock.end().catch(() => undefined)
+    await deleteThrowawayUsers(suite).catch(() => undefined)
+  }
+})

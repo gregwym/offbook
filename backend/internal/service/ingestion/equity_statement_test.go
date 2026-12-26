@@ -261,6 +261,59 @@ func TestEquityStatementReadsActivity(t *testing.T) {
 	}
 }
 
+func TestEquityStatementCashInStockSection(t *testing.T) {
+	// A dividend and tax left in the stock section's own cash column are
+	// still account cash: both sections' opening/closing cash must appear in
+	// the single opening/closing evidence pair, not only the Cash section's.
+	pages := eqTestPages(
+		[]eqTestLine{
+			{text: "Example Holder Account Summary"},
+			{text: "Summary Period: 01-Jan-2025 to 31-Dec-2025"},
+			{text: "Account Number: XX-123456-78"},
+			{text: "Company: ACME"},
+			{text: "Activity"},
+			eqTestHeader()[0],
+			eqTestHeader()[1],
+			eqTestRow(map[int]string{0: "Stock: Cash - USD"}),
+			eqTestRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$5.00", 7: "$5.00"}),
+			eqTestRow(map[int]string{0: "31-Dec-2025", 1: "Closing Value", 3: "$5.00", 7: "$5.00"}),
+			eqTestRow(map[int]string{0: "Stock: ACME - NYSE"}),
+			eqTestRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "10.000000", 5: "$50.00", 6: "$500.00", 7: "$500.00"}),
+			eqTestRow(map[int]string{0: "10-Mar-2025", 1: "Dividend (Cash)", 2: "Participant", 3: "$100.00"}),
+			eqTestRow(map[int]string{0: "10-Mar-2025", 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}),
+			eqTestRow(map[int]string{0: "31-Dec-2025", 1: "Closing Value", 3: "$90.00", 4: "10.000000", 5: "$60.00", 6: "$600.00", 7: "$600.00"}),
+		},
+	)
+	ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: pages})
+	if !ok {
+		t.Fatal("statement with cash left in a stock section was not recognized")
+	}
+	open, close := decimal.Zero, decimal.Zero
+	for _, r := range ext.Rows {
+		if r.Activity == "opening" && r.Symbol == "" {
+			open = open.Add(r.Amount)
+		}
+		if r.Activity == "closing" && r.Symbol == "" {
+			close = close.Add(r.Amount)
+		}
+	}
+	if !open.Equal(decimal.RequireFromString("5")) || !close.Equal(decimal.RequireFromString("95")) {
+		t.Errorf("cash opening/closing = %s/%s, want 5/95", open, close)
+	}
+	var dividend, tax bool
+	for _, r := range ext.Rows {
+		if r.Activity == "dividend" && r.Symbol == "" && r.Amount.Equal(decimal.RequireFromString("100")) {
+			dividend = true
+		}
+		if r.Activity == "withholding" && r.Symbol == "" && r.Amount.Equal(decimal.RequireFromString("-10")) {
+			tax = true
+		}
+	}
+	if !dividend || !tax {
+		t.Errorf("cash flows from stock section missing: dividend=%v tax=%v rows=%+v", dividend, tax, ext.Rows)
+	}
+}
+
 func eqTestRealPDF(t *testing.T, pages []PDFPage) []byte {
 	t.Helper()
 	objects := map[int][]byte{}

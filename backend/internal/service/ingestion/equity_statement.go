@@ -93,6 +93,7 @@ type eqActivityRow struct {
 type eqSection struct {
 	isCash  bool
 	symbol  string
+	name    string
 	rows    []*eqActivityRow
 	opening *eqActivityRow
 	closing *eqActivityRow
@@ -423,6 +424,12 @@ func parseEquitySections(lines []eqLine) ([]*eqSection, bool) {
 	return sections, true
 }
 
+var eqTickerInParens = regexp.MustCompile(`\(([A-Za-z0-9.\-]{1,32})\)\s*$`)
+
+// newEqSection reads a printed "Stock: <name or ticker> - <exchange>" label.
+// Statements may print the company name instead of the ticker, so the full
+// printed name is kept for account matching and the first token (or a
+// parenthesized ticker) is only the fallback symbol.
 func newEqSection(label string) (*eqSection, bool) {
 	rest := strings.TrimSpace(label)
 	if rest == "" {
@@ -440,17 +447,29 @@ func newEqSection(label string) (*eqSection, bool) {
 		sec.isCash = true
 		return sec, true
 	}
-	fields := strings.Fields(head)
-	if len(fields) == 0 {
-		return nil, false
+	name := strings.TrimSpace(head)
+	sym := ""
+	if m := eqTickerInParens.FindStringSubmatch(name); m != nil {
+		sym = strings.TrimSpace(m[1])
+		name = strings.TrimSpace(name[:len(name)-len(m[0])])
 	}
-	sym := strings.TrimSpace(fields[0])
+	if name == "" {
+		name = head
+	}
+	if sym == "" {
+		fields := strings.Fields(head)
+		if len(fields) == 0 {
+			return nil, false
+		}
+		sym = strings.TrimSpace(fields[0])
+	}
 	sym = strings.Trim(sym, ",.;:()[]")
 	if sym == "" || strings.ContainsAny(sym, " \t\n|") || len(sym) > 32 {
 		return nil, false
 	}
 	// A parenthesized ticker or one with punctuation keeps its own characters.
 	sec.symbol = strings.ToUpper(sym)
+	sec.name = name
 	return sec, true
 }
 
@@ -802,21 +821,25 @@ func eqBuildShareRow(line int, sec *eqSection, row *eqActivityRow, desc string) 
 		return ParsedRow{}, false
 	}
 	symbol := sec.symbol
-	desc = describeWithAsset(desc, symbol)
+	name := sec.name
+	if name == "" {
+		name = symbol
+	}
+	desc = describeWithAsset(desc, name)
+	var r ParsedRow
 	switch kind {
 	case "buy":
-		r := NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
+		r = NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
 		r = WithActivity(r, "buy", symbol, "equity", shares.String(), cash.String(), desc)
-		return r, r.Valid()
 	case "sell":
-		r := NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
+		r = NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
 		r = WithActivity(r, "sell", symbol, "equity", shares.String(), cash.String(), desc)
-		return r, r.Valid()
 	default:
-		r := NewRow(line, row.date.Format(time.DateOnly), shares.String(), desc, 1.0)
+		r = NewRow(line, row.date.Format(time.DateOnly), shares.String(), desc, 1.0)
 		r = WithActivity(r, "transfer", symbol, "equity", shares.String(), "", desc)
-		return r, r.Valid()
 	}
+	r.AssetName = name
+	return r, r.Valid()
 }
 
 func eqBuildCashRow(line int, sec *eqSection, row *eqActivityRow, desc string) (ParsedRow, bool) {
@@ -842,6 +865,11 @@ func eqBuildCashRow(line int, sec *eqSection, row *eqActivityRow, desc string) (
 	symbol := ""
 	if !sec.isCash {
 		symbol = sec.symbol
+		name := sec.name
+		if name == "" {
+			name = symbol
+		}
+		desc = describeWithAsset(desc, name)
 	}
 	r := NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
 	r = WithActivity(r, name, symbol, "equity", "", cash.String(), desc)
@@ -858,44 +886,54 @@ func buildEquityExtraction(
 		withdrawDetails[k] = v
 	}
 
-	// Aggregate opening/closing holdings and cash across plans.
+	// Aggregate opening/closing holdings and cash across plans. Cash in a
+	// stock section is part of the same account cash balance as the cash
+	// section, so every section's opening and closing cash joins one total
+	// and one opening/closing evidence pair.
 	type totals struct {
 		openShares, closeShares decimal.Decimal
-		openCash, closeCash     decimal.Decimal
 		openDate, closeDate     time.Time
 		price, value            *decimal.Decimal
+		name                    string
 		seenOpen, seenClose     bool
 	}
 	bySymbol := map[string]*totals{}
 	order := []string{}
-	cashTotal := &totals{}
 	hasCash := false
+	cashOpen, cashClose := decimal.Zero, decimal.Zero
+	cashOpenDate, cashCloseDate := time.Time{}, time.Time{}
+	seenCashOpen, seenCashClose := false, false
 	for _, s := range sections {
 		if s.isCash || s.opening.cash != nil || s.closing.cash != nil {
 			hasCash = true
+		}
+		cashOpen = cashOpen.Add(eqAmount(s.opening.cash))
+		cashClose = cashClose.Add(eqAmount(s.closing.cash))
+		if s.opening.cash != nil || s.closing.cash != nil {
+			if !seenCashOpen || s.opening.date.Before(cashOpenDate) {
+				cashOpenDate = s.opening.date
+			}
+			if !seenCashClose || s.closing.date.After(cashCloseDate) {
+				cashCloseDate = s.closing.date
+			}
+			seenCashOpen, seenCashClose = true, true
 		}
 		key := ""
 		if !s.isCash {
 			key = s.symbol
 		}
-		var t *totals
-		if key == "" {
-			t = cashTotal
-		} else {
-			t = bySymbol[key]
+		if key != "" {
+			t := bySymbol[key]
 			if t == nil {
 				t = &totals{}
 				bySymbol[key] = t
 				order = append(order, key)
 			}
-		}
-		os := eqAmount(s.opening.shares)
-		oc := eqAmount(s.opening.cash)
-		cs := eqAmount(s.closing.shares)
-		cc := eqAmount(s.closing.cash)
-		t.openCash = t.openCash.Add(oc)
-		t.closeCash = t.closeCash.Add(cc)
-		if key != "" {
+			if t.name == "" && s.name != "" {
+				t.name = s.name
+			}
+			os := eqAmount(s.opening.shares)
+			cs := eqAmount(s.closing.shares)
 			t.openShares = t.openShares.Add(os)
 			t.closeShares = t.closeShares.Add(cs)
 			if s.closing.price != nil {
@@ -908,20 +946,20 @@ func buildEquityExtraction(
 				}
 				*t.value = t.value.Add(*s.closing.market)
 			}
+			if !t.seenOpen || s.opening.date.Before(t.openDate) {
+				t.openDate = s.opening.date
+			}
+			if !t.seenClose || s.closing.date.After(t.closeDate) {
+				t.closeDate = s.closing.date
+			}
+			t.seenOpen, t.seenClose = true, true
 		}
-		if !t.seenOpen || s.opening.date.Before(t.openDate) {
-			t.openDate = s.opening.date
-		}
-		if !t.seenClose || s.closing.date.After(t.closeDate) {
-			t.closeDate = s.closing.date
-		}
-		t.seenOpen, t.seenClose = true, true
 	}
-	if cashTotal.openDate.IsZero() {
-		cashTotal.openDate = periodStart
+	if cashOpenDate.IsZero() {
+		cashOpenDate = periodStart
 	}
-	if cashTotal.closeDate.IsZero() {
-		cashTotal.closeDate = periodEnd
+	if cashCloseDate.IsZero() {
+		cashCloseDate = periodEnd
 	}
 	for _, t := range bySymbol {
 		if t.openDate.IsZero() {
@@ -985,15 +1023,15 @@ func buildEquityExtraction(
 		if si == firstSection && hasCash {
 			cashDesc := "Opening Value"
 			rows = append(rows, ParsedRow{
-				Line: nextLine(), Activity: "opening", Date: cashTotal.openDate,
-				Amount: cashTotal.openCash, Description: cashDesc, Confidence: 1,
+				Line: nextLine(), Activity: "opening", Date: cashOpenDate,
+				Amount: cashOpen, Description: cashDesc, Confidence: 1,
 			})
 		}
 		if !s.isCash && firstSectionOfSymbol[s.symbol] == si && !openingEmitted[s.symbol] {
 			openingEmitted[s.symbol] = true
 			t := bySymbol[s.symbol]
 			rows = append(rows, ParsedRow{
-				Line: nextLine(), Activity: "opening", Symbol: s.symbol, AssetKind: "equity",
+				Line: nextLine(), Activity: "opening", Symbol: s.symbol, AssetName: t.name, AssetKind: "equity",
 				Date: t.openDate, Amount: t.openShares, Description: "Opening Value " + s.symbol, Confidence: 1,
 			})
 		}
@@ -1038,15 +1076,15 @@ func buildEquityExtraction(
 		}
 		if si == lastSection && hasCash {
 			rows = append(rows, ParsedRow{
-				Line: nextLine(), Activity: "closing", Date: cashTotal.closeDate,
-				Amount: cashTotal.closeCash, Description: "Closing Value", Confidence: 1,
+				Line: nextLine(), Activity: "closing", Date: cashCloseDate,
+				Amount: cashClose, Description: "Closing Value", Confidence: 1,
 			})
 		}
 		if !s.isCash && lastSectionOfSymbol[s.symbol] == si && !closingEmitted[s.symbol] {
 			closingEmitted[s.symbol] = true
 			t := bySymbol[s.symbol]
 			rows = append(rows, ParsedRow{
-				Line: nextLine(), Activity: "closing", Symbol: s.symbol, AssetKind: "equity",
+				Line: nextLine(), Activity: "closing", Symbol: s.symbol, AssetName: t.name, AssetKind: "equity",
 				Date: t.closeDate, Amount: t.closeShares, Description: "Closing Value " + s.symbol, Confidence: 1,
 			})
 		}
@@ -1069,15 +1107,19 @@ func buildEquityExtraction(
 		if t.value != nil {
 			valueStr = t.value.String()
 		}
-		positions = append(positions, NewPosition(posLine, sym, sym, "equity", t.closeShares.String(), priceStr, valueStr, asOf.Format(time.DateOnly), time.Time{}, 1.0))
+		name := t.name
+		if name == "" {
+			name = sym
+		}
+		positions = append(positions, NewPosition(posLine, sym, name, "equity", t.closeShares.String(), priceStr, valueStr, asOf.Format(time.DateOnly), time.Time{}, 1.0))
 	}
 
 	start, end := periodStart, periodEnd
 	if start.IsZero() {
-		start = cashTotal.openDate
+		start = cashOpenDate
 	}
 	if end.IsZero() {
-		end = cashTotal.closeDate
+		end = cashCloseDate
 	}
 	meta := &StatementMetadata{
 		Institution:      company,

@@ -22,6 +22,7 @@ import { OriginalDocument } from './import/OriginalDocument'
 import { PreviewSummary } from './import/PreviewSummary'
 import { SendDestination } from './import/SendDestination'
 import { SignCheck } from './import/SignCheck'
+import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
 import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, jobFailureMessage, type ExtractionPhase } from './import/importFile'
@@ -479,8 +480,16 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           <AlreadyImported
             prior={duplicate.prior}
             disabled={working}
+            local={!extractionTarget && !!file && !isPhoto(file)}
             onShowHistory={() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            onExtractAgain={() => void runExtract(true)}
+            onExtractAgain={() => {
+              if (!file) return
+              if (!extractionTarget && !isPhoto(file)) {
+                void runLocalPreview(true)
+                return
+              }
+              void runExtract(true)
+            }}
           />
         )}
 
@@ -507,6 +516,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             {job?.content_hash && <OriginalDocument source={preview.source} url={original.url} error={original.error} onChoose={original.choose} />}
             <StatementChecks issues={preview.statement?.issues ?? []} />
           </>}
+          <StatementAssets result={preview} review={review} busy={working} revise={revise} />
           <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />
           {preview.not_listed && (
             <fieldset disabled={working} aria-busy={working} className="text-sm">

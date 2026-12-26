@@ -185,10 +185,137 @@ func newEquityImportSvc(t *testing.T) (svc *service.TransactionService, uid, aid
 	return svc, uid, acc.ID, g, acmeID
 }
 
+func eqSvcStockLabel(pages *ingestion.PDFAnalysis, label string) {
+	for pi := range pages.Pages {
+		for li := range pages.Pages[pi].Lines {
+			line := &pages.Pages[pi].Lines[li]
+			if !strings.Contains(line.Text, "Stock: ACME") {
+				continue
+			}
+			words := []ingestion.PDFWord{}
+			x := eqSvcCols[0]
+			for _, tok := range strings.Fields("Stock: " + label) {
+				words = append(words, ingestion.PDFWord{XMin: x, XMax: x + float64(len(tok))*4.5, YMin: 40, YMax: 50, Text: tok})
+				x += float64(len(tok))*4.5 + 2
+			}
+			line.Words = words
+			line.Text = "Stock: " + label
+		}
+	}
+}
+
 func eqSvcDoc(pages *ingestion.PDFAnalysis, tag string) ingestion.Document {
 	return ingestion.Document{
 		Filename: "equity-" + tag + ".pdf", MIME: "application/pdf",
 		Data: []byte("%PDF-1.4 synthetic equity " + tag), PDF: pages,
+	}
+}
+
+func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
+	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+	// The account's Plaid holding keeps ticker ACME; its name is the company
+	// name the statement prints instead of the ticker.
+	if err := g.Model(&model.Asset{}).Where("id = ?", acmeID).Update("display_name", "Example Holdings").Error; err != nil {
+		t.Fatal(err)
+	}
+	pages := eqSvcStatement(false)
+	eqSvcStockLabel(pages, "Example Holdings - NYSE")
+	raw, ok := ingestion.ReadEquityStatement(pages)
+	if !ok || len(raw.Positions) != 1 || raw.Positions[0].Symbol != "EXAMPLE" {
+		t.Fatalf("raw local extraction = %+v ok=%v, want fallback symbol EXAMPLE", raw, ok)
+	}
+	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "company-name"), false)
+	if len(view.Preview.Assets) != 1 {
+		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
+	}
+	a := view.Preview.Assets[0]
+	if a.Source != "EXAMPLE" || a.Symbol != "ACME" || a.Name != "Example Holdings" || !a.InAccount || a.NeedsConfirmation || a.AssetStatus != service.AssetExisting {
+		t.Errorf("asset preview = %+v, want ACME matched in account", a)
+	}
+	if len(view.Preview.Positions) != 1 || view.Preview.Positions[0].Symbol != "ACME" || view.Preview.Positions[0].AssetStatus != service.AssetExisting {
+		t.Errorf("position preview = %+v, want existing ACME", view.Preview.Positions)
+	}
+	for _, r := range view.Preview.Rows {
+		if r.Symbol == "EXAMPLE" {
+			t.Errorf("row kept raw company symbol: %+v", r)
+		}
+		if r.Symbol != "" && r.Symbol != "ACME" {
+			t.Errorf("row symbol = %q, want ACME", r.Symbol)
+		}
+	}
+	res := eqSvcCommit(t, svc, uid, view)
+	if res.InsertedCount != 5 {
+		t.Fatalf("commit inserted %d, want 5", res.InsertedCount)
+	}
+	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
+		t.Errorf("ACME fold = %s, want 145", got)
+	}
+	var extra int64
+	if err := g.Model(&model.Asset{}).Where("symbol = ?", "EXAMPLE").Count(&extra).Error; err != nil || extra != 0 {
+		t.Errorf("created %d duplicate EXAMPLE assets, err %v", extra, err)
+	}
+	var quoteID int64
+	if err := g.Model(&model.Account{}).Where("id = ?", aid).Pluck("primary_quote_asset_id", &quoteID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var flowAssets []int64
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", aid, model.KindFlow).Pluck("asset_id", &flowAssets).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range flowAssets {
+		if id != acmeID && id != quoteID {
+			t.Errorf("flow booked to unexpected asset %d (ACME %d, cash %d)", id, acmeID, quoteID)
+		}
+	}
+	var equityEntries int64
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND asset_id = ? AND kind <> ?", aid, acmeID, model.KindOpeningBalance).Count(&equityEntries).Error; err != nil || equityEntries != 2 {
+		t.Errorf("equity entries on ACME = %d, err %v, want 2 (release, ESPP)", equityEntries, err)
+	}
+	// A repeat import of the same PDF is still the same document and adds 0.
+	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "company-name"), true)
+	if again.Preview.NewCount != 0 {
+		t.Errorf("repeat preview new = %d, want 0; rows=%+v", again.Preview.NewCount, again.Preview.Rows)
+	}
+}
+
+func TestEquityStatementAssetNeedsConfirmation(t *testing.T) {
+	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+	pages := eqSvcStatement(false)
+	eqSvcStockLabel(pages, "Example Holdings - NYSE")
+	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "unmatched"), false)
+	if len(view.Preview.Assets) != 1 {
+		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
+	}
+	a := view.Preview.Assets[0]
+	if a.Source != "EXAMPLE" || a.Symbol != "EXAMPLE" || a.AssetStatus != service.AssetNew || a.InAccount || !a.NeedsConfirmation {
+		t.Errorf("unmatched asset preview = %+v, want confirmation for EXAMPLE", a)
+	}
+	if len(view.Preview.AccountAssets) == 0 || view.Preview.AccountAssets[0].Symbol != "ACME" {
+		t.Errorf("account asset choices = %+v, want ACME offered", view.Preview.AccountAssets)
+	}
+	// The owner changes the symbol to the ticker the account already holds.
+	review := service.ImportReview{Symbols: map[string]string{"EXAMPLE": "ACME"}, Complete: true}
+	revised := eqSvcRevisePreview(t, svc, uid, view, review)
+	if len(revised.Assets) != 1 || revised.Assets[0].Symbol != "ACME" || !revised.Assets[0].InAccount || revised.Assets[0].NeedsConfirmation {
+		t.Fatalf("revised assets = %+v, want ACME matched", revised.Assets)
+	}
+	if len(revised.Positions) != 1 || revised.Positions[0].Symbol != "ACME" {
+		t.Fatalf("revised positions = %+v, want ACME", revised.Positions)
+	}
+	review.Version = revised.Version
+	res, err := svc.Reviewing(review).CommitJob(context.Background(), uid, view.ID, nil)
+	if err != nil {
+		t.Fatalf("commit chosen symbol: %v", err)
+	}
+	if res.InsertedCount != 5 {
+		t.Fatalf("commit inserted %d, want 5", res.InsertedCount)
+	}
+	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
+		t.Errorf("ACME fold = %s, want 145", got)
+	}
+	var extra int64
+	if err := g.Model(&model.Asset{}).Where("symbol = ?", "EXAMPLE").Count(&extra).Error; err != nil || extra != 0 {
+		t.Errorf("created %d EXAMPLE assets, err %v", extra, err)
 	}
 }
 

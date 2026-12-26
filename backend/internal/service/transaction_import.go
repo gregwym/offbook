@@ -103,6 +103,12 @@ type ImportResult struct {
 	Positions      []PositionPreview `json:"positions,omitempty"`
 	Absent         []AbsentHolding   `json:"absent,omitempty"`
 	ClosingBalance *BalancePreview   `json:"closing_balance,omitempty"`
+	// Assets lists each security named by the statement, its resolved symbol
+	// and whether it matched a holding already in this account. AccountAssets
+	// are the account's current holdings the preview offers for an unmatched
+	// symbol.
+	Assets        []ImportAssetPreview `json:"assets,omitempty"`
+	AccountAssets []AccountAssetChoice `json:"account_assets,omitempty"`
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
@@ -166,6 +172,25 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err != nil {
 		return nil, err
 	}
+	// Match the statement's securities against the holdings this account
+	// already has before validating rows and holdings, so both use the same
+	// asset (a statement that prints a company name still maps to the ticker
+	// the account holds). An explicit owner choice from the preview wins.
+	var assetViews []ImportAssetPreview
+	var accountAssets []AccountAssetChoice
+	if model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
+		resolvedRows, resolvedPositions, views, choices, rerr := s.resolveStatementAssets(ctx, a, ext.Rows, ext.Positions, s.review.Symbols)
+		if rerr != nil {
+			return nil, rerr
+		}
+		cp := *ext
+		cp.Rows, cp.Positions = resolvedRows, resolvedPositions
+		ext = &cp
+		assetViews = views
+		if len(views) > 0 {
+			accountAssets = choices
+		}
+	}
 	b, err := readBook(ctx, s.db, uid, aid, commit)
 	if err != nil {
 		return nil, err
@@ -174,7 +199,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if source == "" {
 		source = "csv"
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
@@ -282,7 +307,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 					l.row.Err = "Specify the asset kind for new symbols"
 				}
 				if asset == nil && commit && l.row.Valid() {
-					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, row.Symbol)
+					display := strings.TrimSpace(row.AssetName)
+					if display == "" {
+						display = row.Symbol
+					}
+					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, display)
 					if err != nil {
 						return nil, err
 					}
