@@ -43,9 +43,7 @@ test.describe('unmatched transfers on reconciliation', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto(`/accounts/${accountID}/reconciliation`)
-    await expect(page.getByRole('heading', { name: 'Transfers with no matching entry on the other side' })).toBeVisible()
-    await expect(page.getByText('These may explain the difference. Nothing is changed.')).toBeVisible()
-    const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /^Open QA Move to external / }) }).first()
+    const row = page.getByRole('list', { name: 'Unmatched USD transfers' }).getByRole('listitem').filter({ has: page.getByRole('link', { name: /^Open QA Move to external / }) }).first()
     await expect(row).toContainText('−$250.00')
     await expectNoOverflow(page)
     await snap(page, testInfo, 'reconciliation-unmatched')

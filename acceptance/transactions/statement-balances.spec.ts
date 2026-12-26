@@ -55,7 +55,7 @@ test('balances come from the files, in any order', async ({ page }, testInfo) =>
   await plan.scrollIntoViewIfNeeded()
   await page.screenshot({ path: process.env.SHOT ? `${process.env.SHOT}-plan-${testInfo.project.name}.png` : testInfo.outputPath('plan.png') })
   await save(page, 'Import 2 new')
-  await expect(page.getByText(/Reported balances match/)).toBeVisible()
+  await expect(page.getByLabel('USD ledger and report')).toContainText('Matched')
   expect(await balance()).toBe(1100)
 
   // The missing payment takes the adjustment's place.

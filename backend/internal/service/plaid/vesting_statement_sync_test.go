@@ -1,7 +1,9 @@
 package plaid_test
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -398,70 +400,206 @@ func TestStatementVestingReportedHoldingsFollowNewestEvidence(t *testing.T) {
 	}
 }
 
-// A holding that the bank lists in rows that differ never opens the ledger, so
-// reconciliation shows its reported total beside the ledger instead.
-func TestReconciliationShowsHoldingReportedInParts(t *testing.T) {
+// reportedFixture is a stock plan account whose bank reports one stock in the
+// given rows.
+type reportedFixture struct {
+	*portfolioOpeningFixture
+	account, assetID int64
+	at               time.Time
+	rows             repository.TransactionRepository
+	reports          repository.BalanceObservationRepository
+	recon            *service.ReconciliationService
+}
+
+func newReportedFixture(t *testing.T, holdings ...map[string]any) *reportedFixture {
+	t.Helper()
 	db := openPlaidTestDB(t)
-	ctx := t.Context()
 	uid := seedPlaidTestUser(t, db)
-	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
-	grant := func(qty, vested int) map[string]any {
-		return map[string]any{
-			"account_id": "parts-account", "security_id": "parts-share", "quantity": qty, "vested_quantity": vested, "vested_value": vested * 10,
-			"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": qty * 10, "iso_currency_code": "USD",
-		}
+	accounts := repository.NewAccountRepository(db)
+	f := &reportedFixture{
+		at:   time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC),
+		rows: repository.NewTransactionRepository(db), reports: repository.NewBalanceObservationRepository(db),
 	}
-	f := newPortfolioOpeningFixture(t, db, uid, "parts", now, []map[string]any{{
+	f.recon = service.NewReconciliationService(f.rows, f.reports, accounts, 0.05).WithDB(db)
+	f.portfolioOpeningFixture = newPortfolioOpeningFixture(t, db, uid, "parts", f.at, []map[string]any{{
 		"security_id": "parts-share", "ticker_symbol": "PARTS", "name": "Synthetic grants", "type": "equity", "iso_currency_code": "USD",
-	}}, []map[string]any{grant(35, 35), grant(9, 0), grant(6, 0)})
+	}}, holdings)
 	f.subtype = "stock plan"
-	if err := f.sync(now); err != nil {
+	if err := f.sync(f.at); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	accounts, rows := repository.NewAccountRepository(db), repository.NewTransactionRepository(db)
-	acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+	acct, err := accounts.FindByPlaidAccountID(t.Context(), uid, f.accountID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var assetID int64
-	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'PARTS' AND kind = 'equity'`).Scan(&assetID).Error; err != nil || assetID == 0 {
-		t.Fatalf("asset: %d %v", assetID, err)
+	f.account = acct.ID
+	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'PARTS' AND kind = 'equity'`).Scan(&f.assetID).Error; err != nil || f.assetID == 0 {
+		t.Fatalf("asset: %d %v", f.assetID, err)
 	}
-	recon := service.NewReconciliationService(rows, repository.NewBalanceObservationRepository(db), accounts, 0.05).WithDB(db)
-	reported := func() (service.LedgerTotal, *service.HoldingReport) {
+	return f
+}
+
+// grantRow is one reported row. A negative vested quantity is left out.
+func grantRow(quantity, vested int) map[string]any {
+	row := map[string]any{
+		"account_id": "parts-account", "security_id": "parts-share", "quantity": quantity,
+		"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": quantity * 10, "iso_currency_code": "USD",
+	}
+	if vested >= 0 {
+		row["vested_quantity"], row["vested_value"] = vested, vested*10
+	}
+	return row
+}
+
+func (f *reportedFixture) enter(amount string, day time.Time) {
+	f.t.Helper()
+	if err := f.rows.Create(f.t.Context(), &model.Transaction{
+		UserID: f.userID, AccountID: f.account, AssetID: f.assetID, Amount: decimal.RequireFromString(amount),
+		Kind: model.KindFlow, Source: "manual", TransactionDate: day,
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *reportedFixture) report() (*service.ReconciliationReport, service.LedgerTotal) {
+	f.t.Helper()
+	report, err := f.recon.Report(f.t.Context(), f.userID, f.account)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, total := range report.Totals {
+		if total.AssetID == f.assetID && total.Reported != nil {
+			return report, total
+		}
+	}
+	f.t.Fatalf("totals = %+v, want the reported holding", report.Totals)
+	return nil, service.LedgerTotal{}
+}
+
+// compares reads a total as "quantity vested unvested, ledger difference".
+func compares(total service.LedgerTotal) string {
+	r := total.Reported
+	difference := "unknown"
+	if r.Difference != nil {
+		difference = r.Difference.String()
+	}
+	return fmt.Sprintf("%s %s %s, %s %s", r.Quantity, r.VestedQuantity, r.UnvestedQuantity, r.Ledger, difference)
+}
+
+// A holding that the bank lists in rows that differ never opens the ledger, so
+// reconciliation shows its reported total beside the ledger instead.
+func TestReconciliationShowsHoldingReportedInParts(t *testing.T) {
+	f := newReportedFixture(t, grantRow(35, 35), grantRow(9, 0), grantRow(6, 0))
+	is := func(when, want string) service.LedgerTotal {
 		t.Helper()
-		report, err := recon.Report(ctx, uid, acct.ID)
-		if err != nil {
+		report, total := f.report()
+		if got := compares(total); got != want || !total.Reported.AsOf.Equal(f.at) || total.Reported.ObservationID != nil {
+			t.Errorf("%s: %s in %+v, want %s without a checkpoint", when, got, total.Reported, want)
+		}
+		if report.NeedsAttention {
+			t.Errorf("%s: asks for an adjustment that cannot be posted", when)
+		}
+		return total
+	}
+	if total := is("without entries", "50 35 15, 0 unknown"); total.Entries != 0 || !total.Posted.IsZero() {
+		t.Errorf("total = %+v, want no entries", total)
+	}
+	before, after := f.at.AddDate(0, 0, -5), f.at.AddDate(0, 0, 1)
+	f.enter("30", before)
+	is("five owned units are missing", "50 35 15, 30 5")
+	report, _ := f.report()
+	if related := report.Related[f.assetID]; len(related) != 1 || related[0].Amount.String() != "30" {
+		t.Errorf("related = %+v, want the entry to review", related)
+	}
+	f.enter("4", after)
+	if total := is("an entry after the report", "50 35 15, 30 5"); total.Posted.String() != "34" {
+		t.Errorf("posted today = %s, want 34", total.Posted)
+	}
+	f.enter("5", before)
+	is("the owned units are all recorded", "50 35 15, 35 0")
+	f.enter("15", before)
+	is("the ledger carries the whole total", "50 35 15, 50 0")
+	f.enter("-50", before)
+	if total := is("the entries add up to nothing", "50 35 15, 0 35"); total.Entries != 5 {
+		t.Errorf("entries = %d, want 5", total.Entries)
+	}
+
+	// An older statement keeps its own figures and its own adjustment.
+	insert := func(day time.Time, quantity int64) *model.AccountBalanceObservation {
+		t.Helper()
+		o := &model.AccountBalanceObservation{UserID: f.userID, AccountID: f.account, AssetID: f.assetID, AsOf: day, Source: "statement", ReportKind: "position", ObservedQuantity: decimal.NewFromInt(quantity)}
+		if err := f.reports.Insert(t.Context(), o); err != nil {
 			t.Fatal(err)
 		}
-		for _, total := range report.Totals {
-			if total.AssetID == assetID {
-				if total.Reported == nil || total.Reported.Quantity.String() != "50" || !total.Reported.AsOf.Equal(now) ||
-					total.Reported.VestedQuantity == nil || total.Reported.VestedQuantity.String() != "35" {
-					t.Fatalf("reported = %+v, want 50 units with 35 vested", total.Reported)
-				}
-				return total, total.Reported
-			}
-		}
-		t.Fatalf("totals = %+v, want the reported holding", report.Totals)
-		return service.LedgerTotal{}, nil
+		return o
 	}
-	if total, got := reported(); !total.Posted.IsZero() || got.Difference != nil {
-		t.Errorf("without entries: posted %s difference %v, want nothing to compare", total.Posted, got.Difference)
+	stated := insert(time.Date(2026, 5, 8, 0, 0, 0, 0, time.UTC), 33)
+	if err := repository.RecordHoldingVestingEvidence(t.Context(), f.db, &model.HoldingVestingEvidence{
+		UserID: f.userID, AccountID: f.account, AssetID: f.assetID, AsOf: stated.AsOf, Source: model.VestingSourceStatement, Currency: "USD",
+		Quantity: statementDecimal("48"), VestedQuantity: statementDecimal("33"), UnvestedQuantity: statementDecimal("15"), UnknownQuantity: statementDecimal("0"), State: model.VestingComplete,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	for _, step := range []struct{ amount, difference string }{
-		{"30", "5"}, // five owned units are missing
-		{"5", "0"},  // the owned units are all recorded
-		{"15", "0"}, // the ledger carries the whole reported total
-	} {
-		if err := rows.Create(ctx, &model.Transaction{
-			UserID: uid, AccountID: acct.ID, AssetID: assetID, Amount: decimal.RequireFromString(step.amount),
-			Kind: model.KindFlow, Source: "manual", TransactionDate: now.AddDate(0, 0, -5),
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if _, got := reported(); got.Difference == nil || got.Difference.String() != step.difference {
-			t.Errorf("after %s more units: difference = %v, want %s", step.amount, got.Difference, step.difference)
-		}
+	report, total := f.report()
+	if got := compares(total); got != "50 35 15, 0 35" || total.Reported.ObservationID != nil {
+		t.Errorf("beside an older statement: %s in %+v", got, total.Reported)
+	}
+	older := report.Checkpoints[slices.IndexFunc(report.Checkpoints, func(cp service.ReconciliationCheckpoint) bool { return cp.AssetID == f.assetID })]
+	if !older.CanConfirm || older.Difference.String() != "33" {
+		t.Errorf("older statement = %+v, want its own 33 to confirm", older)
+	}
+	newer := insert(time.Date(2026, 5, 12, 0, 0, 0, 0, time.UTC), 40)
+	if _, total = f.report(); total.Reported.ObservationID == nil || *total.Reported.ObservationID != newer.ID || total.Reported.Source != "statement" {
+		t.Errorf("reported = %+v, want the newer statement", total.Reported)
+	}
+
+	// Without vesting details nobody knows how many units are owned.
+	f.setHoldings(grantRow(35, -1), grantRow(9, -1), grantRow(7, -1))
+	f.at = f.at.AddDate(0, 0, 4)
+	if err := f.sync(f.at); err != nil {
+		t.Fatal(err)
+	}
+	_, total = f.report()
+	if got := compares(total); got != "51 0 0, 4 unknown" || total.Reported.VestingState != model.VestingUnknown {
+		t.Errorf("vesting unknown: %s in %+v", got, total.Reported)
+	}
+}
+
+// One reported row does open the ledger, with its whole total. A ledger of only
+// the owned units is right too: no adjustment may add the awards to it.
+func TestReconciliationNeverAddsAwards(t *testing.T) {
+	f := newReportedFixture(t, grantRow(50, 35))
+	_, total := f.report()
+	if got := compares(total); got != "50 35 15, 50 0" || total.Reported.ObservationID == nil {
+		t.Errorf("opened from the report: %s in %+v", got, total.Reported)
+	}
+	f.enter("-15", f.at.AddDate(0, 0, -5))
+	report, total := f.report()
+	if got := compares(total); got != "50 35 15, 35 0" || report.NeedsAttention {
+		t.Errorf("only owned units: %s, attention %v", got, report.NeedsAttention)
+	}
+	flags, err := f.recon.AttentionSummaries(t.Context(), f.userID)
+	if err != nil || len(flags) != 0 {
+		t.Errorf("attention = %+v %v, want none", flags, err)
+	}
+	f.enter("-5", f.at.AddDate(0, 0, -5))
+	report, total = f.report()
+	if got := compares(total); got != "50 35 15, 30 5" {
+		t.Errorf("five owned units are missing: %s", got)
+	}
+	if flags, err = f.recon.AttentionSummaries(t.Context(), f.userID); err != nil || flags[f.account].Delta.String() != "5" {
+		t.Errorf("attention = %+v %v, want 5", flags, err)
+	}
+	i := slices.IndexFunc(report.Checkpoints, func(cp service.ReconciliationCheckpoint) bool { return cp.AssetID == f.assetID && cp.Latest })
+	if i < 0 || report.Checkpoints[i].CanConfirm {
+		t.Fatalf("checkpoints = %+v, want one that cannot be confirmed", report.Checkpoints)
+	}
+	cp := report.Checkpoints[i]
+	accounts := service.NewAccountService(f.db, repository.NewAccountRepository(f.db), repository.NewAssetRepository(f.db), repository.NewPositionRepository(f.db))
+	_, err = accounts.ConfirmDifference(t.Context(), f.userID, f.account, service.DifferencePreview{
+		AssetID: f.assetID, ObservationID: cp.ObservationID, Difference: &cp.Difference, Current: &cp.Current,
+	})
+	if !errors.Is(err, service.ErrDifferenceChanged) {
+		t.Errorf("confirm = %v, want it refused", err)
 	}
 }

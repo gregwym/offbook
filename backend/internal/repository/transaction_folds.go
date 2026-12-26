@@ -137,17 +137,21 @@ func (r *transactionRepo) ListReconciling(ctx context.Context, userID, accountID
 }
 
 func (r *transactionRepo) FoldBeforeReconciliation(ctx context.Context, anchor *model.Transaction) (decimal.Decimal, error) {
+	// An opening is dated before the entries that its report covers, so the
+	// report says where the sum ends, not the opening's own date. A report
+	// for a whole day is pinned to its midnight and covers all of that day.
 	// Investment history uses the provider's booking day. For bank and card
 	// activity imported on its booking day, keep the same-day arrival order.
 	var s string
 	if err := r.db.WithContext(ctx).Raw(`
 		WITH checkpoint AS (
 			SELECT o.id, o.as_of, (o.as_of AT TIME ZONE 'UTC')::date AS day,
-				a.account_type IN ('investment', 'crypto') AS portfolio
+				a.account_type IN ('investment', 'crypto') AS portfolio,
+				o.source <> 'plaid' AND (o.as_of AT TIME ZONE 'UTC')::time = '00:00' AS whole_day
 			FROM account_balance_observations o
 			JOIN accounts a ON a.id = o.account_id AND a.user_id = o.user_id
-			WHERE o.id = ? AND o.user_id = ? AND o.account_id = ? AND o.asset_id = ? AND o.source = 'plaid'
-			  AND ((o.as_of AT TIME ZONE 'UTC')::date = ?::date OR ? = 'opening_balance')
+			WHERE o.id = ? AND o.user_id = ? AND o.account_id = ? AND o.asset_id = ?
+			  AND ((o.source = 'plaid' AND (o.as_of AT TIME ZONE 'UTC')::date = ?::date) OR ? = 'opening_balance')
 		)
 		SELECT COALESCE(SUM(t.amount), 0)::text
 		FROM transactions t
@@ -166,6 +170,7 @@ func (r *transactionRepo) FoldBeforeReconciliation(ctx context.Context, anchor *
 				THEN (linked.as_of, linked.id) < (c.as_of, c.id)
 			WHEN linked.id IS NOT NULL THEN TRUE
 			WHEN t.source = 'plaid' AND (c.portfolio OR (t.created_at AT TIME ZONE 'UTC')::date > c.day) THEN TRUE
+			WHEN c.whole_day THEN TRUE
 			ELSE t.created_at <= c.as_of
 		  END
 	`, anchor.CausedByObservationID, anchor.UserID, anchor.AccountID, anchor.AssetID, anchor.TransactionDate, anchor.Kind,

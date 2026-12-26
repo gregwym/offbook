@@ -102,7 +102,7 @@ test.describe('update manual account balance', () => {
     await insightsAttention.click()
     await expect(page).toHaveURL(new RegExp(`/accounts/${accountID}/reconciliation$`))
     await expectCheckingReconciliation(page, accountID, 'Balance Checking')
-    await expect(page.getByLabel(/^USD difference on /)).toContainText('Your ledger showed$2,500.00')
+    await expect(page.getByLabel('USD ledger and report')).toContainText('Your ledger$2,500.00')
     // Nothing arrived since the last report, so there is nothing to list.
     await expect(page.getByText(/Related transactions/)).toHaveCount(0)
     const preview = page.getByRole('button', { name: 'Preview adjustment' })
@@ -113,7 +113,7 @@ test.describe('update manual account balance', () => {
     await preview.click()
     await expectNoOverflow(page)
     await page.getByRole('button', { name: 'Confirm adjustment' }).click()
-    await expect(page.getByText(/Reported balances match/)).toBeVisible()
+    await expect(page.getByLabel('USD ledger and report')).toContainText('Matched')
     await page.getByText(/Balance history/).click()
     await expect(page.getByText('opening_balance')).toHaveCount(0)
     const history = mobile ? page.getByRole('list', { name: 'Recorded balances' }) : page.getByRole('table')

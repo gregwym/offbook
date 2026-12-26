@@ -152,6 +152,14 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 		if delta.IsZero() || in.Difference == nil || !delta.Equal(*in.Difference) || latest.AsOf.After(now) {
 			return ErrDifferenceChanged
 		}
+		vesting, err := loadReportedVesting(ctx, tx, repository.Accounts(accountID))
+		if err != nil {
+			return err
+		}
+		split := vesting.split(accountID, in.AssetID, latest.ObservedQuantity, latest.AsOf.UTC())
+		if owned := ownedDifference(split, latest.ObservedQuantity, fold); owned == nil || !owned.Equal(delta) {
+			return ErrDifferenceChanged // it would bring in awards that are not owned
+		}
 		var n int64
 		if err := tx.Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND asset_id=? AND caused_by_observation_id=? AND kind=?", userID, accountID, in.AssetID, latest.ID, model.KindAdjustment).Count(&n).Error; err != nil {
 			return err

@@ -43,7 +43,26 @@ export function pinnedDay(at: string): string | null {
 // formatReportedAt renders a report's day, or its day and time when it has one.
 export function formatReportedAt(at: string): string {
   const day = pinnedDay(at)
-  return day ? formatReportedDay(day) : new Date(at).toLocaleString()
+  if (day) return formatReportedDay(day)
+  const when = new Date(at)
+  return when.toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    year: when.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
+  })
+}
+
+// formatReportedRange renders the days from one report to a later one: "Dec 8–18".
+export function formatReportedRange(from: string, to: string): string {
+  const [first, last] = [from, to].map((at) => {
+    const day = pinnedDay(at)
+    if (!day) return new Date(at)
+    const [y, m, d] = day.split('-').map(Number)
+    return new Date(y, m - 1, d)
+  })
+  const year = new Date().getFullYear()
+  const thisYear = first.getFullYear() === year && last.getFullYear() === year
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: thisYear ? undefined : 'numeric' })
+    .formatRange(first, last).replace(/\s*–\s*/, '–')
 }
 
 // formatReportedDay renders a YYYY-MM-DD as "Aug 30", adding the year when it

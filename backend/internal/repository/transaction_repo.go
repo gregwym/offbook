@@ -73,8 +73,8 @@ type TransactionRepository interface {
 	// reconciliation view's (#370) ledger-side half.
 	ListReconciling(ctx context.Context, userID, accountID int64) ([]model.Transaction, error)
 	// FoldBeforeReconciliation calculates the ledger balance before applying
-	// an opening or adjustment. Plaid rows with a linked observation use its
-	// report date and time. Other rows retain (transaction_date, id) ordering.
+	// an opening or adjustment. Openings and Plaid rows with a linked observation
+	// use its report date and time. Other rows retain (transaction_date, id) ordering.
 	FoldBeforeReconciliation(ctx context.Context, anchor *model.Transaction) (decimal.Decimal, error)
 	// ReplaceSplits atomically replaces the category splits of one owned
 	// transaction (#438). An empty slice clears them. Returns ErrNotFound when

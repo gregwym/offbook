@@ -127,6 +127,14 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await expect(page.getByLabel('Holding', { exact: true })).toContainText('RSUs, unvested')
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('equity-asset.png'), fullPage: false })
+    // The statement's own entries account for what it says has vested.
+    await page.goto(`/accounts/${accountID}/reconciliation`)
+    const compared = page.getByLabel('ACME ledger and report')
+    await expect(compared).toContainText('35 vested shares')
+    await expect(compared).toContainText('50 total · 15 unvested')
+    await expect(compared).toContainText('Matched')
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-reconciliation.png'), fullPage: true })
     await page.goto('/investments')
     const portfolio = page.getByRole('region', { name: 'Holdings', exact: true })
     for (const [section, units, value] of [['Stocks', '35 shares', '$2,450.00'], ['RSUs', '15 shares', '$1,050.00']] as const) {

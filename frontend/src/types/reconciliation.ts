@@ -1,3 +1,5 @@
+import type { Vesting } from '../lib/vesting'
+
 // Mirrors backend service.ReconciliationCheckpoint / ReconciliationReport
 // (#370). Money/quantity fields are decimal strings — format via
 // AmountDisplay, never parse to Number.
@@ -34,9 +36,32 @@ export type UnmatchedTransfer = {
   amount: string
 }
 
+// LedgerTotal is what the ledger holds of one asset today. entries tells an
+// asset without transactions from one that adds up to zero.
+export type LedgerTotal = {
+  asset_id: number
+  posted: string
+  pending: string
+  entries: number
+  reported?: HoldingReport
+}
+
+// HoldingReport is the newest report of one asset in a brokerage account,
+// beside the ledger on its day. Without observation_id the bank listed the
+// asset in parts: there is nothing to post an adjustment from. Without
+// difference the two cannot be compared yet.
+export type HoldingReport = Vesting & {
+  observation_id?: number
+  quantity: string
+  as_of: string
+  source: string
+  ledger: string
+  difference?: string
+}
+
 export type ReconciliationReport = {
   ledger_as_of?: string
-  totals?: { asset_id: number; posted: string; pending: string }[]
+  totals?: LedgerTotal[]
   account_id: number
   statement_status?: 'unverified'
   open_difference?: string
