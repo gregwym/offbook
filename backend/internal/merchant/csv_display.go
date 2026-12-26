@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // CSV display names (#1117) are derived only from an imported row's own
@@ -84,14 +83,7 @@ func CSVDisplayInput(description string) string {
 	}
 	result := strings.Join(strings.Fields(strings.Join(out, " ")), " ")
 	result = edgePunct.ReplaceAllString(result, "")
-	result = strings.TrimSpace(result)
-	if result == "" {
-		// Nothing safe remains to ask about (for example only an account
-		// number). Callers fall back to the existing display name locally and
-		// this row is not sent to the model.
-		return ""
-	}
-	return truncateRunes(result, 80)
+	return strings.TrimSpace(result)
 }
 
 func isLongNumberToken(s string) bool {
@@ -119,14 +111,6 @@ func isMostlyDigits(s string) bool {
 	return total > 0 && digits*2 >= total
 }
 
-func truncateRunes(s string, max int) string {
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	return strings.TrimSpace(string(r[:max]))
-}
-
 // CSVDisplayKey is the cache grouping key: the same account owner, direction
 // and cleaned template share one analysis. The user ID is stored on the row
 // separately, so a key is never reused across users.
@@ -143,5 +127,11 @@ func CSVDisplayKey(description string, debit bool) string {
 // model is off, unavailable or has not answered a row yet. It is derived from
 // CSVDisplayInput, so original spelling from CleanDescription is kept.
 func LocalCSVDisplayName(description string) string {
-	return CSVDisplayInput(description)
+	result := CSVDisplayInput(description)
+	if result == "" {
+		// Nothing safe remains to show (for example only an account number).
+		// Callers fall back to the existing cleaned or raw display name.
+		return ""
+	}
+	return result
 }

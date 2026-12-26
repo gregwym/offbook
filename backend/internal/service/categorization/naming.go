@@ -29,9 +29,6 @@ type Namer interface {
 	NameCSV(ctx context.Context, candidates []NameCandidate) ([]NameVerdict, error)
 }
 
-// MaxCSVDisplayName caps a readable CSV name in characters.
-const MaxCSVDisplayName = 80
-
 // CSVNameSystemPrompt tells the model what kind of answer is wanted, with the
 // transaction descriptions treated strictly as data.
 const CSVNameSystemPrompt = `You give imported CSV bank transactions short, readable names for a household's transaction list.
@@ -96,7 +93,7 @@ func NormalizeCSVDisplayName(name string) string {
 	s := strings.Join(strings.Fields(strings.TrimSpace(name)), " ")
 	s = strings.Trim(s, "\"'`")
 	s = strings.TrimSpace(s)
-	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxCSVDisplayName {
+	if s == "" || !utf8.ValidString(s) {
 		return ""
 	}
 	return s

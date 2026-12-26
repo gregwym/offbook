@@ -9,7 +9,8 @@ type CSVDisplayName struct {
 	UserID        int64      `gorm:"not null"`
 	TransactionID int64      `gorm:"not null"`
 	InputKey      string     `gorm:"not null"`
-	DisplayName   *string    `gorm:"column:display_name"`
+	DisplayName   string     `gorm:"not null"`
+	AIName        *string    `gorm:"column:ai_name"`
 	Attempts      int        `gorm:"not null"`
 	RetryAfter    *time.Time `gorm:"column:retry_after"`
 	CreatedAt     time.Time  `gorm:"not null"`

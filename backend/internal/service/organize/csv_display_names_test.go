@@ -272,6 +272,23 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 		if local == "" || local != csvmerchant.LocalCSVDisplayName(desc) || strings.Contains(local, "873412") || strings.Contains(local, "INTERNET") {
 			t.Errorf("local fallback = %q", local)
 		}
+		// Search matches the visible local name while the model is off.
+		hits, total, rows := listNames(t, w, w.user, repository.TransactionFilter{Search: local, Limit: 10})
+		if total != 1 || len(rows) != 1 || rows[0].ID != tx.ID || hits[tx.ID] != local {
+			t.Errorf("search by visible local name: total=%d rows=%+v", total, rows)
+		}
+		// A row written after the last background pass (for example a
+		// re-import) has no cache row yet; its visible local name must still
+		// be searchable.
+		fresh := csvTx(w, "ONLINE TRANSFER TO SAVINGS 555666777 REF 333444 INTERNET BANKING", "-30.00")
+		freshLocal := getDisplayName(t, w, w.user, fresh.ID)
+		if freshLocal == "" || freshLocal != local {
+			t.Fatalf("fresh row local fallback = %q, want %q", freshLocal, local)
+		}
+		hits, total, rows = listNames(t, w, w.user, repository.TransactionFilter{Search: freshLocal, Limit: 10})
+		if total != 2 || len(rows) != 2 || hits[tx.ID] != local || hits[fresh.ID] != local {
+			t.Errorf("search before background cache: total=%d rows=%+v", total, rows)
+		}
 		w.target = &original
 		w.model.nameHook = func(_ int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
 			out := make([]categorization.NameVerdict, 0, len(asked))
@@ -283,6 +300,32 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 		w.pass()
 		if got := getDisplayName(t, w, w.user, tx.ID); got != "Savings transfer" {
 			t.Errorf("after AI returned: %q", got)
+		}
+		if got := getDisplayName(t, w, w.user, fresh.ID); got != "Savings transfer" {
+			t.Errorf("fresh row after AI returned: %q", got)
+		}
+	})
+
+	t.Run("long readable name is kept", func(t *testing.T) {
+		w := newWorld(t)
+		tx := csvTx(w, "POS PURCHASE NORTHWIND REGIONAL TREASURY SERVICES GROUP INTERNATIONAL HOLDINGS LIMITED PARTNERSHIP 445566", "-10.00")
+		longName := "Northwind Regional Payroll Services Limited Partnership International Holdings Group"
+		if len([]rune(longName)) <= 80 {
+			t.Fatalf("fixture name must exceed the old limit: %d", len([]rune(longName)))
+		}
+		w.model.nameHook = func(_ int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+			out := make([]categorization.NameVerdict, 0, len(asked))
+			for _, c := range asked {
+				out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: longName})
+			}
+			return out, nil
+		}
+		w.pass()
+		if got := getDisplayName(t, w, w.user, tx.ID); got != longName {
+			t.Errorf("long model answer changed or rejected: %q", got)
+		}
+		if _, total, _ := listNames(t, w, w.user, repository.TransactionFilter{Search: "International Holdings", Limit: 10}); total != 1 {
+			t.Errorf("long visible name not searchable: total=%d", total)
 		}
 	})
 

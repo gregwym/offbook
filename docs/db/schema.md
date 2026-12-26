@@ -491,7 +491,8 @@ Schema version: `000097` (golang-migrate head)
 | `user_id` | `bigint` | NOT NULL |  |
 | `transaction_id` | `bigint` | NOT NULL |  |
 | `input_key` | `text` | NOT NULL |  |
-| `display_name` | `text` | null |  |
+| `display_name` | `text` | NOT NULL | `''::text` |
+| `ai_name` | `text` | null |  |
 | `attempts` | `integer` | NOT NULL | `0` |
 | `retry_after` | `timestamp with time zone` | null |  |
 | `created_at` | `timestamp with time zone` | NOT NULL | `now()` |

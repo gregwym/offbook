@@ -28,9 +28,10 @@ func (g CSVDisplayGroup) Direction() string {
 }
 
 // AttachCSVDisplayNames fills CSVDisplayName on transaction rows from the
-// separate cache table. Non-CSV rows are left untouched. A row with no model
-// answer yet gets the trustworthy local short name, or stays nil so the old
-// display fallback applies.
+// separate cache table. Non-CSV rows are left untouched. The cache row holds
+// the same resolved name that search matches: the model answer once one is
+// saved, or the trustworthy local short name until then. A row whose cache
+// entry has not been materialized yet computes the same local name on read.
 func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []model.Transaction) error {
 	if len(rows) == 0 {
 		return nil
@@ -56,7 +57,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	type cacheRow struct {
 		TransactionID int64
 		InputKey      string
-		DisplayName   *string
+		DisplayName   string
 	}
 	var stored []cacheRow
 	if err := db.WithContext(ctx).Raw(`SELECT transaction_id, input_key, display_name
@@ -74,8 +75,8 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	var names []named
 	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (input_key) input_key, display_name
 		FROM csv_display_names
-		WHERE user_id = ? AND input_key IN ? AND display_name IS NOT NULL AND btrim(display_name) <> ''
-		ORDER BY input_key, id`, uid, keys).Scan(&names).Error; err != nil {
+		WHERE user_id = ? AND input_key IN ? AND btrim(display_name) <> ''
+		ORDER BY input_key, (ai_name IS NOT NULL) DESC, id`, uid, keys).Scan(&names).Error; err != nil {
 		return err
 	}
 	byKey := make(map[string]string, len(names))
@@ -86,8 +87,8 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 		t := &rows[i]
 		key := rowKeys[i]
 		name := ""
-		if c, ok := byTx[t.ID]; ok && c.InputKey == key && c.DisplayName != nil {
-			name = strings.TrimSpace(*c.DisplayName)
+		if c, ok := byTx[t.ID]; ok && c.InputKey == key {
+			name = strings.TrimSpace(c.DisplayName)
 		}
 		if name == "" {
 			name = strings.TrimSpace(byKey[key])
@@ -115,10 +116,25 @@ func DeleteCSVDisplayName(ctx context.Context, db *gorm.DB, uid, transactionID i
 }
 
 // EnsureCSVDisplayNames keeps one cache row per live CSV flow and copies a
-// successful name to identical templates of the same user. It never asks the
-// model. Running it again is cheap and changes nothing that is already in
-// place.
+// successful model answer to identical templates of the same user. It also
+// stores the local short name for rows the model has not answered, so reads
+// and search use one materialized display name. It never asks the model.
+// Running it again changes nothing that is already in place.
 func EnsureCSVDisplayNames(ctx context.Context, db *gorm.DB) (int64, error) {
+	return ensureCSVDisplayNames(ctx, db, 0, false)
+}
+
+// EnsureCSVDisplayNamesForUser materializes missing cache rows for one user.
+// Search calls it before filtering, so a name visible on a freshly imported
+// or re-imported row is searchable before the next background pass runs.
+func EnsureCSVDisplayNamesForUser(ctx context.Context, db *gorm.DB, uid int64) (int64, error) {
+	if uid <= 0 {
+		return 0, nil
+	}
+	return ensureCSVDisplayNames(ctx, db, uid, true)
+}
+
+func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingOnly bool) (int64, error) {
 	var total int64
 	afterID := int64(0)
 	for {
@@ -130,95 +146,122 @@ func EnsureCSVDisplayNames(ctx context.Context, db *gorm.DB) (int64, error) {
 			CacheID     *int64
 			CacheKey    *string
 			CacheName   *string
+			CacheAiName *string
 		}
 		var rows []txRow
-		if err := db.WithContext(ctx).Raw(`
+		query := `
 			SELECT t.id AS tx_id, t.user_id, t.description, t.amount::text AS amount,
-			       d.id AS cache_id, d.input_key AS cache_key, d.display_name AS cache_name
+			       d.id AS cache_id, d.input_key AS cache_key, d.display_name AS cache_name, d.ai_name AS cache_ai_name
 			FROM transactions t
 			LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id
 			WHERE t.id > ? AND t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
-			  AND t.description IS NOT NULL AND btrim(t.description) <> ''
-			ORDER BY t.id
-			LIMIT 500`, afterID).Scan(&rows).Error; err != nil {
+			  AND t.description IS NOT NULL AND btrim(t.description) <> ''`
+		args := []any{afterID}
+		if uid > 0 {
+			query += ` AND t.user_id = ?`
+			args = append(args, uid)
+		}
+		if missingOnly {
+			query += ` AND d.id IS NULL`
+		}
+		query += ` ORDER BY t.id LIMIT 500`
+		if err := db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 			return total, err
 		}
 		if len(rows) == 0 {
 			return total, nil
 		}
 		type desired struct {
-			row txRow
-			key string
+			row   txRow
+			key   string
+			local string
 		}
 		wanted := make([]desired, 0, len(rows))
 		keys := make([]string, 0, len(rows))
 		for _, r := range rows {
-			debit := strings.HasPrefix(strings.TrimSpace(r.Amount), "-")
-			key := merchant.CSVDisplayKey(r.Description, debit)
-			wanted = append(wanted, desired{row: r, key: key})
+			key := merchant.CSVDisplayKey(r.Description, strings.HasPrefix(strings.TrimSpace(r.Amount), "-"))
+			wanted = append(wanted, desired{row: r, key: key, local: merchant.LocalCSVDisplayName(r.Description)})
 			keys = append(keys, key)
 		}
 		type templateKey struct {
 			userID int64
 			key    string
 		}
-		// Find successes that identical templates of this user already have.
+		// Find model answers that identical templates of this user already have.
 		userIDs := make([]int64, 0, len(wanted))
 		for _, w := range wanted {
 			userIDs = append(userIDs, w.row.UserID)
 		}
 		var owned []struct {
-			UserID      int64
-			InputKey    string
-			DisplayName string
+			UserID       int64
+			InputKey     string
+			ResolvedName string
 		}
-		if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (user_id, input_key) user_id, input_key, display_name
+		if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (user_id, input_key) user_id, input_key, ai_name AS resolved_name
 			FROM csv_display_names
-			WHERE user_id IN ? AND input_key IN ? AND display_name IS NOT NULL AND btrim(display_name) <> ''
+			WHERE user_id IN ? AND input_key IN ? AND ai_name IS NOT NULL AND btrim(ai_name) <> ''
 			ORDER BY user_id, input_key, id`, userIDs, keys).
 			Scan(&owned).Error; err != nil {
 			return total, err
 		}
 		success := make(map[templateKey]string, len(owned))
 		for _, o := range owned {
-			success[templateKey{o.UserID, o.InputKey}] = o.DisplayName
+			success[templateKey{o.UserID, o.InputKey}] = o.ResolvedName
 		}
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			now := time.Now().UTC()
 			for _, w := range wanted {
 				r := w.row
 				reuse := success[templateKey{r.UserID, w.key}]
+				display := w.local
+				var ai any
+				if reuse != "" {
+					display = reuse
+					ai = reuse
+				}
 				switch {
 				case r.CacheID == nil:
-					name := any(nil)
-					if reuse != "" {
-						name = reuse
-					}
 					res := tx.Exec(`INSERT INTO csv_display_names
-						(user_id, transaction_id, input_key, display_name, attempts, created_at, updated_at)
-						VALUES (?, ?, ?, ?, 0, ?, ?)
+						(user_id, transaction_id, input_key, display_name, ai_name, attempts, created_at, updated_at)
+						VALUES (?, ?, ?, ?, ?, 0, ?, ?)
 						ON CONFLICT (user_id, transaction_id) DO NOTHING`,
-						r.UserID, r.TXID, w.key, name, now, now)
+						r.UserID, r.TXID, w.key, display, ai, now, now)
 					if res.Error != nil {
 						return res.Error
 					}
 					total += res.RowsAffected
 				case r.CacheKey == nil || *r.CacheKey != w.key:
-					name := any(nil)
-					if reuse != "" {
-						name = reuse
-					}
 					res := tx.Exec(`UPDATE csv_display_names
-						SET input_key = ?, display_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
-						WHERE id = ?`, w.key, name, now, *r.CacheID)
+						SET input_key = ?, display_name = ?, ai_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
+						WHERE id = ?`, w.key, display, ai, now, *r.CacheID)
 					if res.Error != nil {
 						return res.Error
 					}
 					total += res.RowsAffected
-				case (r.CacheName == nil || strings.TrimSpace(*r.CacheName) == "") && reuse != "":
-					res := tx.Exec(`UPDATE csv_display_names
-						SET display_name = ?, retry_after = NULL, updated_at = ?
-						WHERE id = ? AND display_name IS NULL`, reuse, now, *r.CacheID)
+				case r.CacheAiName == nil || strings.TrimSpace(*r.CacheAiName) == "":
+					switch {
+					case reuse != "":
+						res := tx.Exec(`UPDATE csv_display_names
+							SET display_name = ?, ai_name = ?, retry_after = NULL, updated_at = ?
+							WHERE id = ? AND (ai_name IS NULL OR btrim(ai_name) = '')`,
+							reuse, reuse, now, *r.CacheID)
+						if res.Error != nil {
+							return res.Error
+						}
+						total += res.RowsAffected
+					case (r.CacheName == nil || strings.TrimSpace(*r.CacheName) == "") && w.local != "":
+						res := tx.Exec(`UPDATE csv_display_names
+							SET display_name = ?, updated_at = ?
+							WHERE id = ? AND (ai_name IS NULL OR btrim(ai_name) = '')`,
+							w.local, now, *r.CacheID)
+						if res.Error != nil {
+							return res.Error
+						}
+						total += res.RowsAffected
+					}
+				case r.CacheName == nil || strings.TrimSpace(*r.CacheName) == "":
+					res := tx.Exec(`UPDATE csv_display_names SET display_name = ai_name, updated_at = ? WHERE id = ?`,
+						now, *r.CacheID)
 					if res.Error != nil {
 						return res.Error
 					}
@@ -235,7 +278,8 @@ func EnsureCSVDisplayNames(ctx context.Context, db *gorm.DB) (int64, error) {
 }
 
 // DueCSVDisplayGroups returns unresolved template groups whose retry time
-// has passed, oldest first.
+// has passed, oldest first. A row with a local display name still waits for
+// the model until ai_name holds its answer.
 func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit int) ([]CSVDisplayGroup, error) {
 	if limit <= 0 {
 		limit = 20
@@ -254,7 +298,7 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id
 		WHERE t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
 		  AND t.description IS NOT NULL AND btrim(t.description) <> ''
-		  AND d.display_name IS NULL
+		  AND (d.ai_name IS NULL OR btrim(d.ai_name) = '')
 		GROUP BY d.user_id, d.input_key
 		HAVING MAX(d.retry_after) IS NULL OR MAX(d.retry_after) <= ?
 		ORDER BY MIN(d.id)
@@ -273,16 +317,16 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 // the same user and template.
 func SaveCSVDisplayName(ctx context.Context, db *gorm.DB, uid int64, inputKey, name string) error {
 	return db.WithContext(ctx).Exec(`UPDATE csv_display_names
-		SET display_name = ?, retry_after = NULL, updated_at = ?
-		WHERE user_id = ? AND input_key = ? AND display_name IS NULL`,
-		name, time.Now().UTC(), uid, inputKey).Error
+		SET ai_name = ?, display_name = ?, retry_after = NULL, updated_at = ?
+		WHERE user_id = ? AND input_key = ? AND (ai_name IS NULL OR btrim(ai_name) = '')`,
+		name, name, time.Now().UTC(), uid, inputKey).Error
 }
 
 // RetryCSVDisplayName backs off a template that could not be answered.
 func RetryCSVDisplayName(ctx context.Context, db *gorm.DB, uid int64, inputKey string, after time.Time) error {
 	return db.WithContext(ctx).Exec(`UPDATE csv_display_names
 		SET attempts = attempts + 1, retry_after = ?, updated_at = ?
-		WHERE user_id = ? AND input_key = ? AND display_name IS NULL`,
+		WHERE user_id = ? AND input_key = ? AND (ai_name IS NULL OR btrim(ai_name) = '')`,
 		after, time.Now().UTC(), uid, inputKey).Error
 }
 

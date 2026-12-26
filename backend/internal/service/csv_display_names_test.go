@@ -279,12 +279,15 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 	if err != nil || reimport.InsertedCount != 5 || reimport.JobID == nil {
 		t.Fatalf("reimport after undo: %+v, %v", reimport, err)
 	}
-	if _, err := repository.EnsureCSVDisplayNames(ctx, g); err != nil {
-		t.Fatal(err)
+	// Search before any background pass materializes the re-imported rows
+	// and reuses the template answer they already display.
+	rowsAgain, totalAgain := list(repository.TransactionFilter{Search: "Savings transfer", Limit: 10})
+	if totalAgain != 1 || len(rowsAgain) != 1 || rowsAgain[0].CSVDisplayName == nil || *rowsAgain[0].CSVDisplayName != "Savings transfer" {
+		t.Errorf("reimported display name not searchable before background cache: total=%d rows=%+v", totalAgain, rowsAgain)
 	}
-	rowsAgain, totalAgain := list(repository.TransactionFilter{Search: "ONLINE TRANSFER TO SAVINGS", Limit: 10})
-	if totalAgain != 1 || len(rowsAgain) != 1 || rowsAgain[0].CSVDisplayName == nil || *rowsAgain[0].CSVDisplayName == "" {
-		t.Errorf("reimported display name missing: total=%d rows=%+v", totalAgain, rowsAgain)
+	rawAgain, rawTotalAgain := list(repository.TransactionFilter{Search: "ONLINE TRANSFER TO SAVINGS", Limit: 10})
+	if rawTotalAgain != 1 || len(rawAgain) != 1 || rawAgain[0].CSVDisplayName == nil || *rawAgain[0].CSVDisplayName == "" {
+		t.Errorf("reimported raw description search: total=%d rows=%+v", rawTotalAgain, rawAgain)
 	}
 	restoredPayroll := byDesc("789654")
 	if got := nameOf(restoredPayroll.ID); got != "Payroll from Northwind" {

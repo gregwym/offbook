@@ -20,14 +20,17 @@ func (s *Service) nameCSV(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// Keep the cache materialized even while the model is off or out of
+	// budget. The local short name is the same visible name search matches;
+	// model answers fill it in later.
+	if _, err := repository.EnsureCSVDisplayNames(ctx, s.db); err != nil {
+		return err
+	}
 	target, err := s.target(ctx)
 	if err != nil || target == nil || s.DailyCalls <= 0 {
 		// Classification reports settings errors in its own path. Naming is
 		// optional and simply waits until the model is available.
 		return nil
-	}
-	if _, err := repository.EnsureCSVDisplayNames(ctx, s.db); err != nil {
-		return err
 	}
 	groups, err := repository.DueCSVDisplayGroups(ctx, s.db, s.now(), max(s.Batch, 1)*4)
 	if err != nil {

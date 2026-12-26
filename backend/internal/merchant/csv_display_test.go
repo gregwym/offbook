@@ -1,6 +1,9 @@
 package merchant
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCSVDisplayInputCleansTemplates(t *testing.T) {
 	cases := []struct{ in, want string }{
@@ -38,6 +41,22 @@ func TestCSVDisplayKeyDistinguishesDirectionAndMerchant(t *testing.T) {
 	}
 	if CSVDisplayKey("", true) == "" {
 		t.Error("empty input still gets a deterministic key")
+	}
+}
+
+func TestCSVDisplayInputKeepsDistinguishingSuffix(t *testing.T) {
+	prefix := "ONLINE PAYMENT TO SAVINGS RECEIVING ACCOUNT NORTHWIND TREASURY SERVICES GROUP INTERNATIONAL HOLDINGS LIMITED PARTNERSHIP"
+	a := prefix + " ALPHA"
+	b := prefix + " BETA"
+	inA, inB := CSVDisplayInput(a), CSVDisplayInput(b)
+	if len([]rune(inA)) <= 80 || len([]rune(inB)) <= 80 {
+		t.Fatalf("long cleaned templates were truncated: %q / %q", inA, inB)
+	}
+	if !strings.Contains(inA, "Alpha") || !strings.Contains(inB, "Beta") || inA == inB {
+		t.Errorf("distinguishing suffix lost: %q / %q", inA, inB)
+	}
+	if CSVDisplayKey(a, true) == CSVDisplayKey(b, true) {
+		t.Error("descriptions differing only after 80 characters shared one template key")
 	}
 }
 
