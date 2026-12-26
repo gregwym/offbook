@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	csvmerchant "github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
@@ -118,32 +119,35 @@ func TestOrganizeGroupsImportedRowsByReadableName(t *testing.T) {
 	}
 }
 
-// Two payees for the same purpose stay two decisions when the model calls both
-// the same, with one suggestion for both and without any.
-func TestSamePurposeOfTwoPayeesStaysApart(t *testing.T) {
-	for _, c := range []struct{ a, b, slug string }{
-		{"Fabrikam", "Contoso", ""},
-		{"Fabrikam", "Contoso", "housing"},
+// Two payees stay two decisions when the model calls both the same, whether
+// the name says what the money was for or only how it moved, with one
+// suggestion for both and without any.
+func TestOneNameForTwoPayeesStaysApart(t *testing.T) {
+	for _, c := range []struct{ a, b, format, name string }{
+		{"Fabrikam", "Contoso", "RENT PAYMENT TO %s HOMES", "Rent payment"},
 		// The payees start like the purpose.
-		{"Renton", "Rental", ""},
-		{"Renton", "Rental", "housing"},
+		{"Renton", "Rental", "RENT PAYMENT TO %s HOMES", "Rent payment"},
+		{"Fabrikam", "Contoso", "PAYMENT TO %s CREDIT CARD-AUTO PAY", "Credit card payment"},
+		{"Fabrikam", "Contoso", "TRANSFER TO %s", "Transfer"},
+		{"Fabrikam", "Contoso", "PAYMENT TO %s INC-PAYROLL", "Payroll"},
 	} {
-		w := newWorld(t)
-		a := csvTx(w, "RENT PAYMENT TO "+strings.ToUpper(c.a)+" HOMES Q1W2E3R4T5", "-900")
-		b := csvTx(w, "RENT PAYMENT TO "+strings.ToUpper(c.b)+" HOMES Z9Y8X7W6V5", "-900")
-		w.names(map[string]string{"RENT": "Rent payment"})
-		if c.slug != "" {
-			w.sorts(map[string]string{"RENT": c.slug})
+		for _, slug := range []string{"", "housing"} {
+			w := newWorld(t)
+			a := csvTx(w, fmt.Sprintf(c.format, strings.ToUpper(c.a))+" Q1W2E3R4T5", "-900")
+			b := csvTx(w, fmt.Sprintf(c.format, strings.ToUpper(c.b))+" Z9Y8X7W6V5", "-900")
+			w.names(map[string]string{" TO ": c.name})
+			if slug != "" {
+				w.sorts(map[string]string{" TO ": slug})
+			}
+			w.run(false)
+			w.together(false, a, b)
+			if x, y := w.group(a).Merchant, w.group(b).Merchant; !strings.Contains(x, c.a) || !strings.Contains(y, c.b) {
+				t.Errorf("titles %q and %q do not say who was paid", x, y)
+			}
+			// Also with such a name from the cache.
+			w.ok(w.db.Model(&model.CSVDisplayName{}).Where("user_id = ?", w.user).Updates(map[string]any{"display_name": c.name, "ai_name": c.name}).Error)
+			w.together(false, a, b)
 		}
-		w.run(false)
-		w.together(false, a, b)
-		if x, y := w.group(a).Merchant, w.group(b).Merchant; !strings.Contains(x, c.a) || !strings.Contains(y, c.b) {
-			t.Errorf("titles %q and %q do not say who was paid", x, y)
-		}
-		// Also with such a name from the cache.
-		name := "Rent payment"
-		w.ok(w.db.Model(&model.CSVDisplayName{}).Where("user_id = ?", w.user).Updates(map[string]any{"display_name": name, "ai_name": name}).Error)
-		w.together(false, a, b)
 	}
 }
 
@@ -224,7 +228,7 @@ func TestUpgradeNamesTemplatesAgainOnce(t *testing.T) {
 		}
 		tx := csvTx(w, fmt.Sprintf("PAYMENT TO %s CARD A%dB2C3D4E5", payee, i), "-5")
 		rows = append(rows, tx)
-		// Every row had its own key, without a version.
+		// The cleaning of earlier releases gave every row its own key.
 		w.ok(w.db.Create(&model.CSVDisplayName{UserID: w.user, TransactionID: tx.ID, InputKey: fmt.Sprintf("%064x", i), DisplayName: old, AIName: &old}).Error)
 	}
 	show := func(when, fabrikam, contoso string) {
@@ -273,6 +277,39 @@ func TestUpgradeNamesTemplatesAgainOnce(t *testing.T) {
 	w.pass()
 	if len(w.model.nameCalls) != calls {
 		t.Errorf("named again: %d -> %d", calls, len(w.model.nameCalls))
+	}
+}
+
+// A saved name whose template is still the same is asked about again only when
+// it would be refused today.
+func TestUpgradeAsksOnlyAboutNamesRefusedToday(t *testing.T) {
+	w := newWorld(t)
+	saved := func(description, name string) *model.Transaction {
+		tx := csvTx(w, description, "-5")
+		w.ok(w.db.Create(&model.CSVDisplayName{UserID: w.user, TransactionID: tx.ID, InputKey: csvmerchant.CSVDisplayKey(description, true), DisplayName: name, AIName: &name}).Error)
+		return tx
+	}
+	good := saved("PAYMENT TO NORTHWIND CARD", "Northwind card payment")
+	nobody := saved("PAYMENT TO FABRIKAM CARD-RENT PMT", "Rent payment")
+	capitals := saved("PAYMENT TO IRS TREAS", "Irs payment")
+
+	w.svc.DailyCalls = 0
+	w.pass()
+	if got := getDisplayName(t, w, w.user, nobody.ID); got != "Rent payment" {
+		t.Errorf("without a budget the old name became %q", got)
+	}
+
+	w.svc.DailyCalls = 100
+	w.names(map[string]string{"NORTHWIND": "Not asked", "FABRIKAM": "Fabrikam rent payment", "IRS": "IRS tax payment"})
+	w.pass()
+	w.pass()
+	if got := w.model.nameQuestions(); got != 2 {
+		t.Errorf("asked %d questions, want one for each refused name", got)
+	}
+	for tx, want := range map[*model.Transaction]string{good: "Northwind card payment", nobody: "Fabrikam rent payment", capitals: "IRS tax payment"} {
+		if got := getDisplayName(t, w, w.user, tx.ID); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }
 

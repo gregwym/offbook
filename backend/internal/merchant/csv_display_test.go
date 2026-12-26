@@ -51,6 +51,10 @@ func TestCSVDisplayKeyDistinguishesDirectionAndMerchant(t *testing.T) {
 	if a == d || a == e || d == e {
 		t.Error("different merchants or numeric brands must have different keys")
 	}
+	// Names saved by earlier releases are found by the same key.
+	if got := CSVDisplayKey("CITY ELEVEN MART", true); got != "826b437e838ae881b529d9ddb66841061d21f918ce99ff9be394387934840133" {
+		t.Errorf("key of a saved template changed: %s", got)
+	}
 	if CSVDisplayKey("", true) == "" {
 		t.Error("empty input still gets a deterministic key")
 	}

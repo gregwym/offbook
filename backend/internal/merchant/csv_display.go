@@ -156,11 +156,6 @@ func isMostlyDigits(s string) bool {
 	return total > 0 && digits*2 >= total
 }
 
-// csvNaming is the version of the rules that make a name: the cleaning above,
-// the prompt and the checks on the answer. A new version asks once more about
-// every template. Until the answer is there, the old name stays.
-const csvNaming = "v2:"
-
 // CSVDisplayKey is the cache grouping key: the same account owner, direction
 // and cleaned template share one analysis. The user ID is stored on the row
 // separately, so a key is never reused across users.
@@ -169,13 +164,9 @@ func CSVDisplayKey(description string, debit bool) string {
 	if debit {
 		direction = "debit"
 	}
-	sum := sha256.Sum256([]byte(direction + "\x00" + strings.ToLower(CSVDisplayInput(description))))
-	return csvNaming + hex.EncodeToString(sum[:])
+	sum := sha256.Sum256([]byte("csv-display-v1\x00" + direction + "\x00" + strings.ToLower(CSVDisplayInput(description))))
+	return hex.EncodeToString(sum[:])
 }
-
-// OutdatedCSVDisplayKey reports whether a cached name was made by earlier
-// naming rules. The description behind it is still the same one.
-func OutdatedCSVDisplayKey(key string) bool { return key != "" && !strings.HasPrefix(key, csvNaming) }
 
 // LocalCSVDisplayName is the trustworthy local short name used while the
 // model is off, unavailable or has not answered a row yet. It is empty when

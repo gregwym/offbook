@@ -86,6 +86,12 @@ func NamesCSVSubject(input, name string) bool {
 	})
 }
 
+// KeepsCSVName reports whether a saved name still passes the checks a new
+// answer has to pass. One that does not is asked about again.
+func KeepsCSVName(input, name string) bool {
+	return FixCapitals(name) == name && NamesCSVSubject(input, name)
+}
+
 // namesPayee takes no purpose for a payee: "Rent payment" does not name "Renton".
 func namesPayee(name, payee string) bool {
 	return names(name, payee, func(w string) bool { return !generic[w] && !isPurpose(w) })

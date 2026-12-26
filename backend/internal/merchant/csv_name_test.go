@@ -43,6 +43,9 @@ func TestNamesCSVSubject(t *testing.T) {
 		{"PAYMENT TO FABRIKAM CARD-RENT", "Rent payment", false},
 		{"DEPOSIT FROM CONTOSO INC-PAYROLL", "Payroll", false},
 		{"INTEREST PAID", "Interest", true},
+		// Only how the money moved, for two kinds of payee.
+		{"PAYMENT TO FABRIKAM CARD-AUTO PAY", "Credit card payment", false},
+		{"TRANSFER TO CONTOSO", "Transfer", false},
 		// A purpose or a word such as "card" is not a part of a payee's name.
 		{"RENT PAYMENT TO RENTON PROPERTIES", "Rent payment", false},
 		{"RENT PAYMENT TO RENTAL HOMES", "Rent payment", false},
