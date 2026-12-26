@@ -132,7 +132,7 @@ test('a duplicate equity statement re-reads locally without AI and adds no rows'
   await lock.connect()
   await lock.query('SELECT pg_advisory_lock(960960)')
   const pdf = () => ({
-    name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF(),
+    name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF('Example Holdings'),
   })
   try {
     await resetMock()
@@ -151,6 +151,15 @@ test('a duplicate equity statement re-reads locally without AI and adds no rows'
     await expect(dialog.getByRole('button', { name: /Send & preview/ })).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Preview PDF' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    // The statement prints a company name, so the owner gives its ticker once.
+    const symbol = dialog.getByLabel('Symbol for Example Holdings')
+    await expect(symbol).toHaveValue('EXAMPLE-HOLDINGS')
+    const revised = page.waitForResponse((res) => /\/imports\/\d+\/commit$/.test(new URL(res.url()).pathname))
+    await symbol.fill('ACME')
+    await symbol.blur()
+    expect((await revised).ok()).toBe(true)
+    await expect(symbol).toHaveValue('ACME')
+    await expectNoOverflow(page)
     await dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
     expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
@@ -164,6 +173,7 @@ test('a duplicate equity statement re-reads locally without AI and adds no rows'
     await again.getByRole('button', { name: 'Extract again' }).click()
     await expect(again.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     await expect(again.getByText('0 new')).toBeVisible()
+    await expect(again.getByText('as in your earlier import')).toBeVisible()
     const commit = again.getByRole('button', { name: /^(Save statement|Import 0 new)$/ })
     await expect(commit).toBeEnabled()
     const commitResponse = page.waitForResponse((res) =>

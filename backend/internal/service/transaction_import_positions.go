@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -83,15 +84,19 @@ var errAmbiguousAsset = errors.New("more than one asset uses this symbol; add it
 // far. It may be that coin or a share.
 var errKindNeeded = errors.New("this symbol is also a cryptocurrency; add an Asset kind column with equity or crypto")
 
-// ImportAssetPreview is one security named by a statement, shown before
-// commit so the owner can confirm or change an unmatched symbol.
+// ImportAssetPreview is one security named by an equity plan statement and the
+// asset its rows and holdings are booked to.
 type ImportAssetPreview struct {
-	Source            string      `json:"source"`
-	Symbol            string      `json:"symbol"`
-	Name              string      `json:"name,omitempty"`
-	AssetStatus       AssetStatus `json:"asset_status,omitempty"`
-	InAccount         bool        `json:"in_account,omitempty"`
-	NeedsConfirmation bool        `json:"needs_confirmation,omitempty"`
+	Source      string      `json:"source"`
+	Symbol      string      `json:"symbol"`
+	Name        string      `json:"name,omitempty"`
+	AssetStatus AssetStatus `json:"asset_status,omitempty"`
+	InAccount   bool        `json:"in_account,omitempty"`
+	// NeedsConfirmation: no single holding of the account is this security.
+	NeedsConfirmation bool `json:"needs_confirmation,omitempty"`
+	// Settled: an earlier import that still counts booked this security, so
+	// this one books the same asset. Undoing that import frees the choice.
+	Settled bool `json:"settled,omitempty"`
 }
 
 // AccountAssetChoice is a holding in the destination account offered when an
@@ -101,234 +106,145 @@ type AccountAssetChoice struct {
 	Name   string `json:"name,omitempty"`
 }
 
-var assetNameSuffixes = map[string]bool{
-	"inc": true, "incorporated": true, "corp": true, "corporation": true,
-	"co": true, "company": true, "ltd": true, "limited": true, "plc": true,
-	"holdings": true, "holding": true, "group": true, "the": true,
-	"class": true, "common": true, "stock": true, "shares": true,
+// assetNameSuffixes are legal forms and share wording that one source prints
+// and another leaves out. Words that tell companies apart do not belong here.
+var assetNameSuffixes = []string{
+	"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
+	"class", "common", "stock", "shares",
 }
 
-func normalizeAssetText(s string) string {
-	var b strings.Builder
-	space := false
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-			space = false
-		default:
-			if !space {
-				b.WriteByte(' ')
-				space = true
-			}
-		}
-	}
-	return strings.Join(strings.Fields(b.String()), " ")
-}
-
-func assetNameKeys(s string) []string {
-	norm := normalizeAssetText(s)
-	if norm == "" {
-		return nil
-	}
-	keys := []string{norm}
-	fields := strings.Fields(norm)
-	for len(fields) > 1 && assetNameSuffixes[fields[len(fields)-1]] {
-		fields = fields[:len(fields)-1]
-	}
+func assetNameKey(s string) string {
+	fields := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	if len(fields) > 1 && fields[0] == "the" {
 		fields = fields[1:]
 	}
-	if stripped := strings.Join(fields, " "); stripped != "" && stripped != norm {
-		keys = append(keys, stripped)
+	for len(fields) > 1 && slices.Contains(assetNameSuffixes, fields[len(fields)-1]) {
+		fields = fields[:len(fields)-1]
 	}
-	return keys
+	return strings.Join(fields, " ")
 }
 
-func assetMatchesName(a model.Asset, nameKeys []string) bool {
-	if len(nameKeys) == 0 {
-		return false
-	}
-	keys := assetNameKeys(a.Symbol)
-	if a.DisplayName != nil {
-		keys = append(keys, assetNameKeys(*a.DisplayName)...)
-	}
-	for _, k := range nameKeys {
-		if slices.Contains(keys, k) {
-			return true
-		}
-	}
-	return false
-}
-
-// matchHeldAsset finds the single asset this account currently holds that a
-// statement row or holding names, preferring an exact ticker over the printed
-// company name. Ambiguous names return nil and leave the ordinary resolution
-// path to ask for more detail.
-func matchHeldAsset(held []model.Asset, symbol, name, kind string) *model.Asset {
-	sym := strings.ToUpper(strings.TrimSpace(symbol))
-	nameKeys := assetNameKeys(name)
-	var exact, named []model.Asset
+// matchHeldAssets lists the holdings that a printed security can be. A printed
+// ticker is only that ticker. A label without one can be a ticker or a name.
+func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
+	named := symbol == ingestion.SymbolFromName(name)
+	key := assetNameKey(name)
+	var out []model.Asset
 	for _, a := range held {
-		if kind != "" && a.Kind != kind {
+		if a.Kind != model.AssetKindEquity {
 			continue
 		}
-		if sym != "" && strings.EqualFold(a.Symbol, sym) {
-			exact = append(exact, a)
-			continue
-		}
-		if assetMatchesName(a, nameKeys) {
-			named = append(named, a)
+		display := value(a.DisplayName)
+		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && assetNameKey(display) == key
+		if strings.EqualFold(a.Symbol, symbol) || sameName {
+			out = append(out, a)
 		}
 	}
-	if len(exact) == 1 {
-		return &exact[0]
-	}
-	if len(exact) == 0 && len(named) == 1 {
-		return &named[0]
-	}
-	return nil
+	return out
 }
 
 // accountHeldAssets lists the non-cash assets currently held in the account.
 func (s *TransactionService) accountHeldAssets(ctx context.Context, account *model.Account) ([]model.Asset, error) {
-	if s.db == nil {
-		return nil, nil
-	}
 	var held []model.Asset
-	err := s.db.WithContext(ctx).Model(&model.Asset{}).
-		Where("assets.id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND quantity <> 0 AND deleted_at IS NULL)", account.UserID, account.ID).
-		Where("assets.kind <> ?", model.AssetKindFiat).
-		Order("assets.symbol, assets.id").Find(&held).Error
+	err := s.db.WithContext(ctx).
+		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND quantity <> 0 AND deleted_at IS NULL)", account.UserID, account.ID).
+		Where("kind <> ?", model.AssetKindFiat).
+		Order("symbol, id").Find(&held).Error
 	return held, err
 }
 
-// resolveStatementAssets resolves every security named by a statement against
-// the account's current holdings, then against existing global assets, before
-// rows and holdings are previewed. Rows and positions with the same printed
-// symbol share one decision. A symbol that matches nothing in the account is
-// reported in previews so the owner can confirm or edit it before commit.
-func (s *TransactionService) resolveStatementAssets(
-	ctx context.Context,
-	account *model.Account,
-	rows []ingestion.ParsedRow,
-	positions []ingestion.ParsedPosition,
-	symbols map[string]string,
-) ([]ingestion.ParsedRow, []ingestion.ParsedPosition, []ImportAssetPreview, []AccountAssetChoice, error) {
-	outRows := slices.Clone(rows)
-	outPos := slices.Clone(positions)
+// importedAsset is the asset that the latest import of this account booked a
+// printed security to. An import that still counts goes before an undone one.
+func (b accountBook) importedAsset(source string) (id int64, settled bool) {
+	for _, r := range slices.Backward(b.Receipts) {
+		asset := r.Assets[source]
+		if asset != 0 && !r.Undone {
+			return asset, true
+		}
+		if id == 0 {
+			id = asset
+		}
+	}
+	return id, false
+}
+
+// resolveStatementAssets gives every security that an equity plan statement
+// names one asset, for its rows and its holding alike. In order: what an
+// earlier import booked it to, the owner's choice, what an undone import
+// booked it to, the one holding it matches. Anything else is shown for the
+// owner to confirm or change.
+func (s *TransactionService) resolveStatementAssets(ctx context.Context, account *model.Account, ext *ingestion.Extraction, b accountBook) (*ingestion.Extraction, []ImportAssetPreview, []AccountAssetChoice, error) {
 	held, err := s.accountHeldAssets(ctx, account)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
+	}
+	var previews []ImportAssetPreview
+	type target struct{ symbol, kind string }
+	targets := map[string]target{}
+	for _, p := range ext.Positions {
+		if _, done := targets[p.Symbol]; done || !p.Valid() {
+			continue
+		}
+		view := ImportAssetPreview{Source: p.Symbol, Symbol: p.Symbol, Name: p.Name, AssetStatus: AssetNew}
+		var asset *model.Asset
+		ambiguous := false
+		earlier, settled := b.importedAsset(p.Symbol)
+		chosen := strings.ToUpper(strings.TrimSpace(s.review.Symbols[p.Symbol]))
+		if earlier != 0 && (settled || chosen == "") {
+			asset, err = s.assetRepo.GetByID(ctx, earlier)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return nil, nil, nil, err
+			}
+			view.Settled = settled && asset != nil
+		}
+		if asset == nil {
+			var matches []model.Asset
+			if chosen == "" {
+				matches = matchHeldAssets(held, p.Symbol, p.Name)
+			} else {
+				view.Symbol = chosen
+				for _, a := range held {
+					if a.Symbol == chosen {
+						matches = append(matches, a)
+					}
+				}
+			}
+			if len(matches) == 1 {
+				asset = &matches[0]
+			} else {
+				ambiguous = len(matches) > 1
+				if asset, err = s.resolveAsset(ctx, view.Symbol, p.AssetKind); err != nil {
+					return nil, nil, nil, err
+				}
+			}
+		}
+		t := target{view.Symbol, p.AssetKind}
+		if asset != nil {
+			t = target{asset.Symbol, asset.Kind}
+			view.Symbol, view.AssetStatus = asset.Symbol, AssetExisting
+			view.InAccount = slices.ContainsFunc(held, func(a model.Asset) bool { return a.ID == asset.ID })
+		}
+		view.NeedsConfirmation = !view.Settled && (ambiguous || !view.InAccount)
+		targets[p.Symbol] = t
+		previews = append(previews, view)
+	}
+	out := *ext
+	out.Rows, out.Positions = slices.Clone(ext.Rows), slices.Clone(ext.Positions)
+	for i := range out.Rows {
+		if t, ok := targets[out.Rows[i].Symbol]; ok {
+			out.Rows[i].Symbol, out.Rows[i].AssetKind = t.symbol, t.kind
+		}
+	}
+	for i := range out.Positions {
+		if t, ok := targets[out.Positions[i].Symbol]; ok {
+			out.Positions[i].Symbol, out.Positions[i].AssetKind = t.symbol, t.kind
+		}
 	}
 	choices := make([]AccountAssetChoice, 0, len(held))
 	for _, a := range held {
-		c := AccountAssetChoice{Symbol: a.Symbol}
-		if a.DisplayName != nil {
-			c.Name = strings.TrimSpace(*a.DisplayName)
-		}
-		choices = append(choices, c)
+		choices = append(choices, AccountAssetChoice{Symbol: a.Symbol, Name: value(a.DisplayName)})
 	}
-	type keyInfo struct{ orig, kind, name string }
-	var keys []keyInfo
-	index := map[string]int{}
-	addKey := func(sym, kind, name string) {
-		orig := strings.TrimSpace(sym)
-		if orig == "" {
-			return
-		}
-		id := strings.ToUpper(orig)
-		if i, ok := index[id]; ok {
-			if keys[i].kind == "" && strings.TrimSpace(kind) != "" {
-				keys[i].kind = strings.ToLower(strings.TrimSpace(kind))
-			}
-			if keys[i].name == "" && strings.TrimSpace(name) != "" {
-				keys[i].name = strings.TrimSpace(name)
-			}
-			return
-		}
-		index[id] = len(keys)
-		keys = append(keys, keyInfo{orig: orig, kind: strings.ToLower(strings.TrimSpace(kind)), name: strings.TrimSpace(name)})
-	}
-	for _, r := range rows {
-		addKey(r.Symbol, r.AssetKind, r.AssetName)
-	}
-	for _, p := range positions {
-		addKey(p.Symbol, p.AssetKind, p.Name)
-	}
-	type decision struct {
-		symbol, kind string
-		rewrite      bool
-	}
-	decisions := map[string]decision{}
-	var previews []ImportAssetPreview
-	for _, k := range keys {
-		kind := k.kind
-		chosen := k.orig
-		if v := strings.TrimSpace(symbols[k.orig]); v != "" {
-			chosen = v
-		} else if v := strings.TrimSpace(symbols[strings.ToUpper(k.orig)]); v != "" {
-			chosen = v
-		}
-		chosen = strings.ToUpper(strings.TrimSpace(chosen))
-		if chosen == "" {
-			chosen = strings.ToUpper(k.orig)
-		}
-		asset := matchHeldAsset(held, chosen, k.name, kind)
-		matchedAccount := asset != nil
-		ambiguous := false
-		if asset == nil && kind != "" {
-			global, gerr := s.resolveAsset(ctx, chosen, kind)
-			if errors.Is(gerr, errAmbiguousAsset) {
-				ambiguous = true
-			} else if gerr != nil {
-				return nil, nil, nil, nil, gerr
-			} else if global != nil {
-				asset = global
-			}
-		}
-		id := strings.ToUpper(k.orig)
-		if asset == nil && (kind == "" || ambiguous) {
-			// A bare symbol or an ambiguous one keeps the existing detailed
-			// resolver error path; nothing is rewritten or guessed here.
-			continue
-		}
-		targetSymbol, targetKind := chosen, kind
-		status := AssetNew
-		if asset != nil {
-			targetSymbol, targetKind = asset.Symbol, asset.Kind
-			status = AssetExisting
-		}
-		decisions[id] = decision{symbol: targetSymbol, kind: targetKind, rewrite: true}
-		if kind != "" {
-			previews = append(previews, ImportAssetPreview{
-				Source: k.orig, Symbol: targetSymbol, Name: k.name,
-				AssetStatus: status, InAccount: matchedAccount,
-				NeedsConfirmation: !matchedAccount,
-			})
-		}
-	}
-	for i := range outRows {
-		id := strings.ToUpper(strings.TrimSpace(outRows[i].Symbol))
-		if d, ok := decisions[id]; ok && d.rewrite {
-			outRows[i].Symbol = d.symbol
-			outRows[i].AssetKind = d.kind
-			if outRows[i].AssetName == "" {
-				outRows[i].AssetName = keys[index[id]].name
-			}
-		}
-	}
-	for i := range outPos {
-		id := strings.ToUpper(strings.TrimSpace(outPos[i].Symbol))
-		if d, ok := decisions[id]; ok && d.rewrite {
-			outPos[i].Symbol = d.symbol
-			outPos[i].AssetKind = d.kind
-			if outPos[i].Name == "" {
-				outPos[i].Name = keys[index[id]].name
-			}
-		}
-	}
-	return outRows, outPos, previews, choices, nil
+	return &out, previews, choices, nil
 }
 
 // resolveBareSymbol finds the asset of a symbol whose file names no kind: what

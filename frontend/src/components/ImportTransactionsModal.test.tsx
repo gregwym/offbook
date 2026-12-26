@@ -272,7 +272,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
             total_rows: 0, new_count: 0, duplicate_count: 1, error_count: 0, review_count: 0, inserted_count: 0,
             rows: [],
-            assets: [{ source: 'ACME', symbol: 'ACME', name: 'ACME', asset_status: 'new', needs_confirmation: true }],
+            assets: [{ source: 'EXAMPLE-HOLDINGS', symbol: 'ACME', name: 'Example Holdings', asset_status: 'existing', in_account: true, settled: true }],
           }),
         })
       }),
@@ -293,7 +293,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
     await waitFor(() => expect(screen.queryByText(/already imported this exact statement/)).not.toBeInTheDocument())
     expect(requests[0]).toEqual({ consent: 'false', allow: null })
     expect(requests[1]).toEqual({ consent: 'false', allow: 'true' })
-    expect(await screen.findByRole('region', { name: 'Statement symbols' })).toBeInTheDocument()
+    expect(await screen.findByText(/as in your earlier import/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Change symbol/ })).not.toBeInTheDocument()
   })
 
   it('lets the owner confirm an unmatched statement symbol before importing', async () => {
@@ -332,6 +333,13 @@ describe('ImportTransactionsModal import history (#376)', () => {
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({ preview: true, symbols: { EXAMPLE: 'ACME' } })
     expect(await screen.findByText(/matches your holding/)).toBeInTheDocument()
+    // A match stays open to change until the import is saved.
+    fireEvent.click(screen.getByRole('button', { name: 'Change symbol for Example Holdings' }))
+    const again = screen.getByLabelText('Symbol for Example Holdings')
+    fireEvent.change(again, { target: { value: 'other' } })
+    fireEvent.blur(again)
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies[1]).toMatchObject({ preview: true, symbols: { EXAMPLE: 'OTHER' } })
   })
 
   it('a commit refused as already imported drops the preview and refreshes history (#649)', async () => {

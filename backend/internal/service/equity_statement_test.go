@@ -221,22 +221,22 @@ func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
 	pages := eqSvcStatement(false)
 	eqSvcStockLabel(pages, "Example Holdings - NYSE")
 	raw, ok := ingestion.ReadEquityStatement(pages)
-	if !ok || len(raw.Positions) != 1 || raw.Positions[0].Symbol != "EXAMPLE" {
-		t.Fatalf("raw local extraction = %+v ok=%v, want fallback symbol EXAMPLE", raw, ok)
+	if !ok || len(raw.Positions) != 1 || raw.Positions[0].Symbol != "EXAMPLE-HOLDINGS" {
+		t.Fatalf("raw local extraction = %+v ok=%v, want fallback symbol EXAMPLE-HOLDINGS", raw, ok)
 	}
 	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "company-name"), false)
 	if len(view.Preview.Assets) != 1 {
 		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
 	}
 	a := view.Preview.Assets[0]
-	if a.Source != "EXAMPLE" || a.Symbol != "ACME" || a.Name != "Example Holdings" || !a.InAccount || a.NeedsConfirmation || a.AssetStatus != service.AssetExisting {
+	if a.Source != "EXAMPLE-HOLDINGS" || a.Symbol != "ACME" || a.Name != "Example Holdings" || !a.InAccount || a.NeedsConfirmation || a.AssetStatus != service.AssetExisting {
 		t.Errorf("asset preview = %+v, want ACME matched in account", a)
 	}
 	if len(view.Preview.Positions) != 1 || view.Preview.Positions[0].Symbol != "ACME" || view.Preview.Positions[0].AssetStatus != service.AssetExisting {
 		t.Errorf("position preview = %+v, want existing ACME", view.Preview.Positions)
 	}
 	for _, r := range view.Preview.Rows {
-		if r.Symbol == "EXAMPLE" {
+		if r.Symbol == "EXAMPLE-HOLDINGS" {
 			t.Errorf("row kept raw company symbol: %+v", r)
 		}
 		if r.Symbol != "" && r.Symbol != "ACME" {
@@ -251,7 +251,7 @@ func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
 		t.Errorf("ACME fold = %s, want 145", got)
 	}
 	var extra int64
-	if err := g.Model(&model.Asset{}).Where("symbol = ?", "EXAMPLE").Count(&extra).Error; err != nil || extra != 0 {
+	if err := g.Model(&model.Asset{}).Where("symbol = ?", "EXAMPLE-HOLDINGS").Count(&extra).Error; err != nil || extra != 0 {
 		t.Errorf("created %d duplicate EXAMPLE assets, err %v", extra, err)
 	}
 	var quoteID int64
@@ -287,14 +287,14 @@ func TestEquityStatementAssetNeedsConfirmation(t *testing.T) {
 		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
 	}
 	a := view.Preview.Assets[0]
-	if a.Source != "EXAMPLE" || a.Symbol != "EXAMPLE" || a.AssetStatus != service.AssetNew || a.InAccount || !a.NeedsConfirmation {
-		t.Errorf("unmatched asset preview = %+v, want confirmation for EXAMPLE", a)
+	if a.Source != "EXAMPLE-HOLDINGS" || a.Symbol != "EXAMPLE-HOLDINGS" || a.AssetStatus != service.AssetNew || a.InAccount || !a.NeedsConfirmation {
+		t.Errorf("unmatched asset preview = %+v, want confirmation for EXAMPLE-HOLDINGS", a)
 	}
 	if len(view.Preview.AccountAssets) == 0 || view.Preview.AccountAssets[0].Symbol != "ACME" {
 		t.Errorf("account asset choices = %+v, want ACME offered", view.Preview.AccountAssets)
 	}
 	// The owner changes the symbol to the ticker the account already holds.
-	review := service.ImportReview{Symbols: map[string]string{"EXAMPLE": "ACME"}, Complete: true}
+	review := service.ImportReview{Symbols: map[string]string{"EXAMPLE-HOLDINGS": "ACME"}, Complete: true}
 	revised := eqSvcRevisePreview(t, svc, uid, view, review)
 	if len(revised.Assets) != 1 || revised.Assets[0].Symbol != "ACME" || !revised.Assets[0].InAccount || revised.Assets[0].NeedsConfirmation {
 		t.Fatalf("revised assets = %+v, want ACME matched", revised.Assets)
@@ -314,9 +314,139 @@ func TestEquityStatementAssetNeedsConfirmation(t *testing.T) {
 		t.Errorf("ACME fold = %s, want 145", got)
 	}
 	var extra int64
-	if err := g.Model(&model.Asset{}).Where("symbol = ?", "EXAMPLE").Count(&extra).Error; err != nil || extra != 0 {
+	if err := g.Model(&model.Asset{}).Where("symbol = ?", "EXAMPLE-HOLDINGS").Count(&extra).Error; err != nil || extra != 0 {
 		t.Errorf("created %d EXAMPLE assets, err %v", extra, err)
 	}
+}
+
+// A company name is not a ticker: "North Energy" must never land on another
+// company whose ticker is NORTH.
+func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
+	for _, tc := range []struct {
+		label, heldName string
+		want            service.ImportAssetPreview
+	}{
+		{"North Energy - NYSE", "North Energy Inc.", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
+		{"North Energy - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NORTH-ENERGY", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NORTH-ENERGY", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		{"North Energy (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
+		{"North Telecom (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Telecom", AssetStatus: service.AssetExisting, InAccount: true}},
+		// One word can be the ticker NORTH or the company North Inc.
+		{"North - NYSE", "North Inc.", service.ImportAssetPreview{Source: "NORTH", Symbol: "NORTH", Name: "North", AssetStatus: service.AssetExisting, InAccount: true, NeedsConfirmation: true}},
+	} {
+		t.Run(tc.label+" held as "+tc.heldName, func(t *testing.T) {
+			svc, uid, aid, g, neID := newEquityImportSvc(t)
+			if err := g.Model(&model.Asset{}).Where("id = ?", neID).Updates(map[string]any{"symbol": "NE", "display_name": tc.heldName}).Error; err != nil {
+				t.Fatal(err)
+			}
+			north, err := repository.NewAssetRepository(g).EnsureBySymbolKind(context.Background(), "NORTH", "equity", "North Telecom")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { g.Unscoped().Delete(&model.Asset{}, north.ID) })
+			t.Cleanup(func() { g.Unscoped().Where("asset_id = ?", north.ID).Delete(&model.Position{}) })
+			if err := repository.NewPositionRepository(g).Upsert(context.Background(), &model.Position{UserID: uid, AccountID: aid, AssetID: north.ID, Quantity: decimal.NewFromInt(7)}); err != nil {
+				t.Fatal(err)
+			}
+			pages := eqSvcStatement(false)
+			eqSvcStockLabel(pages, tc.label)
+			view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "north"), false)
+			if len(view.Preview.Assets) != 1 || view.Preview.Assets[0] != tc.want {
+				t.Fatalf("assets = %+v, want %+v", view.Preview.Assets, tc.want)
+			}
+			if len(view.Preview.AccountAssets) != 2 {
+				t.Errorf("choices = %+v, want both holdings", view.Preview.AccountAssets)
+			}
+			if got := view.Preview.Positions[0].Symbol; got != tc.want.Symbol {
+				t.Errorf("holding goes to %s, want %s", got, tc.want.Symbol)
+			}
+			for _, r := range view.Preview.Rows {
+				if r.Symbol != "" && r.Symbol != tc.want.Symbol {
+					t.Errorf("row goes to %s, want %s", r.Symbol, tc.want.Symbol)
+				}
+			}
+			// Any match can be changed before the import.
+			revised := eqSvcRevisePreview(t, svc, uid, view, service.ImportReview{Symbols: map[string]string{tc.want.Source: "NE"}, Complete: true})
+			if a := revised.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.NeedsConfirmation || revised.Positions[0].Symbol != "NE" {
+				t.Errorf("after choosing NE: %+v, holding %+v", a, revised.Positions[0])
+			}
+		})
+	}
+}
+
+// The asset the owner picked stays with the security: for the same file read
+// again, for a later statement, and as the suggestion after Undo.
+func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
+	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+	const source = "EXAMPLE-HOLDINGS"
+	statement := func(later bool) *ingestion.PDFAnalysis {
+		pages := eqSvcStatement(later)
+		eqSvcStockLabel(pages, "Example Holdings - NYSE")
+		return pages
+	}
+	confirm := func(view *service.ImportJobView, review service.ImportReview) *service.ImportResult {
+		t.Helper()
+		review.Complete = true
+		review.Version = eqSvcRevisePreview(t, svc, uid, view, review).Version
+		res, err := svc.Reviewing(review).CommitJob(context.Background(), uid, view.ID, nil)
+		if err != nil {
+			t.Fatalf("commit: %v", err)
+		}
+		return res
+	}
+	check := func(when string) {
+		t.Helper()
+		if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
+			t.Errorf("%s: ACME = %s, want 145", when, got)
+		}
+		var extra int64
+		if err := g.Model(&model.Asset{}).Where("symbol = ?", source).Count(&extra).Error; err != nil || extra != 0 {
+			t.Errorf("%s: %d assets named %s, err %v", when, extra, source, err)
+		}
+	}
+
+	first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), false)
+	if res := confirm(first, service.ImportReview{Symbols: map[string]string{source: "ACME"}}); res.InsertedCount != 5 {
+		t.Fatalf("first import added %d, want 5", res.InsertedCount)
+	}
+	check("first import")
+
+	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), true)
+	if a := again.Preview.Assets[0]; a.Symbol != "ACME" || !a.Settled || a.NeedsConfirmation {
+		t.Errorf("read again: asset = %+v, want ACME settled", a)
+	}
+	if again.Preview.NewCount != 0 || again.Preview.ErrorCount != 0 || again.Preview.Positions[0].Symbol != "ACME" {
+		t.Errorf("read again: new=%d errors=%d holding=%s, want 0/0/ACME; rows=%+v", again.Preview.NewCount, again.Preview.ErrorCount, again.Preview.Positions[0].Symbol, again.Preview.Rows)
+	}
+	// Booked rows and the closing holding cannot part ways.
+	if res := confirm(again, service.ImportReview{Symbols: map[string]string{source: source}}); res.InsertedCount != 0 || res.ErrorCount != 0 {
+		t.Errorf("read again: added=%d errors=%d, want 0/0", res.InsertedCount, res.ErrorCount)
+	}
+	check("read again")
+
+	later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(true), "chosen-later"), false)
+	if later.Preview.NewCount != 1 || later.Preview.DuplicateCount != 5 || later.Preview.Assets[0].Symbol != "ACME" {
+		t.Errorf("later statement: new=%d dup=%d asset=%+v, want 1/5/ACME", later.Preview.NewCount, later.Preview.DuplicateCount, later.Preview.Assets[0])
+	}
+	confirm(later, service.ImportReview{})
+	check("later statement")
+
+	for _, id := range []int64{later.ID, again.ID, first.ID} {
+		eqSvcUndo(t, svc, uid, id)
+	}
+	check("undo")
+	fresh := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), false)
+	if a := fresh.Preview.Assets[0]; a.Symbol != "ACME" || a.Settled || a.NeedsConfirmation {
+		t.Errorf("after undo: asset = %+v, want ACME suggested and open to change", a)
+	}
+	changed := eqSvcRevisePreview(t, svc, uid, fresh, service.ImportReview{Symbols: map[string]string{source: source}, Complete: true})
+	if a := changed.Assets[0]; a.Symbol != source || !a.NeedsConfirmation {
+		t.Errorf("after undo: changed asset = %+v, want %s", a, source)
+	}
+	if res := confirm(fresh, service.ImportReview{}); res.InsertedCount != 5 {
+		t.Errorf("import after undo added %d, want 5", res.InsertedCount)
+	}
+	check("import after undo")
 }
 
 func eqSvcFold(t *testing.T, g *gorm.DB, uid, aid, asset int64) decimal.Decimal {

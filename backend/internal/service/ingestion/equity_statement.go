@@ -426,10 +426,31 @@ func parseEquitySections(lines []eqLine) ([]*eqSection, bool) {
 
 var eqTickerInParens = regexp.MustCompile(`\(([A-Za-z0-9.\-]{1,32})\)\s*$`)
 
-// newEqSection reads a printed "Stock: <name or ticker> - <exchange>" label.
-// Statements may print the company name instead of the ticker, so the full
-// printed name is kept for account matching and the first token (or a
-// parenthesized ticker) is only the fallback symbol.
+// EquityStatementMethod marks an extraction that ReadEquityStatement made.
+const EquityStatementMethod = "equity_statement"
+
+// SymbolFromName stands in for the ticker that a statement does not print. It
+// keeps every word, so it cannot pass for the ticker of another company. A
+// one-word label stays as printed, because it can be a ticker.
+func SymbolFromName(name string) string {
+	var words []string
+	for _, w := range strings.Fields(strings.ReplaceAll(name, "|", " ")) {
+		if w = strings.Trim(w, ",.;:()[]"); w != "" {
+			words = append(words, w)
+		}
+	}
+	sym := ""
+	for _, r := range strings.ToUpper(strings.Join(words, "-")) {
+		if len(sym)+len(string(r)) > 32 {
+			break
+		}
+		sym += string(r)
+	}
+	return sym
+}
+
+// newEqSection reads a printed "Stock: <name or ticker> - <exchange>" label. A
+// ticker in parentheses is the symbol; any other label is kept as the name.
 func newEqSection(label string) (*eqSection, bool) {
 	rest := strings.TrimSpace(label)
 	if rest == "" {
@@ -457,17 +478,11 @@ func newEqSection(label string) (*eqSection, bool) {
 		name = head
 	}
 	if sym == "" {
-		fields := strings.Fields(head)
-		if len(fields) == 0 {
-			return nil, false
-		}
-		sym = strings.TrimSpace(fields[0])
+		sym = SymbolFromName(name)
 	}
-	sym = strings.Trim(sym, ",.;:()[]")
-	if sym == "" || strings.ContainsAny(sym, " \t\n|") || len(sym) > 32 {
+	if sym == "" {
 		return nil, false
 	}
-	// A parenthesized ticker or one with punctuation keeps its own characters.
 	sec.symbol = strings.ToUpper(sym)
 	sec.name = name
 	return sec, true
@@ -1131,7 +1146,7 @@ func buildEquityExtraction(
 		ClosingDate:      end.Format(time.DateOnly),
 		PageCount:        len(pdf.Pages),
 		ProcessedPages:   len(pdf.Pages),
-		ExtractionMethod: "equity_statement",
+		ExtractionMethod: EquityStatementMethod,
 		TargetHost:       "local",
 	}
 	for pi, pg := range pdf.Pages {

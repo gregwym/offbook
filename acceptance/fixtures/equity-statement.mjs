@@ -14,7 +14,7 @@ function row(cells) {
   return cells
 }
 
-function lines() {
+function lines(stock) {
   return [
     'Example Holder Account Summary',
     'Summary Period: 01-Jan-2025 to 31-Dec-2025',
@@ -28,7 +28,7 @@ function lines() {
     row({ 0: '10-Mar-2025', 1: 'Cash Transfer In', 2: 'Participant', 3: '$90.00' }),
     row({ 0: '11-Mar-2025', 1: 'Transfer out', 2: 'Participant', 3: '$-90.00' }),
     row({ 0: '31-Dec-2025', 1: 'Closing Value', 3: '$0.00', 7: '$0.00' }),
-    row({ 0: 'Stock: ACME - NYSE' }),
+    row({ 0: `Stock: ${stock} - NYSE` }),
     row({ 0: '01-Jan-2025', 1: 'Opening Value', 3: '$0.00', 4: '0.000000', 5: '$50.00', 6: '$0.00', 7: '$0.00' }),
     row({ 0: '10-Mar-2025', 1: 'Dividend (Cash)', 2: 'Participant', 3: '$100.00' }),
     row({ 0: '10-Mar-2025', 1: 'IRS Nonresident Alien Withholding', 2: 'Participant', 3: '$-10.00' }),
@@ -43,10 +43,10 @@ function escapePDF(text) {
   return String(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
 }
 
-export function syntheticEquityStatementPDF() {
+export function syntheticEquityStatementPDF(stock = 'ACME') {
   const content = []
   let y = 740
-  for (const line of lines()) {
+  for (const line of lines(stock)) {
     if (typeof line === 'string') {
       content.push(`BT /F1 10 Tf 1 0 0 1 36 ${y} Tm (${escapePDF(line)}) Tj ET`)
     } else {

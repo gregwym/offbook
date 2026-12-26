@@ -103,10 +103,9 @@ type ImportResult struct {
 	Positions      []PositionPreview `json:"positions,omitempty"`
 	Absent         []AbsentHolding   `json:"absent,omitempty"`
 	ClosingBalance *BalancePreview   `json:"closing_balance,omitempty"`
-	// Assets lists each security named by the statement, its resolved symbol
-	// and whether it matched a holding already in this account. AccountAssets
-	// are the account's current holdings the preview offers for an unmatched
-	// symbol.
+	// Assets lists each security that an equity plan statement names and the
+	// asset it is booked to. AccountAssets are the holdings the owner can pick
+	// from instead.
 	Assets        []ImportAssetPreview `json:"assets,omitempty"`
 	AccountAssets []AccountAssetChoice `json:"account_assets,omitempty"`
 	// NotListed are the entries a card statement does not list.
@@ -172,28 +171,19 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err != nil {
 		return nil, err
 	}
-	// Match the statement's securities against the holdings this account
-	// already has before validating rows and holdings, so both use the same
-	// asset (a statement that prints a company name still maps to the ticker
-	// the account holds). An explicit owner choice from the preview wins.
-	var assetViews []ImportAssetPreview
-	var accountAssets []AccountAssetChoice
-	if model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
-		resolvedRows, resolvedPositions, views, choices, rerr := s.resolveStatementAssets(ctx, a, ext.Rows, ext.Positions, s.review.Symbols)
-		if rerr != nil {
-			return nil, rerr
-		}
-		cp := *ext
-		cp.Rows, cp.Positions = resolvedRows, resolvedPositions
-		ext = &cp
-		assetViews = views
-		if len(views) > 0 {
-			accountAssets = choices
-		}
-	}
 	b, err := readBook(ctx, s.db, uid, aid, commit)
 	if err != nil {
 		return nil, err
+	}
+	// An equity plan statement can name a company instead of a ticker.
+	printed := ext.Rows
+	var assetViews []ImportAssetPreview
+	var accountAssets []AccountAssetChoice
+	if ext.Statement != nil && ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod &&
+		model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
+		if ext, assetViews, accountAssets, err = s.resolveStatementAssets(ctx, a, ext, b); err != nil {
+			return nil, err
+		}
 	}
 	source := ext.Source
 	if source == "" {
@@ -615,6 +605,14 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
+	if len(assetViews) > 0 {
+		r.receipt.Assets = map[string]int64{}
+		for i, row := range printed {
+			if row.Symbol != "" && lines[i].row.Valid() {
+				r.receipt.Assets[row.Symbol] = lines[i].asset
+			}
+		}
+	}
 	if period != nil && period.proven {
 		r.receipt.Covers = period
 	}
