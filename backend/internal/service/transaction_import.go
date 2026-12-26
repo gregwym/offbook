@@ -178,11 +178,10 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err != nil {
 		return nil, err
 	}
-	// An equity plan statement can name a company instead of a ticker.
+	// A stock plan statement can name a company instead of a ticker.
 	var assetViews []ImportAssetPreview
 	var accountAssets []AccountAssetChoice
-	if ext.Statement != nil && ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod &&
-		model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
+	if len(statementSecurities(ext)) > 0 && model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
 		if ext, assetViews, accountAssets, err = s.resolveStatementAssets(ctx, a, ext, b); err != nil {
 			return nil, err
 		}
@@ -457,6 +456,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 	}
+	var whole []int // early lines that the statement's own opening covers
 	for _, i := range rest {
 		l := &lines[i]
 		if period == nil && opt.Matches[l.row.Line] > 0 && l.result.Match == 0 {
@@ -479,6 +479,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		rr.Early = opening != nil && beforeDay(row.Date, anchor)
 		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
 		rr.Early = rr.Early || sameDay
+		if rr.Early && len(rr.Candidates) == 0 && restates(lines, l.asset, anchor) {
+			whole = append(whole, i)
+			rr.Status = ImportNew
+			continue
+		}
 		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
 			rr.Error = "Check the matching entry or cutoff"
@@ -548,6 +553,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.result = legs[i].result
 		if t := b.row(l.result.Match); t != nil && t.Kind == model.KindTradeLeg {
 			l.evidence.CashTransactionID = t.TransferPairID
+		}
+	}
+	for _, i := range whole {
+		// The opening that this import corrects already leaves them out.
+		if rr := &lines[i].result; rr.Status == ImportNew && !slices.Contains(opt.Excluded, rr.Line) {
+			rr.Early = false
 		}
 	}
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {

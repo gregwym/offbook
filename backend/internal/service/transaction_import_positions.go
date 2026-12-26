@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -91,7 +90,7 @@ var errAmbiguousAsset = errors.New("more than one asset uses this symbol; add it
 // far. It may be that coin or a share.
 var errKindNeeded = errors.New("this symbol is also a cryptocurrency; add an Asset kind column with equity or crypto")
 
-// ImportAssetPreview is one security named by an equity plan statement and the
+// ImportAssetPreview is one security named by a stock plan statement and the
 // asset its rows and holdings are booked to.
 type ImportAssetPreview struct {
 	Source      string      `json:"source"`
@@ -119,36 +118,18 @@ type AccountAssetChoice struct {
 	Name   string `json:"name,omitempty"`
 }
 
-// assetNameSuffixes are legal forms and share wording that one source prints
-// and another leaves out. Words that tell companies apart do not belong here.
-var assetNameSuffixes = []string{
-	"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
-	"class", "common", "stock", "shares",
-}
-
-func assetNameKey(s string) string {
-	fields := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	if len(fields) > 1 && fields[0] == "the" {
-		fields = fields[1:]
-	}
-	for len(fields) > 1 && slices.Contains(assetNameSuffixes, fields[len(fields)-1]) {
-		fields = fields[:len(fields)-1]
-	}
-	return strings.Join(fields, " ")
-}
-
 // matchHeldAssets lists the holdings that a printed security can be. A printed
 // ticker is only that ticker. A label without one can be a ticker or a name.
 func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
 	named := symbol == ingestion.SymbolFromName(name)
-	key := assetNameKey(name)
+	key := ingestion.AssetNameKey(name)
 	var out []model.Asset
 	for _, a := range held {
 		if a.Kind != model.AssetKindEquity {
 			continue
 		}
 		display := value(a.DisplayName)
-		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && assetNameKey(display) == key
+		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && ingestion.AssetNameKey(display) == key
 		if strings.EqualFold(a.Symbol, symbol) || sameName {
 			out = append(out, a)
 		}
@@ -189,6 +170,24 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 	return 0
 }
 
+// statementSecurities are the securities whose asset the account decides: all
+// of a local reading, and those that an AI reading names without a ticker.
+func statementSecurities(ext *ingestion.Extraction) []ingestion.ParsedPosition {
+	if ext.Statement == nil {
+		return nil
+	}
+	if ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod {
+		return ext.Positions
+	}
+	var out []ingestion.ParsedPosition
+	for _, r := range ext.Rows {
+		if r.Security != "" && !slices.ContainsFunc(out, func(p ingestion.ParsedPosition) bool { return p.Symbol == r.Symbol }) {
+			out = append(out, ingestion.ParsedPosition{Symbol: r.Symbol, Name: r.Security, AssetKind: model.AssetKindEquity})
+		}
+	}
+	return out
+}
+
 // resolveStatementAssets gives every security that an equity plan statement
 // names one asset, for its new rows and its holding alike. In order: what the
 // entries that this statement repeats are booked to, the owner's choice, the
@@ -205,7 +204,7 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 	targets := map[string]target{}
 	out := *ext
 	out.Rows, out.Positions = slices.Clone(ext.Rows), slices.Clone(ext.Positions)
-	for _, p := range ext.Positions {
+	for _, p := range statementSecurities(ext) {
 		if _, done := targets[p.Symbol]; done || !p.Valid() {
 			continue
 		}
@@ -466,6 +465,11 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 			for _, row := range res.Rows {
 				if row.Status == ImportNew && row.Symbol == p.Symbol && !beforeDay(p.AsOf, row.Date) {
 					fold = fold.Add(row.Amount)
+				}
+			}
+			for _, v := range res.Changes {
+				if v.AssetID == assetID && v.Blocked == "" {
+					fold = fold.Add(v.through(p.AsOf))
 				}
 			}
 			eff := statementEffect(fold, p.Quantity)

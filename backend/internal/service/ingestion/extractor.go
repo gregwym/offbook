@@ -160,11 +160,13 @@ type StatementMetadata struct {
 	Balances           []StatementBalance  `json:"balances,omitempty"`
 	CreditCard         *CreditCardMetadata `json:"credit_card,omitempty"`
 	Issues             []StatementIssue    `json:"issues,omitempty"`
-	ImageOnlyPages     []int               `json:"image_only_pages,omitempty"`
-	ExtractionMethod   string              `json:"extraction_method,omitempty"`
-	TargetHost         string              `json:"target_host,omitempty"`
-	Model              string              `json:"model,omitempty"`
-	Effort             string              `json:"effort,omitempty"`
+	// ShareTables are the activity tables of a stock plan statement.
+	ShareTables      []ShareTable `json:"share_tables,omitempty"`
+	ImageOnlyPages   []int        `json:"image_only_pages,omitempty"`
+	ExtractionMethod string       `json:"extraction_method,omitempty"`
+	TargetHost       string       `json:"target_host,omitempty"`
+	Model            string       `json:"model,omitempty"`
+	Effort           string       `json:"effort,omitempty"`
 }
 
 // Extractor turns a Document into a neutral Extraction. The deterministic CSV

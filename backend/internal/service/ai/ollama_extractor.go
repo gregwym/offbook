@@ -102,6 +102,8 @@ func ollamaExtractSchema() map[string]any {
 						"balance_after": str,
 						"activity":      str, "symbol": str, "asset_kind": str, "quantity": str,
 						"currency": str, "reference": str,
+						"table": str, "security": str, "released": str, "withheld": str, "sold": str, "kept": str,
+						"proceeds": str, "fees": str, "paid_out": str,
 					},
 					"required": []string{"date", "amount", "description", "confidence", "page", "source_text", "source_locator"},
 				},
@@ -129,7 +131,7 @@ func ollamaExtractSchema() map[string]any {
 					"type": "object",
 					"properties": map[string]any{
 						"symbol": str, "name": str, "asset_kind": str, "quantity": str,
-						"price": str, "value": str, "as_of": str, "confidence": num,
+						"price": str, "value": str, "as_of": str, "unvested": str, "confidence": num,
 					},
 				},
 			},

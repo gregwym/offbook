@@ -53,6 +53,11 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 	note := func(page int, format string, args ...any) {
 		notices = append(notices, StatementIssue{Code: "unbalanced", Page: page, Message: fmt.Sprintf(format, args...)})
 	}
+	// The balances of a stock plan statement include the value of its shares.
+	if len(st.ShareTables) > 0 {
+		checkShares(ext, note)
+		return true, notices
+	}
 	// figure reads one printed amount. An unreadable one is itself a notice.
 	figure := func(name, printed string) (decimal.Decimal, bool) {
 		if strings.TrimSpace(printed) == "" {

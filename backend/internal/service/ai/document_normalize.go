@@ -3,6 +3,7 @@ package ai
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,13 +14,21 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
+// inCashTable: the row is a line of a table that lists the cash of a stock plan
+// account.
+func (r extractedRow) inCashTable() bool {
+	return strings.EqualFold(strings.TrimSpace(r.Table), "activity") && strings.TrimSpace(r.Quantity) == "" && strings.TrimSpace(r.Amount) != ""
+}
+
 // buildExtraction converts model JSON into the neutral, deterministically
 // re-validated extraction. When local PDF facts or structured page metadata
 // are present it also runs source checks and lists what they noticed.
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
-	for i, r := range parsed.Rows {
-		row := ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence)
+	var shares []ingestion.ShareLine
+	cashTable := slices.ContainsFunc(parsed.Rows, extractedRow.inCashTable)
+	for _, r := range parsed.Rows {
+		row := ingestion.NewRow(len(ext.Rows)+1, r.Date, r.Amount, r.Description, r.Confidence)
 		row.Reference = r.Reference
 		row.Currency = r.Currency
 		row.Raw = []string{r.Date, r.Description, r.Amount, r.Symbol, r.Quantity, r.Activity, r.Reference, r.Currency, r.AssetKind}
@@ -33,12 +42,25 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 				row.PostedDate = t
 			}
 		}
+		if line, ok := ingestion.NewShareLine(row, r.Activity, r.Symbol, r.Quantity, r.Amount, r.ShareFacts); ok {
+			shares = append(shares, line)
+			continue
+		}
+		if cashTable && r.Table != "" && !r.inCashTable() {
+			continue // it only explains money that the cash table lists
+		}
 		ext.Rows = append(ext.Rows, ingestion.WithActivity(row, r.Activity, r.Symbol, r.AssetKind, r.Quantity, r.Amount, r.Description))
 	}
 	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
 	for i, p := range parsed.Positions {
-		ext.Positions = append(ext.Positions, ingestion.NewPosition(
-			i+1, p.Symbol, p.Name, p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence))
+		if len(shares) > 0 && strings.TrimSpace(p.Symbol) == "" {
+			p.Symbol = ingestion.SymbolFromName(p.Name)
+		}
+		held := ingestion.NewPosition(i+1, p.Symbol, p.Name, p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence)
+		ext.Positions = append(ext.Positions, held)
+		if units, err := decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(p.Unvested), ",", "")); err == nil && held.Valid() && !units.IsNegative() {
+			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: held.Symbol, Name: held.Name, VestedQuantity: held.Quantity, UnvestedQuantity: units, AsOf: held.AsOf})
+		}
 	}
 	if bal, at, ok := ingestion.ParseClosingBalance(parsed.ClosingBalance, parsed.StatementDate); ok {
 		ext.ClosingBalance, ext.ClosingBalanceAt = &bal, &at
@@ -47,6 +69,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	track := doc.PDF != nil || method != "" || len(parsed.Pages) > 0 || len(parsed.Balances) > 0 ||
 		parsed.Statement.Institution != "" || parsed.Statement.AccountLastFour != "" || parsed.Summary.Closing != ""
 	if !track {
+		ext.MergeShares(shares)
 		return ext, nil
 	}
 
@@ -138,8 +161,14 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	sortPages(meta.Pages)
 
 	// Every row needs a source page.
+	read := make([]*ingestion.ParsedRow, 0, len(parsed.Rows))
 	for i := range ext.Rows {
-		r := &ext.Rows[i]
+		read = append(read, &ext.Rows[i])
+	}
+	for i := range shares {
+		read = append(read, &shares[i].Row)
+	}
+	for _, r := range read {
 		if r.Page == 0 && pageCount == 1 {
 			r.Page = 1
 		}
@@ -174,8 +203,12 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	// Verify the row count each page declares against what was actually
 	// extracted for that page.
 	actualRows := map[int]int{}
-	for _, r := range ext.Rows {
-		actualRows[r.Page]++
+	for _, r := range parsed.Rows {
+		page := r.Page
+		if page == 0 && pageCount == 1 {
+			page = 1
+		}
+		actualRows[page]++
 	}
 	for _, p := range meta.Pages {
 		actual := actualRows[p.Page]
@@ -200,6 +233,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 	ext.Statement = meta
+	ext.MergeShares(shares)
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil

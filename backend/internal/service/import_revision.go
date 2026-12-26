@@ -112,6 +112,20 @@ func beforeDay(a, b time.Time) bool {
 	return a.UTC().Format(time.DateOnly) < b.UTC().Format(time.DateOnly)
 }
 
+// restates reports whether a file prints both an opening of the asset from
+// before this day and a closing. Its entries of that day and earlier are then
+// checked by planOpening as a whole, so none is a question of its own.
+func restates(lines []importLine, asset int64, day time.Time) bool {
+	var opening, closing bool
+	for i := range lines {
+		if l := &lines[i]; l.asset == asset && l.row.Valid() {
+			opening = opening || l.row.Activity == "opening" && beforeDay(l.row.Date, day)
+			closing = closing || l.row.Activity == "closing"
+		}
+	}
+	return opening && closing
+}
+
 // Moving already-covered activity out of the opening and correcting a proven
 // amount are independent. Only their combined change reaches a later close.
 func (b accountBook) planOpening(asset int64, lines []importLine, review ImportReview) *OpeningChange {
@@ -122,7 +136,7 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 	v := &OpeningChange{Revision: revision(*o), AssetID: asset, Start: o.TransactionDate, Anchor: anchor}
 	var proof, closing *importLine
 	var covered, added []model.Transaction
-	var uncertain bool
+	var uncertain, unverified bool
 	for i := range lines {
 		l := &lines[i]
 		if l.asset != asset {
@@ -211,9 +225,7 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 		if uncertain || beforeDay(v.Start, proof.row.Date) {
 			v.Blocked = "Resolve incomplete activity before revising this opening"
 		}
-		if beforeDay(proof.row.Date, o.TransactionDate) && !review.Complete {
-			v.Blocked = "Verify the entire interval back to this opening"
-		}
+		unverified = beforeDay(proof.row.Date, o.TransactionDate) && !review.Complete
 		for _, r := range b.Reports {
 			if r.AssetID == asset && r.ReportKind == "opening" && r.AsOf.Equal(proof.row.Date) && !r.ObservedQuantity.Equal(proof.row.Amount) {
 				v.Blocked = "Conflicting dated opening reports"
@@ -256,12 +268,19 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 		}
 		if !projected.Equal(closing.row.Amount) {
 			v.Blocked = "Opening and posted entries do not explain the closing report"
+		} else if !beforeDay(closing.row.Date, anchor) || v.Proposed.Equal(v.Current) {
+			// The file itself explains every share or cent from its opening to
+			// its closing, and it reaches the entries that were there before.
+			unverified = false
 		}
+	}
+	if unverified && v.Blocked == "" {
+		v.Blocked = "Verify the entire interval back to this opening"
 	}
 	if v.Blocked != "" {
 		for i := range lines {
 			l := &lines[i]
-			depends := beforeDay(l.row.Date, anchor) && !slices.Contains(review.Excluded, l.row.Line)
+			depends := (beforeDay(l.row.Date, anchor) || restates(lines, asset, anchor) && !beforeDay(anchor, l.row.Date)) && !slices.Contains(review.Excluded, l.row.Line)
 			if derive && !beforeDay(l.row.Date, v.Start) && !beforeDay(closing.row.Date, l.row.Date) {
 				depends = true
 			}
@@ -277,6 +296,18 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 func (v OpeningChange) changed() bool {
 	return !v.Before.Equal(v.After) || !v.Start.Equal(v.Day) ||
 		slices.ContainsFunc(v.Adjustments, func(a AdjustmentChange) bool { return !a.Before.Equal(a.After) })
+}
+
+// through is how much the change moves what was held at the end of a day. An
+// opening counts for every day.
+func (v OpeningChange) through(day time.Time) decimal.Decimal {
+	moved := v.After.Sub(v.Before)
+	for _, a := range v.Adjustments {
+		if !beforeDay(day, a.Day) {
+			moved = moved.Add(a.After.Sub(a.Before))
+		}
+	}
+	return moved
 }
 
 func (b accountBook) effects(v *OpeningChange, added []model.Transaction, review ImportReview) {

@@ -161,12 +161,17 @@ type shareBook struct {
 
 func newShareBook(t *testing.T, now time.Time) *shareBook {
 	t.Helper()
+	return newShareBookOf(t, now, portfolioSecurity("st-stock", "STKTOTAL", "equity"), portfolioHolding("sharetotal-account", "st-stock", 100, 10, 1000))
+}
+
+// newShareBookOf is synced once, with what the bank reports then.
+func newShareBookOf(t *testing.T, now time.Time, security, holding map[string]any, reported ...map[string]any) *shareBook {
+	t.Helper()
 	db := openPlaidTestDB(t)
 	ctx := t.Context()
 	uid := seedPlaidTestUser(t, db)
-	f := newPortfolioOpeningFixture(t, db, uid, "sharetotal", now,
-		[]map[string]any{portfolioSecurity("st-stock", "STKTOTAL", "equity")},
-		[]map[string]any{portfolioHolding("sharetotal-account", "st-stock", 100, 10, 1000)})
+	f := newPortfolioOpeningFixture(t, db, uid, "sharetotal", now, []map[string]any{security}, []map[string]any{holding})
+	f.setTransactions(reported...)
 	t.Cleanup(func() {
 		for _, table := range []string{"source_records", "account_balance_observations", "positions", "transactions"} {
 			if err := db.Exec("DELETE FROM "+table+" WHERE user_id = ?", uid).Error; err != nil {
@@ -182,7 +187,7 @@ func newShareBook(t *testing.T, now time.Time) *shareBook {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stock, err := assets.GetBySymbolKind(ctx, "STKTOTAL", model.AssetKindEquity)
+	stock, err := assets.GetBySymbolKind(ctx, security["ticker_symbol"].(string), model.AssetKindEquity)
 	if err != nil {
 		t.Fatal(err)
 	}

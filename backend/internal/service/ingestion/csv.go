@@ -85,9 +85,12 @@ var dateLayouts = []string{
 
 // ParsedRow is one neutral, validated (or errored) statement line.
 type ParsedRow struct {
-	Currency  string           `json:"currency,omitempty"`
-	Activity  string           `json:"activity,omitempty"`
-	Symbol    string           `json:"symbol,omitempty"`
+	Currency string `json:"currency,omitempty"`
+	Activity string `json:"activity,omitempty"`
+	Symbol   string `json:"symbol,omitempty"`
+	// Security is the name that Symbol was made from, when the statement prints
+	// no ticker.
+	Security  string           `json:"security,omitempty"`
 	AssetKind string           `json:"asset_kind,omitempty"`
 	Reference string           `json:"reference,omitempty"`
 	Cash      *decimal.Decimal `json:"cash,omitempty"`

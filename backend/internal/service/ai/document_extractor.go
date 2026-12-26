@@ -32,6 +32,8 @@ type extractedRow struct {
 	SourceLocator string   `json:"source_locator"`
 	MemoLines     []string `json:"memo_lines"`
 	BalanceAfter  string   `json:"balance_after"`
+	// What a line of a stock plan statement prints about shares.
+	ingestion.ShareFacts
 }
 
 type documentStatement struct {
@@ -100,5 +102,6 @@ type extractedPosition struct {
 	Price      string  `json:"price"`
 	Value      string  `json:"value"`
 	AsOf       string  `json:"as_of"`
+	Unvested   string  `json:"unvested"` // share units that are not shares yet
 	Confidence float64 `json:"confidence"`
 }
