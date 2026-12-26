@@ -24,13 +24,15 @@ type VestingKey struct {
 type VestingTimeline struct {
 	Records   map[VestingKey][]model.HoldingVestingEvidence
 	StockPlan map[int64]bool
-	// sources lists the current reports that map to a target asset.
+	// sources lists the current reports that map to a target asset, each with
+	// its own evidence.
 	sources map[VestingKey][]vestingSource
 }
 
 // vestingSource is a reported quantity with the evidence that covers it.
 type vestingSource struct {
 	quantity decimal.Decimal
+	asOf     time.Time
 	records  []model.HoldingVestingEvidence
 }
 
@@ -188,7 +190,7 @@ func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, 
 	partial := false
 	var reasons []string
 	for _, source := range t.sources[key] {
-		split := ApplyVesting(source.quantity, stockPlan, source.records, at)
+		split := ApplyVesting(source.quantity, stockPlan, source.records, source.asOf)
 		sum.CountedQuantity = sum.CountedQuantity.Add(split.CountedQuantity)
 		sum.UnvestedQuantity = sum.UnvestedQuantity.Add(split.UnvestedQuantity)
 		sum.UnknownQuantity = sum.UnknownQuantity.Add(split.UnknownQuantity)
@@ -243,53 +245,41 @@ func LoadVestingTimeline(ctx context.Context, db *gorm.DB, accounts AccountSet) 
 	}
 	var links []struct {
 		model.HoldingVestingEvidence
-		SourceAssetID int64
-		TargetID      *int64
+		TargetID                *int64
+		ConfirmedQuantity       *decimal.Decimal
+		ConfirmedVestedQuantity *decimal.Decimal
+		ConfirmedAsOf           *time.Time
 	}
 	condition, value = accounts.where("h.user_id", "h.account_id")
-	if err := db.WithContext(ctx).Raw(`SELECT h.user_id, h.account_id, h.source_asset_id, h.target_id, h.as_of, h.quantity,
-		h.vested_quantity, h.unvested_quantity, h.unknown_quantity, h.vesting_state AS state, h.vesting_reason AS reason
+	if err := db.WithContext(ctx).Raw(`SELECT h.user_id, h.account_id, h.target_id, h.as_of, h.quantity,
+		h.vested_quantity, h.unvested_quantity, h.unknown_quantity, h.vesting_state AS state, h.vesting_reason AS reason,
+		h.confirmed_quantity, h.confirmed_vested_quantity, h.confirmed_as_of
 		FROM (`+HoldingLinksSQL+`) h WHERE `+condition+` ORDER BY h.id`, value).Scan(&links).Error; err != nil {
 		return out, err
-	}
-	// Several securities can share one asset, whose evidence adds them up. It
-	// applies while they all map together. Once they are matched apart, only the
-	// current report of each still has its own split.
-	type match struct {
-		source VestingKey
-		target int64
-	}
-	reports, together := map[VestingKey]int{}, map[match]int{}
-	quantities := map[match]decimal.Decimal{}
-	for _, link := range links {
-		source := VestingKey{AccountID: link.AccountID, AssetID: link.SourceAssetID}
-		reports[source]++
-		if link.TargetID != nil && link.Quantity != nil {
-			m := match{source, *link.TargetID}
-			together[m]++
-			quantities[m] = quantities[m].Add(*link.Quantity)
-		}
 	}
 	for _, link := range links {
 		if link.TargetID == nil || link.Quantity == nil {
 			continue
 		}
-		source := VestingKey{AccountID: link.AccountID, AssetID: link.SourceAssetID}
-		target, m := VestingKey{AccountID: link.AccountID, AssetID: *link.TargetID}, match{source, *link.TargetID}
-		if together[m] == reports[source] {
-			if quantity, ok := quantities[m]; ok {
-				out.sources[target] = append(out.sources[target], vestingSource{quantity: quantity, records: out.Records[source]})
-				delete(quantities, m)
-			}
-			continue
-		}
-		var records []model.HoldingVestingEvidence
+		source := vestingSource{quantity: *link.Quantity, asOf: link.AsOf}
 		if link.State != "" {
-			records = append(records, link.HoldingVestingEvidence)
+			source.records = SourceVesting(link.HoldingVestingEvidence, link.ConfirmedQuantity, link.ConfirmedVestedQuantity, link.ConfirmedAsOf)
 		}
-		out.sources[target] = append(out.sources[target], vestingSource{quantity: *link.Quantity, records: records})
+		target := VestingKey{AccountID: link.AccountID, AssetID: *link.TargetID}
+		out.sources[target] = append(out.sources[target], source)
 	}
 	return out, nil
+}
+
+// SourceVesting is the evidence of one reported source: its current report and
+// the last complete split it confirmed, which ApplyVesting falls back to. The
+// current report comes first, so it wins when both have the same time.
+func SourceVesting(current model.HoldingVestingEvidence, quantity, vested *decimal.Decimal, asOf *time.Time) []model.HoldingVestingEvidence {
+	records := []model.HoldingVestingEvidence{current}
+	if quantity != nil && vested != nil && asOf != nil {
+		records = append(records, model.HoldingVestingEvidence{AsOf: *asOf, Quantity: quantity, VestedQuantity: vested, State: model.VestingComplete})
+	}
+	return records
 }
 
 // RecordHoldingVestingEvidence appends or updates the evidence learned at its

@@ -24,7 +24,6 @@ type HoldingSource struct {
 	Quantity      *decimal.Decimal `json:"quantity"`
 	Ledger        *decimal.Decimal `json:"ledger"`
 	Parts         json.RawMessage  `json:"parts" gorm:"type:jsonb"`
-	SourceAssetID int64            `json:"-"`
 	// Vesting evidence from the current report, if any.
 	VestedQuantity   *decimal.Decimal `json:"vested_quantity,omitempty"`
 	UnvestedQuantity *decimal.Decimal `json:"unvested_quantity,omitempty"`
@@ -55,8 +54,9 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 	}
 	err := s.db.WithContext(ctx).Raw(`
  SELECT h.id,h.symbol,h.security_name,h.as_of,CASE WHEN NOT h.ambiguous THEN h.source_asset_id END AS automatic_id,
- h.source_asset_id,h.chosen_asset_id,h.target_id,h.quantity,h.parts,p.quantity AS ledger,
- h.vested_quantity,h.unvested_quantity,h.unknown_quantity,h.vested_value,h.vesting_state,h.vesting_reason,h.stock_plan
+ h.chosen_asset_id,h.target_id,h.quantity,h.parts,p.quantity AS ledger,
+ h.vested_quantity,h.unvested_quantity,h.unknown_quantity,h.vested_value,h.vesting_state,h.vesting_reason,h.stock_plan,
+ h.confirmed_vested_quantity AS last_vested_quantity,h.confirmed_as_of AS last_vesting_as_of
  FROM (`+repository.HoldingLinksSQL+`) h
  LEFT JOIN positions p ON p.user_id=h.user_id AND p.account_id=h.account_id AND p.asset_id=h.target_id AND p.deleted_at IS NULL
  WHERE h.user_id=? AND h.account_id=? ORDER BY h.symbol,h.id`, userID, accountID).Scan(&rows).Error
@@ -64,25 +64,8 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 		return nil, err
 	}
 	for i := range rows {
-		source := &rows[i]
-		if source.VestingState == "" || source.VestingState == model.VestingComplete || source.SourceAssetID == 0 {
-			continue
-		}
-		var previous struct {
-			VestedQuantity decimal.Decimal
-			AsOf           time.Time
-		}
-		err := s.db.WithContext(ctx).Raw(`
-			SELECT vested_quantity, as_of FROM holding_vesting_evidence
-			WHERE user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid'
-			  AND state = 'complete' AND vested_quantity IS NOT NULL AND as_of < ?
-			ORDER BY as_of DESC, id DESC LIMIT 1`, userID, accountID, source.SourceAssetID, source.AsOf).Scan(&previous).Error
-		if err != nil {
-			return nil, err
-		}
-		if !previous.AsOf.IsZero() {
-			vested, asOf := previous.VestedQuantity, previous.AsOf.UTC()
-			source.LastVestedQuantity, source.LastVestingAsOf = &vested, &asOf
+		if source := &rows[i]; source.VestingState == "" || source.VestingState == model.VestingComplete {
+			source.LastVestedQuantity, source.LastVestingAsOf = nil, nil
 		}
 	}
 	var old []HoldingSource

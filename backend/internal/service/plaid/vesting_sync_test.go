@@ -318,8 +318,9 @@ func TestVestingSyncMissingFields(t *testing.T) {
 		t.Fatalf("evidence rows = %d, want 2: %+v", len(evidence), evidence)
 	}
 	latest := evidence[len(evidence)-1]
-	if latest.State != model.VestingUnknown || latest.Reason != "Vesting details missing from this report" ||
-		latest.Quantity == nil || latest.Quantity.String() != "100" || latest.VestedQuantity != nil {
+	if latest.State != model.VestingPartial || latest.Reason != "Vesting details missing from this report" ||
+		latest.Quantity == nil || latest.Quantity.String() != "100" || latest.VestedQuantity == nil || latest.VestedQuantity.String() != "40" ||
+		latest.UnvestedQuantity != nil || latest.UnknownQuantity == nil || latest.UnknownQuantity.String() != "60" {
 		t.Fatalf("missing report evidence = %+v", latest)
 	}
 	second, err := detail.OwnerDetail(ctx, uid, acct.ID)
@@ -565,6 +566,22 @@ func (l vestingLots) choose(lot int, target int64) {
 	}
 }
 
+// other adds an unrelated asset at $10 to match a lot to.
+func (l vestingLots) other() int64 {
+	l.t.Helper()
+	name := "Synthetic other share"
+	other := &model.Asset{Symbol: "OTHER" + strings.ToUpper(l.prefix), Kind: model.AssetKindEquity, DisplayName: &name, Precision: 4}
+	if err := l.db.Create(other).Error; err != nil {
+		l.t.Fatal(err)
+	}
+	if err := repository.NewPriceRepository(l.db).Insert(l.t.Context(), &model.Price{
+		AssetID: other.ID, QuoteAssetID: testutil.LookupUSDAssetID(l.t, l.db), AsOf: time.Date(2026, 5, 10, 11, 0, 0, 0, time.UTC), Price: decimal.NewFromInt(10), Source: "test",
+	}); err != nil {
+		l.t.Fatal(err)
+	}
+	return other.ID
+}
+
 // closed describes the past days of net worth and of the investment report.
 func (l vestingLots) closed(first time.Time) string {
 	l.t.Helper()
@@ -656,7 +673,7 @@ func TestVestingMappingKeepsClosedDays(t *testing.T) {
 func TestVestingLotsOfOneAsset(t *testing.T) {
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
 
-	t.Run("a report without vesting keeps the last confirmed units", func(t *testing.T) {
+	t.Run("reports without vesting keep each lot's last confirmed units", func(t *testing.T) {
 		l := newVestingLots(t, "lotgone", now, true)
 		if l.link(1).SourceAssetID != l.link(2).SourceAssetID {
 			t.Fatal("the lots do not share an asset")
@@ -666,33 +683,64 @@ func TestVestingLotsOfOneAsset(t *testing.T) {
 		if err := l.sync(now.Add(24 * time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		l.balance("700", false)
+		before := l.closed(now)
+		check := func(when string) {
+			t.Helper()
+			l.balance("700", false)
+			if after := l.closed(now); after != before {
+				t.Errorf("closed days %s:\n%s\nbefore:\n%s", when, after, before)
+			}
+			owner, err := l.detail.OwnerDetail(t.Context(), l.userID, l.account)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := map[int64]string{}
+			for _, source := range owner.HoldingSources {
+				if source.VestingState != model.VestingUnknown || source.LastVestedQuantity == nil || source.LastVestingAsOf == nil || !source.LastVestingAsOf.Equal(now) {
+					t.Fatalf("source %s = %+v", when, source)
+				}
+				last[source.ID] = source.LastVestedQuantity.String()
+			}
+			if len(last) != 2 || last[l.link(1).ID] != "40" || last[l.link(2).ID] != "30" {
+				t.Errorf("last confirmed vesting %s = %v, want 40 and 30", when, last)
+			}
+		}
+		check("without the fields")
+		l.choose(2, l.other())
+		check("after matching one lot apart")
+		if err := l.sync(now.Add(48 * time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		check("after another sync without the fields")
+		l.choose(2, 0)
+		check("after undoing the match")
 	})
 
 	t.Run("lots matched apart keep their own split", func(t *testing.T) {
 		l := newVestingLots(t, "lotapart", now, true)
 		before := l.closed(now)
-		name := "Synthetic other share"
-		other := &model.Asset{Symbol: "LOTOTHER", Kind: model.AssetKindEquity, DisplayName: &name, Precision: 4}
-		if err := l.db.Create(other).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := repository.NewPriceRepository(l.db).Insert(t.Context(), &model.Price{
-			AssetID: other.ID, QuoteAssetID: testutil.LookupUSDAssetID(t, l.db), AsOf: now.Add(-time.Hour), Price: decimal.NewFromInt(10), Source: "test",
-		}); err != nil {
-			t.Fatal(err)
-		}
-		l.choose(2, other.ID)
+		l.choose(2, l.other())
 		l.balance("700", true)
 		if after := l.closed(now); after != before {
 			t.Errorf("closed days after the match:\n%s\nbefore:\n%s", after, before)
 		}
 	})
 
-	t.Run("a lot without fields next to one that has them is unknown from the start", func(t *testing.T) {
+	t.Run("a lot without fields next to one that has them keeps only what it confirmed", func(t *testing.T) {
 		l := newVestingLots(t, "lotmixed", now, true)
-		for day := 1; day <= 2; day++ {
-			l.setHoldings(l.row(1, 40), l.row(2, nil))
+		l.setHoldings(l.row(1, 40), l.row(2, nil))
+		if err := l.sync(now.Add(24 * time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		l.balance("700", false)
+		if days := l.closed(now); !strings.Contains(days, "2026-05-11 700 false") {
+			t.Errorf("closed days:\n%s", days)
+		}
+		// Another quantity has no confirmed split, from the first report on.
+		resized := l.row(2, nil)
+		resized["quantity"], resized["institution_value"] = 120, 1200
+		l.setHoldings(l.row(1, 40), resized)
+		for day := 2; day <= 3; day++ {
 			if err := l.sync(now.Add(time.Duration(day) * 24 * time.Hour)); err != nil {
 				t.Fatal(err)
 			}

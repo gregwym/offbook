@@ -34,6 +34,15 @@ type holdingLink struct {
 	VestingState     string
 	VestingReason    string
 	StockPlan        bool
+	ConfirmedVesting
+}
+
+// ConfirmedVesting is the last complete split a source reported. A later report
+// without one keeps it.
+type ConfirmedVesting struct {
+	ConfirmedQuantity       *decimal.Decimal
+	ConfirmedVestedQuantity *decimal.Decimal
+	ConfirmedAsOf           *time.Time
 }
 
 func (holdingLink) TableName() string { return "plaid_holding_links" }
@@ -558,14 +567,35 @@ func storeHoldingLinks(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, 
 				g = &missing
 			}
 		}
+		confirmed := ConfirmedVesting{g.quantity, g.vestedQuantity, &asOf}
+		if g.vestingState != model.VestingComplete || g.quantity == nil {
+			confirmed = ConfirmedVesting{}
+			if err := tx.WithContext(ctx).Raw(`SELECT confirmed_quantity, confirmed_vested_quantity, confirmed_as_of
+				FROM plaid_holding_links WHERE account_id = ? AND security_id = ? AND confirmed_as_of <= ?`, ref.ID, k.securityID, asOf).Scan(&confirmed).Error; err != nil {
+				return err
+			}
+		}
 		byAccount[k.accountID] = append(byAccount[k.accountID], holdingLink{
 			AccountID: ref.ID, PlaidItemID: item.ID, SecurityID: k.securityID, Symbol: SecuritySymbol(sec), SecurityName: sec.Name, SourceAssetID: id,
 			Ambiguous: g.ambiguous, AsOf: asOf, Present: true, Quantity: g.quantity, Parts: g.parts,
 			VestedQuantity: g.vestedQuantity, UnvestedQuantity: g.unvestedQuantity, UnknownQuantity: g.unknownQuantity,
 			VestedValue: g.vestedValue, VestingState: g.vestingState, VestingReason: g.vestingReason, StockPlan: g.stockPlan,
+			ConfirmedVesting: confirmed,
 		})
 		if g.vestingState == "" {
 			continue
+		}
+		// The asset's evidence adds up its sources, so a source without a split
+		// adds its own last confirmed units, as the current holdings do.
+		if g.vestedQuantity == nil && g.unvestedQuantity == nil && g.quantity != nil {
+			split := repository.ApplyVesting(*g.quantity, g.stockPlan, repository.SourceVesting(model.HoldingVestingEvidence{
+				AsOf: asOf, Quantity: g.quantity, State: g.vestingState, Reason: g.vestingReason,
+			}, confirmed.ConfirmedQuantity, confirmed.ConfirmedVestedQuantity, confirmed.ConfirmedAsOf), asOf)
+			if split.CountedQuantity.IsPositive() {
+				kept := *g
+				kept.vestedQuantity, kept.unknownQuantity, kept.vestingState = &split.CountedQuantity, &split.UnknownQuantity, split.State
+				g = &kept
+			}
 		}
 		currency := ""
 		if len(g.rows) > 0 {
@@ -604,7 +634,7 @@ func storeHoldingLinks(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, 
 		}
 		if err := tx.WithContext(ctx).Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "account_id"}, {Name: "security_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"plaid_item_id", "symbol", "security_name", "source_asset_id", "ambiguous", "as_of", "present", "quantity", "parts", "vested_quantity", "unvested_quantity", "unknown_quantity", "vested_value", "vesting_state", "vesting_reason", "stock_plan"}),
+			DoUpdates: clause.AssignmentColumns([]string{"plaid_item_id", "symbol", "security_name", "source_asset_id", "ambiguous", "as_of", "present", "quantity", "parts", "vested_quantity", "unvested_quantity", "unknown_quantity", "vested_value", "vesting_state", "vesting_reason", "stock_plan", "confirmed_quantity", "confirmed_vested_quantity", "confirmed_as_of"}),
 		}).Create(&rows).Error; err != nil {
 			return err
 		}

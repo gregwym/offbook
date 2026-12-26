@@ -764,6 +764,9 @@ Schema version: `000098` (golang-migrate head)
 | `vesting_state` | `text` | NOT NULL | `''::text` |
 | `vesting_reason` | `text` | NOT NULL | `''::text` |
 | `stock_plan` | `boolean` | NOT NULL | `false` |
+| `confirmed_quantity` | `numeric(30,18)` | null |  |
+| `confirmed_vested_quantity` | `numeric(30,18)` | null |  |
+| `confirmed_as_of` | `timestamp with time zone` | null |  |
 
 **Constraints**
 

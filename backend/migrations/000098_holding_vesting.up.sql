@@ -38,4 +38,8 @@ ALTER TABLE plaid_holding_links
     ADD COLUMN vested_value NUMERIC(30, 18),
     ADD COLUMN vesting_state TEXT NOT NULL DEFAULT '',
     ADD COLUMN vesting_reason TEXT NOT NULL DEFAULT '',
-    ADD COLUMN stock_plan BOOLEAN NOT NULL DEFAULT false;
+    ADD COLUMN stock_plan BOOLEAN NOT NULL DEFAULT false,
+    -- The last complete split this source reported, kept while it omits one.
+    ADD COLUMN confirmed_quantity NUMERIC(30, 18),
+    ADD COLUMN confirmed_vested_quantity NUMERIC(30, 18),
+    ADD COLUMN confirmed_as_of TIMESTAMPTZ;
