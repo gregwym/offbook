@@ -123,6 +123,14 @@ type PortfolioHolding struct {
 	Name     string          `json:"name"`
 	Kind     string          `json:"kind"` // see model.AllocationKind
 	Quantity decimal.Decimal `json:"quantity"`
+	// Vested, unvested and unknown vesting quantities are present when the
+	// asset came from a stock plan or reported vesting fields. Quantity stays
+	// the reported total.
+	VestedQuantity         *decimal.Decimal `json:"vested_quantity,omitempty"`
+	UnvestedQuantity       *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	UnknownVestingQuantity *decimal.Decimal `json:"unknown_vesting_quantity,omitempty"`
+	VestingState           string           `json:"vesting_state,omitempty"`
+	VestingReason          string           `json:"vesting_reason,omitempty"`
 	// Price and Value are nil without a price.
 	Price       *decimal.Decimal          `json:"price"`
 	PriceAsOf   *time.Time                `json:"price_as_of"`
@@ -334,6 +342,9 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 		ids = append(ids, e.AssetID)
 	}
 	run.replay = &replay{since: since, last: last, entries: entries, currency: currency}
+	if run.replay.vesting, err = s.repo.VestingTimeline(ctx, repository.Accounts(detailed...)); err != nil {
+		return nil, err
+	}
 	if report.Current {
 		if run.positions, err = s.repo.PortfolioPositions(ctx, repository.Accounts(detailed...)); err != nil {
 			return nil, err
@@ -571,6 +582,19 @@ func (s *DashboardService) portfolioHoldings(run *portfolioRun, prices func(int6
 	slices.SortFunc(keys, compareKeys)
 	index := map[int64]int{}
 	sums := map[int64]*tally{}
+	type assetVesting struct {
+		tracked           bool
+		counted, unvested decimal.Decimal
+		unknown           decimal.Decimal
+		reason            string
+	}
+	vesting := map[int64]*assetVesting{}
+	trackedAsset := map[int64]bool{}
+	for key, split := range run.result.vesting {
+		if split.Tracked {
+			trackedAsset[key.asset] = true
+		}
+	}
 	var total tally
 	for _, key := range keys {
 		units, did := run.result.units[key], run.result.holdings[key]
@@ -590,6 +614,32 @@ func (s *DashboardService) portfolioHoldings(run *portfolioRun, prices func(int6
 		sums[key.asset].add(*did)
 		total.add(*did)
 		h.Quantity = h.Quantity.Add(units)
+		if split, ok := run.result.vesting[key]; ok && split.Tracked {
+			v := vesting[key.asset]
+			if v == nil {
+				v = &assetVesting{tracked: true}
+				vesting[key.asset] = v
+			}
+			v.counted = v.counted.Add(split.CountedQuantity)
+			v.unvested = v.unvested.Add(split.UnvestedQuantity)
+			v.unknown = v.unknown.Add(split.UnknownQuantity)
+			if split.Reason != "" && !strings.Contains(v.reason, split.Reason) {
+				if v.reason == "" {
+					v.reason = split.Reason
+				} else {
+					v.reason += "; " + split.Reason
+				}
+			}
+		} else if trackedAsset[key.asset] && run.result.vesting[key].State == "" {
+			// An ordinary holding in another account is owned in full; it
+			// must not be deducted because a second account holds an award.
+			v := vesting[key.asset]
+			if v == nil {
+				v = &assetVesting{tracked: true}
+				vesting[key.asset] = v
+			}
+			v.counted = v.counted.Add(units)
+		}
 		if !units.IsZero() {
 			part := PortfolioHoldingAccount{AccountID: key.account, Quantity: units}
 			if h.Price != nil {
@@ -608,6 +658,18 @@ func (s *DashboardService) portfolioHoldings(run *portfolioRun, prices func(int6
 		sum := sums[h.AssetID]
 		h.Start, h.NetInvested, h.Gain = sum.start, sum.in, gainOf(*sum)
 		h.Unconfirmed = unconfirmed[h.AssetID]
+		if v := vesting[h.AssetID]; v != nil && v.tracked {
+			counted, unvested, unknown := v.counted, v.unvested, v.unknown
+			h.VestedQuantity, h.UnvestedQuantity, h.UnknownVestingQuantity = &counted, &unvested, &unknown
+			h.VestingState, h.VestingReason = model.VestingComplete, v.reason
+			if unknown.IsPositive() || v.counted.IsZero() && unvested.IsZero() && unknown.IsPositive() {
+				if counted.IsPositive() || unvested.IsPositive() {
+					h.VestingState = model.VestingPartial
+				} else {
+					h.VestingState = model.VestingUnknown
+				}
+			}
+		}
 		if h.Price != nil {
 			h.Value = new(sum.end)
 			if !h.Quantity.IsZero() {
@@ -672,7 +734,8 @@ func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun)
 	costs := map[holdingKey]*decimal.Decimal{}
 	for _, p := range run.positions {
 		a := run.replay.assets[p.AssetID]
-		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat {
+		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat ||
+			(p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())) {
 			continue
 		}
 		cost := p.CostBasis

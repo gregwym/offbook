@@ -52,6 +52,8 @@ type portfolioOpeningFixture struct {
 	securities   []map[string]any
 	holdings     []map[string]any
 	transactions []map[string]any
+	subtype      string
+	total        any
 }
 
 func newPortfolioOpeningFixture(t *testing.T, db *gorm.DB, userID int64, prefix string, now time.Time, securities, holdings []map[string]any) *portfolioOpeningFixture {
@@ -124,11 +126,22 @@ func (f *portfolioOpeningFixture) serve(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	account := map[string]any{
-		"account_id": f.accountID, "name": "Synthetic brokerage", "type": "investment", "subtype": "brokerage",
-		"balances": map[string]any{"current": total, "iso_currency_code": "USD"},
+	subtype := f.subtype
+	if subtype == "" {
+		subtype = "brokerage"
 	}
-	item := map[string]any{"item_id": f.itemID, "products": []string{"investments"}, "consented_products": []string{"investments"}}
+	var balance any = total
+	if f.total != nil {
+		balance = f.total
+	}
+	account := map[string]any{
+		"account_id": f.accountID, "name": "Synthetic brokerage", "type": "investment", "subtype": subtype,
+		"balances": map[string]any{"current": balance, "iso_currency_code": "USD"},
+	}
+	item := map[string]any{
+		"item_id": f.itemID, "products": []string{"investments"}, "consented_products": []string{"investments"},
+		"billed_products": []string{"investments"},
+	}
 	out := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{account}}
 	toAny := func(rows []map[string]any) []any {
 		out := make([]any, len(rows))

@@ -35,6 +35,10 @@ type AccountResponse struct {
 	PricesFrom *time.Time `json:"prices_from,omitempty"`
 	// HoldingsPending distinguishes a missing first Plaid snapshot from an unpriced holding.
 	HoldingsPending bool `json:"holdings_pending,omitempty"`
+	// VestingPartial is true while some reported units have unknown vesting
+	// and are left out of the balance.
+	VestingPartial bool   `json:"vesting_partial,omitempty"`
+	VestingReason  string `json:"vesting_reason,omitempty"`
 	// UnpricedAssets names only confirmed holdings that need a price.
 	UnpricedAssets []UnpricedAsset `json:"unpriced_assets"`
 	// Positions are included on the detail response for investment and crypto accounts.
@@ -110,4 +114,11 @@ type AccountPosition struct {
 	// Absent unless the cost of every unit is known.
 	Cost *decimal.Decimal `json:"cost,omitempty"`
 	Gain *decimal.Decimal `json:"gain,omitempty"`
+	// Vested, unvested and unknown vesting quantities are present only for
+	// holdings with vesting evidence. Quantity remains the reported total.
+	VestedQuantity         *decimal.Decimal `json:"vested_quantity,omitempty"`
+	UnvestedQuantity       *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	UnknownVestingQuantity *decimal.Decimal `json:"unknown_vesting_quantity,omitempty"`
+	VestingState           string           `json:"vesting_state,omitempty"`
+	VestingReason          string           `json:"vesting_reason,omitempty"`
 }

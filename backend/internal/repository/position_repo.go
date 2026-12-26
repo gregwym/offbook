@@ -101,8 +101,9 @@ func (r *positionRepo) projectedPositions(ctx context.Context) *gorm.DB {
 		query, unconfirmed = r.db.WithContext(ctx).Unscoped().Table(currentPositionsSQL), currentUnconfirmedSQL
 	}
 	return query.
-		Select("p.*, " + unconfirmed + " AS balance_unconfirmed").
-		Joins("JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id")
+		Select("p.*, held.kind AS asset_kind, " + unconfirmed + " AS balance_unconfirmed").
+		Joins("JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id").
+		Joins("JOIN assets held ON held.id = p.asset_id")
 }
 
 func (r *positionRepo) ListByAccountID(ctx context.Context, userID, accountID int64) ([]model.Position, error) {
@@ -111,6 +112,9 @@ func (r *positionRepo) ListByAccountID(ctx context.Context, userID, accountID in
 		Where("p.user_id = ? AND p.account_id = ?", userID, accountID).
 		Order("p.id").
 		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if err := r.applyVesting(ctx, rows, Accounts(accountID)); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -124,7 +128,32 @@ func (r *positionRepo) ListByUserID(ctx context.Context, userID int64) ([]model.
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	if err := r.applyVesting(ctx, rows, AccountsOf(userID)); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+func (r *positionRepo) applyVesting(ctx context.Context, rows []model.Position, accounts AccountSet) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	timeline, err := LoadVestingTimeline(ctx, r.db, accounts)
+	if err != nil {
+		return err
+	}
+	at := time.Now().UTC()
+	for i := range rows {
+		p := &rows[i]
+		stockPlan := timeline.StockPlan[p.AccountID] && p.AssetKind == model.AssetKindEquity
+		split := ApplyVesting(p.Quantity, stockPlan, timeline.Records[VestingKey{p.AccountID, p.AssetID}], at)
+		if !split.Tracked {
+			continue
+		}
+		p.VestingTracked, p.VestedQuantity, p.UnvestedQuantity, p.UnknownVestingQuantity = true, split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
+		p.VestingState, p.VestingReason = split.State, split.Reason
+	}
+	return nil
 }
 
 func (r *positionRepo) Upsert(ctx context.Context, p *model.Position) error {

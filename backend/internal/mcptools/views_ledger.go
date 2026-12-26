@@ -30,11 +30,16 @@ type positionFilter struct {
 // position adds today's value to a holding.
 type position struct {
 	model.Position
-	Symbol             string           `json:"symbol"`
-	Kind               string           `json:"kind"`
-	Value              *decimal.Decimal `json:"value"`
-	Currency           string           `json:"value_currency"`
-	BalanceUnconfirmed bool             `json:"balance_unconfirmed"`
+	Symbol                 string           `json:"symbol"`
+	Kind                   string           `json:"kind"`
+	Value                  *decimal.Decimal `json:"value"`
+	Currency               string           `json:"value_currency"`
+	BalanceUnconfirmed     bool             `json:"balance_unconfirmed"`
+	VestedQuantity         *decimal.Decimal `json:"vested_quantity,omitempty"`
+	UnvestedQuantity       *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	UnknownVestingQuantity *decimal.Decimal `json:"unknown_vesting_quantity,omitempty"`
+	VestingState           string           `json:"vesting_state,omitempty"`
+	VestingReason          string           `json:"vesting_reason,omitempty"`
 }
 
 type priceFilter struct {
@@ -130,6 +135,26 @@ func (src Sources) positions(ctx context.Context, userID int64, in positionFilte
 	for i, p := range held {
 		row := position{Position: p, Symbol: byID[p.AssetID].Symbol, Kind: byID[p.AssetID].Kind,
 			Currency: byID[user.PrimaryCurrencyAssetID].Symbol, BalanceUnconfirmed: p.BalanceUnconfirmed}
+		if p.VestingTracked {
+			row.VestingState, row.VestingReason = p.VestingState, p.VestingReason
+			if p.VestingState == model.VestingComplete {
+				vested, unvested, unknown := p.VestedQuantity, p.UnvestedQuantity, p.UnknownVestingQuantity
+				row.VestedQuantity, row.UnvestedQuantity, row.UnknownVestingQuantity = &vested, &unvested, &unknown
+			} else {
+				if p.VestedQuantity.IsPositive() {
+					vested := p.VestedQuantity
+					row.VestedQuantity = &vested
+				}
+				if p.UnvestedQuantity.IsPositive() {
+					unvested := p.UnvestedQuantity
+					row.UnvestedQuantity = &unvested
+				}
+				if p.UnknownVestingQuantity.IsPositive() {
+					unknown := p.UnknownVestingQuantity
+					row.UnknownVestingQuantity = &unknown
+				}
+			}
+		}
 		if values[i] != nil {
 			row.Value = &values[i].Value
 		}
@@ -207,9 +232,14 @@ func (src Sources) reconciliation(ctx context.Context, userID int64, in reconcil
 }
 
 type heldThen struct {
-	AssetID  int64            `json:"asset_id"`
-	Quantity decimal.Decimal  `json:"quantity"`
-	Value    *decimal.Decimal `json:"value"`
+	AssetID                int64            `json:"asset_id"`
+	Quantity               decimal.Decimal  `json:"quantity"`
+	VestedQuantity         *decimal.Decimal `json:"vested_quantity,omitempty"`
+	UnvestedQuantity       *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	UnknownVestingQuantity *decimal.Decimal `json:"unknown_vesting_quantity,omitempty"`
+	VestingState           string           `json:"vesting_state,omitempty"`
+	VestingReason          string           `json:"vesting_reason,omitempty"`
+	Value                  *decimal.Decimal `json:"value"`
 }
 
 type balanceThen struct {
@@ -250,7 +280,27 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 	out.PricesComplete = true
 	for _, h := range held {
 		row := heldThen{AssetID: h.AssetID, Quantity: h.Quantity}
-		v, err := src.Valuation.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.Quantity}, asOf, account.PrimaryQuoteAssetID)
+		if h.VestingTracked {
+			row.VestingState, row.VestingReason = h.VestingState, h.VestingReason
+			if h.VestingState == model.VestingComplete {
+				vested, unvested, unknown := h.CountedQuantity, h.UnvestedQuantity, h.UnknownVestingQuantity
+				row.VestedQuantity, row.UnvestedQuantity, row.UnknownVestingQuantity = &vested, &unvested, &unknown
+			} else {
+				if h.CountedQuantity.IsPositive() {
+					vested := h.CountedQuantity
+					row.VestedQuantity = &vested
+				}
+				if h.UnvestedQuantity.IsPositive() {
+					unvested := h.UnvestedQuantity
+					row.UnvestedQuantity = &unvested
+				}
+				if h.UnknownVestingQuantity.IsPositive() {
+					unknown := h.UnknownVestingQuantity
+					row.UnknownVestingQuantity = &unknown
+				}
+			}
+		}
+		v, err := src.Valuation.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, asOf, account.PrimaryQuoteAssetID)
 		switch {
 		case err == nil:
 			row.Value = &v.Value
@@ -259,6 +309,9 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 			out.PricesComplete = false
 		default:
 			return Result{}, err
+		}
+		if h.VestingPartial() {
+			out.PricesComplete = false
 		}
 		out.Positions = append(out.Positions, row)
 	}

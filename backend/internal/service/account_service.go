@@ -559,6 +559,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 	}
 	var total HoldingsGain
 	known := false
+	var vestingReasons []string
 	details := make([]AccountPosition, 0, len(positions))
 	for i, p := range positions {
 		if p.Quantity.IsZero() {
@@ -578,19 +579,48 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			DisplayName:    a.DisplayName,
 			Quantity:       p.Quantity,
 		}
+		if p.VestingTracked {
+			detail.VestingState, detail.VestingReason = p.VestingState, p.VestingReason
+			if p.VestingState == model.VestingComplete {
+				vested, unvested, unknown := p.VestedQuantity, p.UnvestedQuantity, p.UnknownVestingQuantity
+				detail.VestedQuantity, detail.UnvestedQuantity, detail.UnknownVestingQuantity = &vested, &unvested, &unknown
+			} else {
+				if p.VestedQuantity.IsPositive() {
+					vested := p.VestedQuantity
+					detail.VestedQuantity = &vested
+				}
+				if p.UnvestedQuantity.IsPositive() {
+					unvested := p.UnvestedQuantity
+					detail.UnvestedQuantity = &unvested
+				}
+				if p.UnknownVestingQuantity.IsPositive() {
+					unknown := p.UnknownVestingQuantity
+					detail.UnknownVestingQuantity = &unknown
+				}
+			}
+			if p.VestingReason != "" && !slices.Contains(vestingReasons, p.VestingReason) {
+				vestingReasons = append(vestingReasons, p.VestingReason)
+			}
+		}
 		if priced := values[i]; priced != nil {
 			detail.Value, detail.PriceAsOf = &priced.Value, priced.AsOf
-			if priced.AsOf != nil {
-				price := priced.Value.DivRound(p.Quantity, 8)
+			counted := p.CountedQuantity()
+			if counted.IsPositive() && priced.AsOf != nil {
+				price := priced.Value.DivRound(counted, 8)
 				detail.Price = &price
+			} else if p.VestingTracked && priced.AsOf != nil {
+				if market, err := s.valuationSvc.Value(ctx, model.Position{AssetID: a.ID, Quantity: decimal.NewFromInt(1)}, now, r.PrimaryQuoteAssetID); err == nil {
+					detail.Price, detail.PriceAsOf = &market.Value, market.AsOf
+				}
 			}
 			cost := p.CostBasis
+			partialVesting := p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())
 			if p.UnitsDiffer {
 				if cost, err = tradedCost(ctx, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary); err != nil {
 					return err
 				}
 			}
-			if cost != nil && primary == r.PrimaryQuoteAssetID {
+			if cost != nil && primary == r.PrimaryQuoteAssetID && !partialVesting {
 				gain := priced.Value.Sub(*cost)
 				detail.Cost, detail.Gain = cost, &gain
 			}
@@ -610,12 +640,22 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 	if known {
 		r.HoldingsGain = &total
 	}
-	return s.setBalance(ctx, r, len(positions), val, assets)
+	if err := s.setBalance(ctx, r, len(positions), val, assets); err != nil {
+		return err
+	}
+	if r.VestingPartial && len(vestingReasons) > 0 {
+		r.VestingReason = strings.Join(vestingReasons, "; ")
+	}
+	return nil
 }
 
 func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, positionCount int, val valuation.SetValuation, assets map[int64]*model.Asset) error {
 	r.Balance, r.PricesFrom = val.Value, val.OldestPrice
 	r.Unconfirmed = val.HasUnconfirmedBalance
+	r.VestingPartial = val.VestingIncomplete
+	if !r.VestingPartial {
+		r.VestingReason = ""
+	}
 	// The item status includes bank syncs. Only this account's positions
 	// establish that its first portfolio was received, including a confirmed zero.
 	r.HoldingsPending = positionCount == 0 && model.IsPortfolioAccountType(r.AccountType) && r.LastSyncStatus != nil

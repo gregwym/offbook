@@ -72,6 +72,46 @@ export function ReportedHoldings({ account, assetId, refreshAccount }: Props & {
   )
 }
 
+type Vesting = {
+  vested_quantity?: string
+  unvested_quantity?: string
+  unknown_vesting_quantity?: string
+  vested_value?: string
+  vesting_state?: string
+  vesting_reason?: string
+  last_vested_quantity?: string
+  last_vesting_as_of?: string
+}
+
+// VestingSummary names the vested, unvested and unknown parts without
+// describing vested units as immediately sellable. An explicit zero is shown;
+// missing state is shown as unknown rather than zero.
+export function VestingSummary({ vesting, className = '' }: { vesting: Vesting; className?: string }) {
+  if (!vesting.vesting_state) return null
+  const partial = vesting.vesting_state === 'partial'
+  const unknown = vesting.vesting_state === 'unknown'
+  const parts: string[] = []
+  if (vesting.vested_quantity !== undefined) parts.push(`Vested ${vesting.vested_quantity}`)
+  if (!partial && !unknown && vesting.unvested_quantity !== undefined) parts.push(`Unvested ${vesting.unvested_quantity}`)
+  if (partial && vesting.unvested_quantity !== undefined) parts.push(`Unvested ${vesting.unvested_quantity}`)
+  if (unknown && vesting.unvested_quantity !== undefined) parts.push(`Unvested ${vesting.unvested_quantity}`)
+  if (vesting.unknown_vesting_quantity !== undefined && (partial || unknown)) parts.push(`Vesting unknown ${vesting.unknown_vesting_quantity}`)
+  const status = partial ? 'Partial' : unknown ? 'Vesting unknown' : ''
+  return (
+    <div className={`space-y-1 text-xs text-sub ${className}`}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {status && <span className="badge badge-warn whitespace-normal">{status}</span>}
+        {parts.length > 0 && <span className="wrap-anywhere">{parts.join(' · ')}</span>}
+      </div>
+      {vesting.vested_value !== undefined && <p className="wrap-anywhere">Reported vested value {vesting.vested_value}</p>}
+      {vesting.vesting_reason && <p className="text-warn wrap-anywhere">{vesting.vesting_reason}</p>}
+      {vesting.last_vested_quantity !== undefined && vesting.last_vesting_as_of && (
+        <p className="wrap-anywhere">Last confirmed vesting: {vesting.last_vested_quantity} on <DateDisplay value={vesting.last_vesting_as_of} /></p>
+      )}
+    </div>
+  )
+}
+
 function Source({ account, source, refreshAccount }: Props & { source: HoldingSource }) {
   return (
     <section className="inset space-y-2">
@@ -84,9 +124,15 @@ function Source({ account, source, refreshAccount }: Props & { source: HoldingSo
       </div>
       <p>{source.activity_only ? `Ledger ${source.activity_units} · No current report` : source.quantity ?? 'Quantity unconfirmed'}</p>
       <p className="text-xs text-sub">{source.activity_only ? 'Last activity update' : 'Reported'} {new Date(source.as_of).toLocaleString()}</p>
+      <VestingSummary vesting={source} />
       {source.parts.length > 0 && (
         <ul className="list-inside list-disc text-[0.8125rem]">
-          {source.parts.map((part, i) => <li key={i}>{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}</li>)}
+          {source.parts.map((part, i) => {
+            const vesting = part.vested_quantity !== undefined
+              ? ` · vested ${part.vested_quantity}`
+              : part.vesting_state === 'unknown' ? ' · vesting unknown' : ''
+            return <li key={i} className="wrap-anywhere">{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}{vesting}{part.vesting_reason && ` · ${part.vesting_reason}`}</li>
+          })}
         </ul>
       )}
       <Match account={account} source={source} refreshAccount={refreshAccount} />

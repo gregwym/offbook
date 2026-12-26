@@ -24,6 +24,8 @@ type HoldingsResult struct {
 	PortfolioBalances map[string]ReportedBalances
 	Holdings          []PlaidHolding
 	Securities        []PlaidSecurity
+	// StockPlanAccounts names accounts reported as stock plans by the provider.
+	StockPlanAccounts map[string]bool
 }
 
 // PlaidInvestmentTransaction is the slim view of one investment
@@ -76,6 +78,11 @@ type PlaidHolding struct {
 	InstitutionValue decimal.Decimal
 	CostBasis        decimal.Decimal // 0 with MissingCost when Plaid returns null
 	IsoCurrencyCode  string
+	// VestedQuantity and VestedValue are nil when absent or null and a
+	// pointer to zero when the provider explicitly reported zero.
+	VestedQuantity   *decimal.Decimal
+	VestedValue      *decimal.Decimal
+	StockPlanAccount bool
 	MissingQuantity  bool
 	MissingValue     bool
 	MissingCost      bool
