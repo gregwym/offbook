@@ -72,11 +72,14 @@ func (r ClassificationRepository) DeleteOwnerRun(ctx context.Context, uid int64)
 		Delete(&model.ClassificationRun{}).Error
 }
 
-// AutoCallsSince counts model calls automatic runs made since a moment.
+// AutoCallsSince counts model calls automatic runs made since a moment,
+// including CSV display-name requests, so both share the daily budget.
 func (r ClassificationRepository) AutoCallsSince(ctx context.Context, since time.Time) (int, error) {
 	var n int
-	err := r.db.WithContext(ctx).Raw(`SELECT COALESCE(sum(calls), 0) FROM classification_runs
-		WHERE trigger = ? AND created_at >= ?`, model.ClassifyAuto, since).Scan(&n).Error
+	err := r.db.WithContext(ctx).Raw(`SELECT
+		(SELECT COALESCE(sum(calls), 0) FROM classification_runs WHERE trigger = ? AND created_at >= ?)
+		+ (SELECT count(*) FROM csv_display_name_calls WHERE called_at >= ?)`,
+		model.ClassifyAuto, since, since).Scan(&n).Error
 	return n, err
 }
 

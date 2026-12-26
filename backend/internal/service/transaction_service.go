@@ -344,6 +344,11 @@ func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model
 	if err := s.applyReconciliationCategory(ctx, rows); err != nil {
 		return nil, err
 	}
+	if s.db != nil {
+		if err := repository.AttachCSVDisplayNames(ctx, s.db, t.UserID, rows); err != nil {
+			return nil, err
+		}
+	}
 	return &rows[0], nil
 }
 
@@ -461,6 +466,10 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		t.AcknowledgedAt = new(time.Now().UTC())
 	}
 	moved := t.AccountID != previous.AccountID || t.AssetID != previous.AssetID
+	// A changed CSV description or direction no longer matches its cached
+	// readable name; the cache row is dropped and derived again later.
+	cacheStale := t.Source == "csv" && t.Kind == model.KindFlow &&
+		(trimValue(previous.Description) != trimValue(t.Description) || previous.Amount.IsNegative() != t.Amount.IsNegative())
 	// The day an entry counts from decides which statement it belongs to.
 	recounted := moved || in.Amount != nil || in.Kind != nil || countedOn(*t) != countedOn(previous)
 	restated := t.Kind == model.KindOpeningBalance && (!t.Amount.Equal(previous.Amount) || !t.TransactionDate.Equal(previous.TransactionDate))
@@ -472,6 +481,11 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 				return ErrTransactionNotFound
 			}
 			return fmt.Errorf("update transaction: %w", err)
+		}
+		if cacheStale && ts.db != nil {
+			if err := repository.DeleteCSVDisplayName(ctx, ts.db, userID, t.ID); err != nil {
+				return err
+			}
 		}
 		if moved {
 			if err := ts.refreshPosition(ctx, userID, previous.AccountID, previous.AssetID); err != nil {
@@ -494,6 +508,9 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 	})
 	if err != nil {
 		return nil, err
+	}
+	if cacheStale {
+		NotifyClassificationWork()
 	}
 	return result, nil
 }
@@ -659,4 +676,11 @@ func trimPtr(s *string) *string {
 	}
 	v := strings.TrimSpace(*s)
 	return &v
+}
+
+func trimValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
 }

@@ -413,6 +413,109 @@ describe('TransactionsPage drawer', () => {
   })
 })
 
+// #1117: a CSV row leads with its readable display name, keeps the raw bank
+// description in the drawer, and a user rename still wins.
+describe('TransactionsPage CSV display names (#1117)', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const raw = 'ONLINE TRANSFER TO SAVINGS 123456789 REF 873412 INTERNET BANKING'
+  const csvRow = {
+    ...fx.transaction1,
+    id: 61,
+    source: 'csv' as const,
+    description: raw,
+    description_clean: 'Online Transfer To Savings 123456789 Ref 873412 Internet Banking',
+    merchant_name: null as string | null,
+    merchant_edited_at: null as string | null,
+    csv_display_name: 'Savings transfer' as string | null,
+  }
+
+  it('shows the readable name, opens the raw bank description, and lets a user rename win', async () => {
+    const patched: unknown[] = []
+    const row = { ...csvRow }
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
+      http.patch(`${API}/transactions/61`, async ({ request }) => {
+        const body = (await request.json()) as { merchant_name?: string | null }
+        patched.push(body)
+        if (body.merchant_name !== undefined) {
+          row.merchant_name = body.merchant_name?.trim() ? body.merchant_name.trim() : null
+          row.merchant_edited_at = row.merchant_name ? '2026-07-02T00:00:00Z' : null
+        }
+        return HttpResponse.json({ data: row })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    await expectHealthySmoke()
+    await screen.findByText('Savings transfer')
+    expect(screen.queryByText(raw)).toBeNull()
+
+    // The readable title opens a transaction whose details keep the raw bank
+    // description under the original label.
+    const drawer = openRow(raw)
+    expect(within(drawer).getByRole('heading', { name: 'Savings transfer' })).toBeInTheDocument()
+    expect(within(drawer).getByText('Bank description')).toBeInTheDocument()
+    expect(within(drawer).getByText(raw)).toBeInTheDocument()
+    // A rule made from this row matches the ledger text, not the AI title.
+    fireEvent.click(within(drawer).getByRole('button', { name: `Create rule from ${raw}` }))
+    expect(await screen.findByPlaceholderText('e.g. WHOLEFDS')).toHaveValue(csvRow.description_clean)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.click(within(drawer).getByRole('button', { name: `Edit details for ${raw}` }))
+    expect(await screen.findByRole('dialog', { name: 'Edit details' })).toBeInTheDocument()
+    fireEvent.change(await screen.findByLabelText('Merchant'), { target: { value: 'Rainy day fund' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(rowFor(raw)).getByText('Rainy day fund')).toBeInTheDocument())
+    expect(patched[0]).toMatchObject({ merchant_name: 'Rainy day fund' })
+    expect(screen.queryByText('Savings transfer')).toBeNull()
+    const updatedDrawer = screen.getByRole('dialog', { name: `Transaction ${raw}` })
+    expect(within(updatedDrawer).getByRole('heading', { name: 'Rainy day fund' })).toBeInTheDocument()
+
+    // Clearing the user's merchant name brings the readable CSV name back.
+    fireEvent.click(within(updatedDrawer).getByRole('button', { name: `Edit details for ${raw}` }))
+    fireEvent.change(await screen.findByLabelText('Merchant'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(rowFor(raw)).getByText('Savings transfer')).toBeInTheDocument())
+    expect(within(screen.getByRole('dialog', { name: `Transaction ${raw}` })).getByRole('heading', { name: 'Savings transfer' })).toBeInTheDocument()
+  })
+
+  it('searches by readable name and by the original bank description', async () => {
+    const payroll = {
+      ...csvRow,
+      id: 62,
+      description: 'DEPOSIT FROM NORTHWIND PAYROLL TRACE 789654',
+      description_clean: 'Deposit From Northwind Payroll Trace 789654',
+      csv_display_name: 'Payroll from Northwind',
+    }
+    const rows = [csvRow, payroll]
+    const searches: string[] = []
+    server.use(
+      http.get(`${API}/transactions`, ({ request }) => {
+        const q = (new URL(request.url).searchParams.get('search') ?? '').toLowerCase()
+        searches.push(q)
+        const data = rows.filter((r) => !q || [r.description, r.description_clean, r.merchant_name, r.csv_display_name]
+          .some((v) => (v ?? '').toLowerCase().includes(q)))
+        return HttpResponse.json({ data, total: data.length })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    await screen.findByText('Savings transfer')
+    await screen.findByText('Payroll from Northwind')
+    const search = screen.getByRole('searchbox', { name: 'Search' })
+    fireEvent.change(search, { target: { value: 'Payroll from Northwind' } })
+    await waitFor(() => expect(screen.queryByText('Savings transfer')).toBeNull())
+    expect(screen.getByText('Payroll from Northwind')).toBeInTheDocument()
+    expect(searches).toContain('payroll from northwind')
+
+    fireEvent.change(search, { target: { value: '873412' } })
+    await waitFor(() => expect(screen.queryByText('Payroll from Northwind')).toBeNull())
+    expect(screen.getByText('Savings transfer')).toBeInTheDocument()
+    expect(searches).toContain('873412')
+  })
+})
+
 function rowFor(label: string) {
   return screen.getByRole('button', { name: `Open ${label}`, hidden: true }).closest<HTMLElement>('[role=row]')!
 }

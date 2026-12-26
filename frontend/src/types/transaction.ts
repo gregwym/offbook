@@ -26,6 +26,10 @@ export type Transaction = {
   description?: string | null
   description_clean?: string | null
   merchant_name?: string | null
+  // csv_display_name (#1117): a short readable name derived for an imported
+  // CSV row. A user or rule merchant name still wins; the raw description
+  // stays in the drawer.
+  csv_display_name?: string | null
   // merchant_edited_at (#569): the user fixed the merchant by hand; sync and
   // rules keep it. Null/absent = the bank's (or a rule's) name.
   merchant_edited_at?: string | null

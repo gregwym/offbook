@@ -130,7 +130,10 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	}
 	if s := f.Search; s != "" {
 		pattern := "%" + s + "%"
-		q = q.Where("description ILIKE ? OR merchant_name ILIKE ?", pattern, pattern)
+		q = q.Where(`description ILIKE ? OR merchant_name ILIKE ? OR EXISTS (
+			SELECT 1 FROM csv_display_names d
+			WHERE d.user_id = ? AND d.transaction_id = transactions.id AND d.display_name ILIKE ?)`,
+			pattern, pattern, userID, pattern)
 	}
 	if f.Tag != "" {
 		q = q.Where("tags @> ARRAY[?]::text[]", f.Tag)
@@ -178,6 +181,9 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 		}
 	}
 	if err := r.attachSplits(ctx, out); err != nil {
+		return nil, 0, err
+	}
+	if err := AttachCSVDisplayNames(ctx, r.db, userID, out); err != nil {
 		return nil, 0, err
 	}
 	return out, total, nil
