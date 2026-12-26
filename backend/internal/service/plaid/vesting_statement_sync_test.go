@@ -397,3 +397,71 @@ func TestStatementVestingReportedHoldingsFollowNewestEvidence(t *testing.T) {
 		})
 	}
 }
+
+// A holding that the bank lists in rows that differ never opens the ledger, so
+// reconciliation shows its reported total beside the ledger instead.
+func TestReconciliationShowsHoldingReportedInParts(t *testing.T) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	uid := seedPlaidTestUser(t, db)
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	grant := func(qty, vested int) map[string]any {
+		return map[string]any{
+			"account_id": "parts-account", "security_id": "parts-share", "quantity": qty, "vested_quantity": vested, "vested_value": vested * 10,
+			"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": qty * 10, "iso_currency_code": "USD",
+		}
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, "parts", now, []map[string]any{{
+		"security_id": "parts-share", "ticker_symbol": "PARTS", "name": "Synthetic grants", "type": "equity", "iso_currency_code": "USD",
+	}}, []map[string]any{grant(35, 35), grant(9, 0), grant(6, 0)})
+	f.subtype = "stock plan"
+	if err := f.sync(now); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	accounts, rows := repository.NewAccountRepository(db), repository.NewTransactionRepository(db)
+	acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assetID int64
+	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'PARTS' AND kind = 'equity'`).Scan(&assetID).Error; err != nil || assetID == 0 {
+		t.Fatalf("asset: %d %v", assetID, err)
+	}
+	recon := service.NewReconciliationService(rows, repository.NewBalanceObservationRepository(db), accounts, 0.05).WithDB(db)
+	reported := func() (service.LedgerTotal, *service.HoldingReport) {
+		t.Helper()
+		report, err := recon.Report(ctx, uid, acct.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, total := range report.Totals {
+			if total.AssetID == assetID {
+				if total.Reported == nil || total.Reported.Quantity.String() != "50" || !total.Reported.AsOf.Equal(now) ||
+					total.Reported.VestedQuantity == nil || total.Reported.VestedQuantity.String() != "35" {
+					t.Fatalf("reported = %+v, want 50 units with 35 vested", total.Reported)
+				}
+				return total, total.Reported
+			}
+		}
+		t.Fatalf("totals = %+v, want the reported holding", report.Totals)
+		return service.LedgerTotal{}, nil
+	}
+	if total, got := reported(); !total.Posted.IsZero() || got.Difference != nil {
+		t.Errorf("without entries: posted %s difference %v, want nothing to compare", total.Posted, got.Difference)
+	}
+	for _, step := range []struct{ amount, difference string }{
+		{"30", "5"}, // five owned units are missing
+		{"5", "0"},  // the owned units are all recorded
+		{"15", "0"}, // the ledger carries the whole reported total
+	} {
+		if err := rows.Create(ctx, &model.Transaction{
+			UserID: uid, AccountID: acct.ID, AssetID: assetID, Amount: decimal.RequireFromString(step.amount),
+			Kind: model.KindFlow, Source: "manual", TransactionDate: now.AddDate(0, 0, -5),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, got := reported(); got.Difference == nil || got.Difference.String() != step.difference {
+			t.Errorf("after %s more units: difference = %v, want %s", step.amount, got.Difference, step.difference)
+		}
+	}
+}

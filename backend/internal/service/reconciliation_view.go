@@ -74,6 +74,22 @@ type LedgerTotal struct {
 	AssetID int64           `json:"asset_id"`
 	Posted  decimal.Decimal `json:"posted"`
 	Pending decimal.Decimal `json:"pending"`
+	// Reported is a holding that the bank lists in parts. Its total has no
+	// checkpoint, because parts never open or adjust the ledger.
+	Reported *HoldingReport `json:"reported,omitempty"`
+}
+
+// HoldingReport is what the bank says an account holds of one asset now.
+type HoldingReport struct {
+	Quantity decimal.Decimal `json:"quantity"`
+	AsOf     time.Time       `json:"as_of"`
+	Source   string          `json:"source"`
+	// VestedQuantity is set when the vesting of every unit is known.
+	VestedQuantity *decimal.Decimal `json:"vested_quantity,omitempty"`
+	// Difference is absent while the ledger has no entries for the asset:
+	// there is nothing to compare yet. Entries record owned units, so awards
+	// that have not vested are not a difference.
+	Difference *decimal.Decimal `json:"difference,omitempty"`
 }
 type ReconciliationReport struct {
 	AsOf            time.Time     `json:"ledger_as_of"`
@@ -384,11 +400,64 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		}
 		totals = append(totals, ledgerTotal(id, rows, now))
 	}
+	if model.IsPortfolioAccountType(account.AccountType) {
+		if totals, err = s.addHoldingReports(ctx, account, byAsset, totals, now); err != nil {
+			return nil, err
+		}
+	}
 	return &ReconciliationReport{AsOf: now, Totals: totals, Related: related, StatementStatus: status, OpenDifference: open,
 		AccountID:      accountID,
 		Checkpoints:    checkpoints,
 		NeedsAttention: anyFlagged,
 	}, nil
+}
+
+// addHoldingReports sets the current report of each holding that is newer than
+// every balance reported for it beside its ledger total.
+func (s *ReconciliationService) addHoldingReports(ctx context.Context, account *model.Account, reports map[int64][]model.AccountBalanceObservation, totals []LedgerTotal, now time.Time) ([]LedgerTotal, error) {
+	held, err := repository.ReportedHoldings(ctx, s.db, account.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reported holdings: %w", err)
+	}
+	held = slices.DeleteFunc(held, func(h repository.ReportedHolding) bool {
+		// Newest first.
+		seen := reports[h.AssetID]
+		return len(seen) > 0 && !h.AsOf.After(seen[0].AsOf)
+	})
+	if len(held) == 0 {
+		return totals, nil
+	}
+	timeline, err := repository.LoadVestingTimeline(ctx, s.db, repository.Accounts(account.ID))
+	if err != nil {
+		return nil, fmt.Errorf("vesting: %w", err)
+	}
+	for _, h := range held {
+		rows, err := s.txRepo.ListByAccountAndAsset(ctx, account.UserID, account.ID, h.AssetID)
+		if err != nil {
+			return nil, err
+		}
+		report := &HoldingReport{Quantity: h.Quantity, AsOf: h.AsOf.UTC(), Source: "plaid"}
+		owned := h.Quantity
+		if split := timeline.Split(h.Quantity, account.ID, h.AssetID, false, now, false); split.Tracked && split.State == model.VestingComplete {
+			owned = split.CountedQuantity
+			report.VestedQuantity = &owned
+		}
+		i := slices.IndexFunc(totals, func(t LedgerTotal) bool { return t.AssetID == h.AssetID })
+		if i < 0 {
+			i = len(totals)
+			totals = append(totals, ledgerTotal(h.AssetID, rows, now))
+		}
+		if len(rows) > 0 {
+			difference := owned.Sub(totals[i].Posted)
+			if totals[i].Posted.Equal(h.Quantity) {
+				// The ledger can also carry the whole reported total.
+				difference = decimal.Zero
+			}
+			report.Difference = &difference
+		}
+		totals[i].Reported = report
+	}
+	return totals, nil
 }
 
 func ledgerTotal(asset int64, rows []model.Transaction, now time.Time) LedgerTotal {
