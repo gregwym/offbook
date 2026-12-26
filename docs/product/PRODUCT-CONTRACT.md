@@ -8,7 +8,7 @@ Choose the institution once in Plaid. Closing Link during a new connection offer
 
 When a bank gives a date on which its access ends, Linked Institutions shows it. From two weeks before, that row and the reconnect banner ask the owner to reauthorize, and the sync after that brings the new date. A bank without a date shows none. Banks that already stopped come first in the banner, and closing the early notice does not close the one for a bank that stops later. Nothing is sent outside Offbook.
 
-Disconnecting a bank ends its connection at Plaid first, then in Offbook. Its accounts stop updating, and everything already in the book stays. If Plaid does not confirm, nothing changes and the owner can try again. See [Disconnecting an institution](../ops/plaid-production.md#disconnecting-an-institution).
+Disconnecting a bank ends its connection at Plaid first, then in Offbook. Accounts stop updating unless a newer connection has taken over. In either case, Offbook keeps all existing accounts, transactions, balances and holdings. If Plaid does not confirm, Offbook keeps the connection so the owner can try again. See [Disconnecting an institution](../ops/plaid-production.md#disconnecting-an-institution).
 
 ## Managing categories
 
