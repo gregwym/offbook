@@ -428,6 +428,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			free = append(free, i)
 		}
 	}
+	if period == nil {
+		if err = b.matchTotals(lines, rest, used, opt.Matches, totalsBeforeEntries); err != nil {
+			return nil, err
+		}
+		free = slices.DeleteFunc(free, func(i int) bool { return len(lines[i].result.Together) > 0 })
+	}
 	names := make([]string, len(free))
 	available := make([][]Candidate, len(free))
 	for n, i := range free {
@@ -449,12 +455,15 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				used[id] = true
 			}
 		}
-		if err = b.matchTotals(lines, rest, used, opt.Matches); err != nil {
+		if err = b.matchTotals(lines, rest, used, opt.Matches, matchShareTotals); err != nil {
 			return nil, err
 		}
 	}
 	for _, i := range rest {
 		l := &lines[i]
+		if period == nil && opt.Matches[l.row.Line] > 0 && l.result.Match == 0 {
+			return nil, ErrDifferenceChanged
+		}
 		row, rr := l.row, &l.result
 		if rr.Match > 0 || rr.Status == ImportReviewRow {
 			continue

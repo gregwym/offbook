@@ -475,7 +475,20 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 func HasSupportingEvidence(tx *gorm.DB, uid, id int64) (bool, error) {
 	var n int64
 	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND transaction_id=? AND source<>'plaid' AND current", uid, id).Count(&n).Error
-	return n > 0, err
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	// A line can be the total of several entries and name only one of them.
+	var accounts []int64
+	if err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND source<>'plaid' AND current AND reason=? AND account_id=(SELECT account_id FROM transactions WHERE id=?)", uid, model.SourceTotal, id).
+		Limit(1).Pluck("account_id", &accounts).Error; err != nil || len(accounts) == 0 {
+		return false, err
+	}
+	b, err := readBook(tx.Statement.Context, tx, uid, accounts[0], false)
+	if err != nil {
+		return false, err
+	}
+	return b.fileTotals()[id], nil
 }
 
 // WithdrawProviderEvidence drops what a bank record that is gone matched, or
@@ -511,9 +524,8 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 func (e *ActivityEvidence) describe(b accountBook, version string) {
 	if e.Outcome == model.SourceLinked || e.Outcome == model.SourceReview && e.Reason != model.SourcePending {
 		e.Candidates = e.candidates(b.Rows)
-		if len(e.Candidates) == 0 {
-			_, e.Candidates = b.waitingTotal(*e)
-		}
+		_, totals := b.waitingTotal(*e)
+		e.Candidates = append(e.Candidates, totals...)
 		// A card statement can give another day than the entry it belongs to,
 		// and a total another amount.
 		if e.TransactionID != nil && !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == *e.TransactionID }) {
@@ -555,13 +567,16 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				return ErrDifferenceChanged
 			}
 			records := []int64{e.ID}
+			// What adds up to a total is decided together.
+			together := map[int64]bool{}
+			if i := slices.IndexFunc(e.Candidates, func(c Candidate) bool { return c.Total != nil && (in.Match < 0 || c.ID == in.Match) }); i >= 0 {
+				together, _ = b.waitingTotal(e)
+			}
 			if in.Match > 0 {
 				match := b.row(in.Match)
 				if !sameTrade(b, match, e.Original.Cash) || !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match && !c.Pending }) {
 					return ErrDifferenceChanged
 				}
-				// What adds up to a total goes to its entry together.
-				together, _ := b.waitingTotal(e)
 				for _, x := range b.Links {
 					if together[x.ID] && x.ID != e.ID {
 						records = append(records, x.ID)
@@ -576,73 +591,28 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 					e.CashTransactionID = match.TransferPairID
 				}
 				e.Outcome, e.Reason = model.SourceLinked, ""
-				if i := slices.IndexFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match }); e.Candidates[i].Total != nil {
+				if len(together) > 0 {
 					e.Reason = model.SourceTotal
+				}
+				if err := ts.db.Model(&model.SourceRecord{}).Where("id IN ?", records).Updates(map[string]any{
+					"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
+				}).Error; err != nil {
+					return err
 				}
 			} else {
 				if e.TransactionID != nil || in.Match != -1 {
 					return ErrDifferenceChanged
 				}
-				assets := []int64{e.AssetID}
-				if e.Original.Cash != nil {
-					assets = append(assets, a.PrimaryQuoteAssetID)
-				}
-				settled := !model.IsPortfolioAccountType(a.AccountType)
-				for _, asset := range assets {
-					if settled {
-						if err := NoteBalance(ctx, ts.db, uid, aid, asset); err != nil {
+				for _, x := range b.Links {
+					if together[x.ID] && x.ID != e.ID {
+						if err := ts.recordSeparately(ctx, a, b, &x); err != nil {
 							return err
 						}
-						continue
-					}
-					if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Original.Date)) || (o == nil && protected) {
-						return ErrDifferenceChanged
 					}
 				}
-				t := buildImportTxn(uid, a, e.Source, e.Original, e.JobID)
-				t.AssetID = e.AssetID
-				filer, err := ts.filer(ctx, uid)
-				if err != nil {
+				if err := ts.recordSeparately(ctx, a, b, &e); err != nil {
 					return err
 				}
-				if e.Original.Cash == nil {
-					filer.File(&t, repository.BankCategory{})
-				} else {
-					filer.Rule(&t).SetActions(&t)
-				}
-				entries, err := ts.createActivity(ctx, a.PrimaryQuoteAssetID, &t, e.Original.Cash)
-				if err != nil {
-					return err
-				}
-				for _, entry := range entries {
-					if err := ts.refreshPosition(ctx, uid, aid, entry.AssetID); err != nil {
-						return err
-					}
-				}
-				if e.JobID != nil {
-					for _, receipt := range b.Receipts {
-						if receipt.JobID != *e.JobID || receipt.Undone {
-							continue
-						}
-						for _, entry := range entries {
-							receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
-						}
-						data, err := json.Marshal(receipt)
-						if err != nil {
-							return err
-						}
-						if err := ts.db.Model(&model.IngestionJob{}).Where("id=? AND user_id=? AND account_id=?", *e.JobID, uid, aid).Update("reconciliation", string(data)).Error; err != nil {
-							return err
-						}
-					}
-				}
-				e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
-				e.Outcome, e.Reason = model.SourceBooked, ""
-			}
-			if err := ts.db.Model(&model.SourceRecord{}).Where("id IN ?", records).Updates(map[string]any{
-				"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
-			}).Error; err != nil {
-				return err
 			}
 			// A statement now shows another entry.
 			if _, err := settleAside(ctx, ts.db, uid, aid, b.Receipts); err != nil {
@@ -652,4 +622,68 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 		}
 		return ErrDifferenceChanged
 	})
+}
+
+// recordSeparately books a waiting record as an entry of its own.
+func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Account, b accountBook, e *ActivityEvidence) error {
+	uid, aid := a.UserID, a.ID
+	assets := []int64{e.AssetID}
+	if e.Original.Cash != nil {
+		assets = append(assets, a.PrimaryQuoteAssetID)
+	}
+	settled := !model.IsPortfolioAccountType(a.AccountType)
+	for _, asset := range assets {
+		if settled {
+			if err := NoteBalance(ctx, ts.db, uid, aid, asset); err != nil {
+				return err
+			}
+			continue
+		}
+		if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Original.Date)) || (o == nil && protected) {
+			return ErrDifferenceChanged
+		}
+	}
+	t := buildImportTxn(uid, a, e.Source, e.Original, e.JobID)
+	t.AssetID = e.AssetID
+	filer, err := ts.filer(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if e.Original.Cash == nil {
+		filer.File(&t, repository.BankCategory{})
+	} else {
+		filer.Rule(&t).SetActions(&t)
+	}
+	entries, err := ts.createActivity(ctx, a.PrimaryQuoteAssetID, &t, e.Original.Cash)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := ts.refreshPosition(ctx, uid, aid, entry.AssetID); err != nil {
+			return err
+		}
+	}
+	if e.JobID != nil {
+		for i := range b.Receipts {
+			receipt := &b.Receipts[i]
+			if receipt.JobID != *e.JobID || receipt.Undone {
+				continue
+			}
+			for _, entry := range entries {
+				receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
+			}
+			data, err := json.Marshal(receipt)
+			if err != nil {
+				return err
+			}
+			if err := ts.db.Model(&model.IngestionJob{}).Where("id=? AND user_id=? AND account_id=?", *e.JobID, uid, aid).Update("reconciliation", string(data)).Error; err != nil {
+				return err
+			}
+		}
+	}
+	e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
+	e.Outcome, e.Reason = model.SourceBooked, ""
+	return ts.db.Model(&model.SourceRecord{}).Where("id = ?", e.ID).Updates(map[string]any{
+		"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
+	}).Error
 }

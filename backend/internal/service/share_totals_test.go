@@ -69,6 +69,9 @@ func TestEquityStatementTotals(t *testing.T) {
 		{"two days could fit", grants, []eqBank{{eqDay(3, 9), 20}, {eqDay(3, 11), 20}}, []service.ImportRowStatus{"review", "review", "review"}, 185},
 		{"the same day wins", grants, []eqBank{{eqDay(3, 10), 20}, {eqDay(3, 11), 20}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 185},
 		{"another total", grants, []eqBank{{eqDay(3, 10), 19}}, []service.ImportRowStatus{"new", "new", "new"}, 184},
+		{"a total and one like a line", grants, []eqBank{{eqDay(3, 10), 20}, {eqDay(3, 10), 4}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 169},
+		{"several for a line and one more line", [][]eqMove{{{"10-Mar-2026", "Release (RB1)", 20}, {"10-Mar-2026", "Release (RB2)", 8}}}, []eqBank{{eqDay(3, 10), 12}, {eqDay(3, 10), 8}}, []service.ImportRowStatus{"duplicate", "new"}, 173},
+		{"every entry has its line", [][]eqMove{{{"10-Mar-2026", "Release (RB1)", 16}, {"10-Mar-2026", "Release (RB2)", 4}}}, []eqBank{{eqDay(3, 10), 4}, {eqDay(3, 10), 16}, {eqDay(3, 10), 20}}, []service.ImportRowStatus{"duplicate", "duplicate"}, 185},
 		{"part of the day", grants, []eqBank{{eqDay(3, 10), 16}}, []service.ImportRowStatus{"new", "new", "new"}, 181},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,6 +197,29 @@ func TestEquityStatementTotalsChoice(t *testing.T) {
 		_, err := svc.Reviewing(service.ImportReview{Matches: map[int]int64{line: 1 << 40}, Preview: true, Version: view.Preview.Version}).CommitJob(context.Background(), uid, view.ID, nil)
 		if err == nil {
 			t.Error("accepted an entry that is not a candidate")
+		}
+	})
+	t.Run("as separate entries after the import", func(t *testing.T) {
+		svc, uid, aid, g, acme, _, view := setup(t)
+		eqSvcCommit(t, svc, uid, view)
+		waiting, err := svc.Evidence(t.Context(), uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(waiting, func(e service.ActivityEvidence) bool { return e.Outcome == model.SourceReview })
+		if err := svc.ChooseEvidence(t.Context(), uid, aid, service.EvidenceChoice{ID: waiting[i].ID, Match: -1, Version: waiting[i].Version}); err != nil {
+			t.Fatal(err)
+		}
+		var booked int64
+		if err := g.Model(&model.SourceRecord{}).Where("job_id = ? AND current AND outcome = 'booked'", view.ID).Count(&booked).Error; err != nil || booked != 2 {
+			t.Errorf("booked %d records, err %v, want both", booked, err)
+		}
+		if got := eqSvcFold(t, g, uid, aid, acme); !got.Equal(decimal.NewFromInt(205)) {
+			t.Errorf("shares = %s, want 205", got)
+		}
+		eqSvcUndo(t, svc, uid, view.ID)
+		if got := eqSvcFold(t, g, uid, aid, acme); !got.Equal(decimal.NewFromInt(185)) {
+			t.Errorf("after undo: shares = %s, want 185", got)
 		}
 	})
 	t.Run("after the import", func(t *testing.T) {

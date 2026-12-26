@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 type SyncInvestmentTransactionsResult struct {
@@ -433,14 +434,6 @@ func applyInvestmentHistory(
 			row.source.outcome(model.SourceSkipped, "no_ledger_effect")
 			continue
 		}
-		if held, err := service.ReviewProviderActivity(ctx, tx, &row.source.row, primary, cashLeg, nil); err != nil {
-			return result, err
-		} else if held != nil {
-			if err := row.source.hold(ctx, tx, held); err != nil {
-				return result, err
-			}
-			continue
-		}
 		if plan.Action == ActionSingleSecurity && securities[*row.PlaidSecurityID].stock() {
 			if repeated[key] {
 				row.source.outcome(model.SourceSkipped, sources.DuplicateAdded)
@@ -453,21 +446,26 @@ func applyInvestmentHistory(
 			later = append(later, arrival{row, plan})
 			continue
 		}
+		if held, err := service.ReviewProviderActivity(ctx, tx, &row.source.row, primary, cashLeg, nil); err != nil {
+			return result, err
+		} else if held != nil {
+			if err := row.source.hold(ctx, tx, held); err != nil {
+				return result, err
+			}
+			continue
+		}
 		if err := book(row, plan); err != nil {
 			return result, err
 		}
 	}
-	held, err := service.ReviewShareTotals(ctx, tx, shares)
+	own, err := service.ReviewShareArrivals(ctx, tx, shares, func(i int, held *ingestion.ParsedRow) error {
+		return later[i].row.source.hold(ctx, tx, held)
+	})
 	if err != nil {
 		return result, err
 	}
-	for i, a := range later {
-		if held[i] != nil {
-			err = a.row.source.hold(ctx, tx, held[i])
-		} else {
-			err = book(a.row, a.plan)
-		}
-		if err != nil {
+	for _, i := range own {
+		if err := book(later[i].row, later[i].plan); err != nil {
 			return result, err
 		}
 	}
