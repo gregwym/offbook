@@ -1,6 +1,7 @@
 package plaid_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -265,5 +266,116 @@ func TestStatementVestingMixedSourcesKeepStatement(t *testing.T) {
 	}
 	if summaries != 1 {
 		t.Errorf("reported holdings show the asset split %d times, want once", summaries)
+	}
+}
+
+// Two older complete bank reports do not outrank a newer statement. Reported
+// holdings must show the same split as the current holding, and return to the
+// bank's own split once every source reports again after the statement.
+func TestStatementVestingReportedHoldingsFollowNewestEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lots []int
+	}{{"two sources", []int{20, 30}}, {"one source", []int{50}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openPlaidTestDB(t)
+			ctx := t.Context()
+			uid := seedPlaidTestUser(t, db)
+			now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+			item := fmt.Sprintf("newvest%d", len(tc.lots))
+			symbol := fmt.Sprintf("NEWVEST%d", len(tc.lots))
+			var securities, holdings []map[string]any
+			for i, quantity := range tc.lots {
+				id := fmt.Sprintf("%s-lot%d", item, i)
+				vested := quantity * 3 / 5
+				securities = append(securities, map[string]any{
+					"security_id": id, "ticker_symbol": symbol, "name": "Synthetic dated lot", "type": "equity",
+					"iso_currency_code": "USD", "isin": fmt.Sprintf("US000000003%d", len(tc.lots)), "cusip": fmt.Sprintf("00000003%d", len(tc.lots)),
+				})
+				holdings = append(holdings, map[string]any{
+					"account_id": item + "-account", "security_id": id, "quantity": quantity,
+					"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": quantity * 10, "iso_currency_code": "USD",
+					"vested_quantity": vested, "vested_value": vested * 10,
+				})
+			}
+			f := newPortfolioOpeningFixture(t, db, uid, item, now, securities, holdings)
+			f.subtype = "stock plan"
+			if err := f.sync(now); err != nil {
+				t.Fatalf("first sync: %v", err)
+			}
+			accounts := repository.NewAccountRepository(db)
+			acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var assetID int64
+			if err := db.Raw(`SELECT id FROM assets WHERE symbol = ? AND kind = 'equity'`, symbol).Scan(&assetID).Error; err != nil || assetID == 0 {
+				t.Fatalf("asset: %d %v", assetID, err)
+			}
+			assets := repository.NewAssetRepository(db)
+			positions := repository.NewCurrentPositionRepository(db)
+			val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+			detail := service.NewAccountService(db, accounts, assets, positions).WithValuation(val)
+			check := func(step, vested, unvested, vestedValue string) {
+				t.Helper()
+				owner, err := detail.OwnerDetail(ctx, uid, acct.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, p := range *owner.Positions {
+					if p.AssetID == assetID && (p.VestedQuantity == nil || p.VestedQuantity.String() != vested || p.UnvestedQuantity == nil || p.UnvestedQuantity.String() != unvested) {
+						t.Errorf("%s: current holding = %+v, want %s vested and %s unvested", step, p, vested, unvested)
+					}
+				}
+				// What the detail sheet lists for the asset: one shared split, or
+				// the split of each source.
+				gotVested, gotUnvested, gotValue := decimal.Zero, decimal.Zero, decimal.Zero
+				members := 0
+				for _, source := range owner.HoldingSources {
+					if source.TargetID == nil || *source.TargetID != assetID || source.ActivityOnly {
+						continue
+					}
+					members++
+					if tv := source.TargetVesting; tv != nil {
+						gotVested, gotUnvested = gotVested.Add(*tv.VestedQuantity), gotUnvested.Add(*tv.UnvestedQuantity)
+					}
+					if source.VestedQuantity != nil {
+						gotVested, gotUnvested = gotVested.Add(*source.VestedQuantity), gotUnvested.Add(*source.UnvestedQuantity)
+					}
+					if source.VestedValue != nil {
+						gotValue = gotValue.Add(*source.VestedValue)
+					}
+				}
+				if members != len(tc.lots) || gotVested.String() != vested || gotUnvested.String() != unvested || gotValue.String() != vestedValue {
+					t.Errorf("%s: reported holdings (%d sources) = %s vested, %s unvested, bank vested value %s; want %s, %s, %s",
+						step, members, gotVested, gotUnvested, gotValue, vested, unvested, vestedValue)
+				}
+			}
+			check("bank only", "30", "20", "300")
+			if err := db.Create(&model.HoldingVestingEvidence{
+				UserID: uid, AccountID: acct.ID, AssetID: assetID, AsOf: now.Add(time.Hour), Source: model.VestingSourceStatement,
+				Quantity: statementDecimal("50"), VestedQuantity: statementDecimal("35"), UnvestedQuantity: statementDecimal("15"),
+				UnknownQuantity: statementDecimal("0"), State: model.VestingComplete,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			check("newer statement", "35", "15", "0")
+			if err := f.sync(now.Add(24 * time.Hour)); err != nil {
+				t.Fatalf("later sync: %v", err)
+			}
+			check("newer bank reports", "30", "20", "300")
+			timeline, err := repository.LoadVestingTimeline(ctx, db, repository.Accounts(acct.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, day := range []struct {
+				at     time.Time
+				vested string
+			}{{now.Add(2 * time.Hour), "35"}, {now.Add(25 * time.Hour), "30"}} {
+				if split := timeline.Split(decimal.NewFromInt(50), acct.ID, assetID, true, day.at, false); split.CountedQuantity.String() != day.vested || !split.UnknownQuantity.IsZero() {
+					t.Errorf("closed day at %s = %+v, want %s vested", day.at, split, day.vested)
+				}
+			}
+		})
 	}
 }

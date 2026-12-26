@@ -58,6 +58,27 @@ func summaryFromSplit(split repository.VestingSplit) *HoldingVestingSummary {
 	}
 }
 
+// sourcesAddUpTo reports whether each source's own complete split already tells
+// the asset's split, so there is nothing to replace.
+func sourcesAddUpTo(sources []*HoldingSource, split repository.VestingSplit) bool {
+	vested, unvested := decimal.Zero, decimal.Zero
+	for _, s := range sources {
+		if s.VestingState != model.VestingComplete || s.VestedQuantity == nil || s.UnvestedQuantity == nil {
+			return false
+		}
+		vested, unvested = vested.Add(*s.VestedQuantity), unvested.Add(*s.UnvestedQuantity)
+	}
+	return vested.Equal(split.CountedQuantity) && unvested.Equal(split.UnvestedQuantity)
+}
+
+// clearVesting drops the bank's own split once other evidence replaces it.
+func (s *HoldingSource) clearVesting() {
+	s.VestingState, s.VestingReason = "", ""
+	s.VestedQuantity, s.UnvestedQuantity, s.UnknownQuantity, s.VestedValue = nil, nil, nil, nil
+	s.LastVestedQuantity, s.LastVestingAsOf = nil, nil
+	s.Parts = clearPartsVesting(s.Parts)
+}
+
 func clearPartsVesting(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
@@ -142,67 +163,41 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 			})
 		}
 		apply := func(dst *HoldingSource, split repository.VestingSplit) {
-			dst.VestingState, dst.VestingReason = split.State, split.Reason
 			vested, unvested, unknown := split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
+			dst.clearVesting()
+			dst.VestingState, dst.VestingReason = split.State, split.Reason
 			dst.VestedQuantity, dst.UnvestedQuantity, dst.UnknownQuantity = &vested, &unvested, &unknown
-			dst.LastVestedQuantity, dst.LastVestingAsOf = nil, nil
-			dst.Parts = clearPartsVesting(dst.Parts)
+		}
+		positions, err := s.positionRepo.ListByAccountID(ctx, userID, accountID)
+		if err != nil {
+			return nil, err
 		}
 		byTarget := map[int64][]*HoldingSource{}
-		targetOrder := []int64{}
 		for i := range rows {
-			row := &rows[i]
-			if row.Quantity == nil || row.TargetID == nil || !hasStatement(*row.TargetID) {
-				continue
+			if row := &rows[i]; row.Quantity != nil && row.TargetID != nil && hasStatement(*row.TargetID) {
+				byTarget[*row.TargetID] = append(byTarget[*row.TargetID], row)
 			}
-			if _, seen := byTarget[*row.TargetID]; !seen {
-				targetOrder = append(targetOrder, *row.TargetID)
-			}
-			byTarget[*row.TargetID] = append(byTarget[*row.TargetID], row)
 		}
-		for _, targetID := range targetOrder {
-			members := byTarget[targetID]
-			if len(members) > 1 {
-				needs := slices.ContainsFunc(members, func(row *HoldingSource) bool {
-					return row.VestingState == "" || row.VestingState == model.VestingUnknown || row.VestingState == model.VestingPartial
-				})
-				if !needs {
-					continue
-				}
-				total := decimal.Zero
-				complete := true
-				for _, row := range members {
-					if row.Quantity == nil {
-						complete = false
-						break
-					}
-					total = total.Add(*row.Quantity)
-				}
-				if !complete {
-					continue
-				}
-				split := timeline.Split(total, accountID, targetID, false, at, true)
-				if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
-					members[0].TargetVesting = summaryFromSplit(split)
-					for _, row := range members {
-						if row.VestingState == "" || row.VestingState == model.VestingUnknown || row.VestingState == model.VestingPartial {
-							row.VestingState, row.VestingReason = "", ""
-							row.VestedQuantity, row.UnvestedQuantity, row.UnknownQuantity = nil, nil, nil
-							row.LastVestedQuantity, row.LastVestingAsOf = nil, nil
-							row.Parts = clearPartsVesting(row.Parts)
-						}
-					}
-				}
+		for targetID, members := range byTarget {
+			total := decimal.Zero
+			for _, row := range members {
+				total = total.Add(*row.Quantity)
+			}
+			// Read the evidence the way the current holding does, so the newest
+			// one wins in both places.
+			mapped := slices.ContainsFunc(positions, func(p model.Position) bool { return p.AssetID == targetID && p.Mapped })
+			split := timeline.Split(total, accountID, targetID, false, at, mapped)
+			if !split.Tracked || split.State != model.VestingComplete || split.Reason != "" || sourcesAddUpTo(members, split) {
 				continue
 			}
-			row := members[0]
-			if row.VestingState != "" && row.VestingState != model.VestingUnknown && row.VestingState != model.VestingPartial {
+			if len(members) == 1 {
+				apply(members[0], split)
 				continue
 			}
-			split := timeline.Split(*row.Quantity, accountID, targetID, false, at, true)
-			if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
-				apply(row, split)
+			for _, row := range members {
+				row.clearVesting()
 			}
+			members[0].TargetVesting = summaryFromSplit(split)
 		}
 		for i := range old {
 			row := &old[i]
