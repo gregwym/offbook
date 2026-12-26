@@ -357,12 +357,18 @@ func (b accountBook) statementShares(asset int64, item *int64, open map[int64]in
 	return statements, own
 }
 
+// sameTotal: x is another line of the file that was matched together with e.
+func (e ActivityEvidence) sameTotal(x ActivityEvidence) bool {
+	return e.TransactionID != nil && e.Reason == model.SourceTotal && x.Reason == model.SourceTotal && value(x.TransactionID) == *e.TransactionID &&
+		x.Source == e.Source && value(x.JobID) == value(e.JobID)
+}
+
 // shareChoices lists what a record that waits or is matched can be, next to
 // what else waits. Its lines are records of a file, or entries if the record
 // is of a bank.
 func (b accountBook) shareChoices(e ActivityEvidence) []shareFit {
 	mine := func(x ActivityEvidence) bool {
-		return x.ID == e.ID || e.TransactionID != nil && e.Reason == model.SourceTotal && x.Reason == model.SourceTotal && value(x.TransactionID) == *e.TransactionID ||
+		return x.ID == e.ID || e.sameTotal(x) ||
 			x.Outcome == model.SourceReview && x.Reason == model.SourceOverlap && x.TransactionID == nil
 	}
 	if !b.Stocks[e.AssetID] || e.Original.Cash != nil || e.Amount.IsZero() {

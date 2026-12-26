@@ -574,13 +574,25 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				if e.TotalOf = e.Candidates[chosen].Entries; len(e.TotalOf) > 0 {
 					entries = e.TotalOf
 				}
+				var left []int64
 				for _, x := range b.Links {
 					if group[x.ID] && x.ID != e.ID {
 						records = append(records, x.ID)
 						continue
 					}
+					if x.ID != e.ID && e.sameTotal(x) && *e.TransactionID != in.Match {
+						left = append(left, x.ID)
+						continue
+					}
 					if x.ID != e.ID && slices.ContainsFunc(x.Entries(), func(id int64) bool { return slices.Contains(entries, id) }) && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
 						return ErrDifferenceChanged
+					}
+				}
+				// Without this line the others are no total any more, so they wait.
+				if len(left) > 0 {
+					open := ActivityEvidence{SourceRecord: model.SourceRecord{Outcome: model.SourceReview, Reason: model.SourceOverlap}}
+					if err := open.decide(ts.db, left...); err != nil {
+						return err
 					}
 				}
 				// The same choice again leaves a total one.

@@ -684,3 +684,47 @@ func TestActivityEvidence_ShareChoiceCanChange(t *testing.T) {
 		}
 	}
 }
+
+// The lines of a total are matched together. When the owner says that one of
+// them is another entry of the bank, the rest is no total any more and waits,
+// so no shares get lost.
+func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	const line = "csv"
+	for _, tc := range []struct {
+		name    string
+		answers func(b *shareBook)
+		want    int64
+	}{
+		{"the rest is another event", func(b *shareBook) { b.answer(line, 10, 6, 0, 0) }, 32},
+		{"the owner takes it back", func(b *shareBook) { b.answer(line, 10, 10, 11, 16) }, 26},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newShareBook(t, now)
+			b.f.setTransactions(b.report("earlier", "2026-02-10", 5), b.report("t16", "2026-03-11", 16), b.report("t10", "2026-03-12", 10))
+			if err := b.f.sync(now); err != nil {
+				t.Fatal(err)
+			}
+			b.load([]int64{10, 6}, false)
+			check := func(when string, want, asks int64) {
+				t.Helper()
+				var open int64
+				if err := b.db.Raw(`SELECT COUNT(*) FROM source_records WHERE account_id=? AND current AND outcome='pending_review' AND transaction_id IS NULL`, b.account.ID).Scan(&open).Error; err != nil {
+					t.Fatal(err)
+				}
+				if got := b.moved(); !got.Equal(decimal.NewFromInt(want+5)) || open != asks {
+					t.Fatalf("%s: %s shares with %d questions, want %d with %d\n%s", when, got, open, want+5, asks, b.state())
+				}
+			}
+			check("imported", 26, 0)
+			b.answer(line, 10, 10, 12, 10)
+			check("one line changed", 26, 1)
+			tc.answers(b)
+			check("answered", tc.want, 0)
+			if err := b.f.sync(now); err != nil {
+				t.Fatal(err)
+			}
+			check("after another sync", tc.want, 0)
+		})
+	}
+}
