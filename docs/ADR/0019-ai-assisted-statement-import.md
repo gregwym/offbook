@@ -1,6 +1,6 @@
 # ADR 0019: AI-Assisted, Format-Adaptive Statement Import
 
-Per-user extractor selection and cloud egress details are superseded by [ADR 0037](0037-global-ai-use-cases.md); deterministic validation and commit/undo rules still apply. The deterministic reader for equity-plan Account Summary PDFs in [ADR 0056](0056-local-equity-statement-reader.md) runs before this AI path.
+Per-user extractor selection and cloud egress details are superseded by [ADR 0037](0037-global-ai-use-cases.md); deterministic validation and commit/undo rules still apply. The deterministic reader for equity-plan Account Summary PDFs in [ADR 0057](0057-local-equity-statement-reader.md) runs before this AI path.
 
 
 ## Status
