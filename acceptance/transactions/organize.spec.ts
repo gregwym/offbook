@@ -60,6 +60,10 @@ async function serve(page: Page) {
       '/categories': categories, '/accounts': [account],
       '/changes/runs': [], '/changes/21/undo': { restored: 3, kept: 0, kept_categories: 0 },
       '/organize/suggestions': suggestions,
+      '/accounts/1/source-records': [{
+        id: 31, source: 'csv', source_key: 'line-2', origin: 'bank-export.csv', description: 'PAYMENT TO FABRIKAM', current: true,
+        line: 2, booked_date: '2026-05-02', outcome: 'booked', transaction_id: 22,
+      }],
     }
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {
@@ -83,7 +87,7 @@ async function serve(page: Page) {
     }
     return reply(route, { data: req.method() === 'GET' ? [] : {}, total: 0 })
   })
-  return { applied, answered }
+  return { applied, answered, groups }
 }
 
 async function expectFits(page: Page) {
@@ -144,6 +148,65 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await expect(page.getByRole('listbox')).toBeInViewport({ ratio: 0.99 })
   await page.keyboard.press('Escape')
   expect(errors).toEqual([])
+})
+
+test('every text is whole at each width, and the original records keep the choices', async ({ page }, testInfo) => {
+  const { groups } = await serve(page)
+  const long = 'PAYMENT TO FABRIKAM CARD-HOUSING Q1W2E3R4T5Y6U7I8O9P0A1S2D3F4G5H6J7K8L9 SPRINGFIELD BRANCH OFFICE STATEMENT LINE'
+  const accountName = 'Everyday checking account for the household and shared bills'
+  const rent = group('Fabrikam rent payment for the apartment on the corner of Springfield Avenue', [21, 22], '-900')
+  rent.transactions = rent.transactions.map(t => ({ ...t, bank_description: `${long} ${t.id}` }))
+  const same = group('Northwind Regional Public Library Members Association', [23], '-20')
+  same.transactions[0].bank_description = same.merchant.toUpperCase()
+  const single = group('Contoso', [24], '-30')
+  single.transactions[0].bank_description = long
+  groups.splice(0, groups.length, rent, same, single)
+  account.name = accountName
+  const dialog = page.getByRole('dialog', { name: 'Organize transactions' })
+  // Whole means that no box around the text cuts it off.
+  const whole = async (text: string) => {
+    const at = dialog.getByText(text).last()
+    await expect(at).toBeVisible()
+    expect(await at.evaluate(el => {
+      for (let e: Element | null = el; e && e.getAttribute('role') !== 'dialog'; e = e.parentElement) {
+        if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible') return false
+      }
+      return true
+    }), text).toBe(true)
+  }
+  try {
+    for (const width of testInfo.project.name.startsWith('mobile') ? [320, 390] : [1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/transactions')
+      await page.getByRole('button', { name: /^Organize transactions/ }).click()
+      await dialog.getByRole('button', { name: 'Continue' }).click()
+      await whole(long)
+      await expect(dialog.getByText('Same as the name')).toBeVisible()
+      await dialog.getByRole('button', { name: `Show transactions for ${rent.merchant}` }).click()
+      for (const text of [rent.merchant, `${long} 21`, `${long} 22`, accountName]) await whole(text)
+      await expectFits(page)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+      const category = dialog.getByRole('button', { name: `Category for ${rent.merchant}` })
+      if (!(await category.textContent())?.includes('Dining')) {
+        await category.click()
+        await page.getByRole('listbox').getByRole('option', { name: 'Dining' }).click()
+        await dialog.getByRole('checkbox', { name: `Select ${rent.merchant} 21` }).uncheck()
+      }
+      await page.screenshot({ path: testInfo.outputPath(`organize-whole-${width}.png`) })
+      await dialog.getByRole('button', { name: `Original records for ${rent.merchant} 22` }).click()
+      const records = page.getByRole('dialog', { name: 'Original records' })
+      await expect(records.getByText('bank-export.csv').first()).toBeVisible()
+      await page.screenshot({ path: testInfo.outputPath(`organize-records-${width}.png`) })
+      await records.getByRole('button', { name: 'Close' }).click()
+      await expect(records).toHaveCount(0)
+      await expect(category).toContainText('Dining')
+      await expect(dialog.getByRole('checkbox', { name: `Select ${rent.merchant} 21` })).not.toBeChecked()
+      await expect(dialog.getByRole('checkbox', { name: `Select ${rent.merchant} 22` })).toBeChecked()
+    }
+  } finally {
+    account.name = 'Everyday checking'
+  }
 })
 
 test('each suggestion says what it does and is applied, undone or dismissed as a whole', async ({ page }, testInfo) => {

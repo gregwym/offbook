@@ -9,6 +9,7 @@ func TestFixCapitals(t *testing.T) {
 		"Payment To Wf Card":     "Payment To WF Card",
 		"Lunch In Oregon Or Me":  "Lunch In Oregon Or Me",
 		"Dr Martens":             "Dr Martens",
+		"Blue Btl Mkt":           "Blue Btl Mkt",
 		"Wells Fargo":            "Wells Fargo",
 		"eBay and iTunes":        "eBay and iTunes",
 		"McDonald's 7-Eleven Co": "McDonald's 7-Eleven Co",
@@ -38,6 +39,10 @@ func TestNamesCSVSubject(t *testing.T) {
 		{"PAYMENT TO FABRIKAM CARD-HOUSING", "Card payment", false},
 		{"DEPOSIT FROM NORTHWIND", "Transfer in", false},
 		{"PAYMENT TO CONTOSO", "Fabrikam", false},
+		{"PAYMENT TO FABRIKAM CARD-HOUSING", "Rent payment", false},
+		{"PAYMENT TO FABRIKAM CARD-RENT", "Rent payment", false},
+		{"DEPOSIT FROM CONTOSO INC-PAYROLL", "Payroll", false},
+		{"INTEREST PAID", "Interest", true},
 	} {
 		if got := NamesCSVSubject(c.input, c.name); got != c.want {
 			t.Errorf("NamesCSVSubject(%q, %q) = %v", c.input, c.name, got)
@@ -64,5 +69,11 @@ func TestCSVSubject(t *testing.T) {
 	}
 	if same("PAYMENT TO CONTOSO", "Transfer out", "PAYMENT TO FABRIKAM", "Transfer out") {
 		t.Error("different payees were joined by a name without a payee")
+	}
+	if same("PAYMENT TO CONTOSO-RENT PMT", "Rent payment", "PAYMENT TO FABRIKAM-RENT PMT", "Rent payment") {
+		t.Error("different payees were joined by their purpose")
+	}
+	if same("DEPOSIT FROM CONTOSO-EXPENSE REIMB URSEMENT", "Expense reimbursement", "DEPOSIT FROM FABRIKAM-EXPENSE REIMB URSEMENT", "Expense reimbursement") {
+		t.Error("different payees were joined by a cut purpose word")
 	}
 }

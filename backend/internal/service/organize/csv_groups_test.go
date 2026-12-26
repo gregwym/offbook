@@ -92,6 +92,12 @@ func TestOrganizeGroupsImportedRowsByReadableName(t *testing.T) {
 		t.Errorf("a name without the payee was shown: %q", g.Merchant)
 	}
 
+	// The bank's text is there also when it reads the same as the name.
+	plain := w.spend("", "-3", described("Corner Cafe"))
+	if row := w.group(plain).Transactions[0]; row.Name != "Corner Cafe" || row.BankDescription != "Corner Cafe" {
+		t.Errorf("same text: %+v", row)
+	}
+
 	// The owner's own name for a row leads, and is its own group.
 	w.ok(w.db.Model(&model.Transaction{}).Where("id = ?", rentAgain.ID).Update("merchant_name", "Landlord").Error)
 	if g := w.group(rentAgain); g.Merchant != "Landlord" || len(g.Transactions) != 1 {
@@ -109,6 +115,29 @@ func TestOrganizeGroupsImportedRowsByReadableName(t *testing.T) {
 	w.undo(out.ReceiptID)
 	if got := ids(w.group(rent)); !slices.Equal(got, before) {
 		t.Errorf("after undo %v, want %v", got, before)
+	}
+}
+
+// Two payees for the same purpose stay two decisions when the model calls both
+// the same, with one suggestion for both and without any.
+func TestSamePurposeOfTwoPayeesStaysApart(t *testing.T) {
+	for _, slug := range []string{"", "housing"} {
+		w := newWorld(t)
+		a := csvTx(w, "PAYMENT TO FABRIKAM CARD-RENT PMT Q1W2E3R4T5", "-900")
+		b := csvTx(w, "PAYMENT TO CONTOSO CARD-RENT PMT Z9Y8X7W6V5", "-900")
+		w.names(map[string]string{"RENT": "Rent payment"})
+		if slug != "" {
+			w.sorts(map[string]string{"RENT": slug})
+		}
+		w.run(false)
+		w.together(false, a, b)
+		if x, y := w.group(a).Merchant, w.group(b).Merchant; !strings.Contains(x, "Fabrikam") || !strings.Contains(y, "Contoso") {
+			t.Errorf("titles %q and %q do not say who was paid", x, y)
+		}
+		// Also with such a name from the cache.
+		name := "Rent payment"
+		w.ok(w.db.Model(&model.CSVDisplayName{}).Where("user_id = ?", w.user).Updates(map[string]any{"display_name": name, "ai_name": name}).Error)
+		w.together(false, a, b)
 	}
 }
 

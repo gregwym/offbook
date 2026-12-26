@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
@@ -116,14 +115,9 @@ func direction(r *row) string {
 }
 
 func (t *row) view() Transaction {
-	name := title(&t.Transaction)
-	out := Transaction{
-		ID: t.ID, Date: t.TransactionDate.Format("2006-01-02"), Name: name,
+	return Transaction{
+		ID: t.ID, Date: t.TransactionDate.Format("2006-01-02"), Name: title(&t.Transaction), BankDescription: squash(value(t.Description)),
 		Amount: t.Amount.String(), Currency: t.symbol, AccountID: t.AccountID, CategoryID: t.CategoryID,
 		Unsettled: t.Unsettled(),
 	}
-	if raw := squash(value(t.Description)); !strings.EqualFold(raw, name) {
-		out.BankDescription = raw
-	}
-	return out
 }

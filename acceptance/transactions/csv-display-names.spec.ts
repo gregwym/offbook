@@ -173,11 +173,19 @@ test.describe('CSV readable display names', () => {
       await expect(organize.getByRole('button', { name: 'Show transactions for Fabrikam card payment' })).toBeVisible()
       await organize.getByRole('button', { name: 'Show transactions for Fabrikam rent payment' }).click()
       for (const raw of [rentRaw, rentAgainRaw]) await expect(organize.getByText(raw)).toBeVisible()
-      await expect(organize.getByText(cardRaw)).toHaveCount(0)
+      // A group of one needs no opening.
+      await expect(organize.getByText(cardRaw)).toBeVisible()
       await expectNoOverflow(page)
       await testInfo.attach(`${testInfo.project.name}-csv-names-organize`, {
         body: await page.screenshot(), contentType: 'image/png',
       })
+      // The file's own line opens on top and closes back to the same place.
+      await organize.getByRole('button', { name: /^Original records for Fabrikam rent payment/ }).first().click()
+      const records = page.getByRole('dialog', { name: 'Original records' })
+      await expect(records.getByText('bank-export.csv').first()).toBeVisible()
+      await records.getByRole('button', { name: 'Close' }).click()
+      await expect(records).toHaveCount(0)
+      for (const raw of [rentRaw, rentAgainRaw]) await expect(organize.getByText(raw)).toBeVisible()
     } finally {
       await resetMock().catch(() => undefined)
       await withQAClient(async (client) => {

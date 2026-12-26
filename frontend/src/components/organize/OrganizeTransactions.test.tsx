@@ -383,6 +383,41 @@ it('shows one merchant’s transactions, and lets one be left out', async () => 
   expect(screen.getByText('BANK 2')).toBeVisible()
 })
 
+it('shows the whole bank text, and the original records without losing a choice', async () => {
+  const long = 'PAYMENT TO FABRIKAM CARD-HOUSING Q1W2E3R4T5 0001112223334445556667778889990 SPRINGFIELD BRANCH OFFICE'
+  const records: string[] = []
+  server.use(http.get(`${API}/accounts/:account/source-records`, ({ request, params }) => {
+    records.push(`${params.account} ${new URL(request.url).searchParams.get('transaction_id')}`)
+    return HttpResponse.json({ data: [], total: 0 })
+  }))
+  serve(view([
+    { ...group('Fabrikam rent payment', []), transactions: [entry(1, { name: 'Fabrikam rent payment', bank_description: long })] },
+    { ...group('Corner Cafe', []), transactions: [entry(2, { name: 'Corner Cafe', bank_description: 'CORNER CAFE' })] },
+    { ...group('Cash', []), transactions: [entry(3, { name: 'Cash', bank_description: '' })] },
+    group('Shop', [4, 5]),
+  ]))
+  await open()
+  // One transaction needs no opening; several do.
+  expect(screen.getByText(long)).toBeVisible()
+  expect(screen.getByText('Same as the name')).toBeVisible()
+  expect(screen.getByText('None')).toBeVisible()
+  expect(screen.queryByText('BANK 4')).toBeNull()
+
+  choose('Shop', 'Travel')
+  press('Show transactions for Shop')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Entry 4 4' }))
+  press('Original records for Entry 5 5')
+  const dialog = await screen.findByRole('dialog', { name: 'Original records' })
+  expect(dialog).toHaveTextContent('Entry 5')
+  await waitFor(() => expect(records).toEqual(['1 5']))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: 'Original records' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: 'Organize transactions' })).toBeVisible()
+  expect(row('Shop')).toHaveTextContent('Travel')
+  expect(screen.getByRole('checkbox', { name: 'Select Entry 4 4' })).not.toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'Select Entry 5 5' })).toBeChecked()
+})
+
 it('works on a member’s own transactions without category administration', async () => {
   useAuthStore.setState({ user: { id: 2, is_admin: false } })
   serve(view([group('Vet', [1], { suggestion: { new: { name: 'Pets' } }, ready: true })]))

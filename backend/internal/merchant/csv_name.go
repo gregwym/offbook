@@ -23,15 +23,16 @@ var (
 
 	// generic words say how money moved, never with whom or what for.
 	generic = wordSet(`a ach an and at atm auto autopay bank banking bill billpay by card cash check co company corp
-		crd credit debit deposit direct electronic epay for from funds in inc incoming into llc llp ltd money mobile
+		crd credit debit deposit direct electronic epay expense for from funds in inc incoming into llc llp ltd money mobile
 		monthly of on online out outgoing paid pay payment payments paypal pmt pmts pos ppd purchase pymt received
 		recurring sent system the to trade transaction transfer transfers trnsfr venmo via web wire with withdrawal
 		xfer your zelle`)
 
-	// acronyms are written in capitals although they can be read as a word.
-	acronyms = wordSet("aaa aarp atm irs llc llp ssa ups usa usaa usps")
-	// abbreviated words have no vowel but are not written in capitals.
-	abbreviated = wordSet("blvd dr ft hwy jr ltd mr mrs ms mt pkwy rd sr st vs")
+	// acronyms are written in capitals. Longer words without a vowel are as
+	// often shortened ones, such as BTL or MKT, so only known ones count.
+	acronyms = wordSet("aaa aarp atm cvs dmv hsbc irs kfc llc llp nyc pnc ssa tsa ups usa usaa usps")
+	// abbreviated words have two consonants but are not written in capitals.
+	abbreviated = wordSet("dr ft jr mr ms mt rd sr st vs")
 	// ambiguous state codes are also words or names.
 	ambiguous = wordSet("al co de hi id in la ma me mi mo oh ok or pa")
 )
@@ -47,7 +48,7 @@ func FixCapitals(name string) string {
 		switch {
 		case abbreviated[lower]:
 			return w
-		case acronyms[lower], usStates[upper] && !ambiguous[lower], len(w) <= 6 && !strings.ContainsAny(lower, "aeiouy"):
+		case acronyms[lower], usStates[upper] && !ambiguous[lower], len(w) == 2 && !strings.ContainsAny(lower, "aeiouy"):
 			return upper
 		}
 		return w
@@ -65,12 +66,20 @@ func subjects(s string) []string {
 	return out
 }
 
-// NamesCSVSubject reports whether a name still tells with whom or what for the
-// money moved. One that dropped every such word of the bank's text would make
+// payees are the subjects that are not a purpose: "Rent payment" names nobody.
+func payees(s string) []string {
+	return slices.DeleteFunc(subjects(s), func(w string) bool { return len(purposesOf(w)) > 0 })
+}
+
+// NamesCSVSubject reports whether a name still tells with whom the money moved,
+// or what for when the bank's text names nobody. One that dropped it would make
 // different payees look the same. Spelled-out abbreviations count: "Wells
 // Fargo" names "WF".
 func NamesCSVSubject(input, name string) bool {
-	asked := subjects(input)
+	asked := payees(input)
+	if len(asked) == 0 {
+		asked = subjects(input)
+	}
 	words := letters.FindAllString(strings.ToLower(name), -1)
 	return len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return names(words, s) })
 }
@@ -124,20 +133,25 @@ var purposes = []struct {
 	{"tax", regexp.MustCompile(`(?i)tax(es|pymt|pmt|payment)?\b`)},
 }
 
-// CSVSubject tells which rows show the same thing under one name: the words to
-// compare and the purpose the bank's text gives. A name that only says how
-// money moved, such as "Transfer out", is no evidence that two rows belong
-// together, so the bank's text decides.
-func CSVSubject(description, name string) (string, string) {
-	input := CSVDisplayInput(description)
-	var purpose []string
+func purposesOf(s string) []string {
+	var out []string
 	for _, p := range purposes {
-		if p.said.MatchString(input) {
-			purpose = append(purpose, p.name)
+		if p.said.MatchString(s) {
+			out = append(out, p.name)
 		}
 	}
-	if len(subjects(name)) == 0 {
+	return out
+}
+
+// CSVSubject tells which rows show the same thing under one name: the words to
+// compare and the purpose the bank's text gives. Only a name that says whom the
+// bank's text names first is evidence that two rows belong together. For any
+// other, such as "Transfer out" or "Rent payment", the bank's text decides.
+func CSVSubject(description, name string) (string, string) {
+	input := CSVDisplayInput(description)
+	whom := payees(input)
+	if len(whom) == 0 || !names(letters.FindAllString(strings.ToLower(name), -1), whom[0]) {
 		name = input
 	}
-	return name, strings.Join(purpose, " ")
+	return name, strings.Join(purposesOf(input), " ")
 }
