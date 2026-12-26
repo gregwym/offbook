@@ -469,9 +469,35 @@ func TestPortfolio_FirstQuoteCannotPriceYesterday(t *testing.T) {
 	want(t, "priced before quote", r.Start, "0")
 	want(t, "new coverage", r.NetDeposits.Other, "50")
 	want(t, "market gain", r.Gain.Total, "10")
-	if len(r.Points) != 3 || r.Points[0].Complete || r.Points[0].Date != "2026-03-31" || !r.Points[1].Complete ||
+	if r.Return == nil {
+		t.Fatal("the price on the second day has a comparable base")
+	}
+	want(t, "second day", *r.Return, "0.2")
+	if len(r.Points) != 3 || r.Points[1].Return != nil || r.Points[0].Complete || r.Points[0].Date != "2026-03-31" || !r.Points[1].Complete ||
 		len(r.Unpriced) != 1 || r.Unpriced[0].PricedFrom == nil || *r.Unpriced[0].PricedFrom != "2026-04-01" ||
 		len(r.Activity) != 1 || r.Activity[0].Kind != service.ActivityPriced || r.Activity[0].Date != "2026-04-01" {
 		t.Errorf("first price: points %+v, coverage %+v, activity %+v", r.Points, r.Unpriced, r.Activity)
 	}
+}
+
+func TestPortfolio_FirstQuoteOnlyJoinsReturnsTheNextDay(t *testing.T) {
+	p := newPortfolio(t)
+	broker := p.account("Broker", "investment")
+	known, late := fundAsset(t, p.g, "PCOMPARE"), fundAsset(t, p.g, "PNEWQUOTE")
+	for _, asset := range []int64{known, late} {
+		p.entry(broker, asset, on(3, 1), "10", model.KindOpeningBalance)
+	}
+	p.prices(known, on(3, 31), "100", on(4, 1), "110")
+	p.prices(late, on(4, 1), "100", on(4, 2), "121")
+	p.settle()
+	r := p.read(service.PortfolioQuery{Span: service.Span{From: on(4, 1), To: on(4, 3)}})
+	if len(r.Points) != 3 || r.Points[1].Return == nil || r.Return == nil {
+		t.Fatalf("expected two days of comparable returns: %+v", r.Points)
+	}
+	want(t, "first close", r.Points[1].Value, "2100")
+	want(t, "coverage", r.NetDeposits.Other, "1000")
+	want(t, "day one on existing capital", *r.Points[1].Return, "0.1")
+	// The second day earns 210 on the entire 2100 valued at the prior close.
+	want(t, "two days compounded", *r.Return, "0.21")
+	want(t, "gain", r.Gain.Total, "310")
 }

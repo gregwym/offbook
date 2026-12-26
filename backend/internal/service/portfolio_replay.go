@@ -174,16 +174,29 @@ func (r *replay) run() replayed {
 		at(key).start = units.Mul(price)
 		total.value = total.value.Add(at(key).start)
 	}
-	out.days = append(out.days, total)
+	// Keep a neutral factor internally until there is a comparable base.
+	// An unpriced period has no published return, even on the first quote.
+	hasBase := total.value.IsPositive()
+	appendPoint := func(d portfolioDay) {
+		d.growth.Valid = d.growth.Valid && hasBase
+		out.days = append(out.days, d)
+	}
+	appendPoint(total)
 
 	for day := r.since; !day.After(r.last); day = day.AddDate(0, 0, 1) {
-		incoming, outgoing := decimal.Zero, decimal.Zero
+		atOpen, atClose := decimal.Zero, decimal.Zero
 		record := func(a PortfolioActivity) {
 			a.Date, a.Symbol = day.Format(time.DateOnly), r.assets[a.AssetID].Symbol
-			if a.NetDeposit.IsPositive() {
-				incoming = incoming.Add(a.NetDeposit)
+			// Only money available at the open belongs in today's base.
+			// The first quote is a change in coverage at the close.
+			open := a.NetDeposit.IsPositive() && a.Kind != ActivityPriced
+			if open && a.Kind == ActivityAdded {
+				_, open = r.price(a.AssetID, total.day)
+			}
+			if open {
+				atOpen = atOpen.Add(a.NetDeposit)
 			} else {
-				outgoing = outgoing.Sub(a.NetDeposit)
+				atClose = atClose.Add(a.NetDeposit)
 			}
 			out.activity = append(out.activity, a)
 		}
@@ -238,7 +251,7 @@ func (r *replay) run() replayed {
 		}
 
 		was := total
-		total = portfolioDay{day: day, growth: was.growth, deposits: was.deposits.Add(incoming).Sub(outgoing)}
+		total = portfolioDay{day: day, growth: was.growth, deposits: was.deposits.Add(atOpen).Add(atClose)}
 		for key, units := range out.units {
 			if units.IsZero() {
 				continue
@@ -252,23 +265,17 @@ func (r *replay) run() replayed {
 		}
 		total.gain = total.value.Sub(out.days[0].value).Sub(total.deposits)
 		if total.growth.Valid {
-			factor, ok := growth(was.value.Add(incoming), total.value.Add(outgoing))
+			base := was.value.Add(atOpen)
+			hasBase = hasBase || base.IsPositive()
+			factor, ok := growth(base, total.value.Sub(atClose))
 			total.growth = decimal.NullDecimal{Decimal: total.growth.Decimal.Mul(factor).Round(16), Valid: ok}
 		}
-		out.days = append(out.days, total)
+		appendPoint(total)
 	}
 	for key, units := range out.units {
 		if price, ok := r.price(key.asset, r.last); ok && !units.IsZero() {
 			at(key).end = units.Mul(price)
 		}
-	}
-	// Empty days before the first priced investment are neutral in the
-	// product above, but they are not evidence of a zero percent return.
-	for i, d := range out.days {
-		if d.value.IsPositive() || d.deposits.IsPositive() {
-			break
-		}
-		out.days[i].growth.Valid = false
 	}
 	return out
 }
