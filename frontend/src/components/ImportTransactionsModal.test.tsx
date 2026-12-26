@@ -880,7 +880,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     const asked = vi.fn()
     const fits = [
       { id: 19, source: 'plaid', description: 'Distribution', day: '2025-03-09', total: '20' },
-      { id: 21, source: 'plaid', description: 'Distribution', day: '2025-03-11', total: '20', entries: [21, 22] },
+      { id: 21, source: 'plaid', description: 'Distribution', day: '2025-03-11', total: '20' },
     ]
     server.use(http.post(`${API}/imports`, async ({ request }) => {
       const review = JSON.parse(String((await request.formData()).get('review') ?? '{}'))
@@ -899,7 +899,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     expect(screen.getAllByText(/These lines add up to/)).toHaveLength(1)
     expect(choice).toHaveTextContent('Link #19 · plaid · Distribution · 20 shares on 2025-03-09')
     fireEvent.change(choice, { target: { value: '21' } })
-    expect(await screen.findByText(/which the bank already recorded as 2 entries on/)).toHaveTextContent('These lines add up to 20 ACME, which the bank already recorded as 2 entries on Mar 11, 2025. The shares count once.')
+    expect(await screen.findByText(/which the bank already recorded on/)).toHaveTextContent('These lines add up to 20 ACME, which the bank already recorded on Mar 11, 2025. The shares count once.')
     expect(asked).toHaveBeenLastCalledWith({ 3: 21, 4: 21 })
   })
 

@@ -61,7 +61,7 @@ func TestEquityStatementTotals(t *testing.T) {
 		shares int64
 	}{
 		{"grants and one total", grants, []eqBank{{eqDay(3, 10), 20}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 165},
-		{"one line and several bank entries", [][]eqMove{{{"10-Mar-2026", "Release (RB1)", 20}}}, []eqBank{{eqDay(3, 10), 12}, {eqDay(3, 10), 8}}, []service.ImportRowStatus{"duplicate"}, 165},
+		{"one line and several bank entries", [][]eqMove{{{"10-Mar-2026", "Release (RB1)", 20}}}, []eqBank{{eqDay(3, 10), 12}, {eqDay(3, 10), 8}}, []service.ImportRowStatus{"new"}, 185},
 		{"net of withheld shares", withheld, []eqBank{{eqDay(3, 10), 11}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 156},
 		{"bank leaves out withheld shares", withheld, []eqBank{{eqDay(3, 10), 16}}, []service.ImportRowStatus{"duplicate", "duplicate", "new"}, 156},
 		{"posted two days later", grants, []eqBank{{eqDay(3, 12), 20}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 165},
@@ -70,7 +70,6 @@ func TestEquityStatementTotals(t *testing.T) {
 		{"the same day wins", grants, []eqBank{{eqDay(3, 10), 20}, {eqDay(3, 11), 20}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 185},
 		{"another total", grants, []eqBank{{eqDay(3, 10), 19}}, []service.ImportRowStatus{"new", "new", "new"}, 184},
 		{"a total and one like a line", grants, []eqBank{{eqDay(3, 10), 20}, {eqDay(3, 10), 4}}, []service.ImportRowStatus{"duplicate", "duplicate", "duplicate"}, 169},
-		{"several for a line and one more line", [][]eqMove{{{"10-Mar-2026", "Release (RB1)", 20}, {"10-Mar-2026", "Release (RB2)", 8}}}, []eqBank{{eqDay(3, 10), 12}, {eqDay(3, 10), 8}}, []service.ImportRowStatus{"duplicate", "new"}, 173},
 		{"every entry has its line", [][]eqMove{{{"10-Mar-2026", "Release (RB1)", 16}, {"10-Mar-2026", "Release (RB2)", 4}}}, []eqBank{{eqDay(3, 10), 4}, {eqDay(3, 10), 16}, {eqDay(3, 10), 20}}, []service.ImportRowStatus{"duplicate", "duplicate"}, 185},
 		{"part of the day", grants, []eqBank{{eqDay(3, 10), 16}}, []service.ImportRowStatus{"new", "new", "new"}, 181},
 	} {

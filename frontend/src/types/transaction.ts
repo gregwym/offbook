@@ -124,11 +124,9 @@ export type ImportReview = {
 
 export type Candidate = {
   id: number; source: string; description?: string; pending: boolean
-  // Set when the shares of a whole day are the match: how many moved, when, and
-  // in which entries if there are several.
+  // Set when the shares of a whole day are the match: how many moved, and when.
   total?: string
   day?: string
-  entries?: number[]
 }
 
 export type ActivityEvidence = {

@@ -188,9 +188,7 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 			if l.result.Status == ImportNew || l.result.Match > 0 {
 				count++
 				derived.row.Amount = derived.row.Amount.Sub(l.row.Amount)
-				for _, id := range l.evidence.Entries() {
-					included[id] = true
-				}
+				included[l.result.Match] = true
 			}
 		}
 		if count == 0 {

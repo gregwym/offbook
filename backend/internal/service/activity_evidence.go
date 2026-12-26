@@ -374,7 +374,7 @@ func (a ShareArrival) hold(input ingestion.ParsedRow, outcome, reason string, en
 func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceRecord, row, cash *model.Transaction, waiting []Arrival) (*ingestion.ParsedRow, error) {
 	uid, aid := row.UserID, row.AccountID
 	input := arrivalRow(rec, row, cash)
-	e := ActivityEvidence{SourceRecord: model.SourceRecord{Source: model.SourcePlaid, BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
+	e := ActivityEvidence{SourceRecord: model.SourceRecord{BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
 	held := func(outcome, reason string, entry *model.Transaction) (*ingestion.ParsedRow, error) {
 		ShareArrival{rec, row}.hold(input, outcome, reason, entry)
 		return &input, nil
@@ -384,7 +384,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 	if err := q.Where("user_id=? AND account_id=? AND current AND ((source='plaid' AND source_key=?) OR reference_digest=?)", uid, aid, rec.SourceKey, checksum(uid, aid, rec.SourceKey)).Find(&b.Links).Error; err != nil {
 		return nil, err
 	}
-	if prior := b.link(e.Source, rec.SourceKey); prior != nil {
+	if prior := b.link(model.SourcePlaid, rec.SourceKey); prior != nil {
 		var linked *model.Transaction
 		if prior.TransactionID != nil {
 			var entries []model.Transaction
@@ -420,11 +420,15 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 		}
 		return held(model.SourceLinked, "", t)
 	}
-	// An entry this connection already reported is another purchase.
-	claimed := q.Table("source_records AS s").Select("1").
-		Where("s.user_id=? AND s.account_id=? AND s.source='plaid' AND s.current AND s.plaid_item_id=? AND (s.transaction_id=transactions.id OR s.total_of @> to_jsonb(transactions.id))", uid, aid, rec.PlaidItemID)
+	// An entry this connection already reported is another purchase, unless
+	// it took that back and a file kept the entry.
+	reports := func() *gorm.DB {
+		return q.Table("source_records AS s").Select("1").Where("s.user_id=? AND s.account_id=? AND s.source='plaid' AND s.current", uid, aid)
+	}
+	claimed := reports().Where("s.plaid_item_id=? AND s.outcome<>? AND (s.transaction_id=transactions.id OR s.total_of @> to_jsonb(transactions.id))", rec.PlaidItemID, model.SourceCancelled)
+	cancelled := reports().Where("s.outcome=? AND s.transaction_id=transactions.id", model.SourceCancelled)
 	var candidates []model.Transaction
-	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?) AND NOT EXISTS (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, claimed).
+	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND amount=? AND (transaction_date=? OR posted_date=?) AND (source<>'plaid' OR EXISTS (?)) AND NOT EXISTS (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, cancelled, claimed).
 		Order("id").Find(&candidates).Error; err != nil {
 		return nil, err
 	}
@@ -461,7 +465,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 // bank that takes it back or changes it does not decide alone.
 func HasSupportingEvidence(tx *gorm.DB, uid, id int64) (bool, error) {
 	var n int64
-	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND (transaction_id=? OR total_of @> to_jsonb(?::bigint)) AND source<>'plaid' AND current", uid, id, id).Count(&n).Error
+	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND transaction_id=? AND source<>'plaid' AND current", uid, id).Count(&n).Error
 	return n > 0, err
 }
 

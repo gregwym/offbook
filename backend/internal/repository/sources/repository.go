@@ -144,14 +144,11 @@ func (r *Repository) Save(ctx context.Context, row *model.SourceRecord, text Sav
 }
 
 // release makes room for a new current record: an ID has one, and so does an
-// entry for each kind of source. Records of one connection that add up to an
-// entry stand behind it together.
+// entry for each kind of source.
 func release(db *gorm.DB, row *model.SourceRecord) error {
 	return db.Model(&model.SourceRecord{}).
-		Where(`user_id = ? AND account_id = ? AND source = ? AND current AND (source_key = ? OR (source = 'plaid' AND transaction_id = ?
-			AND NOT (? AND reason = ? AND plaid_item_id = ?)))`,
-			row.UserID, row.AccountID, row.Source, row.SourceKey, row.TransactionID,
-			row.Reason == model.SourceTotal, model.SourceTotal, row.PlaidItemID).
+		Where("user_id = ? AND account_id = ? AND source = ? AND current AND (source_key = ? OR (source = 'plaid' AND transaction_id = ?))",
+			row.UserID, row.AccountID, row.Source, row.SourceKey, row.TransactionID).
 		Update("current", false).Error
 }
 

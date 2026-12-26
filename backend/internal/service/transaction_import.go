@@ -347,8 +347,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	taken := func(id int64) bool { return used[id] || chosen[id] }
 	// Lines that no exact link settles: rest is all of them, and free those
-	// that may still pair with an entry by amount, day and name.
-	var rest, free []int
+	// that may still pair with an entry by amount, day and name. kept are those
+	// with an entry that Undo left.
+	var rest, free, kept []int
 	assets := []int64{}
 	for i := range lines {
 		l := &lines[i]
@@ -365,10 +366,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			rr.Status = ImportDuplicate
 			if prior.TransactionID != nil {
 				rr.Match = *prior.TransactionID
-				e.TransactionID, e.TotalOf = &rr.Match, prior.TotalOf
-				for _, id := range e.Entries() {
-					used[id] = true
-				}
+				used[rr.Match] = true
 			}
 			if prior.Digest != e.Digest {
 				rr.Status, rr.Error = ImportError, "Different extraction for an existing source line"
@@ -381,6 +379,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			rr.Status, rr.Match = ImportDuplicate, entry.ID
 			e.TransactionID = &rr.Match
 			used[entry.ID] = true
+			kept = append(kept, i)
 			continue
 		}
 		if row.Report() {
@@ -432,7 +431,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 	}
 	if period == nil {
-		if err = b.matchTotals(lines, rest, used, opt.Matches, totalsBeforeEntries); err != nil {
+		if err = b.matchTotals(lines, slices.Concat(kept, rest), used, opt.Matches); err != nil {
 			return nil, err
 		}
 		free = slices.DeleteFunc(free, func(i int) bool { return len(lines[i].result.Together) > 0 })
@@ -455,11 +454,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				l := &lines[free[n]]
 				l.result.Status, l.result.Match = ImportDuplicate, id
 				l.evidence.TransactionID = &l.result.Match
-				used[id] = true
 			}
-		}
-		if err = b.matchTotals(lines, rest, used, opt.Matches, matchShareTotals); err != nil {
-			return nil, err
 		}
 	}
 	for _, i := range rest {
