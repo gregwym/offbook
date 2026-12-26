@@ -399,8 +399,6 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 		switch {
 		case prior.AssetID == row.AssetID && (prior.Reason == model.SourcePending) == row.Pending && checksum(prior.Original) == checksum(input):
 			return held(prior.Outcome, prior.Reason, linked)
-		case prior.Reason == model.SourceTotal && linked != nil && prior.AssetID == row.AssetID && prior.Amount.Equal(row.Amount) && prior.BookedDate == e.BookedDate:
-			return held(model.SourceLinked, model.SourceTotal, linked)
 		case cash == nil && linked != nil && e.compatible(*linked):
 			rec.TotalOf = nil
 			return held(model.SourceLinked, "", linked)
@@ -503,11 +501,13 @@ func (e *ActivityEvidence) describe(b accountBook, version string) {
 	if e.Outcome == model.SourceLinked || e.Outcome == model.SourceReview && e.Reason != model.SourcePending {
 		e.Candidates = e.candidates(b.Rows)
 		_, totals := b.waitingTotal(*e)
-		e.Candidates = append(e.Candidates, totals...)
+		e.Candidates = append(slices.DeleteFunc(e.Candidates, func(c Candidate) bool {
+			return slices.ContainsFunc(totals, func(t Candidate) bool { return t.ID == c.ID })
+		}), totals...)
 		// A card statement can give another day than the entry it belongs to,
 		// and a total another amount.
 		if e.TransactionID != nil && !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == *e.TransactionID }) {
-			if t := b.row(*e.TransactionID); t != nil && (e.JobID != nil || e.Reason == model.SourceTotal) {
+			if t := b.row(*e.TransactionID); t != nil && (e.JobID != nil || b.Stocks[e.AssetID]) {
 				e.Candidates = append(e.Candidates, Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Pending: t.Pending, Entries: e.TotalOf})
 			}
 		}

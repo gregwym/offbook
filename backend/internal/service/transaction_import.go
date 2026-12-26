@@ -426,7 +426,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 		rest = append(rest, i)
-		if !explicit && row.Cash == nil {
+		if !explicit && row.Cash == nil && !b.Stocks[l.asset] {
 			free = append(free, i)
 		}
 	}
@@ -434,7 +434,6 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if err = b.matchTotals(lines, slices.Concat(kept, rest), used, opt.Matches); err != nil {
 			return nil, err
 		}
-		free = slices.DeleteFunc(free, func(i int) bool { return len(lines[i].result.Together) > 0 })
 	}
 	names := make([]string, len(free))
 	available := make([][]Candidate, len(free))

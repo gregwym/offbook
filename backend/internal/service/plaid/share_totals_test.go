@@ -130,6 +130,15 @@ func TestSyncItem_ShareTotalsOfAnImportedStatement(t *testing.T) {
 					if err := f.sync(now); err != nil {
 						t.Fatal(err)
 					}
+					if tc.review > 0 {
+						// Without the statement there is nothing to ask.
+						alone := int64(0)
+						for _, r := range tc.bank {
+							alone += int64(r.shares)
+						}
+						check("after undo and a sync", alone, held)
+						return
+					}
 					check("after undo and a sync", tc.undone, held)
 					job = load()
 					check("after importing again", again, held)
@@ -192,8 +201,8 @@ func newShareBook(t *testing.T, now time.Time) *shareBook {
 	return &shareBook{t, db, uid, f, acct, stock, transactions, svc}
 }
 
-// load imports a file with these releases, all of one day.
-func (b *shareBook) load(lines []int64, proven bool) int64 {
+// load imports a file with these releases, each so many days after 10 March.
+func (b *shareBook) load(lines []int64, proven bool, days ...int) int64 {
 	t := b.t
 	t.Helper()
 	ext := &ingestion.Extraction{Source: "csv"}
@@ -201,7 +210,11 @@ func (b *shareBook) load(lines []int64, proven bool) int64 {
 		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: 1, Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(100 - sum(lines)), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "opening", Description: "Opening value", Confidence: 1})
 	}
 	for i, shares := range lines {
-		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
+		day := 10
+		if len(days) > 0 {
+			day += days[i]
+		}
+		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
 	}
 	doc := ingestion.Document{Filename: "releases.csv", Data: []byte("synthetic releases")}
 	look, err := b.svc.Reviewing(service.ImportReview{Complete: true}).ImportDocument(t.Context(), b.uid, b.account.ID, doc, ext, false)
@@ -219,6 +232,125 @@ func (b *shareBook) report(id, day string, shares int) map[string]any {
 	return map[string]any{
 		"investment_transaction_id": id, "account_id": b.f.accountID, "security_id": "st-stock", "date": day, "name": "Distribution",
 		"type": "transfer", "subtype": "transfer", "quantity": shares, "amount": 0, "price": 0, "fees": 0, "iso_currency_code": "USD",
+	}
+}
+
+// One line is a total of one: it is found on its own day and a day or two
+// apart, whichever of the bank and the statement comes first.
+func TestSyncItem_SharesOfOneLine(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	type move struct {
+		day    int
+		shares int64
+	}
+	for _, tc := range []struct {
+		name  string
+		lines []move
+		bank  []move // each in a poll of its own
+		want  int64
+		// asks is what they add up to instead while the owner has to choose,
+		// if the statement came first and if the bank did.
+		asks [2]int64
+		// after is what they add up to once the bank takes the first back.
+		after int64
+	}{
+		{"a day later", []move{{0, 16}}, []move{{1, 16}}, 16, [2]int64{}, 16},
+		{"two days earlier", []move{{0, 16}}, []move{{-2, 16}}, 16, [2]int64{}, 16},
+		{"three days later", []move{{0, 16}}, []move{{3, 16}}, 32, [2]int64{}, 16},
+		{"withheld shares that the bank leaves out", []move{{0, 16}, {0, -5}}, []move{{1, 16}}, 11, [2]int64{}, 11},
+		{"arrivals and withheld shares", []move{{0, 16}, {0, -5}}, []move{{1, 16}, {1, -5}}, 11, [2]int64{}, 11},
+		{"several, one by one", []move{{0, 10}, {0, 6}, {0, 4}}, []move{{1, 10}, {1, 6}, {1, 4}}, 20, [2]int64{}, 20},
+		{"the same shares on the next day", []move{{0, 16}, {1, 16}}, []move{{1, 16}, {2, 16}}, 32, [2]int64{}, 32},
+		{"one more on the day itself", []move{{0, 16}}, []move{{1, 16}, {0, 16}}, 32, [2]int64{}, 16},
+		{"two days with one report", []move{{0, 16}, {1, 16}}, []move{{2, 16}}, 32, [2]int64{32, 16}, 0},
+		// What the line matched first stays. Either choice makes 32.
+		{"two reports for one line", []move{{0, 16}}, []move{{-1, 16}, {1, 16}}, 32, [2]int64{0, 32}, 0},
+	} {
+		for order, first := range []string{"statement", "bank"} {
+			t.Run(tc.name+", "+first+" first", func(t *testing.T) {
+				b := newShareBook(t, now)
+				reported := []map[string]any{b.report("earlier", "2026-02-10", 5)}
+				sync := func() {
+					t.Helper()
+					b.f.setTransactions(reported...)
+					if err := b.f.sync(now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check := func(when string, want int64) {
+					t.Helper()
+					var asked int64
+					if err := b.db.Raw(`SELECT COUNT(*) FROM source_records WHERE account_id=? AND current AND outcome='pending_review'`, b.account.ID).Scan(&asked).Error; err != nil {
+						t.Fatal(err)
+					}
+					if got := b.moved(); !got.Equal(decimal.NewFromInt(want+5)) || (asked > 0) != (tc.asks[order] > 0) {
+						t.Fatalf("%s: entries add up to %s, want %d; %d questions\n%s", when, got, want+5, asked, b.state())
+					}
+				}
+				load := func() {
+					var shares []int64
+					var days []int
+					for _, l := range tc.lines {
+						shares, days = append(shares, l.shares), append(days, l.day)
+					}
+					b.load(shares, false, days...)
+				}
+				sync()
+				if order == 0 {
+					load()
+				}
+				for i, m := range tc.bank {
+					reported = append(reported, b.report(fmt.Sprint("t", i), fmt.Sprintf("2026-03-%02d", 10+m.day), int(m.shares)))
+					if order == 0 || i == len(tc.bank)-1 {
+						sync()
+					}
+				}
+				if order == 1 {
+					load()
+				}
+				want := tc.want
+				if tc.asks[order] > 0 {
+					want = tc.asks[order]
+				}
+				check("both", want)
+				before := b.state()
+				for _, r := range reported {
+					r["name"] = "Distribution, posted"
+				}
+				sync()
+				if check("another name", want); b.state() != before {
+					t.Errorf("another name changed\n%s\nto\n%s", before, b.state())
+				}
+				if tc.after == 0 {
+					// Each question has an answer, and a sync keeps it.
+					for range tc.lines {
+						waiting, err := b.svc.Evidence(t.Context(), b.uid, b.account.ID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						i := slices.IndexFunc(waiting, func(e service.ActivityEvidence) bool { return e.Outcome == model.SourceReview })
+						if i < 0 {
+							break
+						}
+						choice := service.EvidenceChoice{ID: waiting[i].ID, Match: -1, Version: waiting[i].Version}
+						if fits := waiting[i].Candidates; len(fits) > 0 {
+							choice.Match = fits[0].ID
+						}
+						if err := b.svc.ChooseEvidence(t.Context(), b.uid, b.account.ID, choice); err != nil {
+							t.Fatal(err)
+						}
+					}
+					tc.asks[order] = 0
+					check("chosen", tc.want)
+					sync()
+					check("chosen, after a sync", tc.want)
+					return
+				}
+				reported = append(reported, b.cancel("t0", int(tc.bank[0].shares)))
+				sync()
+				check("taken back", tc.after)
+			})
+		}
 	}
 }
 
@@ -288,11 +420,11 @@ func TestSyncItem_CancelledShareTotal(t *testing.T) {
 func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
 	rng := rand.New(rand.NewPCG(20261226, 1))
-	for n := range 60 {
+	for n := range 80 {
 		// No selection of these adds up to another one.
 		var lines []int64
 		for i, shares := range []int64{1, 3, 7, 15, 31} {
-			if rng.IntN(2) == 0 || i > 2 && len(lines) < 2 {
+			if rng.IntN(2) == 0 || i > 3 && len(lines) == 0 {
 				if i < 3 && rng.IntN(3) == 0 {
 					shares = -shares
 				}
@@ -305,10 +437,13 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 			day    int
 			shares int64
 			covers []int64 // the lines it is the total of, or the only one
+			far    bool    // like a line, but of another time
 		}
 		var bank []record
 		totals := map[string][]int64{}
 		mode := []string{"net", "sides", "arrivals", "lines", "other"}[rng.IntN(5)]
+		apart := func() int { return []int{0, 0, 0, -2, -1, 1, 2}[rng.IntN(7)] }
+		together := apart()
 		for _, l := range lines {
 			side := "in"
 			if l < 0 {
@@ -320,13 +455,12 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 			case mode == "sides" || mode == "arrivals" && l > 0:
 				totals[side] = append(totals[side], l)
 			case mode == "lines":
-				bank = append(bank, record{shares: l})
+				bank = append(bank, record{day: together, shares: l, covers: []int64{l}})
 			}
 		}
 		for _, side := range []string{"net", "in", "out"} {
-			switch covers := totals[side]; {
-			case len(covers) > 0:
-				bank = append(bank, record{day: []int{0, 0, 0, -2, -1, 1, 2}[rng.IntN(7)], shares: sum(covers), covers: covers})
+			if covers := totals[side]; len(covers) > 0 {
+				bank = append(bank, record{day: apart(), shares: sum(covers), covers: covers})
 			}
 		}
 		if mode == "other" {
@@ -338,6 +472,9 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 		}
 		if rng.IntN(3) == 0 {
 			bank = append(bank, record{shares: 1000})
+		}
+		if rng.IntN(4) == 0 {
+			bank = append(bank, record{day: 3 + rng.IntN(3), shares: lines[rng.IntN(len(lines))], far: true})
 		}
 		rng.Shuffle(len(bank), func(i, j int) { bank[i], bank[j] = bank[j], bank[i] })
 		for i := range bank {
@@ -387,6 +524,9 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 				}
 				for _, r := range live {
 					covers := r.covers
+					if r.far {
+						total += r.shares
+					}
 					if !imported || len(covers) == 0 {
 						continue
 					}
@@ -397,7 +537,7 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 				}
 				seen := map[int64]int{}
 				for _, r := range live {
-					if !imported || len(r.covers) == 0 {
+					if !r.far && (!imported || len(r.covers) == 0) {
 						seen[r.shares]++
 					}
 				}
@@ -466,7 +606,7 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 						}
 					}
 					if got := b.moved(); !got.Equal(decimal.NewFromInt(want())) {
-						t.Fatalf("step %d %s, sync %d: entries add up to %s, want %d; the bank reported %+v", i, step, again, got, want(), live)
+						t.Fatalf("step %d %s, sync %d: entries add up to %s, want %d; the bank reported %+v\n%s", i, step, again, got, want(), live, b.state())
 					}
 					var lost int64
 					if err := b.db.Raw(`SELECT COUNT(*) FROM transactions t WHERE account_id=? AND asset_id=? AND kind='flow' AND deleted_at IS NULL
