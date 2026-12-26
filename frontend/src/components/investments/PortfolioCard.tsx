@@ -13,7 +13,7 @@ import { DateDisplay } from '../DateDisplay'
 import { PartialBadge } from '../PartialBadge'
 import { Segmented } from '../Segmented'
 import { GainAmount, ReturnBadge, Whole } from './Change'
-import type { PortfolioView } from './view'
+import { selected, type PortfolioView } from './view'
 
 export type Metric = 'value' | 'return'
 const METRICS = [{ value: 'value', label: 'Value' }, { value: 'return', label: 'Return' }] as const
@@ -29,7 +29,12 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
   const points = byReturn ? report.points.filter((p) => p.return != null) : report.points
   const [params] = useSearchParams()
   const asked = params.get('pin')
-  const pinned = points.findIndex(p => p.date === asked)
+  // The first point is the close before the period. Where the records only start
+  // with the period, it is what gain counts from and not a value of that day.
+  const accounts = selected(report)
+  const measured = accounts.some(a => a.records_from != null && a.records_from < report.from)
+    && !accounts.some(a => a.starts_with_balance && a.records_from != null && a.records_from >= report.from)
+  const pinned = points.findIndex(p => p.date === asked && (measured || p.date >= report.from))
   const reading = useReading(pinned < 0 ? null : pinned)
   const picked = reading.pinned == null ? undefined : points[reading.pinned]
   return (
@@ -56,7 +61,7 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
       {/* The day a link asked for stays named, so the latest value is not taken for it. */}
       {isDay(asked) && pinned < 0 && !picked && (
         <p role="status" className="note mt-3">
-          No comparable {byReturn ? 'return' : 'value'} for {closingLabel(asked, report.interval)}.{points.length > 0 && asked < points[0].date && <> These accounts compare from <DateDisplay value={report.from} />.</>} Showing the latest instead.
+          No comparable {byReturn ? 'return' : 'value'} for {closingLabel(asked, report.interval)}.{asked < report.from && <> These accounts compare from <DateDisplay value={report.from} />.</>} Showing the latest instead.
         </p>
       )}
       <div className="mt-4 flex flex-1 flex-col justify-end">
@@ -70,7 +75,7 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
                 total: byReturn ? p.return! : p.value,
                 base: byReturn ? undefined : addDecimal(report.start, p.net_deposits),
                 complete: p.complete,
-                detail: p === report.points[0] ? undefined : gainText(p, currency),
+                detail: p !== report.points[0] ? gainText(p, currency) : measured ? undefined : 'Before the records',
               }))}
               percent={byReturn}
               step={report.interval}

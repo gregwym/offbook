@@ -128,23 +128,28 @@ test('an old sold trade and a day before the shared records both explain themsel
   // Checking was there long before the only investment records of this person.
   const later = await createThrowawayUser({ suite: 'portfolio-late-' + info.project.name })
   const lateCookie = await signin(later.email, later.password)
-  for (const [name, type, days] of [['Checking', 'checking', 300], ['New broker', 'investment', 40]] as const) {
+  // The broker starts with a month, so the month before ends on the close its gain counts from.
+  const opened = new Date(ago(40).slice(0, 8) + '01')
+  const eve = new Date(opened.getTime() - 86400000)
+  for (const [name, type, on] of [['Checking', 'checking', ago(300)], ['New broker', 'investment', opened.toISOString().slice(0, 10)]] as const) {
     const id = (await post(lateCookie, '/accounts', { name, institution_slug: 'manual', account_type: type, currency: 'USD' })).data.id
-    await post(lateCookie, '/transactions', { account_id: id, amount: '5000', transaction_date: ago(days), description: 'Deposit', source: 'csv' })
+    await post(lateCookie, '/transactions', { account_id: id, amount: '5000', transaction_date: on, description: 'Deposit', source: 'csv' })
   }
   await page.context().clearCookies()
   await signIn(page, later.email, later.password)
   const month = new Date(ago(150))
   month.setUTCMonth(month.getUTCMonth() + 1, 0)
-  const end = month.toISOString().slice(0, 10)
-  await page.goto('/insights?period=custom&from=' + ago(360) + '&to=' + ago(1) + '&detail=net-worth&day=' + end)
-  await dialog.getByRole('link', { name: 'View Investments' }).click()
-  const card = page.getByRole('region', { name: 'Portfolio value' })
-  const named = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-  await expect(card.getByRole('status')).toContainText('No comparable value for ' + named)
-  await expect(page).toHaveURL(new RegExp('pin=' + end))
-  await expectNoClipping(page, 'day before the records')
-  await page.screenshot({ path: info.outputPath('early-day.png') })
-  await page.getByRole('link', { name: 'Back to Insights' }).click()
-  await expect(page).toHaveURL(new RegExp('day=' + end))
+  for (const [shot, day] of [['early-day', month], ['eve', eve]] as const) {
+    const end = day.toISOString().slice(0, 10)
+    await page.goto('/insights?period=custom&from=' + ago(360) + '&to=' + ago(1) + '&detail=net-worth&day=' + end)
+    await dialog.getByRole('link', { name: 'View Investments' }).click()
+    const card = page.getByRole('region', { name: 'Portfolio value' })
+    const named = day.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    await expect(card.getByRole('status')).toContainText('No comparable value for ' + named)
+    await expect(page).toHaveURL(new RegExp('pin=' + end))
+    await expectNoClipping(page, 'day before the records')
+    await page.screenshot({ path: info.outputPath(shot + '.png') })
+    await page.getByRole('link', { name: 'Back to Insights' }).click()
+    await expect(page).toHaveURL(new RegExp('day=' + end))
+  }
 })

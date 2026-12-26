@@ -136,6 +136,29 @@ it('keeps a linked day that has a value selected', async () => {
   expect(card.queryByRole('status')).toBeNull()
 })
 
+it.each([
+  ['with a deposit', { records_from: '2026-01-01', starts_with_balance: false, start: '0' }],
+  ['with a balance', { records_from: '2026-01-01', starts_with_balance: true, start: '0' }],
+])('does not take the day before records start %s for a value', async (_, first) => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, start: '0', accounts: [{ ...account, ...first }],
+    points: [{ ...sample.points[0], value: '0' }, sample.points[1]] } })))
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for December 2025\. These accounts compare from Jan 1/)
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('January 2026'))
+  fireEvent.keyDown(card.getByRole('slider'), { key: 'ArrowLeft' })
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('Before the records'))
+})
+
+it('keeps the day before the period when another account already had records', async () => {
+  const later = { ...account, account_id: 2, name: 'New broker', records_from: '2026-01-01', starts_with_balance: false, start: '0' }
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, accounts: [account, later] } })))
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('December 2025'))
+  expect(card.queryByRole('status')).toBeNull()
+})
+
 it('says why a holding is missing when the accounts overlap only later', async () => {
   server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, limited_by: [1] } })))
   renderPage(<InvestmentsPage />, '/investments?panel=holding&asset=99&period=all')
