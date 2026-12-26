@@ -64,6 +64,17 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     const home = `/accounts/${account.data.id}`
     await signIn(page, user.email, user.password)
 
+    // The check is over within a moment. The database keeps the result of this
+    // one until the test releases it, so the server itself reports the step.
+    await lock.query('SELECT pg_advisory_lock(960961)')
+    await withQAClient(async (client) => {
+      await client.query(`CREATE OR REPLACE FUNCTION qa_hold_check() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN PERFORM pg_advisory_xact_lock(960961); RETURN NEW; END $$`)
+      await client.query('DROP TRIGGER IF EXISTS qa_hold_check ON ingestion_jobs')
+      await client.query(`CREATE TRIGGER qa_hold_check BEFORE UPDATE ON ingestion_jobs FOR EACH ROW
+        WHEN (NEW.status = 'extracted' AND NEW.account_id = ${Number(account.data.id)}) EXECUTE FUNCTION qa_hold_check()`)
+    })
+
     // 1. A long statement: the steps show at once and without scrolling, and
     // every tab follows the reading after the window closes.
     await mock('config', { delay_ms: 4000, long: { rows: 15, max_rows: 30 } })
@@ -85,20 +96,12 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await page.goto(home)
     await expect(imports).toContainText(/2 of 6 pages/, { timeout: 10_000 })
     await shot('2-reading-account')
-    // The server's own check is over within a moment. Holding back its result
-    // stands for a slow one: the page and the window show the last step.
-    let slowCheck = true
-    await page.route(/\/api\/v1\/imports\/\d+$/, async (route) => {
-      const response = await route.fetch()
-      const { data } = await response.json() as { data: { status: string } }
-      await route.fulfill({ response, json: { data: slowCheck && data.status === 'extracted' ? { ...data, status: 'processing', phase: 'checking', preview: undefined } : data } })
-    })
     await expect(imports).toContainText('Checking “long-statement.pdf”', { timeout: 30_000 })
     await imports.getByRole('button', { name: 'Show progress' }).click()
     await expect(steps.getByRole('listitem').filter({ hasText: 'Check' })).toHaveAttribute('aria-current', 'step')
     await expect(steps).toBeInViewport({ ratio: 1 })
     await shot('2-checking-window')
-    slowCheck = false
+    await lock.query('SELECT pg_advisory_unlock(960961)')
     await expect(dialog.getByText('90 rows read')).toBeVisible()
     await close(dialog)
     await page.reload()
@@ -151,6 +154,8 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     expect(await requests()).toBe(1)
   } finally {
     await mock('reset').catch(() => undefined)
+    await lock.query('SELECT pg_advisory_unlock(960961)').catch(() => undefined)
+    await withQAClient((client) => client.query('DROP FUNCTION IF EXISTS qa_hold_check() CASCADE')).catch(() => undefined)
     await withQAClient(async (client) => {
       await client.query('DELETE FROM ai_use_cases')
       await client.query('DELETE FROM ai_connections')

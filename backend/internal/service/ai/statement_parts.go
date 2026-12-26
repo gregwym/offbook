@@ -202,6 +202,9 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 		return nil, context.Cause(ctx)
 	}
 
+	if doc.Answered != nil {
+		doc.Answered()
+	}
 	joined := answers[0][0]
 	for i, list := range answers {
 		for k, answer := range list {

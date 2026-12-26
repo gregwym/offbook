@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -435,17 +436,21 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 	if job.Status != "processing" || job.DiscardedAt != nil || job.AccountID == nil {
 		return nil, ErrImportJobNotPending
 	}
+	// The owner sees that the answer is being checked. The check goes on when
+	// that cannot be stored.
+	doc.Answered = func() {
+		if err := s.jobRepo.MarkAnswered(ctx, userID, jobID, time.Now().UTC()); err != nil {
+			log.Printf("import: store the check of job %d: %v", jobID, err)
+		}
+	}
 	ext, err := extractor.Extract(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
-	// From this point the recipient answered. Record it now: the owner sees that
-	// the answer is being checked, and it stays recorded if local staging fails.
-	// A local reader has no recipient to record.
+	// From this point the recipient answered. Record it even if local staging
+	// fails, because a retry must not call the provider again. A local reader
+	// has no recipient to record.
 	if extractor.Name() != "local" {
-		if err := s.jobRepo.MarkAnswered(ctx, userID, jobID, time.Now().UTC()); err != nil {
-			return nil, err
-		}
 		job.DispatchState = "received"
 	}
 	account, err := s.fetchOwnedAccount(ctx, userID, *job.AccountID)

@@ -141,8 +141,6 @@ type importJob struct {
 	Extractor     *string          `json:"extractor"`
 	Provider      *string          `json:"provider"`
 	Status        string           `json:"status"`
-	ErrorCode     *string          `json:"error_code"`
-	ErrorMessage  *string          `json:"error_message"`
 	RowsTotal     *int             `json:"rows_total"`
 	RowsImported  *int             `json:"rows_imported"`
 	RowsDuplicate *int             `json:"rows_duplicate"`

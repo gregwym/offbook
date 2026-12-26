@@ -45,6 +45,9 @@ type Document struct {
 	TargetVersion string
 	// Progress, when set, hears how many pages of the document were read.
 	Progress func(done, total int)
+	// Answered, when set, runs once the recipient answered for the whole
+	// document and before its answer is checked.
+	Answered func()
 }
 
 // Extraction is the neutral, source-tagged output every Extractor produces:
