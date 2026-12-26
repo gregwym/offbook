@@ -25,9 +25,6 @@ type ImportReceipt struct {
 	Covers  *StatementPeriod `json:"covers,omitempty"`
 	LeftOut []int64          `json:"left_out,omitempty"`
 	Kept    []int64          `json:"kept,omitempty"`
-	// Assets are the assets that the securities printed on an equity plan
-	// statement were booked to.
-	Assets map[string]int64 `json:"assets,omitempty"`
 }
 
 type BookedEntry struct {

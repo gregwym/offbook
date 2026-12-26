@@ -176,7 +176,6 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		return nil, err
 	}
 	// An equity plan statement can name a company instead of a ticker.
-	printed := ext.Rows
 	var assetViews []ImportAssetPreview
 	var accountAssets []AccountAssetChoice
 	if ext.Statement != nil && ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod &&
@@ -297,9 +296,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 					l.row.Err = "Specify the asset kind for new symbols"
 				}
 				if asset == nil && commit && l.row.Valid() {
-					display := strings.TrimSpace(row.AssetName)
-					if display == "" {
-						display = row.Symbol
+					display := row.Symbol
+					if i := slices.IndexFunc(assetViews, func(v ImportAssetPreview) bool { return v.Symbol == row.Symbol && v.Name != "" }); i >= 0 {
+						display = assetViews[i].Name
 					}
 					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, display)
 					if err != nil {
@@ -605,14 +604,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
-	if len(assetViews) > 0 {
-		r.receipt.Assets = map[string]int64{}
-		for i, row := range printed {
-			if row.Symbol != "" && lines[i].row.Valid() {
-				r.receipt.Assets[row.Symbol] = lines[i].asset
-			}
-		}
-	}
+	r.receipt.Review.Symbols = nil // the source records name the asset
 	if period != nil && period.proven {
 		r.receipt.Covers = period
 	}

@@ -374,8 +374,9 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 	}
 }
 
-// The asset the owner picked stays with the security: for the same file read
-// again, for a later statement, and as the suggestion after Undo.
+// The asset the owner picked stays with the entries it was picked for: when the
+// same file is read again and when a later statement repeats them. Undo asks
+// again, as the first time.
 func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 	const source = "EXAMPLE-HOLDINGS"
@@ -436,17 +437,127 @@ func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 	}
 	check("undo")
 	fresh := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), false)
-	if a := fresh.Preview.Assets[0]; a.Symbol != "ACME" || a.Settled || a.NeedsConfirmation {
-		t.Errorf("after undo: asset = %+v, want ACME suggested and open to change", a)
+	if a := fresh.Preview.Assets[0]; a != first.Preview.Assets[0] {
+		t.Errorf("after undo: asset = %+v, want the first question %+v", a, first.Preview.Assets[0])
 	}
-	changed := eqSvcRevisePreview(t, svc, uid, fresh, service.ImportReview{Symbols: map[string]string{source: source}, Complete: true})
-	if a := changed.Assets[0]; a.Symbol != source || !a.NeedsConfirmation {
-		t.Errorf("after undo: changed asset = %+v, want %s", a, source)
-	}
-	if res := confirm(fresh, service.ImportReview{}); res.InsertedCount != 5 {
+	if res := confirm(fresh, service.ImportReview{Symbols: map[string]string{source: "ACME"}}); res.InsertedCount != 5 {
 		t.Errorf("import after undo added %d, want 5", res.InsertedCount)
 	}
 	check("import after undo")
+}
+
+// eqSvcReleases is a statement of one plan that names North Energy without a
+// ticker and has one release of 10 shares on 15 July of each year.
+func eqSvcReleases(from, to int) *ingestion.PDFAnalysis {
+	header := []eqSvcLine{
+		{text: "Example Holder Account Summary"},
+		{text: fmt.Sprintf("Summary Period: 01-Jan-%d to 31-Dec-%d", from, to)},
+		{text: "Account Number: XX-123456-78"},
+		{text: "Company: North Energy"},
+		{text: "All currencies are in US Dollars unless specified."},
+		{text: "Summary of Long Share Holding Account"},
+	}
+	shares := func(year int) string { return fmt.Sprintf("%d.000000", 10*(year-2022)) }
+	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
+	activity = append(activity,
+		eqSvcRow(map[int]string{0: "Stock: North Energy - NYSE"}),
+		eqSvcRow(map[int]string{0: fmt.Sprintf("01-Jan-%d", from), 1: "Opening Value", 3: "$0.00", 4: shares(from), 5: "$50.00", 6: "$500.00", 7: "$500.00"}),
+	)
+	for year := from; year <= to; year++ {
+		activity = append(activity, eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: fmt.Sprintf("Release (RB%d)", year), 2: "Participant", 4: "10.000000", 7: "$600.00"}))
+	}
+	activity = append(activity,
+		eqSvcRow(map[int]string{0: fmt.Sprintf("31-Dec-%d", to), 1: "Closing Value", 3: "$0.00", 4: shares(to + 1), 5: "$70.00", 6: "$700.00", 7: "$700.00"}),
+	)
+	return &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
+}
+
+// The first statement can arrive before the account has the holding. Once a
+// sync adds it, a statement of another period goes to that holding. Only lines
+// that repeat booked entries stay with the asset of those entries.
+func TestEquityStatementLaterPeriodMatchesSyncedHolding(t *testing.T) {
+	svc, uid, aid, g, _ := newEquityImportSvc(t)
+	ctx := context.Background()
+	const made = "NORTH-ENERGY"
+	drop := func(symbol string) {
+		g.Unscoped().Where("asset_id IN (SELECT id FROM assets WHERE symbol = ?)", symbol).Delete(&model.Position{})
+		g.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{})
+	}
+	clear := func() {
+		for _, m := range []any{&model.SourceRecord{}, &model.AccountBalanceObservation{}, &model.Position{}, &model.Transaction{}} {
+			g.Unscoped().Where("account_id = ?", aid).Delete(m)
+		}
+		drop(made)
+		drop("NE")
+	}
+	t.Cleanup(clear)
+	commit := func(view *service.ImportJobView) *service.ImportResult {
+		t.Helper()
+		return eqSvcCommit(t, svc, uid, view)
+	}
+	count := func(symbol string) (n int64) {
+		t.Helper()
+		if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND asset_id IN (SELECT id FROM assets WHERE symbol = ?)", aid, model.KindFlow, symbol).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	early := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2023), "2023"), false)
+	if a := early.Preview.Assets[0]; a.Symbol != made || !a.NeedsConfirmation {
+		t.Fatalf("no holding yet: asset = %+v, want %s to confirm", a, made)
+	}
+	if res := commit(early); res.InsertedCount != 1 {
+		t.Fatalf("first import added %d, want 1; rows=%+v", res.InsertedCount, res.Rows)
+	}
+
+	ne, err := repository.NewAssetRepository(g).EnsureBySymbolKind(ctx, "NE", "equity", "North Energy Inc.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.NewPositionRepository(g).Upsert(ctx, &model.Position{UserID: uid, AccountID: aid, AssetID: ne.ID, Quantity: decimal.NewFromInt(30)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another period: the synced holding, and the owner can still change it.
+	next := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2024, 2024), "2024"), false)
+	if a := next.Preview.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.Settled || a.NeedsConfirmation || next.Preview.Positions[0].Symbol != "NE" {
+		t.Errorf("another period: asset = %+v, holding = %s, want NE open to change", a, next.Preview.Positions[0].Symbol)
+	}
+	changed := eqSvcRevisePreview(t, svc, uid, next, service.ImportReview{Symbols: map[string]string{made: "ACME"}, Complete: true})
+	if a := changed.Assets[0]; a.Symbol != "ACME" || a.Settled || changed.Positions[0].Symbol != "ACME" {
+		t.Errorf("another period, changed: asset = %+v, want ACME", a)
+	}
+
+	// The same file and an overlapping one stay with the booked entry.
+	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2023), "2023"), true)
+	if a := again.Preview.Assets[0]; a.Symbol != made || !a.Settled || again.Preview.NewCount != 0 || again.Preview.ErrorCount != 0 {
+		t.Errorf("read again: asset = %+v new=%d errors=%d, want %s settled 0/0", a, again.Preview.NewCount, again.Preview.ErrorCount, made)
+	}
+	overlap := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2024), "overlap"), false)
+	if a := overlap.Preview.Assets[0]; a.Symbol != made || !a.Settled || overlap.Preview.DuplicateCount != 1 {
+		t.Errorf("overlap: asset = %+v dup=%d, want %s settled 1", a, overlap.Preview.DuplicateCount, made)
+	}
+
+	if res := commit(next); res.InsertedCount != 1 {
+		t.Fatalf("another period added %d, want 1; rows=%+v", res.InsertedCount, res.Rows)
+	}
+	if count(made) != 1 || count("NE") != 1 {
+		t.Errorf("entries: %s=%d NE=%d, want 1/1", made, count(made), count("NE"))
+	}
+
+	// The whole history repeats entries of both. None is added twice, and what
+	// is new follows the latest.
+	all := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2025), "all"), false)
+	if a := all.Preview.Assets[0]; a.Symbol != "NE" || !a.Settled || all.Preview.DuplicateCount != 2 {
+		t.Errorf("whole history: asset = %+v dup=%d, want NE settled 2; rows=%+v", a, all.Preview.DuplicateCount, all.Preview.Rows)
+	}
+	if res := commit(all); res.InsertedCount != 1 {
+		t.Errorf("whole history added %d, want 1; rows=%+v", res.InsertedCount, res.Rows)
+	}
+	if count(made) != 1 || count("NE") != 2 {
+		t.Errorf("entries: %s=%d NE=%d, want 1/2", made, count(made), count("NE"))
+	}
 }
 
 func eqSvcFold(t *testing.T, g *gorm.DB, uid, aid, asset int64) decimal.Decimal {

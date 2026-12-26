@@ -94,8 +94,8 @@ type ImportAssetPreview struct {
 	InAccount   bool        `json:"in_account,omitempty"`
 	// NeedsConfirmation: no single holding of the account is this security.
 	NeedsConfirmation bool `json:"needs_confirmation,omitempty"`
-	// Settled: an earlier import that still counts booked this security, so
-	// this one books the same asset. Undoing that import frees the choice.
+	// Settled: this statement repeats entries that an earlier import booked, so
+	// it stays with their asset. Undoing that import frees the choice.
 	Settled bool `json:"settled,omitempty"`
 }
 
@@ -129,16 +129,24 @@ func assetNameKey(s string) string {
 func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
 	named := symbol == ingestion.SymbolFromName(name)
 	key := assetNameKey(name)
-	var out []model.Asset
+	var out, made []model.Asset
 	for _, a := range held {
 		if a.Kind != model.AssetKindEquity {
 			continue
 		}
 		display := value(a.DisplayName)
 		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && assetNameKey(display) == key
-		if strings.EqualFold(a.Symbol, symbol) || sameName {
+		switch {
+		case named && a.Symbol == symbol && strings.Contains(key, " "):
+			made = append(made, a)
+		case strings.EqualFold(a.Symbol, symbol) || sameName:
 			out = append(out, a)
 		}
+	}
+	// An import made this symbol up from the name while the account had no such
+	// holding. It gives way to the holding that a sync added since.
+	if len(out) == 0 {
+		return made
 	}
 	return out
 }
@@ -153,26 +161,33 @@ func (s *TransactionService) accountHeldAssets(ctx context.Context, account *mod
 	return held, err
 }
 
-// importedAsset is the asset that the latest import of this account booked a
-// printed security to. An import that still counts goes before an undone one.
-func (b accountBook) importedAsset(source string) (id int64, settled bool) {
-	for _, r := range slices.Backward(b.Receipts) {
-		asset := r.Assets[source]
-		if asset != 0 && !r.Undone {
-			return asset, true
+// bookedAsset is the asset that an earlier import booked this line to: the same
+// line of the same file, or an entry of that day and amount that names the same
+// security. It is 0 when no import that still counts has the line.
+func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedRow) int64 {
+	if e := b.link(source, key); e != nil {
+		return e.AssetID
+	}
+	if row.Report() {
+		return 0
+	}
+	for _, e := range b.Links {
+		if e.Source != source || e.TransactionID == nil || e.BookedDate != row.Date.Format(time.DateOnly) || !e.Amount.Equal(row.Amount) ||
+			!strings.Contains(strings.ToUpper(e.Original.Description), strings.ToUpper(name)) {
+			continue
 		}
-		if id == 0 {
-			id = asset
+		if t := b.row(*e.TransactionID); t != nil {
+			return t.AssetID
 		}
 	}
-	return id, false
+	return 0
 }
 
 // resolveStatementAssets gives every security that an equity plan statement
-// names one asset, for its rows and its holding alike. In order: what an
-// earlier import booked it to, the owner's choice, what an undone import
-// booked it to, the one holding it matches. Anything else is shown for the
-// owner to confirm or change.
+// names one asset, for its new rows and its holding alike. In order: what the
+// entries that this statement repeats are booked to, the owner's choice, the
+// one holding it matches. Anything else is shown for the owner to confirm or
+// change. A repeated row always stays with its own entry.
 func (s *TransactionService) resolveStatementAssets(ctx context.Context, account *model.Account, ext *ingestion.Extraction, b accountBook) (*ingestion.Extraction, []ImportAssetPreview, []AccountAssetChoice, error) {
 	held, err := s.accountHeldAssets(ctx, account)
 	if err != nil {
@@ -181,6 +196,8 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 	var previews []ImportAssetPreview
 	type target struct{ symbol, kind string }
 	targets := map[string]target{}
+	out := *ext
+	out.Rows, out.Positions = slices.Clone(ext.Rows), slices.Clone(ext.Positions)
 	for _, p := range ext.Positions {
 		if _, done := targets[p.Symbol]; done || !p.Valid() {
 			continue
@@ -188,16 +205,29 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 		view := ImportAssetPreview{Source: p.Symbol, Symbol: p.Symbol, Name: p.Name, AssetStatus: AssetNew}
 		var asset *model.Asset
 		ambiguous := false
-		earlier, settled := b.importedAsset(p.Symbol)
-		chosen := strings.ToUpper(strings.TrimSpace(s.review.Symbols[p.Symbol]))
-		if earlier != 0 && (settled || chosen == "") {
-			asset, err = s.assetRepo.GetByID(ctx, earlier)
-			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		var latest time.Time
+		repeated := map[int]bool{}
+		for i, row := range ext.Rows {
+			if row.Symbol != p.Symbol || !row.Valid() {
+				continue
+			}
+			id := b.bookedAsset(ext.Source, checksum(s.documentHash, row.Line), p.Name, row)
+			if id == 0 {
+				continue
+			}
+			booked, err := s.assetRepo.GetByID(ctx, id)
+			if err != nil {
 				return nil, nil, nil, err
 			}
-			view.Settled = settled && asset != nil
+			out.Rows[i].Symbol, out.Rows[i].AssetKind = booked.Symbol, booked.Kind
+			repeated[i] = true
+			if asset == nil || !row.Date.Before(latest) {
+				asset, latest = booked, row.Date
+			}
 		}
+		view.Settled = asset != nil
 		if asset == nil {
+			chosen := strings.ToUpper(strings.TrimSpace(s.review.Symbols[p.Symbol]))
 			var matches []model.Asset
 			if chosen == "" {
 				matches = matchHeldAssets(held, p.Symbol, p.Name)
@@ -227,12 +257,10 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 		view.NeedsConfirmation = !view.Settled && (ambiguous || !view.InAccount)
 		targets[p.Symbol] = t
 		previews = append(previews, view)
-	}
-	out := *ext
-	out.Rows, out.Positions = slices.Clone(ext.Rows), slices.Clone(ext.Positions)
-	for i := range out.Rows {
-		if t, ok := targets[out.Rows[i].Symbol]; ok {
-			out.Rows[i].Symbol, out.Rows[i].AssetKind = t.symbol, t.kind
+		for i, row := range ext.Rows {
+			if row.Symbol == p.Symbol && !repeated[i] {
+				out.Rows[i].Symbol, out.Rows[i].AssetKind = t.symbol, t.kind
+			}
 		}
 	}
 	for i := range out.Positions {

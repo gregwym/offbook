@@ -47,8 +47,8 @@ function AssetSymbolField({ asset, busy, onChoose }: {
 }
 
 // StatementAssets shows which asset each security printed on a statement is
-// booked to. The owner can change it before the import, unless an earlier
-// import already booked that security.
+// booked to. The owner can change it before the import, unless the statement
+// repeats entries that an earlier import booked.
 export function StatementAssets({ result, review, busy, revise }: Props) {
   const [changing, setChanging] = useState<string[]>([])
   const assets = result.assets ?? []

@@ -332,7 +332,7 @@ export type ImportAssetPreview = {
   asset_status?: 'existing' | 'new'
   in_account?: boolean
   needs_confirmation?: boolean
-  // An earlier import booked this security, so the choice is made.
+  // The statement repeats booked entries, so it stays with their asset.
   settled?: boolean
 }
 

@@ -853,7 +853,6 @@ func eqBuildShareRow(line int, sec *eqSection, row *eqActivityRow, desc string) 
 		r = NewRow(line, row.date.Format(time.DateOnly), shares.String(), desc, 1.0)
 		r = WithActivity(r, "transfer", symbol, "equity", shares.String(), "", desc)
 	}
-	r.AssetName = name
 	return r, r.Valid()
 }
 
@@ -1046,7 +1045,7 @@ func buildEquityExtraction(
 			openingEmitted[s.symbol] = true
 			t := bySymbol[s.symbol]
 			rows = append(rows, ParsedRow{
-				Line: nextLine(), Activity: "opening", Symbol: s.symbol, AssetName: t.name, AssetKind: "equity",
+				Line: nextLine(), Activity: "opening", Symbol: s.symbol, AssetKind: "equity",
 				Date: t.openDate, Amount: t.openShares, Description: "Opening Value " + s.symbol, Confidence: 1,
 			})
 		}
@@ -1099,7 +1098,7 @@ func buildEquityExtraction(
 			closingEmitted[s.symbol] = true
 			t := bySymbol[s.symbol]
 			rows = append(rows, ParsedRow{
-				Line: nextLine(), Activity: "closing", Symbol: s.symbol, AssetName: t.name, AssetKind: "equity",
+				Line: nextLine(), Activity: "closing", Symbol: s.symbol, AssetKind: "equity",
 				Date: t.closeDate, Amount: t.closeShares, Description: "Closing Value " + s.symbol, Confidence: 1,
 			})
 		}
