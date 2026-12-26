@@ -261,6 +261,8 @@ export type ImportJob = {
   created_at: string
   updated_at: string
   discarded_at?: string
+  // A recent failure the owner has neither dismissed nor tried again.
+  attention?: boolean
 }
 
 export type ImportResult = {
@@ -398,6 +400,7 @@ export type PriorImport = {
 export type ImportActivity = {
   entries: ImportHistoryEntry[]
   active: ImportJob[]
+  failed: ImportJob[]
 }
 
 export type ImportHistoryEntry = {

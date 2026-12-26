@@ -88,6 +88,9 @@ func TestPurgeStaleAIStaging_PurgesOldExtractedOnly(t *testing.T) {
 	if got.ErrorMessage == nil || *got.ErrorMessage == "" {
 		t.Error("oldStale should have an explanatory error_message")
 	}
+	if got.ErrorCode == nil || *got.ErrorCode != "expired" {
+		t.Errorf("oldStale error_code = %v, want expired, so the import history shows it", got.ErrorCode)
+	}
 	if got.CompletedAt == nil {
 		t.Error("oldStale should have completed_at set")
 	}

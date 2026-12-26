@@ -222,9 +222,9 @@ func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
 	}
 	pages := eqSvcStatement(false)
 	eqSvcStockLabel(pages, "Example Holdings - NYSE")
-	raw, ok := ingestion.ReadEquityStatement(pages)
-	if !ok || len(raw.Positions) != 1 || raw.Positions[0].Symbol != "EXAMPLE-HOLDINGS" {
-		t.Fatalf("raw local extraction = %+v ok=%v, want fallback symbol EXAMPLE-HOLDINGS", raw, ok)
+	raw, problem := ingestion.ReadEquityStatement(pages)
+	if problem != nil || len(raw.Positions) != 1 || raw.Positions[0].Symbol != "EXAMPLE-HOLDINGS" {
+		t.Fatalf("raw local extraction = %+v problem=%v, want fallback symbol EXAMPLE-HOLDINGS", raw, problem)
 	}
 	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "company-name"), false)
 	if len(view.Preview.Assets) != 1 {
@@ -605,7 +605,7 @@ func eqSvcPositionRow(t *testing.T, g *gorm.DB, aid, asset int64) decimal.Decima
 
 func eqSvcLocalJob(t *testing.T, svc *service.TransactionService, uid, aid int64, doc ingestion.Document, allowDuplicate bool) *service.ImportJobView {
 	t.Helper()
-	view, ok, err := svc.StartLocalStatementExtraction(context.Background(), uid, aid, doc, allowDuplicate)
+	view, ok, err := svc.StartLocalStatementExtraction(context.Background(), uid, aid, doc, allowDuplicate, false)
 	if err != nil || !ok || view == nil || view.Preview == nil {
 		t.Fatalf("local extraction ok=%v err=%v view=%+v", ok, err, view)
 	}
@@ -825,7 +825,8 @@ func TestEquityStatementFallsBack(t *testing.T) {
 	now := time.Now()
 
 	// One changed share quantity makes the section fail its opening + activity =
-	// closing check: no local extraction, no error, and nothing written.
+	// closing check. Once the owner chose AI for it, the local reader steps
+	// aside: no local extraction, no error, and nothing written.
 	broken := eqSvcStatement(false)
 	for i := range broken.Pages[1].Lines {
 		line := &broken.Pages[1].Lines[i]
@@ -838,8 +839,8 @@ func TestEquityStatementFallsBack(t *testing.T) {
 		}
 	}
 	doc := eqSvcDoc(broken, "broken")
-	if view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false); ok || err != nil || view != nil {
-		t.Fatalf("broken section local path ok=%v err=%v view=%+v, want silent fallback", ok, err, view)
+	if view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, true); ok || err != nil || view != nil {
+		t.Fatalf("broken section local path ok=%v err=%v view=%+v, want the AI path", ok, err, view)
 	}
 	var jobs int64
 	if err := g.Model(&model.IngestionJob{}).Where("account_id = ?", aid).Count(&jobs).Error; err != nil || jobs != 0 {
@@ -850,8 +851,7 @@ func TestEquityStatementFallsBack(t *testing.T) {
 		t.Errorf("fallback wrote %d flow rows before AI, want 0", rows)
 	}
 
-	// Another layout (Statement of Account without Activity tables) also falls
-	// back silently to the existing AI path.
+	// So it does for a Statement of Account without Activity tables.
 	statement := eqSvcPages([]eqSvcLine{
 		{text: "Example Holder Statement of Account"},
 		{text: "Statement Period: 01-Mar-2031 to 31-Aug-2031"},
@@ -860,8 +860,8 @@ func TestEquityStatementFallsBack(t *testing.T) {
 		{text: "Summary of Share Units (RSU)"},
 		{text: "Share Units (RSU) 150 50 0 100"},
 	})
-	if view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, eqSvcDoc(&ingestion.PDFAnalysis{Pages: statement}, "other"), false); ok || err != nil || view != nil {
-		t.Fatalf("other layout local path ok=%v err=%v view=%+v, want silent fallback", ok, err, view)
+	if view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, eqSvcDoc(&ingestion.PDFAnalysis{Pages: statement}, "other"), false, true); ok || err != nil || view != nil {
+		t.Fatalf("other layout local path ok=%v err=%v view=%+v, want the AI path", ok, err, view)
 	}
 
 	// The existing AI path still runs with its fake extractor and stages the
@@ -892,7 +892,7 @@ func TestEquityStatementFallsBack(t *testing.T) {
 	// A foreign user still cannot stage a local statement into an account they
 	// do not own.
 	other := seedTestUser(t, g)
-	if _, _, err := svc.StartLocalStatementExtraction(ctx, other, aid, eqSvcDoc(eqSvcStatement(false), "foreign"), false); !errors.Is(err, service.ErrAccountNotFound) {
+	if _, _, err := svc.StartLocalStatementExtraction(ctx, other, aid, eqSvcDoc(eqSvcStatement(false), "foreign"), false, false); !errors.Is(err, service.ErrAccountNotFound) {
 		t.Errorf("foreign local import err = %v, want ErrAccountNotFound", err)
 	}
 }
@@ -1519,4 +1519,105 @@ func TestStatementVestingEvidence(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A recognized statement that does not add up is kept as a failure that says
+// where it stopped. Nothing is sent until the owner chooses AI for it.
+func TestEquityStatementFailureWaitsForTheOwner(t *testing.T) {
+	svc, uid, aid, g, _ := newEquityImportSvc(t)
+	ctx := context.Background()
+	pages := eqSvcStatement(false)
+	for li := range pages.Pages[1].Lines {
+		for wi := range pages.Pages[1].Lines[li].Words {
+			if w := &pages.Pages[1].Lines[li].Words[wi]; w.Text == "30.000000" {
+				w.Text = "31.000000"
+			}
+		}
+	}
+	doc := eqSvcDoc(pages, "does-not-add-up")
+	view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, false)
+	if err != nil || !ok || view.Status != "failed" || view.ErrorCode != "equity_shares" || view.DispatchState != "not_sent" {
+		t.Fatalf("view = %+v ok=%v err=%v", view, ok, err)
+	}
+	if !strings.Contains(view.ErrorMessage, "section 2 of its Activity table (page 2)") || strings.Contains(view.ErrorMessage, "ACME") {
+		t.Errorf("message = %q", view.ErrorMessage)
+	}
+	if again, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, true); again != nil || ok || err != nil {
+		t.Errorf("after choosing AI: view = %+v ok=%v err=%v, want the AI path", again, ok, err)
+	}
+
+	failed := func() []service.ImportJobView {
+		t.Helper()
+		list, err := svc.ListFailedImports(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	if list := failed(); len(list) != 1 || list[0].ID != view.ID || !list[0].Attention {
+		t.Fatalf("failed = %+v", list)
+	}
+	// Putting the notice away keeps the reason in the history.
+	if _, err := svc.DiscardImportJob(ctx, uid, view.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list := failed(); len(list) != 1 || list[0].Attention || list[0].ErrorCode != "equity_shares" {
+		t.Errorf("after dismissing: %+v", list)
+	}
+
+	// Another attempt at the same file also answers the notice.
+	second, _, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, false)
+	if err != nil || second.ID == view.ID {
+		t.Fatalf("second = %+v err=%v", second, err)
+	}
+	now := time.Now()
+	ai, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc, &now, "v1", false)
+	if err != nil || !created {
+		t.Fatalf("AI attempt created=%v err=%v", created, err)
+	}
+	if list := failed(); len(list) != 2 || list[0].Attention || list[1].Attention {
+		t.Errorf("after another attempt: %+v", list)
+	}
+	// A restart fails the running attempt, and that is new again.
+	if err := svc.RecordImportProgress(ctx, uid, ai.ID, 2, 9); err != nil {
+		t.Fatal(err)
+	}
+	running, err := svc.GetImportJob(ctx, uid, ai.ID)
+	if err != nil || running.Statement == nil || running.Statement.ProcessedPages != 2 || running.Statement.PageCount != 9 {
+		t.Fatalf("running = %+v err=%v", running, err)
+	}
+	if _, err := service.RecoverInterruptedImports(ctx, repository.NewIngestionJobRepository(g), now); err != nil {
+		t.Fatal(err)
+	}
+	if list := failed(); len(list) != 3 || list[0].ErrorCode != "interrupted" || !list[0].Attention {
+		t.Errorf("after a restart: %+v", list)
+	}
+	if err := g.Exec("UPDATE ingestion_jobs SET updated_at = ? WHERE id = ?", now.AddDate(0, 0, -8), ai.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if list := failed(); len(list) != 3 || list[0].Attention {
+		t.Errorf("a week later: %+v", list)
+	}
+	if _, err := svc.ListFailedImports(ctx, seedTestUser(t, g), aid); err == nil {
+		t.Error("another user could list the failures")
+	}
+}
+
+// A statement whose only lines are its opening and closing values still sets
+// what the account held, and booking it adds no entry.
+func TestEquityStatementWithoutActivity(t *testing.T) {
+	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+	lines := append([]eqSvcLine{{text: "Example Holder Account Summary"}}, eqSvcHeader()...)
+	lines = append(lines,
+		eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
+		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "145.000000", 5: "$50.00", 7: "$7,250.00"}),
+		eqSvcRow(map[int]string{0: "31-Dec-2025", 1: "Closing Value", 3: "$0.00", 4: "145.000000", 5: "$60.00", 7: "$8,700.00"}),
+	)
+	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(&ingestion.PDFAnalysis{Pages: eqSvcPages(lines)}, "quiet"), false)
+	if res := eqSvcCommit(t, svc, uid, view); res.InsertedCount != 0 || res.ErrorCount != 0 {
+		t.Errorf("result = %+v", res)
+	}
+	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
+		t.Errorf("ACME fold = %s, want 145", got)
+	}
 }

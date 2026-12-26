@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -32,7 +31,7 @@ func NewOllamaExtractor(baseURL, model, effort string) *OllamaExtractor {
 	return &OllamaExtractor{
 		baseURL: base, model: model, effort: effort,
 		http: &http.Client{
-			Timeout:       replyTimeout(effort),
+			Timeout:       statementTimeout(effort),
 			CheckRedirect: noRedirect,
 		},
 	}
@@ -141,19 +140,31 @@ func ollamaExtractSchema() map[string]any {
 }
 
 func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
+	source, method := "photo", "photo"
+	if ingestion.MediaType(doc.MIME, "") == "application/pdf" {
+		source, method = "pdf", "page_images"
+	}
+	return readStatement(ctx, doc, e.effort, source, method, func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error) {
+		return e.ask(ctx, doc, part, maxTokens)
+	})
+}
+
+// ask sends the statement once, with the request for one part of it.
+func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, part statementPart, maxTokens int) (*documentExtraction, error) {
 	mt := ingestion.MediaType(doc.MIME, "")
-	method := ""
-	user := extractUserPrompt
+	user := part.prompt()
 	var images []string
 	switch mt {
 	case "application/pdf":
-		method = "page_images"
 		if len(doc.PageImages) == 0 {
 			return nil, ingestion.ErrUnsupportedMediaType
 		}
 		var b strings.Builder
-		b.WriteString(extractUserPrompt)
+		b.WriteString(user)
 		for i, img := range doc.PageImages {
+			if !part.needs(i + 1) {
+				continue
+			}
 			_, _ = fmt.Fprintf(&b, "\n\n--- Page %d image ---\n", i+1)
 			if doc.PDF != nil && i < len(doc.PDF.Pages) {
 				if text := strings.TrimSpace(doc.PDF.Pages[i].Text); text != "" {
@@ -166,14 +177,13 @@ func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		}
 		user = b.String()
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		method = "photo"
 		images = []string{base64.StdEncoding.EncodeToString(doc.Data)}
 	default:
 		return nil, ingestion.ErrUnsupportedMediaType
 	}
 	options := map[string]any{"temperature": 0}
 	if e.effort != "" {
-		options["num_predict"] = categorization.MaxTokens(e.effort)
+		options["num_predict"] = maxTokens
 	}
 	reqBody := ollamaExtractRequest{
 		Model: e.model,
@@ -226,23 +236,12 @@ func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		return nil, ErrUnavailable
 	}
 	if reply.DoneReason == "length" {
-		return nil, ingestion.ErrIncompleteExtraction
+		return nil, errCutOff
 	}
 	if strings.TrimSpace(reply.Message.Content) == "" {
 		return nil, ingestion.ErrEmptyExtraction
 	}
-	parsed, err := parseExtractionJSON(reply.Message.Content)
-	if err != nil {
-		return nil, err
-	}
-	if len(parsed.Rows) == 0 && len(parsed.Positions) == 0 && strings.TrimSpace(parsed.ClosingBalance) == "" {
-		return nil, ingestion.ErrEmptyExtraction
-	}
-	source := "pdf"
-	if mt != "application/pdf" {
-		source = "photo"
-	}
-	return buildExtraction(parsed, source, doc, method)
+	return parseExtractionJSON(reply.Message.Content)
 }
 
 var _ ingestion.Extractor = (*OllamaExtractor)(nil)

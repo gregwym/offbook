@@ -23,7 +23,7 @@ func TestDocumentExtractorEffortSerialization(t *testing.T) {
 		{
 			name: "claude xhigh", provider: "claude", model: "claude-future", effort: "xhigh",
 			check: func(t *testing.T, body map[string]any) {
-				if body["model"] != "claude-future" || body["max_tokens"] != float64(32768) {
+				if body["model"] != "claude-future" || body["max_tokens"] != float64(65536) {
 					t.Fatalf("body = %#v", body)
 				}
 				thinking, _ := body["thinking"].(map[string]any)

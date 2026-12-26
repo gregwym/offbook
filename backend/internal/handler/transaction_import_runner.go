@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,11 +20,15 @@ func (h *TransactionHandler) failJob(userID, jobID int64, code, message, dispatc
 	_ = h.svc.FailImportJob(ctx, userID, jobID, code, message, dispatch)
 }
 
+// extractionTime is how long reading one statement can take. A long one is
+// read in several requests, and each of them has its own shorter limit.
+const extractionTime = 30 * time.Minute
+
 // runStatementExtraction prepares local PDF facts/images, rechecks the
 // persisted configuration version and target immediately before sending, and
-// performs at most one provider request.
+// reads the statement once. Every request goes to that one target.
 func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProvider, userID, accountID, jobID int64, doc ingestion.Document) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), extractionTime)
 	defer cancel()
 
 	if err := doc.Prepare(ai.ExtractionUsesPageImages(target)); err != nil {
@@ -76,6 +81,12 @@ func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProv
 	doc.Effort = current.Effort
 	doc.TargetVersion = persistedVersion
 	doc.Filename = sanitizeUploadName(doc.Filename)
+	doc.Progress = func(done, total int) {
+		// Progress is only shown. The reading goes on when it cannot be stored.
+		if err := h.svc.RecordImportProgress(ctx, userID, jobID, done, total); err != nil {
+			log.Printf("import: store progress of job %d: %v", jobID, err)
+		}
+	}
 
 	extractor, err := ai.NewDocumentExtractor(current)
 	if err != nil || extractor == nil {
@@ -129,13 +140,13 @@ func extractionFailure(err error) (code, message, dispatch string) {
 	case errors.Is(err, ai.ErrQuota):
 		return "quota", "The selected AI account has reached its quota or billing limit. Nothing was saved and no request was retried.", "received"
 	case errors.Is(err, ai.ErrRateLimited):
-		return "limited", "The provider asked us to slow down. Nothing was saved and the request was not retried.", "received"
+		return "limited", "The provider asked us to slow down. Nothing was saved. Try again in a few minutes.", "received"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ai.ErrTimeout):
 		return "timeout", "No entries saved. The provider may have charged for this request. Do not click Send again unless you intend to make a new request.", "may_have_sent"
 	case errors.Is(err, context.Canceled):
 		return "interrupted", "The extraction was interrupted. No entries saved; the provider may have charged for this request.", "may_have_sent"
 	case errors.Is(err, ingestion.ErrIncompleteExtraction):
-		return "incomplete", "The provider response was cut off before the statement was complete. No partial preview can be saved. Choose the file again only if you intend a new request.", "received"
+		return "incomplete", "The AI's answer ended before the statement was complete, although long statements are read in parts. Nothing was saved. Try a statement for a shorter period, or a CSV export if there is one.", "received"
 	case errors.Is(err, ingestion.ErrEmptyExtraction):
 		return "empty", "No transactions could be read from this file. Nothing was saved. Try a clearer file or CSV export.", "received"
 	case errors.Is(err, ingestion.ErrUnsupportedMediaType), errors.Is(err, ai.ErrUnsupported):

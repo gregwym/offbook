@@ -7,6 +7,9 @@ const port = Number(process.env.PORT ?? 8099)
 let delayMs = 0
 // What the next statements read as, instead of the default one.
 let statement = null
+// A long statement: rows printed on each page, and how many one reply can list
+// before it is cut off. See syntheticLongPDF.
+let long = null
 let requests = []
 
 function sendJSON(res, status, body) {
@@ -15,7 +18,40 @@ function sendJSON(res, status, body) {
   res.end(raw)
 }
 
+// askedPages reads which pages a request for one part of a statement wants.
+function askedPages(body, pages) {
+  const user = JSON.stringify(body?.messages?.[1]?.content ?? '')
+  const match = user.match(/cover only pages? (\d+)(?: to (\d+))?/)
+  if (!match) return { first: 1, last: pages, facts: true }
+  return { first: Number(match[1]), last: Number(match[2] ?? match[1]), facts: user.includes('from the whole document') }
+}
+
+function longReply(body) {
+  const user = JSON.stringify(body?.messages?.[1]?.content ?? '')
+  const pages = Number(user.match(/This statement has (\d+) pages/)?.[1] ?? 1)
+  const { first, last, facts } = askedPages(body, pages)
+  const rows = []
+  const cards = []
+  for (let page = first; page <= last; page++) {
+    cards.push({ page, kind: 'transactions', rows_count: long.rows, complete: true })
+    for (let n = 1; n <= long.rows; n++) {
+      const day = String(n).padStart(2, '0')
+      rows.push({ date: `2026-05-${day}`, amount: '-1.25', description: `Shop ${page}-${n}`, confidence: 0.95, page, source_text: `05/${day} Shop ${page}-${n} -1.25` })
+    }
+  }
+  if (rows.length > (long.max_rows ?? Infinity)) {
+    return { choices: [{ finish_reason: 'length', message: { role: 'assistant', content: '{"rows":[' } }] }
+  }
+  const net = -1.25 * pages * long.rows
+  const inner = { pages: cards, rows, ...(facts && {
+    statement: { institution: 'Example Bank', account_type: 'checking', currency: 'USD', page_count: pages, period_start: '2026-05-01', period_end: '2026-05-31' },
+    summary: { opening: '1000.00', net: net.toFixed(2), closing: (1000 + net).toFixed(2) },
+  }) }
+  return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(inner) } }] }
+}
+
 function extractionReply(body) {
+  if (long) return longReply(body)
   const content = body?.messages?.[1]?.content
   let pages = 1
   if (Array.isArray(content)) {
@@ -112,6 +148,7 @@ const server = http.createServer((req, res) => {
     requests = []
     delayMs = 0
     statement = null
+    long = null
     sendJSON(res, 200, { ok: true })
     return
   }
@@ -123,6 +160,7 @@ const server = http.createServer((req, res) => {
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
         if (Number.isFinite(parsed.delay_ms) && parsed.delay_ms >= 0) delayMs = parsed.delay_ms
         if (parsed.statement) statement = parsed.statement
+        if (parsed.long) long = parsed.long
         sendJSON(res, 200, { ok: true, delay_ms: delayMs })
       } catch {
         sendJSON(res, 400, { error: 'invalid json' })

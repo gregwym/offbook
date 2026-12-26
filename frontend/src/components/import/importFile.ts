@@ -2,11 +2,26 @@ import { ImportError } from '../../api/imports'
 import type { GlobalAIUseCase } from '../../types/aiSettings'
 import type { ImportJob } from '../../types/transaction'
 
-export type ExtractionPhase = 'uploading' | 'extracting' | 'checking' | 'failed'
+export type ExtractionPhase = 'uploading' | 'reading' | 'checking'
 
 export const PHASE_LABEL: Record<ExtractionPhase, string> = {
-  uploading: 'Uploading', extracting: 'Extracting', checking: 'Checking', failed: 'Failed',
+  uploading: 'Uploading', reading: 'Reading', checking: 'Checking',
 }
+
+export function jobPhase(job: ImportJob): ExtractionPhase {
+  return job.phase === 'checking' ? 'checking' : 'reading'
+}
+
+// pagesRead says how far a long statement is, once the first part is read.
+export function pagesRead(job: ImportJob | null): string | null {
+  const { processed_pages: done, page_count: total } = job?.statement ?? {}
+  return done && total && total > 1 ? `${done} of ${total} pages` : null
+}
+
+// An equity plan statement that Offbook recognized but could not read on its
+// own. Nothing was sent; the owner decides whether AI reads it.
+export const isUnreadLocally = (job: ImportJob | null) =>
+  job?.status === 'failed' && !!job.error_code?.startsWith('equity_')
 
 const isPdf = (file: File) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 
@@ -45,8 +60,10 @@ export async function hashFileHex(file: File): Promise<string | null> {
   }
 }
 
+// jobFailureMessage says why a reading failed and what to do about it.
 export function jobFailureMessage(job: ImportJob): string {
-  const message = job.error_message || 'The extraction did not finish. Nothing was posted to your ledger.'
+  const message = job.error_message || 'The reading did not finish. Nothing was posted to your ledger.'
+  if (isUnreadLocally(job)) return `${message} You can have AI read it instead, or import a CSV export.`
   switch (job.error_code) {
     case 'unauthorized':
       return `${message} Ask an administrator to update the connection in Settings.`
@@ -55,7 +72,7 @@ export function jobFailureMessage(job: ImportJob): string {
     case 'timeout':
     case 'unavailable':
     case 'interrupted':
-      return `${message} No automatic retry was made.`
+      return `${message} No automatic retry was made. Choose the file again to try once more.`
     default:
       return message
   }

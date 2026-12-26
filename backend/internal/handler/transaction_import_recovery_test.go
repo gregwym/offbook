@@ -474,3 +474,48 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 		t.Fatalf("reconfirmed sends old=%d new=%d, want 0/1", oldCalls.Load(), newCalls.Load())
 	}
 }
+
+// A failed reading stays in the account's import list with its reason, and
+// asks for attention until the owner dismisses it.
+func TestImportHistory_ListsFailures(t *testing.T) {
+	env := newStatementTestEnv(t)
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"{"}}]}`))
+	}))
+	defer cut.Close()
+	_, version := env.bindExtraction(t, cut.URL, "mock-vision")
+	_, jobID, _ := env.postExtractJSON(t, "cut.png", syntheticPhoto("cut"), version)
+	env.waitJobDone(t, jobID)
+
+	type failure struct {
+		ID        int64  `json:"id"`
+		Code      string `json:"error_code"`
+		Message   string `json:"error_message"`
+		Attention bool   `json:"attention"`
+	}
+	list := func() []failure {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/imports?account_id=%d", env.accountID), nil))
+		var body struct {
+			Failed []failure `json:"failed"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("list = %d %s (%v)", rec.Code, rec.Body, err)
+		}
+		return body.Failed
+	}
+	got := list()
+	if len(got) != 1 || got[0].ID != jobID || got[0].Code != "incomplete" || got[0].Message == "" || !got[0].Attention {
+		t.Fatalf("failed = %+v, want job %d incomplete that asks for attention", got, jobID)
+	}
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/imports/%d/discard", jobID), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dismiss = %d %s", rec.Code, rec.Body)
+	}
+	if again := list(); len(again) != 1 || again[0].Code != "incomplete" || again[0].Attention {
+		t.Fatalf("failed after dismissal = %+v, want the reason without attention", again)
+	}
+}

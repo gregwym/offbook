@@ -7,6 +7,7 @@ import { getAccount } from '../api/accounts'
 import { AccountHoldings } from '../components/AccountHoldings'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
+import { AccountImports } from '../components/accounts/AccountImports'
 import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
 import { AmountDisplay } from '../components/AmountDisplay'
@@ -28,6 +29,7 @@ import { useAssetsStore } from '../store/assetsStore'
 import { useScopeStore } from '../store/scopeStore'
 import { type Account, accountTypeLabel } from '../types/account'
 import { assetKindLabel } from '../types/asset'
+import type { ImportJob } from '../types/transaction'
 import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
@@ -65,6 +67,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   // Goes up when an action here changed what the open tab lists.
   const [version, setVersion] = useState(0)
   const [action, setAction] = useState<AccountAction | null>(null)
+  const [importJob, setImportJob] = useState<ImportJob>()
+  // Goes up when a dialog closes: an import may have started or ended in it.
+  const [closed, setClosed] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -106,12 +111,27 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
     <AccountDialog
       account={account}
       action={action}
-      onClose={() => setAction(null)}
+      importJob={importJob}
+      onClose={() => {
+        setAction(null)
+        setImportJob(undefined)
+        setClosed((previous) => previous + 1)
+      }}
       onChange={() => {
         refreshAccount()
         setVersion((previous) => previous + 1)
       }}
       onDeleted={() => navigate('/accounts')}
+    />
+  )
+  const imports = (
+    <AccountImports
+      accountID={account.id}
+      version={version + closed}
+      onOpen={(job) => {
+        setImportJob(job)
+        setAction('import')
+      }}
     />
   )
   const main = brokerage
@@ -126,6 +146,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       </>
     ) : (
       <>
+        {imports}
         <AssetActivity key={view.assetId} account={account} assetId={view.assetId} version={version} refreshAccount={refreshAccount} outdated={outdated}>{main}</AssetActivity>
         {dialog}
       </>
@@ -149,6 +170,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         </PageHeader>
         {brokerage && <DetailLink className="link mb-3 inline-flex" to={investmentLink({ account: account.id })}>View performance in Investments</DetailLink>}
         {outdated}
+        {imports}
         <Standing account={account} stale={stale} />
         <nav aria-label="Account views" className="tabbar my-4">
           <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Transactions</NavLink>

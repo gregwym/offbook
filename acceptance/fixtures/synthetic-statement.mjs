@@ -46,6 +46,31 @@ export function syntheticHybridPDF({ padBytes = 0 } = {}) {
   return Buffer.concat(chunks)
 }
 
+// syntheticLongPDF prints the same number of lines on every page, as the mock's
+// long mode answers them.
+export function syntheticLongPDF({ pages, rows }) {
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${pages} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+  for (let page = 1; page <= pages; page++) {
+    const lines = [`Example Bank Statement, page ${page}`]
+    for (let n = 1; n <= rows; n++) lines.push(`05/${String(n).padStart(2, '0')} Shop ${page}-${n} -1.25`)
+    const text = `BT /F1 11 Tf 72 730 Td ${lines.map((line) => `(${line}) Tj 0 -18 Td`).join(' ')} ET`
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length + 2} 0 R >>`,
+      `<< /Length ${text.length} >>\nstream\n${text}\nendstream`)
+  }
+  let out = '%PDF-1.4\n'
+  const offsets = objects.map((body, i) => {
+    const at = out.length
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`
+    return at
+  })
+  const xref = out.length
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, '0')} 00000 n \n`).join('')}`
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(out, 'latin1')
+}
+
 // Minimal synthetic PNG bytes accepted by the app's photo path. The mock
 // provider never decodes images, so only valid bytes and MIME matter here.
 export function syntheticPhoto(label) {

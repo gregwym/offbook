@@ -1,6 +1,6 @@
 # ADR 0019: AI-Assisted, Format-Adaptive Statement Import
 
-Per-user extractor selection and cloud egress details are superseded by [ADR 0037](0037-global-ai-use-cases.md); deterministic validation and commit/undo rules still apply. The deterministic reader for equity-plan Account Summary PDFs in [ADR 0057](0057-local-equity-statement-reader.md) runs before this AI path.
+Per-user extractor selection and cloud egress details are superseded by [ADR 0037](0037-global-ai-use-cases.md); deterministic validation and commit/undo rules still apply. The deterministic reader for equity-plan Account Summary PDFs in [ADR 0057](0057-local-equity-statement-reader.md) runs before this AI path. [Section 9](#9-a-long-statement-is-read-in-parts-december-2026) replaces the single request of section 7.
 
 
 ## Status
@@ -132,6 +132,21 @@ Money in on a card or loan is a repayment, a refund or a reward, and the wording
 The preview shows each such row with what it will count as and a category picker. The choice may wait until after the import. Choices travel as `row_categories` (`{row_key: category_id}`) with that one preview or commit request, where `row_key` names the exact source row, and are saved only as the category of the transaction. Preview and commit use the same code (`import_filing.go`).
 
 SignCheck ignores duplicates, invalid rows and money in that already has a category, and still warns when purchases were exported as money in.
+
+### 9. A long statement is read in parts (December 2026)
+
+One reply had to list every line of a statement, and it stopped at the output limit on a long one. A reasoning model also spends that limit on its thinking, so a statement could fail before the first line was complete. Nothing was saved, and the owner had no way around it.
+
+- **The limit leaves room for thinking.** A statement request allows 32,768 output tokens, or 65,536 when the effort is high or not known. A model that refuses such a limit is asked again with half of it, down to 2,048, the smallest limit that statements were read with before.
+- **Long statements go in several requests.** The printed lines with an amount decide the split: about 40 for each request, and a page without readable text counts as 25. The first request also reads everything that describes the whole statement. Up to three more run side by side. A part that is still cut off is read again as two halves, and so is one with a page that the model says it did not read completely.
+- **The parts become one statement before any check.** Lines of pages that another part answers for are dropped. The printed opening, closing and totals are then compared with all lines together, as before. If any part fails, nothing is staged. A page that the model answers but still calls incomplete when it is asked for alone is no failure: the preview names it, and the owner decides, as in section 4.
+- **Every request goes to the one destination the owner confirmed.** Only a later part that the provider asked to slow down is sent again, after 20 and then 40 seconds. A whole reading ends after 30 minutes at most.
+
+These numbers are ours. They only decide how the work is split, and none of them refuses a statement.
+
+**An import stays in sight.** The Import window shows upload, read and check from the click, and how many pages are read. Every view of the account shows a statement that is being read, a preview that waits, and a failure with its reason. A failure leaves the page when the owner dismisses it, tries the same file again, or after seven days. The last 20 failures stay in the import history. A reading that a restart interrupted is a failure like any other: it is never sent again without the owner.
+
+See `internal/service/ai/statement_parts.go` with its tests, and `acceptance/transactions/import-progress.spec.ts`.
 
 ## Consequences
 
