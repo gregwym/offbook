@@ -132,7 +132,13 @@ func TestMatchShareTotals_EveryReport(t *testing.T) {
 		for i := range r.lines {
 			open[int64(i)] = false
 		}
-		for _, s := range matchShareTotals([][]shareMove{moves(r.lines)}, open, moves(r.bank)) {
+		found := matchShareTotals([][]shareMove{moves(r.lines)}, open, moves(r.bank))
+		if s := oneOfTwo(found, moves(r.lines), moves(r.bank)); s != nil {
+			if failed["two ways"]++; failed["two ways"] < 9 {
+				t.Errorf("two ways: lines %v and bank %v: %s is certain, from line %d", r.lines, r.bank, s.total, s.lines[0].id)
+			}
+		}
+		for _, s := range found {
 			if s.certain {
 				got -= s.total.IntPart()
 			} else {
@@ -178,8 +184,69 @@ func TestMatchShareTotals_EveryReport(t *testing.T) {
 		}
 	}
 	// A change of the order shows here.
-	if byOrder != 1601 {
-		t.Errorf("the order of the rule decides %d records, want 1601", byOrder)
+	if byOrder != 1593 {
+		t.Errorf("the order of the rule decides %d records, want 1593", byOrder)
 	}
 	t.Logf("%d different records, %d wait, %d fit two stories, %d by order, %d kinds fail", len(order), asked, alike, byOrder, len(failed))
+}
+
+// oneOfTwo finds a match of another day that was not the only one. A match
+// follows when its lines fit no other movement and its movement no other lines
+// that are still open. That can close lines and movements of the next one.
+func oneOfTwo(found []shareTotal, lines, bank []shareMove) *shareTotal {
+	closed, used := map[int64]bool{}, map[int64]bool{}
+	settle := func(t shareTotal) {
+		addMoves(closed, t.lines)
+		addMoves(used, t.bank)
+	}
+	var left []shareTotal
+	for _, t := range found {
+		if t.certain && t.bank[0].day.Equal(t.day) {
+			settle(t)
+		} else if t.certain {
+			left = append(left, t)
+		}
+	}
+	only := func(t shareTotal) bool {
+		m := t.bank[0]
+		for _, o := range otherMoves(bank, used) {
+			if o.amount.Equal(t.total) && !o.day.Equal(m.day) && daysBetween(o.day, t.day) <= shareDayGap {
+				return false
+			}
+		}
+		for apart := -shareDayGap; apart <= shareDayGap; apart++ {
+			day := m.day.AddDate(0, 0, apart)
+			if day.Equal(t.day) {
+				continue
+			}
+			all := slices.DeleteFunc(slices.Clone(lines), func(l shareMove) bool { return !l.day.Equal(day) })
+			parts := append([]func(decimal.Decimal) bool{}, shareParts...)
+			for _, l := range all {
+				parts = append(parts, l.amount.Equal)
+			}
+			for i, part := range parts {
+				set := slices.DeleteFunc(slices.Clone(all), func(l shareMove) bool { return !part(l.amount) })
+				if i >= len(shareParts) {
+					set = set[:1]
+				}
+				var sum decimal.Decimal
+				for _, l := range set {
+					sum = sum.Add(l.amount)
+				}
+				if sum.Equal(m.amount) && len(otherMoves(set, closed)) > 0 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	for len(left) > 0 {
+		i := slices.IndexFunc(left, only)
+		if i < 0 {
+			return &left[0]
+		}
+		settle(left[i])
+		left = slices.Delete(left, i, i+1)
+	}
+	return nil
 }

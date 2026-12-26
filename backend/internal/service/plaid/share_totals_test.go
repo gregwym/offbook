@@ -266,6 +266,8 @@ func TestSyncItem_SharesOfOneLine(t *testing.T) {
 		{"a total like the next day's line", []move{{0, 10}, {0, 6}, {1, 16}}, []move{{2, 16}}, 32, [2]int64{32, 16}, 0},
 		{"a total like the next day's line, one by one", []move{{0, 10}, {0, 6}, {1, 16}}, []move{{2, 16}, {2, 10}, {2, 6}}, 32, [2]int64{}, 32},
 		{"a total like the next day's, that line last", []move{{0, 10}, {0, 6}, {1, 16}}, []move{{2, 10}, {2, 6}, {2, 16}}, 32, [2]int64{}, 32},
+		{"a total like the next day's line, and one like its first", []move{{0, 10}, {0, 6}, {1, 16}}, []move{{2, 16}, {2, 10}}, 42, [2]int64{32, 26}, 0},
+		{"a total like the next day's line, after one like its first", []move{{0, 10}, {0, 6}, {1, 16}}, []move{{2, 10}, {2, 16}}, 42, [2]int64{32, 26}, 0},
 		{"a total like the next day's total", []move{{0, 10}, {0, 6}, {1, 9}, {1, 7}}, []move{{2, 16}}, 32, [2]int64{32, 16}, 0},
 		// What the line matched first stays. Either choice makes 32.
 		{"two reports for one line", []move{{0, 16}}, []move{{-1, 16}, {1, 16}}, 32, [2]int64{0, 32}, 0},

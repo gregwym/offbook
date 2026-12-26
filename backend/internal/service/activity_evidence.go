@@ -565,6 +565,14 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 						records = append(records, x.ID)
 						continue
 					}
+					if len(e.TotalOf) > 0 && x.ID != e.ID && x.single() && slices.Contains(entries, *x.TransactionID) {
+						// It matched a line of this total before, so it is
+						// another movement.
+						if err := ts.recordSeparately(ctx, a, b, &x); err != nil {
+							return err
+						}
+						continue
+					}
 					if x.ID != e.ID && slices.ContainsFunc(x.Entries(), func(id int64) bool { return slices.Contains(entries, id) }) && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
 						return ErrDifferenceChanged
 					}
