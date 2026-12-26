@@ -1,0 +1,83 @@
+// Builds a small fictional Account Summary PDF for the local equity-plan
+// statement reader. The text layer carries real spaces and column positions,
+// like a stock plan administrator's export. No real issuer or holder data.
+const COLS = [30, 100, 250, 330, 410, 480, 550, 630]
+
+function header() {
+  return [
+    { 0: 'Entry Date', 1: 'Activity', 2: 'Source', 3: 'Cash', 4: 'Number of', 5: 'Share Price', 6: 'Book Value', 7: 'Market' },
+    { 4: 'Shares', 7: 'Value' },
+  ]
+}
+
+function row(cells) {
+  return cells
+}
+
+function lines(stock) {
+  return [
+    'Example Holder Account Summary',
+    'Summary Period: 01-Jan-2025 to 31-Dec-2025',
+    'Account Number: XX-123456-78',
+    'Company: ACME',
+    'All currencies are in US Dollars unless specified.',
+    'Activity',
+    ...header(),
+    row({ 0: 'Stock: Cash - USD' }),
+    row({ 0: '01-Jan-2025', 1: 'Opening Value', 3: '$0.00', 7: '$0.00' }),
+    row({ 0: '10-Mar-2025', 1: 'Cash Transfer In', 2: 'Participant', 3: '$90.00' }),
+    row({ 0: '11-Mar-2025', 1: 'Transfer out', 2: 'Participant', 3: '$-90.00' }),
+    row({ 0: '31-Dec-2025', 1: 'Closing Value', 3: '$0.00', 7: '$0.00' }),
+    row({ 0: `Stock: ${stock} - NYSE` }),
+    row({ 0: '01-Jan-2025', 1: 'Opening Value', 3: '$0.00', 4: '0.000000', 5: '$50.00', 6: '$0.00', 7: '$0.00' }),
+    row({ 0: '10-Mar-2025', 1: 'Dividend (Cash)', 2: 'Participant', 3: '$100.00' }),
+    row({ 0: '10-Mar-2025', 1: 'IRS Nonresident Alien Withholding', 2: 'Participant', 3: '$-10.00' }),
+    row({ 0: '10-Mar-2025', 1: 'Cash Transfer Out', 2: 'Participant', 3: '$-90.00' }),
+    row({ 0: '30-Jun-2025', 1: 'ESPP Purchase', 2: 'Participant', 4: '5.000000', 7: '$250.00' }),
+    row({ 0: '15-Jul-2025', 1: 'Release (RB12345678)', 2: 'Participant', 4: '30.000000', 7: '$1,800.00' }),
+    row({ 0: '31-Dec-2025', 1: 'Closing Value', 3: '$0.00', 4: '35.000000', 5: '$70.00', 6: '$2,450.00', 7: '$2,450.00' }),
+  ]
+}
+
+function escapePDF(text) {
+  return String(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+}
+
+export function syntheticEquityStatementPDF(stock = 'ACME') {
+  const content = []
+  let y = 740
+  for (const line of lines(stock)) {
+    if (typeof line === 'string') {
+      content.push(`BT /F1 10 Tf 1 0 0 1 36 ${y} Tm (${escapePDF(line)}) Tj ET`)
+    } else {
+      for (const [col, text] of Object.entries(line)) {
+        content.push(`BT /F1 9 Tf 1 0 0 1 ${COLS[Number(col)]} ${y} Tm (${escapePDF(text)}) Tj ET`)
+      }
+    }
+    y -= 14
+  }
+  const stream = Buffer.from(content.join('\n') + '\n', 'latin1')
+  const objects = new Map()
+  objects.set(1, Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'latin1'))
+  objects.set(2, Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>', 'latin1'))
+  objects.set(3, Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>', 'latin1'))
+  objects.set(4, Buffer.concat([Buffer.from(`<< /Length ${stream.length} >>\nstream\n`, 'latin1'), stream, Buffer.from('endstream', 'latin1')]))
+  objects.set(5, Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', 'latin1'))
+
+  const chunks = [Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'latin1')]
+  let length = chunks[0].length
+  const offsets = []
+  for (let id = 1; id <= 5; id++) {
+    const headerBuf = Buffer.from(`${id} 0 obj\n`, 'latin1')
+    const footer = Buffer.from('\nendobj\n', 'latin1')
+    offsets[id] = length
+    chunks.push(headerBuf, objects.get(id), footer)
+    length += headerBuf.length + objects.get(id).length + footer.length
+  }
+  const xrefOffset = length
+  let xref = 'xref\n0 6\n0000000000 65535 f \n'
+  for (let id = 1; id <= 5; id++) xref += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`
+  xref += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+  chunks.push(Buffer.from(xref, 'latin1'))
+  return Buffer.concat(chunks)
+}

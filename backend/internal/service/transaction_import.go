@@ -103,6 +103,11 @@ type ImportResult struct {
 	Positions      []PositionPreview `json:"positions,omitempty"`
 	Absent         []AbsentHolding   `json:"absent,omitempty"`
 	ClosingBalance *BalancePreview   `json:"closing_balance,omitempty"`
+	// Assets lists each security that an equity plan statement names and the
+	// asset it is booked to. AccountAssets are the holdings the owner can pick
+	// from instead.
+	Assets        []ImportAssetPreview `json:"assets,omitempty"`
+	AccountAssets []AccountAssetChoice `json:"account_assets,omitempty"`
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
@@ -170,11 +175,23 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err != nil {
 		return nil, err
 	}
+	// An equity plan statement can name a company instead of a ticker.
+	var assetViews []ImportAssetPreview
+	var accountAssets []AccountAssetChoice
+	if ext.Statement != nil && ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod &&
+		model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
+		if ext, assetViews, accountAssets, err = s.resolveStatementAssets(ctx, a, ext, b); err != nil {
+			return nil, err
+		}
+		if commit && slices.ContainsFunc(assetViews, func(v ImportAssetPreview) bool { return v.NeedsConfirmation }) {
+			return nil, ErrAssetUnconfirmed
+		}
+	}
 	source := ext.Source
 	if source == "" {
 		source = "csv"
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
@@ -282,7 +299,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 					l.row.Err = "Specify the asset kind for new symbols"
 				}
 				if asset == nil && commit && l.row.Valid() {
-					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, row.Symbol)
+					display := row.Symbol
+					if i := slices.IndexFunc(assetViews, func(v ImportAssetPreview) bool { return v.Symbol == row.Symbol && v.Name != "" }); i >= 0 {
+						display = assetViews[i].Name
+					}
+					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, display)
 					if err != nil {
 						return nil, err
 					}
@@ -586,6 +607,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
+	r.receipt.Review.Symbols = nil // the source records name the asset
 	if period != nil && period.proven {
 		r.receipt.Covers = period
 	}
@@ -702,7 +724,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				touched[entry.AssetID] = true
 				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
 				for _, v := range r.Changes {
-					if v.Blocked == "" && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
+					// Link a booked entry to the opening only when this import
+					// actually revises it; undo then knows to give its amount back.
+					if v.Blocked == "" && v.changed() && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
 						d.OpeningID, d.Anchor = v.ID, v.Anchor
 					}
 				}

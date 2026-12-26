@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -81,6 +83,200 @@ var errAmbiguousAsset = errors.New("more than one asset uses this symbol; add it
 // errKindNeeded means a brokerage file names a symbol that only a coin uses so
 // far. It may be that coin or a share.
 var errKindNeeded = errors.New("this symbol is also a cryptocurrency; add an Asset kind column with equity or crypto")
+
+// ImportAssetPreview is one security named by an equity plan statement and the
+// asset its rows and holdings are booked to.
+type ImportAssetPreview struct {
+	Source      string      `json:"source"`
+	Symbol      string      `json:"symbol"`
+	Name        string      `json:"name,omitempty"`
+	AssetStatus AssetStatus `json:"asset_status,omitempty"`
+	InAccount   bool        `json:"in_account,omitempty"`
+	// NeedsConfirmation: the statement prints no ticker and no single holding of
+	// the account is this security. The import waits for the owner's ticker, so
+	// that a later sync of the holding finds the same asset.
+	NeedsConfirmation bool `json:"needs_confirmation,omitempty"`
+	// Settled: this statement repeats entries that an earlier import booked, so
+	// it stays with their asset. Undoing that import frees the choice.
+	Settled bool `json:"settled,omitempty"`
+}
+
+// ErrAssetUnconfirmed refuses an import that would book a security under a
+// symbol made up from its name.
+var ErrAssetUnconfirmed = errors.New("enter the ticker of each security that the statement names without one")
+
+// AccountAssetChoice is a holding in the destination account offered when an
+// extracted symbol does not match one by itself.
+type AccountAssetChoice struct {
+	Symbol string `json:"symbol"`
+	Name   string `json:"name,omitempty"`
+}
+
+// assetNameSuffixes are legal forms and share wording that one source prints
+// and another leaves out. Words that tell companies apart do not belong here.
+var assetNameSuffixes = []string{
+	"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
+	"class", "common", "stock", "shares",
+}
+
+func assetNameKey(s string) string {
+	fields := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	if len(fields) > 1 && fields[0] == "the" {
+		fields = fields[1:]
+	}
+	for len(fields) > 1 && slices.Contains(assetNameSuffixes, fields[len(fields)-1]) {
+		fields = fields[:len(fields)-1]
+	}
+	return strings.Join(fields, " ")
+}
+
+// matchHeldAssets lists the holdings that a printed security can be. A printed
+// ticker is only that ticker. A label without one can be a ticker or a name.
+func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
+	named := symbol == ingestion.SymbolFromName(name)
+	key := assetNameKey(name)
+	var out []model.Asset
+	for _, a := range held {
+		if a.Kind != model.AssetKindEquity {
+			continue
+		}
+		display := value(a.DisplayName)
+		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && assetNameKey(display) == key
+		if strings.EqualFold(a.Symbol, symbol) || sameName {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// accountHeldAssets lists the non-cash assets currently held in the account.
+func (s *TransactionService) accountHeldAssets(ctx context.Context, account *model.Account) ([]model.Asset, error) {
+	var held []model.Asset
+	err := s.db.WithContext(ctx).
+		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND quantity <> 0 AND deleted_at IS NULL)", account.UserID, account.ID).
+		Where("kind <> ?", model.AssetKindFiat).
+		Order("symbol, id").Find(&held).Error
+	return held, err
+}
+
+// bookedAsset is the asset that an earlier import booked this line to: the same
+// line of the same file, or an entry of that day and amount that names the same
+// security. It is 0 when no import that still counts has the line.
+func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedRow) int64 {
+	if e := b.link(source, key); e != nil {
+		return e.AssetID
+	}
+	if row.Report() {
+		return 0
+	}
+	for _, e := range b.Links {
+		// A dividend names the security too, but it is cash and has no symbol.
+		if e.Source != source || e.TransactionID == nil || e.Original.Symbol == "" || e.BookedDate != row.Date.Format(time.DateOnly) || !e.Amount.Equal(row.Amount) ||
+			!strings.Contains(strings.ToUpper(e.Original.Description), strings.ToUpper(name)) {
+			continue
+		}
+		if t := b.row(*e.TransactionID); t != nil {
+			return t.AssetID
+		}
+	}
+	return 0
+}
+
+// resolveStatementAssets gives every security that an equity plan statement
+// names one asset, for its new rows and its holding alike. In order: what the
+// entries that this statement repeats are booked to, the owner's choice, the
+// one holding it matches, the ticker it prints. Without any of these the import
+// waits for the owner to give the ticker. A repeated row always stays with its
+// own entry.
+func (s *TransactionService) resolveStatementAssets(ctx context.Context, account *model.Account, ext *ingestion.Extraction, b accountBook) (*ingestion.Extraction, []ImportAssetPreview, []AccountAssetChoice, error) {
+	held, err := s.accountHeldAssets(ctx, account)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var previews []ImportAssetPreview
+	type target struct{ symbol, kind string }
+	targets := map[string]target{}
+	out := *ext
+	out.Rows, out.Positions = slices.Clone(ext.Rows), slices.Clone(ext.Positions)
+	for _, p := range ext.Positions {
+		if _, done := targets[p.Symbol]; done || !p.Valid() {
+			continue
+		}
+		view := ImportAssetPreview{Source: p.Symbol, Symbol: p.Symbol, Name: p.Name, AssetStatus: AssetNew}
+		var asset *model.Asset
+		var latest time.Time
+		repeated := map[int]bool{}
+		for i, row := range ext.Rows {
+			if row.Symbol != p.Symbol || !row.Valid() {
+				continue
+			}
+			id := b.bookedAsset(ext.Source, checksum(s.documentHash, row.Line), p.Name, row)
+			if id == 0 {
+				continue
+			}
+			booked, err := s.assetRepo.GetByID(ctx, id)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			out.Rows[i].Symbol, out.Rows[i].AssetKind = booked.Symbol, booked.Kind
+			repeated[i] = true
+			if asset == nil || !row.Date.Before(latest) {
+				asset, latest = booked, row.Date
+			}
+		}
+		view.Settled = asset != nil
+		if asset == nil {
+			chosen := strings.ToUpper(strings.TrimSpace(s.review.Symbols[p.Symbol]))
+			var matches []model.Asset
+			if chosen == "" {
+				matches = matchHeldAssets(held, p.Symbol, p.Name)
+			} else {
+				p.Symbol = chosen
+				for _, a := range held {
+					if a.Symbol == chosen {
+						matches = append(matches, a)
+					}
+				}
+			}
+			if len(matches) == 1 {
+				asset = &matches[0]
+			} else {
+				printed := view.Source != ingestion.SymbolFromName(p.Name)
+				view.NeedsConfirmation = chosen == "" && (!printed || len(matches) > 1)
+				if asset, err = s.resolveAsset(ctx, p.Symbol, p.AssetKind); err != nil {
+					return nil, nil, nil, err
+				}
+			}
+		}
+		t := target{p.Symbol, p.AssetKind}
+		if asset != nil {
+			t = target{asset.Symbol, asset.Kind}
+			view.AssetStatus = AssetExisting
+			view.InAccount = slices.ContainsFunc(held, func(a model.Asset) bool { return a.ID == asset.ID })
+		}
+		view.Symbol = t.symbol
+		if view.NeedsConfirmation && len(strings.Fields(p.Name)) > 1 {
+			view.Symbol = "" // several words are no ticker to suggest
+		}
+		targets[view.Source] = t
+		previews = append(previews, view)
+		for i, row := range ext.Rows {
+			if row.Symbol == view.Source && !repeated[i] {
+				out.Rows[i].Symbol, out.Rows[i].AssetKind = t.symbol, t.kind
+			}
+		}
+	}
+	for i := range out.Positions {
+		if t, ok := targets[out.Positions[i].Symbol]; ok {
+			out.Positions[i].Symbol, out.Positions[i].AssetKind = t.symbol, t.kind
+		}
+	}
+	choices := make([]AccountAssetChoice, 0, len(held))
+	for _, a := range held {
+		choices = append(choices, AccountAssetChoice{Symbol: a.Symbol, Name: value(a.DisplayName)})
+	}
+	return &out, previews, choices, nil
+}
 
 // resolveBareSymbol finds the asset of a symbol whose file names no kind: what
 // the account holds under it, else what this type of account holds.

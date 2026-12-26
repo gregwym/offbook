@@ -35,6 +35,9 @@ type ImportReview struct {
 	// LeaveOut are the entries that a card statement does not list and that
 	// should stop counting. Without it the suggestion of the preview applies.
 	LeaveOut []int64 `json:"leave_out,omitzero"`
+	// Symbols maps a symbol or stock name printed on a statement to the
+	// symbol the owner confirmed in the preview.
+	Symbols map[string]string `json:"symbols,omitempty"`
 }
 
 func (s TransactionService) Reviewing(r ImportReview) *TransactionService {

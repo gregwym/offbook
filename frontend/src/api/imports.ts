@@ -65,7 +65,7 @@ export async function undoImport(jobID: number, review?: ImportReview): Promise<
 export async function extractStatement(
   accountID: number,
   file: File,
-  opts: { configVersion: string; allowDuplicate?: boolean; consent: true },
+  opts: { configVersion: string; allowDuplicate?: boolean; consent: boolean },
 ): Promise<ImportJob> {
   const form = new FormData()
   form.append('file', file)

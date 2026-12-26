@@ -19,17 +19,51 @@ func (r ParsedRow) Report() bool {
 	return false
 }
 
+// activityAlias folds the words equity-plan and brokerage statements print for
+// an activity into the ledger's small set. A grant release or vest puts units
+// in the account just as a transfer does; a purchase or reinvestment is a buy
+// when cash is printed, and a sale is a sell.
+func activityAlias(activity string) string {
+	a := strings.ToLower(strings.TrimSpace(activity))
+	switch {
+	case strings.HasPrefix(a, "release") || strings.HasPrefix(a, "vest") ||
+		strings.HasPrefix(a, "distribution of shares"):
+		return "transfer"
+	case strings.HasPrefix(a, "purchase") || strings.HasPrefix(a, "bought") || strings.HasPrefix(a, "buy") ||
+		strings.HasPrefix(a, "reinvest"):
+		return "buy"
+	case strings.HasPrefix(a, "sale") || strings.HasPrefix(a, "sold") || strings.HasPrefix(a, "sell"):
+		return "sell"
+	}
+	return a
+}
+
+// describeWithAsset keeps the security name in a cash line that named its
+// symbol only as context, such as a dividend paid by IBM.
+func describeWithAsset(description, symbol string) string {
+	sym := strings.ToUpper(strings.TrimSpace(symbol))
+	desc := strings.TrimSpace(description)
+	if sym == "" || strings.Contains(strings.ToUpper(desc), sym) {
+		return desc
+	}
+	if desc == "" {
+		return sym
+	}
+	return desc + " (" + sym + ")"
+}
+
 // CSV and document extractors share the same validation. A value column on a
 // reward or a snapshot is never a second cash movement.
 func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description string) ParsedRow {
 	if r.Date.IsZero() {
 		return r
 	}
-	activity = strings.ToLower(strings.TrimSpace(activity))
-	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-	if activity == "" {
-		activity = strings.ToLower(strings.TrimSpace(description))
+	rawActivity := strings.ToLower(strings.TrimSpace(activity))
+	if rawActivity == "" {
+		rawActivity = strings.ToLower(strings.TrimSpace(description))
 	}
+	activity = activityAlias(rawActivity)
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 	switch activity {
 	case "opening balance":
 		activity = "opening"
@@ -46,7 +80,35 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		activity = "valuation"
 	}
 	r.Activity = activity
-	if symbol == "" && units == "" && !r.Report() {
+	// A named symbol with cash and no units on a line that is not a trade, a
+	// reward or a report is a cash movement (a dividend, withholding, fee or
+	// cash transfer). Keep the security name in the description and book the
+	// money to the account's cash asset.
+	isReport := r.Report()
+	if symbol != "" && strings.TrimSpace(units) == "" && strings.TrimSpace(cash) != "" &&
+		activity != "buy" && activity != "sell" && activity != "reward" && !isReport {
+		q, err := parseAmount(cash)
+		if err != nil {
+			r.Err = "Missing or invalid signed quantity"
+			return r
+		}
+		if _, err = model.ParseLedgerAmount(q.String()); err != nil {
+			r.Err = "Invalid precision"
+			return r
+		}
+		if q.IsZero() {
+			r.Err = "Missing signed units"
+			return r
+		}
+		r.Description = describeWithAsset(description, symbol)
+		r.Symbol = ""
+		r.AssetKind = ""
+		r.Amount = q
+		r.Cash = nil
+		r.Err = ""
+		return r
+	}
+	if symbol == "" && units == "" && !isReport {
 		switch activity {
 		case "buy", "sell", "reward":
 			r.Err = "Asset and signed units required"
@@ -78,7 +140,7 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	r.Amount = q
 	r.Err = ""
 
-	if r.Report() {
+	if isReport {
 		if activity == "position" && symbol == "" {
 			r.Err = "Position needs an asset"
 		}

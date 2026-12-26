@@ -118,6 +118,8 @@ export type ImportReview = {
   // Entries a card statement does not list that stop counting. Absent takes
   // what the preview selected.
   leave_out?: number[]
+  // Statement symbol or printed company name -> confirmed account ticker.
+  symbols?: Record<string, string>
 }
 
 export type Candidate = { id: number; source: string; description?: string; pending: boolean }
@@ -290,6 +292,9 @@ export type ImportResult = {
   // this account (#376). Informational — row-level dedup still applies.
   duplicate_of?: PriorImport
   positions?: PositionPreview[]
+  // Securities named by an equity plan statement and the asset each is booked to.
+  assets?: ImportAssetPreview[]
+  account_assets?: AccountAssetChoice[]
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
   // Entries the ledger has and a card statement leaves out (ADR 0052).
@@ -318,6 +323,22 @@ export type UnlistedEntry = {
   // Another statement can still list it.
   open?: boolean
   leave_out: boolean
+}
+
+export type ImportAssetPreview = {
+  source: string
+  symbol: string
+  name?: string
+  asset_status?: 'existing' | 'new'
+  in_account?: boolean
+  needs_confirmation?: boolean
+  // The statement repeats booked entries, so it stays with their asset.
+  settled?: boolean
+}
+
+export type AccountAssetChoice = {
+  symbol: string
+  name?: string
 }
 
 // ── Statement positions + closing balance (#375) — mirrors backend service ──
