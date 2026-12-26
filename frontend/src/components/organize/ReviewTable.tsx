@@ -9,7 +9,7 @@ import type { OrganizeOption, OrganizeTransaction } from '../../types/organize'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryPicker } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
-import { Entries } from './Entries'
+import { BankLine, Entries } from './Entries'
 
 type Shared = {
   options: OrganizeOption[]
@@ -18,6 +18,7 @@ type Shared = {
   busy: boolean
   accountName: (id: number) => string | undefined
   onChange: (draft: OrganizeDraft) => void
+  onRecords: (t: OrganizeTransaction) => void
   // Adds a new category for a row; missing when the owner may not.
   onNew?: (key: string, name: string) => void
 }
@@ -51,7 +52,7 @@ export function ReviewTable({ rows, ...shared }: Shared & { rows: OrganizeRow[] 
       {wide ? <div className="border-b border-line">
         <table className="w-full table-fixed text-left text-sm [overflow-wrap:normal]">
           <caption className="sr-only">Category changes by merchant</caption>
-          <colgroup>{['w-9', '', 'w-14', 'w-36', 'w-36', 'w-72', 'w-64'].map((w, i) => <col key={i} className={w} />)}</colgroup>
+          <colgroup>{['w-9', '', 'w-14', 'w-32', 'w-36', 'w-64', 'w-52'].map((w, i) => <col key={i} className={w} />)}</colgroup>
           <thead className="table-head">
             <tr className="*:whitespace-nowrap *:px-3 *:py-2">
               <th className="px-2!"><input type="checkbox" aria-label="Select all" checked={all} disabled={busy} onChange={e => pickRows(usable, e.target.checked)} /></th>
@@ -90,6 +91,7 @@ function TableLine(line: Line) {
           <div className="min-w-0 flex-1">
             <Merchant {...line} />
             <div className="whitespace-nowrap text-xs text-sub"><Dates list={row.transactions} /></div>
+            <OnlyBankLine {...line} />
           </div>
         </div>
       </td>
@@ -99,7 +101,7 @@ function TableLine(line: Line) {
           {totals(counted(row)).map(t => <AmountDisplay key={t.currency} amount={t.amount} currency={t.currency} showPlus />)}
         </div>
       </td>
-      <td className="truncate text-sub" title={accounts}>{accounts}</td>
+      <td className="text-sub wrap-anywhere">{accounts}</td>
       <td><Choice {...line} compact /></td>
       <td><Reason row={row} /></td>
     </tr>
@@ -113,6 +115,7 @@ function CardLine(line: Line) {
   const { row, open } = line
   return <div className="space-y-1.5 p-3">
     <div className="flex min-w-0 items-center gap-2"><PickBox {...line} /><Opener {...line} /><Merchant {...line} /></div>
+    <div className="min-w-0 pl-6"><OnlyBankLine {...line} /></div>
     <div className="whitespace-nowrap pl-6 text-sm text-body">
       <span>{transactions(counted(row).length)}</span>
       {totals(counted(row)).map(t => <span key={t.currency}>{' · '}<AmountDisplay amount={t.amount} currency={t.currency} showPlus /></span>)}
@@ -137,13 +140,19 @@ function Opener({ row, open, toggle }: Line) {
 }
 
 function Merchant({ row, toggle }: Line) {
-  return <button type="button" onClick={toggle} title={row.group.merchant}
-    className="block min-w-0 max-w-full truncate whitespace-nowrap text-left font-semibold text-ink hover:underline">{row.group.merchant}</button>
+  return <button type="button" onClick={toggle}
+    className="block min-w-0 max-w-full text-left font-semibold text-ink wrap-anywhere hover:underline">{row.group.merchant}</button>
 }
 
-function Transactions({ row, draft, busy, options, accountName, onChange, wide = false }: Line & { wide?: boolean }) {
+// OnlyBankLine saves opening a line that holds one transaction.
+function OnlyBankLine({ row, open }: Line) {
+  const [t, more] = row.transactions
+  return more || open ? null : <BankLine t={t} name={row.group.merchant} />
+}
+
+function Transactions({ row, draft, busy, options, accountName, onChange, onRecords, wide = false }: Line & { wide?: boolean }) {
   const picked = new Set(row.selected.map(t => t.id))
-  return <Entries list={row.transactions} options={options} accountName={accountName} wide={wide}
+  return <Entries list={row.transactions} options={options} accountName={accountName} onRecords={onRecords} wide={wide}
     box={t => <input type="checkbox" className="shrink-0" checked={picked.has(t.id)}
       disabled={busy || !row.target} aria-label={`Select ${t.name} ${t.id}`} onChange={e => onChange(pick(draft, [t], e.target.checked))} />} />
 }
@@ -168,7 +177,7 @@ function Choice({ row, options, proposals, draft, busy, onChange, onNew, compact
     ...(suggested?.kind === 'keep' ? [] : [{ value: KEEP, label: keep, display: keep }]),
   ]
   return <div className="min-w-0 space-y-0.5">
-    {target && target.kind !== 'keep' && <p className={'truncate text-xs ' + (group.from_mixed ? 'text-warn' : 'text-sub line-through')} title={from}>{from}</p>}
+    {target && target.kind !== 'keep' && <p className={'text-xs wrap-anywhere ' + (group.from_mixed ? 'text-warn' : 'text-sub line-through')}>{from}</p>}
     <CategoryPicker label={'Category for ' + group.merchant} disabled={busy} value={choice} placeholder="Choose a category…" extras={extras}
       categories={options.filter(o => group.from_mixed || o.id !== group.from_id)} pathSeparator=" › " showFullPath compact={compact}
       onChange={value => onChange(choose(draft, row, value))} onNew={onNew && (name => onNew(row.key, name))} />
@@ -186,7 +195,7 @@ function Reason({ row: { group } }: { row: OrganizeRow }) {
     {group.source && <span className={'badge ' + tone}>
       {sources[group.source]}{group.source === 'ai' && confidence > 0 && ` ${Math.round(confidence * 100)}%`}</span>}
     {group.conflict && <p className="text-xs font-medium text-warn">Different suggestions for this merchant</p>}
-    {group.reason && <p className="line-clamp-2 text-xs text-sub" title={group.reason}>{group.reason}</p>}
+    {group.reason && <p className="text-xs text-sub wrap-anywhere">{group.reason}</p>}
     {group.pending && <p className="text-xs text-sub">Not analyzed yet</p>}
   </div>
 }

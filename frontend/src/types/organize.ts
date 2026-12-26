@@ -4,6 +4,7 @@ export type OrganizeTransaction = {
   id: number
   date: string
   name: string
+  // The bank’s own text, also when the name is the same. Empty when it gave none.
   bank_description: string
   amount: string
   currency: string

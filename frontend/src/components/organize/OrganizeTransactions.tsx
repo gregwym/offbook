@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { Layers } from 'lucide-react'
 import { chooseNew, draftProblem, number, proposals, rowsFor, transactions } from '../../lib/organize'
 import { useAuthStore } from '../../store/authStore'
+import type { OrganizeTransaction } from '../../types/organize'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { ModalShell } from '../ModalShell'
 import { NewCategoryDialog } from '../NewCategoryDialog'
+import { SourceRecordsModal } from '../transactions/SourceRecordsModal'
 import { AnalysisStatus, PreferencesPanel } from './Analysis'
 import { Impact } from './Impact'
 import { Improvements } from './Improvements'
@@ -37,6 +39,8 @@ export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
   const [step, setStep] = useState(0)
   // The row a new category is being added for.
   const [adding, setAdding] = useState<{ key: string, name: string }>()
+  // The transaction whose original records lie on top.
+  const [records, setRecords] = useState<OrganizeTransaction>()
   const [discarding, setDiscarding] = useState(false)
   const { view, run, draft, busy, saved, improved } = o
 
@@ -110,14 +114,14 @@ export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
             <button type="button" disabled={!!busy} className={link} onClick={() => void o.offer()}>Re-analyze all merchants</button>
           </div>
         </section>}
-        {working && opening && improvements.length > 0 && <Improvements list={improvements} options={view.options} busy={!!busy} accountName={accountName}
+        {working && opening && improvements.length > 0 && <Improvements list={improvements} options={view.options} busy={!!busy} accountName={accountName} onRecords={setRecords}
           onApply={o.accept} onDismiss={o.dismiss} />}
         {working && !rows.length && !improvements.length && <p role="status">Nothing to organize.</p>}
         {reviewing && <>
           {(current > 0 || suggested.length > 0) && <h3 className="text-xl font-semibold text-ink">{steps[current].title}</h3>}
           {current === 0 && suggested.map(p => <NewCategoryEditor key={p.key} proposal={p} options={view.options}
             onChange={next => o.change({ ...draft, created: { ...draft.created, [p.key]: next } })} />)}
-          {current === 1 && <ReviewTable rows={rows} options={view.options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName}
+          {current === 1 && <ReviewTable rows={rows} options={view.options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName} onRecords={setRecords}
             onChange={o.change} onNew={isAdmin ? (key, name) => setAdding({ key, name }) : undefined} />}
           {current === 2 && <Impact rows={selected} options={view.options} unsettled={view.unsettled} />}
         </>}
@@ -141,6 +145,8 @@ export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
     {discarding && <ConfirmDialog title="Discard this analysis?" action="Discard" onConfirm={o.discard} onClose={() => setDiscarding(false)}>
       The choices you made go away with it. Your transactions stay as they are.
     </ConfirmDialog>}
+    {records && <SourceRecordsModal title="Original records" sub={records.name} accountID={records.account_id} transactionID={records.id}
+      onClose={() => setRecords(undefined)} />}
     {addingRow && view && <NewCategoryDialog initialName={adding.name} onCancel={() => setAdding(undefined)} stage={{
       parents: view.options.filter(option => option.can_parent),
       submit: (name, parent) => {

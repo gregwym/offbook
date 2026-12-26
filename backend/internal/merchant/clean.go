@@ -41,6 +41,11 @@ func init() {
 // state code go, whitespace collapses, and an all-caps result is
 // title-cased. It returns raw (trimmed) when cleaning would leave nothing.
 func CleanDescription(raw string) string {
+	return readableCase(stripNoise(raw))
+}
+
+// stripNoise is CleanDescription in the bank's own capitals.
+func stripNoise(raw string) string {
 	orig := strings.TrimSpace(spaces.ReplaceAllString(raw, " "))
 	s := orig
 	for changed := true; changed; {
@@ -68,10 +73,16 @@ func CleanDescription(raw string) string {
 	if s == "" {
 		return orig
 	}
-	if !hasLower(s) {
-		s = titleCase(s)
-	}
 	return s
+}
+
+// readableCase title-cases text that is all capitals and leaves the rest as
+// written.
+func readableCase(s string) string {
+	if hasLower(s) {
+		return s
+	}
+	return titleCase(s)
 }
 
 func hasLower(s string) bool {

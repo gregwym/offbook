@@ -85,10 +85,18 @@ func (s *Service) nameCSV(ctx context.Context) error {
 	}
 }
 
+// maxNamesInUse is how many earlier names one request carries.
+const maxNamesInUse = 100
+
 // nameCSVBatch asks one batch. A garbled reply keeps its readable answers and
-// asks the unanswered rows once more on their own; omissions do the same.
+// asks the unanswered rows once more on their own; so do omissions and names
+// that no longer say who was paid.
 // What still has no answer gets a retry time and stays local in the meantime.
 func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, groups []repository.CSVDisplayGroup) error {
+	inUse, err := repository.CSVNamesInUse(ctx, s.db, groups[0].UserID, maxNamesInUse)
+	if err != nil {
+		return err
+	}
 	remaining := groups
 	for try := 1; len(remaining) > 0; try++ {
 		candidates := make([]categorization.NameCandidate, len(remaining))
@@ -110,7 +118,7 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 			if err := repository.RecordCSVDisplayCall(ctx, s.db, s.now().UTC()); err != nil {
 				return err
 			}
-			verdicts, err = namer.NameCSV(ctx, candidates)
+			verdicts, err = namer.NameCSV(ctx, candidates, inUse)
 			return err
 		})
 		if err != nil && !errors.Is(err, service.AnalysisInvalid) {
@@ -133,8 +141,8 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 			if v.Ref < 0 || v.Ref >= len(remaining) || answered[v.Ref] {
 				continue
 			}
-			name := categorization.NormalizeCSVDisplayName(v.Name)
-			if name == "" {
+			name := csvmerchant.FixCapitals(categorization.NormalizeCSVDisplayName(v.Name))
+			if name == "" || !csvmerchant.NamesCSVSubject(candidates[v.Ref].Description, name) {
 				continue
 			}
 			answered[v.Ref] = true

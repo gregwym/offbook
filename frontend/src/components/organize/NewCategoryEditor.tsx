@@ -18,7 +18,7 @@ export function NewCategoryEditor({ proposal, options, onChange }: {
     <legend className="sr-only">{title}</legend>
     <h3 className="text-base font-semibold">{title}<span className="badge badge-accent ml-2">New</span></h3>
     <Totals list={groups.flatMap(g => g.transactions)} />
-    {reason && <p className="line-clamp-2 text-sub" title={reason}>{reason}</p>}
+    {reason && <p className="break-words text-sub">{reason}</p>}
     <p className="text-sub">{groups.map(g => `${g.merchant} (${number(g.transactions.length)})`).join(' · ')}</p>
     <div className="flex gap-1.5">
       {(Object.keys(modes) as (keyof typeof modes)[]).map(mode => <button type="button" key={mode}

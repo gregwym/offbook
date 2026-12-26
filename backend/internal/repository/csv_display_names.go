@@ -56,11 +56,10 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	}
 	type cacheRow struct {
 		TransactionID int64
-		InputKey      string
 		DisplayName   string
 	}
 	var stored []cacheRow
-	if err := db.WithContext(ctx).Raw(`SELECT transaction_id, input_key, display_name
+	if err := db.WithContext(ctx).Raw(`SELECT transaction_id, display_name
 		FROM csv_display_names WHERE user_id = ? AND transaction_id IN ?`, uid, ids).Scan(&stored).Error; err != nil {
 		return err
 	}
@@ -87,7 +86,9 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 		t := &rows[i]
 		key := rowKeys[i]
 		name := ""
-		if c, ok := byTx[t.ID]; ok && c.InputKey == key {
+		// An edit of the description or direction drops the cache row, so a
+		// row that is there names this transaction, whatever its key.
+		if c, ok := byTx[t.ID]; ok {
 			name = strings.TrimSpace(c.DisplayName)
 		}
 		if name == "" {
@@ -174,13 +175,14 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 		type desired struct {
 			row   txRow
 			key   string
+			input string
 			local string
 		}
 		wanted := make([]desired, 0, len(rows))
 		keys := make([]string, 0, len(rows))
 		for _, r := range rows {
 			key := merchant.CSVDisplayKey(r.Description, strings.HasPrefix(strings.TrimSpace(r.Amount), "-"))
-			wanted = append(wanted, desired{row: r, key: key, local: merchant.LocalCSVDisplayName(r.Description)})
+			wanted = append(wanted, desired{row: r, key: key, input: merchant.CSVDisplayInput(r.Description), local: merchant.LocalCSVDisplayName(r.Description)})
 			keys = append(keys, key)
 		}
 		type templateKey struct {
@@ -212,7 +214,14 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 			now := time.Now().UTC()
 			for _, w := range wanted {
 				r := w.row
+				old := ""
+				if r.CacheAiName != nil {
+					old = strings.TrimSpace(*r.CacheAiName)
+				}
 				reuse := success[templateKey{r.UserID, w.key}]
+				if !merchant.KeepsCSVName(w.input, reuse) {
+					reuse = ""
+				}
 				display := w.local
 				var ai any
 				if reuse != "" {
@@ -230,7 +239,12 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 						return res.Error
 					}
 					total += res.RowsAffected
-				case r.CacheKey == nil || *r.CacheKey != w.key:
+				case r.CacheKey == nil || *r.CacheKey != w.key || old != "" && !merchant.KeepsCSVName(w.input, old):
+					// The cleaning or the checks became better: ask again, but
+					// show the old name until the new answer is there.
+					if reuse == "" && old != "" {
+						display = old
+					}
 					res := tx.Exec(`UPDATE csv_display_names
 						SET input_key = ?, display_name = ?, ai_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
 						WHERE id = ?`, w.key, display, ai, now, *r.CacheID)
@@ -238,7 +252,7 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 						return res.Error
 					}
 					total += res.RowsAffected
-				case r.CacheAiName == nil || strings.TrimSpace(*r.CacheAiName) == "":
+				case old == "":
 					switch {
 					case reuse != "":
 						res := tx.Exec(`UPDATE csv_display_names
@@ -311,6 +325,16 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		out[i] = CSVDisplayGroup{UserID: r.UserID, InputKey: r.InputKey, Description: r.Description, Debit: r.Debit}
 	}
 	return out, nil
+}
+
+// CSVNamesInUse lists the names the model gave this user's templates, the most
+// used first, so that the next request writes the same payee the same way.
+func CSVNamesInUse(ctx context.Context, db *gorm.DB, uid int64, limit int) ([]string, error) {
+	var names []string
+	err := db.WithContext(ctx).Raw(`SELECT ai_name FROM csv_display_names
+		WHERE user_id = ? AND btrim(ai_name) <> ''
+		GROUP BY ai_name ORDER BY count(*) DESC, ai_name LIMIT ?`, uid, limit).Scan(&names).Error
+	return names, err
 }
 
 // SaveCSVDisplayName stores one successful answer for every unresolved row of

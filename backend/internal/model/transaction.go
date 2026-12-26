@@ -114,7 +114,8 @@ type Transaction struct {
 	SplitsNeedAttention bool `gorm:"-" json:"splits_need_attention,omitempty"`
 	// CSVDisplayName (#1117) is the readable name derived for a CSV flow from
 	// its own cache table. Derived on read; never persisted and never used as
-	// a merchant, classification or matching field.
+	// a merchant, classification or matching field. Organize only joins what
+	// it shows by it.
 	CSVDisplayName *string `gorm:"-" json:"csv_display_name,omitempty"`
 
 	Account      *Account     `gorm:"foreignKey:AccountID" json:"-"`

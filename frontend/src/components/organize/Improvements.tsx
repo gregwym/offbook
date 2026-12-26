@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { alongside, budgetMoves, improvementTitle, moved } from '../../lib/improvements'
 import { number, transactions } from '../../lib/organize'
-import type { Improvement, OrganizeOption } from '../../types/organize'
+import type { Improvement, OrganizeOption, OrganizeTransaction } from '../../types/organize'
 import { AmountDisplay } from '../AmountDisplay'
 import { Entries } from './Entries'
 
@@ -11,6 +11,7 @@ type Shared = {
   options: OrganizeOption[]
   busy: boolean
   accountName: (id: number) => string | undefined
+  onRecords: (t: OrganizeTransaction) => void
   // Both return what went wrong, or ''.
   onApply: (v: Improvement) => Promise<string>
   onDismiss: (v: Improvement) => Promise<string>
@@ -29,7 +30,7 @@ export function Improvements({ list, ...shared }: Shared & { list: Improvement[]
 
 const opener = 'icon-btn -mx-1.5 -my-1 shrink-0 pointer-coarse:-my-2.5'
 
-function Line({ v, options, busy, accountName, onApply, onDismiss }: Shared & { v: Improvement }) {
+function Line({ v, options, busy, accountName, onRecords, onApply, onDismiss }: Shared & { v: Improvement }) {
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -68,7 +69,7 @@ function Line({ v, options, busy, accountName, onApply, onDismiss }: Shared & { 
           {i.totals.map(t => <span key={t.currency}> · <AmountDisplay amount={t.amount} currency={t.currency} /></span>)}</li>)}
       </ul>}
       <Scope v={v} />
-      <Entries list={v.transactions} options={options} accountName={accountName} wide={wide} />
+      <Entries list={v.transactions} options={options} accountName={accountName} onRecords={onRecords} wide={wide} />
     </div>}
   </article>
 }

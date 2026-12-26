@@ -46,12 +46,14 @@ type fakeModel struct {
 	// preferences came with the last request.
 	preferences string
 	// names answers CSV display-name requests when set.
-	nameHook  func(call int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error)
-	nameCalls [][]categorization.NameCandidate
+	nameHook   func(call int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error)
+	nameCalls  [][]categorization.NameCandidate
+	namesInUse [][]string
 }
 
-func (m *fakeModel) NameCSV(_ context.Context, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+func (m *fakeModel) NameCSV(_ context.Context, asked []categorization.NameCandidate, used []string) ([]categorization.NameVerdict, error) {
 	m.nameCalls = append(m.nameCalls, asked)
+	m.namesInUse = append(m.namesInUse, used)
 	if m.nameHook != nil {
 		return m.nameHook(len(m.nameCalls), asked)
 	}

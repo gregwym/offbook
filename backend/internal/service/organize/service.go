@@ -68,9 +68,10 @@ func sleep(ctx context.Context, d time.Duration) {
 
 // Transaction is one entry of a group. A trade shows its cash side once.
 type Transaction struct {
-	ID              int64  `json:"id"`
-	Date            string `json:"date"`
-	Name            string `json:"name"`
+	ID   int64  `json:"id"`
+	Date string `json:"date"`
+	Name string `json:"name"`
+	// BankDescription is the bank's own text, also when the name is the same.
 	BankDescription string `json:"bank_description"`
 	Amount          string `json:"amount"`
 	Currency        string `json:"currency"`

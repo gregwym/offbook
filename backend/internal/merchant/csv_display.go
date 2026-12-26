@@ -15,11 +15,11 @@ var (
 	emailNoise  = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
 	urlNoise    = regexp.MustCompile(`(?i)https?://\S+`)
 	secretNoise = regexp.MustCompile(`(?i)\b(?:account|acct|iban|routing|ssn|password|passcode|otp|pin)\b(?:\s*[:#=]\s*\S+|\s+[A-Z0-9@._+\-]{3,})`)
-	dateRange   = regexp.MustCompile(`(?i)\b(?:from|between)\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+(?:to|through|and)\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\b`)
-	dateToken   = regexp.MustCompile(`\b(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{2}-\d{2})\b`)
+	dateRange   = regexp.MustCompile(`(?i)\b(?:from|between)\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+(?:to|thru|through|and)\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\b`)
+	dateToken   = regexp.MustCompile(`(?i)(?:\bon\s+)?\b(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{2}-\d{2})\b`)
 	maskedDigit = regexp.MustCompile(`^[#*xX]*\d{4,}$`)
 	digitHeavy  = regexp.MustCompile(`\d{4,}`)
-	channel     = regexp.MustCompile(`(?i)\b(?:internet|online|mobile|web)\s+banking\b`)
+	channel     = regexp.MustCompile(`(?i)\b(?:(?:internet|online|mobile|web)\s+banking|system\s+generated)\b`)
 	edgePunct   = regexp.MustCompile(`^[[:punct:]\s]+|[[:punct:]\s]+$`)
 )
 
@@ -40,24 +40,23 @@ var referenceWords = map[string]bool{
 }
 
 // CSVDisplayInput returns the short, de-identified text shown to the model and
-// used to group identical templates. It reuses CleanDescription and removes
-// channel boilerplate, dates, references and long account-like numbers.
+// used to group identical templates, in the bank's own capitals. It reuses the
+// cleaning of CleanDescription and removes channel boilerplate, dates,
+// references, machine codes and long account-like numbers.
 func CSVDisplayInput(description string) string {
 	raw := strings.TrimSpace(description)
 	if raw == "" {
 		return ""
 	}
-	raw = emailNoise.ReplaceAllString(raw, " ")
-	raw = urlNoise.ReplaceAllString(raw, " ")
-	raw = secretNoise.ReplaceAllString(raw, " ")
-	raw = dateRange.ReplaceAllString(raw, " ")
-	s := CleanDescription(raw)
-	s = channel.ReplaceAllString(s, " ")
-	s = dateToken.ReplaceAllString(s, " ")
-	tokens := strings.Fields(s)
-	out := make([]string, 0, len(tokens))
+	for _, noise := range []*regexp.Regexp{emailNoise, urlNoise, secretNoise, dateRange, dateToken, channel} {
+		raw = noise.ReplaceAllString(raw, " ")
+	}
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	var out []string
 	skipNext := false
-	for _, token := range tokens {
+	for _, token := range strings.Fields(stripNoise(raw)) {
 		clean := strings.Trim(token, " \t\r\n,;:()[]{}<>\"'")
 		if clean == "" {
 			continue
@@ -74,16 +73,62 @@ func CSVDisplayInput(description string) string {
 		if channelWords[lower] {
 			continue
 		}
+		if isMachineCode(clean) {
+			// A short label glued to the code goes with it: "TRN- 9058XK8".
+			if n := len(out); n > 0 && codeLabel.MatchString(out[n-1]) {
+				out = out[:n-1]
+			}
+			continue
+		}
 		// Keep short numeric brand tokens such as 7-Eleven or 24 Hour. Drop
 		// standalone long numbers and masked account-like tokens.
 		if isLongNumberToken(clean) || maskedDigit.MatchString(clean) || digitHeavy.MatchString(clean) && isMostlyDigits(clean) {
 			continue
 		}
+		if head, tail, ok := cutLast(clean, '-'); ok && isMachineCode(tail) {
+			clean = head
+		}
 		out = append(out, clean)
 	}
-	result := strings.Join(strings.Fields(strings.Join(out, " ")), " ")
-	result = edgePunct.ReplaceAllString(result, "")
-	return strings.TrimSpace(result)
+	if len(out) == 0 {
+		return ""
+	}
+	// Store numbers that stood before the codes are at the end now.
+	return strings.TrimSpace(edgePunct.ReplaceAllString(stripNoise(strings.Join(out, " ")), ""))
+}
+
+var codeLabel = regexp.MustCompile(`^[A-Za-z]{2,3}[-:#]$`)
+
+// isMachineCode reports whether a token is an identifier a system made up for
+// one entry: letters mixed with at least five digits ("YPEP20438"), or letters
+// and digits that keep alternating ("X38VK7F9Q9"). Brands such as 1800FLOWERS,
+// Forever21 or 24HourFitness are neither.
+func isMachineCode(s string) bool {
+	letters, digits, turns := 0, 0, 0
+	var prev rune
+	for _, r := range s {
+		switch {
+		case unicode.IsDigit(r):
+			digits++
+		case unicode.IsLetter(r):
+			letters++
+		default:
+			return false
+		}
+		if prev != 0 && unicode.IsDigit(prev) != unicode.IsDigit(r) {
+			turns++
+		}
+		prev = r
+	}
+	return letters > 0 && (digits >= 5 || turns >= 3 && letters+digits >= 7)
+}
+
+func cutLast(s string, sep byte) (string, string, bool) {
+	i := strings.LastIndexByte(s, sep)
+	if i <= 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+1:], true
 }
 
 func isLongNumberToken(s string) bool {
@@ -124,14 +169,9 @@ func CSVDisplayKey(description string, debit bool) string {
 }
 
 // LocalCSVDisplayName is the trustworthy local short name used while the
-// model is off, unavailable or has not answered a row yet. It is derived from
-// CSVDisplayInput, so original spelling from CleanDescription is kept.
+// model is off, unavailable or has not answered a row yet. It is empty when
+// nothing safe remains to show (for example only an account number); callers
+// then fall back to the existing cleaned or raw display name.
 func LocalCSVDisplayName(description string) string {
-	result := CSVDisplayInput(description)
-	if result == "" {
-		// Nothing safe remains to show (for example only an account number).
-		// Callers fall back to the existing cleaned or raw display name.
-		return ""
-	}
-	return result
+	return FixCapitals(readableCase(CSVDisplayInput(description)))
 }
