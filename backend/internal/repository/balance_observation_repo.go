@@ -33,6 +33,10 @@ type BalanceObservationRepository interface {
 	// reverses the ledger rows, so the balance claim they anchored no longer
 	// holds (#483).
 	DeleteByImportJob(ctx context.Context, userID, jobID int64) error
+	// OpenCardDifferences compares the newest report on each of these cards
+	// with the ledger of that day, where the bank and not a statement or the
+	// owner made that report.
+	OpenCardDifferences(ctx context.Context, userID int64, accounts []int64) ([]BalanceDifference, error)
 }
 
 type balanceObservationRepo struct {
@@ -120,5 +124,21 @@ func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID i
  AND t.deleted_at IS NULL AND (t.kind='opening_balance' OR t.transaction_date <= (o.as_of AT TIME ZONE 'UTC')::date)
  GROUP BY o.account_id,o.asset_id,o.observed_quantity
  HAVING o.observed_quantity <> COALESCE(SUM(t.amount),0)`, userID).Scan(&differences).Error
+	return differences, err
+}
+
+func (r *balanceObservationRepo) OpenCardDifferences(ctx context.Context, userID int64, accounts []int64) ([]BalanceDifference, error) {
+	var differences []BalanceDifference
+	err := r.db.WithContext(ctx).Raw(`WITH latest AS (
+ SELECT DISTINCT ON (o.account_id) o.* FROM account_balance_observations o JOIN accounts a ON a.id=o.account_id AND a.primary_quote_asset_id=o.asset_id
+ WHERE o.user_id=? AND o.account_id IN ? AND o.report_kind IS DISTINCT FROM 'opening'
+ ORDER BY o.account_id,o.as_of DESC,o.id DESC
+ )
+ SELECT o.account_id,o.asset_id,o.observed_quantity-COALESCE(SUM(t.amount),0) AS delta
+ FROM latest o LEFT JOIN transactions t ON t.user_id=o.user_id AND t.account_id=o.account_id AND t.asset_id=o.asset_id
+ AND t.deleted_at IS NULL AND (t.kind='opening_balance' OR t.transaction_date <= (o.as_of AT TIME ZONE 'UTC')::date)
+ WHERE o.source NOT IN ('statement','manual')
+ GROUP BY o.account_id,o.asset_id,o.observed_quantity
+ HAVING o.observed_quantity <> COALESCE(SUM(t.amount),0)`, userID, accounts).Scan(&differences).Error
 	return differences, err
 }

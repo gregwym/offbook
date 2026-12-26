@@ -32,6 +32,9 @@ type ImportReview struct {
 	// AbsentSold says a holdings export is the whole account, so a holding it
 	// leaves out is reported as zero.
 	AbsentSold bool `json:"absent_sold,omitempty"`
+	// LeaveOut are the entries that a card statement does not list and that
+	// should stop counting. Without it the suggestion of the preview applies.
+	LeaveOut []int64 `json:"leave_out,omitzero"`
 }
 
 func (s TransactionService) Reviewing(r ImportReview) *TransactionService {
@@ -163,7 +166,9 @@ func lockBook(db *gorm.DB, uid int64) error {
 }
 
 type accountBook struct {
-	Rows      []model.Transaction
+	Rows []model.Transaction
+	// Aside are entries that a statement left out.
+	Aside     []model.Transaction
 	Links     []ActivityEvidence
 	Reports   []model.AccountBalanceObservation
 	Receipts  []ImportReceipt
@@ -189,6 +194,9 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	if err := q.Order("id").Find(&b.Rows).Error; err != nil {
+		return b, err
+	}
+	if err := scope().Unscoped().Where("deleted_by = ? AND kind = ?", model.DeletedByStatement, model.KindFlow).Order("id").Find(&b.Aside).Error; err != nil {
 		return b, err
 	}
 	if err := scope().Order("as_of,id").Find(&b.Reports).Error; err != nil {
@@ -459,6 +467,12 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 func (e *ActivityEvidence) describe(b accountBook, version string) {
 	if e.Outcome == model.SourceLinked || e.Outcome == model.SourceReview && e.Reason != model.SourcePending {
 		e.Candidates = e.candidates(b.Rows)
+		// A card statement can give another day than the entry it belongs to.
+		if e.TransactionID != nil && !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == *e.TransactionID }) {
+			if t := b.row(*e.TransactionID); t != nil && e.JobID != nil {
+				e.Candidates = append(e.Candidates, Candidate{t.ID, t.Source, t.Description, t.Pending})
+			}
+		}
 	}
 	e.Version = checksum(e.ID, e.Digest, e.TransactionID, e.Outcome, e.Reason, e.Candidates, version)
 }
@@ -573,6 +587,9 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				return err
 			}
 			// A statement now shows another entry.
+			if _, err := settleAside(ctx, ts.db, uid, aid, b.Receipts); err != nil {
+				return err
+			}
 			return ts.refreshPosition(ctx, uid, aid, e.AssetID)
 		}
 		return ErrDifferenceChanged

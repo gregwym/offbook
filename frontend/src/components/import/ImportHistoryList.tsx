@@ -109,6 +109,7 @@ export function ImportHistoryList({
             </div>
             <div className="mt-0.5 text-xs text-sub">
               {e.rows_total === 0 ? 'Reported balances, no transactions' : `${e.rows_imported} imported · ${e.rows_duplicate} duplicate`}
+              {!!e.left_out && ` · ${e.left_out} left out`}
               {e.rows_error > 0 && <span className="text-loss"> · {e.rows_error} error</span>}
             </div>
             {e.undone_at ? (
@@ -124,6 +125,7 @@ export function ImportHistoryList({
                     {e.rows_total === 0
                       ? 'Remove the balances this file reported?'
                       : `Remove this file’s evidence and ${impact?.rows_undone ?? (impact ? 0 : e.rows_imported)} transactions? ${impact?.preserved ?? 0} edited or otherwise supported entries will stay.`}
+                    {!!e.left_out && ` ${e.left_out === 1 ? 'The entry it left out counts' : `The ${e.left_out} entries it left out count`} again.`}
                   </span>
                   {impact?.balance && impact.balance.before !== impact.balance.after && (
                     <span className="text-body">

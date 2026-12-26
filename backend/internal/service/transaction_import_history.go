@@ -52,8 +52,10 @@ type ImportHistoryEntry struct {
 	RowsImported  int            `json:"rows_imported"`
 	RowsDuplicate int            `json:"rows_duplicate"`
 	RowsError     int            `json:"rows_error"`
-	RowSum        string         `json:"row_sum,omitempty"`
-	DocTotals     []string       `json:"doc_totals,omitempty"`
+	// LeftOut is how many entries this card statement stopped from counting.
+	LeftOut   int      `json:"left_out,omitempty"`
+	RowSum    string   `json:"row_sum,omitempty"`
+	DocTotals []string `json:"doc_totals,omitempty"`
 	// Reconciled is nil when the document had no total to compare. When false,
 	// Difference is the smallest magnitude gap to any detected total.
 	Reconciled  *bool      `json:"reconciled"`
@@ -368,6 +370,12 @@ func historyEntry(j model.IngestionJob) ImportHistoryEntry {
 	}
 	if len(j.DocTotals) > 0 {
 		_ = json.Unmarshal(j.DocTotals, &e.DocTotals)
+	}
+	if len(j.Reconciliation) > 0 && j.UndoneAt == nil {
+		var receipt ImportReceipt
+		if json.Unmarshal(j.Reconciliation, &receipt) == nil {
+			e.LeftOut = len(receipt.LeftOut)
+		}
 	}
 	if j.Reconciled != nil && !*j.Reconciled && j.RowSum != nil {
 		e.Difference = totalsDifference(j.RowSum.Abs(), e.DocTotals)

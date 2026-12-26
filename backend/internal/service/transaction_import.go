@@ -33,9 +33,11 @@ const reviewConfidenceThreshold = 0.8
 // ImportRowResult is the per-row outcome surfaced to the UI for both preview
 // (commit=false) and commit (commit=true) runs.
 type ImportRowResult struct {
-	Conflict    bool             `json:"conflict,omitempty"`
-	Candidates  []Candidate      `json:"candidates,omitempty"`
-	Match       int64            `json:"match,omitempty"`
+	Conflict   bool        `json:"conflict,omitempty"`
+	Candidates []Candidate `json:"candidates,omitempty"`
+	Match      int64       `json:"match,omitempty"`
+	// Restored: the matching entry was left out before and counts again.
+	Restored    bool             `json:"restored,omitempty"`
 	Symbol      string           `json:"symbol,omitempty"`
 	Activity    string           `json:"activity,omitempty"`
 	Cash        *decimal.Decimal `json:"cash,omitempty"`
@@ -101,6 +103,8 @@ type ImportResult struct {
 	Positions      []PositionPreview `json:"positions,omitempty"`
 	Absent         []AbsentHolding   `json:"absent,omitempty"`
 	ClosingBalance *BalancePreview   `json:"closing_balance,omitempty"`
+	// NotListed are the entries a card statement does not list.
+	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
 	Balance             *BalanceChange `json:"balance,omitempty"`
 	PositionsReconciled int            `json:"positions_reconciled,omitempty"`
@@ -313,6 +317,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for _, id := range opt.Matches {
 		chosen[id] = id > 0
 	}
+	period := cardPeriod(a, ext)
+	if !settled || jobID == nil && commit {
+		period = nil // no receipt would keep the decision
+	}
+	taken := func(id int64) bool { return used[id] || chosen[id] }
 	// Lines that no exact link settles: rest is all of them, and free those
 	// that may still pair with an entry by amount, day and name.
 	var rest, free []int
@@ -353,6 +362,14 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 		rr.Candidates = e.candidates(b.Rows)
 		choice, explicit := opt.Matches[row.Line]
+		if explicit && period != nil {
+			// The line may belong to an entry of another day.
+			for _, t := range b.nearby(l, *period, func(id int64) bool { return used[id] || chosen[id] && id != choice }) {
+				if !slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == t.ID }) {
+					rr.Candidates = append(rr.Candidates, Candidate{t.ID, t.Source, t.Description, t.Pending})
+				}
+			}
+		}
 		if id, known := b.reference(uid, aid, row.Reference); known || refs[row.Reference] > 1 {
 			match := slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == id && !c.Pending })
 			if !match || used[id] || refs[row.Reference] > 1 || !sameTrade(b, b.row(id), row.Cash) {
@@ -369,12 +386,14 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 		if choice > 0 {
 			t := b.row(choice)
+			if i := slices.IndexFunc(b.Aside, func(t model.Transaction) bool { return t.ID == choice }); i >= 0 {
+				t = &b.Aside[i]
+			}
 			if used[choice] || !slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == choice && !c.Pending }) || !sameTrade(b, t, row.Cash) {
 				return nil, ErrDifferenceChanged
 			}
 			used[choice] = true
-			rr.Status, rr.Match = ImportDuplicate, choice
-			e.TransactionID = &rr.Match
+			l.matchEntry(*t)
 			continue
 		}
 		rest = append(rest, i)
@@ -392,11 +411,15 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 	}
-	for n, id := range pairByName(names, available) {
-		if id != 0 {
-			l := &lines[free[n]]
-			l.result.Status, l.result.Match = ImportDuplicate, id
-			l.evidence.TransactionID = &l.result.Match
+	if period != nil {
+		b.pairEntries(lines, free, available, *period, taken)
+	} else {
+		for n, id := range pairByName(names, available) {
+			if id != 0 {
+				l := &lines[free[n]]
+				l.result.Status, l.result.Match = ImportDuplicate, id
+				l.evidence.TransactionID = &l.result.Match
+			}
 		}
 	}
 	for _, i := range rest {
@@ -492,7 +515,18 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
 	}
-	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0 || opt.AbsentSold) && s.review.Version == "" {
+	leaving := opt.LeaveOut
+	if commit && s.review.Version == "" && leaving == nil {
+		leaving = []int64{} // nobody saw the suggestion
+	}
+	if period != nil {
+		if r.NotListed, err = b.reviewStatement(*period, closing, lines, leaving); err != nil {
+			return nil, err
+		}
+	} else if len(leaving) > 0 {
+		return nil, ErrDifferenceChanged
+	}
+	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0 || opt.AbsentSold || len(opt.LeaveOut) > 0) && s.review.Version == "" {
 		return nil, ErrDifferenceChanged
 	}
 	newSum := decimal.Zero
@@ -552,7 +586,20 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
-	if err = s.postImport(ctx, a, lines, r); err != nil {
+	if period != nil && period.proven {
+		r.receipt.Covers = period
+	}
+	if r.NotListed != nil {
+		for _, e := range r.NotListed.Entries {
+			switch {
+			case e.LeaveOut:
+				r.receipt.LeftOut = append(r.receipt.LeftOut, e.ID)
+			case e.suggested:
+				r.receipt.Kept = append(r.receipt.Kept, e.ID)
+			}
+		}
+	}
+	if err = s.postImport(ctx, a, lines, r, b.Receipts); err != nil {
 		return nil, err
 	}
 	if err = s.commitPositions(ctx, uid, a, closing, ext, r, jobID); err != nil {
@@ -633,7 +680,7 @@ func (s *TransactionService) createActivity(ctx context.Context, quote int64, t 
 	return []*model.Transaction{t, &cash}, s.repo.CreateTradePair(ctx, t, &cash)
 }
 
-func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
+func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult, receipts []ImportReceipt) error {
 	touched := map[int64]bool{}
 	for i := range lines {
 		l := &lines[i]
@@ -695,6 +742,15 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 		}
 		touched[v.AssetID] = true
 		r.receipt.Changes = append(r.receipt.Changes, v)
+	}
+	if s.db != nil {
+		assets, err := settleAside(ctx, s.db, a.UserID, a.ID, append(slices.Clone(receipts), r.receipt))
+		if err != nil {
+			return err
+		}
+		for _, id := range assets {
+			touched[id] = true
+		}
 	}
 	for id := range touched {
 		if err := s.refreshPosition(ctx, a.UserID, a.ID, id); err != nil {

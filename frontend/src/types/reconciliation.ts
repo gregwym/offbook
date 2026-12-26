@@ -39,6 +39,7 @@ export type ReconciliationReport = {
   totals?: { asset_id: number; posted: string; pending: string }[]
   account_id: number
   statement_status?: 'unverified'
+  open_difference?: string
   related?: Record<number, RelatedEntry[]>
   checkpoints: ReconciliationCheckpoint[]
   needs_attention: boolean

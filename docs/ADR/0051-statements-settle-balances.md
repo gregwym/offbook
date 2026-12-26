@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. For bank, card and loan accounts it replaces the owner's part in [ADR 0023](0023-confirm-reconciliation-differences.md) for differences with a statement, the choice between an opening and an adjustment in [ADR 0030](0030-card-openings.md), and the opening evidence and the order of undoing in [ADR 0032](0032-activity-evidence.md). It keeps the ledger of [ADR 0017](0017-event-sourced-quantity.md), and live bank figures still need the owner. Investment accounts keep their earlier rules.
+Accepted. For bank, card and loan accounts it replaces the owner's part in [ADR 0023](0023-confirm-reconciliation-differences.md) for differences with a statement, the choice between an opening and an adjustment in [ADR 0030](0030-card-openings.md), and the opening evidence and the order of undoing in [ADR 0032](0032-activity-evidence.md). It keeps the ledger of [ADR 0017](0017-event-sourced-quantity.md), and live bank figures still need the owner. Investment accounts keep their earlier rules. [ADR 0052](0052-card-statements-find-repeats.md) uses a card statement to find entries that the bank sent twice.
 
 ## Context
 

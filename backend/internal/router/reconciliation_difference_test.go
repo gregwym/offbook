@@ -113,7 +113,7 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 	}
 	for _, endpoint := range []string{path, path + "/reconciliation", "/accounts"} {
 		body := call("GET", endpoint, "", 200).Body.String()
-		if !strings.Contains(body, `"statement_status":"unverified"`) || strings.Contains(body, `"needs_attention":true`) {
+		if !strings.Contains(body, `"statement_status":"unverified"`) || !strings.Contains(body, `"open_difference":"5"`) || strings.Contains(body, `"needs_attention":true`) {
 			t.Fatalf("%s: %s", endpoint, body)
 		}
 	}

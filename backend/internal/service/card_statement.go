@@ -115,7 +115,7 @@ func (s *AccountService) CardStatement(ctx context.Context, userID, accountID in
 			b.withNote()
 			o.ID = b.newReport()
 			b.reports = append(b.reports, o)
-			p.Balance = b.change(nil)
+			p.Balance = b.change(nil, nil)
 			return nil
 		}
 		if in.Version != p.Version {

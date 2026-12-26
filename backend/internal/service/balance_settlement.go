@@ -70,7 +70,7 @@ func readBalanceBook(ctx context.Context, db *gorm.DB, account *model.Account, a
 		return db.WithContext(ctx).Where("user_id = ? AND account_id = ?", account.UserID, account.ID)
 	}
 	var aside []model.Transaction
-	if err := scope().Unscoped().Where("asset_id = ? AND deleted_by = ?", asset, model.DeletedByStatement).Order("id").Find(&aside).Error; err != nil {
+	if err := scope().Unscoped().Where("asset_id = ? AND deleted_by = ? AND kind = ?", asset, model.DeletedByStatement, model.KindAdjustment).Order("id").Find(&aside).Error; err != nil {
 		return nil, err
 	}
 	b.rows = append(b.rows, aside...)

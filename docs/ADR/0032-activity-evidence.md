@@ -2,7 +2,7 @@
 
 Accepted for [#897](https://github.com/gregwym/offbook/issues/897). Bank records and file lines are now in one table ([ADR 0049](0049-source-records.md)).
 
-[ADR 0051](0051-statements-settle-balances.md) replaces the evidence for an opening and the order of undoing in bank, card and loan accounts.
+[ADR 0051](0051-statements-settle-balances.md) replaces the evidence for an opening and the order of undoing in bank, card and loan accounts. [ADR 0052](0052-card-statements-find-repeats.md) adds the entries that a card statement does not list.
 
 ## Context
 

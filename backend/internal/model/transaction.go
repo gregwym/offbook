@@ -125,8 +125,9 @@ const (
 	DeletedBySync       = "sync"
 	DeletedByImportUndo = "import_undo"
 	// DeletedByStatement sets aside an adjustment that the owner confirmed in
-	// a period that a statement now closes. It comes back with the period
-	// (ADR 0051).
+	// a period that a statement now closes, or an entry that a card statement
+	// does not list and the owner left out. It comes back with the statement's
+	// import (ADR 0051, ADR 0052).
 	DeletedByStatement = "statement"
 )
 

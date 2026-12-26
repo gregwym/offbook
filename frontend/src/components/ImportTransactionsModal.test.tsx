@@ -662,6 +662,59 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ version: 'revised', matches: { 3: 19 }, related: [33] })))
   })
 
+  it('leaves out what a card statement does not list, as a group or one by one', async () => {
+    const saved = vi.fn()
+    const entries = [
+      { id: 11, date: '2026-03-06', amount: '-100', description: 'Shoe Shop', like: { date: '2026-03-02', description: 'SHOES' }, on: true },
+      { id: 12, date: '2026-03-09', amount: '-40', description: 'Grocer', like: { date: '2026-03-05', description: 'GROCER' }, on: true },
+      { id: 13, date: '2026-03-10', amount: '-7', description: 'Mystery', on: false },
+      { id: 14, date: '2026-03-30', amount: '-9', description: 'Tea', like: { date: '2026-03-28', description: 'TEA' }, open: true, on: false },
+    ]
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const form = await request.formData()
+      const review = JSON.parse(String(form.get('review') ?? '{}'))
+      if (form.get('commit') === 'true') saved(review)
+      return HttpResponse.json({ data: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
+        rows: [
+          { date: '2026-03-12', line: 2, amount: '-20', description: 'Books', status: 'new' },
+          { date: '2026-03-02', line: 3, amount: '-100', description: 'SHOES', status: 'duplicate', match: 10, candidates: [{ id: 10, source: 'plaid' }] },
+        ],
+        not_listed: { verified: true, entries: entries.map(({ on, ...e }) => ({ ...e, leave_out: review.leave_out?.includes(e.id) ?? on })) } } })
+    }))
+    const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const all = await screen.findByRole('checkbox', { name: /Leave out all 2 repeated entries · −\$140\.00/ })
+    expect(all).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Import 1 new, leave out 2' })).toBeEnabled()
+    // Lines that found their entry ask for nothing.
+    expect(screen.queryByText('Check overlapping activity')).toBeNull()
+    expect(screen.getByText('1 line is in your ledger already')).toBeVisible()
+    const mystery = screen.getByRole('checkbox', { name: /Mystery.*No similar line/ })
+    expect(mystery).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Tea.*can still be on another statement/ })).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Grocer/ }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /repeated entries/ })).toBePartiallyChecked())
+    fireEvent.click(screen.getByRole('checkbox', { name: /Mystery/ }))
+    await screen.findByRole('button', { name: 'Import 1 new, leave out 2' })
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /Mystery/ })).toBeChecked())
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 new, leave out 2' }))
+    await waitFor(() => expect(saved).toHaveBeenCalledWith({ leave_out: [11, 13], version: 'v' }))
+  })
+
+  it('selects nothing when a card file does not prove its lines', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
+      rows: [{ date: '2026-03-12', line: 2, amount: '-20', description: 'Books', status: 'new' }],
+      not_listed: { verified: false, entries: [{ id: 11, date: '2026-03-06', amount: '-100', description: 'Shoe Shop', like: { date: '2026-03-02', description: 'SHOES' }, leave_out: false }] } } })))
+    const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('checkbox', { name: /Leave out the repeated entry/ })).not.toBeChecked()
+    expect(screen.getByText(/does not prove that every line was read/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+  })
+
   it('warns when a card statement reads as money in, and flipping re-previews and commits flipped', async () => {
     const seen: Seen[] = []
     server.use(csvImport(seen))

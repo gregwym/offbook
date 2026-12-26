@@ -5,6 +5,8 @@ import http from 'node:http'
 
 const port = Number(process.env.PORT ?? 8099)
 let delayMs = 0
+// What the next statements read as, instead of the default one.
+let statement = null
 let requests = []
 
 function sendJSON(res, status, body) {
@@ -30,7 +32,7 @@ function extractionReply(body) {
     rows_count: index === 0 ? 1 : 0,
     complete: true,
   }))
-  const inner = {
+  const inner = statement ?? {
     statement: {
       institution: 'Example Bank', account_type: 'checking', currency: 'USD', page_count: pages,
       period_start: '2026-05-01', period_end: '2026-05-31',
@@ -63,6 +65,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && url.pathname === '/control/reset') {
     requests = []
     delayMs = 0
+    statement = null
     sendJSON(res, 200, { ok: true })
     return
   }
@@ -73,6 +76,7 @@ const server = http.createServer((req, res) => {
       try {
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
         if (Number.isFinite(parsed.delay_ms) && parsed.delay_ms >= 0) delayMs = parsed.delay_ms
+        if (parsed.statement) statement = parsed.statement
         sendJSON(res, 200, { ok: true, delay_ms: delayMs })
       } catch {
         sendJSON(res, 400, { error: 'invalid json' })

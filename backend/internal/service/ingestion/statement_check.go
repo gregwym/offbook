@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -137,6 +138,25 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		}
 	}
 	return checked, notices
+}
+
+// RowsAddUp reports whether the statement's own figures prove that every line
+// of this account was read: they state how the balance moved, and the rows say
+// the same.
+func RowsAddUp(ext *Extraction) bool {
+	if ext.Statement != nil && slices.ContainsFunc(ext.Statement.Issues, func(i StatementIssue) bool {
+		return i.Code == "account_mismatch" || i.Code == "currency_mismatch"
+	}) {
+		return false
+	}
+	if slices.ContainsFunc(ext.Rows, func(r ParsedRow) bool { return !r.Valid() }) {
+		return false
+	}
+	if checked, notices := CheckTotals(ext); !checked || len(notices) > 0 {
+		return false
+	}
+	s := ext.Statement.Summary
+	return s.Net != "" || s.Opening != "" && s.Closing != "" || s.Debits != "" && s.Credits != ""
 }
 
 func holdsSecurities(accountType string, positions []ParsedPosition) bool {

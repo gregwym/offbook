@@ -111,6 +111,9 @@ export type ImportReview = {
   complete?: boolean
   derive?: boolean
   absent_sold?: boolean
+  // Entries a card statement does not list that stop counting. Absent takes
+  // what the preview selected.
+  leave_out?: number[]
 }
 
 export type Candidate = { id: number; source: string; description?: string; pending: boolean }
@@ -161,6 +164,8 @@ export type ImportRowResult = {
   conflict?: boolean
   candidates?: Candidate[]
   match?: number
+  // The matching entry was left out before and counts again.
+  restored?: boolean
   symbol?: string
   // Set when a cash row is booked in money other than the account's.
   currency?: string
@@ -283,12 +288,32 @@ export type ImportResult = {
   positions?: PositionPreview[]
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
+  // Entries the ledger has and a card statement leaves out (ADR 0052).
+  not_listed?: StatementReview
   closing_balance?: BalancePreview
   // Set for bank and card accounts, which statements settle by themselves.
   balance?: BalanceChange
   positions_reconciled?: number
   adjustments_written?: number
   statement?: StatementMetadata
+}
+
+export type StatementReview = {
+  // The lines add up to the statement's own totals, so none is missing.
+  verified: boolean
+  entries: UnlistedEntry[]
+}
+
+export type UnlistedEntry = {
+  id: number
+  date: string
+  amount: string
+  description: string
+  // The statement line this entry repeats.
+  like?: { date: string; description: string }
+  // Another statement can still list it.
+  open?: boolean
+  leave_out: boolean
 }
 
 // ── Statement positions + closing balance (#375) — mirrors backend service ──
@@ -361,6 +386,8 @@ export type ImportHistoryEntry = {
   rows_imported: number
   rows_duplicate: number
   rows_error: number
+  // Entries this card statement stopped from counting.
+  left_out?: number
   row_sum?: string
   doc_totals?: string[]
   // reconciled is null when the document had no statement total to compare;

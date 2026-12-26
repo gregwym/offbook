@@ -418,6 +418,12 @@ func (b *bankImport) remove(removal RemovedPlaidTransaction) error {
 		if err != nil {
 			return err
 		}
+		if entry != nil && entry.DeletedBy != nil && *entry.DeletedBy == model.DeletedByStatement {
+			// Undoing the statement must not bring back what the bank took back.
+			if err := deleteSynced(b.tx.Unscoped(), entry.ID); err != nil {
+				return err
+			}
+		}
 		reason := "no_live_ledger_entry"
 		if last != nil {
 			removal.source.bind(last.AccountID, last)

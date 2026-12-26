@@ -19,6 +19,12 @@ type ImportReceipt struct {
 	Changes []OpeningChange `json:"changes,omitempty"`
 	Removed []int64         `json:"removed,omitempty"`
 	Undo    []OpeningChange `json:"undo,omitempty"`
+	// Covers is the period of a card statement. LeftOut are the entries it
+	// does not list that stopped counting, and Kept those the owner wants to
+	// count anyway.
+	Covers  *StatementPeriod `json:"covers,omitempty"`
+	LeftOut []int64          `json:"left_out,omitempty"`
+	Kept    []int64          `json:"kept,omitempty"`
 }
 
 type BookedEntry struct {

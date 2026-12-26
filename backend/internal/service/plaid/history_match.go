@@ -64,7 +64,8 @@ func linkHistory(ctx context.Context, tx *gorm.DB, link accountLink, rows []hist
 	err = tx.Raw(`SELECT t.id, t.transaction_date AS date, COALESCE(t.description, '') AS text,
 			a.symbol AS asset, t.asset_id, t.amount, t.pending, t.deleted_at IS NOT NULL AS deleted, s.cash_transaction_id AS cash_id
 		FROM source_records s JOIN transactions t ON t.id = s.transaction_id JOIN assets a ON a.id = t.asset_id
-		WHERE s.user_id = @user AND s.account_id = @account AND s.source = 'plaid' AND s.current AND s.outcome = 'booked'
+		WHERE s.user_id = @user AND s.account_id = @account AND s.source = 'plaid' AND s.current
+			AND (s.outcome = 'booked' OR s.outcome = 'ignored' AND s.reason = 'linked_ledger_entry_deleted')
 			AND t.created_at <= @since AND (t.deleted_at IS NULL OR t.deleted_by IS DISTINCT FROM 'sync')
 			AND (s.plaid_item_id = @item AND s.provider_account_id = @external) IS NOT TRUE
 		ORDER BY t.transaction_date, t.id`, map[string]any{

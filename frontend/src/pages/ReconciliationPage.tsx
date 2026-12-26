@@ -132,6 +132,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
             unit={symbol(total.asset_id)}
             named={(report.totals?.length ?? 0) > 1}
             checkpoints={report.checkpoints.filter((p) => p.asset_id === total.asset_id)}
+            waiting={report.open_difference != null && total.asset_id === account.primary_quote_asset_id}
           />
         ))}
         {loading && <p role="status" className="empty border-t border-line">Loading…</p>}
@@ -231,12 +232,14 @@ function Quantity({ value, unit, signed }: { value: string | undefined; unit: st
 }
 
 // Standing sets one asset's ledger beside the last thing reported about it.
-function Standing({ total, unit, named, checkpoints }: {
+function Standing({ total, unit, named, checkpoints, waiting }: {
   total: NonNullable<ReconciliationReport['totals']>[number]
   unit: string
   // The account holds more than one asset, so each says which it is.
   named: boolean
   checkpoints: ReconciliationCheckpoint[]
+  // The difference is open until this period's statement comes.
+  waiting: boolean
 }) {
   const latest = checkpoints.find((p) => !p.resolution && p.report_kind !== 'closing')
   const statement = checkpoints.find((p) => p.resolution || p.report_kind === 'closing')
@@ -248,7 +251,7 @@ function Standing({ total, unit, named, checkpoints }: {
         {total.pending !== '0' && <Stat label="Pending"><Quantity value={total.pending} unit={unit} /></Stat>}
         {latest && <Stat label="Latest report"><Quantity value={latest.observed_quantity} unit={unit} /></Stat>}
         {latest?.difference && (
-          <Stat label="Difference"><Gap value={latest.difference} unit={unit} /></Stat>
+          <Stat label="Difference">{waiting ? <Quantity value={latest.difference} unit={unit} /> : <Gap value={latest.difference} unit={unit} />}</Stat>
         )}
       </Stats>
       {latest && (
@@ -257,6 +260,7 @@ function Standing({ total, unit, named, checkpoints }: {
           {latest.ledger && latest.ledger !== total.posted && <> · Ledger then <Quantity value={latest.ledger} unit={unit} /></>}
         </p>
       )}
+      {waiting && <p className="text-[0.8125rem] text-body">Waiting for this period’s statement. Import it to find entries the bank sent twice. Nothing is adjusted until then.</p>}
       {statement && (
         <dl className="inset grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 text-[0.8125rem]">
           <dt className="font-medium text-ink">Statement · <DateDisplay value={statement.as_of} /></dt>
