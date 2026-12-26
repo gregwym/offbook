@@ -113,17 +113,46 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await expectNoOverflow(page)
     await page.goto(`/accounts/${accountID}/holdings`)
     await expect(page.getByText('ACME').first()).toBeVisible()
-    await expect(page.getByText(/35/).filter({ visible: true }).first()).toBeVisible()
-    await expect(page.getByText(/Vested 35/).filter({ visible: true }).first()).toBeVisible()
-    await expect(page.getByText(/Unvested 15/).filter({ visible: true }).first()).toBeVisible()
+    // Owned stocks and RSUs are two sections, and only the first adds up to the balance.
+    const stocks = page.getByRole('rowgroup', { name: 'Stocks' }).getByRole('row', { name: /ACME/ })
+    await expect(stocks.getByText(/^35( units)?$/).filter({ visible: true })).toBeVisible()
+    await expect(stocks).toContainText('$2,450.00')
+    const rsus = page.getByRole('rowgroup', { name: 'RSUs' })
+    await expect(rsus).toContainText('Not in your balance')
+    await expect(rsus.getByText(/^15( units)?$/).filter({ visible: true })).toBeVisible()
+    await expect(rsus).toContainText('$1,050.00')
     await expectNoOverflow(page)
-    await page.screenshot({ path: testInfo.outputPath('equity-holdings.png'), fullPage: false })
+    await page.screenshot({ path: testInfo.outputPath('equity-holdings.png'), fullPage: true })
+    await rsus.getByRole('link', { name: /ACME.*transactions/ }).click()
+    await expect(page.getByLabel('Holding', { exact: true })).toContainText('RSUs, unvested')
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-asset.png'), fullPage: false })
+    await page.goto('/investments')
+    const portfolio = page.getByRole('region', { name: 'Holdings', exact: true })
+    for (const [section, units, value] of [['Stocks', '35 shares', '$2,450.00'], ['RSUs', '15 shares', '$1,050.00']] as const) {
+      const row = portfolio.getByRole('region', { name: section }).getByRole('button', { name: /ACME/ })
+      await expect(row.getByText(units, { exact: true }).filter({ visible: true })).toBeVisible()
+      await expect(row).toContainText(value)
+    }
+    await expectNoOverflow(page)
+    await portfolio.screenshot({ path: testInfo.outputPath('equity-investments.png') })
     // 35 vested × $70 = 2,450; the 15 unvested units are not net worth.
     await page.goto('/insights')
     const netWorth = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(netWorth).toContainText('2,450.00')
     await expect(netWorth).not.toContainText('3,500.00')
     await expectNoOverflow(page)
+
+    // A bank report with nothing vested yet: the balance is zero, and the grant still has its estimate.
+    await withQAClient((client) => client.query(
+      `UPDATE holding_vesting_evidence SET source = 'plaid', quantity = 35, vested_quantity = 0, vested_value = 0,
+        unvested_quantity = 35, unknown_quantity = 0, state = 'complete', reason = '' WHERE account_id = $1`, [accountID]))
+    await page.goto(`/accounts/${accountID}/holdings`)
+    await expect(rsus.getByText(/^35( units)?$/).filter({ visible: true })).toBeVisible()
+    await expect(rsus).toContainText('$2,450.00')
+    await expect(page.getByRole('rowgroup', { name: 'Stocks' })).toHaveCount(0)
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-unvested-only.png'), fullPage: true })
   } finally {
     await resetMock().catch(() => undefined)
     await withQAClient(async (client) => {

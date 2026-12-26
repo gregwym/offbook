@@ -13,15 +13,23 @@ function toScaled(s: string): bigint {
   return neg ? -scaled : scaled
 }
 
-// subDecimal returns a - b as a plain decimal string with trailing zeros trimmed.
-export function subDecimal(a: string, b: string): string {
-  const d = toScaled(a) - toScaled(b)
+function fromScaled(d: bigint): string {
   const neg = d < 0n
   const abs = neg ? -d : d
   const digits = abs.toString().padStart(SCALE + 1, '0')
   const int = digits.slice(0, -SCALE)
   const frac = digits.slice(-SCALE).replace(/0+$/, '')
   return `${neg ? '-' : ''}${int}${frac ? '.' + frac : ''}`
+}
+
+// subDecimal returns a - b as a plain decimal string with trailing zeros trimmed.
+export function subDecimal(a: string, b: string): string {
+  return fromScaled(toScaled(a) - toScaled(b))
+}
+
+// mulDecimal returns a × b as a plain decimal string.
+export function mulDecimal(a: string, b: string): string {
+  return fromScaled(toScaled(a) * toScaled(b) / 10n ** BigInt(SCALE))
 }
 
 // addDecimal returns a + b as a plain decimal string.
