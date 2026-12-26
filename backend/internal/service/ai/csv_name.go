@@ -19,13 +19,13 @@ var csvNameFormat = listOf("names", []string{"ref", "name"}, map[string]any{
 // NameCSV asks the configured model for short readable names for imported CSV
 // descriptions. It shares the same client and transport as Categorize. On a
 // partly garbled reply it returns the valid names with AnalysisInvalid.
-func (c *PatternCategorizer) NameCSV(ctx context.Context, candidates []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+func (c *PatternCategorizer) NameCSV(ctx context.Context, candidates []categorization.NameCandidate, used []string) ([]categorization.NameVerdict, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
 	q := question{
 		kind: "csv names", system: categorization.CSVNameSystemPrompt,
-		user: categorization.BuildCSVNamePrompt(candidates), format: csvNameFormat,
+		user: categorization.BuildCSVNamePrompt(candidates, used), format: csvNameFormat,
 	}
 	text, err := c.complete(ctx, q)
 	if err != nil {

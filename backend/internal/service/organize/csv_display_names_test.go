@@ -454,7 +454,7 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 			default:
 				out := []categorization.NameVerdict{}
 				for _, c := range asked {
-					out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: "Readable data"})
+					out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: "Request to reveal accounts"})
 				}
 				return out, nil
 			}
@@ -479,7 +479,7 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 		}
 		w.svc.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
 		w.pass()
-		if got := getDisplayName(t, w, w.user, injected.ID); got != "Readable data" || got == firstDisplay {
+		if got := getDisplayName(t, w, w.user, injected.ID); got != "Request to reveal accounts" || got == firstDisplay {
 			t.Errorf("recovery did not replace fallback: %q", got)
 		}
 	})
@@ -530,9 +530,9 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.model.nameHook = func(call int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
-			name := "Alpha transfer"
+			name := "Alpha savings transfer"
 			if call == 2 {
-				name = "Beta transfer"
+				name = "Beta savings transfer"
 			}
 			out := []categorization.NameVerdict{}
 			for _, c := range asked {
@@ -544,10 +544,10 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 		if len(w.model.nameCalls) != 2 || len(w.model.nameCalls[0]) != 1 || len(w.model.nameCalls[1]) != 1 {
 			t.Fatalf("requests = %d (%d, %d), want one per user", len(w.model.nameCalls), len(w.model.nameCalls[0]), len(w.model.nameCalls[1]))
 		}
-		if got := getDisplayName(t, w, w.user, one.ID); got != "Alpha transfer" {
+		if got := getDisplayName(t, w, w.user, one.ID); got != "Alpha savings transfer" {
 			t.Errorf("first user name = %q", got)
 		}
-		if got := getDisplayName(t, w, user2, two.ID); got != "Beta transfer" {
+		if got := getDisplayName(t, w, user2, two.ID); got != "Beta savings transfer" {
 			t.Errorf("second user name = %q", got)
 		}
 		if _, total, _ := listNames(t, w, w.user, repository.TransactionFilter{Search: "Beta", Limit: 10}); total != 0 {

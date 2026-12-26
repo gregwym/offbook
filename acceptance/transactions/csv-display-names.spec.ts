@@ -27,11 +27,18 @@ async function resetMock() {
 const transferRaw = 'ONLINE TRANSFER TO SAVINGS 123456789 REF 873412 INTERNET BANKING'
 const payrollRaw = 'DEPOSIT FROM NORTHWIND PAYROLL TRACE 789654'
 const interestRaw = 'INTEREST PAID FROM 01/01/2026 TO 01/31/2026'
+// The bank writes another code for every payment of the same rent.
+const rentRaw = 'PAYMENT TO FABRIKAM CARD-HOUSING Q1W2E3R4T5'
+const rentAgainRaw = 'PAYMENT TO FABRIKAM CARD-HOUSING Z9Y8X7W6V5'
+const cardRaw = 'PAYMENT TO FABRIKAM CARD-PMT K1L2M3N4P5'
 const csv = [
   'Date,Description,Amount',
   `2026-07-01,${transferRaw},-25.00`,
   `2026-07-02,${payrollRaw},2100.00`,
   `2026-07-03,${interestRaw},1.25`,
+  `2026-07-04,${rentRaw},-900.00`,
+  `2026-07-05,${rentAgainRaw},-901.00`,
+  `2026-07-06,${cardRaw},-55.00`,
 ].join('\n')
 
 test.describe('CSV readable display names', () => {
@@ -82,7 +89,7 @@ test.describe('CSV readable display names', () => {
         name: 'bank-export.csv', mimeType: 'text/csv', buffer: Buffer.from(csv),
       })
       await dialog.getByRole('button', { name: 'Preview' }).click()
-      await dialog.getByRole('button', { name: 'Import 3 new' }).click()
+      await dialog.getByRole('button', { name: 'Import 6 new' }).click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
 
       // The list is readable at once, without any extra step: it shows the local
@@ -100,8 +107,11 @@ test.describe('CSV readable display names', () => {
         const listed = await get(cookie, '/transactions?limit=50')
         const rows = listed.data as { description?: string, csv_display_name?: string }[]
         const names = new Map(rows.map((row) => [row.description, row.csv_display_name]))
-        return [names.get(transferRaw), names.get(payrollRaw), names.get(interestRaw)]
-      }, { timeout: 25_000, message: 'background pass fills the model names' }).toEqual(['Savings transfer', 'Payroll from Northwind', 'Interest paid'])
+        return [transferRaw, payrollRaw, interestRaw, rentRaw, rentAgainRaw, cardRaw].map((raw) => names.get(raw))
+      }, { timeout: 25_000, message: 'background pass fills the model names' }).toEqual([
+        'Savings transfer', 'Payroll from Northwind', 'Interest paid',
+        'Fabrikam rent payment', 'Fabrikam rent payment', 'Fabrikam card payment',
+      ])
       await page.reload()
       for (const [raw, name] of [[transferRaw, 'Savings transfer'], [payrollRaw, 'Payroll from Northwind'], [interestRaw, 'Interest paid']]) {
         await expect(txRow(page, raw).getByText(name, { exact: true })).toBeVisible()
@@ -153,6 +163,20 @@ test.describe('CSV readable display names', () => {
       await expectNoOverflow(page)
       await testInfo.attach(`${testInfo.project.name}-csv-names-search`, {
         body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
+      })
+
+      // Organize asks once per payee and purpose under the same name and still
+      // shows the bank's text of each row.
+      await page.getByRole('button', { name: /^Organize transactions/ }).click()
+      const organize = page.getByRole('dialog', { name: 'Organize transactions' })
+      await expect(organize.getByRole('button', { name: /^Show transactions for/ })).toHaveCount(5)
+      await expect(organize.getByRole('button', { name: 'Show transactions for Fabrikam card payment' })).toBeVisible()
+      await organize.getByRole('button', { name: 'Show transactions for Fabrikam rent payment' }).click()
+      for (const raw of [rentRaw, rentAgainRaw]) await expect(organize.getByText(raw)).toBeVisible()
+      await expect(organize.getByText(cardRaw)).toHaveCount(0)
+      await expectNoOverflow(page)
+      await testInfo.attach(`${testInfo.project.name}-csv-names-organize`, {
+        body: await page.screenshot(), contentType: 'image/png',
       })
     } finally {
       await resetMock().catch(() => undefined)

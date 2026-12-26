@@ -87,7 +87,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 		t := &rows[i]
 		key := rowKeys[i]
 		name := ""
-		if c, ok := byTx[t.ID]; ok && c.InputKey == key {
+		if c, ok := byTx[t.ID]; ok && (c.InputKey == key || merchant.OutdatedCSVDisplayKey(c.InputKey)) {
 			name = strings.TrimSpace(c.DisplayName)
 		}
 		if name == "" {
@@ -231,6 +231,12 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 					}
 					total += res.RowsAffected
 				case r.CacheKey == nil || *r.CacheKey != w.key:
+					// New naming rules ask again, but a name the model gave
+					// under earlier ones stays until the new answer is there.
+					if reuse == "" && r.CacheKey != nil && merchant.OutdatedCSVDisplayKey(*r.CacheKey) &&
+						r.CacheAiName != nil && strings.TrimSpace(*r.CacheAiName) != "" {
+						display = strings.TrimSpace(*r.CacheAiName)
+					}
 					res := tx.Exec(`UPDATE csv_display_names
 						SET input_key = ?, display_name = ?, ai_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
 						WHERE id = ?`, w.key, display, ai, now, *r.CacheID)
@@ -311,6 +317,16 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		out[i] = CSVDisplayGroup{UserID: r.UserID, InputKey: r.InputKey, Description: r.Description, Debit: r.Debit}
 	}
 	return out, nil
+}
+
+// CSVNamesInUse lists the names the model gave this user's templates, the most
+// used first, so that the next request writes the same payee the same way.
+func CSVNamesInUse(ctx context.Context, db *gorm.DB, uid int64, limit int) ([]string, error) {
+	var names []string
+	err := db.WithContext(ctx).Raw(`SELECT ai_name FROM csv_display_names
+		WHERE user_id = ? AND btrim(ai_name) <> ''
+		GROUP BY ai_name ORDER BY count(*) DESC, ai_name LIMIT ?`, uid, limit).Scan(&names).Error
+	return names, err
 }
 
 // SaveCSVDisplayName stores one successful answer for every unresolved row of

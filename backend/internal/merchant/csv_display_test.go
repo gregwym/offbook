@@ -7,15 +7,27 @@ import (
 
 func TestCSVDisplayInputCleansTemplates(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"ONLINE TRANSFER TO SAVINGS 123456789 REF 873412 INTERNET BANKING", "Transfer To Savings"},
-		{"ONLINE TRANSFER TO SAVINGS 987654321 REF 111111 INTERNET BANKING", "Transfer To Savings"},
-		{"DEPOSIT FROM NORTHWIND PAYROLL TRACE 789654", "Deposit From Northwind Payroll"},
-		{"INTEREST PAID FROM 01/01/2026 TO 01/31/2026", "Interest Paid"},
-		{"POS PURCHASE 1204 COFFEE HUT 445566", "Coffee Hut"},
-		{"POS PURCHASE 1204 HARBOR MARKET 778899", "Harbor Market"},
-		{"7-ELEVEN STORE 0100", "7-Eleven"},
-		{"CITY ELEVEN MART 123456", "City Eleven Mart"},
-		{"CARD TRANSFER 555000001", "Card Transfer"},
+		{"ONLINE TRANSFER TO SAVINGS 123456789 REF 873412 INTERNET BANKING", "TRANSFER TO SAVINGS"},
+		{"ONLINE TRANSFER TO SAVINGS 987654321 REF 111111 INTERNET BANKING", "TRANSFER TO SAVINGS"},
+		{"DEPOSIT FROM NORTHWIND PAYROLL TRACE 789654", "DEPOSIT FROM NORTHWIND PAYROLL"},
+		{"INTEREST PAID FROM 01/01/2026 TO 01/31/2026", "INTEREST PAID"},
+		{"POS PURCHASE 1204 COFFEE HUT 445566", "COFFEE HUT"},
+		{"POS PURCHASE 1204 HARBOR MARKET 778899", "HARBOR MARKET"},
+		{"7-ELEVEN STORE 0100", "7-ELEVEN"},
+		{"CITY ELEVEN MART 123456", "CITY ELEVEN MART"},
+		{"CARD TRANSFER 555000001", "CARD TRANSFER"},
+		// Codes made up for one entry, the label glued to them, a repeated
+		// channel text and statement periods.
+		{"ONLINE TRANSFER TO CHK 000111222 ON 02/03/2026 TRN- 5550001X7K2QZ9 AB1234567 INTERNET BANKING ZZ900100 SYSTEM GENERATED SYSTEM GENERATED", "TRANSFER TO CHK"},
+		{"PAYMENT TO FABRIKAM CARD-HOUSING Q1W2E3R4T5", "PAYMENT TO FABRIKAM CARD-HOUSING"},
+		{"PAYMENT TO CONTOSO BANK-X38VK7F9Q9", "PAYMENT TO CONTOSO BANK"},
+		{"INTEREST PAID FROM 01/01/2026 THRU 01/31/2026", "INTEREST PAID"},
+		// Brands with digits are not codes.
+		{"1800FLOWERS ORDER", "1800FLOWERS ORDER"},
+		{"FOREVER21 SPRINGFIELD", "FOREVER21 SPRINGFIELD"},
+		{"24HOURFITNESS CLUB", "24HOURFITNESS CLUB"},
+		// The bank's own capitals tell an abbreviation from a word.
+		{"Contoso WF dues", "Contoso WF dues"},
 	}
 	for _, c := range cases {
 		if got := CSVDisplayInput(c.in); got != c.want {
@@ -52,7 +64,7 @@ func TestCSVDisplayInputKeepsDistinguishingSuffix(t *testing.T) {
 	if len([]rune(inA)) <= 80 || len([]rune(inB)) <= 80 {
 		t.Fatalf("long cleaned templates were truncated: %q / %q", inA, inB)
 	}
-	if !strings.Contains(inA, "Alpha") || !strings.Contains(inB, "Beta") || inA == inB {
+	if !strings.Contains(inA, "ALPHA") || !strings.Contains(inB, "BETA") || inA == inB {
 		t.Errorf("distinguishing suffix lost: %q / %q", inA, inB)
 	}
 	if CSVDisplayKey(a, true) == CSVDisplayKey(b, true) {

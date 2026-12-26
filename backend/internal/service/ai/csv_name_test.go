@@ -29,7 +29,7 @@ func TestCSVNameHTTPRoundtrip(t *testing.T) {
 	got, err := cat.(categorization.Namer).NameCSV(context.Background(), []categorization.NameCandidate{
 		{Ref: 0, Direction: "debit", Description: "Transfer To Savings"},
 		{Ref: 1, Direction: "credit", Description: "Deposit From Northwind Payroll"},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("NameCSV: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestCSVNameHTTPPartialAndGarbled(t *testing.T) {
 	got, err := cat.(categorization.Namer).NameCSV(context.Background(), []categorization.NameCandidate{
 		{Ref: 0, Direction: "debit", Description: "Netflix"},
 		{Ref: 1, Direction: "debit", Description: "Harbor Market"},
-	})
+	}, nil)
 	if !errors.Is(err, service.AnalysisInvalid) {
 		t.Fatalf("err = %v, want AnalysisInvalid", err)
 	}

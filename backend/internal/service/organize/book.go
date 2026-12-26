@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	csvmerchant "github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -83,9 +84,14 @@ func (r *row) investment() bool { return r.bank.Product == "investment" }
 // category.
 type group struct {
 	question string
+	// merchant is the ledger's own wording. Questions, rules and earlier
+	// choices compare it. title is what the owner reads.
 	merchant string
-	rows     []row
-	from     int64
+	title    string
+	// subject tells which groups show the owner the same thing.
+	subject string
+	rows    []row
+	from    int64
 	// unsettled transactions wait for the owner whatever the suggestion is.
 	unsettled bool
 	// restored transactions came back after the owner deleted them.
@@ -165,7 +171,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		}
 		counts[value(r.CategoryID)]++
 		g := b.decide(r)
-		key := digest(g.question, g.from, g.unsettled, g.restored, g.local.source, g.local.category, g.ask, g.unsure)
+		key := digest(g.question, g.subject, g.from, g.unsettled, g.restored, g.local.source, g.local.category, g.ask, g.unsure)
 		if prior := byKey[key]; prior != nil {
 			prior.rows = append(prior.rows, *r)
 			prior.local.sure = prior.local.sure && g.local.sure
@@ -187,8 +193,12 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	return b, nil
 }
 
-// describe attaches what the bank says and the currency.
+// describe attaches what the bank says, the readable name of imported rows and
+// the currency.
 func (s *Service) describe(ctx context.Context, uid int64, rows []model.Transaction) ([]row, error) {
+	if err := repository.AttachCSVDisplayNames(ctx, s.db, uid, rows); err != nil {
+		return nil, err
+	}
 	ids := make([]int64, 0, len(rows))
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
@@ -247,6 +257,29 @@ func words(s string) string {
 		kept = parts
 	}
 	return strings.Join(kept, " ")
+}
+
+// title is the name the Transactions page leads with.
+func title(t *model.Transaction) string {
+	if name := squash(value(t.CSVDisplayName)); name != "" && !hasMerchant(t) {
+		return name
+	}
+	return merchantName(t)
+}
+
+// hasMerchant reports whether the bank, a rule or the owner named the merchant.
+func hasMerchant(t *model.Transaction) bool { return squash(value(t.MerchantName)) != "" }
+
+// subject identifies who and what a transaction is about for the owner: one
+// payee, purpose, currency and direction. It only joins what Organize shows.
+// Questions, rules and earlier choices never read it.
+func subject(r *row) string {
+	t := &r.Transaction
+	name, purpose := title(t), ""
+	if t.CSVDisplayName != nil && !hasMerchant(t) {
+		name, purpose = csvmerchant.CSVSubject(value(t.Description), name)
+	}
+	return digest(words(name), purpose, r.symbol, t.Amount.IsNegative())
 }
 
 func merchantName(t *model.Transaction) string {

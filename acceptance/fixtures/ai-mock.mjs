@@ -66,6 +66,7 @@ function csvNamesReply(body) {
     else if (description.includes('NORTHWIND PAYROLL') || description.includes('PAYROLL')) name = 'Payroll from Northwind'
     else if (description.includes('INTEREST PAID')) name = 'Interest paid'
     else if (description.includes('HARBOR MARKET')) name = 'Harbor Market'
+    else if (description.includes('FABRIKAM')) name = description.includes('HOUSING') ? 'Fabrikam rent payment' : 'Fabrikam card payment'
     out.push(`${ref},${name}`)
   }
   return {

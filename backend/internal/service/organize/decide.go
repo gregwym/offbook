@@ -56,10 +56,10 @@ func (b *book) decide(r *row) *group {
 	}
 	merchant := merchantName(t)
 	g := &group{
-		merchant: merchant, from: from, question: b.question(r, merchant),
+		merchant: merchant, title: title(t), subject: subject(r), from: from, question: b.question(r, merchant),
 		unsettled: t.Unsettled(), restored: t.RestoredAfterUserDeleteAt != nil,
 	}
-	named := strings.TrimSpace(value(t.MerchantName)) != "" || transactionName(t) != ""
+	known := hasMerchant(t) || transactionName(t) != ""
 	f := b.filer.Decide(t, r.bank, b.filer.Rule(t))
 	g.unsure = f.Unsure
 	switch {
@@ -73,15 +73,15 @@ func (b *book) decide(r *row) *group {
 		case service.MethodHistory:
 			g.local.source, g.local.reason = fromHistory, "You chose this for the same merchant before"
 		}
-		g.ask = !g.unsettled && named
+		g.ask = !g.unsettled && known
 	case !g.unsettled:
 		g.local = suggestion{category: from, source: fromCurrent, ready: true}
-		g.ask = named
+		g.ask = known
 	default:
 		if f.Category != 0 && !f.Unsure {
 			g.local = suggestion{category: f.Category, source: fromBank, reason: "The bank's guess"}
 		}
-		g.ask = named
+		g.ask = known
 	}
 	return g
 }
