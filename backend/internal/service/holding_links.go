@@ -181,7 +181,7 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 				if !complete {
 					continue
 				}
-				split := timeline.Split(total, accountID, targetID, false, at, false)
+				split := timeline.Split(total, accountID, targetID, false, at, true)
 				if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
 					members[0].TargetVesting = summaryFromSplit(split)
 					for _, row := range members {
@@ -199,7 +199,7 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 			if row.VestingState != "" && row.VestingState != model.VestingUnknown && row.VestingState != model.VestingPartial {
 				continue
 			}
-			split := timeline.Split(*row.Quantity, accountID, targetID, false, at, false)
+			split := timeline.Split(*row.Quantity, accountID, targetID, false, at, true)
 			if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
 				apply(row, split)
 			}

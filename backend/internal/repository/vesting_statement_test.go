@@ -177,3 +177,42 @@ func TestVestingTimelineMappedUsesStatementEvidence(t *testing.T) {
 		t.Errorf("remapping changed a closed day: before %+v after %+v", before, after)
 	}
 }
+
+// A statement covers the whole asset, so bank reports replace it only when
+// every current source of that asset has a newer complete report.
+func TestVestingTimelineMappedStatementNeedsEverySourceCovered(t *testing.T) {
+	asOf := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+	synced := asOf.Add(24 * time.Hour)
+	key := VestingKey{AccountID: 1, AssetID: 2}
+	complete := func(quantity, vested, unvested string) vestingSource {
+		return vestingSource{quantity: decimal.RequireFromString(quantity), asOf: synced, records: []model.HoldingVestingEvidence{{
+			AsOf: synced, Source: "plaid", Quantity: vestAt(quantity), VestedQuantity: vestAt(vested), UnvestedQuantity: vestAt(unvested),
+			UnknownQuantity: vestAt("0"), State: model.VestingComplete,
+		}}}
+	}
+	missing := vestingSource{quantity: decimal.RequireFromString("30"), asOf: synced, records: []model.HoldingVestingEvidence{{
+		AsOf: synced, Source: "plaid", Quantity: vestAt("30"), UnknownQuantity: vestAt("30"),
+		State: model.VestingUnknown, Reason: "Vesting details missing from this report",
+	}}}
+	for _, tc := range []struct {
+		name              string
+		sources           []vestingSource
+		counted, unvested string
+	}{
+		{"first source complete", []vestingSource{complete("20", "20", "0"), missing}, "35", "15"},
+		{"last source complete", []vestingSource{missing, complete("20", "20", "0")}, "35", "15"},
+		{"every source complete", []vestingSource{complete("20", "20", "0"), complete("30", "22", "8")}, "42", "8"},
+		{"no current source", nil, "35", "15"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timeline := VestingTimeline{
+				Records: map[VestingKey][]model.HoldingVestingEvidence{key: {statementRecord("35", "15", asOf)}},
+				sources: map[VestingKey][]vestingSource{key: tc.sources},
+			}
+			split := timeline.Split(decimal.RequireFromString("50"), 1, 2, true, synced.Add(time.Hour), true)
+			if split.State != model.VestingComplete || split.Incomplete() || !split.CountedQuantity.Equal(*vestAt(tc.counted)) || !split.UnvestedQuantity.Equal(*vestAt(tc.unvested)) {
+				t.Errorf("split = %+v, want %s vested and %s unvested", split, tc.counted, tc.unvested)
+			}
+		})
+	}
+}

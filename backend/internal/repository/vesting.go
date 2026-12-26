@@ -375,7 +375,8 @@ func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, 
 	}
 	// Current holdings built from mapped reports only carry the bank's
 	// evidence by default. A statement kept on this account and asset is
-	// evidence for that total too, unless a complete bank report is newer.
+	// evidence for that total too, unless newer complete bank reports cover
+	// every source in it.
 	if stmt != nil && !mappedPlaidCompleteAfter(t.sources[key], at, stmt.AsOf) {
 		if split, ok := applyStatementVesting(total, *stmt); ok {
 			return split
@@ -393,19 +394,13 @@ func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, 
 	return base
 }
 
+// mappedPlaidCompleteAfter reports whether bank reports newer than a statement
+// cover as much as the statement does. The statement covers the whole asset, so
+// every current source needs its own newer complete report.
 func mappedPlaidCompleteAfter(sources []vestingSource, at time.Time, after time.Time) bool {
-	for _, source := range sources {
-		for i := range source.records {
-			r := &source.records[i]
-			if r.Source == model.VestingSourceStatement || r.AsOf.After(at) {
-				continue
-			}
-			if r.State == model.VestingComplete && r.AsOf.After(after) {
-				return true
-			}
-		}
-	}
-	return false
+	return len(sources) > 0 && !slices.ContainsFunc(sources, func(s vestingSource) bool {
+		return !latestCompletePlaidAfter(s.records, at, after)
+	})
 }
 
 // LoadVestingTimeline reads the vesting evidence of the accounts in the set.

@@ -180,3 +180,90 @@ func TestStatementVestingNewerCompletePlaidThenMissingFields(t *testing.T) {
 		t.Errorf("reported holding after missing report = %+v, want the complete 40/10 split", source)
 	}
 }
+
+// One of two current sources reports its split, the other omits the fields.
+// The statement still covers the whole asset, so the current holding, the
+// reported holdings and the closed day all keep the statement split.
+func TestStatementVestingMixedSourcesKeepStatement(t *testing.T) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	uid := seedPlaidTestUser(t, db)
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	sec := []map[string]any{}
+	for _, id := range []string{"mixvest-lot1", "mixvest-lot2"} {
+		sec = append(sec, map[string]any{
+			"security_id": id, "ticker_symbol": "MIXVEST", "name": "Synthetic mixed lot",
+			"type": "equity", "iso_currency_code": "USD", "isin": "US0000000020", "cusip": "000000020",
+		})
+	}
+	holding := func(id string, qty int) map[string]any {
+		return map[string]any{
+			"account_id": "mixvest-account", "security_id": id, "quantity": qty,
+			"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": qty * 10, "iso_currency_code": "USD",
+		}
+	}
+	reported := holding("mixvest-lot1", 20)
+	reported["vested_quantity"], reported["vested_value"] = 20, 200
+	f := newPortfolioOpeningFixture(t, db, uid, "mixvest", now, sec, []map[string]any{holding("mixvest-lot1", 20), holding("mixvest-lot2", 30)})
+	f.subtype = "stock plan"
+	if err := f.sync(now); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	accounts := repository.NewAccountRepository(db)
+	acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assetID int64
+	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'MIXVEST' AND kind = 'equity'`).Scan(&assetID).Error; err != nil || assetID == 0 {
+		t.Fatalf("asset: %d %v", assetID, err)
+	}
+	if err := db.Create(&model.HoldingVestingEvidence{
+		UserID: uid, AccountID: acct.ID, AssetID: assetID, AsOf: now.Add(time.Hour), Source: model.VestingSourceStatement,
+		Quantity: statementDecimal("50"), VestedQuantity: statementDecimal("35"), UnvestedQuantity: statementDecimal("15"),
+		UnknownQuantity: statementDecimal("0"), State: model.VestingComplete,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	synced := now.Add(24 * time.Hour)
+	f.setHoldings(reported, holding("mixvest-lot2", 30))
+	if err := f.sync(synced); err != nil {
+		t.Fatalf("mixed sync: %v", err)
+	}
+
+	timeline, err := repository.LoadVestingTimeline(ctx, db, repository.Accounts(acct.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mapped := range []bool{true, false} {
+		split := timeline.Split(decimal.NewFromInt(50), acct.ID, assetID, true, synced.Add(time.Hour), mapped)
+		if split.State != model.VestingComplete || split.CountedQuantity.String() != "35" || split.UnvestedQuantity.String() != "15" || !split.UnknownQuantity.IsZero() {
+			t.Errorf("split (mapped=%t) = %+v, want 35 vested and 15 unvested", mapped, split)
+		}
+	}
+	assets := repository.NewAssetRepository(db)
+	positions := repository.NewCurrentPositionRepository(db)
+	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+	owner, err := service.NewAccountService(db, accounts, assets, positions).WithValuation(val).OwnerDetail(ctx, uid, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.Balance.String() != "350" || !owner.BalanceComplete || owner.VestingPartial {
+		t.Errorf("balance = %s complete=%t partial=%t, want 350 complete", owner.Balance, owner.BalanceComplete, owner.VestingPartial)
+	}
+	summaries := 0
+	for _, source := range owner.HoldingSources {
+		if source.VestingState == model.VestingUnknown || source.VestingState == model.VestingPartial {
+			t.Errorf("source still shows stale vesting: %+v", source)
+		}
+		if tv := source.TargetVesting; tv != nil {
+			summaries++
+			if tv.VestedQuantity.String() != "35" || tv.UnvestedQuantity.String() != "15" || !tv.UnknownQuantity.IsZero() {
+				t.Errorf("reported holdings = %+v, want 35 vested and 15 unvested", tv)
+			}
+		}
+	}
+	if summaries != 1 {
+		t.Errorf("reported holdings show the asset split %d times, want once", summaries)
+	}
+}
