@@ -114,7 +114,10 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
       </>
     }
     case 'holding':
-      if (!h) return <p>No holding for this period.</p>
+      if (!h) return <>
+        <p>No holding for this period.{r.limited_by.length > 0 && ` Accounts are compared from ${r.from}, when records overlap for ${r.limited_by.map(id => accountName(r, id)).join(', ')}.`}</p>
+        <button className="link" onClick={go('coverage')}>See coverage</button>
+      </>
       return <>
         <h3 className="font-semibold">{h.name} · {unitsText(h, h.quantity)}</h3>
         <ul>

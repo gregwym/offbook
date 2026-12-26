@@ -15,7 +15,7 @@ const NAMES = { panel: 'panel', asset: 'asset', group: 'group', day: 'day', kind
 // Keep identifiers in browser history. Amounts and labels come from the
 // current book on each visit, including after sign-out or a sharing change.
 type EntryRef = Pick<PortfolioActivity, 'transaction_id' | 'date' | 'account_id' | 'asset_id' | 'kind'>
-type State = { depth?: number; entry?: EntryRef } | null
+type State = { depth?: number; entry?: EntryRef; origin?: unknown; direct?: boolean } | null
 
 function reference({ transaction_id, date, account_id, asset_id, kind }: PortfolioActivity): EntryRef {
   return { transaction_id, date, account_id, asset_id, kind }
@@ -29,7 +29,11 @@ export function usePanels() {
   const location = useLocation()
   const navigate = useNavigate()
   const state = location.state as State
-  const depth = state?.depth ?? 0
+  const panel = PANELS.find((p) => p === params.get('panel'))
+  // A link to a holding already starts one panel deep. A pasted address
+  // has no known page to go back to, so dismiss it in place.
+  const depth = state?.depth ?? (panel ? 1 : 0)
+  const direct = state?.direct ?? (!!panel && !state?.origin)
 
   const searchFor = (target: Partial<PanelTarget>) => {
     const next = new URLSearchParams(params)
@@ -40,7 +44,6 @@ export function usePanels() {
     }
     return { search: next.toString() }
   }
-  const panel = PANELS.find((p) => p === params.get('panel'))
   const current: PanelTarget | null = panel ? {
     panel,
     asset: Number(params.get('asset')) || undefined,
@@ -53,13 +56,13 @@ export function usePanels() {
   return {
     current,
     entry: state?.entry,
-    open: (target: PanelTarget, entry?: PortfolioActivity) => void navigate(searchFor(target), { state: { ...state, depth: depth + 1, entry: entry && reference(entry) } }),
+    open: (target: PanelTarget, entry?: PortfolioActivity) => void navigate(searchFor(target), { state: { ...state, direct, depth: depth + 1, entry: entry && reference(entry) } }),
     // change stays on the same panel, such as with another filter.
     change: (target: Partial<PanelTarget>) => void navigate(searchFor({ ...current, ...target }), { replace: true, state }),
     back: depth > 1 ? () => void navigate(-1) : undefined,
     close: () => {
-      if (depth > 0) void navigate(-depth)
-      else void navigate(searchFor({}), { replace: true, state })
+      if (depth > 0 && !direct) void navigate(-depth)
+      else void navigate(searchFor({}), { replace: true })
     },
   }
 }

@@ -1,3 +1,5 @@
+import { DetailLink } from '../components/DetailLink'
+import { investmentLink } from '../lib/investmentLink'
 import { type ReactNode, useEffect, useState } from 'react'
 import { ChartLine, Upload, Wallet } from 'lucide-react'
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
@@ -143,6 +145,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           {main}
           <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} />
         </PageHeader>
+        {brokerage && <DetailLink className="link mb-3 inline-flex" to={investmentLink({ account: account.id })}>View performance in Investments</DetailLink>}
         {outdated}
         <Standing account={account} stale={stale} />
         <nav aria-label="Account views" className="tabbar my-4">
@@ -220,6 +223,7 @@ function AssetActivity({ account, assetId, version, refreshAccount, outdated, ch
           >
             {children}
           </PageHeader>
+          <DetailLink className="link inline-flex" to={investmentLink({ asset: assetId })}>View {asset.symbol} across accounts</DetailLink>
           {outdated}
           {position && (
             <div className="card card-pad">

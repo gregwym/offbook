@@ -1,8 +1,9 @@
+import { useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { ChevronRight, Clock3, Info } from 'lucide-react'
 import { addDecimal } from '../../lib/decimal'
 import { moneyText, num, percentText } from '../../lib/money'
-import { INTERVALS } from '../../lib/period'
+import { closingLabel, INTERVALS, isDay } from '../../lib/period'
 import type { PortfolioPoint } from '../../types/portfolio'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
@@ -12,7 +13,7 @@ import { DateDisplay } from '../DateDisplay'
 import { PartialBadge } from '../PartialBadge'
 import { Segmented } from '../Segmented'
 import { GainAmount, ReturnBadge, Whole } from './Change'
-import type { PortfolioView } from './view'
+import { selected, type PortfolioView } from './view'
 
 export type Metric = 'value' | 'return'
 const METRICS = [{ value: 'value', label: 'Value' }, { value: 'return', label: 'Return' }] as const
@@ -25,8 +26,17 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
   const { currency, complete } = report
   const additions = num(report.net_deposits.other) !== 0
   const byReturn = metric === 'return'
-  const reading = useReading()
-  const points = byReturn ? report.points.filter((p) => p.return != null) : report.points
+  const [params] = useSearchParams()
+  const asked = params.get('pin')
+  // The first point is the close before the period. Where the records only start
+  // with the period, it is what gain counts from and not a value of that day, so
+  // the chart starts with the next one.
+  const accounts = selected(report)
+  const measured = accounts.some(a => a.records_from != null && a.records_from < report.from)
+    && !accounts.some(a => a.starts_with_balance && a.records_from != null && a.records_from >= report.from)
+  const points = report.points.filter((p, i) => (measured || i > 0) && (!byReturn || p.return != null))
+  const pinned = points.findIndex(p => p.date === asked)
+  const reading = useReading(pinned < 0 ? null : pinned)
   const picked = reading.pinned == null ? undefined : points[reading.pinned]
   return (
     <section aria-label="Portfolio value" className="card card-pad @container flex flex-col">
@@ -49,9 +59,15 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
           </button>
         )}
       </div>
+      {/* The day a link asked for stays named, so the latest value is not taken for it. */}
+      {isDay(asked) && pinned < 0 && !picked && (
+        <p role="status" className="note mt-3">
+          No comparable {byReturn ? 'return' : 'value'} for {closingLabel(asked, report.interval)}.{asked < report.from && <> These accounts compare from <DateDisplay value={report.from} />.</>} Showing the latest instead.
+        </p>
+      )}
       <div className="mt-4 flex flex-1 flex-col justify-end">
         {points.length < 2
-          ? <p className="empty">{byReturn ? 'The return of these days can’t be told.' : 'The trend appears once there is a second day.'}</p>
+          ? <p className="empty">{byReturn && report.return == null ? 'The return of these days can’t be told.' : 'The trend appears once there is a second value.'}</p>
           : <TrendChart
               key={metric}
               label={byReturn ? 'Time-weighted return' : 'Portfolio value'}
