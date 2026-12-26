@@ -22,11 +22,32 @@ it('stays on the screen when the button is too close to a side', () => {
   expect(open({ left: 35, right: 120, top: 400, bottom: 420 }, 'end').style.left).toBe('8px')
 })
 
-it('opens upward near the bottom, and gives way to the keyboard', () => {
-  const { style, view } = open({ left: 50, right: 200, top: 500, bottom: 530 })
-  expect(style).toMatchObject({ left: '50px', top: 'auto', bottom: '266px', maxHeight: '' })
-  // The keyboard leaves 300 px, scrolled so that the button is in the middle.
-  Object.assign(view, { offsetTop: 340, height: 300 })
+it('opens upward near the bottom', () => {
+  const { style } = open({ left: 50, right: 200, top: 500, bottom: 530 })
+  expect(style).toMatchObject({ left: '50px', top: '494px', transform: 'translateY(-100%)', maxHeight: '486px' })
+})
+
+// The keyboard leaves 300 of the 760 px, from 0 or scrolled down by 340.
+const keyboard = (view: EventTarget, offsetTop: number) => {
+  Object.assign(view, { offsetTop, height: 300 })
   act(() => { view.dispatchEvent(new Event('resize')) })
-  expect(style).toMatchObject({ top: 'auto', maxHeight: '146px' })
+}
+
+it('stays above the keyboard when the keyboard covers its button', () => {
+  const { style, view } = open({ left: 50, right: 200, top: 500, bottom: 530 })
+  keyboard(view, 0)
+  // Its bottom is at 292, and it fills the visible part.
+  expect(style).toMatchObject({ top: '292px', transform: 'translateY(-100%)', maxHeight: '284px' })
+})
+
+it('stays below the top when its button is scrolled off there', () => {
+  const { style, view } = open({ left: 50, right: 200, top: 300, bottom: 330 })
+  keyboard(view, 340)
+  expect(style).toMatchObject({ top: '348px', transform: '', maxHeight: '284px' })
+})
+
+it('covers its button rather than leave no room for a choice', () => {
+  const { style, view } = open({ left: 50, right: 200, top: 475, bottom: 505 })
+  keyboard(view, 340)
+  expect(style).toMatchObject({ top: '456px', transform: '', maxHeight: '176px' })
 })

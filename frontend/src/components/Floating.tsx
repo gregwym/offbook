@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 
 const GAP = 6
 const EDGE = 8
+// A search box and three choices. With less room the panel covers its button.
+const MIN_HEIGHT = 176
 
 type Props = Omit<HTMLAttributes<HTMLDivElement>, 'style'> & {
   // The button it belongs to.
@@ -16,8 +18,8 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, 'style'> & {
 
 // Floating is a panel that opens from a button. It is portalled out of the
 // boxes that could clip or cover it, and stays inside the visible part of the
-// screen: it moves sideways, opens on the side with room, and scrolls inside
-// when neither side is high enough.
+// screen, above a phone's keyboard: it moves sideways, opens on the side with
+// room, and scrolls inside when neither side is high enough.
 export function Floating({ anchor, align = 'start', matchWidth = false, onAway, className = '', ...rest }: Props) {
   const panel = useRef<HTMLDivElement>(null)
 
@@ -33,16 +35,20 @@ export function Floating({ anchor, align = 'start', matchWidth = false, onAway, 
       el.style.maxHeight = ''
       if (matchWidth) el.style.width = `${Math.max(256, button.width)}px`
       const { offsetWidth: width, offsetHeight: height } = el
-      const below = bottom - button.bottom - GAP
-      const above = button.top - GAP - top
-      const up = height > below && above > below
-      const room = Math.max(0, up ? above : below)
+      // The button itself can be off the visible part, such as under the keyboard.
+      const visible = (y: number) => Math.max(top, Math.min(y, bottom))
+      const above = visible(button.top - GAP)
+      const below = visible(button.bottom + GAP)
+      const up = height > bottom - below && above - top > bottom - below
+      const least = Math.min(height, MIN_HEIGHT, bottom - top)
+      const start = up ? Math.max(above, top + least) : Math.min(below, bottom - least)
       const left = align === 'end' ? button.right - width : button.left
       Object.assign(el.style, {
         left: `${Math.max(EDGE, Math.min(left, window.innerWidth - width - EDGE))}px`,
-        top: up ? 'auto' : `${button.bottom + GAP}px`,
-        bottom: up ? `${window.innerHeight - button.top + GAP}px` : 'auto',
-        maxHeight: height > room ? `${room}px` : '',
+        top: `${start}px`,
+        // Upward, its bottom stays at the button when a search shortens the list.
+        transform: up ? 'translateY(-100%)' : '',
+        maxHeight: `${up ? start - top : bottom - start}px`,
       })
     }
     // Scrolling the panel itself doesn't move its button.

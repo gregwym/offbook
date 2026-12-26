@@ -224,6 +224,47 @@ test.describe('nested category picker everywhere (#959)', () => {
     }
   })
 
+  // A browser test has no phone keyboard. What it does to the page is shrink the
+  // visual viewport while the page keeps its size, so the button can be under it.
+  test('a picker stays above the phone keyboard', async ({ page }, testInfo) => {
+    await mockApp(page, [])
+    await page.addInitScript(() => {
+      const view = Object.assign(new EventTarget(), { offsetTop: 0, height: window.innerHeight })
+      Object.defineProperty(window, 'visualViewport', { value: view })
+    })
+    for (const [width, height] of [[320, 568], [393, 852], [844, 390]]) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/transactions')
+      await expect(txRow(page, txLabel)).toBeVisible()
+      await page.getByLabel('Select all transactions on this page').check()
+      const trigger = page.getByRole('region', { name: 'Bulk actions' }).getByRole('button', { name: 'Set category for selected' })
+      await trigger.click()
+      const box = page.getByRole('combobox', { name: 'Search categories' })
+      await expect(box).toBeFocused()
+      // The keyboard begins just above the button.
+      const visible = Math.floor((await trigger.boundingBox())!.y) - 10
+      await page.evaluate((left) => {
+        Object.assign(window.visualViewport!, { height: left })
+        window.visualViewport!.dispatchEvent(new Event('resize'))
+      }, visible)
+      const inside = async (what: Locator) => {
+        const at = (await what.boundingBox())!
+        expect(at.y).toBeGreaterThanOrEqual(0)
+        expect(at.y + at.height).toBeLessThanOrEqual(visible)
+      }
+      const list = page.getByRole('listbox')
+      await inside(box)
+      await inside(list)
+      await inside(list.getByRole('option').first())
+      await page.screenshot({ path: testInfo.outputPath(`${width}-keyboard.png`) })
+      await box.fill('coffee')
+      await inside(box)
+      await inside(list.getByRole('option').first())
+      await list.getByRole('option').first().click()
+      await expect(list).toBeHidden()
+    }
+  })
+
   test('shared household budget includes the shared custom catalog and admin create option', async ({ page }, testInfo) => {
     if ((page.viewportSize()?.width ?? 1280) < 768) await page.setViewportSize({ width: 390, height: 852 })
     const writes: string[] = []
