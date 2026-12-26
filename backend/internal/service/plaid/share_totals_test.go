@@ -192,8 +192,8 @@ func newShareBook(t *testing.T, now time.Time) *shareBook {
 	return &shareBook{t, db, uid, f, acct, stock, transactions, svc}
 }
 
-// load imports a file with these releases, all of one day.
-func (b *shareBook) load(lines []int64, proven bool) int64 {
+// load imports a file with these releases, each so many days after 10 March.
+func (b *shareBook) load(lines []int64, proven bool, days ...int) int64 {
 	t := b.t
 	t.Helper()
 	ext := &ingestion.Extraction{Source: "csv"}
@@ -201,7 +201,11 @@ func (b *shareBook) load(lines []int64, proven bool) int64 {
 		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: 1, Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(100 - sum(lines)), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "opening", Description: "Opening value", Confidence: 1})
 	}
 	for i, shares := range lines {
-		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
+		day := 10
+		if len(days) > 0 {
+			day += days[i]
+		}
+		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
 	}
 	doc := ingestion.Document{Filename: "releases.csv", Data: []byte("synthetic releases")}
 	look, err := b.svc.Reviewing(service.ImportReview{Complete: true}).ImportDocument(t.Context(), b.uid, b.account.ID, doc, ext, false)
@@ -534,5 +538,149 @@ func TestSyncItem_ShareTotalLeavesNothingToUndo(t *testing.T) {
 	live, err := b.transactions.CountLiveByImportJobs(t.Context(), b.uid, []int64{job})
 	if err != nil || live[job] != 0 {
 		t.Errorf("%d entries left to undo, err %v, want none", live[job], err)
+	}
+}
+
+// answer says of a record that waits or is matched that it is so many shares of the other side
+// on this day of March, or no shares there if day is 0. A line is named by its
+// day, too.
+func (b *shareBook) answer(source string, day int, shares int64, match int, total int64) {
+	b.t.Helper()
+	rows, err := b.svc.Evidence(b.t.Context(), b.uid, b.account.ID)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	for _, e := range rows {
+		if e.Outcome != model.SourceReview && e.Outcome != model.SourceLinked || e.Source != source || e.BookedDate != fmt.Sprintf("2026-03-%02d", day) || !e.Amount.Equal(decimal.NewFromInt(shares)) {
+			continue
+		}
+		choice := service.EvidenceChoice{ID: e.ID, Match: -1, Version: e.Version}
+		if match != 0 {
+			i := slices.IndexFunc(e.Candidates, func(c service.Candidate) bool {
+				return c.Day == fmt.Sprintf("2026-03-%02d", match) && c.Total != nil && c.Total.Equal(decimal.NewFromInt(total))
+			})
+			if i < 0 {
+				b.t.Fatalf("%d shares on day %d cannot be %d on day %d: %+v", shares, day, total, match, e.Candidates)
+			}
+			choice.Match = e.Candidates[i].ID
+		}
+		if err := b.svc.ChooseEvidence(b.t.Context(), b.uid, b.account.ID, choice); err != nil {
+			b.t.Fatal(err)
+		}
+		return
+	}
+	b.t.Fatalf("no question about %s %d on day %d\n%s", source, shares, day, b.state())
+}
+
+// A statement has releases on two days next to each other, and what the bank
+// reports fits both. Whichever comes first, the owner is asked about each
+// record, and the answers make the shares right.
+func TestSyncItem_SharesThatFitTwoDays(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	const line, bank = "csv", model.SourcePlaid
+	type answer struct {
+		source string
+		day    int
+		shares int64
+		match  int
+		total  int64
+	}
+	for _, tc := range []struct {
+		name string
+		bank []int
+		// waiting is how many shares count while the owner has to choose, if
+		// the statement came first and if the bank did.
+		waiting [2]int64
+		first   []answer // if the statement came first
+		second  []answer // if the bank did
+		want    int64
+	}{
+		{"a total or the next day's line, the total", []int{16}, [2]int64{32, 16},
+			[]answer{{bank, 12, 16, 10, 16}}, []answer{{line, 10, 10, 12, 16}, {line, 11, 16, 0, 0}}, 32},
+		{"a total or the next day's line, the line", []int{16}, [2]int64{32, 16},
+			[]answer{{bank, 12, 16, 11, 16}}, []answer{{line, 11, 16, 12, 16}, {line, 10, 10, 0, 0}, {line, 10, 6, 0, 0}}, 32},
+		{"every line two days later", []int{16, 10, 6}, [2]int64{32, 32},
+			[]answer{{bank, 12, 16, 11, 16}, {bank, 12, 10, 10, 10}, {bank, 12, 6, 10, 6}},
+			[]answer{{line, 11, 16, 12, 16}, {line, 10, 10, 12, 10}, {line, 10, 6, 12, 6}}, 32},
+		{"a total and one more", []int{16, 10}, [2]int64{32, 26},
+			[]answer{{bank, 12, 16, 10, 16}, {bank, 12, 10, 0, 0}}, []answer{{line, 10, 10, 12, 16}, {line, 11, 16, 0, 0}}, 42},
+		{"the next day's line and one of two", []int{16, 10}, [2]int64{32, 26},
+			[]answer{{bank, 12, 16, 11, 16}, {bank, 12, 10, 10, 10}}, []answer{{line, 11, 16, 12, 16}, {line, 10, 10, 12, 10}, {line, 10, 6, 0, 0}}, 32},
+	} {
+		for _, order := range []string{"statement first", "statement, then one by one", "bank first"} {
+			t.Run(tc.name+", "+order, func(t *testing.T) {
+				b := newShareBook(t, now)
+				reported := []map[string]any{b.report("earlier", "2026-02-10", 5)}
+				sync := func() {
+					t.Helper()
+					b.f.setTransactions(reported...)
+					if err := b.f.sync(now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check := func(when string, want, asks int64) {
+					t.Helper()
+					var open int64
+					if err := b.db.Raw(`SELECT COUNT(*) FROM source_records WHERE account_id=? AND current AND outcome='pending_review'`, b.account.ID).Scan(&open).Error; err != nil {
+						t.Fatal(err)
+					}
+					if got := b.moved(); !got.Equal(decimal.NewFromInt(want+5)) || (open > 0) != (asks > 0) {
+						t.Fatalf("%s: %s shares with %d questions, want %d\n%s", when, got, open, want+5, b.state())
+					}
+				}
+				sync()
+				statement := func() { b.load([]int64{10, 6, 16}, false, 0, 0, 1) }
+				answers, waiting := tc.first, tc.waiting[0]
+				if order == "bank first" {
+					answers, waiting = tc.second, tc.waiting[1]
+				} else {
+					statement()
+				}
+				// The smallest goes first, so that it is matched before the
+				// others show that it can be something else.
+				for _, shares := range slices.Backward(tc.bank) {
+					reported = append(reported, b.report(fmt.Sprint("t", shares), "2026-03-12", shares))
+					if order == "statement, then one by one" {
+						sync()
+					}
+				}
+				sync()
+				if order == "bank first" {
+					statement()
+				}
+				check("waiting", waiting, 1)
+				before := b.state()
+				if sync(); b.state() != before {
+					t.Errorf("another sync changed\n%s\nto\n%s", before, b.state())
+				}
+				for _, a := range answers {
+					b.answer(a.source, a.day, a.shares, a.match, a.total)
+				}
+				check("answered", tc.want, 0)
+				sync()
+				check("after another sync", tc.want, 0)
+			})
+		}
+	}
+}
+
+// A matched record still offers what else it can be, days apart, so that the
+// owner can take back a wrong choice.
+func TestActivityEvidence_ShareChoiceCanChange(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	b := newShareBook(t, now)
+	b.load([]int64{10, 6, 16}, false, 0, 0, 1)
+	b.f.setTransactions(b.report("t16", "2026-03-12", 16))
+	if err := b.f.sync(now); err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range []int{10, 11, 10} {
+		b.answer(model.SourcePlaid, 12, 16, day, 16)
+		if err := b.f.sync(now); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.moved(); !got.Equal(decimal.NewFromInt(32)) {
+			t.Fatalf("%s shares after choosing day %d, want 32\n%s", got, day, b.state())
+		}
 	}
 }

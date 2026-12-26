@@ -501,9 +501,16 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 // later choice has to match.
 func (e *ActivityEvidence) describe(b accountBook, version string) {
 	if e.Outcome == model.SourceLinked || e.Outcome == model.SourceReview && e.Reason != model.SourcePending {
-		e.Candidates = e.candidates(b.Rows)
-		_, totals := b.waitingTotal(*e)
-		e.Candidates = append(e.Candidates, totals...)
+		fits := b.shareChoices(*e)
+		if e.Source != model.SourcePlaid {
+			fits = fitsOf(fits, e.ID)
+		}
+		e.Candidates = b.shareCandidates(fits, e.Source == model.SourcePlaid)
+		for _, c := range e.candidates(b.Rows) {
+			if !slices.ContainsFunc(e.Candidates, func(o Candidate) bool { return o.ID == c.ID }) {
+				e.Candidates = append(e.Candidates, c)
+			}
+		}
 		// A card statement can give another day than the entry it belongs to,
 		// and a total another amount.
 		if e.TransactionID != nil && !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == *e.TransactionID }) {
@@ -545,10 +552,17 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				return ErrDifferenceChanged
 			}
 			records := []int64{e.ID}
-			// What adds up to a total is decided together.
-			together := map[int64]bool{}
-			if i := slices.IndexFunc(e.Candidates, func(c Candidate) bool { return c.Total != nil && (in.Match < 0 || c.ID == in.Match) }); i >= 0 {
-				together, _ = b.waitingTotal(e)
+			// The lines of a total are decided together.
+			group := map[int64]bool{}
+			if e.Source != model.SourcePlaid {
+				fits := b.shareChoices(e)
+				if in.Match < 0 {
+					for _, id := range together(fits, e.ID) {
+						group[id] = true
+					}
+				} else if i := slices.IndexFunc(fits, func(f shareFit) bool { return f.bank.id == in.Match && f.has(e.ID) }); i >= 0 {
+					addMoves(group, fits[i].lines)
+				}
 			}
 			if in.Match > 0 {
 				match := b.row(in.Match)
@@ -561,7 +575,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 					entries = e.TotalOf
 				}
 				for _, x := range b.Links {
-					if together[x.ID] && x.ID != e.ID {
+					if group[x.ID] && x.ID != e.ID {
 						records = append(records, x.ID)
 						continue
 					}
@@ -570,7 +584,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 					}
 				}
 				// The same choice again leaves a total one.
-				if len(together) > 1 || len(entries) > 1 {
+				if len(group) > 1 || len(entries) > 1 {
 					e.Reason = model.SourceTotal
 				} else if value(e.TransactionID) != in.Match {
 					e.Reason = ""
@@ -587,7 +601,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 					return ErrDifferenceChanged
 				}
 				for _, x := range b.Links {
-					if together[x.ID] && x.ID != e.ID {
+					if group[x.ID] && x.ID != e.ID {
 						if err := ts.recordSeparately(ctx, a, b, &x); err != nil {
 							return err
 						}
