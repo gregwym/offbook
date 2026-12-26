@@ -8,10 +8,12 @@ import (
 	"slices"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 // Undo belongs to the evidence being withdrawn. A transaction can outlive
@@ -42,6 +44,16 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		var receipt ImportReceipt
 		if err := json.Unmarshal(job.Reconciliation, &receipt); err != nil {
 			return err
+		}
+		var vestingRefs []statementVestingRef
+		if len(job.Extraction) > 0 {
+			var ext ingestion.Extraction
+			if err := json.Unmarshal(job.Extraction, &ext); err != nil {
+				return err
+			}
+			if vestingRefs, err = statementVestingRefs(ctx, ts.db, uid, aid, jobID, ext); err != nil {
+				return err
+			}
 		}
 		entries := map[int64]BookedEntry{}
 		for _, r := range b.Receipts {
@@ -165,6 +177,21 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			return err
 		}
 		standing := slices.DeleteFunc(slices.Clone(b.Receipts), func(r ImportReceipt) bool { return r.JobID == jobID })
+		if len(vestingRefs) > 0 {
+			keptVesting, err := standingStatementVesting(ctx, ts.db, uid, aid, jobID)
+			if err != nil {
+				return err
+			}
+			for _, v := range vestingRefs {
+				if keptVesting[v] {
+					continue
+				}
+				if err := ts.db.Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = ? AND as_of = ?",
+					uid, aid, v.AssetID, v.Source, v.AsOf).Delete(&model.HoldingVestingEvidence{}).Error; err != nil {
+					return err
+				}
+			}
+		}
 		assets, err := settleAside(ctx, ts.db, uid, aid, standing)
 		if err != nil {
 			return err
@@ -329,4 +356,67 @@ func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]boo
 		changes = append(changes, v)
 	}
 	return changes, nil
+}
+
+// statementVestingRef is the evidence key a statement import wrote for one
+// reported asset and period end. Undo derives it from the staged extraction and
+// that job's position observations, so the persisted import receipt format is
+// unchanged.
+type statementVestingRef struct {
+	AssetID int64
+	AsOf    time.Time
+	Source  string
+}
+
+func statementVestingRefs(ctx context.Context, db *gorm.DB, uid, aid, jobID int64, ext ingestion.Extraction) ([]statementVestingRef, error) {
+	if len(ext.Vesting) == 0 {
+		return nil, nil
+	}
+	refs := []statementVestingRef{}
+	for _, v := range ext.Vesting {
+		for _, p := range ext.Positions {
+			if p.Symbol != v.Symbol {
+				continue
+			}
+			var assetIDs []int64
+			if err := db.WithContext(ctx).Model(&model.AccountBalanceObservation{}).
+				Where("user_id = ? AND account_id = ? AND import_job_id = ? AND source = ? AND report_kind = ? AND observed_quantity = ? AND as_of = ?",
+					uid, aid, jobID, "statement", "position", p.Quantity, p.AsOf).
+				Distinct().Pluck("asset_id", &assetIDs).Error; err != nil {
+				return nil, err
+			}
+			for _, id := range assetIDs {
+				refs = append(refs, statementVestingRef{AssetID: id, AsOf: v.AsOf.UTC(), Source: model.VestingSourceStatement})
+			}
+		}
+	}
+	return refs, nil
+}
+
+// standingStatementVesting lists evidence keys still backed by another
+// completed import that has not been undone.
+func standingStatementVesting(ctx context.Context, db *gorm.DB, uid, aid, jobID int64) (map[statementVestingRef]bool, error) {
+	var jobs []model.IngestionJob
+	if err := db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND status = 'completed' AND undone_at IS NULL AND id <> ?", uid, aid, jobID).
+		Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+	kept := map[statementVestingRef]bool{}
+	for _, other := range jobs {
+		if len(other.Extraction) == 0 {
+			continue
+		}
+		var ext ingestion.Extraction
+		if err := json.Unmarshal(other.Extraction, &ext); err != nil || len(ext.Vesting) == 0 {
+			continue
+		}
+		refs, err := statementVestingRefs(ctx, db, uid, aid, other.ID, ext)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range refs {
+			kept[r] = true
+		}
+	}
+	return kept, nil
 }

@@ -236,6 +236,10 @@ func TestVestingSourceSync(t *testing.T) {
 	if err := f.sync(now); err != nil {
 		t.Fatalf("repeat sync: %v", err)
 	}
+	// Later the same day the bank says the same again.
+	if err := f.sync(now.Add(time.Hour)); err != nil {
+		t.Fatalf("repeat sync later that day: %v", err)
+	}
 	if err := db.Where("account_id = ? AND asset_id = ?", acct.ID, assetID).Find(&evidence).Error; err != nil {
 		t.Fatal(err)
 	}

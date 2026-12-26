@@ -3,7 +3,7 @@ import pg from 'pg'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { qaDatabaseURL } from '../fixtures/env.mjs'
-import { call, createThrowawayUser, deleteThrowawayUsers, signin, withQAClient } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, deleteThrowawayUsers, savePrice, signin, withQAClient } from '../fixtures/state.mjs'
 import { syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
@@ -52,6 +52,8 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await call(cookie, 'PUT', '/ai/use-cases/statement_extraction', {
       connection_id: conn.data.id, model: 'gpt-6-luna', effort: 'high',
     })
+    await call(cookie, 'POST', '/assets/ensure', { symbol: 'ACME', kind: 'equity', display_name: 'ACME' })
+    await savePrice({ symbol: 'ACME', kind: 'equity', price: '70.00' })
     const account = await call(cookie, 'POST', '/accounts', {
       name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
     })
@@ -76,6 +78,7 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
       await dialog.getByRole('button', { name: 'Send & preview' }).click()
       await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
       await expect(dialog.getByLabel('Symbol for ACME')).toHaveValue('ACME')
+      await expect(dialog.getByText('Unvested 15').first()).toBeVisible()
       await expect(dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ })).toBeDisabled()
       await expectNoOverflow(page)
       expect((await mockStats()).count, 'the local reader made no paid AI call').toBe(0)
@@ -111,8 +114,16 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await page.goto(`/accounts/${accountID}/holdings`)
     await expect(page.getByText('ACME').first()).toBeVisible()
     await expect(page.getByText(/35/).filter({ visible: true }).first()).toBeVisible()
+    await expect(page.getByText(/Vested 35/).filter({ visible: true }).first()).toBeVisible()
+    await expect(page.getByText(/Unvested 15/).filter({ visible: true }).first()).toBeVisible()
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('equity-holdings.png'), fullPage: false })
+    // 35 vested × $70 = 2,450; the 15 unvested units are not net worth.
+    await page.goto('/insights')
+    const netWorth = page.getByRole('region', { name: 'Net worth', exact: true })
+    await expect(netWorth).toContainText('2,450.00')
+    await expect(netWorth).not.toContainText('3,500.00')
+    await expectNoOverflow(page)
   } finally {
     await resetMock().catch(() => undefined)
     await withQAClient(async (client) => {

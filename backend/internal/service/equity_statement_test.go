@@ -151,6 +151,8 @@ func newEquityImportSvc(t *testing.T) (svc *service.TransactionService, uid, aid
 	// records, observations, positions, transactions, jobs, prices, asset,
 	// then the account.
 	t.Cleanup(func() { g.Unscoped().Delete(&model.Account{}, acc.ID) })
+	t.Cleanup(func() { g.Unscoped().Where("account_id = ?", acc.ID).Delete(&model.HoldingVestingEvidence{}) })
+	t.Cleanup(func() { g.Unscoped().Where("account_id = ?", acc.ID).Delete(&model.HoldingVestingAccount{}) })
 	t.Cleanup(func() { g.Unscoped().Where("id = ?", asset.ID).Delete(&model.Asset{}) })
 	t.Cleanup(func() { g.Where("asset_id = ?", asset.ID).Delete(&model.Price{}) })
 	t.Cleanup(func() { g.Unscoped().Where("account_id = ?", acc.ID).Delete(&model.IngestionJob{}) })
@@ -649,6 +651,89 @@ func eqSvcRevisePreview(t *testing.T, svc *service.TransactionService, uid int64
 	return res
 }
 
+func eqSvcAddLines(page *ingestion.PDFPage, texts ...string) {
+	y := 40.0
+	if len(page.Lines) > 0 {
+		y = page.Lines[len(page.Lines)-1].Y + 12
+	}
+	for _, text := range texts {
+		var words []ingestion.PDFWord
+		x := 36.0
+		for _, w := range strings.Fields(text) {
+			words = append(words, ingestion.PDFWord{XMin: x, XMax: x + float64(len(w))*4.5, YMin: y, YMax: y + 10, Text: w})
+			x += float64(len(w))*4.5 + 2
+		}
+		page.Lines = append(page.Lines, ingestion.PDFLine{Y: y, X: 36, Text: text, Words: words})
+		page.Text += "\n" + text
+		y += 12
+	}
+}
+
+func eqSvcWithVesting(pages *ingestion.PDFAnalysis, outstanding string, options bool) *ingestion.PDFAnalysis {
+	lines := []string{
+		"Summary of Share Units (RSU)",
+		"Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding",
+		"Grant Accumulated",
+		"2031-1-RSU-1 $10.00 200 50 0 " + outstanding,
+		"200 50 0 " + outstanding,
+	}
+	if options {
+		lines = append(lines,
+			"Summary of Non-Qualified Options",
+			"Grant Name Grant Price Options Granted Options Exercised Options Outstanding",
+			"2031-1 $40.00 1,000 900 100",
+		)
+	}
+	eqSvcAddLines(&pages.Pages[0], lines...)
+	return pages
+}
+
+// eqSvcFlatVestingStatement prints one holding of 145 vested shares and the
+// given outstanding units, with no share movements in the period.
+func eqSvcFlatVestingStatement(outstanding string) *ingestion.PDFAnalysis {
+	header := []eqSvcLine{
+		{text: "Example Holder Account Summary"},
+		{text: "Summary Period: 01-Jan-2025 to 30-Sep-2025"},
+		{text: "Account Number: XX-123456-78"},
+		{text: "Company: ACME"},
+		{text: "All currencies are in US Dollars unless specified."},
+		{text: "Summary of Long Share Holding Account"},
+	}
+	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
+	activity = append(activity,
+		eqSvcRow(map[int]string{0: "Stock: Cash - USD"}),
+		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 7: "$0.00"}),
+		eqSvcRow(map[int]string{0: "30-Sep-2025", 1: "Closing Value", 3: "$0.00", 7: "$0.00"}),
+		eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
+		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "145.000000", 5: "$60.00", 6: "$8,700.00", 7: "$8,700.00"}),
+		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "Dividend (Cash)", 2: "Participant", 3: "$10.00"}),
+		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}),
+		eqSvcRow(map[int]string{0: "30-Sep-2025", 1: "Closing Value", 3: "$0.00", 4: "145.000000", 5: "$60.00", 6: "$8,700.00", 7: "$8,700.00"}),
+	)
+	pages := &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
+	return eqSvcWithVesting(pages, outstanding, false)
+}
+
+func eqSvcStatementEvidence(t *testing.T, g *gorm.DB, aid int64) []model.HoldingVestingEvidence {
+	t.Helper()
+	var rows []model.HoldingVestingEvidence
+	if err := g.Where("account_id = ? AND source = ?", aid, model.VestingSourceStatement).Order("as_of, id").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func eqSvcDetail(t *testing.T, g *gorm.DB) (*service.AccountService, *service.DashboardService, int64) {
+	t.Helper()
+	accounts := repository.NewAccountRepository(g)
+	assets := repository.NewAssetRepository(g)
+	current := repository.NewCurrentPositionRepository(g)
+	val := valuation.NewService(current, repository.NewPriceRepository(g), assets, accounts)
+	detail := service.NewAccountService(g, accounts, assets, current).WithValuation(val)
+	dash := service.NewDashboardService(repository.NewDashboardRepository(g), val)
+	return detail, dash, testutil.LookupUSDAssetID(t, g)
+}
+
 func TestEquityStatementImport(t *testing.T) {
 	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 	usdID := testutil.LookupUSDAssetID(t, g)
@@ -1034,4 +1119,404 @@ func TestEquityStatementImport_UndoReimportAfterPlaidSync(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStatementVestingEvidence(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("outstanding is separate unvested and not net worth", func(t *testing.T) {
+		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+		detail, dash, usdID := eqSvcDetail(t, g)
+		for _, day := range []time.Time{
+			time.Date(2025, 9, 29, 0, 0, 0, 0, time.UTC),
+			time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC),
+			time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC),
+		} {
+			eqSvcPrice(t, g, acmeID, usdID, day, "10")
+		}
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15", true)
+		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "vesting"), false)
+		if len(view.Preview.Positions) != 1 || view.Preview.Positions[0].UnvestedQuantity == nil ||
+			!view.Preview.Positions[0].UnvestedQuantity.Equal(decimal.RequireFromString("15")) {
+			t.Fatalf("preview holding unvested = %+v", view.Preview.Positions)
+		}
+		foundOptions := false
+		for _, issue := range view.Preview.Statement.Issues {
+			if issue.Code == "options_excluded" {
+				foundOptions = true
+			}
+		}
+		if !foundOptions {
+			t.Errorf("preview statement issues = %+v, want options notice", view.Preview.Statement.Issues)
+		}
+		res := eqSvcCommit(t, svc, uid, view)
+		if res.InsertedCount != 5 {
+			t.Fatalf("commit inserted %d, want 5", res.InsertedCount)
+		}
+		evidence := eqSvcStatementEvidence(t, g, aid)
+		if len(evidence) != 1 {
+			t.Fatalf("statement evidence = %+v, want one", evidence)
+		}
+		ev := evidence[0]
+		if ev.AssetID != acmeID || !ev.AsOf.Equal(time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC)) ||
+			ev.VestedQuantity == nil || !ev.VestedQuantity.Equal(decimal.RequireFromString("145")) ||
+			ev.UnvestedQuantity == nil || !ev.UnvestedQuantity.Equal(decimal.RequireFromString("15")) ||
+			ev.Quantity == nil || !ev.Quantity.Equal(decimal.RequireFromString("160")) || ev.State != model.VestingComplete {
+			t.Errorf("evidence = %+v", ev)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner.Balance.String() != "1460" || !owner.BalanceComplete || owner.VestingPartial {
+			t.Errorf("owner balance = %s complete=%t partial=%t, want 1460 complete (145 ACME + 10 cash)", owner.Balance, owner.BalanceComplete, owner.VestingPartial)
+		}
+		var pos service.AccountPosition
+		for _, p := range *owner.Positions {
+			if p.AssetID == acmeID {
+				pos = p
+			}
+		}
+		if pos.AssetID == 0 || pos.Quantity.String() != "145" || pos.VestedQuantity == nil || pos.VestedQuantity.String() != "145" ||
+			pos.UnvestedQuantity == nil || pos.UnvestedQuantity.String() != "15" || pos.VestingState != model.VestingComplete {
+			t.Errorf("position vesting = %+v", pos)
+		}
+		var source *service.HoldingSource
+		for i := range owner.HoldingSources {
+			if owner.HoldingSources[i].TargetID != nil && *owner.HoldingSources[i].TargetID == acmeID {
+				source = &owner.HoldingSources[i]
+			}
+		}
+		if source == nil || source.VestingState != model.VestingComplete || source.VestedQuantity == nil || source.VestedQuantity.String() != "145" ||
+			source.UnvestedQuantity == nil || source.UnvestedQuantity.String() != "15" {
+			t.Errorf("holding source vesting = %+v", source)
+		}
+		summary, err := dash.Summarize(ctx, repository.PersonalBook(uid), service.PeriodCurrentMonth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.NetWorth != "1460" || !summary.NetWorthComplete {
+			t.Errorf("net worth = %s complete=%t, want 1460 complete", summary.NetWorth, summary.NetWorthComplete)
+		}
+		report, err := dash.Portfolio(ctx, repository.PersonalBook(uid), service.PortfolioQuery{
+			Span: service.Span{From: time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC), To: time.Date(2025, 10, 1, 0, 0, 0, 0, time.UTC), Every: service.EveryDay},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var held *service.PortfolioHolding
+		for i := range report.Holdings {
+			if report.Holdings[i].AssetID == acmeID {
+				held = &report.Holdings[i]
+			}
+		}
+		if report.End.String() != "1460" || held == nil || held.VestedQuantity == nil ||
+			held.VestedQuantity.String() != "145" || held.UnvestedQuantity == nil ||
+			held.UnvestedQuantity.String() != "15" || held.Value == nil || held.Value.String() != "1450" {
+			t.Errorf("portfolio = end %s holdings %+v", report.End, report.Holdings)
+		}
+		nw, err := dash.NetWorth(ctx, repository.PersonalBook(uid), service.Span{
+			From: time.Date(2025, 9, 29, 0, 0, 0, 0, time.UTC), To: time.Date(2025, 10, 2, 0, 0, 0, 0, time.UTC), Every: service.EveryDay,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		points := map[string]service.NetWorthPoint{}
+		for _, pt := range nw {
+			points[pt.Date] = pt
+		}
+		for _, date := range []string{"2025-09-30", "2025-10-01"} {
+			if pt, ok := points[date]; !ok || pt.Total != "1460" || !pt.Complete {
+				t.Errorf("net worth %s = %+v (present=%t, all=%+v), want 1460 complete", date, pt, ok, points)
+			}
+		}
+
+		// A later bank report without vesting fields does not replace the
+		// statement split with unknown.
+		missing := &model.HoldingVestingEvidence{
+			UserID: uid, AccountID: aid, AssetID: acmeID, AsOf: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			Source: "plaid", Quantity: decPtr("160"), UnknownQuantity: decPtr("160"),
+			State: model.VestingUnknown, Reason: "Vesting details missing from this report",
+		}
+		if err := g.Create(missing).Error; err != nil {
+			t.Fatal(err)
+		}
+		owner, err = detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos = service.AccountPosition{}
+		for _, p := range *owner.Positions {
+			if p.AssetID == acmeID {
+				pos = p
+			}
+		}
+		if owner.Balance.String() != "1460" || owner.VestingPartial || pos.VestingState != model.VestingComplete ||
+			pos.VestedQuantity == nil || pos.VestedQuantity.String() != "145" || pos.UnvestedQuantity == nil || pos.UnvestedQuantity.String() != "15" {
+			t.Errorf("after missing plaid report: balance %s partial=%t position %+v", owner.Balance, owner.VestingPartial, pos)
+		}
+	})
+
+	t.Run("no table writes no evidence and normal accounts stay unchanged", func(t *testing.T) {
+		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+		detail, dash, usdID := eqSvcDetail(t, g)
+		eqSvcPrice(t, g, acmeID, usdID, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), "10")
+		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcStatement(false), "no-vesting"), false)
+		eqSvcCommit(t, svc, uid, view)
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Errorf("statement without table wrote evidence: %+v", got)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pos service.AccountPosition
+		for _, p := range *owner.Positions {
+			if p.AssetID == acmeID {
+				pos = p
+			}
+		}
+		if pos.AssetID == 0 || pos.VestingState != "" || pos.UnvestedQuantity != nil || owner.Balance.String() != "1460" || !owner.BalanceComplete {
+			t.Errorf("ordinary import changed: balance %s complete=%t position %+v", owner.Balance, owner.BalanceComplete, pos)
+		}
+		summary, err := dash.Summarize(ctx, repository.PersonalBook(uid), service.PeriodCurrentMonth)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.NetWorth != "1460" {
+			t.Errorf("ordinary net worth = %s, want 1460", summary.NetWorth)
+		}
+	})
+
+	t.Run("reimport after a batch-one import adds evidence with zero rows", func(t *testing.T) {
+		svc, uid, aid, g, _ := newEquityImportSvc(t)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		first := eqSvcCommit(t, svc, uid, eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "legacy"), false))
+		if first.InsertedCount != 5 {
+			t.Fatalf("first import inserted %d, want 5", first.InsertedCount)
+		}
+		// Simulate a batch-one import: same completed rows, no vesting row.
+		if err := g.Where("account_id = ? AND source = ?", aid, model.VestingSourceStatement).Delete(&model.HoldingVestingEvidence{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Fatalf("legacy simulation still has evidence: %+v", got)
+		}
+		again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "legacy"), true)
+		if again.Preview.NewCount != 0 {
+			t.Fatalf("reimport preview new = %d, want 0", again.Preview.NewCount)
+		}
+		res := eqSvcCommit(t, svc, uid, again)
+		if res.InsertedCount != 0 {
+			t.Errorf("reimport inserted %d, want 0", res.InsertedCount)
+		}
+		got := eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 1 || got[0].UnvestedQuantity == nil || got[0].UnvestedQuantity.String() != "15" {
+			t.Errorf("reimport evidence = %+v, want unvested 15", got)
+		}
+	})
+
+	t.Run("undo removes evidence and reimport matches the first", func(t *testing.T) {
+		svc, uid, aid, g, _ := newEquityImportSvc(t)
+		detail, _, _ := eqSvcDetail(t, g)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "undo-vesting"), false)
+		firstRes := eqSvcCommit(t, svc, uid, first)
+		if len(eqSvcStatementEvidence(t, g, aid)) != 1 {
+			t.Fatal("first import wrote no statement evidence")
+		}
+		var receipt string
+		if err := g.Raw(`SELECT reconciliation::text FROM ingestion_jobs WHERE id = ?`, first.ID).Scan(&receipt).Error; err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(receipt, `"vesting"`) {
+			t.Errorf("import receipt format changed: %s", receipt)
+		}
+		eqSvcUndo(t, svc, uid, first.ID)
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Fatalf("undo left evidence: %+v", got)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner.VestingPartial || (*owner.Positions)[0].VestingState != "" || (*owner.Positions)[0].UnvestedQuantity != nil {
+			t.Errorf("after undo vesting stayed: %+v", (*owner.Positions)[0])
+		}
+		second := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "undo-vesting"), false)
+		secondRes := eqSvcCommit(t, svc, uid, second)
+		if secondRes.InsertedCount != 5 || fmt.Sprint(eqSvcRowSignature(secondRes.Rows)) != fmt.Sprint(eqSvcRowSignature(firstRes.Rows)) {
+			t.Errorf("reimport rows = %+v, want %+v", secondRes.Rows, firstRes.Rows)
+		}
+		got := eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 1 || got[0].VestedQuantity == nil || got[0].VestedQuantity.String() != "145" ||
+			got[0].UnvestedQuantity == nil || got[0].UnvestedQuantity.String() != "15" {
+			t.Errorf("reimport evidence = %+v", got)
+		}
+	})
+
+	t.Run("undo keeps evidence another standing import shares until the last goes", func(t *testing.T) {
+		svc, uid, aid, g, _ := newEquityImportSvc(t)
+		detail, _, _ := eqSvcDetail(t, g)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "shared-evidence"), false)
+		eqSvcCommit(t, svc, uid, first)
+		second := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "shared-evidence"), true)
+		if res := eqSvcCommit(t, svc, uid, second); res.InsertedCount != 0 {
+			t.Fatalf("duplicate import inserted %d, want 0", res.InsertedCount)
+		}
+		eqSvcUndo(t, svc, uid, second.ID)
+		got := eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 1 || got[0].UnvestedQuantity == nil || got[0].UnvestedQuantity.String() != "15" {
+			t.Fatalf("evidence after undoing the duplicate = %+v, want the first import's row", got)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (*owner.Positions)[0].UnvestedQuantity == nil || (*owner.Positions)[0].UnvestedQuantity.String() != "15" {
+			t.Errorf("holding after undoing the duplicate = %+v, want unvested 15", (*owner.Positions)[0])
+		}
+		eqSvcUndo(t, svc, uid, first.ID)
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Fatalf("evidence after undoing the last import = %+v, want none", got)
+		}
+	})
+
+	t.Run("newer period wins and undoing it falls back to the earlier period", func(t *testing.T) {
+		svc, uid, aid, g, _ := newEquityImportSvc(t)
+		detail, _, _ := eqSvcDetail(t, g)
+		firstPages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(firstPages, "period-1"), false)
+		eqSvcCommit(t, svc, uid, first)
+		laterPages := eqSvcWithVesting(eqSvcStatement(true), "25", false)
+		later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(laterPages, "period-2"), false)
+		if res := eqSvcCommit(t, svc, uid, later); res.InsertedCount != 1 {
+			t.Fatalf("later period inserted %d, want 1", res.InsertedCount)
+		}
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 2 {
+			t.Fatalf("evidence after two periods = %+v, want two", got)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (*owner.Positions)[0].UnvestedQuantity == nil || (*owner.Positions)[0].UnvestedQuantity.String() != "25" {
+			t.Errorf("newer period unvested = %+v, want 25", (*owner.Positions)[0])
+		}
+		eqSvcUndo(t, svc, uid, later.ID)
+		owner, err = detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 1 || got[0].AsOf.Month() != time.September {
+			t.Fatalf("evidence after undoing later = %+v, want September only", got)
+		}
+		if (*owner.Positions)[0].UnvestedQuantity == nil || (*owner.Positions)[0].UnvestedQuantity.String() != "15" {
+			t.Errorf("after undoing later unvested = %+v, want 15", (*owner.Positions)[0])
+		}
+	})
+
+	t.Run("same numbers on two periods keep both dates and undo only removes its own", func(t *testing.T) {
+		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+		laterPages := eqSvcWithVesting(eqSvcStatement(true), "15", false)
+		later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(laterPages, "same-later"), false)
+		if res := eqSvcCommit(t, svc, uid, later); res.InsertedCount != 6 {
+			t.Fatalf("later import inserted %d, want 6", res.InsertedCount)
+		}
+		earlierPages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		earlier := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(earlierPages, "same-earlier"), false)
+		eqSvcCommit(t, svc, uid, earlier)
+		got := eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 2 || !got[0].AsOf.Equal(time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC)) ||
+			!got[1].AsOf.Equal(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)) {
+			t.Fatalf("evidence after two periods with the same numbers = %+v, want both period ends", got)
+		}
+		for _, ev := range got {
+			if ev.VestedQuantity == nil || ev.VestedQuantity.String() != "145" ||
+				ev.UnvestedQuantity == nil || ev.UnvestedQuantity.String() != "15" {
+				t.Errorf("evidence = %+v, want the repeated split for each period", ev)
+			}
+		}
+		timeline, err := repository.LoadVestingTimeline(ctx, g, repository.Accounts(aid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		between := timeline.Split(decimal.NewFromInt(145), aid, acmeID, false, time.Date(2025, 10, 15, 0, 0, 0, 0, time.UTC), false)
+		if !between.Tracked || between.State != model.VestingComplete || between.CountedQuantity.String() != "145" ||
+			between.UnvestedQuantity.String() != "15" {
+			t.Errorf("split between the two periods = %+v, want the earlier statement applied", between)
+		}
+		eqSvcUndo(t, svc, uid, earlier.ID)
+		got = eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 1 || !got[0].AsOf.Equal(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)) {
+			t.Fatalf("evidence after undoing the earlier period = %+v, want only the later period", got)
+		}
+		eqSvcUndo(t, svc, uid, later.ID)
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Fatalf("evidence after undoing both periods = %+v, want none", got)
+		}
+	})
+
+	t.Run("preview explains an account total larger by outstanding units", func(t *testing.T) {
+		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+		detail, _, usdID := eqSvcDetail(t, g)
+		eqSvcPrice(t, g, acmeID, usdID, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), "10")
+		if err := g.Model(&model.Transaction{}).Where("account_id = ? AND asset_id = ? AND kind = ?", aid, acmeID, model.KindOpeningBalance).Update("amount", decimal.RequireFromString("160")).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Model(&model.Position{}).Where("account_id = ? AND asset_id = ?", aid, acmeID).Update("quantity", decimal.RequireFromString("160")).Error; err != nil {
+			t.Fatal(err)
+		}
+		pages := eqSvcFlatVestingStatement("15")
+		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "explained"), false)
+		if len(view.Preview.Positions) != 1 {
+			t.Fatalf("positions = %+v", view.Preview.Positions)
+		}
+		pv := view.Preview.Positions[0]
+		if !pv.UnvestedExplained || pv.UnvestedQuantity == nil || pv.UnvestedQuantity.String() != "15" {
+			t.Errorf("preview position = %+v, want unvested explained 15", pv)
+		}
+		eqSvcCommit(t, svc, uid, view)
+		ev := eqSvcStatementEvidence(t, g, aid)
+		if len(ev) != 1 || ev[0].Quantity == nil || ev[0].Quantity.String() != "160" ||
+			ev[0].VestedQuantity == nil || ev[0].VestedQuantity.String() != "145" ||
+			ev[0].UnvestedQuantity == nil || ev[0].UnvestedQuantity.String() != "15" {
+			t.Fatalf("evidence = %+v", ev)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos := (*owner.Positions)[0]
+		if owner.Balance.String() != "1450" || pos.VestingState != model.VestingComplete ||
+			pos.VestedQuantity == nil || pos.VestedQuantity.String() != "145" || pos.UnvestedQuantity == nil || pos.UnvestedQuantity.String() != "15" {
+			t.Errorf("owner after explained preview = balance %s position %+v", owner.Balance, pos)
+		}
+	})
+
+	t.Run("mismatched total falls back and names the statement date and numbers", func(t *testing.T) {
+		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+		detail, _, usdID := eqSvcDetail(t, g)
+		eqSvcPrice(t, g, acmeID, usdID, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), "10")
+		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcFlatVestingStatement("15"), "mismatch"), false)
+		eqSvcCommit(t, svc, uid, view)
+		// Change the holding total to one that matches neither 145 nor 160.
+		if err := g.Model(&model.Position{}).Where("account_id = ? AND asset_id = ?", aid, acmeID).Update("quantity", decimal.RequireFromString("140")).Error; err != nil {
+			t.Fatal(err)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pos := (*owner.Positions)[0]
+		if owner.Balance.String() != "1400" || pos.VestedQuantity == nil || pos.VestedQuantity.String() != "140" {
+			t.Errorf("mismatch valuation = balance %s position %+v, want 1400 counted", owner.Balance, pos)
+		}
+		for _, want := range []string{"2025-09-30", "145", "15"} {
+			if !strings.Contains(pos.VestingReason, want) {
+				t.Errorf("mismatch reason %q missing %q", pos.VestingReason, want)
+			}
+		}
+	})
 }

@@ -314,6 +314,99 @@ func TestEquityStatementCashInStockSection(t *testing.T) {
 	}
 }
 
+func eqAddTextLines(page *PDFPage, texts ...string) {
+	y := 40.0
+	if len(page.Lines) > 0 {
+		y = page.Lines[len(page.Lines)-1].Y + 14
+	}
+	for _, text := range texts {
+		var words []PDFWord
+		x := 36.0
+		for _, w := range strings.Fields(text) {
+			words = append(words, PDFWord{XMin: x, XMax: x + float64(len(w))*eqTestCharWidth, YMin: y, YMax: y + 10, Text: w})
+			x += float64(len(w))*eqTestCharWidth + 2
+		}
+		page.Lines = append(page.Lines, PDFLine{Y: y, X: 36, Text: text, Words: words})
+		page.Text += "\n" + text
+		y += 14
+	}
+}
+
+func TestEquityStatementReadsUnvestedShareUnits(t *testing.T) {
+	withTable := func(extra ...string) *Extraction {
+		pages := eqTestStatementPages()
+		eqAddTextLines(&pages[0],
+			"Summary of Share Units (RSU)",
+			"Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding",
+			"Grant Accumulated",
+			"2031-1-RSU-1 $10.00 200 50 0 150",
+			"2031-1-RSU-P $12.00 100 100 0 25",
+			"200 50 0 175",
+		)
+		if len(extra) > 0 {
+			eqAddTextLines(&pages[0], extra...)
+		}
+		ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: pages})
+		if !ok {
+			t.Fatal("statement with Share Units table was not recognized")
+		}
+		return ext
+	}
+	ext := withTable()
+	if len(ext.Vesting) != 1 {
+		t.Fatalf("vesting = %+v, want one split", ext.Vesting)
+	}
+	v := ext.Vesting[0]
+	if v.Symbol != "ACME" || !v.VestedQuantity.Equal(decimal.RequireFromString("135")) ||
+		!v.UnvestedQuantity.Equal(decimal.RequireFromString("175")) ||
+		!v.AsOf.Equal(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("vesting split = %+v", v)
+	}
+	for _, issue := range ext.Statement.Issues {
+		if issue.Code == "options_excluded" {
+			t.Fatalf("unexpected options notice without an options table: %+v", issue)
+		}
+	}
+
+	// An options table is mentioned in the preview and never counted.
+	opts := withTable(
+		"Summary of Non-Qualified Options",
+		"Grant Name Grant Price Options Granted Options Exercised Options Outstanding",
+		"2031-1 $40.00 1,000 900 100",
+	)
+	if len(opts.Vesting) != 1 || !opts.Vesting[0].UnvestedQuantity.Equal(decimal.RequireFromString("175")) {
+		t.Errorf("options changed unvested units: %+v", opts.Vesting)
+	}
+	foundNotice := false
+	for _, issue := range opts.Statement.Issues {
+		if issue.Code == "options_excluded" && strings.Contains(strings.ToLower(issue.Message), "option") {
+			foundNotice = true
+		}
+	}
+	if !foundNotice {
+		t.Errorf("options table produced no preview notice: %+v", opts.Statement.Issues)
+	}
+
+	// A printed zero is a known split.
+	zeroPages := eqTestStatementPages()
+	eqAddTextLines(&zeroPages[0],
+		"Summary of Share Units (RSU)",
+		"Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding",
+		"2031-1-RSU-1 $10.00 200 200 0 0",
+	)
+	zero, ok := ReadEquityStatement(&PDFAnalysis{Pages: zeroPages})
+	if !ok || len(zero.Vesting) != 1 || !zero.Vesting[0].UnvestedQuantity.IsZero() {
+		t.Fatalf("printed zero outstanding = %+v ok=%v", zero, ok)
+	}
+
+	// Without the table no vesting split is invented.
+	plainPages := eqTestStatementPages()
+	plain, ok := ReadEquityStatement(&PDFAnalysis{Pages: plainPages})
+	if !ok || len(plain.Vesting) != 0 {
+		t.Fatalf("statement without Share Units table has vesting %+v", plain.Vesting)
+	}
+}
+
 func eqTestRealPDF(t *testing.T, pages []PDFPage) []byte {
 	t.Helper()
 	objects := map[int][]byte{}

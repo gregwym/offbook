@@ -365,6 +365,10 @@ export type PositionPreview = {
   // 'new' = the asset is created on commit; shown so it is never silent.
   asset_status?: 'existing' | 'new'
   effect?: ReconcileEffect
+  // Statement Share Units Outstanding for this holding; never added to quantity.
+  unvested_quantity?: string
+  // The account total exceeds the statement's holdings by exactly these units.
+  unvested_explained?: boolean
 }
 
 export type BalancePreview = {

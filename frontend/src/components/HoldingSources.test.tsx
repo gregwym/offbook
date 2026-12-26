@@ -53,6 +53,19 @@ it('distinguishes partial or missing vesting from explicit zero and shows last c
   expect(dialog.getByText(/Last confirmed vesting: 40/)).toBeVisible()
 })
 
+it('shows a statement split once for two reported sources of the same asset', () => {
+  const missing = { vesting_state: 'unknown', vested_quantity: undefined, unvested_quantity: undefined, vesting_reason: 'Vesting details missing from this report' }
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [
+    source({ id: 81, symbol: 'VESTA', quantity: '20', unknown_vesting_quantity: '20', parts: [{ quantity: '20', vesting_state: 'unknown', vesting_reason: 'Vesting details missing from this report' }], ...missing }),
+    source({ id: 82, symbol: 'VESTB', quantity: '30', unknown_vesting_quantity: '30', parts: [{ quantity: '30', vesting_state: 'unknown', vesting_reason: 'Vesting details missing from this report' }], target_vesting: { vested_quantity: '35', unvested_quantity: '15', unknown_vesting_quantity: '0', vesting_state: 'complete' }, ...missing }),
+  ] }} refreshAccount={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VESTA + VESTB' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VESTA + VESTB' }))
+  expect(dialog.getAllByText(/Vested 35 · Unvested 15/)).toHaveLength(1)
+  expect(dialog.queryByText(/Vesting unknown/)).toBeNull()
+  expect(dialog.queryByText(/Vesting details missing/)).toBeNull()
+})
+
 it('shows missing vesting as unknown rather than zero or fully unvested', () => {
   const dialog = seeSource('UNK', {
     vesting_state: 'unknown', vested_quantity: undefined, unvested_quantity: undefined,
