@@ -47,7 +47,7 @@ func CountStaleAIStaging(ctx context.Context, db *gorm.DB, now time.Time, retent
 // ingestion_jobs row that has sat at status='extracted' with a staged
 // `extraction` payload past the retention window, it nulls the payload (freeing
 // the potentially large JSONB) and moves the row to a terminal 'failed' state
-// with an explanatory error_message.
+// with an explanatory error code and message.
 //
 // It deliberately does NOT delete the row: ingestion_jobs is an append-only
 // audit trail, so the import attempt stays on record
@@ -71,7 +71,8 @@ func PurgeStaleAIStaging(ctx context.Context, db *gorm.DB, now time.Time, retent
 		UPDATE ingestion_jobs
 		SET extraction    = NULL,
 		    status        = 'failed',
-		    error_message = 'expired: AI-staged import was not committed within the retention window; staged payload discarded',
+		    error_code    = 'expired',
+		    error_message = 'This preview expired before it was imported. Nothing was saved.',
 		    completed_at  = ?,
 		    updated_at    = ?
 		WHERE `+staleStagingWhere,

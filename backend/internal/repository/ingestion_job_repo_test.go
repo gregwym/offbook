@@ -3,9 +3,11 @@ package repository_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // TestIngestionJobRepo_GetForUser_Tenancy verifies a job is only returned to
@@ -41,6 +43,57 @@ func TestIngestionJobRepo_GetForUser_Tenancy(t *testing.T) {
 	// A different user must not.
 	if _, err := repo.GetForUser(ctx, userB, job.ID); err != repository.ErrNotFound {
 		t.Errorf("cross-user GetForUser err = %v, want ErrNotFound", err)
+	}
+}
+
+// The failed list and the progress of a job stay with its owner.
+func TestIngestionJobRepo_FailuresAndProgress_Tenancy(t *testing.T) {
+	g := openTestDB(t)
+	repo := repository.NewIngestionJobRepository(g)
+	ctx := context.Background()
+	userA, userB := seedTestUser(t, g), seedTestUser(t, g)
+	account := &model.Account{
+		UserID: userA, Name: "import failures", InstitutionSlug: "fixture", AccountType: "checking",
+		Currency: "USD", PrimaryQuoteAssetID: testutil.LookupUSDAssetID(t, g), IsActive: true,
+	}
+	if err := g.Create(account).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Account{}, account.ID) })
+	hash := "same-file"
+	add := func(status, code string) *model.IngestionJob {
+		job := &model.IngestionJob{UserID: userA, AccountID: &account.ID, Source: "pdf", Status: status, ContentHash: &hash}
+		if code != "" {
+			job.ErrorCode = &code
+		}
+		if err := repo.Create(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { g.Unscoped().Delete(&model.IngestionJob{}, job.ID) })
+		return job
+	}
+	first, _, _, last := add("failed", "timeout"), add("failed", "discarded"), add("failed", "superseded"), add("failed", "incomplete")
+	jobs, err := repo.ListFailedByAccount(ctx, userA, account.ID, 20)
+	if err != nil || len(jobs) != 2 || jobs[0].ID != last.ID || jobs[0].Retried || jobs[1].ID != first.ID || !jobs[1].Retried {
+		t.Fatalf("failed = %+v, err = %v", jobs, err)
+	}
+	if other, err := repo.ListFailedByAccount(ctx, userB, account.ID, 20); err != nil || len(other) != 0 {
+		t.Errorf("another user sees %+v, err = %v", other, err)
+	}
+
+	running := add("processing", "")
+	for _, step := range []struct {
+		user, id int64
+		meta     string
+		kept     bool
+	}{{userB, running.ID, `{"page_count": 1}`, false}, {userA, last.ID, `{"page_count": 2}`, false}, {userA, running.ID, `{"page_count": 3}`, true}} {
+		if err := repo.SetProgress(ctx, step.user, step.id, []byte(step.meta), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		job, err := repo.GetForUser(ctx, userA, step.id)
+		if err != nil || (string(job.StatementMeta) == step.meta) != step.kept {
+			t.Errorf("progress %s = %s, err = %v", step.meta, job.StatementMeta, err)
+		}
 	}
 }
 

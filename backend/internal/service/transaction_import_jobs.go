@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -41,6 +42,9 @@ type ImportJobView struct {
 	CreatedAt     time.Time                    `json:"created_at"`
 	UpdatedAt     time.Time                    `json:"updated_at"`
 	DiscardedAt   *time.Time                   `json:"discarded_at,omitempty"`
+	// Attention is set on a recent failure that the owner has neither
+	// dismissed nor followed with another attempt at the same file.
+	Attention bool `json:"attention,omitempty"`
 }
 
 func jobErrorCode(j *model.IngestionJob) string {
@@ -215,15 +219,17 @@ func (localStatementExtractor) Name() string        { return "local" }
 
 // StartLocalStatementExtraction reads a recognizable equity-plan Account
 // Summary from the PDF's own text layer and stages its preview without any AI
-// connection, consent or model call. ok is false when the file is not that
-// layout (or cannot be read locally); the caller then runs the existing AI
-// extraction path unchanged. Errors are returned only after the layout was
-// recognized, so a fallback never reports a parse error.
+// connection, consent or model call. ok is false when the file is another kind
+// of document; the caller then runs the AI extraction path.
+//
+// When the file is such a statement but could not be read, the attempt is kept
+// as a failed job that says at which step it stopped. Nothing is sent until
+// the owner chooses that with readWithAI.
 func (s *TransactionService) StartLocalStatementExtraction(
 	ctx context.Context,
 	userID, accountID int64,
 	doc ingestion.Document,
-	allowDuplicate bool,
+	allowDuplicate, readWithAI bool,
 ) (*ImportJobView, bool, error) {
 	if s.jobRepo == nil || s.accountRepo == nil {
 		return nil, false, nil
@@ -239,9 +245,21 @@ func (s *TransactionService) StartLocalStatementExtraction(
 			return nil, false, nil
 		}
 	}
-	ext, ok := ingestion.ReadEquityStatement(doc.PDF)
-	if !ok {
-		return nil, false, nil
+	ext, problem := ingestion.ReadEquityStatement(doc.PDF)
+	if ext == nil {
+		if problem == nil || readWithAI {
+			return nil, false, nil
+		}
+		view, created, err := s.startStatementExtraction(ctx, userID, accountID, 0, doc, nil, "", allowDuplicate, "deterministic")
+		if err != nil || !created {
+			return view, err == nil, err
+		}
+		message := "Offbook could not read this equity plan statement on its own: " + problem.Reason() + ". Nothing was sent to AI and nothing was saved."
+		if err := s.FailImportJob(ctx, userID, view.ID, problem.Code, message, "not_sent"); err != nil {
+			return nil, false, err
+		}
+		view, err = s.GetImportJob(ctx, userID, view.ID)
+		return view, err == nil, err
 	}
 	// A preview read earlier by the AI extractor is superseded by this local
 	// reading of the same document; only an earlier local preview resumes.
@@ -314,8 +332,46 @@ func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, a
 	return out, nil
 }
 
-// BeginExtractionDispatch atomically claims the one outbound send for this
-// user's processing job. Only the caller whose update changed exactly one row
+// failureAttention is how long an unanswered failure stays in view. It then
+// remains in the import history only, like a preview that expired.
+const failureAttention = DefaultAIStagingRetention
+
+// ListFailedImports returns the attempts that ended without a preview, newest
+// first. Previews that the owner discarded are not failures.
+func (s *TransactionService) ListFailedImports(ctx context.Context, userID, accountID int64) ([]ImportJobView, error) {
+	if s.jobRepo == nil {
+		return nil, ErrImportStagingUnavailable
+	}
+	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
+		return nil, err
+	}
+	jobs, err := s.jobRepo.ListFailedByAccount(ctx, userID, accountID, 20)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ImportJobView, 0, len(jobs))
+	for i := range jobs {
+		v, err := s.jobView(ctx, userID, &jobs[i].IngestionJob, false)
+		if err != nil {
+			return nil, err
+		}
+		v.Attention = v.DiscardedAt == nil && !jobs[i].Retried && time.Since(v.UpdatedAt) < failureAttention
+		out = append(out, *v)
+	}
+	return out, nil
+}
+
+// RecordImportProgress stores how many pages of a running extraction were read.
+func (s *TransactionService) RecordImportProgress(ctx context.Context, userID, jobID int64, done, total int) error {
+	meta, err := json.Marshal(ingestion.StatementMetadata{PageCount: total, ProcessedPages: done})
+	if err != nil {
+		return err
+	}
+	return s.jobRepo.SetProgress(ctx, userID, jobID, meta, time.Now().UTC())
+}
+
+// BeginExtractionDispatch atomically claims the reading of this user's
+// processing job. Only the caller whose update changed exactly one row
 // may send; every other caller exits with no side effect. A crash or transport
 // timeout after this remains "may_have_sent" and is never interpreted as a
 // free retry.
@@ -369,7 +425,7 @@ func (s *TransactionService) ImportJobTarget(ctx context.Context, userID, jobID 
 	return version, connectionID, true, nil
 }
 
-// CompleteExtraction runs the already-selected extractor exactly once and
+// CompleteExtraction runs the already-selected extractor and
 // stages a deterministic preview on the existing job. Callers map provider
 // failures with FailImportJob.
 func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, jobID int64, doc ingestion.Document, extractor ingestion.Extractor) (*model.IngestionJob, error) {
@@ -379,6 +435,13 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 	}
 	if job.Status != "processing" || job.DiscardedAt != nil || job.AccountID == nil {
 		return nil, ErrImportJobNotPending
+	}
+	// The owner sees that the answer is being checked. The check goes on when
+	// that cannot be stored.
+	doc.Answered = func() {
+		if err := s.jobRepo.MarkAnswered(ctx, userID, jobID, time.Now().UTC()); err != nil {
+			log.Printf("import: store the check of job %d: %v", jobID, err)
+		}
 	}
 	ext, err := extractor.Extract(ctx, doc)
 	if err != nil {
@@ -469,12 +532,14 @@ func (s *TransactionService) FailImportJob(ctx context.Context, userID, jobID in
 	job.ErrorCode = &code
 	job.ErrorMessage = &message
 	job.DispatchState = dispatchState
+	job.StatementMeta = nil // it only held the progress
 	job.UpdatedAt = time.Now().UTC()
 	return s.jobRepo.Update(ctx, job)
 }
 
-// DiscardImportJob discards only the waiting preview; committed rows are never
-// touched and the job remains in history as failed with an explicit reason.
+// DiscardImportJob discards the waiting preview; committed rows are never
+// touched and the job remains in history as failed with an explicit reason. On
+// a failed job it only puts the notice away: the reason stays in the history.
 func (s *TransactionService) DiscardImportJob(ctx context.Context, userID, jobID int64) (*ImportJobView, error) {
 	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -483,10 +548,16 @@ func (s *TransactionService) DiscardImportJob(ctx context.Context, userID, jobID
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now().UTC()
+	if job.Status == "failed" && job.DiscardedAt == nil {
+		job.DiscardedAt = &now
+		if err := s.jobRepo.Update(ctx, job); err != nil {
+			return nil, err
+		}
+	}
 	if job.Status != "extracted" {
 		return s.jobView(ctx, userID, job, false)
 	}
-	now := time.Now().UTC()
 	code, msg := "discarded", "Preview discarded by the user. Nothing was posted to the ledger."
 	job.Status = "failed"
 	job.ErrorCode, job.ErrorMessage = &code, &msg

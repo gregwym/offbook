@@ -1,7 +1,13 @@
 package service_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -174,5 +181,68 @@ func TestBeginExtractionDispatch_OnlyOneWinner(t *testing.T) {
 	}
 	if _, err := svc.BeginExtractionDispatch(ctx, userID, job2.ID, "openai"); !errors.Is(err, service.ErrImportJobNotPending) {
 		t.Fatalf("discarded dispatch error = %v, want ErrImportJobNotPending", err)
+	}
+}
+
+// watchedReader reads with a real extractor and looks at the job at the moment
+// between the last answer and the check of its lines and totals.
+type watchedReader struct {
+	ingestion.Extractor
+	see    func(moment string)
+	checks *ingestion.PDFAnalysis
+}
+
+func (r watchedReader) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
+	answered := doc.Answered
+	doc.Answered = func() {
+		r.see("last answer")
+		answered()
+		r.see("before the check")
+		// Only a check that comes after this finds the line.
+		r.checks.Pages[0].Lines = []ingestion.PDFLine{{Text: "05/15 Coffee -4.50"}}
+	}
+	return r.Extractor.Extract(ctx, doc)
+}
+
+// The check of an answer is a step the owner can see from its start.
+func TestStatementCheckIsVisibleWhileItRuns(t *testing.T) {
+	svc, userID, accountID, _ := newImportSvc(t)
+	ctx := t.Context()
+	answer, err := json.Marshal(`{"statement":{"currency":"USD","page_count":1},"pages":[{"page":1,"kind":"transactions","rows_count":1,"complete":true}],"rows":[{"date":"2026-05-15","amount":"-4.50","description":"Coffee","confidence":0.95,"page":1,"source_text":"05/15 Coffee -4.50"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":%s}}]}`, answer)
+	}))
+	defer srv.Close()
+
+	now := time.Now().UTC()
+	pdf := &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: "statement"}}}
+	doc := ingestion.Document{Filename: "check.pdf", MIME: "application/pdf", Method: "native_pdf", Data: []byte("%PDF-1.4 synthetic check"), PDF: pdf}
+	job, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BeginExtractionDispatch(ctx, userID, job.ID, "openai"); err != nil {
+		t.Fatal(err)
+	}
+	var phases []string
+	reader := watchedReader{ai.NewOpenAIExtractor(ai.OpenAIConfig{BaseURL: srv.URL}, "synthetic", nil, true), func(moment string) {
+		view, err := svc.GetImportJob(ctx, userID, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		phases = append(phases, moment+": "+view.Phase)
+	}, pdf}
+	if _, err := svc.CompleteExtraction(ctx, userID, job.ID, doc, reader); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(phases, ", "); got != "last answer: extracting, before the check: checking" {
+		t.Errorf("phases = %s", got)
+	}
+	staged, err := svc.GetImportJob(ctx, userID, job.ID)
+	if err != nil || staged.Phase != "preview" || len(staged.Statement.Issues) != 0 {
+		t.Errorf("the lines were checked before the step was shown: %+v, err = %v", staged.Statement, err)
 	}
 }

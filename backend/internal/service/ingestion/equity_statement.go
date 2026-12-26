@@ -1,69 +1,147 @@
 package ingestion
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/shopspring/decimal"
 )
 
+// StatementProblem says at which step the local reader stopped. It names a
+// step, a section and a page, and never carries text from the statement, so it
+// can be stored and shown.
+type StatementProblem struct {
+	Code    string
+	Section int // 1-based, 0 when the step is not about one section
+	Page    int // 1-based, 0 when unknown
+}
+
+// StatementProblemPrefix starts the error code of every StatementProblem.
+const StatementProblemPrefix = "equity_"
+
+const (
+	eqNoActivity   = StatementProblemPrefix + "no_activity"
+	eqBadColumns   = StatementProblemPrefix + "columns"
+	eqBadDates     = StatementProblemPrefix + "dates"
+	eqBadRow       = StatementProblemPrefix + "row"
+	eqNoClosing    = StatementProblemPrefix + "closing"
+	eqSharesDiffer = StatementProblemPrefix + "shares"
+	eqCashDiffers  = StatementProblemPrefix + "cash"
+	eqCurrencies   = StatementProblemPrefix + "currencies"
+)
+
+// Reason finishes the sentence "Offbook could not read this statement: …".
+func (p StatementProblem) Reason() string {
+	where := ""
+	if p.Section > 0 {
+		where = fmt.Sprintf("section %d of its Activity table", p.Section)
+		if p.Page > 0 {
+			where += fmt.Sprintf(" (page %d)", p.Page)
+		}
+	}
+	switch p.Code {
+	case eqNoActivity:
+		return "it has no Activity table with opening and closing values"
+	case eqBadColumns:
+		return "the column headings of its Activity table are not ones Offbook knows"
+	case eqBadDates:
+		return "its dates can be read as either day first or month first"
+	case eqBadRow:
+		return "a line in " + where + " is not laid out as expected"
+	case eqNoClosing:
+		return where + " has no closing value to check against"
+	case eqSharesDiffer:
+		return "the shares in " + where + " do not add up from opening to closing"
+	case eqCashDiffers:
+		return "the cash in " + where + " does not add up from opening to closing"
+	case eqCurrencies:
+		return "it reports cash in more than one currency, and an account here holds one"
+	}
+	return "its layout is not one Offbook knows"
+}
+
 // ReadEquityStatement reads an Account Summary / Statement of Account equity
 // plan statement (the Activity tables printed by stock plan administrators)
 // from the text and coordinates poppler already extracted. It never calls a
-// model. ok is false when the document is another layout or any section's
-// opening does not reconcile with its activity and closing; callers then fall
-// back to the existing AI statement path.
+// model. Both results are nil for a document of another kind. A problem means
+// that it is such a statement, but that some step could not read it or some
+// section does not add up; the owner then decides about the AI path.
 //
-// Each Activity section opens with an Opening Value row and ends with a
-// Closing Value row. Shares and cash must each add up exactly. The Activity
-// table is the only source of ledger rows: release and withdrawal details
-// enrich those rows, never add a second one. Unvested/outstanding Share Units
-// and options are not holdings.
-func ReadEquityStatement(pdf *PDFAnalysis) (*Extraction, bool) {
+// Each Activity section lists the opening value, every change and the closing
+// value. Shares and cash must each add up exactly. The Activity table is the
+// only source of ledger rows: release and withdrawal details enrich those
+// rows, never add a second one. Unvested/outstanding Share Units and options
+// are not holdings.
+func ReadEquityStatement(pdf *PDFAnalysis) (*Extraction, *StatementProblem) {
 	if pdf == nil || len(pdf.Pages) == 0 {
-		return nil, false
+		return nil, nil
 	}
 	lines := equityLines(pdf)
 	if len(lines) == 0 {
-		return nil, false
+		return nil, nil
 	}
-	allText := strings.ToLower(strings.Join(lineTexts(lines), "\n"))
-	if !strings.Contains(allText, "account summary") && !strings.Contains(allText, "statement of account") {
-		return nil, false
+	facts := equityHeaderFacts(lines)
+	dayFirst, known := eqSlashOrder(lines)
+
+	var sections []*eqSection
+	var problem *StatementProblem
+	// Numbers can be aligned to either edge of their column. Exact sums decide
+	// which reading of the coordinates is right, so trying both proves as much.
+	for _, place := range []eqPlacement{eqByStart, eqByOverlap} {
+		reader := eqReader{lines: lines, place: place, dayFirst: dayFirst, slashKnown: known, currency: facts.currency}
+		found, p := reader.sections()
+		if p == nil {
+			found, p = reconcileEquitySections(found, facts.currency)
+		}
+		if p == nil {
+			sections, problem = found, nil
+			break
+		}
+		if problem == nil {
+			problem = p
+		}
 	}
-	if !strings.Contains(allText, "summary period") && !strings.Contains(allText, "statement period") {
-		return nil, false
-	}
-	if !strings.Contains(allText, "account number") {
-		return nil, false
+	if len(sections) == 0 {
+		if looksLikeEquityStatement(lines) {
+			return nil, problem
+		}
+		return nil, nil
 	}
 
-	sections, ok := parseEquitySections(lines)
-	if !ok || len(sections) == 0 {
-		return nil, false
+	periodStart, periodEnd := equityPeriod(lines, sections)
+	for _, s := range sections {
+		if s.opening == nil {
+			// Nothing was held before the first change: the changes alone
+			// already add up to the closing value.
+			s.opening = &eqActivityRow{date: periodStart, activity: "Opening Value"}
+		}
 	}
-	if !reconcileEquitySections(sections) {
-		return nil, false
-	}
-
-	periodStart, periodEnd, ok := equityPeriod(lines)
+	ext, ok := buildEquityExtraction(pdf, sections, parseEquityDetails(lines), periodStart, periodEnd, facts)
 	if !ok {
-		return nil, false
-	}
-	company, lastFour, currency := equityHeaderFacts(lines)
-	details := parseEquityDetails(lines)
-
-	ext, ok := buildEquityExtraction(pdf, sections, details, periodStart, periodEnd, company, lastFour, currency)
-	if !ok {
-		return nil, false
+		return nil, &StatementProblem{Code: eqBadRow, Section: 1, Page: sections[0].page}
 	}
 	applyEquityUnvested(lines, periodEnd, ext)
-	return ext, true
+	return ext, nil
+}
+
+// looksLikeEquityStatement keeps bank and brokerage statements, which also
+// print an account summary, on the ordinary path.
+func looksLikeEquityStatement(lines []eqLine) bool {
+	text := strings.ToLower(strings.Join(lineTexts(lines), "\n"))
+	if strings.Contains(text, "opening value") && slices.ContainsFunc(lines, func(l eqLine) bool {
+		return eqStockPattern.MatchString(eqLineText(l))
+	}) {
+		return true
+	}
+	return eqContainsAny(text, "account summary", "statement of account") &&
+		eqContainsAny(text, "summary period", "statement period") &&
+		eqContainsAny(text, "shareworks", "solium", "stockplan connect", "restricted awards", "share units",
+			"long share", "cash awaiting", "summary of stock/shares holdings")
 }
 
 type eqWord struct {
@@ -78,8 +156,34 @@ type eqLine struct {
 	words []eqWord
 }
 
-type eqColumns struct {
-	anchors [8]float64 // entry date, activity, source, cash, shares, price, book, market
+// The columns of an Activity table.
+const (
+	eqEntry = iota
+	eqActivity
+	eqSource
+	eqCash
+	eqShares
+	eqPrice
+	eqBook
+	eqMarket
+	eqKinds
+)
+
+type eqColumn struct {
+	kind    int
+	x, xmax float64
+}
+
+// eqColumns is a printed heading, from left to right.
+type eqColumns []eqColumn
+
+func (c eqColumns) of(kind int) (eqColumn, bool) {
+	for _, col := range c {
+		if col.kind == kind {
+			return col, true
+		}
+	}
+	return eqColumn{}, false
 }
 
 type eqActivityRow struct {
@@ -92,18 +196,41 @@ type eqActivityRow struct {
 }
 
 type eqSection struct {
-	isCash  bool
-	symbol  string
-	name    string
-	rows    []*eqActivityRow
-	opening *eqActivityRow
-	closing *eqActivityRow
+	page     int
+	isCash   bool
+	currency string // of a cash section, when printed
+	symbol   string
+	name     string
+	rows     []*eqActivityRow
+	opening  *eqActivityRow
+	closing  *eqActivityRow
+	// newestFirst is set when the closing value was printed before everything
+	// else, so the section only ends at its opening value.
+	newestFirst bool
 }
 
-var eqDateWord = regexp.MustCompile(`^\d{1,2}-[A-Za-z]{3}-\d{4}$`)
-var eqPeriodPattern = regexp.MustCompile(`(?i)(?:summary|statement) period\s*:\s*(\d{1,2}-[A-Za-z]{3}-\d{4})\s+to\s+(\d{1,2}-[A-Za-z]{3}-\d{4})`)
-var eqAccountPattern = regexp.MustCompile(`(?i)account number\s*:\s*([A-Za-z0-9-]+)`)
-var eqCompanyPattern = regexp.MustCompile(`(?i)company\s*:\s*(.+)$`)
+// complete reports that nothing more can belong to the section. The opening
+// value can be missing when nothing was held before the first change.
+func (s *eqSection) complete() bool {
+	return s.closing != nil && (s.opening != nil || !s.newestFirst)
+}
+
+const (
+	eqNamedDate   = `\d{1,2}[-/ ][A-Za-z]{3,9}\.?[-/ ]\d{4}|[A-Za-z]{3,9}\.? \d{1,2}, ?\d{4}|\d{4}-\d{2}-\d{2}`
+	eqSlashedDate = `\d{1,2}/\d{1,2}/\d{4}`
+)
+
+var (
+	eqDatePattern    = regexp.MustCompile(`^(?:` + eqNamedDate + `|` + eqSlashedDate + `)$`)
+	eqSlashPattern   = regexp.MustCompile(`^(\d{1,2})/(\d{1,2})/(\d{4})$`)
+	eqBrokenDate     = regexp.MustCompile(`^\d{1,2}-[A-Za-z]{3}-$`)
+	eqYear           = regexp.MustCompile(`^\d{4}$`)
+	eqPeriodPattern  = regexp.MustCompile(`(?i)(?:summary|statement) period\s*:?\s*(` + eqNamedDate + `)\s*(?:to|through|-|\x{2013}|\x{2014})\s*(` + eqNamedDate + `)`)
+	eqAccountPattern = regexp.MustCompile(`(?i)account number\s*:\s*([A-Za-z0-9-]+)`)
+	eqCompanyPattern = regexp.MustCompile(`(?i)company\s*:\s*(.+)$`)
+	eqStockPattern   = regexp.MustCompile(`(?i)^(?:stock|fund|security|investment)\s*:\s*(.*)$`)
+	eqContinued      = regexp.MustCompile(`(?i)\s*[-(]?\s*(?:continued|cont\x{27}?d|cont\.)\s*\)?\s*$`)
+)
 
 func cleanEqText(s string) string {
 	s = strings.ReplaceAll(s, "\u200b", "")
@@ -168,28 +295,99 @@ func lineTexts(lines []eqLine) []string {
 	return out
 }
 
-func equityPeriod(lines []eqLine) (time.Time, time.Time, bool) {
-	for _, l := range lines {
-		if m := eqPeriodPattern.FindStringSubmatch(eqLineText(l)); m != nil {
-			start, err1 := parseDate(m[1])
-			end, err2 := parseDate(m[2])
-			if err1 != nil || err2 != nil || start.After(end) {
-				return time.Time{}, time.Time{}, false
-			}
-			return start, end, true
+// eqParseDate reads the date forms these statements print. Dates written only
+// with numbers depend on the order that the whole statement proves.
+func eqParseDate(s string, dayFirst bool) (time.Time, bool) {
+	s = strings.Join(strings.Fields(strings.ReplaceAll(s, ".", "")), " ")
+	if m := eqSlashPattern.FindStringSubmatch(s); m != nil {
+		layout := "1/2/2006"
+		if dayFirst {
+			layout = "2/1/2006"
+		}
+		t, err := time.Parse(layout, s)
+		return t, err == nil
+	}
+	for _, layout := range []string{"2-Jan-2006", "2-January-2006", "2 Jan 2006", "2 January 2006", "2/Jan/2006", "Jan 2, 2006", "January 2, 2006", time.DateOnly} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
 		}
 	}
-	return time.Time{}, time.Time{}, false
+	return time.Time{}, false
 }
 
-func equityHeaderFacts(lines []eqLine) (company, lastFour, currency string) {
-	currency = "USD"
+// eqSlashOrder finds out whether 03/04/2025 is in March or April from any date
+// in the statement that can be only one of them.
+func eqSlashOrder(lines []eqLine) (dayFirst, known bool) {
+	first, second := false, false
+	for _, l := range lines {
+		for _, w := range l.words {
+			if m := eqSlashPattern.FindStringSubmatch(w.text); m != nil {
+				first = first || len(m[1]) == 2 && m[1] > "12"
+				second = second || len(m[2]) == 2 && m[2] > "12"
+			}
+		}
+	}
+	return first, first != second
+}
+
+// equityPeriod reads the printed period. Without one, the opening and closing
+// values carry the same two dates.
+func equityPeriod(lines []eqLine, sections []*eqSection) (start, end time.Time) {
+	for i, l := range lines {
+		text := eqLineText(l)
+		if i+1 < len(lines) && lines[i+1].page == l.page {
+			text += " " + eqLineText(lines[i+1])
+		}
+		if m := eqPeriodPattern.FindStringSubmatch(text); m != nil {
+			from, ok1 := eqParseDate(m[1], false)
+			to, ok2 := eqParseDate(m[2], false)
+			if ok1 && ok2 && !from.After(to) {
+				return from, to
+			}
+		}
+	}
+	for _, s := range sections {
+		rows := append([]*eqActivityRow{s.closing}, s.rows...)
+		if s.opening != nil {
+			rows = append(rows, s.opening)
+		}
+		for _, r := range rows {
+			if start.IsZero() || r.date.Before(start) {
+				start = r.date
+			}
+		}
+		if s.closing.date.After(end) {
+			end = s.closing.date
+		}
+	}
+	return start, end
+}
+
+type eqFacts struct{ company, lastFour, currency string }
+
+var eqCurrencyNames = []struct{ code, names string }{
+	{"USD", "us dollar|u.s. dollar|united states dollar"}, {"CAD", "canadian dollar"}, {"AUD", "australian dollar"},
+	{"SGD", "singapore dollar"}, {"HKD", "hong kong dollar"}, {"EUR", "euro"}, {"GBP", "british pound|pounds sterling|pound sterling"},
+	{"CHF", "swiss franc"}, {"JPY", "japanese yen"}, {"INR", "indian rupee"}, {"SEK", "swedish kron"}, {"DKK", "danish kron"}, {"NOK", "norwegian kron"},
+}
+
+func eqStatedCurrency(low string) string {
+	for _, c := range eqCurrencyNames {
+		if eqContainsAny(low, strings.Split(c.names, "|")...) || slices.Contains(eqTokens(low), strings.ToLower(c.code)) {
+			return c.code
+		}
+	}
+	return ""
+}
+
+func equityHeaderFacts(lines []eqLine) eqFacts {
+	facts := eqFacts{currency: "USD"}
 	for _, l := range lines {
 		text := eqLineText(l)
-		if m := eqCompanyPattern.FindStringSubmatch(text); m != nil && company == "" {
-			company = strings.TrimSpace(m[1])
+		if m := eqCompanyPattern.FindStringSubmatch(text); m != nil && facts.company == "" {
+			facts.company = strings.TrimSpace(m[1])
 		}
-		if m := eqAccountPattern.FindStringSubmatch(text); m != nil && lastFour == "" {
+		if m := eqAccountPattern.FindStringSubmatch(text); m != nil && facts.lastFour == "" {
 			var digits []rune
 			for _, r := range m[1] {
 				if r >= '0' && r <= '9' {
@@ -199,230 +397,361 @@ func equityHeaderFacts(lines []eqLine) (company, lastFour, currency string) {
 			if len(digits) > 4 {
 				digits = digits[len(digits)-4:]
 			}
-			lastFour = string(digits)
+			facts.lastFour = string(digits)
 		}
-		low := strings.ToLower(text)
-		if strings.Contains(low, "all currencies are in") {
-			switch {
-			case strings.Contains(low, "us dollars"), strings.Contains(low, "usd"):
-				currency = "USD"
-			case strings.Contains(low, "canadian dollars"), strings.Contains(low, "cad"):
-				currency = "CAD"
-			case strings.Contains(low, "euros"), strings.Contains(low, "eur"):
-				currency = "EUR"
-			case strings.Contains(low, "gbp"), strings.Contains(low, "british pounds"):
-				currency = "GBP"
-			}
+		if low := strings.ToLower(text); strings.Contains(low, "all currencies are in") {
+			facts.currency = eqStatedCurrency(low)
 		}
 	}
-	return company, lastFour, currency
+	return facts
 }
 
+var eqHeadingWords = map[string]bool{
+	"entry": true, "date": true, "activity": true, "source": true, "cash": true, "number": true, "of": true,
+	"shares": true, "share": true, "unit": true, "units": true, "quantity": true, "price": true, "per": true,
+	"book": true, "cost": true, "value": true, "market": true, "amount": true, "type": true, "the": true, "usd": true, "$": true,
+}
+
+func eqHeadingWord(w eqWord) string { return strings.ToLower(strings.Trim(w.text, ":*()")) }
+
+// eqHeadingLine reports a line made only of words that column headings use.
+func eqHeadingLine(l eqLine) bool {
+	for _, w := range l.words {
+		if !eqHeadingWords[eqHeadingWord(w)] {
+			return false
+		}
+	}
+	return len(l.words) > 0
+}
+
+// headerColumns reads the column headings of an Activity table at line i. A
+// heading of two words can wrap below the main line, or around it when the
+// cells are centered. Source, price, book and market value can be absent.
 func headerColumns(lines []eqLine, i int) (eqColumns, bool) {
-	var c eqColumns
-	words := slices.Clone(lines[i].words)
-	low := strings.ToLower(eqLineText(lines[i]))
-	if !strings.Contains(low, "entry") || !strings.Contains(low, "activity") || !strings.Contains(low, "source") || !strings.Contains(low, "cash") {
-		return c, false
-	}
-	// A wrapped header can put "Shares"/"Value" on the next visual line.
-	for j := i + 1; j < len(lines) && j <= i+2; j++ {
-		next := lines[j]
-		if next.page != lines[i].page {
-			break
-		}
-		if len(next.words) == 0 {
-			continue
-		}
-		if eqDateWord.MatchString(next.words[0].text) {
-			break
-		}
-		text := strings.ToLower(eqLineText(next))
-		if strings.HasPrefix(text, "stock:") || strings.HasPrefix(text, "all currencies") || strings.Contains(text, "opening value") || strings.Contains(text, "closing value") {
-			break
-		}
-		joined := strings.ToLower(eqLineText(next))
-		if strings.ContainsAny(joined, "0123456789$") || strings.HasPrefix(joined, "page ") {
-			break
-		}
-		words = append(words, next.words...)
-	}
-	find := func(names ...string) float64 {
-		for _, name := range names {
-			for _, w := range words {
-				if strings.ToLower(strings.Trim(w.text, ":")) == name {
-					return w.x
-				}
-			}
-		}
-		return math.NaN()
-	}
-	entry := find("entry", "entry date", "date")
-	activity := find("activity")
-	source := find("source")
-	cash := find("cash")
-	shares := find("number")
-	if math.IsNaN(shares) {
-		shares = find("shares")
-	}
-	price := find("share")
-	if math.IsNaN(price) {
-		price = find("price")
-	}
-	book := find("book")
-	market := find("market")
-	anchors := []float64{entry, activity, source, cash, shares, price, book, market}
-	for k, v := range anchors {
-		if math.IsNaN(v) {
-			return c, false
-		}
-		if k > 0 && v <= anchors[k-1] {
-			return c, false
-		}
-		c.anchors[k] = v
-	}
-	return c, true
-}
-
-// eqColumnOf places a word in the column whose header starts at or before it.
-// Right-aligned numbers start inside their column; a value wider than its
-// column can start slightly left of the header, in which case the header lies
-// inside the word's own width.
-func eqColumnOf(w eqWord, anchors [8]float64) int {
-	// A word that starts at its column's header is left aligned there.
-	for k, a := range anchors {
-		if math.Abs(w.x-a) <= 2 {
-			return k
-		}
-	}
-	// A cell wider than its column can start left of its header; the header
-	// then lies inside the word.
-	for k, a := range anchors {
-		if w.x < a-2 && a <= w.xmax {
-			return k
-		}
-	}
-	if w.x < anchors[0]-2 {
-		nearest, best := 0, math.Abs(w.x-anchors[0])
-		for k := 1; k < len(anchors); k++ {
-			if d := math.Abs(w.x - anchors[k]); d < best {
-				nearest, best = k, d
-			}
-		}
-		return nearest
-	}
-	col := 0
-	for k, a := range anchors {
-		if w.x+2 >= a {
-			col = k
-		} else {
-			break
-		}
-	}
-	return col
-}
-
-func parseOptEqAmount(s string) (*decimal.Decimal, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" || s == "-" || s == "--" || s == "—" {
-		return nil, true
-	}
-	upper := strings.ToUpper(s)
-	if strings.HasSuffix(upper, " USD") {
-		s = strings.TrimSpace(s[:len(s)-4])
-	}
-	d, err := parseAmount(s)
-	if err != nil {
+	if !eqHeadingLine(lines[i]) {
 		return nil, false
 	}
-	return &d, true
-}
-
-func parseEquitySections(lines []eqLine) ([]*eqSection, bool) {
-	var sections []*eqSection
+	words := slices.Clone(lines[i].words)
+	has := func(name string) bool {
+		return slices.ContainsFunc(lines[i].words, func(w eqWord) bool { return eqHeadingWord(w) == name })
+	}
+	if !has("activity") || !has("cash") {
+		return nil, false
+	}
+	for j := i + 1; j < len(lines) && j <= i+2 && lines[j].page == lines[i].page && eqHeadingLine(lines[j]); j++ {
+		words = append(words, lines[j].words...)
+	}
+	if i > 0 && lines[i-1].page == lines[i].page && eqHeadingLine(lines[i-1]) {
+		words = append(words, lines[i-1].words...)
+	}
+	// The first name that is printed wins. A name on the main line comes first.
+	find := func(names ...string) (eqWord, bool) {
+		for _, name := range names {
+			for _, w := range words {
+				if eqHeadingWord(w) == name {
+					return w, true
+				}
+			}
+		}
+		return eqWord{}, false
+	}
 	var cols eqColumns
-	haveCols := false
-	var current *eqSection
-	var prev *eqActivityRow
-	currentClosed := false
-
-	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		text := eqLineText(line)
-		low := strings.ToLower(text)
-		if c, ok := headerColumns(lines, i); ok {
-			cols, haveCols = c, true
-			prev = nil
-			if currentClosed {
-				current, currentClosed = nil, false
-			}
-			continue
-		}
-		if strings.HasPrefix(low, "stock:") {
-			if !haveCols {
-				continue
-			}
-			rest := strings.TrimSpace(text[len("stock:"):])
-			sec, ok := newEqSection(rest)
-			if !ok {
-				return nil, false
-			}
-			if current != nil && !currentClosed {
-				// A page break can repeat the Stock line of the open section.
-				if current.isCash == sec.isCash && current.symbol == sec.symbol {
-					prev = nil
-					continue
-				}
-				return nil, false
-			}
-			sections = append(sections, sec)
-			current, currentClosed, prev = sec, false, nil
-			continue
-		}
-		if current == nil || currentClosed || !haveCols {
-			continue
-		}
-		if eqDateWord.MatchString(line.words[0].text) {
-			row, ok := parseEqActivityRow(line, cols)
-			if !ok {
-				return nil, false
-			}
-			act := eqActivityKey(row.activity)
-			switch act {
-			case "opening value":
-				if current.opening != nil || len(current.rows) != 0 {
-					return nil, false
-				}
-				current.opening = row
-				prev = nil
-			case "closing value":
-				if current.closing != nil || current.opening == nil {
-					return nil, false
-				}
-				current.closing = row
-				currentClosed = true
-				prev = nil
-			default:
-				if current.opening == nil {
-					return nil, false
-				}
-				current.rows = append(current.rows, row)
-				prev = row
-			}
-			continue
-		}
-		// A wrapped activity name (e.g. "IRS Nonresident Alien" then
-		// "Withholding") belongs to the previous row, never a new row.
-		if prev != nil && isEqContinuation(line, cols, text) {
-			prev.activity = strings.TrimSpace(prev.activity + " " + text)
+	for kind, names := range [eqKinds][]string{
+		eqEntry: {"entry", "date"}, eqActivity: {"activity"}, eqSource: {"source"}, eqCash: {"cash"},
+		eqShares: {"number", "shares", "units", "quantity"}, eqPrice: {"share", "unit", "price"},
+		eqBook: {"book", "cost"}, eqMarket: {"market"},
+	} {
+		if w, ok := find(names...); ok {
+			cols = append(cols, eqColumn{kind: kind, x: w.x, xmax: w.xmax})
 		}
 	}
-	for _, s := range sections {
-		if s.opening == nil || s.closing == nil {
+	for _, kind := range []int{eqEntry, eqShares} {
+		if _, ok := cols.of(kind); !ok {
 			return nil, false
 		}
 	}
-	return sections, true
+	if len(cols) < 5 {
+		return nil, false
+	}
+	sort.SliceStable(cols, func(a, b int) bool { return cols[a].x < cols[b].x })
+	for k := 1; k < len(cols); k++ {
+		if cols[k].x <= cols[k-1].x+2 {
+			return nil, false
+		}
+	}
+	// The rest of a heading, such as "Price" after "Share", widens its column.
+	for _, w := range words {
+		for k := range cols {
+			if w.x >= cols[k].x-2 && (k == len(cols)-1 || w.x < cols[k+1].x-2) {
+				cols[k].xmax = max(cols[k].xmax, w.xmax)
+			}
+		}
+	}
+	return cols, true
+}
+
+// eqPlacement finds the column a printed word belongs to.
+type eqPlacement func(w eqWord, cols eqColumns) int
+
+// eqByStart places a word in the column whose heading starts at or before it.
+// Right-aligned numbers start inside their column; a value wider than its
+// column can start slightly left of the heading, in which case the heading
+// lies inside the word's own width.
+func eqByStart(w eqWord, cols eqColumns) int {
+	// A word that starts at its column's heading is left aligned there.
+	for _, c := range cols {
+		if math.Abs(w.x-c.x) <= 2 {
+			return c.kind
+		}
+	}
+	for _, c := range cols {
+		if w.x < c.x-2 && c.x <= w.xmax {
+			return c.kind
+		}
+	}
+	at := cols[0]
+	for _, c := range cols {
+		if w.x+2 >= c.x {
+			at = c
+		}
+	}
+	return at.kind
+}
+
+// eqByOverlap places a number under the heading that it overlaps most, or else
+// under the nearest one. Text still flows to the right from its heading.
+func eqByOverlap(w eqWord, cols eqColumns) int {
+	if !strings.ContainsAny(w.text, "0123456789") || eqDatePattern.MatchString(w.text) {
+		return eqByStart(w, cols)
+	}
+	best, gap := cols[0].kind, math.Inf(1)
+	for _, c := range cols {
+		if d := max(c.x, w.x) - min(c.xmax, w.xmax); d < gap {
+			best, gap = c.kind, d
+		}
+	}
+	return best
+}
+
+var eqCurrencyMark = regexp.MustCompile(`^(US|C|CA|CAD|A|AU|S|HK)?\$|^([A-Z]{3})\b|\b([A-Z]{3})$|[€£¥₹]`)
+
+// eqCell reads one amount and the currency printed next to it. An empty cell
+// is nil. A bare dollar sign names no currency.
+func eqCell(s string) (amount *decimal.Decimal, currency string, ok bool) {
+	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "*"))
+	s = strings.NewReplacer("\u2212", "-", "\u2013", "-", "\u2014", "-").Replace(s)
+	if s == "" || strings.Trim(s, "- $") == "" {
+		return nil, "", true
+	}
+	switch mark := eqCurrencyMark.FindString(s); mark {
+	case "", "$":
+	case "US$":
+		currency = "USD"
+	case "C$", "CA$", "CAD$":
+		currency = "CAD"
+	case "A$", "AU$":
+		currency = "AUD"
+	case "S$":
+		currency = "SGD"
+	case "HK$":
+		currency = "HKD"
+	case "€":
+		currency = "EUR"
+	case "£":
+		currency = "GBP"
+	case "¥":
+		currency = "JPY"
+	case "₹":
+		currency = "INR"
+	default:
+		currency = mark
+	}
+	s = strings.TrimSpace(eqCurrencyMark.ReplaceAllString(s, ""))
+	s = strings.TrimSpace(eqCurrencyMark.ReplaceAllString(s, ""))
+	s = strings.NewReplacer("$", "", " ", "").Replace(s)
+	if n := len(s); n > 1 && s[n-1] == '-' {
+		s = "-" + s[:n-1]
+	}
+	d, err := parseAmount(s)
+	if err != nil {
+		return nil, "", false
+	}
+	return &d, currency, true
+}
+
+type eqReader struct {
+	lines      []eqLine
+	place      eqPlacement
+	dayFirst   bool
+	slashKnown bool
+	currency   string
+	cols       eqColumns
+}
+
+// entryDate is the text of the Entry Date cell when it is a date.
+func (r *eqReader) entryDate(i int) string {
+	var parts []string
+	for _, w := range r.lines[i].words {
+		if r.place(w, r.cols) == eqEntry {
+			parts = append(parts, w.text)
+		}
+	}
+	text := strings.Join(parts, " ")
+	// A narrow column breaks "01-Jan-2025" after its hyphen.
+	if eqBrokenDate.MatchString(text) && i+1 < len(r.lines) && r.lines[i+1].page == r.lines[i].page {
+		if next := r.lines[i+1].words[0]; eqYear.MatchString(next.text) && r.place(next, r.cols) == eqEntry {
+			text += next.text
+		}
+	}
+	if eqDatePattern.MatchString(text) {
+		return text
+	}
+	return ""
+}
+
+func (r *eqReader) row(i int, dateText string) (*eqActivityRow, string) {
+	if eqSlashPattern.MatchString(dateText) && !r.slashKnown {
+		return nil, eqBadDates
+	}
+	date, ok := eqParseDate(dateText, r.dayFirst)
+	if !ok {
+		return nil, eqBadRow
+	}
+	var cells [eqKinds]string
+	for _, w := range r.lines[i].words {
+		k := r.place(w, r.cols)
+		cells[k] = strings.TrimSpace(cells[k] + " " + w.text)
+	}
+	row := &eqActivityRow{date: date, activity: cells[eqActivity]}
+	var currency [eqKinds]string
+	for kind, to := range map[int]**decimal.Decimal{eqCash: &row.cash, eqShares: &row.shares, eqPrice: &row.price, eqMarket: &row.market} {
+		if *to, currency[kind], ok = eqCell(cells[kind]); !ok {
+			return nil, eqBadRow
+		}
+	}
+	if strings.ContainsAny(cells[eqShares], "$€£¥₹") {
+		return nil, eqBadRow
+	}
+	foreign := func(kind int) bool {
+		return currency[kind] != "" && r.currency != "" && currency[kind] != r.currency
+	}
+	if foreign(eqCash) && !eqAmount(row.cash).IsZero() {
+		return nil, eqCurrencies
+	}
+	if foreign(eqPrice) || foreign(eqMarket) {
+		// Prices are only shown; one in another currency would mislead.
+		row.price, row.market = nil, nil
+	}
+	return row, ""
+}
+
+// sections reads every Activity section in printed order.
+func (r *eqReader) sections() ([]*eqSection, *StatementProblem) {
+	var sections []*eqSection
+	var current *eqSection
+	var last *eqActivityRow // whose activity name can go on in the next line
+	var lastLine eqLine
+	above := "" // the start of an activity name printed above its own row
+	sawLabel := false
+	fail := func(code string) ([]*eqSection, *StatementProblem) {
+		return nil, &StatementProblem{Code: code, Section: len(sections), Page: current.page}
+	}
+	done := func() bool { return current == nil || current.complete() }
+
+	for i, line := range r.lines {
+		text := eqLineText(line)
+		if cols, ok := headerColumns(r.lines, i); ok {
+			r.cols, last, above = cols, nil, ""
+			if done() {
+				current = nil
+			}
+			continue
+		}
+		if m := eqStockPattern.FindStringSubmatch(text); m != nil {
+			sawLabel = true
+			if r.cols == nil {
+				continue
+			}
+			sec, ok := newEqSection(eqContinued.ReplaceAllString(m[1], ""))
+			if !ok {
+				continue
+			}
+			last, above = nil, ""
+			if !done() {
+				// A page break can repeat the label of the open section.
+				if current.isCash == sec.isCash && current.symbol == sec.symbol && current.currency == sec.currency {
+					continue
+				}
+				return fail(eqNoClosing)
+			}
+			sec.page = line.page
+			sections = append(sections, sec)
+			current = sec
+			continue
+		}
+		if done() || r.cols == nil {
+			continue
+		}
+		if dateText := r.entryDate(i); dateText != "" {
+			row, code := r.row(i, dateText)
+			if code != "" {
+				return fail(code)
+			}
+			row.activity = strings.TrimSpace(above + " " + row.activity)
+			above = ""
+			switch act := eqActivityKey(row.activity); {
+			case eqHasPrefix(act, "opening", "beginning"):
+				if current.opening != nil {
+					return fail(eqNoClosing)
+				}
+				current.opening, last = row, nil
+			case eqHasPrefix(act, "closing", "ending"):
+				if current.closing != nil {
+					return fail(eqBadRow)
+				}
+				current.newestFirst = current.opening == nil && len(current.rows) == 0
+				current.closing, last = row, nil
+			default:
+				current.rows = append(current.rows, row)
+				last, lastLine = row, line
+			}
+			continue
+		}
+		if r.hasAmount(line) {
+			// Skipping a line with an amount could hide two changes that
+			// cancel out, and the section would still add up.
+			return fail(eqBadRow)
+		}
+		if !r.continues(line, text) {
+			continue
+		}
+		// A name can wrap below its row, or around it when cells are centered.
+		if i+1 < len(r.lines) && r.lines[i+1].page == line.page && r.entryDate(i+1) != "" &&
+			(last == nil || lastLine.page != line.page || r.lines[i+1].y-line.y < (line.y-lastLine.y)*0.75) {
+			above = text
+		} else if last != nil && lastLine.page == line.page && line.y-lastLine.y <= 24 {
+			last.activity = strings.TrimSpace(last.activity + " " + text)
+			lastLine = line
+		}
+	}
+	if len(sections) == 0 {
+		if sawLabel && slices.ContainsFunc(r.lines, func(l eqLine) bool {
+			return strings.Contains(strings.ToLower(eqLineText(l)), "opening value")
+		}) {
+			return nil, &StatementProblem{Code: eqBadColumns}
+		}
+		return nil, &StatementProblem{Code: eqNoActivity}
+	}
+	for k, s := range sections {
+		if s.closing == nil {
+			return nil, &StatementProblem{Code: eqNoClosing, Section: k + 1, Page: s.page}
+		}
+	}
+	return sections, nil
+}
+
+func eqHasPrefix(s string, prefixes ...string) bool {
+	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(s, p) })
 }
 
 var eqTickerInParens = regexp.MustCompile(`\(([A-Za-z0-9.\-]{1,32})\)\s*$`)
@@ -450,6 +779,8 @@ func SymbolFromName(name string) string {
 	return sym
 }
 
+var eqCashLabel = regexp.MustCompile(`(?i)^cash(?:\s*-?\s*\(?([a-z]{3})\)?)?$`)
+
 // newEqSection reads a printed "Stock: <name or ticker> - <exchange>" label. A
 // ticker in parentheses is the symbol; any other label is kept as the name.
 func newEqSection(label string) (*eqSection, bool) {
@@ -465,8 +796,8 @@ func newEqSection(label string) (*eqSection, bool) {
 		return nil, false
 	}
 	sec := &eqSection{}
-	if strings.HasPrefix(strings.ToLower(rest), "cash") {
-		sec.isCash = true
+	if m := eqCashLabel.FindStringSubmatch(rest); m != nil {
+		sec.isCash, sec.currency = true, strings.ToUpper(m[1])
 		return sec, true
 	}
 	name := strings.TrimSpace(head)
@@ -495,83 +826,32 @@ func eqActivityKey(activity string) string {
 	return s
 }
 
-func parseEqActivityRow(line eqLine, cols eqColumns) (*eqActivityRow, bool) {
-	cells := make([][]string, 8)
-	for _, w := range line.words {
-		k := eqColumnOf(w, cols.anchors)
-		cells[k] = append(cells[k], w.text)
-	}
-	dateText := strings.TrimSpace(strings.Join(cells[0], " "))
-	if !eqDateWord.MatchString(dateText) {
-		// Try the first date-shaped word in the entry column.
-		found := ""
-		for _, w := range line.words {
-			if eqColumnOf(w, cols.anchors) == 0 && eqDateWord.MatchString(w.text) {
-				found = w.text
-				break
-			}
-		}
-		if found == "" {
-			return nil, false
-		}
-		dateText = found
-	}
-	date, err := parseDate(dateText)
-	if err != nil {
-		return nil, false
-	}
-	activity := strings.TrimSpace(strings.Join(cells[1], " "))
-	if activity == "" {
-		return nil, false
-	}
-	cash, ok := parseOptEqAmount(strings.Join(cells[3], " "))
-	if !ok {
-		return nil, false
-	}
-	shares, ok := parseOptEqAmount(strings.Join(cells[4], " "))
-	if !ok {
-		return nil, false
-	}
-	price, ok := parseOptEqAmount(strings.Join(cells[5], " "))
-	if !ok {
-		return nil, false
-	}
-	market, ok := parseOptEqAmount(strings.Join(cells[7], " "))
-	if !ok {
-		return nil, false
-	}
-	return &eqActivityRow{
-		date: date, activity: activity, cash: cash, shares: shares,
-		price: price, market: market,
-	}, true
+var eqPrintedAmount = regexp.MustCompile(`^[-($]*[0-9][0-9,]*\.[0-9]{2,}\)?$`)
+
+// hasAmount reports an amount in the Cash or Number of Shares column.
+func (r *eqReader) hasAmount(line eqLine) bool {
+	return slices.ContainsFunc(line.words, func(w eqWord) bool {
+		k := r.place(w, r.cols)
+		return (k == eqCash || k == eqShares) && eqPrintedAmount.MatchString(w.text)
+	})
 }
 
-func isEqContinuation(line eqLine, cols eqColumns, text string) bool {
+// continues reports a line that can only be the rest of an activity name.
+func (r *eqReader) continues(line eqLine, text string) bool {
 	low := strings.ToLower(strings.TrimSpace(text))
-	if low == "" || len(line.words) > 6 {
+	if low == "" || len(line.words) > 6 || strings.ContainsAny(low, "0123456789$") {
 		return false
 	}
-	for _, r := range low {
-		if unicode.IsDigit(r) || r == '$' {
+	for _, w := range line.words {
+		if k := r.place(w, r.cols); k != eqActivity && k != eqSource {
 			return false
 		}
 	}
-	if line.words[0].x >= cols.anchors[2]-2 {
-		return false
-	}
-	for _, prefix := range []string{
-		"all currencies", "page ", "withdrawal on", "proceeds", "gross ", "net proceeds",
-		"description", "value", "this ", "stock:", "activity", "entry date", "summary",
-		"plan ", "share units", "release", "grant ", "number of", "market price", "quantity",
-		"tax information", "total ", "federal tax", "foreign tax", "wire ", "fee ", "state tax",
-		"*", "savings plan", "source of money", "settlement date", "delivery method", "reference number",
-		"transaction type", "stock", "cash -", "market value",
-	} {
-		if strings.HasPrefix(low, prefix) {
-			return false
-		}
-	}
-	return true
+	return !eqHasPrefix(low, "all currencies", "page ", "withdrawal on", "proceeds", "gross ", "net proceeds",
+		"description", "value", "this ", "activity", "entry date", "summary", "plan ", "share units", "grant ",
+		"number of", "market price", "quantity", "tax information", "total ", "wire ", "*", "savings plan",
+		"source of money", "settlement date", "delivery method", "reference number", "transaction type",
+		"cash -", "market value")
 }
 
 func eqAmount(p *decimal.Decimal) decimal.Decimal {
@@ -581,39 +861,67 @@ func eqAmount(p *decimal.Decimal) decimal.Decimal {
 	return *p
 }
 
-func reconcileEquitySections(sections []*eqSection) bool {
-	transactions := 0
-	for _, s := range sections {
-		if s.opening == nil || s.closing == nil {
-			return false
-		}
-		openShares, closeShares := eqAmount(s.opening.shares), eqAmount(s.closing.shares)
-		openCash, closeCash := eqAmount(s.opening.cash), eqAmount(s.closing.cash)
-		if openShares.IsNegative() || closeShares.IsNegative() {
-			return false
-		}
-		sumShares, sumCash := decimal.Zero, decimal.Zero
-		for _, r := range s.rows {
-			sumShares = sumShares.Add(eqAmount(r.shares))
-			sumCash = sumCash.Add(eqAmount(r.cash))
-			if !eqAmount(r.shares).IsZero() || !eqAmount(r.cash).IsZero() {
-				transactions++
-			}
-		}
-		if !openShares.Add(sumShares).Equal(closeShares) {
-			return false
-		}
-		if !openCash.Add(sumCash).Equal(closeCash) {
-			return false
-		}
-		if s.isCash && (!openShares.IsZero() || !closeShares.IsZero()) {
-			return false
-		}
-		if !s.isCash && closeShares.IsNegative() {
-			return false
-		}
+// eqValueAgrees checks a balance against its own market value. A section
+// without changes adds up even when its numbers were read from the wrong
+// columns, so there the printed value has to confirm them.
+func eqValueAgrees(r *eqActivityRow) bool {
+	if r.market == nil {
+		return true
 	}
-	return transactions > 0
+	shares, cash := eqAmount(r.shares), eqAmount(r.cash)
+	if shares.IsZero() || r.price == nil {
+		return r.market.IsZero() || !shares.IsZero() || !cash.IsZero()
+	}
+	// The price is printed rounded to cents.
+	value := shares.Mul(*r.price)
+	slack := shares.Mul(decimal.RequireFromString("0.01")).Add(decimal.NewFromInt(1))
+	return r.market.Sub(value).Abs().LessThanOrEqual(slack) || r.market.Sub(value).Sub(cash).Abs().LessThanOrEqual(slack)
+}
+
+// reconcileEquitySections checks that the shares and the cash of every section
+// add up exactly from the opening to the closing value. An empty cash section
+// in another currency says nothing and is left out.
+func reconcileEquitySections(sections []*eqSection, currency string) ([]*eqSection, *StatementProblem) {
+	var kept []*eqSection
+	for k, s := range sections {
+		shares, cash := decimal.Zero, decimal.Zero
+		moved := false
+		if s.opening != nil {
+			shares, cash = eqAmount(s.opening.shares), eqAmount(s.opening.cash)
+		}
+		if shares.IsNegative() || eqAmount(s.closing.shares).IsNegative() {
+			return nil, &StatementProblem{Code: eqSharesDiffer, Section: k + 1, Page: s.page}
+		}
+		empty := cash.IsZero() && eqAmount(s.closing.cash).IsZero()
+		for _, r := range s.rows {
+			shares = shares.Add(eqAmount(r.shares))
+			cash = cash.Add(eqAmount(r.cash))
+			moved = moved || !eqAmount(r.shares).IsZero() || !eqAmount(r.cash).IsZero()
+		}
+		if !shares.Equal(eqAmount(s.closing.shares)) || s.isCash && !eqAmount(s.closing.shares).IsZero() {
+			return nil, &StatementProblem{Code: eqSharesDiffer, Section: k + 1, Page: s.page}
+		}
+		if !cash.Equal(eqAmount(s.closing.cash)) {
+			return nil, &StatementProblem{Code: eqCashDiffers, Section: k + 1, Page: s.page}
+		}
+		if s.opening == nil && !moved {
+			return nil, &StatementProblem{Code: eqBadRow, Section: k + 1, Page: s.page}
+		}
+		if !moved && (!eqValueAgrees(s.opening) || !eqValueAgrees(s.closing)) {
+			return nil, &StatementProblem{Code: eqBadColumns}
+		}
+		if s.isCash && s.currency != "" && currency != "" && s.currency != currency {
+			if moved || !empty {
+				return nil, &StatementProblem{Code: eqCurrencies, Section: k + 1, Page: s.page}
+			}
+			continue
+		}
+		kept = append(kept, s)
+	}
+	if len(kept) == 0 {
+		return nil, &StatementProblem{Code: eqNoActivity}
+	}
+	return kept, nil
 }
 
 // detailByRef is what a Release detail block says about the matching
@@ -794,66 +1102,25 @@ func eqTokens(s string) []string {
 	})
 }
 
-func eqHasTokenPrefix(s string, prefixes ...string) bool {
-	for _, tok := range eqTokens(s) {
-		for _, p := range prefixes {
-			if strings.HasPrefix(tok, p) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
+// eqBuildShareRow books a change in shares. Its signs say what it was: shares
+// in for cash out is a purchase, shares out for cash in is a sale. Everything
+// else moves shares in or out without a price, whatever the employer calls it.
 func eqBuildShareRow(line int, sec *eqSection, row *eqActivityRow, desc string) (ParsedRow, bool) {
-	act := eqActivityKey(row.activity)
-	shares := eqAmount(row.shares)
-	cash := eqAmount(row.cash)
-	kind := ""
-	switch {
-	case eqHasTokenPrefix(act, "reinvest", "buy", "bought", "purchase"):
-		if !cash.IsZero() {
-			if cash.IsNegative() && shares.IsPositive() {
-				kind = "buy"
-			} else {
-				return ParsedRow{}, false
-			}
-		} else if shares.IsPositive() {
-			// An ESPP or payroll purchase has no account cash movement.
-			kind = "transfer"
-		} else {
-			return ParsedRow{}, false
-		}
-	case eqHasTokenPrefix(act, "sale", "sold", "sell"):
-		if cash.IsPositive() && shares.IsNegative() {
+	shares, cash := eqAmount(row.shares), eqAmount(row.cash)
+	kind, amount, cashText := "transfer", shares, ""
+	if shares.Sign()*cash.Sign() < 0 {
+		kind, amount, cashText = "buy", cash, cash.String()
+		if shares.IsNegative() {
 			kind = "sell"
-		} else {
-			return ParsedRow{}, false
 		}
-	case eqHasTokenPrefix(act, "release", "vest", "transfer", "deposit", "withdrawal", "issued", "award") ||
-		strings.Contains(act, "distribution of shares"):
-		kind = "transfer"
-	default:
-		return ParsedRow{}, false
 	}
-	symbol := sec.symbol
 	name := sec.name
 	if name == "" {
-		name = symbol
+		name = sec.symbol
 	}
 	desc = describeWithAsset(desc, name)
-	var r ParsedRow
-	switch kind {
-	case "buy":
-		r = NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
-		r = WithActivity(r, "buy", symbol, "equity", shares.String(), cash.String(), desc)
-	case "sell":
-		r = NewRow(line, row.date.Format(time.DateOnly), cash.String(), desc, 1.0)
-		r = WithActivity(r, "sell", symbol, "equity", shares.String(), cash.String(), desc)
-	default:
-		r = NewRow(line, row.date.Format(time.DateOnly), shares.String(), desc, 1.0)
-		r = WithActivity(r, "transfer", symbol, "equity", shares.String(), "", desc)
-	}
+	r := NewRow(line, row.date.Format(time.DateOnly), amount.String(), desc, 1.0)
+	r = WithActivity(r, kind, sec.symbol, "equity", shares.String(), cashText, desc)
 	return r, r.Valid()
 }
 
@@ -1005,7 +1272,7 @@ func applyEquityUnvested(lines []eqLine, periodEnd time.Time, ext *Extraction) {
 
 func buildEquityExtraction(
 	pdf *PDFAnalysis, sections []*eqSection, details map[string]eqDetail,
-	periodStart, periodEnd time.Time, company, lastFour, currency string,
+	periodStart, periodEnd time.Time, facts eqFacts,
 ) (*Extraction, bool) {
 	withdrawDetails := map[string]eqDetail{}
 	allLines := equityLines(pdf)
@@ -1190,9 +1457,13 @@ func buildEquityExtraction(
 					return nil, false
 				}
 				rows = append(rows, row)
-				continue
+				if shares.Sign()*cash.Sign() <= 0 {
+					continue
+				}
+				// Shares and cash that both came in, or both went out, are two
+				// movements printed on one line.
 			}
-			if paired[r] {
+			if cash.IsZero() || paired[r] {
 				continue
 			}
 			row, ok := eqBuildCashRow(nextLine(), s, r, desc)
@@ -1249,10 +1520,10 @@ func buildEquityExtraction(
 		end = cashCloseDate
 	}
 	meta := &StatementMetadata{
-		Institution:      company,
+		Institution:      facts.company,
 		AccountType:      "brokerage",
-		AccountLastFour:  lastFour,
-		Currency:         currency,
+		AccountLastFour:  facts.lastFour,
+		Currency:         facts.currency,
 		PeriodStart:      start.Format(time.DateOnly),
 		PeriodEnd:        end.Format(time.DateOnly),
 		ClosingDate:      end.Format(time.DateOnly),

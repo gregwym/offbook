@@ -121,7 +121,8 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": res})
 }
 
-// ImportHistory lists an account's committed imports, newest first.
+// ImportHistory lists an account's committed imports, newest first, and next to
+// them the attempts that still run or wait and those that failed.
 func (h *TransactionHandler) ImportHistory(c *gin.Context) {
 	id, ok := importAccount(c)
 	if !ok {
@@ -138,7 +139,12 @@ func (h *TransactionHandler) ImportHistory(c *gin.Context) {
 		h.writeImportError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": entries, "total": len(entries), "active": active})
+	failed, err := h.svc.ListFailedImports(c.Request.Context(), uid, id)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": entries, "total": len(entries), "active": active, "failed": failed})
 }
 
 // ImportJob returns only the session user's own extraction job and, once
@@ -197,6 +203,8 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 //	file    — the statement (required)
 //	consent — must be "true"; the upload is sent to the user's AI provider
 //	allow_duplicate — "true" to extract a document already imported into this account
+//	read_with_ai — "true" to send an equity plan statement that this server
+//	          recognized but could not read; without it nothing is sent
 //
 // Returns an ImportResult preview with a job_id; the client reviews, then POSTs
 // to the commit endpoint. Writes no transactions.
@@ -259,10 +267,11 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 		MIME:     ingestion.MediaType(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
 		Data:     data,
 	}
-	// A recognized equity-plan Account Summary is read locally from the PDF's
-	// text layer: no model, no AI connection and no consent to send. Anything
-	// else falls through to the unchanged AI path below (including its consent).
-	if local, ok, lerr := h.svc.StartLocalStatementExtraction(c.Request.Context(), userID, id, doc, c.PostForm("allow_duplicate") == "true"); lerr != nil {
+	// An equity plan statement is read locally from the PDF's text layer: no
+	// model, no AI connection and no consent to send. When that fails, the owner
+	// decides whether AI gets it. Anything else goes to the AI path below.
+	if local, ok, lerr := h.svc.StartLocalStatementExtraction(c.Request.Context(), userID, id, doc,
+		c.PostForm("allow_duplicate") == "true", c.PostForm("read_with_ai") == "true"); lerr != nil {
 		h.writeImportError(c, lerr)
 		return
 	} else if ok {

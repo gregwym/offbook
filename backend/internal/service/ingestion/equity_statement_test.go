@@ -148,8 +148,8 @@ func eqRowBy(t *testing.T, ext *Extraction, match func(ParsedRow) bool) ParsedRo
 }
 
 func TestEquityStatementReadsActivity(t *testing.T) {
-	ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: eqTestStatementPages()})
-	if !ok {
+	ext, problem := ReadEquityStatement(&PDFAnalysis{Pages: eqTestStatementPages()})
+	if problem != nil {
 		t.Fatal("valid Account Summary was not recognized")
 	}
 	if ext.Source != "pdf" || ext.Statement == nil || ext.Statement.AccountLastFour != "5678" || ext.Statement.Currency != "USD" {
@@ -284,8 +284,8 @@ func TestEquityStatementCashInStockSection(t *testing.T) {
 			eqTestRow(map[int]string{0: "31-Dec-2025", 1: "Closing Value", 3: "$90.00", 4: "10.000000", 5: "$60.00", 6: "$600.00", 7: "$600.00"}),
 		},
 	)
-	ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: pages})
-	if !ok {
+	ext, problem := ReadEquityStatement(&PDFAnalysis{Pages: pages})
+	if problem != nil {
 		t.Fatal("statement with cash left in a stock section was not recognized")
 	}
 	open, close := decimal.Zero, decimal.Zero
@@ -346,8 +346,8 @@ func TestEquityStatementReadsUnvestedShareUnits(t *testing.T) {
 		if len(extra) > 0 {
 			eqAddTextLines(&pages[0], extra...)
 		}
-		ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: pages})
-		if !ok {
+		ext, problem := ReadEquityStatement(&PDFAnalysis{Pages: pages})
+		if problem != nil {
 			t.Fatal("statement with Share Units table was not recognized")
 		}
 		return ext
@@ -394,15 +394,15 @@ func TestEquityStatementReadsUnvestedShareUnits(t *testing.T) {
 		"Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding",
 		"2031-1-RSU-1 $10.00 200 200 0 0",
 	)
-	zero, ok := ReadEquityStatement(&PDFAnalysis{Pages: zeroPages})
-	if !ok || len(zero.Vesting) != 1 || !zero.Vesting[0].UnvestedQuantity.IsZero() {
-		t.Fatalf("printed zero outstanding = %+v ok=%v", zero, ok)
+	zero, problem := ReadEquityStatement(&PDFAnalysis{Pages: zeroPages})
+	if problem != nil || len(zero.Vesting) != 1 || !zero.Vesting[0].UnvestedQuantity.IsZero() {
+		t.Fatalf("printed zero outstanding = %+v problem=%v", zero, problem)
 	}
 
 	// Without the table no vesting split is invented.
 	plainPages := eqTestStatementPages()
-	plain, ok := ReadEquityStatement(&PDFAnalysis{Pages: plainPages})
-	if !ok || len(plain.Vesting) != 0 {
+	plain, problem := ReadEquityStatement(&PDFAnalysis{Pages: plainPages})
+	if problem != nil || len(plain.Vesting) != 0 {
 		t.Fatalf("statement without Share Units table has vesting %+v", plain.Vesting)
 	}
 }
@@ -502,8 +502,8 @@ func TestEquityStatementReadsRealPDF(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AnalyzePDF: %v", err)
 	}
-	ext, ok := ReadEquityStatement(pdf)
-	if !ok {
+	ext, problem := ReadEquityStatement(pdf)
+	if problem != nil {
 		t.Fatalf("real generated Account Summary PDF was not recognized (%d pages)", len(pdf.Pages))
 	}
 	if len(ext.Positions) != 1 || !ext.Positions[0].Quantity.Equal(decimal.RequireFromString("135")) {
@@ -549,8 +549,8 @@ func TestEquityStatementLongHistory(t *testing.T) {
 		)
 		groups = append(groups, page)
 	}
-	ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: eqTestPages(groups...)})
-	if !ok {
+	ext, problem := ReadEquityStatement(&PDFAnalysis{Pages: eqTestPages(groups...)})
+	if problem != nil {
 		t.Fatalf("%d-page Account Summary was not recognized", pages)
 	}
 	if len(ext.Positions) != 1 || !ext.Positions[0].Quantity.Equal(decimal.RequireFromString("80")) {
@@ -583,12 +583,12 @@ func TestEquityStatementFallsBack(t *testing.T) {
 			}
 		}
 	}
-	if ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: broken}); ok || ext != nil {
-		t.Fatalf("mismatched section returned ok=%v ext=%+v, want silent fallback", ok, ext)
+	if ext, problem := ReadEquityStatement(&PDFAnalysis{Pages: broken}); problem == nil || ext != nil {
+		t.Fatalf("mismatched section returned problem=%v ext=%+v, want a problem", problem, ext)
 	}
 
 	// A Statement of Account layout without Activity tables is another format
-	// and falls back to the AI path as well.
+	// and names what is missing.
 	other := eqTestPages([]eqTestLine{
 		{text: "Example Holder Statement of Account"},
 		{text: "Statement Period: 01-Mar-2031 to 31-Aug-2031"},
@@ -598,7 +598,7 @@ func TestEquityStatementFallsBack(t *testing.T) {
 		{text: "Grant Name Market Price At Time Of Grant Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding"},
 		{text: "2031-1-RSU-1 $10.00 200 50 0 150"},
 	})
-	if ext, ok := ReadEquityStatement(&PDFAnalysis{Pages: other}); ok || ext != nil {
-		t.Fatalf("Statement of Account layout returned ok=%v ext=%+v, want fallback", ok, ext)
+	if ext, problem := ReadEquityStatement(&PDFAnalysis{Pages: other}); problem == nil || ext != nil {
+		t.Fatalf("Statement of Account layout returned problem=%v ext=%+v, want a problem", problem, ext)
 	}
 }

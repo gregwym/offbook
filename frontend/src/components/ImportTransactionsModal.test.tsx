@@ -550,6 +550,77 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(formSeen).toMatchObject({ consent: 'true', config_version: 'v1' })
   })
 
+  it('shows the steps from the click and the pages as they are read', async () => {
+    const reading = { ...aiJob({}, 22), status: 'processing', phase: 'extracting', file_name: 'long.pdf', preview: undefined }
+    let phase = 'extracting'
+    let release = () => {}
+    const upload = new Promise<void>((resolve) => { release = resolve })
+    server.use(
+      http.post(`${API}/imports/extract`, async () => {
+        await upload
+        return HttpResponse.json({ data: reading }, { status: 202 })
+      }),
+      http.get(`${API}/imports/22`, () => HttpResponse.json({ data: { ...reading, phase, statement: { processed_pages: 3, page_count: 9 } } })),
+    )
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], 'long.pdf', { type: 'application/pdf' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /Send & preview/ }))
+    // In the heading, which stays in view while the form scrolls.
+    const heading = within(container.querySelector('header')!)
+    expect(await heading.findByRole('list', { name: 'Import progress' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Close' })[0]).toBeDisabled()
+    release()
+    expect(await heading.findByText(/Reading “long.pdf” · 3 of 9 pages… You can close this window/)).toBeVisible()
+    expect(heading.getByText('Read').closest('li')).toHaveAttribute('aria-current', 'step')
+    phase = 'checking'
+    await waitFor(() => expect(heading.getByText('Check').closest('li')).toHaveAttribute('aria-current', 'step'), { timeout: 4000 })
+  })
+
+  it('asks before AI reads an equity plan statement that could not be read here', async () => {
+    const asked: Array<FormDataEntryValue | null> = []
+    server.use(
+      http.post(`${API}/imports/extract`, async ({ request }) => {
+        const form = await request.formData()
+        asked.push(form.get('read_with_ai'))
+        // The duplicate check comes first, and its answer stays given.
+        if (form.get('allow_duplicate') !== 'true') {
+          return HttpResponse.json({ error: 'dup', code: 'DUPLICATE_STATEMENT', prior: { job_id: 1 } }, { status: 409 })
+        }
+        if (form.get('read_with_ai') !== 'true') {
+          return HttpResponse.json({ data: {
+            ...aiJob({}, 23), preview: undefined, status: 'failed', phase: 'failed', dispatch_state: 'not_sent', error_code: 'equity_shares',
+            error_message: 'Offbook could not read this equity plan statement on its own: the shares do not add up. Nothing was sent to AI and nothing was saved.',
+          } })
+        }
+        return HttpResponse.json({ data: aiJob({
+          committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+          total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+          rows: [{ line: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
+        }, 24) })
+      }),
+    )
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], 'plan.pdf', { type: 'application/pdf' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /Send & preview/ }))
+    fireEvent.click(await screen.findByText('Extract again', { selector: 'summary' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Extract again' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/the shares do not add up.*You can have AI read it instead/)
+    expect(screen.getByText('Send to this destination')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Send to AI & preview' }))
+    expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+    expect(asked).toEqual([null, null, 'true'])
+  })
+
+  it('keeps failed attempts in the history with the reason', async () => {
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [], failed: [
+      { ...aiJob({}, 25), preview: undefined, status: 'failed', phase: 'failed', file_name: 'cut.pdf', error_code: 'interrupted', error_message: 'Offbook restarted before this reading finished. Nothing was posted to your ledger.' },
+    ] })))
+    renderModal()
+    expect(await screen.findByText('Could not be read')).toBeVisible()
+    expect(screen.getByText('cut.pdf')).toBeVisible()
+    expect(screen.getByText(/Nothing was posted to your ledger.*Choose the file again/)).toBeVisible()
+  })
+
   it('resumes an active preview from history and discards only that preview', async () => {
     const preview = {
       committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
