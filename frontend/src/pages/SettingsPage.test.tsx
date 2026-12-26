@@ -6,6 +6,7 @@ import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
+import { version } from '../../package.json'
 import { SettingsPage } from './SettingsPage'
 
 import { loadPendingLink } from '../lib/plaidOAuth'
@@ -40,6 +41,17 @@ describe('SettingsPage smoke', () => {
     resetStores()
     window.sessionStorage.clear()
     plaid.open.mockClear()
+  })
+
+  it('names the release and the running build in About, also when the server does not answer', async () => {
+    renderSettings('about')
+    expect(screen.getByText('Version').closest('div')).toHaveTextContent(`Version${version}`)
+    expect(await screen.findByText('test-sha')).toBeVisible()
+    cleanup()
+    server.use(http.get(`${API}/health`, () => HttpResponse.error()))
+    renderSettings('about')
+    expect(await screen.findByText('unknown')).toBeVisible()
+    expect(screen.getByText('Version').closest('div')).toHaveTextContent(`Version${version}`)
   })
 
   it.each(['', 'appearance', 'categories', 'institutions', 'prices', 'ai', 'mcp', 'about'])(
