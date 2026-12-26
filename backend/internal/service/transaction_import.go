@@ -365,7 +365,10 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			rr.Status = ImportDuplicate
 			if prior.TransactionID != nil {
 				rr.Match = *prior.TransactionID
-				used[rr.Match] = true
+				e.TransactionID, e.TotalOf = &rr.Match, prior.TotalOf
+				for _, id := range e.Entries() {
+					used[id] = true
+				}
 			}
 			if prior.Digest != e.Digest {
 				rr.Status, rr.Error = ImportError, "Different extraction for an existing source line"

@@ -42,6 +42,9 @@ type SourceRecord struct {
 	Reason            string `json:"reason,omitempty"`
 	TransactionID     *int64 `json:"transaction_id,omitempty"`
 	CashTransactionID *int64 `json:"cash_transaction_id,omitempty"`
+	// TotalOf lists the entries when the record is the total of several.
+	// TransactionID is one of them.
+	TotalOf []int64 `gorm:"type:jsonb;serializer:json" json:"total_of,omitempty"`
 
 	FirstSeenAt  time.Time  `json:"first_seen_at,omitzero"`
 	LastSeenAt   time.Time  `json:"last_seen_at,omitzero"`
@@ -49,6 +52,18 @@ type SourceRecord struct {
 }
 
 func (SourceRecord) TableName() string { return "source_records" }
+
+// Entries lists what the record stands behind, but for the cash side of a
+// trade.
+func (r SourceRecord) Entries() []int64 {
+	if len(r.TotalOf) > 0 {
+		return r.TotalOf
+	}
+	if r.TransactionID != nil {
+		return []int64{*r.TransactionID}
+	}
+	return nil
+}
 
 const SourcePlaid = "plaid"
 

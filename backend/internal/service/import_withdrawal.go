@@ -65,18 +65,14 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		affected := map[int64]bool{}
 		touched := map[int64]bool{}
 		for _, e := range b.Links {
-			if e.TransactionID == nil {
-				continue
-			}
-			id := *e.TransactionID
-			if e.JobID != nil && *e.JobID == jobID {
-				affected[id] = true
-			} else {
-				preserved[id] = true
+			for _, id := range e.Entries() {
+				if e.JobID != nil && *e.JobID == jobID {
+					affected[id] = true
+				} else {
+					preserved[id] = true
+				}
 			}
 		}
-		// A bank's total keeps every entry it stands for.
-		maps.Copy(preserved, b.bankTotals(nil))
 		stated := map[int64]bool{}
 		for _, o := range b.Reports {
 			if o.ImportJobID != nil && *o.ImportJobID == jobID {

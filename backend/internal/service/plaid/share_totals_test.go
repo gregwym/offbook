@@ -11,6 +11,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
@@ -223,30 +224,77 @@ func (b *shareBook) report(id, day string, shares int) map[string]any {
 	}
 }
 
-// A line that is the total of several bank entries supports each of them, so
-// a bank that takes one back does not decide alone.
+// A line that is the total of several bank entries supports each of them, but
+// nothing else the bank reports for that day.
 func TestSyncItem_CancelledPartOfAStatementTotal(t *testing.T) {
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		later  int // reported after the import, if any
+		cancel string
+		shares int
+		want   int64
+	}{
+		{"a part of it", 0, "t2", 8, 20},
+		{"a part of it, with one more", 4, "t2", 8, 24},
+		{"one more", 4, "t3", 4, 20},
+		{"one more like a part", 8, "t3", 8, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newShareBook(t, now)
+			reported := []map[string]any{b.report("t1", "2026-03-10", 12), b.report("t2", "2026-03-10", 8)}
+			sync := func(when string, want int64) {
+				t.Helper()
+				b.f.setTransactions(reported...)
+				for range 2 {
+					if err := b.f.sync(now); err != nil {
+						t.Fatal(err)
+					}
+					var shares decimal.Decimal
+					if err := b.db.Raw(`SELECT COALESCE(SUM(amount),0) FROM transactions WHERE account_id=? AND asset_id=? AND kind='flow' AND deleted_at IS NULL`, b.account.ID, b.stock.ID).Scan(&shares).Error; err != nil {
+						t.Fatal(err)
+					}
+					if !shares.Equal(decimal.NewFromInt(want)) {
+						t.Errorf("%s: entries add up to %s, want %d", when, shares, want)
+					}
+				}
+			}
+			sync("before the import", 20)
+			b.load([]int64{20}, false)
+			if tc.later != 0 {
+				reported = append(reported, b.report("t3", "2026-03-10", tc.later))
+			}
+			sync("after the import", 20+int64(tc.later))
+			for _, id := range []string{"t1", "t2"} {
+				var entry int64
+				if err := b.db.Raw(`SELECT transaction_id FROM source_records WHERE account_id=? AND source_key=? AND current`, b.account.ID, id).Scan(&entry).Error; err != nil {
+					t.Fatal(err)
+				}
+				records, _, err := sources.New(b.db).List(t.Context(), b.uid, b.account.ID, sources.Filter{TransactionID: entry, Limit: 10})
+				if err != nil || len(records) != 2 {
+					t.Errorf("%s: %d sources, err %v, want the bank and the statement", id, len(records), err)
+				}
+			}
+			cancel := b.report("cancel", "2026-03-10", -tc.shares)
+			cancel["type"], cancel["subtype"], cancel["cancel_transaction_id"] = "cancel", "cancel", tc.cancel
+			reported = append(reported, cancel)
+			sync("after the cancellation", tc.want)
+		})
+	}
+}
+
+// The entries that a bank's total stands for stay when the import is undone,
+// so the history does not offer them.
+func TestSyncItem_ShareTotalLeavesNothingToUndo(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
 	b := newShareBook(t, now)
-	first, second := b.report("t1", "2026-03-10", 12), b.report("t2", "2026-03-10", 8)
-	cancel := b.report("t3", "2026-03-10", -8)
-	cancel["type"], cancel["subtype"], cancel["cancel_transaction_id"] = "cancel", "cancel", "t2"
-	b.f.setTransactions(first, second)
+	job := b.load([]int64{10, 6, 4, 3}, false)
+	b.f.setTransactions(b.report("t1", "2026-03-10", 20), b.report("t2", "2026-03-10", 3))
 	if err := b.f.sync(now); err != nil {
 		t.Fatal(err)
 	}
-	b.load([]int64{20}, false)
-	b.f.setTransactions(first, second, cancel)
-	for range 2 {
-		if err := b.f.sync(now); err != nil {
-			t.Fatal(err)
-		}
-		var shares decimal.Decimal
-		if err := b.db.Raw(`SELECT COALESCE(SUM(amount),0) FROM transactions WHERE account_id=? AND asset_id=? AND kind='flow' AND deleted_at IS NULL`, b.account.ID, b.stock.ID).Scan(&shares).Error; err != nil {
-			t.Fatal(err)
-		}
-		if !shares.Equal(decimal.NewFromInt(20)) {
-			t.Errorf("entries add up to %s, want the 20 of the statement", shares)
-		}
+	live, err := b.transactions.CountLiveByImportJobs(t.Context(), b.uid, []int64{job})
+	if err != nil || live[job] != 0 {
+		t.Errorf("%d entries left to undo, err %v, want none", live[job], err)
 	}
 }

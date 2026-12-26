@@ -395,12 +395,14 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 				linked = &entries[0]
 			}
 		}
+		rec.TotalOf = prior.TotalOf
 		switch {
 		case prior.AssetID == row.AssetID && (prior.Reason == model.SourcePending) == row.Pending && checksum(prior.Original) == checksum(input):
 			return held(prior.Outcome, prior.Reason, linked)
 		case prior.Reason == model.SourceTotal && linked != nil && prior.AssetID == row.AssetID && prior.Amount.Equal(row.Amount) && prior.BookedDate == e.BookedDate:
 			return held(model.SourceLinked, model.SourceTotal, linked)
 		case cash == nil && linked != nil && e.compatible(*linked):
+			rec.TotalOf = nil
 			return held(model.SourceLinked, "", linked)
 		}
 		return held(model.SourceReview, model.SourceConflict, linked)
@@ -419,10 +421,10 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 		return held(model.SourceLinked, "", t)
 	}
 	// An entry this connection already reported is another purchase.
-	claimed := q.Model(&model.SourceRecord{}).Select("transaction_id").
-		Where("user_id=? AND account_id=? AND source='plaid' AND current AND transaction_id IS NOT NULL AND plaid_item_id=?", uid, aid, rec.PlaidItemID)
+	claimed := q.Table("source_records AS s").Select("1").
+		Where("s.user_id=? AND s.account_id=? AND s.source='plaid' AND s.current AND s.plaid_item_id=? AND (s.transaction_id=transactions.id OR s.total_of @> to_jsonb(transactions.id))", uid, aid, rec.PlaidItemID)
 	var candidates []model.Transaction
-	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?) AND id NOT IN (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, claimed).
+	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?) AND NOT EXISTS (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, claimed).
 		Order("id").Find(&candidates).Error; err != nil {
 		return nil, err
 	}
@@ -435,21 +437,6 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 	candidates = slices.DeleteFunc(candidates, func(c model.Transaction) bool {
 		return c.Pending || !e.compatible(c) || !sameTrade(b, &c, nil)
 	})
-	// One that a total of this connection already stands for is claimed too.
-	if len(candidates) > 0 {
-		var totals int64
-		if err := q.Model(&model.SourceRecord{}).Where("user_id=? AND account_id=? AND source='plaid' AND current AND reason=? AND asset_id=?", uid, aid, model.SourceTotal, row.AssetID).Count(&totals).Error; err != nil {
-			return nil, err
-		}
-		if totals > 0 {
-			book, err := readBook(ctx, tx, uid, aid, false)
-			if err != nil {
-				return nil, err
-			}
-			counted := book.bankTotals(rec.PlaidItemID)
-			candidates = slices.DeleteFunc(candidates, func(c model.Transaction) bool { return counted[c.ID] })
-		}
-	}
 	if len(candidates) == 0 {
 		return nil, nil
 	}
@@ -474,21 +461,8 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 // bank that takes it back or changes it does not decide alone.
 func HasSupportingEvidence(tx *gorm.DB, uid, id int64) (bool, error) {
 	var n int64
-	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND transaction_id=? AND source<>'plaid' AND current", uid, id).Count(&n).Error
-	if err != nil || n > 0 {
-		return n > 0, err
-	}
-	// A line can be the total of several entries and name only one of them.
-	var accounts []int64
-	if err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND source<>'plaid' AND current AND reason=? AND account_id=(SELECT account_id FROM transactions WHERE id=?)", uid, model.SourceTotal, id).
-		Limit(1).Pluck("account_id", &accounts).Error; err != nil || len(accounts) == 0 {
-		return false, err
-	}
-	b, err := readBook(tx.Statement.Context, tx, uid, accounts[0], false)
-	if err != nil {
-		return false, err
-	}
-	return b.fileTotals()[id], nil
+	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND (transaction_id=? OR total_of @> to_jsonb(?::bigint)) AND source<>'plaid' AND current", uid, id, id).Count(&n).Error
+	return n > 0, err
 }
 
 // WithdrawProviderEvidence drops what a bank record that is gone matched, or
@@ -530,7 +504,7 @@ func (e *ActivityEvidence) describe(b accountBook, version string) {
 		// and a total another amount.
 		if e.TransactionID != nil && !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == *e.TransactionID }) {
 			if t := b.row(*e.TransactionID); t != nil && (e.JobID != nil || e.Reason == model.SourceTotal) {
-				e.Candidates = append(e.Candidates, Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Pending: t.Pending})
+				e.Candidates = append(e.Candidates, Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Pending: t.Pending, Entries: e.TotalOf})
 			}
 		}
 	}
@@ -574,29 +548,34 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 			}
 			if in.Match > 0 {
 				match := b.row(in.Match)
-				if !sameTrade(b, match, e.Original.Cash) || !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match && !c.Pending }) {
+				chosen := slices.IndexFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match && !c.Pending })
+				if chosen < 0 || !sameTrade(b, match, e.Original.Cash) {
 					return ErrDifferenceChanged
+				}
+				entries := []int64{in.Match}
+				if e.TotalOf = e.Candidates[chosen].Entries; len(e.TotalOf) > 0 {
+					entries = e.TotalOf
 				}
 				for _, x := range b.Links {
 					if together[x.ID] && x.ID != e.ID {
 						records = append(records, x.ID)
 						continue
 					}
-					if x.ID != e.ID && x.TransactionID != nil && *x.TransactionID == in.Match && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
+					if x.ID != e.ID && slices.ContainsFunc(x.Entries(), func(id int64) bool { return slices.Contains(entries, id) }) && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
 						return ErrDifferenceChanged
 					}
 				}
-				e.TransactionID, e.CashTransactionID = &in.Match, nil
+				// The same choice again leaves a total one.
+				if len(together) > 0 {
+					e.Reason = model.SourceTotal
+				} else if value(e.TransactionID) != in.Match {
+					e.Reason = ""
+				}
+				e.Outcome, e.TransactionID, e.CashTransactionID = model.SourceLinked, &in.Match, nil
 				if match.Kind == model.KindTradeLeg {
 					e.CashTransactionID = match.TransferPairID
 				}
-				e.Outcome, e.Reason = model.SourceLinked, ""
-				if len(together) > 0 {
-					e.Reason = model.SourceTotal
-				}
-				if err := ts.db.Model(&model.SourceRecord{}).Where("id IN ?", records).Updates(map[string]any{
-					"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
-				}).Error; err != nil {
+				if err := e.decide(ts.db, records...); err != nil {
 					return err
 				}
 			} else {
@@ -682,8 +661,12 @@ func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Acc
 		}
 	}
 	e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
-	e.Outcome, e.Reason = model.SourceBooked, ""
-	return ts.db.Model(&model.SourceRecord{}).Where("id = ?", e.ID).Updates(map[string]any{
-		"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
-	}).Error
+	e.Outcome, e.Reason, e.TotalOf = model.SourceBooked, "", nil
+	return e.decide(ts.db, e.ID)
+}
+
+// decide saves what became of e, for it and for the records decided with it.
+func (e *ActivityEvidence) decide(db *gorm.DB, records ...int64) error {
+	return db.Model(&model.SourceRecord{}).Where("id IN ?", records).
+		Select("transaction_id", "cash_transaction_id", "outcome", "reason", "total_of").Updates(&e.SourceRecord).Error
 }

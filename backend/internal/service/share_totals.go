@@ -196,6 +196,15 @@ func (g shareGroup) first() int64 {
 	return g.moves[i].id
 }
 
+// several lists the entries when a record of the whole group needs more than
+// the first to say what it is about.
+func (g shareGroup) several() []int64 {
+	if len(g.moves) == 1 {
+		return nil
+	}
+	return g.ids()
+}
+
 func (g shareGroup) ids() []int64 {
 	var out []int64
 	for _, m := range g.moves {
@@ -222,11 +231,7 @@ func (b accountBook) shares(asset int64, bank bool, not map[int64]bool) []shareM
 // candidate offers a group as one choice.
 func (b accountBook) candidate(g shareGroup) Candidate {
 	t := b.row(g.first())
-	c := Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Day: g.day.Format(time.DateOnly), Total: &g.total}
-	if len(g.moves) > 1 {
-		c.Entries = g.ids()
-	}
-	return c
+	return Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Day: g.day.Format(time.DateOnly), Total: &g.total, Entries: g.several()}
 }
 
 // matchTotals settles the lines of a file that find finds in a total. An
@@ -278,7 +283,7 @@ func (b accountBook) matchTotals(lines []importLine, rest []int, used map[int64]
 					switch {
 					case match != nil:
 						l.result.Status, l.result.Match = ImportDuplicate, match.first()
-						l.evidence.TransactionID, l.evidence.Reason = &l.result.Match, model.SourceTotal
+						l.evidence.TransactionID, l.evidence.Reason, l.evidence.TotalOf = &l.result.Match, model.SourceTotal, match.several()
 					case choice == 0:
 						l.result.Status, l.result.Error = ImportReviewRow, "Check the matching entry"
 					}
@@ -294,79 +299,18 @@ func (b accountBook) matchTotals(lines []importLine, rest []int, used map[int64]
 	return nil
 }
 
-// entries are the ones that the match of a line stands for.
-func (r ImportRowResult) entries() []int64 {
-	for _, c := range r.Candidates {
-		if c.ID == r.Match && len(c.Entries) > 0 {
-			return c.Entries
-		}
-	}
-	return []int64{r.Match}
-}
-
-// bankTotals lists the entries of files that a bank's totals stand for. item
-// limits it to one connection; nil takes all.
-func (b accountBook) bankTotals(item *int64) map[int64]bool {
-	return b.totals(func(e ActivityEvidence) (int64, bool) {
-		return value(e.PlaidItemID), e.Source == model.SourcePlaid && (item == nil || value(e.PlaidItemID) == *item)
-	})
-}
-
-// fileTotals lists the entries of banks that the totals of files stand for.
-func (b accountBook) fileTotals() map[int64]bool {
-	return b.totals(func(e ActivityEvidence) (int64, bool) { return value(e.JobID), e.Source != model.SourcePlaid })
-}
-
-// totals lists the entries that totals stand for. A record names one of them,
-// and the others follow from the amounts of the day. from says which records
-// count and which connection or file each came from: two files can show the
-// same total.
-func (b accountBook) totals(from func(ActivityEvidence) (int64, bool)) map[int64]bool {
-	sums, exact := map[int64]map[int64]decimal.Decimal{}, map[int64]map[int64]bool{}
-	for _, e := range b.Links {
-		origin, ok := from(e)
-		if !ok || e.TransactionID == nil {
-			continue
-		}
-		if sums[origin] == nil {
-			sums[origin], exact[origin] = map[int64]decimal.Decimal{}, map[int64]bool{}
-		}
-		if e.Outcome == model.SourceLinked && e.Reason == model.SourceTotal {
-			sums[origin][*e.TransactionID] = sums[origin][*e.TransactionID].Add(e.Amount)
-		} else {
-			exact[origin][*e.TransactionID] = true
-		}
-	}
+// claimed lists the entries that the records of one bank connection or one
+// file already stand behind.
+func (b accountBook) claimed(source string, item, job *int64) map[int64]bool {
 	out := map[int64]bool{}
-	for origin := range sums {
-		for id, sum := range sums[origin] {
-			for _, id := range b.entriesOf(id, sum, sums[origin], exact[origin]) {
+	for _, e := range b.Links {
+		if e.Source == source && value(e.PlaidItemID) == value(item) && value(e.JobID) == value(job) {
+			for _, id := range e.Entries() {
 				out[id] = true
 			}
 		}
 	}
 	return out
-}
-
-// entriesOf finds the entries that a total stands for, given one of them, the
-// other totals and the entries that have a record of their own.
-func (b accountBook) entriesOf(id int64, sum decimal.Decimal, totals map[int64]decimal.Decimal, exact map[int64]bool) []int64 {
-	first := b.row(id)
-	if first == nil || first.Amount.Equal(sum) {
-		return []int64{id}
-	}
-	day := slices.DeleteFunc(b.shares(first.AssetID, first.Source == model.SourcePlaid, exact), func(m shareMove) bool {
-		_, other := totals[m.id]
-		return !m.day.Equal(calendarDay(first.TransactionDate)) || m.id != id && other
-	})
-	for _, part := range shareParts {
-		if g := shareGroups(day, nil, part); len(g) == 1 && g[0].total.Equal(sum) {
-			return g[0].ids()
-		}
-	}
-	// Without the exact part, as after the owner changed an amount, the whole
-	// day stays together.
-	return append(shareGroup{moves: day}.ids(), id)
 }
 
 // waitingTotal finds the records that wait together with e and add up to
@@ -378,11 +322,6 @@ func (b accountBook) waitingTotal(e ActivityEvidence) (map[int64]bool, []Candida
 	if !waits(e) || !b.Stocks[e.AssetID] {
 		return nil, nil
 	}
-	bank := e.Source == model.SourcePlaid
-	var taken map[int64]bool
-	if bank {
-		taken = b.claimedBy(e.PlaidItemID)
-	}
 	var moves []shareMove
 	for _, x := range b.Links {
 		if day, err := time.Parse(time.DateOnly, x.BookedDate); err == nil && waits(x) && x.AssetID == e.AssetID && x.Source == e.Source &&
@@ -390,7 +329,7 @@ func (b accountBook) waitingTotal(e ActivityEvidence) (map[int64]bool, []Candida
 			moves = append(moves, shareMove{x.ID, day, x.Amount})
 		}
 	}
-	for _, t := range matchShareTotals(moves, b.shares(e.AssetID, !bank, taken)) {
+	for _, t := range matchShareTotals(moves, b.shares(e.AssetID, e.Source != model.SourcePlaid, b.claimed(e.Source, e.PlaidItemID, e.JobID))) {
 		if !slices.Contains(t.ids(), e.ID) {
 			continue
 		}
@@ -405,17 +344,6 @@ func (b accountBook) waitingTotal(e ActivityEvidence) (map[int64]bool, []Candida
 		return together, candidates
 	}
 	return nil, nil
-}
-
-// claimedBy lists the entries a bank connection already reported.
-func (b accountBook) claimedBy(item *int64) map[int64]bool {
-	out := b.bankTotals(item)
-	for _, e := range b.Links {
-		if e.Source == model.SourcePlaid && e.TransactionID != nil && value(e.PlaidItemID) == value(item) {
-			out[*e.TransactionID] = true
-		}
-	}
-	return out
 }
 
 // ShareArrival is stock that a bank record moved without cash.
@@ -457,6 +385,7 @@ func ReviewShareArrivals(ctx context.Context, tx *gorm.DB, arrivals []ShareArriv
 					input := arrivalRow(a.Record, a.Entry, nil)
 					if t.certain {
 						a.hold(input, model.SourceLinked, model.SourceTotal, b.row(t.matches[0].first()))
+						a.Record.TotalOf = t.matches[0].several()
 					} else {
 						a.hold(input, model.SourceReview, model.SourceOverlap, nil)
 					}
@@ -476,7 +405,7 @@ func ReviewShareArrivals(ctx context.Context, tx *gorm.DB, arrivals []ShareArriv
 		}
 		// A record that an earlier poll matched with a single entry can turn
 		// out to be extra once the total arrives.
-		matched, fresh, claimed := map[int]int64{}, []int{}, b.claimedBy(item)
+		matched, fresh, claimed := map[int]int64{}, []int{}, b.claimed(model.SourcePlaid, item, nil)
 		for _, i := range open {
 			ref := arrivals[i].Record.SourceKey
 			prior := b.link(model.SourcePlaid, ref)
@@ -526,7 +455,7 @@ func ReviewShareArrivals(ctx context.Context, tx *gorm.DB, arrivals []ShareArriv
 		if b, err = readBook(ctx, tx, uid, key.account, false); err != nil {
 			return nil, err
 		}
-		if err := settle(b, matchShareTotals(moves(open), b.shares(key.asset, false, b.claimedBy(item)))); err != nil {
+		if err := settle(b, matchShareTotals(moves(open), b.shares(key.asset, false, b.claimed(model.SourcePlaid, item, nil)))); err != nil {
 			return nil, err
 		}
 		book = append(book, open...)
