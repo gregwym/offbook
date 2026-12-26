@@ -141,13 +141,30 @@ it.each([
   ['with a balance', { records_from: '2026-01-01', starts_with_balance: true, start: '0' }],
 ])('does not take the day before records start %s for a value', async (_, first) => {
   server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, start: '0', accounts: [{ ...account, ...first }],
-    points: [{ ...sample.points[0], value: '0' }, sample.points[1]] } })))
+    points: [{ ...sample.points[0], value: '0' }, { ...sample.points[1], date: '2026-01-30', value: '160' }, sample.points[1]] } })))
   renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
   const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
   expect(card.getByRole('status')).toHaveTextContent(/No comparable value for December 2025\. These accounts compare from Jan 1/)
   expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('January 2026'))
-  fireEvent.keyDown(card.getByRole('slider'), { key: 'ArrowLeft' })
-  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('Before the records'))
+  // Reading the chart to its left end stays within the records, in both metrics.
+  for (const [metric, name, first] of [['Value', 'Portfolio value', /Jan 30, 2026: \$160/], ['Return', 'Time-weighted return', /Jan 30, 2026: \+20/]] as const) {
+    fireEvent.click(screen.getByRole('button', { name: metric }))
+    const slider = await screen.findByRole('slider', { name })
+    fireEvent.keyDown(slider, { key: 'Home' })
+    expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(first))
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(slider).not.toHaveAttribute('aria-valuetext', expect.stringContaining('December 2025'))
+  }
+})
+
+it('shows no trend from the day before the records to the only value there is', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, start: '0',
+    accounts: [{ ...account, records_from: '2026-01-01', starts_with_balance: false, start: '0' }],
+    points: [{ ...sample.points[0], value: '0' }, sample.points[1]] } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByText('The trend appears once there is a second value.')).toBeVisible()
+  expect(card.queryByRole('slider')).toBeNull()
 })
 
 it('keeps the day before the period when another account already had records', async () => {

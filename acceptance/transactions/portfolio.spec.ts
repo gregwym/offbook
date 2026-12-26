@@ -149,6 +149,12 @@ test('an old sold trade and a day before the shared records both explain themsel
     await expect(page).toHaveURL(new RegExp('pin=' + end))
     await expectNoClipping(page, 'day before the records')
     await page.screenshot({ path: info.outputPath(shot + '.png') })
+    // The left end of the chart is the first day with records, not that day at $0.
+    const slider = card.getByRole('slider')
+    await slider.press('Home')
+    await expect(slider).toHaveAttribute('aria-valuetext', /\$5,000/)
+    await expect(slider).not.toHaveAttribute('aria-valuetext', new RegExp(named))
+    await page.screenshot({ path: info.outputPath(shot + '-first.png') })
     await page.getByRole('link', { name: 'Back to Insights' }).click()
     await expect(page).toHaveURL(new RegExp('day=' + end))
   }
