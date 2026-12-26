@@ -896,7 +896,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     const choice = await screen.findByLabelText('Handle lines 3, 4')
-    expect(screen.getAllByText(/These lines add up to/)).toHaveLength(1)
+    expect(screen.getAllByText('The bank may have recorded this already, so choose here.')).toHaveLength(1)
     expect(choice).toHaveTextContent('Link #19 · plaid · Distribution · 20 shares on 2025-03-09')
     fireEvent.change(choice, { target: { value: '21' } })
     expect(await screen.findByText(/which the bank already recorded on/)).toHaveTextContent('These lines add up to 20 ACME, which the bank already recorded on Mar 11, 2025. The shares count once.')

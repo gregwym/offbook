@@ -68,6 +68,7 @@ describe('ReconciliationPage', () => {
       http.get(path, () => HttpResponse.json({ data: [
         { ...evidence, id: 91, outcome: 'pending_review', reason: 'possible_overlap', original: { description: 'Second fill', cash: '-30' } },
         { ...evidence, id: 92, outcome: 'pending_review', reason: 'conflict', original: { description: 'Revised amount' } },
+        { ...evidence, id: 93, amount: undefined, outcome: 'report', original: { description: 'Closing balance' } },
       ] })),
       http.post(path, async ({ request }) => {
         posted.push(await request.json())
@@ -75,13 +76,15 @@ describe('ReconciliationPage', () => {
       }),
     )
     renderReconciliation()
-    fireEvent.click(await screen.findByText(/Transaction evidence/))
+    // Only what the owner can settle counts, and the closed card says so.
+    fireEvent.click(await screen.findByText('1 to check'))
     const choice = await screen.findByLabelText('Match evidence #91')
     expect(screen.getByText('Cash -30')).toBeInTheDocument()
     expect(screen.queryByLabelText('Match evidence #92')).toBeNull()
     fireEvent.change(choice, { target: { value: '-1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm choice' }))
     await screen.findByText(/No imported evidence/)
+    expect(screen.queryByText(/to check/)).toBeNull()
     expect(posted).toEqual([{ id: 91, match: -1, version: 'visible' }])
   })
 

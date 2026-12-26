@@ -135,7 +135,8 @@ export type ActivityEvidence = {
   source: string
   line: number
   booked_date: string
-  amount: string
+  // Absent for a line that moved nothing, such as a report of a balance.
+  amount?: string
   asset_id: number
   transaction_id?: number
   outcome: string

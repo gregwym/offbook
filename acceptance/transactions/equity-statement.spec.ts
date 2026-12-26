@@ -303,3 +303,63 @@ test('releases that add up to one bank entry count once', async ({ page }, testI
     await deleteThrowawayUsers(suite).catch(() => undefined)
   }
 })
+
+test('releases that fit two bank entries wait until the owner chooses', async ({ page }, testInfo) => {
+  test.setTimeout(120_000)
+  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+  const suite = `equity-ask-${testInfo.project.name}`
+  await deleteThrowawayUsers(suite)
+  const user = await createThrowawayUser({ suite })
+  try {
+    const cookie = await signin(user.email, user.password)
+    await call(cookie, 'POST', '/assets/ensure', { symbol: 'ACME', kind: 'equity', display_name: 'ACME' })
+    const account = await call(cookie, 'POST', '/accounts', {
+      name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
+    })
+    const accountID = account.data.id as number
+    await withQAClient((client) => client.query(
+      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description)
+       SELECT $1, $2, id, 'flow', 30, day, 'plaid', 'Distribution' FROM assets, (VALUES (DATE '2025-07-14'), ('2025-07-16')) days (day)
+       WHERE symbol = 'ACME' AND kind = 'equity'`, [user.id, accountID]))
+    await signIn(page, user.email, user.password)
+
+    const dialog = await openImport(page)
+    await dialog.getByLabel('File', { exact: true }).setInputFiles({
+      name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf',
+      buffer: syntheticEquityStatementPDF('ACME', '15', '35.000000', [15, 9, 6]),
+    })
+    await dialog.getByRole('button', { name: /Send & preview|Preview PDF/ }).click()
+    await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    const ticker = dialog.getByRole('button', { name: 'Use this ticker' })
+    if (await ticker.isVisible()) await ticker.click()
+    const question = dialog.getByText('The bank may have recorded this already, so choose here.')
+    await expect(question).toHaveCount(1)
+    await question.scrollIntoViewIfNeeded()
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-ask-preview.png') })
+    // The file can be saved without an answer. Nothing is booked for the lines.
+    await dialog.getByRole('button', { name: /^(Save statement|Import \d+ new)$/ }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+    const onTheDay = async () => ((await call(cookie, 'GET', '/transactions?limit=50')).data as { transaction_date: string }[])
+      .filter((entry) => entry.transaction_date.startsWith('2025-07-15'))
+    expect(await onTheDay()).toHaveLength(0)
+
+    await page.goto(`/accounts/${accountID}/reconciliation`)
+    const waiting = page.getByText('3 to check', { exact: true })
+    await expect(waiting).toBeVisible()
+    await waiting.scrollIntoViewIfNeeded()
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-ask-waiting.png') })
+    await waiting.click()
+    const choice = page.getByLabel(/^Match evidence/).first()
+    await expect(choice.getByRole('option', { name: /30 shares on 2025-07-1[46]/ })).toHaveCount(2)
+    await choice.selectOption({ index: 1 })
+    await page.getByRole('button', { name: 'Confirm choice' }).first().click()
+    // One choice settles all lines of the total.
+    await expect(page.getByText(/to check$/)).toHaveCount(0)
+    await expectNoOverflow(page)
+    expect(await onTheDay()).toHaveLength(0)
+  } finally {
+    await deleteThrowawayUsers(suite).catch(() => undefined)
+  }
+})

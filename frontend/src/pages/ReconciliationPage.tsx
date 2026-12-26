@@ -25,6 +25,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   const [preview, setPreview] = useState<Settling['preview']>(null)
   const [posting, setPosting] = useState(false)
   const [notice, setNotice] = useState('')
+  const [imports, setImports] = useState(0)
   const [report, setReport] = useState<ReconciliationReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -86,6 +87,10 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
     void load()
     refreshAccount()
   }
+  const imported = () => {
+    setImports((n) => n + 1)
+    refresh()
+  }
 
   const unverified = report?.statement_status === 'unverified'
   const brokerage = isBrokerage(account)
@@ -114,7 +119,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           </p>
         )}
       </section>
-      {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={refresh} onUndone={refresh} />}
+      {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={imported} onUndone={imported} />}
 
       {error && <p role="alert" className="note note-error">{error}</p>}
       {notice && <p role="status" className="note">{notice}</p>}
@@ -134,7 +139,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         }} />
       )}
 
-      <ActivityEvidence key={accountId} accountId={accountId} unit={symbol} changed={refresh} />
+      <ActivityEvidence key={accountId} accountId={accountId} imports={imports} unit={symbol} changed={refresh} />
 
       {report && report.checkpoints.length > 0 && (
         <BalanceHistory checkpoints={report.checkpoints} asset={asset} unverified={unverified} onAcknowledge={acknowledge} />

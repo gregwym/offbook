@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { activityEvidence } from '../api/transactions'
 import type { ActivityEvidence as Evidence } from '../types/transaction'
 import { sourceLabel } from '../lib/balanceSource'
@@ -7,7 +7,12 @@ import { AmountDisplay } from './AmountDisplay'
 import { Disclosure } from './Disclosure'
 import { MatchOptions } from './ImportDecisions'
 
-export function ActivityEvidence({ accountId, unit, changed }: { accountId: number; unit: (id: number) => string; changed: () => void }) {
+const waitingFirst = (rows: Evidence[]) =>
+  rows.sort((a, b) => Number(!!a.transaction_id) - Number(!!b.transaction_id) || (a.transaction_id ?? 0) - (b.transaction_id ?? 0))
+
+type Props = { accountId: number; imports: number; unit: (id: number) => string; changed: () => void }
+
+export function ActivityEvidence({ accountId, imports, unit, changed }: Props) {
   const [rows, setRows] = useState<Evidence[]>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -15,8 +20,7 @@ export function ActivityEvidence({ accountId, unit, changed }: { accountId: numb
     setBusy(true)
     setError('')
     try {
-      const result = await activityEvidence(accountId, choice)
-      setRows(result.sort((a, b) => Number(!!a.transaction_id) - Number(!!b.transaction_id) || (a.transaction_id ?? 0) - (b.transaction_id ?? 0)))
+      setRows(waitingFirst(await activityEvidence(accountId, choice)))
       if (choice) changed()
     } catch {
       setError('Could not verify these records. Refresh the evidence and check the posting date and amount.')
@@ -24,8 +28,19 @@ export function ActivityEvidence({ accountId, unit, changed }: { accountId: numb
       setBusy(false)
     }
   }
+  // The closed card says how many entries wait for a choice.
+  useEffect(() => {
+    let current = true
+    activityEvidence(accountId).then((result) => { if (current) setRows(waitingFirst(result)) }, () => {})
+    return () => { current = false }
+  }, [accountId, imports])
+  const waiting = rows?.filter((e) => e.outcome === 'pending_review' && e.reason === 'possible_overlap').length
+  const title = <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+    <span>Transaction evidence &amp; possible duplicates</span>
+    {!!waiting && <span className="badge badge-warn">{waiting} to check</span>}
+  </span>
   return (
-    <Disclosure title="Transaction evidence &amp; possible duplicates" onOpen={() => void fetchRows()}>
+    <Disclosure title={title} onOpen={() => void fetchRows()}>
       {error && <p role="alert" className="note note-error mx-3.5 mb-3.5 md:mx-5">{error} <button type="button" className="underline" onClick={() => void fetchRows()}>Refresh</button></p>}
       {busy && <p role="status" className="px-3.5 pb-3.5 text-sub md:px-5">Checking entries…</p>}
       {rows?.length === 0 && <p className="px-3.5 pb-3.5 text-sub md:px-5">No imported evidence or overlapping sync entries.</p>}
@@ -34,7 +49,7 @@ export function ActivityEvidence({ accountId, unit, changed }: { accountId: numb
           <div key={e.id} className="space-y-1.5 border-t border-line px-3.5 py-3 wrap-anywhere md:px-5">
             <div className="flex items-start justify-between gap-3">
               <p className="font-medium text-ink">{e.original.activity?.toLowerCase() !== e.original.description?.toLowerCase() && e.original.activity} {e.original.description}</p>
-              <p className="shrink-0 font-medium text-ink"><AmountDisplay amount={e.amount} currency={unit(e.asset_id)} fractionDigits={exactDigits(e.amount, unit(e.asset_id))} /></p>
+              <p className="shrink-0 font-medium text-ink"><AmountDisplay amount={e.amount} currency={unit(e.asset_id)} fractionDigits={exactDigits(e.amount ?? '', unit(e.asset_id))} /></p>
             </div>
             <p className="text-xs text-sub">{e.transaction_id ? `Entry #${e.transaction_id}` : 'Not booked'} · {sourceLabel(e.source)} · {e.booked_date}</p>
             {e.reason === 'conflict' && <p className="text-xs text-warn">Conflicting source details.</p>}

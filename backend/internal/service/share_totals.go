@@ -30,15 +30,13 @@ type shareMove struct {
 	amount decimal.Decimal
 }
 
-// shareTotal is the lines that one statement prints for a day, and the
-// bank movements with the same total. Only a certain one has a single match
-// that no other lines fit as well.
-type shareTotal struct {
-	day     time.Time
-	lines   []shareMove
-	total   decimal.Decimal
-	bank    []shareMove
-	certain bool
+// shareFit is what a movement of a bank can be about: a day of a statement,
+// what only arrived or left on it, or one of its lines. A lower rank goes
+// first.
+type shareFit struct {
+	bank  shareMove
+	lines []shareMove
+	rank  int
 }
 
 // The parts of a day that a bank can report: everything, so that withheld
@@ -82,73 +80,114 @@ func pairMoves(paired map[int64]bool, moves, others []shareMove) map[int64]int64
 	return pairs
 }
 
-// matchShareTotals compares each day of a statement with single movements of
-// a bank. paired are lines that have another entry already. A day whose lines
-// all pair one by one needs no total. Otherwise the whole day is compared,
-// then the lines that do not pair: releases of 10, 6 and 4 are a bank's 20
-// even if it also reports another 4. A total can be a single line that has no
-// pair, when the bank dates it differently. It never looks for a selection of
-// lines that happens to fit. Lines of two statements with the same id are one
-// event.
-func matchShareTotals(statements [][]shareMove, paired map[int64]bool, bank []shareMove) []shareTotal {
+const lineRank = 6
+
+func (f shareFit) day() time.Time { return f.lines[0].day }
+
+func (f shareFit) sameDay() bool { return f.day().Equal(f.bank.day) }
+
+func (f shareFit) has(line int64) bool { return slices.Contains(moveIDs(f.lines), line) }
+
+func (f shareFit) hits(set map[int64]bool) bool {
+	return slices.ContainsFunc(f.lines, func(m shareMove) bool { return set[m.id] })
+}
+
+// shareFits lists all that each movement can be, up to two days apart. paired
+// are lines that have another entry already, so none is compared by itself.
+// Without those and what pairs on its own day, the rest of a day is a total
+// too. It never looks for a selection of lines that happens to fit. Lines of
+// two statements with the same id are one event.
+func shareFits(statements [][]shareMove, paired map[int64]bool, bank []shareMove) []shareFit {
 	alone := map[int64]bool{}
 	maps.Copy(alone, paired)
-	pairs := pairMoves(alone, slices.Concat(statements...), bank)
-	var whole, rest [][]shareMove
-	for _, lines := range statements {
-		days := map[time.Time][]shareMove{}
-		for _, m := range lines {
-			days[m.day] = append(days[m.day], m)
-		}
-		for _, day := range slices.SortedFunc(maps.Keys(days), time.Time.Compare) {
-			if left := otherMoves(days[day], alone); len(left) > 0 {
-				whole, rest = append(whole, days[day]), append(rest, left)
+	pairMoves(alone, slices.Concat(statements...), bank)
+	var out []shareFit
+	for _, m := range bank {
+		of := len(out)
+		add := func(rank int, lines []shareMove) {
+			var total decimal.Decimal
+			for _, l := range lines {
+				total = total.Add(l.amount)
+			}
+			if !total.IsZero() && total.Equal(m.amount) && len(otherMoves(lines, paired)) > 0 &&
+				!slices.ContainsFunc(out[of:], func(o shareFit) bool { return slices.Equal(moveIDs(o.lines), moveIDs(lines)) }) {
+				out = append(out, shareFit{m, lines, rank})
 			}
 		}
-	}
-	var out []shareTotal
-	taken, claimed := map[int64]bool{}, map[int64]bool{}
-	for _, apart := range [][2]int{{0, 0}, {1, shareDayGap}} {
-		// Another day does not take what pairs with a line of its own day.
-		for line, m := range pairs {
-			if apart[0] > 0 && !taken[line] {
-				claimed[m] = true
-			}
-		}
-		for _, days := range [][][]shareMove{whole, rest} {
-			for _, part := range shareParts {
-				var found []shareTotal
-				fits := map[int64]int{}
-				for _, lines := range days {
-					t := shareTotal{day: lines[0].day}
-					for _, m := range otherMoves(lines, taken) {
-						if part(m.amount) {
-							t.lines, t.total = append(t.lines, m), t.total.Add(m.amount)
-						}
-					}
-					if t.total.IsZero() || len(t.lines) == 1 && (apart[0] == 0 || alone[t.lines[0].id]) || slices.ContainsFunc(found, func(o shareTotal) bool { return slices.Equal(moveIDs(o.lines), moveIDs(t.lines)) }) {
-						continue
-					}
-					for _, m := range otherMoves(bank, claimed) {
-						if d := daysApart([]time.Time{t.day}, []time.Time{m.day}); d >= apart[0] && d <= apart[1] && m.amount.Equal(t.total) {
-							t.bank = append(t.bank, m)
-							fits[m.id]++
-						}
-					}
-					if len(t.bank) > 0 {
-						found = append(found, t)
+		for _, all := range statements {
+			for apart := -shareDayGap; apart <= shareDayGap; apart++ {
+				day := m.day.AddDate(0, 0, apart)
+				lines := slices.DeleteFunc(slices.Clone(all), func(l shareMove) bool { return !l.day.Equal(day) })
+				for i, set := range [][]shareMove{lines, otherMoves(lines, alone)} {
+					for n, part := range shareParts {
+						add(3*i+n, slices.DeleteFunc(slices.Clone(set), func(l shareMove) bool { return !part(l.amount) }))
 					}
 				}
-				for _, t := range found {
-					t.certain = len(t.bank) == 1 && fits[t.bank[0].id] == 1
-					addMoves(taken, t.lines)
-					addMoves(claimed, t.bank)
-					out = append(out, t)
+				for _, l := range otherMoves(lines, paired) {
+					add(lineRank, []shareMove{l})
 				}
 			}
 		}
 	}
 	return out
+}
+
+// matchShareTotals compares each day of a statement with single movements of
+// a bank. sure are the matches, without lines that pair on their own day.
+// open is what the owner has to decide: whatever else could be the same
+// event (ADR 0057).
+//
+// A day whose lines all pair with the same day needs nothing else. Then whole
+// days go before parts of them, and the same day before another one: releases
+// of 10, 6 and 4 are a bank's 20 even if it also reports another 4. A
+// movement that fits two days is never sure.
+func matchShareTotals(statements [][]shareMove, paired map[int64]bool, bank []shareMove) (sure, open []shareFit) {
+	alone, taken, claimed := map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
+	maps.Copy(alone, paired)
+	pairs := pairMoves(alone, slices.Concat(statements...), bank)
+	for _, lines := range statements {
+		for _, l := range lines {
+			if !slices.ContainsFunc(lines, func(o shareMove) bool { return o.day.Equal(l.day) && !alone[o.id] }) {
+				taken[l.id] = true
+				if m, ok := pairs[l.id]; ok {
+					claimed[m] = true
+				}
+			}
+		}
+	}
+	gone := func(f shareFit) bool { return claimed[f.bank.id] || f.hits(taken) }
+	fits := slices.DeleteFunc(shareFits(statements, paired, bank), gone)
+	twoDays := func(m int64) bool {
+		i := slices.IndexFunc(fits, func(f shareFit) bool { return f.bank.id == m })
+		return slices.ContainsFunc(fits, func(f shareFit) bool { return f.bank.id == m && !f.day().Equal(fits[i].day()) })
+	}
+	// What more than one can take is not free for a lower rank.
+	unsure := map[int64]bool{}
+	for step := range 2 * lineRank {
+		free := slices.DeleteFunc(slices.Clone(fits), func(f shareFit) bool {
+			return f.rank != step%lineRank || f.sameDay() != (step < lineRank) || f.sameDay() && len(f.lines) == 1 || gone(f) || f.hits(unsure)
+		})
+		for i, f := range free {
+			if twoDays(f.bank.id) || slices.ContainsFunc(slices.Concat(free[:i], free[i+1:]), func(o shareFit) bool {
+				return o.bank.id == f.bank.id || slices.ContainsFunc(o.lines, func(l shareMove) bool { return f.has(l.id) })
+			}) {
+				addMoves(unsure, f.lines)
+				continue
+			}
+			sure = append(sure, f)
+			addMoves(taken, f.lines)
+			claimed[f.bank.id] = true
+		}
+	}
+	// A line that pairs on its own day can still be part of a total that the
+	// owner has to decide. Then both wait.
+	maps.DeleteFunc(pairs, func(l, m int64) bool {
+		return taken[l] || claimed[m] || twoDays(m) || slices.ContainsFunc(fits, func(f shareFit) bool { return len(f.lines) > 1 && f.has(l) && !gone(f) })
+	})
+	for l, m := range pairs {
+		taken[l], claimed[m] = true, true
+	}
+	return sure, slices.DeleteFunc(fits, gone)
 }
 
 // shares lists the entries of a stock that moved without cash, from the bank
@@ -163,16 +202,44 @@ func (b accountBook) shares(asset int64, bank bool, not map[int64]bool) []shareM
 	return out
 }
 
-func (b accountBook) bankCandidates(t shareTotal) []Candidate {
-	var out []Candidate
-	for _, m := range t.bank {
-		row := b.row(m.id)
-		out = append(out, Candidate{ID: m.id, Source: row.Source, Description: row.Description, Day: m.day.Format(time.DateOnly), Total: &m.amount})
+// shareCandidates lists what the owner can choose for a line, or for a
+// movement of the bank.
+func (b accountBook) shareCandidates(fits []shareFit, bank bool) (out []Candidate) {
+	for _, f := range fits {
+		c := Candidate{ID: f.bank.id, Day: f.bank.day.Format(time.DateOnly), Total: &f.bank.amount}
+		if bank {
+			c.ID, c.Day, c.Entries = f.first(), f.day().Format(time.DateOnly), moveIDs(f.lines)
+		}
+		if row := b.row(c.ID); !slices.ContainsFunc(out, func(o Candidate) bool { return o.ID == c.ID }) {
+			c.Source, c.Description = row.Source, row.Description
+			out = append(out, c)
+		}
 	}
 	return out
 }
 
-// matchTotals settles the lines of a file that add up to a bank entry. An
+func fitsOf(fits []shareFit, line int64) []shareFit {
+	return slices.DeleteFunc(slices.Clone(fits), func(f shareFit) bool { return !f.has(line) })
+}
+
+// together are the lines that can only be the same totals as this one, so one
+// choice is enough for all.
+func together(fits []shareFit, line int64) (out []int64) {
+	same := func(a, b shareFit) bool {
+		return a.bank.id == b.bank.id && slices.Equal(moveIDs(a.lines), moveIDs(b.lines))
+	}
+	own := fitsOf(fits, line)
+	for _, f := range own {
+		for _, l := range f.lines {
+			if !slices.Contains(out, l.id) && slices.EqualFunc(fitsOf(fits, l.id), own, same) {
+				out = append(out, l.id)
+			}
+		}
+	}
+	return out
+}
+
+// matchTotals settles the lines of a file that are about a bank entry. An
 // owner's choice for one line decides for all the lines of its total.
 func (b accountBook) matchTotals(lines []importLine, which []int, used map[int64]bool, matches map[int]int64) error {
 	assets := map[int64][]shareMove{}
@@ -187,47 +254,61 @@ func (b accountBook) matchTotals(lines []importLine, which []int, used map[int64
 		// What another file already recorded needs no total.
 		pairMoves(paired, moves, b.shares(asset, false, used))
 		settled := map[int64]bool{}
-		// What the owner decided goes first and leaves less to choose from.
-		for _, decided := range []bool{true, false} {
-			for _, t := range matchShareTotals([][]shareMove{otherMoves(moves, settled)}, paired, b.shares(asset, true, used)) {
-				var choice int64
-				var together []int
-				explicit := false
-				for _, m := range t.lines {
-					line := lines[m.id].row.Line
-					together = append(together, line)
-					if c, ok := matches[line]; ok {
-						if explicit && c != choice {
-							c = 0
-						}
-						choice, explicit = c, true
-					}
+		all := shareFits([][]shareMove{moves}, paired, b.shares(asset, true, used))
+		show := func(id int64, fits []shareFit, group []int64) {
+			r := &lines[id].result
+			r.Candidates, r.Together = b.shareCandidates(fits, false), nil
+			for _, l := range group {
+				r.Together = append(r.Together, lines[l].row.Line)
+			}
+		}
+		link := func(f shareFit) {
+			used[f.bank.id] = true
+			addMoves(settled, f.lines)
+			for _, m := range f.lines {
+				l := &lines[m.id]
+				l.result.Status, l.result.Match = ImportDuplicate, f.bank.id
+				l.evidence.TransactionID = &l.result.Match
+				if len(f.lines) > 1 {
+					l.evidence.Reason = model.SourceTotal
 				}
-				if (explicit && choice != 0) != decided {
+			}
+		}
+		// What the owner decided goes first and leaves less to choose from.
+		for _, matching := range []bool{true, false} {
+			for _, m := range moves {
+				choice, explicit := matches[lines[m.id].row.Line]
+				fits := fitsOf(all, m.id)
+				if !explicit || settled[m.id] || (choice > 0) != matching {
 					continue
 				}
-				if !explicit && t.certain {
-					choice = t.bank[0].id
-				}
-				if choice > 0 && !slices.Contains(moveIDs(t.bank), choice) {
-					return ErrDifferenceChanged
-				}
-				addMoves(settled, t.lines)
-				for _, m := range t.lines {
-					l := &lines[m.id]
-					l.result.Candidates, l.result.Together = b.bankCandidates(t), together
-					switch {
-					case choice > 0:
-						used[choice] = true
-						l.result.Status, l.result.Match = ImportDuplicate, choice
-						l.evidence.TransactionID = &l.result.Match
-						if len(t.lines) > 1 {
-							l.evidence.Reason = model.SourceTotal
-						}
-					case choice == 0 && !paired[m.id]:
-						l.result.Status, l.result.Error = ImportReviewRow, "Check the matching entry"
+				if choice > 0 {
+					i := slices.IndexFunc(fits, func(f shareFit) bool { return f.bank.id == choice })
+					if i < 0 || used[choice] || fits[i].hits(settled) {
+						return ErrDifferenceChanged
 					}
+					link(fits[i])
+				} else if settled[m.id] = true; choice == 0 && len(fits) > 0 {
+					lines[m.id].result.Status, lines[m.id].result.Error = ImportReviewRow, "Check the matching entry"
 				}
+			}
+		}
+		for id := range settled {
+			if fits := fitsOf(all, id); len(fits) > 0 {
+				show(id, fits, together(all, id))
+			}
+		}
+		sure, open := matchShareTotals([][]shareMove{otherMoves(moves, settled)}, paired, b.shares(asset, true, used))
+		for _, f := range sure {
+			link(f)
+			for _, m := range f.lines {
+				show(m.id, []shareFit{f}, moveIDs(f.lines))
+			}
+		}
+		for _, m := range moves {
+			if fits := fitsOf(open, m.id); len(fits) > 0 && !paired[m.id] {
+				lines[m.id].result.Status, lines[m.id].result.Error = ImportReviewRow, "Check the matching entry"
+				show(m.id, fits, together(open, m.id))
 			}
 		}
 	}
@@ -276,14 +357,22 @@ func (b accountBook) statementShares(asset int64, item *int64, open map[int64]in
 	return statements, own
 }
 
-// waitingTotal finds the records that are decided together with e because
-// they are lines of one total, and the entries they could be.
-func (b accountBook) waitingTotal(e ActivityEvidence) (map[int64]bool, []Candidate) {
-	waits := func(x ActivityEvidence) bool {
-		return x.Outcome == model.SourceReview && x.Reason == model.SourceOverlap && x.TransactionID == nil && x.Original.Cash == nil
+// sameTotal: x is another line of the file that was matched together with e.
+func (e ActivityEvidence) sameTotal(x ActivityEvidence) bool {
+	return e.TransactionID != nil && e.Reason == model.SourceTotal && x.Reason == model.SourceTotal && value(x.TransactionID) == *e.TransactionID &&
+		x.Source == e.Source && value(x.JobID) == value(e.JobID)
+}
+
+// shareChoices lists what a record that waits or is matched can be, next to
+// what else waits. Its lines are records of a file, or entries if the record
+// is of a bank.
+func (b accountBook) shareChoices(e ActivityEvidence) []shareFit {
+	mine := func(x ActivityEvidence) bool {
+		return x.ID == e.ID || e.sameTotal(x) ||
+			x.Outcome == model.SourceReview && x.Reason == model.SourceOverlap && x.TransactionID == nil
 	}
-	if !waits(e) || !b.Stocks[e.AssetID] {
-		return nil, nil
+	if !b.Stocks[e.AssetID] || e.Original.Cash != nil || e.Amount.IsZero() {
+		return nil
 	}
 	var waiting []shareMove
 	used := map[int64]bool{}
@@ -291,41 +380,31 @@ func (b accountBook) waitingTotal(e ActivityEvidence) (map[int64]bool, []Candida
 		if x.Source != e.Source || value(x.JobID) != value(e.JobID) || value(x.PlaidItemID) != value(e.PlaidItemID) {
 			continue
 		}
-		for _, id := range x.Entries() {
-			used[id] = true
-		}
-		if day, err := time.Parse(time.DateOnly, x.BookedDate); err == nil && waits(x) && x.AssetID == e.AssetID {
+		if !mine(x) {
+			for _, id := range x.Entries() {
+				used[id] = true
+			}
+		} else if day, err := time.Parse(time.DateOnly, x.BookedDate); err == nil && x.AssetID == e.AssetID && x.Original.Cash == nil {
 			waiting = append(waiting, shareMove{x.ID, day, x.Amount})
 		}
 	}
-	together := map[int64]bool{}
-	var candidates []Candidate
 	if e.Source != model.SourcePlaid {
-		for _, t := range matchShareTotals([][]shareMove{waiting}, nil, b.shares(e.AssetID, true, used)) {
-			if slices.Contains(moveIDs(t.lines), e.ID) {
-				addMoves(together, t.lines)
-				candidates = b.bankCandidates(t)
-			}
-		}
-		return together, candidates
+		return shareFits([][]shareMove{waiting}, nil, b.shares(e.AssetID, true, used))
 	}
-	statements, _ := b.statementShares(e.AssetID, e.PlaidItemID, nil)
+	open := map[int64]int{}
+	for _, id := range e.Entries() {
+		open[id] = 0
+	}
+	statements, _ := b.statementShares(e.AssetID, e.PlaidItemID, open)
 	for i := range statements {
 		statements[i] = otherMoves(statements[i], used)
 	}
-	for _, t := range matchShareTotals(statements, nil, waiting) {
-		if slices.Contains(moveIDs(t.bank), e.ID) {
-			together[e.ID] = true
-			row := b.row(t.first())
-			candidates = append(candidates, Candidate{ID: row.ID, Source: row.Source, Description: row.Description, Day: t.day.Format(time.DateOnly), Total: &t.total, Entries: moveIDs(t.lines)})
-		}
-	}
-	return together, candidates
+	return shareFits(statements, nil, slices.DeleteFunc(waiting, func(m shareMove) bool { return m.id != e.ID }))
 }
 
 // first is the entry that a bank record of the total names.
-func (t shareTotal) first() int64 {
-	return t.lines[slices.IndexFunc(t.lines, func(m shareMove) bool { return m.amount.Sign() == t.total.Sign() })].id
+func (f shareFit) first() int64 {
+	return f.lines[slices.IndexFunc(f.lines, func(m shareMove) bool { return m.amount.Sign() == f.bank.amount.Sign() })].id
 }
 
 // ShareArrival is stock that a bank record moved without cash.
@@ -384,7 +463,7 @@ func (b accountBook) reviewShareTotals(ctx context.Context, tx *gorm.DB, uid, ai
 	// What an earlier poll matched with a single entry stays, unless that
 	// turns out to be part of a total that arrives now.
 	var fresh []shareMove
-	matched := map[int64]int{}
+	matched, waits := map[int64]int{}, map[int]bool{}
 	for _, i := range which {
 		a := arrivals[i]
 		prior := b.link(model.SourcePlaid, a.Record.SourceKey)
@@ -392,7 +471,9 @@ func (b accountBook) reviewShareTotals(ctx context.Context, tx *gorm.DB, uid, ai
 			return e.Source != model.SourcePlaid && value(e.ReferenceDigest) == checksum(uid, aid, a.Record.SourceKey)
 		})
 		single := prior != nil && prior.Outcome == model.SourceLinked && prior.Reason == "" && prior.TransactionID != nil && prior.Amount.Equal(a.Entry.Amount)
-		if printed || prior != nil && !single {
+		// One that waits still can be any of its lines.
+		waits[i] = prior != nil && prior.Outcome == model.SourceReview && prior.Reason == model.SourceOverlap
+		if printed || prior != nil && !single && !waits[i] {
 			continue
 		}
 		if single {
@@ -413,39 +494,59 @@ func (b accountBook) reviewShareTotals(ctx context.Context, tx *gorm.DB, uid, ai
 	for id := range matched {
 		paired[id] = true
 	}
-	for _, t := range matchShareTotals(statements, paired, fresh) {
-		if t.certain {
-			err := b.separate(ctx, tx, uid, aid, t.lines, own)
-			if errors.Is(err, ErrDifferenceChanged) {
-				t.certain = false
-			} else if err != nil {
-				return nil, err
+	wait := func(i int) error {
+		if held[i] || waits[i] {
+			return nil
+		}
+		held[i] = true
+		a := arrivals[i]
+		input := arrivalRow(a.Record, a.Entry, nil)
+		a.hold(input, model.SourceReview, model.SourceOverlap, nil)
+		return keep(i, &input)
+	}
+	sure, open := matchShareTotals(statements, paired, fresh)
+	for _, f := range sure {
+		i := int(f.bank.id)
+		if waits[i] {
+			continue
+		}
+		err := b.separate(ctx, tx, uid, aid, f.lines, own)
+		if errors.Is(err, ErrDifferenceChanged) {
+			open = append(open, f)
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		a := arrivals[i]
+		input := arrivalRow(a.Record, a.Entry, nil)
+		reason := ""
+		if len(f.lines) > 1 {
+			reason, a.Record.TotalOf = model.SourceTotal, moveIDs(f.lines)
+		}
+		a.hold(input, model.SourceLinked, reason, &model.Transaction{ID: f.first()})
+		for _, line := range f.lines {
+			if other, ok := matched[line.id]; ok {
+				if err := WithdrawProviderEvidence(tx, uid, []int64{aid}, arrivals[other].Record.SourceKey); err != nil {
+					return nil, err
+				}
 			}
 		}
-		for _, m := range t.bank {
-			i := int(m.id)
-			a := arrivals[i]
-			input := arrivalRow(a.Record, a.Entry, nil)
-			if t.certain {
-				reason := ""
-				if len(t.lines) > 1 {
-					reason, a.Record.TotalOf = model.SourceTotal, moveIDs(t.lines)
+		if err := keep(i, &input); err != nil {
+			return nil, err
+		}
+		held[i] = true
+	}
+	for _, f := range open {
+		if err := wait(int(f.bank.id)); err != nil {
+			return nil, err
+		}
+		// Whoever took one of these lines before can be other shares.
+		for _, line := range f.lines {
+			if other, ok := matched[line.id]; ok {
+				if err := wait(other); err != nil {
+					return nil, err
 				}
-				a.hold(input, model.SourceLinked, reason, &model.Transaction{ID: t.first()})
-				for _, line := range t.lines {
-					if other, ok := matched[line.id]; ok {
-						if err := WithdrawProviderEvidence(tx, uid, []int64{aid}, arrivals[other].Record.SourceKey); err != nil {
-							return nil, err
-						}
-					}
-				}
-			} else {
-				a.hold(input, model.SourceReview, model.SourceOverlap, nil)
 			}
-			if err := keep(i, &input); err != nil {
-				return nil, err
-			}
-			held[i] = true
 		}
 	}
 	return held, nil
