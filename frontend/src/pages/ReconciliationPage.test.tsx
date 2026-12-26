@@ -88,6 +88,29 @@ describe('ReconciliationPage', () => {
     expect(posted).toEqual([{ id: 91, match: -1, version: 'visible' }])
   })
 
+  it('counts the rest of a total as waiting once one of its lines is changed', async () => {
+    stubWidth(false)
+    const path = '/api/v1/accounts/1/transactions/evidence'
+    const line = { source: 'csv', booked_date: '2026-03-10', asset_id: 1, version: 'v', outcome: 'linked', reason: 'day_total', transaction_id: 7,
+      candidates: [{ id: 7, source: 'plaid', total: '16', day: '2026-03-11' }, { id: 8, source: 'plaid', total: '10', day: '2026-03-12' }] }
+    const first = { ...line, id: 91, amount: '10', original: { description: 'Release 1' } }
+    const second = { ...line, id: 92, amount: '6', original: { description: 'Release 2' } }
+    server.use(
+      http.get(path, () => HttpResponse.json({ data: [first, second] })),
+      http.post(path, () => HttpResponse.json({ data: [
+        { ...first, reason: undefined, transaction_id: 8 },
+        { ...second, outcome: 'pending_review', reason: 'possible_overlap', transaction_id: undefined, candidates: [] },
+      ] })),
+    )
+    renderReconciliation()
+    fireEvent.click(await screen.findByText(/Transaction evidence/))
+    fireEvent.change(await screen.findByLabelText('Match evidence #91'), { target: { value: '8' } })
+    expect(screen.queryByText(/to check/)).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Confirm choice' })[0])
+    expect(await screen.findByText('1 to check')).toBeInTheDocument()
+    expect(screen.getByLabelText('Match evidence #92')).toHaveTextContent('Record as a separate transaction')
+  })
+
   it('reads an ordinary account in one line', async () => {
     stubWidth(false)
     const cp = { ...flagged.checkpoints[1], transaction_id: null, kind: undefined, needs_attention: false, latest: true }

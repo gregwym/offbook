@@ -664,44 +664,85 @@ func TestSyncItem_SharesThatFitTwoDays(t *testing.T) {
 	}
 }
 
-// A matched record still offers what else it can be, days apart, so that the
-// owner can take back a wrong choice.
-func TestActivityEvidence_ShareChoiceCanChange(t *testing.T) {
-	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
-	b := newShareBook(t, now)
-	b.load([]int64{10, 6, 16}, false, 0, 0, 1)
-	b.f.setTransactions(b.report("t16", "2026-03-12", 16))
+// steady syncs once more, which must change neither shares nor records.
+func (b *shareBook) steady(now time.Time) {
+	b.t.Helper()
+	before := b.state()
 	if err := b.f.sync(now); err != nil {
-		t.Fatal(err)
+		b.t.Fatal(err)
 	}
-	for _, day := range []int{10, 11, 10} {
-		b.answer(model.SourcePlaid, 12, 16, day, 16)
-		if err := b.f.sync(now); err != nil {
-			t.Fatal(err)
-		}
-		if got := b.moved(); !got.Equal(decimal.NewFromInt(32)) {
-			t.Fatalf("%s shares after choosing day %d, want 32\n%s", got, day, b.state())
-		}
+	if after := b.state(); after != before {
+		b.t.Fatalf("another sync changed\n%s\nto\n%s", before, after)
 	}
 }
 
-// The lines of a total are matched together. When the owner says that one of
-// them is another entry of the bank, the rest is no total any more and waits,
-// so no shares get lost.
+// The statement came first. A matched record of the bank still offers what
+// else it can be, days apart, so that the owner can take back a wrong choice.
+// Whatever it was matched with stays, once and with its source.
+func TestActivityEvidence_ShareChoiceCanChange(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		lines []int64
+		days  []int
+	}{
+		{"a total or a line", []int64{10, 6, 16}, []int{0, 0, 1}},
+		{"two totals", []int64{10, 6, 9, 7}, []int{0, 0, 1, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newShareBook(t, now)
+			b.load(tc.lines, false, tc.days...)
+			b.f.setTransactions(b.report("t16", "2026-03-12", 16))
+			if err := b.f.sync(now); err != nil {
+				t.Fatal(err)
+			}
+			states := map[int]string{}
+			for _, day := range []int{10, 11, 10} {
+				b.answer(model.SourcePlaid, 12, 16, day, 16)
+				var lines, booked int
+				if err := b.db.Raw(`SELECT COUNT(DISTINCT t.id), COUNT(r.id) FROM transactions t
+					LEFT JOIN source_records r ON r.transaction_id=t.id AND r.source='csv' AND r.current AND r.outcome='booked'
+					WHERE t.account_id=? AND t.source='csv' AND t.deleted_at IS NULL`, b.account.ID).Row().Scan(&lines, &booked); err != nil {
+					t.Fatal(err)
+				}
+				if got := b.moved(); !got.Equal(decimal.NewFromInt(32)) || lines != len(tc.lines) || booked != len(tc.lines) {
+					t.Fatalf("day %d: %s shares in %d entries with %d sources, want 32 in %d\n%s", day, got, lines, booked, len(tc.lines), b.state())
+				}
+				b.steady(now)
+				if old, ok := states[day]; ok && old != b.state() {
+					t.Errorf("chosen again it became\n%s\nnot\n%s", b.state(), old)
+				}
+				states[day] = b.state()
+			}
+		})
+	}
+}
+
+// The bank came first, so the lines of a total are matched together. When the
+// owner says that one of them is another entry of the bank, the rest is no
+// total any more and waits, so no shares get lost.
 func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
 	const line = "csv"
 	for _, tc := range []struct {
-		name    string
-		answers func(b *shareBook)
-		want    int64
+		name   string
+		more   []int // what the bank reports next to 16 and 10
+		answer func(b *shareBook)
+		want   int64
 	}{
-		{"the rest is another event", func(b *shareBook) { b.answer(line, 10, 6, 0, 0) }, 32},
-		{"the owner takes it back", func(b *shareBook) { b.answer(line, 10, 10, 11, 16) }, 26},
+		{"the rest is another event", nil, func(b *shareBook) { b.answer(line, 10, 6, 0, 0) }, 32},
+		{"the rest is another entry, too", []int{6}, func(b *shareBook) { b.answer(line, 10, 6, 12, 6) }, 32},
+		{"the owner takes it back", nil, func(b *shareBook) { b.answer(line, 10, 10, 11, 16) }, 26},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newShareBook(t, now)
-			b.f.setTransactions(b.report("earlier", "2026-02-10", 5), b.report("t16", "2026-03-11", 16), b.report("t10", "2026-03-12", 10))
+			reported := []map[string]any{b.report("earlier", "2026-02-10", 5), b.report("t16", "2026-03-11", 16)}
+			bank := int64(16)
+			for _, shares := range append([]int{10}, tc.more...) {
+				reported = append(reported, b.report(fmt.Sprint("t", shares), "2026-03-12", shares))
+				bank += int64(shares)
+			}
+			b.f.setTransactions(reported...)
 			if err := b.f.sync(now); err != nil {
 				t.Fatal(err)
 			}
@@ -709,22 +750,20 @@ func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
 			check := func(when string, want, asks int64) {
 				t.Helper()
 				var open int64
-				if err := b.db.Raw(`SELECT COUNT(*) FROM source_records WHERE account_id=? AND current AND outcome='pending_review' AND transaction_id IS NULL`, b.account.ID).Scan(&open).Error; err != nil {
+				if err := b.db.Raw(`SELECT COUNT(*) FROM source_records WHERE account_id=? AND current AND outcome='pending_review' AND reason='possible_overlap' AND transaction_id IS NULL`, b.account.ID).Scan(&open).Error; err != nil {
 					t.Fatal(err)
 				}
 				if got := b.moved(); !got.Equal(decimal.NewFromInt(want+5)) || open != asks {
 					t.Fatalf("%s: %s shares with %d questions, want %d with %d\n%s", when, got, open, want+5, asks, b.state())
 				}
 			}
-			check("imported", 26, 0)
+			check("imported", bank, 0)
 			b.answer(line, 10, 10, 12, 10)
-			check("one line changed", 26, 1)
-			tc.answers(b)
+			check("one line changed", bank, 1)
+			b.steady(now)
+			tc.answer(b)
 			check("answered", tc.want, 0)
-			if err := b.f.sync(now); err != nil {
-				t.Fatal(err)
-			}
-			check("after another sync", tc.want, 0)
+			b.steady(now)
 		})
 	}
 }

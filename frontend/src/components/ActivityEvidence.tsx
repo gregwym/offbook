@@ -40,7 +40,7 @@ export function ActivityEvidence({ accountId, imports, unit, changed }: Props) {
     {!!waiting && <span className="badge badge-warn">{waiting} to check</span>}
   </span>
   return (
-    <Disclosure title={title} onOpen={() => void fetchRows()}>
+    <Disclosure title={title} onOpen={() => { if (!rows) void fetchRows() }}>
       {error && <p role="alert" className="note note-error mx-3.5 mb-3.5 md:mx-5">{error} <button type="button" className="underline" onClick={() => void fetchRows()}>Refresh</button></p>}
       {busy && <p role="status" className="px-3.5 pb-3.5 text-sub md:px-5">Checking entries…</p>}
       {rows?.length === 0 && <p className="px-3.5 pb-3.5 text-sub md:px-5">No imported evidence or overlapping sync entries.</p>}
