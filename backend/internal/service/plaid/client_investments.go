@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
@@ -129,16 +130,19 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	// floating point for the total, which can hide a sub-cent mismatch.
 	var amounts struct {
 		Accounts []struct {
+			Subtype  string `json:"subtype"`
 			Balances struct {
 				Current decimal.NullDecimal `json:"current"`
 			} `json:"balances"`
 		} `json:"accounts"`
 		Holdings []struct {
-			Quantity *decimal.Decimal `json:"quantity"`
-			Value    *decimal.Decimal `json:"institution_value"`
-			Price    decimal.Decimal  `json:"institution_price"`
-			Date     string           `json:"institution_price_as_of"`
-			Cost     *decimal.Decimal `json:"cost_basis"`
+			Quantity       *decimal.Decimal `json:"quantity"`
+			Value          *decimal.Decimal `json:"institution_value"`
+			Price          decimal.Decimal  `json:"institution_price"`
+			Date           string           `json:"institution_price_as_of"`
+			Cost           *decimal.Decimal `json:"cost_basis"`
+			VestedQuantity *decimal.Decimal `json:"vested_quantity"`
+			VestedValue    *decimal.Decimal `json:"vested_value"`
 		} `json:"holdings"`
 	}
 	err = json.NewDecoder(httpResponse.Body).Decode(&amounts)
@@ -147,8 +151,18 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 		return HoldingsResult{}, errors.New("plaid: invalid investment holding amounts")
 	}
 	out := HoldingsResult{
-		Holdings:   make([]PlaidHolding, 0, len(holdings)),
-		Securities: make([]PlaidSecurity, 0, len(resp.GetSecurities())),
+		Holdings:          make([]PlaidHolding, 0, len(holdings)),
+		Securities:        make([]PlaidSecurity, 0, len(resp.GetSecurities())),
+		StockPlanAccounts: map[string]bool{},
+	}
+	for i, account := range resp.GetAccounts() {
+		subtype := strings.TrimSpace(amounts.Accounts[i].Subtype)
+		if subtype == "" {
+			subtype = strings.TrimSpace(string(account.GetSubtype()))
+		}
+		if strings.EqualFold(subtype, "stock plan") {
+			out.StockPlanAccounts[account.GetAccountId()] = true
+		}
 	}
 	for i, h := range holdings {
 		costBasis := decimal.Zero
@@ -173,6 +187,9 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 			details:          string(details),
 			CostBasis:        costBasis,
 			IsoCurrencyCode:  currency,
+			VestedQuantity:   known.VestedQuantity,
+			VestedValue:      known.VestedValue,
+			StockPlanAccount: out.StockPlanAccounts[h.GetAccountId()],
 			MissingQuantity:  known.Quantity == nil,
 			MissingValue:     known.Value == nil,
 		}

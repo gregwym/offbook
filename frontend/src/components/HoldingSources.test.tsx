@@ -1,0 +1,111 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { beforeEach, expect, it } from 'vitest'
+import type { Account, AccountPosition, HoldingSource } from '../types/account'
+import { account1 } from '../test/fixtures'
+import { renderPage, resetStores } from '../test/testUtils'
+import { AccountHoldings } from './AccountHoldings'
+import { ReportedHoldings } from './HoldingSources'
+
+beforeEach(resetStores)
+
+const portfolio: Account = { ...account1, account_type: 'investment', name: 'Equity plan', balance: '400', balance_complete: false }
+
+function source(overrides: Partial<HoldingSource> = {}): HoldingSource {
+  return {
+    id: 81, symbol: 'VEST', as_of: '2026-05-02T12:00:00Z', automatic_id: 22, chosen_asset_id: null, target_id: 22,
+    quantity: '100', ledger: '100', parts: [{ quantity: '100' }],
+    vested_quantity: '40', unvested_quantity: '60', unknown_vesting_quantity: '0',
+    vesting_state: 'complete', ...overrides,
+  }
+}
+
+function seeSource(text: string, overrides: Partial<HoldingSource> = {}) {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({ symbol: text, ...overrides })] }} refreshAccount={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: `Reported ${text}` }))
+  return within(screen.getByRole('dialog', { name: text }))
+}
+
+it('shows vested and unvested units in an existing reported holding', () => {
+  const dialog = seeSource('VEST')
+  expect(screen.getByRole('dialog', { name: 'VEST' }).textContent).toContain('100')
+  expect(dialog.getByText(/Vested 40/)).toBeVisible()
+  expect(dialog.getByText(/Vested 40/)).toHaveTextContent('Vested 40 · Unvested 60')
+  expect(dialog.queryByText(/immediately|cash out|sell now/i)).toBeNull()
+})
+
+it('keeps an all-unvested source visible with zero counted and explicit unvested units', () => {
+  const dialog = seeSource('ALL0', { vested_quantity: '0', unvested_quantity: '100' })
+  expect(dialog.getByText(/Vested 0 · Unvested 100/)).toBeVisible()
+  expect(dialog.queryByText(/Partial|Vesting unknown/)).toBeNull()
+})
+
+it('distinguishes partial or missing vesting from explicit zero and shows last confirmed evidence', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({
+    vesting_state: 'partial', vested_quantity: '40', unvested_quantity: undefined, unknown_vesting_quantity: '60',
+    vesting_reason: 'Vesting details missing from this report',
+    last_vested_quantity: '40', last_vesting_as_of: '2026-05-01T12:00:00Z',
+  })] }} refreshAccount={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VEST' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VEST' }))
+  expect(dialog.getByText('Partial')).toBeVisible()
+  expect(dialog.getByText(/Vested 40 · Vesting unknown 60/)).toBeVisible()
+  expect(dialog.getByText('Vesting details missing from this report')).toBeVisible()
+  expect(dialog.getByText(/Last confirmed vesting: 40/)).toBeVisible()
+})
+
+it('shows missing vesting as unknown rather than zero or fully unvested', () => {
+  const dialog = seeSource('UNK', {
+    vesting_state: 'unknown', vested_quantity: undefined, unvested_quantity: undefined,
+    unknown_vesting_quantity: '100', vesting_reason: 'Vesting details missing from this report',
+  })
+  expect(dialog.getByText('Vesting unknown')).toBeVisible()
+  expect(dialog.getByText(/Vesting unknown 100/)).toBeVisible()
+  expect(dialog.queryByText(/Vested 0/)).toBeNull()
+})
+
+it('renders explicit zero and missing state per part', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({
+    symbol: 'PARTS2', parts: [
+      { quantity: '40', vested_quantity: '0', vesting_state: 'complete' },
+      { quantity: '60', vesting_state: 'unknown', vesting_reason: 'Vesting details missing from this report' },
+    ],
+  })] }} refreshAccount={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Reported PARTS2' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'PARTS2' }))
+  expect(dialog.getByText(/40 · vested 0/)).toBeVisible()
+  expect(dialog.getByText(/60 · vesting unknown · Vesting details missing/)).toBeVisible()
+})
+
+function position(overrides: Partial<AccountPosition> = {}): AccountPosition {
+  return {
+    asset_id: 22, symbol: 'VEST', kind: 'equity', quantity: '100', value: '400', price: '10',
+    vested_quantity: '40', unvested_quantity: '60', unknown_vesting_quantity: '0', vesting_state: 'complete',
+    ...overrides,
+  }
+}
+
+it('shows vesting on account holdings in both the narrow and wide layouts without overflow', () => {
+  renderPage(<AccountHoldings account={{
+    ...portfolio,
+    positions: [
+      position(),
+      position({ asset_id: 23, symbol: 'ALL0', quantity: '100', value: '0', vested_quantity: '0', unvested_quantity: '100', vesting_state: 'complete' }),
+      position({
+        asset_id: 24, symbol: 'UNKNOWN', value: '0', vesting_state: 'unknown', vested_quantity: undefined,
+        unvested_quantity: undefined, unknown_vesting_quantity: '100', vesting_reason: 'Vesting details missing from this report',
+      }),
+    ],
+  }} refreshAccount={() => {}} />)
+
+  const rows = screen.getAllByRole('row')
+  const vestRow = rows.find((row) => row.textContent?.includes('VEST'))!
+  expect(within(vestRow).getAllByText(/Vested 40 · Unvested 60/)).toHaveLength(2)
+  for (const node of within(vestRow).getAllByText(/Vested 40 · Unvested 60/)) {
+    expect(node.closest('.wrap-anywhere')).not.toBeNull()
+  }
+  const allUnvested = rows.find((row) => row.textContent?.includes('ALL0'))!
+  expect(within(allUnvested).getAllByText(/Vested 0 · Unvested 100/)).toHaveLength(2)
+  const unknown = rows.find((row) => row.textContent?.includes('UNKNOWN'))!
+  expect(within(unknown).getAllByText(/Vesting unknown 100/)).toHaveLength(2)
+  expect(within(unknown).getAllByText('Vesting details missing from this report')).toHaveLength(2)
+})

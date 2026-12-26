@@ -453,9 +453,10 @@ func (b *bankImport) remove(removal RemovedPlaidTransaction) error {
 
 // accountRef is what an entry needs to know about its account.
 type accountRef struct {
-	ID      int64
-	AssetID int64
-	Symbol  string
+	ID              int64
+	AssetID         int64
+	Symbol          string
+	InstitutionSlug string
 }
 
 var errNoBankAccount = errors.New("no local account for this bank account")
@@ -470,7 +471,7 @@ func resolveAccount(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, id 
 		return ref, nil
 	}
 	var ref accountRef
-	err := tx.WithContext(ctx).Raw(`SELECT a.id, a.primary_quote_asset_id AS asset_id, q.symbol
+	err := tx.WithContext(ctx).Raw(`SELECT a.id, a.primary_quote_asset_id AS asset_id, q.symbol, a.institution_slug
 		FROM accounts a JOIN assets q ON q.id = a.primary_quote_asset_id
 		WHERE a.user_id = ? AND a.plaid_account_id = ? AND (a.plaid_item_id = ? OR a.plaid_item_id IS NULL) AND a.deleted_at IS NULL`,
 		item.UserID, id, item.PlaidItemID).Scan(&ref).Error

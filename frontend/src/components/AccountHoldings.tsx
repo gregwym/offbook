@@ -7,7 +7,7 @@ import { ASSET_KINDS, assetKindLabel } from '../types/asset'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
 import { Gain } from './Gain'
-import { ReportedHoldings } from './HoldingSources'
+import { ReportedHoldings, VestingSummary } from './HoldingSources'
 import { PriceDate } from './PriceDate'
 import { RowLink } from './RowLink'
 
@@ -80,6 +80,7 @@ function Holding({ account, position }: { account: Account; position: AccountPos
           {name && name !== symbol && <div className="truncate text-xs text-sub">{name}</div>}
           {position.balance_unconfirmed && <div className="text-xs text-warn">Unverified · no opening or reported quantity</div>}
           {(position.kind !== 'fiat' || symbol !== account.currency) && <div className="text-xs text-sub wrap-anywhere @2xl:hidden">{position.quantity} units</div>}
+          <VestingSummary vesting={position} className="mt-1 @2xl:hidden" />
         </div>
       </div>
       <div role="cell" className="hidden text-right text-body wrap-anywhere @2xl:block">{position.quantity}</div>
@@ -92,6 +93,7 @@ function Holding({ account, position }: { account: Account; position: AccountPos
           ? <span className="text-xs font-medium text-warn">{position.balance_unconfirmed ? 'Quantity unverified' : 'No price yet'}</span>
           : <AmountDisplay amount={position.value} currency={account.currency} />}
         {position.gain && position.cost && <div className="text-xs font-medium"><Gain gain={position.gain} cost={position.cost} currency={account.currency} /></div>}
+        <VestingSummary vesting={position} className="hidden text-right @2xl:block" />
         <div className="@2xl:hidden"><PriceDate value={position.price_as_of} label="Price from" /></div>
       </div>
       <div role="cell" className="flex justify-end">
