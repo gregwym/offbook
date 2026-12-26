@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { subDecimal } from './decimal'
+import { mulDecimal, subDecimal } from './decimal'
 
 describe('subDecimal', () => {
   it.each([
@@ -12,5 +12,15 @@ describe('subDecimal', () => {
     ['', '1', '-1'],
   ])('%s - %s = %s', (a, b, want) => {
     expect(subDecimal(a, b)).toBe(want)
+  })
+})
+
+describe('mulDecimal', () => {
+  it.each([
+    ['101.7428', '921', '93705.1188'],
+    ['-2.5', '4', '-10'],
+    ['0.000000001', '0.000000001', '0.000000000000000001'],
+  ])('%s × %s = %s', (a, b, want) => {
+    expect(mulDecimal(a, b)).toBe(want)
   })
 })

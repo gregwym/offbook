@@ -608,7 +608,8 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			if counted.IsPositive() && priced.AsOf != nil {
 				price := priced.Value.DivRound(counted, 8)
 				detail.Price = &price
-			} else if p.VestingTracked && priced.AsOf != nil {
+			} else if p.VestingTracked {
+				// No unit is counted, so the value needed no price. The awards still show one.
 				if market, err := s.valuationSvc.Value(ctx, model.Position{AssetID: a.ID, Quantity: decimal.NewFromInt(1)}, now, r.PrimaryQuoteAssetID); err == nil {
 					detail.Price, detail.PriceAsOf = &market.Value, market.AsOf
 				}

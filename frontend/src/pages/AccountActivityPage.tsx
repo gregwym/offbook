@@ -23,6 +23,7 @@ import { SyncStatusPill } from '../components/SyncStatusPill'
 import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { priceDigits } from '../lib/money'
 import { useTabState } from '../lib/origin'
+import { splitVesting } from '../lib/vesting'
 import { useAssetsStore } from '../store/assetsStore'
 import { useScopeStore } from '../store/scopeStore'
 import { type Account, accountTypeLabel } from '../types/account'
@@ -206,6 +207,7 @@ function AssetActivity({ account, assetId, version, refreshAccount, outdated, ch
 }) {
   const { assets, loaded, error, fetch } = useAssetsStore()
   const position = account.positions?.find((item) => item.asset_id === assetId)
+  const split = position && splitVesting(position)
   const asset = position ?? assets.find((item) => item.id === assetId)
   useEffect(() => {
     if (!position) void fetch()
@@ -225,11 +227,11 @@ function AssetActivity({ account, assetId, version, refreshAccount, outdated, ch
           </PageHeader>
           <DetailLink className="link inline-flex" to={investmentLink({ asset: assetId })}>View {asset.symbol} across accounts</DetailLink>
           {outdated}
-          {position && (
+          {position && split && (
             <div className="card card-pad">
               <Stats label="Holding">
                 <Stat label="Value">{position.value === null ? 'No price yet' : <AmountDisplay amount={position.value} currency={account.currency} />}</Stat>
-                <Stat label="Quantity">{position.quantity}</Stat>
+                <Stat label="Quantity">{split.owned}</Stat>
                 {position.price && (
                   <Stat label={<>Price{position.price_as_of && <> · <DateDisplay value={position.price_as_of} /></>}</>}>
                     <AmountDisplay amount={position.price} currency={account.currency} fractionDigits={priceDigits(position.price)} />
@@ -241,6 +243,12 @@ function AssetActivity({ account, assetId, version, refreshAccount, outdated, ch
                     <Stat label="Gain since bought"><Gain gain={position.gain} cost={position.cost} currency={account.currency} /></Stat>
                   </>
                 )}
+                {split.awards.map((award) => (
+                  <Stat key={award.status} label={award.status === 'Unvested' ? 'RSUs, unvested' : award.status}>
+                    {award.quantity}
+                    <span className="block text-xs font-normal tracking-normal text-sub">{award.value !== null && <><AmountDisplay amount={award.value} currency={account.currency} />, </>}not in value</span>
+                  </Stat>
+                ))}
               </Stats>
             </div>
           )}

@@ -97,28 +97,41 @@ function position(overrides: Partial<AccountPosition> = {}): AccountPosition {
   }
 }
 
-it('shows vesting on account holdings in both the narrow and wide layouts without overflow', () => {
+it('keeps owned stocks and RSUs in separate sections of the account holdings', () => {
   renderPage(<AccountHoldings account={{
     ...portfolio,
     positions: [
       position(),
-      position({ asset_id: 23, symbol: 'ALL0', quantity: '100', value: '0', vested_quantity: '0', unvested_quantity: '100', vesting_state: 'complete' }),
+      position({ asset_id: 23, symbol: 'ALL0', quantity: '100', value: '0', vested_quantity: '0', unvested_quantity: '100' }),
       position({
         asset_id: 24, symbol: 'UNKNOWN', value: '0', vesting_state: 'unknown', vested_quantity: undefined,
         unvested_quantity: undefined, unknown_vesting_quantity: '100', vesting_reason: 'Vesting details missing from this report',
       }),
+      position({ asset_id: 25, symbol: 'PLAIN', quantity: '7', value: '70', vested_quantity: undefined, unvested_quantity: undefined, unknown_vesting_quantity: undefined, vesting_state: undefined }),
+      position({ asset_id: 26, symbol: 'DONE', quantity: '9', value: '90', vested_quantity: '9', unvested_quantity: '0' }),
     ],
   }} refreshAccount={() => {}} />)
 
-  const rows = screen.getAllByRole('row')
-  const vestRow = rows.find((row) => row.textContent?.includes('VEST'))!
-  expect(within(vestRow).getAllByText(/Vested 40 · Unvested 60/)).toHaveLength(2)
-  for (const node of within(vestRow).getAllByText(/Vested 40 · Unvested 60/)) {
-    expect(node.closest('.wrap-anywhere')).not.toBeNull()
-  }
-  const allUnvested = rows.find((row) => row.textContent?.includes('ALL0'))!
-  expect(within(allUnvested).getAllByText(/Vested 0 · Unvested 100/)).toHaveLength(2)
-  const unknown = rows.find((row) => row.textContent?.includes('UNKNOWN'))!
-  expect(within(unknown).getAllByText(/Vesting unknown 100/)).toHaveLength(2)
-  expect(within(unknown).getAllByText('Vesting details missing from this report')).toHaveLength(2)
+  // The quantity of a stock times its price is its value.
+  const stocks = within(screen.getByRole('rowgroup', { name: 'Stocks' }))
+  expect(stocks.getAllByRole('row').slice(1).map((row) => row.textContent)).toEqual([
+    expect.stringMatching(/VEST40 units40\$10\.00\$400\.00/),
+    expect.stringMatching(/PLAIN7 units7\$10\.00\$70\.00/),
+    expect.stringMatching(/DONE9 units9\$10\.00\$90\.00/),
+  ])
+  const rsus = within(screen.getByRole('rowgroup', { name: 'RSUs' }))
+  expect(rsus.getByText('RSUs').closest('[role=row]')).toHaveTextContent('RSUs · Not in your balance')
+  expect(rsus.getAllByRole('row').slice(1).map((row) => row.textContent)).toEqual([
+    expect.stringMatching(/VEST60 units60\$10\.00\$600\.00Unvested/),
+    expect.stringMatching(/ALL0100 units100\$10\.00\$1,000\.00Unvested/),
+    expect.stringMatching(/UNKNOWN100 unitsVesting details missing from this report100\$10\.00Vesting unknown/),
+  ])
+})
+
+it('has no RSU section in an ordinary brokerage account', () => {
+  renderPage(<AccountHoldings account={{ ...portfolio, positions: [
+    position({ vested_quantity: undefined, unvested_quantity: undefined, unknown_vesting_quantity: undefined, vesting_state: undefined }),
+  ] }} refreshAccount={() => {}} />)
+  expect(screen.getByRole('rowgroup', { name: 'Stocks' })).toHaveTextContent('100 units')
+  expect(screen.queryByRole('rowgroup', { name: 'RSUs' })).toBeNull()
 })

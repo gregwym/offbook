@@ -4,6 +4,7 @@ import { addDecimal, subDecimal } from '../../lib/decimal'
 import { num, quantityText } from '../../lib/money'
 import { rangeLabel } from '../../lib/month'
 import { addDays } from '../../lib/period'
+import { splitVesting } from '../../lib/vesting'
 import { ASSET_KINDS, assetKindLabel } from '../../types/asset'
 import type { Portfolio, PortfolioAccount, PortfolioActivity, PortfolioGain, PortfolioHolding } from '../../types/portfolio'
 import type { Scope } from '../../types/scope'
@@ -30,7 +31,10 @@ export const accountName = ({ accounts }: Portfolio, id: number) => accounts.fin
 // isMoney is the report's own currency: it has no price and no gain on a cost.
 export const isMoney = (h: Pick<PortfolioHolding, 'symbol' | 'kind'>, { currency }: Portfolio) => h.kind === 'fiat' && h.symbol === currency
 
-export const held = ({ holdings }: Portfolio) => holdings.filter((h) => num(h.quantity) !== 0)
+// held is what is owned. awards are the units of stock plans that are not, so
+// the portfolio does not count them.
+export const held = ({ holdings }: Portfolio) => holdings.filter((h) => num(splitVesting(h).owned) !== 0)
+export const awards = ({ holdings }: Portfolio) => holdings.flatMap((h) => splitVesting(h).awards.map((award) => ({ holding: h, award })))
 export const sold = ({ holdings }: Portfolio) => holdings.filter((h) => num(h.quantity) === 0)
 
 // The same class has the same color in every card.
