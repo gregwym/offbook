@@ -61,7 +61,7 @@ function csvNamesReply(body) {
     if (!match) continue
     const [, ref, , rawDescription] = match
     const description = rawDescription.toUpperCase()
-    let name = 'Imported transaction'
+    let name = rawDescription.replace(/^"(.*)"$/, '$1').replace(/""/g, '"') || 'Imported transaction'
     if (description.includes('TRANSFER TO SAVINGS')) name = 'Savings transfer'
     else if (description.includes('NORTHWIND PAYROLL') || description.includes('PAYROLL')) name = 'Payroll from Northwind'
     else if (description.includes('INTEREST PAID')) name = 'Interest paid'

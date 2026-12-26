@@ -60,6 +60,12 @@ test.describe('CSV readable display names', () => {
       await call(cookie, 'PUT', '/ai/use-cases/categorization', {
         connection_id: connection.data.id, model: 'gpt-6-luna',
       })
+      // Keep automatic categorization out of other tests' rows while the
+      // synthetic model is enabled for this journey; CSV display names do not
+      // depend on active_since.
+      await withQAClient((client) => client.query(
+        "UPDATE ai_use_cases SET active_since = now() + interval '1 day' WHERE key = 'categorization'",
+      ))
       const accountName = 'CSV Display Checking'
       await post(cookie, '/accounts', {
         name: accountName, institution_slug: 'manual', account_type: 'checking', currency: 'USD',
