@@ -38,6 +38,10 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 		activity("withdrawal", "cash", "withdrawal", "Money sent", 30, 0, nil),
 		activity("reward", "transfer", "transfer", "Coin reward", 0, 0.01, "coin"),
 		activity("unnamed", "transfer", "transfer", "CREDIT", 0, 0.03, "coin"),
+		activity("shares", "transfer", "transfer", "Distribution", 0, 10, "stock"),
+		activity("withheld", "transfer", "transfer", "Distribution", 0, -4, "stock"),
+		activity("paid-in-shares", "transfer", "transfer", "Stock dividend", 0, 2, "stock"),
+		activity("ruled-shares", "transfer", "transfer", "Special bonus shares", 0, 3, "stock"),
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -48,7 +52,8 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 			"item_id": "review", "products": []string{"transactions"}, "billed_products": []string{"transactions"},
 			"consented_products": []string{"transactions", "investments"},
 		}}
-		securities := []any{map[string]any{"security_id": "coin", "ticker_symbol": "BTC", "name": "Bitcoin", "type": "cryptocurrency", "is_cash_equivalent": false}}
+		securities := []any{map[string]any{"security_id": "coin", "ticker_symbol": "BTC", "name": "Bitcoin", "type": "cryptocurrency", "is_cash_equivalent": false},
+			map[string]any{"security_id": "stock", "ticker_symbol": "STKFILED", "name": "Filed Example", "type": "equity", "is_cash_equivalent": false}}
 		switch r.URL.Path {
 		case "/transactions/sync":
 			out["added"], out["modified"], out["removed"] = []any{}, []any{}, []any{}
@@ -118,6 +123,10 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	filed("deposit", "", "")
 	filed("reward", model.RewardsCategorySlug, bank)
 	unnamed := filed("unnamed", "", "")
+	filed("shares", model.TransferCategorySlug, bank)
+	filed("withheld", model.TransferCategorySlug, bank)
+	filed("paid-in-shares", model.DividendsCategorySlug, bank)
+	filed("ruled-shares", "gifts-and-donations", "rule")
 
 	// The owner files one once, and the next one follows.
 	if err := g.Model(&unnamed).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual"}).Error; err != nil {

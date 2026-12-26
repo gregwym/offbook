@@ -968,6 +968,28 @@ func TestEquityStatementImport_TransferInNotIncome(t *testing.T) {
 	if gain, _ := eqSvcHoldingGain(t, dash, uid, acmeID, day(2025, 7, 1), day(2025, 7, 2)); !gain.IsPositive() {
 		t.Errorf("day after ESPP gain = %s, want positive", gain)
 	}
+	// Nor does the cash flow report see income, and nothing waits for a category.
+	steps, err := dash.CashFlow(t.Context(), repository.PersonalBook(uid), service.Span{From: day(2025, 6, 30), To: day(2025, 7, 16), Every: "day"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range steps {
+		if step.Inflow != "0" || step.Outflow != "0" {
+			t.Errorf("cash flow = %+v, want none", step)
+		}
+	}
+	var entries []model.Transaction
+	if err := g.Where("account_id = ? AND asset_id = ? AND kind = ?", aid, acmeID, model.KindFlow).Find(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no share entries")
+	}
+	for _, entry := range entries {
+		if entry.Unsettled() {
+			t.Errorf("%s waits for a category", *entry.Description)
+		}
+	}
 }
 
 func TestEquityStatementUpgradeSupersedesAIPreview(t *testing.T) {
@@ -1620,4 +1642,39 @@ func TestEquityStatementWithoutActivity(t *testing.T) {
 	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
 		t.Errorf("ACME fold = %s, want 145", got)
 	}
+}
+
+// eqTotalsStatement prints the given activity of ACME in one plan for each
+// group, from 1 January to 31 December 2026.
+func eqTotalsStatement(opening int64, plans ...[]eqMove) *ingestion.PDFAnalysis {
+	header := []eqSvcLine{
+		{text: "Example Holder Account Summary"},
+		{text: "Summary Period: 01-Jan-2026 to 31-Dec-2026"},
+		{text: "Account Number: XX-123456-78"},
+		{text: "Company: ACME"},
+		{text: "All currencies are in US Dollars unless specified."},
+		{text: "Summary of Long Share Holding Account"},
+	}
+	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
+	for i, moves := range plans {
+		held := decimal.Zero
+		if i == 0 {
+			held = decimal.NewFromInt(opening)
+		}
+		activity = append(activity,
+			eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
+			eqSvcRow(map[int]string{0: "01-Jan-2026", 1: "Opening Value", 3: "$0.00", 4: held.StringFixed(6), 5: "$50.00", 6: "$" + held.Mul(decimal.NewFromInt(50)).StringFixed(2), 7: "$" + held.Mul(decimal.NewFromInt(50)).StringFixed(2)}))
+		for _, m := range moves {
+			activity = append(activity, eqSvcRow(map[int]string{0: m.day, 1: m.name, 2: "Participant", 4: decimal.NewFromInt(m.shares).StringFixed(6)}))
+			held = held.Add(decimal.NewFromInt(m.shares))
+		}
+		value := "$" + held.Mul(decimal.NewFromInt(50)).StringFixed(2)
+		activity = append(activity, eqSvcRow(map[int]string{0: "31-Dec-2026", 1: "Closing Value", 3: "$0.00", 4: held.StringFixed(6), 5: "$50.00", 6: value, 7: value}))
+	}
+	return &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
+}
+
+type eqMove struct {
+	day, name string
+	shares    int64
 }

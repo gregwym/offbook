@@ -12,6 +12,8 @@ One entry in the books can have many origins: the pending and the posted charge,
 
 **`source_records` holds everything that came in**: one row for each version of a bank record and for each line of a file. It keeps the original, where it came from, what became of it (`outcome`, `reason`) and the entry it stands behind. Many records can point to one entry. A trade is one record with a holding side and a cash side.
 
+Several lines of a file, or several records of one connection, can add up to one entry. Each points to that entry with the reason `day_total`. The other way round, one record can be the total of several entries. It points to the first, and which others belong to it follows from the amounts and the day ([ADR 0057](0057-local-equity-statement-reader.md)).
+
 **An entry carries no ID from outside.** The record that is `current` says which entry a bank ID or a file line stands for now. There is one for each ID in an account. The pending version, the ID of an older connection and an import that was undone stay as history and are no longer current.
 
 **The details of an entry list all of its sources**, whichever bank or file they came from, and follow the entry when it moves to another account. The Sources list of an account shows the same records with what was not booked and why.

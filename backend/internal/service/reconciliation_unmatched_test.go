@@ -201,6 +201,21 @@ func TestReconciliationService_UnmatchedTransfers(t *testing.T) {
 		}
 	})
 
+	t.Run("shares do not explain a difference in cash", func(t *testing.T) {
+		g := openTestDB(t)
+		userID := seedTestUser(t, g)
+		accountID, usdID := seedUnmatchedMainAccount(t, g, userID)
+		transferID := transfer(t, g)
+		seedUnmatchedTxn(t, g, userID, accountID, testutil.LookupAssetID(t, g, "EUR", "fiat"), "10", 10, &transferID, "Another asset")
+		seedUnmatchedObservation(t, g, userID, accountID, usdID, "50.00", asOf)
+
+		for _, cp := range unmatchedReport(t, g, userID, accountID).Checkpoints {
+			if cp.UnmatchedTransfers == nil || len(*cp.UnmatchedTransfers) != 0 {
+				t.Fatalf("unmatched_transfers = %+v, want empty", cp.UnmatchedTransfers)
+			}
+		}
+	})
+
 	t.Run("same amount in a different asset is not a counterpart", func(t *testing.T) {
 		g := openTestDB(t)
 		userID := seedTestUser(t, g)

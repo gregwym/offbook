@@ -36,6 +36,9 @@ type ImportRowResult struct {
 	Conflict   bool        `json:"conflict,omitempty"`
 	Candidates []Candidate `json:"candidates,omitempty"`
 	Match      int64       `json:"match,omitempty"`
+	// Together are the lines whose shares add up to what another source
+	// recorded, this line included.
+	Together []int `json:"together,omitempty"`
 	// Restored: the matching entry was left out before and counts again.
 	Restored    bool             `json:"restored,omitempty"`
 	Symbol      string           `json:"symbol,omitempty"`
@@ -387,7 +390,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			// The line may belong to an entry of another day.
 			for _, t := range b.nearby(l, *period, func(id int64) bool { return used[id] || chosen[id] && id != choice }) {
 				if !slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == t.ID }) {
-					rr.Candidates = append(rr.Candidates, Candidate{t.ID, t.Source, t.Description, t.Pending})
+					rr.Candidates = append(rr.Candidates, Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Pending: t.Pending})
 				}
 			}
 		}
@@ -410,12 +413,15 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			if i := slices.IndexFunc(b.Aside, func(t model.Transaction) bool { return t.ID == choice }); i >= 0 {
 				t = &b.Aside[i]
 			}
-			if used[choice] || !slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == choice && !c.Pending }) || !sameTrade(b, t, row.Cash) {
+			if !used[choice] && slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == choice && !c.Pending }) && sameTrade(b, t, row.Cash) {
+				used[choice] = true
+				l.matchEntry(*t)
+				continue
+			}
+			// It can still be part of a total.
+			if settled || !b.Stocks[l.asset] || row.Cash != nil {
 				return nil, ErrDifferenceChanged
 			}
-			used[choice] = true
-			l.matchEntry(*t)
-			continue
 		}
 		rest = append(rest, i)
 		if !explicit && row.Cash == nil {
@@ -440,13 +446,17 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				l := &lines[free[n]]
 				l.result.Status, l.result.Match = ImportDuplicate, id
 				l.evidence.TransactionID = &l.result.Match
+				used[id] = true
 			}
+		}
+		if err = b.matchTotals(lines, rest, used, opt.Matches); err != nil {
+			return nil, err
 		}
 	}
 	for _, i := range rest {
 		l := &lines[i]
 		row, rr := l.row, &l.result
-		if rr.Match > 0 {
+		if rr.Match > 0 || rr.Status == ImportReviewRow {
 			continue
 		}
 		choice, explicit := opt.Matches[row.Line]

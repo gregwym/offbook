@@ -14,7 +14,7 @@ function row(cells) {
   return cells
 }
 
-function lines(stock, outstanding, closing) {
+function lines(stock, outstanding, closing, releases) {
   return [
     'Example Holder Account Summary',
     'Summary Period: 01-Jan-2025 to 31-Dec-2025',
@@ -34,7 +34,10 @@ function lines(stock, outstanding, closing) {
     row({ 0: '10-Mar-2025', 1: 'IRS Nonresident Alien Withholding', 2: 'Participant', 3: '$-10.00' }),
     row({ 0: '10-Mar-2025', 1: 'Cash Transfer Out', 2: 'Participant', 3: '$-90.00' }),
     row({ 0: '30-Jun-2025', 1: 'ESPP Purchase', 2: 'Participant', 4: '5.000000', 7: '$250.00' }),
-    row({ 0: '15-Jul-2025', 1: 'Release (RB12345678)', 2: 'Participant', 4: '30.000000', 7: '$1,800.00' }),
+    ...releases.map((shares, i) => row({
+      0: '15-Jul-2025', 1: `Release (RB${12345678 + i})`, 2: 'Participant', 4: `${shares}.000000`,
+      7: `$${(shares * 60).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+    })),
     row({ 0: '31-Dec-2025', 1: 'Closing Value', 3: '$0.00', 4: closing, 5: '$70.00', 6: '$2,450.00', 7: '$2,450.00' }),
     'Summary of Share Units (RSU)',
     'Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding',
@@ -48,10 +51,11 @@ function escapePDF(text) {
 }
 
 // Another number of closing shares than 35 makes a statement that does not add up.
-export function syntheticEquityStatementPDF(stock = 'ACME', outstanding = '15', closing = '35.000000') {
+// releases are the shares that each grant released on the same day.
+export function syntheticEquityStatementPDF(stock = 'ACME', outstanding = '15', closing = '35.000000', releases = [30]) {
   const content = []
   let y = 740
-  for (const line of lines(stock, outstanding, closing)) {
+  for (const line of lines(stock, outstanding, closing, releases)) {
     if (typeof line === 'string') {
       content.push(`BT /F1 10 Tf 1 0 0 1 36 ${y} Tm (${escapePDF(line)}) Tj ET`)
     } else {

@@ -71,3 +71,7 @@ const (
 	SourceConflict = "conflict"
 	SourcePending  = "pending"
 )
+
+// SourceTotal is the reason of a linked record whose entry was found by the
+// shares of a whole day: the record is part of a total, or is one.
+const SourceTotal = "day_total"

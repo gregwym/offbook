@@ -43,6 +43,15 @@ type InvestmentPlan struct {
 	CancelPlaidTransactionID string
 }
 
+// legs returns the entry a record is mainly about, and the cash side when it
+// is a trade.
+func (p InvestmentPlan) legs() (primary, cash *model.Transaction) {
+	if p.Security == nil {
+		return p.Cash, nil
+	}
+	return p.Security, p.Cash
+}
+
 func isInvestmentTrade(row PlaidInvestmentTransaction) bool {
 	return strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
 }
@@ -241,6 +250,10 @@ func SecurityKind(plaidType string, isCashEquivalent bool) string {
 	default:
 		return model.AssetKindOther
 	}
+}
+
+func (s PlaidSecurity) stock() bool {
+	return SecurityKind(s.Type, s.IsCashEquivalent) == model.AssetKindEquity
 }
 
 // SecuritySymbol picks the best identifier for an asset row. Prefers

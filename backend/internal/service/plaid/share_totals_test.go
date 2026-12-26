@@ -1,0 +1,194 @@
+package plaid_test
+
+import (
+	"fmt"
+	"maps"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+)
+
+// The statement is imported first, and the bank reports the same shares later
+// in its own way. Neither a repeated poll nor an undone import counts them
+// twice or loses them.
+func TestSyncItem_ShareTotalsOfAnImportedStatement(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	release := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+	type report struct {
+		id     string
+		day    string
+		shares int
+	}
+	for _, tc := range []struct {
+		name  string
+		lines []int64
+		bank  []report
+		// linked counts the bank records that match, review those that wait.
+		linked, review, booked int
+		// moved is what all entries but the opening add up to.
+		moved int64
+		// undone is what is left of them after the import is undone.
+		undone int64
+		later  []report
+		// again is what they add up to after importing once more without a
+		// printed opening, if not moved. Lines on the day of the bank's own
+		// first entry wait for the owner.
+		again int64
+	}{
+		{"one total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}}, 1, 0, 0, 20, 20, nil, 0},
+		{"net of withheld shares", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 11}}, 1, 0, 0, 11, 11, nil, 0},
+		{"arrivals only", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 16}}, 1, 0, 0, 11, 16, nil, 0},
+		{"several for one line", []int64{20}, []report{{"t1", "2026-03-10", 12}, {"t2", "2026-03-10", 8}}, 2, 0, 0, 20, 20, nil, 0},
+		{"posted a day later", []int64{10, 6, 4}, []report{{"t1", "2026-03-11", 20}}, 1, 0, 0, 20, 20, nil, 0},
+		{"two reports could fit", []int64{10, 6, 4}, []report{{"t1", "2026-03-09", 20}, {"t2", "2026-03-11", 20}}, 0, 2, 0, 20, 0, nil, 0},
+		{"another total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 19}}, 0, 0, 1, 39, 19, nil, 19},
+		{"a total and one more", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}, {"t2", "2026-04-10", 4}}, 1, 0, 1, 24, 24, nil, 0},
+		{"one more like a line, later", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}}, 1, 0, 1, 24, 24, []report{{"t2", "2026-03-10", 4}}, 0},
+	} {
+		for _, proven := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, opening printed %t", tc.name, proven), func(t *testing.T) {
+				db := openPlaidTestDB(t)
+				ctx := t.Context()
+				uid := seedPlaidTestUser(t, db)
+				f := newPortfolioOpeningFixture(t, db, uid, "sharetotal", now,
+					[]map[string]any{portfolioSecurity("st-stock", "STKTOTAL", "equity")},
+					[]map[string]any{portfolioHolding("sharetotal-account", "st-stock", 100, 10, 1000)})
+				t.Cleanup(func() {
+					for _, table := range []string{"source_records", "account_balance_observations", "positions", "transactions"} {
+						if err := db.Exec("DELETE FROM "+table+" WHERE user_id = ?", uid).Error; err != nil {
+							t.Errorf("clean %s: %v", table, err)
+						}
+					}
+				})
+				if err := f.sync(now); err != nil {
+					t.Fatal(err)
+				}
+				accounts, assets := repository.NewAccountRepository(db), repository.NewAssetRepository(db)
+				acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stock, err := assets.GetBySymbolKind(ctx, "STKTOTAL", model.AssetKindEquity)
+				if err != nil {
+					t.Fatal(err)
+				}
+				transactions := repository.NewTransactionRepository(db)
+				svc := service.NewTransactionService(transactions, accounts, repository.NewCategoryRepository(db)).
+					WithJobRepo(repository.NewIngestionJobRepository(db)).WithStatementPositions(db, assets)
+				ext := &ingestion.Extraction{Source: "csv"}
+				if proven {
+					ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: 1, Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(100 - sum(tc.lines)), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "opening", Description: "Opening value", Confidence: 1})
+				}
+				for i, shares := range tc.lines {
+					ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: release, Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
+				}
+				doc := ingestion.Document{Filename: "releases.csv", Data: []byte("synthetic releases")}
+				load := func() int64 {
+					t.Helper()
+					look, err := svc.Reviewing(service.ImportReview{Complete: true}).ImportDocument(ctx, uid, acct.ID, doc, ext, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					res, err := svc.Reviewing(service.ImportReview{Complete: true, Version: look.Version}).ImportDocument(ctx, uid, acct.ID, doc, ext, true)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return *res.JobID
+				}
+				check := func(when string, moved, held int64) {
+					t.Helper()
+					var entries decimal.Decimal
+					if err := db.Raw(`SELECT COALESCE(SUM(amount),0) FROM transactions WHERE account_id=? AND asset_id=? AND kind='flow' AND deleted_at IS NULL`, acct.ID, stock.ID).Scan(&entries).Error; err != nil {
+						t.Fatal(err)
+					}
+					if !entries.Equal(decimal.NewFromInt(moved)) {
+						t.Errorf("%s: entries add up to %s, want %d", when, entries, moved)
+					}
+					fold, err := transactions.FoldQuantity(ctx, uid, acct.ID, stock.ID)
+					if err != nil || !fold.Equal(decimal.NewFromInt(held)) {
+						t.Errorf("%s: shares = %s, err %v, want %d", when, fold, err, held)
+					}
+				}
+				records := func(when string) {
+					t.Helper()
+					got := map[string]int{}
+					var rows []model.SourceRecord
+					if err := db.Where("account_id = ? AND source = 'plaid' AND current", acct.ID).Find(&rows).Error; err != nil {
+						t.Fatal(err)
+					}
+					for _, r := range rows {
+						got[r.Outcome]++
+					}
+					want := map[string]int{model.SourceLinked: tc.linked, model.SourceReview: tc.review, model.SourceBooked: tc.booked}
+					maps.DeleteFunc(want, func(_ string, n int) bool { return n == 0 })
+					if !maps.Equal(got, want) {
+						t.Errorf("%s: bank records are %v, want %v", when, got, want)
+					}
+				}
+
+				// A printed opening is a fact, so what only the bank reports later
+				// shows as a difference.
+				held := int64(100)
+				if proven {
+					held += tc.moved - sum(tc.lines)
+				}
+				again := tc.moved
+				if !proven && tc.again != 0 {
+					again = tc.again
+				}
+				job := load()
+				check("after the import", sum(tc.lines), 100)
+				var reported []map[string]any
+				for _, polls := range [][]report{tc.bank, tc.later} {
+					for _, r := range polls {
+						reported = append(reported, map[string]any{
+							"investment_transaction_id": r.id, "account_id": f.accountID, "security_id": "st-stock", "date": r.day, "name": "Distribution",
+							"type": "transfer", "subtype": "transfer", "quantity": r.shares, "amount": 0, "price": 0, "fees": 0, "iso_currency_code": "USD",
+						})
+					}
+					f.setTransactions(reported...)
+					if err := f.sync(now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for range 2 {
+					check("after the sync", tc.moved, held)
+					records("after the sync")
+					if err := f.sync(now); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for range 2 {
+					look, err := svc.Reviewing(service.ImportReview{Preview: true}).UndoImport(ctx, uid, job)
+					if err != nil {
+						t.Fatalf("undo: %v", err)
+					}
+					if _, err := svc.Reviewing(service.ImportReview{Version: look.Version}).UndoImport(ctx, uid, job); err != nil {
+						t.Fatalf("undo: %v", err)
+					}
+					check("after undo", tc.undone, held)
+					if err := f.sync(now); err != nil {
+						t.Fatal(err)
+					}
+					check("after undo and a sync", tc.undone, held)
+					job = load()
+					check("after importing again", again, held)
+					records("after importing again")
+				}
+			})
+		}
+	}
+}
+
+func sum(shares []int64) (total int64) {
+	for _, n := range shares {
+		total += n
+	}
+	return total
+}

@@ -334,7 +334,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 				previous := observations[i+1].AsOf.UTC()
 				after = &previous
 			}
-			rows, err := s.txRepo.ListUnmatchedTransfers(ctx, userID, accountID, after, cp.AsOf)
+			rows, err := s.txRepo.ListUnmatchedTransfers(ctx, userID, accountID, o.AssetID, after, cp.AsOf)
 			if err != nil {
 				return nil, fmt.Errorf("list unmatched transfers: %w", err)
 			}

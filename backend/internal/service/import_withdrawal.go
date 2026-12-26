@@ -75,6 +75,8 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 				preserved[id] = true
 			}
 		}
+		// A bank's total keeps every entry it stands for.
+		maps.Copy(preserved, b.bankTotals(nil))
 		stated := map[int64]bool{}
 		for _, o := range b.Reports {
 			if o.ImportJobID != nil && *o.ImportJobID == jobID {
@@ -96,7 +98,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			}
 			// What the owner did to an entry since then keeps it.
 			d, ok := entries[t.ID]
-			if !ok || !t.UpdatedAt.Truncate(time.Microsecond).Equal(d.Updated.Truncate(time.Microsecond)) || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
+			if !ok || !d.unedited(t) || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
 				preserved[t.ID] = true
 			}
 		}
@@ -246,6 +248,11 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 	return &result, err
 }
 
+// unedited reports whether an entry is still as the import booked it.
+func (d BookedEntry) unedited(t model.Transaction) bool {
+	return t.UpdatedAt.Truncate(time.Microsecond).Equal(d.Updated.Truncate(time.Microsecond))
+}
+
 // errPreviewed takes back what a preview wrote.
 var errPreviewed = errors.New("previewed")
 
@@ -281,11 +288,6 @@ func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]boo
 			if o.UpdatedAt.After(*job.CompletedAt) || !o.Amount.Equal(c.After) || !o.TransactionDate.Equal(c.Start) {
 				return nil, ErrDifferenceChanged
 			}
-			for _, d := range receipt.Booked {
-				if d.OpeningID == o.ID && !removed[d.ID] {
-					return nil, ErrDifferenceChanged
-				}
-			}
 			for _, e := range b.Links {
 				if e.AssetID == o.AssetID && e.Outcome == model.SourceReport && e.JobID != nil && *e.JobID != job.ID && e.BookedDate == c.Start.Format(time.DateOnly) && e.Amount.Equal(c.After) {
 					return nil, ErrDifferenceChanged
@@ -293,6 +295,21 @@ func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]boo
 			}
 			changed = true
 			v.After, v.Start, v.Proof = c.Before, c.Day, c.Proof
+			for _, d := range receipt.Booked {
+				if d.OpeningID != o.ID || removed[d.ID] {
+					continue
+				}
+				// The earlier opening held these shares. The bank reports them
+				// too, so the entry stays and its amount comes off again.
+				t := b.row(d.ID)
+				if t == nil || !d.unedited(*t) {
+					return nil, ErrDifferenceChanged
+				}
+				v.After = v.After.Sub(t.Amount)
+				if beforeDay(t.TransactionDate, v.Start) {
+					v.Start = t.TransactionDate
+				}
+			}
 			for _, adj := range c.Adjustments {
 				if adj.Before.Equal(adj.After) {
 					continue

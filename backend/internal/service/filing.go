@@ -22,6 +22,7 @@ type Filer struct {
 	mapped     map[string]int64
 	categories map[int64]model.Category
 	slugs      map[string]int64
+	stocks     map[int64]bool
 }
 
 // Merchant choices never cross accounts, currencies, purposes or money directions.
@@ -52,7 +53,7 @@ const (
 
 // LoadFiler reads what the owner decided so far.
 func LoadFiler(ctx context.Context, db *gorm.DB, uid int64) (*Filer, error) {
-	f := &Filer{choices: map[merchantKey]merchantChoice{}, mapped: map[string]int64{}, categories: map[int64]model.Category{}, slugs: map[string]int64{}}
+	f := &Filer{choices: map[merchantKey]merchantChoice{}, mapped: map[string]int64{}, categories: map[int64]model.Category{}, slugs: map[string]int64{}, stocks: map[int64]bool{}}
 	rules, err := repository.NewCategorizationRuleRepository(db).List(ctx, uid)
 	if err != nil {
 		return nil, err
@@ -74,8 +75,18 @@ func LoadFiler(ctx context.Context, db *gorm.DB, uid int64) (*Filer, error) {
 	for _, m := range mappings {
 		f.mapped[m.PlaidPrimary+"|"+m.PlaidDetailed] = m.CategoryID
 	}
+	var stocks []int64
+	if err := db.WithContext(ctx).Model(&model.Asset{}).Where("kind = ?", model.AssetKindEquity).Pluck("id", &stocks).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range stocks {
+		f.AddStock(id)
+	}
 	return f, f.loadChoices(ctx, db, uid)
 }
+
+// AddStock names an asset that became known after the filer was loaded.
+func (f *Filer) AddStock(id int64) { f.stocks[id] = true }
 
 func (f *Filer) loadChoices(ctx context.Context, db *gorm.DB, uid int64) error {
 	rows, err := repository.ManualChoices(ctx, db, uid)
@@ -148,7 +159,7 @@ func (f *Filer) File(t *model.Transaction, bank repository.BankCategory) Filing 
 
 // Decide finds the category of t from what is known, strongest first: the
 // owner's rule, a transfer the bank reports, what the owner chose for the
-// same merchant before, and the bank's own category.
+// same merchant before, the bank's own category, and what the asset says.
 func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule categorization.Decision) Filing {
 	if rule.SetsCategory() {
 		return Filing{Category: *rule.CategoryID, Method: categorization.MethodRule, Rule: rule.RuleID, Sure: true}
@@ -191,7 +202,22 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 		filing = bankFiling(mapped, trusted && !conflict)
 	}
 	filing.Unsure = conflict
+	if filing.Category == 0 && !conflict && t.Kind == model.KindFlow && f.stocks[t.AssetID] {
+		return bankFiling(f.slugs[shareCategory(t)], true)
+	}
 	return filing
+}
+
+// shareCategory files stock that came or went without cash. Released, withheld
+// or moved shares are neither income nor spending, whether a statement or an
+// institution reports them.
+func shareCategory(t *model.Transaction) string {
+	if !t.Amount.IsNegative() {
+		if named := incomeNamed(value(t.MerchantName) + " " + value(t.Description)); named != "" {
+			return named
+		}
+	}
+	return model.TransferCategorySlug
 }
 
 // Unaided is how t would be filed if the owner had never chosen anything for

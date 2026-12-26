@@ -122,7 +122,14 @@ export type ImportReview = {
   symbols?: Record<string, string>
 }
 
-export type Candidate = { id: number; source: string; description?: string; pending: boolean }
+export type Candidate = {
+  id: number; source: string; description?: string; pending: boolean
+  // Set when the shares of a whole day are the match: how many moved, when, and
+  // in which entries if there are several.
+  total?: string
+  day?: string
+  entries?: number[]
+}
 
 export type ActivityEvidence = {
   id: number
@@ -170,6 +177,8 @@ export type ImportRowResult = {
   conflict?: boolean
   candidates?: Candidate[]
   match?: number
+  // The lines that share one match because it equals their total.
+  together?: number[]
   // The matching entry was left out before and counts again.
   restored?: boolean
   symbol?: string
