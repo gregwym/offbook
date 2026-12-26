@@ -507,6 +507,46 @@ func TestPortfolioVesting(t *testing.T) {
 	_ = ctx
 }
 
+// A grant with nothing vested adds nothing to the balance, and still has a
+// price, so the page can say what it would be worth.
+func TestUnvestedOnlyHoldingKeepsItsPrice(t *testing.T) {
+	p := newPortfolio(t)
+	stock, unpriced := stockAsset(t, p.g, "NVEST10"), stockAsset(t, p.g, "NVEST11")
+	p.prices(stock, on(4, 30), "10")
+	plan := p.account("New grant", "investment")
+	for _, asset := range []int64{stock, unpriced} {
+		p.entry(plan, asset, on(5, 1), "100", model.KindOpeningBalance)
+	}
+	p.settle()
+	for _, asset := range []int64{stock, unpriced} {
+		seedVestComplete(t, p.g, p.user, plan, asset, on(4, 30).Add(12*time.Hour), "100", "0")
+	}
+
+	accounts := repository.NewAccountRepository(p.g)
+	assets := repository.NewAssetRepository(p.g)
+	current := repository.NewCurrentPositionRepository(p.g)
+	val := valuation.NewService(current, repository.NewPriceRepository(p.g), assets, accounts)
+	owner, err := service.NewAccountService(p.g, accounts, assets, current).WithValuation(val).OwnerDetail(context.Background(), p.user, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !owner.Balance.IsZero() || owner.Positions == nil || len(*owner.Positions) != 2 {
+		t.Fatalf("balance = %s, positions = %+v", owner.Balance, owner.Positions)
+	}
+	for _, pos := range *owner.Positions {
+		if pos.Value == nil || !pos.Value.IsZero() || pos.UnvestedQuantity == nil || pos.UnvestedQuantity.String() != "100" {
+			t.Errorf("%s = %+v", pos.Symbol, pos)
+		}
+		if pos.AssetID == unpriced {
+			if pos.Price != nil || pos.PriceAsOf != nil {
+				t.Errorf("a stock without a price shows %v", pos.Price)
+			}
+		} else if pos.Price == nil || pos.Price.String() != "10" || pos.PriceAsOf == nil || !pos.PriceAsOf.Equal(on(4, 30)) {
+			t.Errorf("price = %v from %v, want 10 from Apr 30", pos.Price, pos.PriceAsOf)
+		}
+	}
+}
+
 func TestVestingVisibility(t *testing.T) {
 	ctx := context.Background()
 	p := newPortfolio(t)

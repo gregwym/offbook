@@ -129,7 +129,11 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await page.screenshot({ path: testInfo.outputPath('equity-asset.png'), fullPage: false })
     await page.goto('/investments')
     const portfolio = page.getByRole('region', { name: 'Holdings', exact: true })
-    await expect(portfolio.getByRole('region', { name: 'RSUs' }).getByRole('button', { name: /ACME/ })).toContainText('15 shares')
+    for (const [section, units, value] of [['Stocks', '35 shares', '$2,450.00'], ['RSUs', '15 shares', '$1,050.00']] as const) {
+      const row = portfolio.getByRole('region', { name: section }).getByRole('button', { name: /ACME/ })
+      await expect(row.getByText(units, { exact: true }).filter({ visible: true })).toBeVisible()
+      await expect(row).toContainText(value)
+    }
     await expectNoOverflow(page)
     await portfolio.screenshot({ path: testInfo.outputPath('equity-investments.png') })
     // 35 vested × $70 = 2,450; the 15 unvested units are not net worth.
@@ -138,6 +142,17 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await expect(netWorth).toContainText('2,450.00')
     await expect(netWorth).not.toContainText('3,500.00')
     await expectNoOverflow(page)
+
+    // A bank report with nothing vested yet: the balance is zero, and the grant still has its estimate.
+    await withQAClient((client) => client.query(
+      `UPDATE holding_vesting_evidence SET source = 'plaid', quantity = 35, vested_quantity = 0, vested_value = 0,
+        unvested_quantity = 35, unknown_quantity = 0, state = 'complete', reason = '' WHERE account_id = $1`, [accountID]))
+    await page.goto(`/accounts/${accountID}/holdings`)
+    await expect(rsus.getByText(/^35( units)?$/).filter({ visible: true })).toBeVisible()
+    await expect(rsus).toContainText('$2,450.00')
+    await expect(page.getByRole('rowgroup', { name: 'Stocks' })).toHaveCount(0)
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-unvested-only.png'), fullPage: true })
   } finally {
     await resetMock().catch(() => undefined)
     await withQAClient(async (client) => {

@@ -44,22 +44,24 @@ it('keeps deposits apart from gain and distinguishes period gain from cost basis
 })
 
 it('lists RSUs apart from the stocks that the portfolio counts', async () => {
-  const plan = { ...sample.holdings[0], symbol: 'VEST', name: 'Employer', kind: 'equity', quantity: '100', price: '10', value: '400', cost: null,
+  const plan = { ...sample.holdings[0], asset_id: 12, symbol: 'VEST', name: 'Employer', kind: 'equity', quantity: '100', price: '10', value: '400', cost: null,
     vested_quantity: '40', unvested_quantity: '60', unknown_vesting_quantity: '0', vesting_state: 'complete' as const,
     accounts: [{ account_id: 1, quantity: '100', vested_quantity: '40', value: '400', cost: null }] }
   const awardOnly = { ...plan, asset_id: 11, symbol: 'NEWJOB', value: '0', vested_quantity: '0', unvested_quantity: '100', accounts: [{ account_id: 1, quantity: '100', vested_quantity: '0', value: '0', cost: null }] }
-  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, holdings: [plan, awardOnly] } })))
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, holdings: [sample.holdings[0], plan, awardOnly] } })))
   renderPage(<InvestmentsPage />, '/investments')
   const holdings = within(await screen.findByRole('region', { name: 'Holdings' }))
   const rsus = within(holdings.getByRole('region', { name: 'RSUs' }))
-  const rows = holdings.getAllByRole('button', { name: /VEST|NEWJOB/ })
-  expect(rows).toHaveLength(3)
-  expect(rows[0]).toHaveTextContent(/40 shares.*\$400\.00/)
+  const stocks = within(holdings.getByRole('region', { name: 'Stocks' })).getAllByRole('button')
+  expect(stocks).toHaveLength(1)
+  expect(stocks[0]).toHaveTextContent(/VEST.*40 shares.*\$400\.00/)
+  const funds = within(holdings.getByRole('region', { name: 'Funds' })).getAllByRole('button')
+  expect(funds.map((row) => row.textContent)).toEqual([expect.stringMatching(/ACME.*2 shares.*\$170\.00/)])
   expect(rsus.getAllByRole('button').map((row) => row.textContent)).toEqual([
     expect.stringMatching(/VEST.*60 shares.*\$600\.00.*Unvested/),
     expect.stringMatching(/NEWJOB.*100 shares.*\$1,000\.00.*Unvested/),
   ])
-  fireEvent.click(rows[0])
+  fireEvent.click(stocks[0])
   const dialog = await screen.findByRole('dialog')
   expect(dialog).toHaveTextContent('Employer · 40 shares')
   expect(within(dialog).getByText('Unvested').closest('li')).toHaveTextContent('60 shares$600.00')

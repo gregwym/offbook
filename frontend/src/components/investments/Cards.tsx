@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { moneyText, num } from '../../lib/money'
 import { stepLabel, stepTick } from '../../lib/period'
+import { ASSET_KINDS, assetKindLabel } from '../../types/asset'
 import type { PortfolioHolding } from '../../types/portfolio'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
@@ -12,7 +13,7 @@ import { HoldingIcon } from './HoldingIcon'
 import { PanelRow } from './PanelRow'
 import { Sparkline } from './Sparkline'
 import { splitVesting } from '../../lib/vesting'
-import { awards, held, INCOME, incomeOf, sold, unitsText, type PortfolioView } from './view'
+import { awards, held, INCOME, incomeOf, isMoney, sold, unitsText, type PortfolioView } from './view'
 
 type Props = { view: PortfolioView }
 
@@ -67,6 +68,24 @@ export function HoldingsCard({ view: { report, panels } }: Props) {
     setSort(key)
   }}>{title}{sort === key && (asc ? ' ↑' : ' ↓')}</button>
   const grid = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-right md:grid-cols-[minmax(0,2fr)_1fr_1fr_1fr_1fr]'
+  // Once a stock plan has awards apart from the owned units, every part has a name.
+  const grouped = !showingSold && awards(report).length > 0
+  const row = (h: PortfolioHolding) => {
+    const gain = h.value == null && !showingSold ? '—' : <GainAmount amount={h.gain.total} currency={report.currency} />
+    const units = unitsText(h, splitVesting(h).owned)
+    return <button key={h.asset_id} type="button" className={grid + ' w-full border-t border-line py-3 text-sm hover:bg-tint'}
+      onClick={() => panels.open({ panel: 'holding', asset: h.asset_id })}>
+      <span className="flex min-w-0 items-center gap-2 text-left"><HoldingIcon holding={h} />
+        <span className="min-w-0"><b className="block truncate text-ink">{h.symbol}</b><span className="block truncate text-xs text-sub">{h.name}</span>
+          {!showingSold && !isMoney(h, report) && <span className="block text-xs text-sub md:hidden">{units}</span>}</span>
+      </span>
+      <span className="wrap-anywhere max-md:hidden">{units}</span>
+      <span className="flex justify-end max-md:hidden"><Sparkline trend={h.trend} name={h.symbol} currency={report.currency} /></span>
+      <span className="font-medium">{h.value == null ? <span className="badge badge-warn">{h.unconfirmed ? 'Unconfirmed' : 'No price'}</span>
+        : <AmountDisplay amount={h.value} currency={report.currency} />}<span className="block text-xs md:hidden">{gain}</span></span>
+      <span className="max-md:hidden">{gain}</span>
+    </button>
+  }
   return <section aria-label="Holdings" className="card card-pad">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <CardHeader title="Holdings" />
@@ -82,31 +101,24 @@ export function HoldingsCard({ view: { report, panels } }: Props) {
       <div className="max-md:hidden">{order('gain', 'Period gain')}</div>
     </div>
     {!rows.length && !unowned.length && <p className="empty">{search ? 'No matching holdings.' : 'No holdings on this date.'}</p>}
-    {rows.map(h => {
-      const gain = h.value == null && !showingSold ? '—' : <GainAmount amount={h.gain.total} currency={report.currency} />
-      return <button key={h.asset_id} type="button" className={grid + ' w-full border-t border-line py-3 text-sm hover:bg-tint'}
-        onClick={() => panels.open({ panel: 'holding', asset: h.asset_id })}>
-        <span className="flex min-w-0 items-center gap-2 text-left"><HoldingIcon holding={h} />
-          <span className="min-w-0"><b className="block truncate text-ink">{h.symbol}</b><span className="block truncate text-xs text-sub">{h.name}</span></span>
-        </span>
-        <span className="wrap-anywhere max-md:hidden">{unitsText(h, splitVesting(h).owned)}</span>
-        <span className="flex justify-end max-md:hidden"><Sparkline trend={h.trend} name={h.symbol} currency={report.currency} /></span>
-        <span className="font-medium">{h.value == null ? <span className="badge badge-warn">{h.unconfirmed ? 'Unconfirmed' : 'No price'}</span>
-          : <AmountDisplay amount={h.value} currency={report.currency} />}<span className="block text-xs md:hidden">{gain}</span></span>
-        <span className="max-md:hidden">{gain}</span>
-      </button>
-    })}
+    {grouped ? ASSET_KINDS.map(kind => {
+      const group = rows.filter(h => h.kind === kind)
+      return group.length > 0 && <section key={kind} aria-label={assetKindLabel(kind)}>
+        <h3 className="border-t border-line pt-4 pb-2 text-xs font-semibold text-sub">{assetKindLabel(kind)}</h3>
+        {group.map(row)}
+      </section>
+    }) : rows.map(row)}
     {unowned.length > 0 && <section aria-label="RSUs">
       <h3 className="border-t border-line pt-4 pb-2 text-xs text-sub"><b className="font-semibold">RSUs</b> · Not in your portfolio value</h3>
       {unowned.map(({ holding: h, award }) => <button key={h.asset_id + award.status} type="button" className={grid + ' w-full border-t border-line py-3 text-sm hover:bg-tint'}
         onClick={() => panels.open({ panel: 'holding', asset: h.asset_id })}>
         <span className="flex min-w-0 items-center gap-2 text-left"><HoldingIcon holding={h} />
-          <span className="min-w-0"><b className="block truncate text-ink">{h.symbol}</b><span className="block truncate text-xs text-sub">{h.name}</span></span>
+          <span className="min-w-0"><b className="block truncate text-ink">{h.symbol}</b><span className="block truncate text-xs text-sub">{h.name}</span>
+            <span className="block text-xs text-sub md:hidden">{unitsText(h, award.quantity)}</span></span>
         </span>
         <span className="wrap-anywhere max-md:hidden">{unitsText(h, award.quantity)}</span>
         <span className="max-md:hidden" />
         <span className="text-sub">{award.value != null && <AmountDisplay amount={award.value} currency={report.currency} />}
-          <span className="block text-xs md:hidden">{unitsText(h, award.quantity)}</span>
           <span className={'block text-xs ' + (award.status === 'Unvested' ? '' : 'text-warn')}>{award.status}</span></span>
         <span className="text-sub max-md:hidden">—</span>
       </button>)}
