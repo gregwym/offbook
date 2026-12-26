@@ -1,0 +1,21 @@
+# ADR 0056: Local equity plan Account Summary reader
+
+## Status
+
+Accepted. It adds a deterministic PDF extractor ahead of [ADR 0019](0019-ai-assisted-statement-import.md); the preview, validation, commit, duplicate and undo rules of ADR 0019 still apply.
+
+## Context
+
+A stock plan administrator's Account Summary PDF prints Activity tables with Entry Date, Activity, Source, Cash, Number of Shares, Share Price, Book Value and Market Value, grouped under `Stock: …` sections with Opening Value and Closing Value rows. The layout repeats across plans and pages, so a whole statement can be long. Sending every such statement to a paid model is unnecessary when its own text already reconciles.
+
+## Decision
+
+**Read a recognized Account Summary locally.** `ingestion.ReadEquityStatement` reads the text and word coordinates `AnalyzePDF` already extracts. It recognizes the Activity columns by their header positions, reads each `Stock:` section, and accepts the file only when every section adds up exactly: opening shares plus every share movement equals closing shares, and opening cash plus every cash movement equals closing cash. A release or withdrawal detail block only enriches the matching Activity row; it never adds another row. The Activity table is the sole source of ledger rows.
+
+**Keep the same ledger rules.** A grant release, vest, distribution of shares or cashless employee purchase is a positive share transfer, not income. A purchase or reinvestment with printed cash is a buy; a sale with printed cash is a sell. A cash line that names a symbol, such as a dividend, withholding or fee, is booked to the account's cash asset and keeps the symbol in its description. Stock-to-cash transfers of the same day and amount inside one statement cancel; a cash-section transfer out is a real withdrawal. The same stock in several plans has its holdings summed while its activity rows stay separate. Outstanding/unvested Share Units and options are never positions.
+
+**Fall back silently.** If the layout is different, the PDF cannot be read locally, or any section does not reconcile, `ReadEquityStatement` returns `ok = false` without an error and without writing anything. The existing AI extraction path and its consent flow then run unchanged. When recognized, the service stages the deterministic result as a local job without an AI connection, consent or model call; an earlier unconfirmed AI preview of the same document is retired rather than resumed.
+
+**General activity aliases.** `WithActivity` also treats release/vest/distribution as transfers, purchase/bought/reinvest as buys and sale/sold/sell as sells, and accepts a named-symbol cash line only when it is not a buy, sell, reward or report.
+
+See `TestEquityStatement*` and `TestWithActivity*` in `internal/service` and `internal/service/ingestion`.

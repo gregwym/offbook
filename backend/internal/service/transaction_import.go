@@ -702,7 +702,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				touched[entry.AssetID] = true
 				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
 				for _, v := range r.Changes {
-					if v.Blocked == "" && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
+					// Link a booked entry to the opening only when this import
+					// actually revises it; undo then knows to give its amount back.
+					if v.Blocked == "" && v.changed() && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
 						d.OpeningID, d.Anchor = v.ID, v.Anchor
 					}
 				}

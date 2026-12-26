@@ -189,9 +189,10 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": entry})
 }
 
-// ImportExtract runs the AI document extractor over an uploaded statement
-// (PDF/photo, or CSV fallback) and stages the result for review. This is the
-// single egress event and requires explicit consent. Multipart fields:
+// ImportExtract reads an uploaded statement and stages its preview for review.
+// A recognized equity-plan Account Summary is read locally first without a
+// model call; other documents run the AI document extractor. AI egress is the
+// single outbound event and requires explicit consent. Multipart fields:
 //
 //	file    — the statement (required)
 //	consent — must be "true"; the upload is sent to the user's AI provider
@@ -202,10 +203,6 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	id, ok := importAccount(c)
 	if !ok {
-		return
-	}
-	if h.globalAI == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "AI import is not available on this instance", "code": "AI_IMPORT_UNAVAILABLE"})
 		return
 	}
 	// Whole multipart request cap before parsing forms (#960). Nginx applies
@@ -228,14 +225,6 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	}
 	if c.Request.MultipartForm != nil {
 		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
-	}
-	// Consent gate: the document leaves the app for the selected global target.
-	if c.PostForm("consent") != "true" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "consent is required: extracting sends this document to the selected AI connection",
-			"code":  "IMPORT_CONSENT_REQUIRED",
-		})
-		return
 	}
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
@@ -265,6 +254,33 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 
 	userID := auth.MustUserID(c.Request.Context())
 	now := time.Now()
+	doc := ingestion.Document{
+		Filename: fileHeader.Filename,
+		MIME:     ingestion.MediaType(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
+		Data:     data,
+	}
+	// A recognized equity-plan Account Summary is read locally from the PDF's
+	// text layer: no model, no AI connection and no consent to send. Anything
+	// else falls through to the unchanged AI path below (including its consent).
+	if local, ok, lerr := h.svc.StartLocalStatementExtraction(c.Request.Context(), userID, id, doc, c.PostForm("allow_duplicate") == "true"); lerr != nil {
+		h.writeImportError(c, lerr)
+		return
+	} else if ok {
+		c.JSON(http.StatusAccepted, gin.H{"data": local})
+		return
+	}
+	if h.globalAI == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "AI import is not available on this instance", "code": "AI_IMPORT_UNAVAILABLE"})
+		return
+	}
+	// Consent gate: the document leaves the app for the selected global target.
+	if c.PostForm("consent") != "true" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "consent is required: extracting sends this document to the selected AI connection",
+			"code":  "IMPORT_CONSENT_REQUIRED",
+		})
+		return
+	}
 
 	submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
 	resolved, rerr := h.globalAI.ResolveVersion(c.Request.Context(), model.AIUseCaseStatementExtraction, submittedVersion)
@@ -306,11 +322,6 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 			})
 			return
 		}
-	}
-	doc := ingestion.Document{
-		Filename: fileHeader.Filename,
-		MIME:     ingestion.MediaType(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
-		Data:     data,
 	}
 	job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, submittedVersion, c.PostForm("allow_duplicate") == "true")
 	if serr != nil {

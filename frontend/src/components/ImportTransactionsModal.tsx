@@ -24,7 +24,7 @@ import { SendDestination } from './import/SendDestination'
 import { SignCheck } from './import/SignCheck'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
-import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, type ExtractionPhase } from './import/importFile'
+import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, jobFailureMessage, type ExtractionPhase } from './import/importFile'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
 import { useOriginalDocument } from './import/useOriginalDocument'
@@ -242,6 +242,35 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       setError(code === 'AI_TARGET_CHANGED'
         ? 'AI settings changed before sending. Nothing was sent; review the updated destination and click Send & preview again.'
         : importErrMsg(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // A PDF the local equity-plan reader recognizes needs no AI connection or
+  // consent to send: try it before any destination is configured.
+  const runLocalPreview = async (allowDuplicate = false) => {
+    if (!file) return
+    clearMessages()
+    show(null, null)
+    setBusy('extract')
+    try {
+      receiveJob(await extractStatement(Number(accountID), file, {
+        configVersion: aiSettings?.version ?? '',
+        consent: false,
+        allowDuplicate,
+      }))
+    } catch (err) {
+      const code = err instanceof ImportError ? err.code : undefined
+      if (err instanceof ImportError && code === 'DUPLICATE_STATEMENT') {
+        setDuplicate({ prior: (err.data as { prior?: PriorImport } | undefined)?.prior ?? null })
+        return
+      }
+      if (code === 'AI_IMPORT_UNAVAILABLE' || code === 'AI_TARGET_CHANGED' || code === 'IMPORT_CONSENT_REQUIRED') {
+        setError('This PDF is not an equity-plan Account Summary the local reader recognizes. Configure statement extraction to send it for AI reading.')
+        return
+      }
+      setError(importErrMsg(err))
     } finally {
       setBusy(false)
     }
@@ -547,7 +576,12 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
               {importButton}
-            </> : (
+            </> : !extractionTarget && file && mode === 'ai' && !isPhoto(file) ? (
+              <button type="button" onClick={() => void runLocalPreview()} disabled={working || !file} className={PRIMARY}>
+                <UploadCloud size={15} />
+                {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : 'Preview PDF'}
+              </button>
+            ) : (
               <button type="button" onClick={() => void runExtract()} disabled={working || !file || !extractionTarget} className={PRIMARY}>
                 <Sparkles size={15} />
                 {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : 'Send & preview'}

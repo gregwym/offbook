@@ -133,13 +133,25 @@ func (s *TransactionService) StartStatementExtraction(
 	targetVersion string,
 	allowDuplicate bool,
 ) (*ImportJobView, bool, error) {
+	return s.startStatementExtraction(ctx, userID, accountID, connectionID, doc, consentedAt, targetVersion, allowDuplicate, "ai")
+}
+
+func (s *TransactionService) startStatementExtraction(
+	ctx context.Context,
+	userID, accountID, connectionID int64,
+	doc ingestion.Document,
+	consentedAt *time.Time,
+	targetVersion string,
+	allowDuplicate bool,
+	extractorKind string,
+) (*ImportJobView, bool, error) {
 	if s.jobRepo == nil {
 		return nil, false, ErrImportStagingUnavailable
 	}
 	if len(doc.Data) > MaxStatementUploadBytes {
 		return nil, false, ErrImportFileTooLarge
 	}
-	if consentedAt == nil {
+	if extractorKind == "ai" && consentedAt == nil {
 		return nil, false, ErrImportConsentMissing
 	}
 	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
@@ -167,7 +179,6 @@ func (s *TransactionService) StartStatementExtraction(
 		return nil, false, &DuplicateStatementError{Prior: *prior}
 	}
 
-	extractorKind := "ai"
 	provider := ""
 	total := 0
 	fn := doc.Filename
@@ -190,6 +201,81 @@ func (s *TransactionService) StartStatementExtraction(
 	}
 	v, err := s.jobView(ctx, userID, job, false)
 	return v, true, err
+}
+
+// localStatementExtractor stages rows read deterministically from a PDF; it
+// never calls a model or another service.
+type localStatementExtractor struct{ ext *ingestion.Extraction }
+
+func (e localStatementExtractor) Extract(context.Context, ingestion.Document) (*ingestion.Extraction, error) {
+	return e.ext, nil
+}
+func (localStatementExtractor) Handles(string) bool { return true }
+func (localStatementExtractor) Name() string        { return "local" }
+
+// StartLocalStatementExtraction reads a recognizable equity-plan Account
+// Summary from the PDF's own text layer and stages its preview without any AI
+// connection, consent or model call. ok is false when the file is not that
+// layout (or cannot be read locally); the caller then runs the existing AI
+// extraction path unchanged. Errors are returned only after the layout was
+// recognized, so a fallback never reports a parse error.
+func (s *TransactionService) StartLocalStatementExtraction(
+	ctx context.Context,
+	userID, accountID int64,
+	doc ingestion.Document,
+	allowDuplicate bool,
+) (*ImportJobView, bool, error) {
+	if s.jobRepo == nil || s.accountRepo == nil {
+		return nil, false, nil
+	}
+	if ingestion.MediaType(doc.MIME, doc.Filename) != "application/pdf" {
+		return nil, false, nil
+	}
+	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
+		return nil, false, err
+	}
+	if doc.PDF == nil {
+		if err := doc.Prepare(false); err != nil {
+			return nil, false, nil
+		}
+	}
+	ext, ok := ingestion.ReadEquityStatement(doc.PDF)
+	if !ok {
+		return nil, false, nil
+	}
+	// A preview read earlier by the AI extractor is superseded by this local
+	// reading of the same document; only an earlier local preview resumes.
+	hash := contentHash(doc.Data)
+	if active, aerr := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); aerr == nil && active != nil {
+		if active.Extractor == nil || *active.Extractor != "deterministic" {
+			t := time.Now().UTC()
+			code, msg := "superseded", "Superseded by the local reading of this statement. Nothing from this preview was saved."
+			active.Status = "failed"
+			active.ErrorCode, active.ErrorMessage = &code, &msg
+			active.DiscardedAt, active.UpdatedAt = &t, t
+			active.Extraction, active.StatementMeta = nil, nil
+			if err := s.jobRepo.Update(ctx, active); err != nil {
+				return nil, false, err
+			}
+		}
+	} else if aerr != nil && !errors.Is(aerr, repository.ErrNotFound) {
+		return nil, false, aerr
+	}
+	view, created, err := s.startStatementExtraction(ctx, userID, accountID, 0, doc, nil, "", allowDuplicate, "deterministic")
+	if err != nil {
+		return nil, false, err
+	}
+	if !created {
+		return view, true, nil
+	}
+	if _, err := s.CompleteExtraction(ctx, userID, view.ID, doc, localStatementExtractor{ext: ext}); err != nil {
+		return nil, false, err
+	}
+	job, err := s.GetImportJob(ctx, userID, view.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	return job, true, nil
 }
 
 func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int64) (*ImportJobView, error) {
@@ -299,8 +385,11 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 		return nil, err
 	}
 	// From this point the recipient answered. Record it even if local staging
-	// fails, because a retry must not call the provider again.
-	job.DispatchState = "received"
+	// fails, because a retry must not call the provider again. A local reader
+	// has no recipient to record.
+	if extractor.Name() != "local" {
+		job.DispatchState = "received"
+	}
 	account, err := s.fetchOwnedAccount(ctx, userID, *job.AccountID)
 	if err != nil {
 		return nil, err
