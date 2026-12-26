@@ -12,7 +12,7 @@ The issuer's statement does tell. Offbook already compared each statement line w
 
 ## Decision
 
-**The preview of a card statement lists the entries it leaves out.** This needs a credit card account and a file with a closing balance. Entries that repeat a line, with the same amount and a matching merchant name at most ten days apart, are selected as a group. For this suggestion the descriptions must be identical and nonempty or share a majority of their combined word occurrences. Sharing only “Store” in two different two-word names is insufficient. The owner confirms them together with the import. An entry without such a line is listed and not selected.
+**The preview of a card statement lists the entries it leaves out.** This needs a credit card account and a file with a closing balance. Entries that repeat a line, with the same amount and a matching merchant name at most ten days apart, are selected as a group. The name comparison keeps short words and ignores case and punctuation. All words must agree in order, allowing a trailing store number on one side. Names without any letters cannot trigger a suggestion. The owner confirms them together with the import. An entry without such a line is listed and not selected.
 
 **Nothing is selected without proof.** The lines have to add up to the figures the statement prints. A CSV has no such figures, so its list starts unselected. A file without this proof also does not count as the statement next to another one.
 

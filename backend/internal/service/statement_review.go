@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -166,6 +167,31 @@ func (b accountBook) onFiles() map[int64]bool {
 	return out
 }
 
+// merchantMatch keeps short words: two stations can share "Fuel" but
+// differ in just their two-letter names. Prefer an exact match, then one
+// where only one description includes the numeric store number.
+func merchantMatch(a, b string) int {
+	words := func(s string) []string {
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+	}
+	left, right := words(a), words(b)
+	if len(left) > len(right) {
+		left, right = right, left
+	}
+	if len(left) == 0 || !strings.ContainsFunc(a, unicode.IsLetter) || !strings.ContainsFunc(b, unicode.IsLetter) {
+		return 0
+	}
+	if slices.Equal(left, right) {
+		return 2
+	}
+	if len(right) == len(left)+1 && slices.Equal(left, right[:len(left)]) && !strings.ContainsFunc(right[len(left)], unicode.IsLetter) {
+		return 1
+	}
+	return 0
+}
+
 // nearby finds the entries a statement line can stand for although their days
 // differ. Unless every statement around it is here, an entry can belong to
 // another one, and then the name has to agree as well.
@@ -177,7 +203,7 @@ func (b accountBook) nearby(l *importLine, period StatementPeriod, taken func(in
 			bankDay(t).After(period.To) || daysApart(lineDays(l.row), entryDays(t)) > transitDays {
 			return
 		}
-		if named && likeness(l.row.Description, value(t.Description)) == 0 {
+		if named && merchantMatch(l.row.Description, value(t.Description)) == 0 {
 			return
 		}
 		out = append(out, t)
@@ -199,14 +225,14 @@ func (b accountBook) pairEntries(lines []importLine, free []int, sameDay [][]Can
 	type pair struct {
 		line  int
 		entry model.Transaction
-		score float64
+		score int
 		days  int
 	}
 	var pairs []pair
 	for n, i := range free {
 		l := &lines[i]
 		add := func(t model.Transaction, days int) {
-			pairs = append(pairs, pair{i, t, likeness(l.row.Description, value(t.Description)), days})
+			pairs = append(pairs, pair{i, t, merchantMatch(l.row.Description, value(t.Description)), days})
 		}
 		for _, c := range sameDay[n] {
 			add(*b.row(c.ID), 0)
@@ -295,14 +321,14 @@ func (b accountBook) reviewStatement(period StatementPeriod, asset int64, lines 
 			continue
 		}
 		e := UnlistedEntry{ID: t.ID, Date: t.TransactionDate, Amount: t.Amount, Description: value(t.Description), Open: covered.open(day)}
-		best := 0.0
+		best := 0
 		nearest := transitDays + 1
 		for _, l := range known {
-			score, days := likeness(e.Description, l.Description), daysApart(entryDays(t), l.days)
-			// A shared word such as "Store" in two different names is
-			// weak evidence. Require most of the words to agree before
-			// offering to leave out a purchase.
-			if !l.amount.Equal(t.Amount) || score <= 0.5 || strings.TrimSpace(e.Description) == "" || days > transitDays {
+			if !l.amount.Equal(t.Amount) {
+				continue
+			}
+			score, days := merchantMatch(e.Description, l.Description), daysApart(entryDays(t), l.days)
+			if score == 0 || days > transitDays {
 				continue
 			}
 			if score > best || score == best && days < nearest {

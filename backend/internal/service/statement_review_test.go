@@ -223,6 +223,18 @@ func TestCardStatement_NameBeforeDay(t *testing.T) {
 			[]string{"[ ] 03-05 -40 Coffee Store"},
 			[]string{"03-05 -40 Coffee Store", "03-06 -40 Grocer Store"},
 		},
+		"short merchant names": {
+			[]string{"2026-03-05 -40 BP Fuel", "2026-03-06 -40 QT Fuel"},
+			[]string{"2026-03-05 -40 BP Fuel"},
+			[]string{"[ ] 03-06 -40 QT Fuel"},
+			[]string{"03-05 -40 BP Fuel", "03-06 -40 QT Fuel"},
+		},
+		"short merchant with a store number": {
+			[]string{"2026-03-05 -40 QT Fuel Station", "2026-03-06 -40 BP Fuel Station 1234", "2026-03-08 -40 BP Fuel Station 1234"},
+			[]string{"2026-03-05 -40 BP Fuel Station"},
+			[]string{"[ ] 03-05 -40 QT Fuel Station", "[x] 03-08 -40 BP Fuel Station 1234 like 03-05"},
+			[]string{"03-05 -40 QT Fuel Station", "03-06 -40 BP Fuel Station 1234"},
+		},
 		"and the shop sent twice": {
 			[]string{"2026-03-05 -40 Coffee", "2026-03-06 -40 Grocer", "2026-03-08 -40 Grocer"},
 			[]string{"2026-03-05 -40 Grocer"},
