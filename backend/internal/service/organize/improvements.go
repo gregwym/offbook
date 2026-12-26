@@ -37,12 +37,14 @@ const (
 	// maxOffered is how many suggestions wait at a time, apart from those of
 	// an analysis the owner started.
 	maxOffered = 5
-	// maxListed is how many transactions a suggestion lists.
-	maxListed = 100
 )
 
-// ErrSuggestionGone means that a suggestion is no longer true.
-var ErrSuggestionGone = errors.New("this suggestion no longer applies")
+var (
+	// ErrSuggestionGone means that a suggestion is no longer true.
+	ErrSuggestionGone = errors.New("this suggestion no longer applies")
+	// ErrSuggestionChanged means that it would not do what the owner saw.
+	ErrSuggestionChanged = errors.New("this suggestion changed since it was shown")
+)
 
 // Improvement is one change to the categories, tags or rules that the ledger
 // gives a reason for (ADR 0052). It is worked out from the ledger every time,
@@ -50,6 +52,9 @@ var ErrSuggestionGone = errors.New("this suggestion no longer applies")
 type Improvement struct {
 	// Key names the same suggestion from one look to the next.
 	Key string `json:"key"`
+	// Version stands for everything it says. Only what the owner saw is
+	// applied.
+	Version string `json:"version"`
 	// Kind is rename, move, merge or remove for a category, file or rule for a
 	// merchant, merge_tag or remove_tag for a tag.
 	Kind string `json:"kind"`
@@ -61,13 +66,14 @@ type Improvement struct {
 	Count int `json:"count"`
 	// Impact says what moves in the spending report. Without it the report
 	// stays as it is.
-	Impact []Impact `json:"impact,omitempty"`
+	Impact      []Impact     `json:"impact,omitempty"`
+	BudgetMoves []BudgetMove `json:"budget_moves,omitempty"`
 	// Rules and Budgets go along with a merged category, and Others are
 	// transactions of other members in it.
 	Rules   int64 `json:"rules,omitempty"`
 	Budgets int64 `json:"budgets,omitempty"`
 	Others  int64 `json:"others,omitempty"`
-	// Transactions are the newest ones it is about.
+	// Transactions are listed newest first.
 	Transactions []Transaction `json:"transactions"`
 	CategoryID   int64         `json:"category_id,omitempty"`
 	TargetID     int64         `json:"target_id,omitempty"`
@@ -88,12 +94,10 @@ type Improvement struct {
 
 // Impact is what moves between two categories.
 type Impact struct {
-	From       string  `json:"from"`
-	To         string  `json:"to"`
-	BudgetFrom string  `json:"budget_from,omitempty"`
-	BudgetTo   string  `json:"budget_to,omitempty"`
-	Count      int     `json:"count"`
-	Totals     []Total `json:"totals"`
+	From   string  `json:"from"`
+	To     string  `json:"to"`
+	Count  int     `json:"count"`
+	Totals []Total `json:"totals"`
 }
 
 type Total struct {
@@ -135,9 +139,13 @@ func (s *Service) improvements(ctx context.Context, b *book) ([]Improvement, err
 	if err != nil {
 		return nil, err
 	}
-	return b.compatible(slices.DeleteFunc(all, func(v Improvement) bool {
+	out := b.compatible(slices.DeleteFunc(all, func(v Improvement) bool {
 		return !v.asked && !slices.Contains(state.Offered, v.Key)
-	})), nil
+	}))
+	for i := range out {
+		out[i].Version = digest(out[i], out[i].ids, out[i].pattern)
+	}
+	return out, nil
 }
 
 // found works out every improvement the owner has not dismissed, the most
@@ -322,13 +330,13 @@ func (v *Improvement) show(rows []row, changed int) {
 	}
 	order(rows[:changed])
 	order(rows[changed:])
-	for i := range rows[:min(len(rows), maxListed)] {
+	for i := range rows {
 		v.Transactions = append(v.Transactions, rows[i].view())
 	}
 }
 
 // moves sums up rows that go to another category, by the one they leave.
-func (b *book) moves(rows []row, to, budgetTo string, budgets budgeted) []Impact {
+func (b *book) moves(rows []row, to string) []Impact {
 	byFrom := map[int64][]row{}
 	var order []int64
 	for _, r := range rows {
@@ -341,12 +349,7 @@ func (b *book) moves(rows []row, to, budgetTo string, budgets budgeted) []Impact
 	slices.SortStableFunc(order, func(x, y int64) int { return cmp.Compare(len(byFrom[y]), len(byFrom[x])) })
 	var out []Impact
 	for _, from := range order {
-		c := b.cats.byID[from]
-		v := Impact{From: b.catalog.Path(c), To: to, Count: len(byFrom[from]), Totals: totals(byFrom[from])}
-		if name := budgets.of(c); name != budgetTo {
-			v.BudgetFrom, v.BudgetTo = name, budgetTo
-		}
-		out = append(out, v)
+		out = append(out, Impact{From: b.catalog.Path(b.cats.byID[from]), To: to, Count: len(byFrom[from]), Totals: totals(byFrom[from])})
 	}
 	return out
 }

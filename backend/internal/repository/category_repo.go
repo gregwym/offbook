@@ -189,12 +189,10 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 	if to == nil {
 		// Budgets keep their history rows but stop being live budgets.
 		steps = append(steps,
-			`DELETE FROM classification_answers WHERE category_id = @from`,
 			`UPDATE budgets SET deleted_at = now(), updated_at = now()
 			  WHERE category_id = @from AND deleted_at IS NULL`)
 	} else {
 		steps = append(steps,
-			`UPDATE classification_answers SET category_id = @to WHERE category_id = @from`,
 			// An active budget whose period the target already budgets for the
 			// same owner adds its amount to the target's and is retired; the
 			// rest move over. The target's limit history (#580) gains the same
@@ -234,7 +232,7 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		   parent_id = CASE WHEN @top AND id <> CAST(@to AS bigint) THEN CAST(@to AS bigint) ELSE NULL END
 		 WHERE parent_id = @from AND deleted_at IS NULL`,
 		// An undo of an earlier change follows replaced_by, and so do the
-		// bank's categories (PlaidCategories).
+		// bank's categories and the model's answers (Successors).
 		`UPDATE categories SET deleted_at = now(), updated_at = now(), replaced_by = @to
 		  WHERE id = @from AND deleted_at IS NULL`)
 	for _, q := range steps {

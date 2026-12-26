@@ -25,7 +25,7 @@ Transactions are filed without a review, so nobody goes through them one by one 
 
 **Once a week.** The job looks in daily and works for everyone whose last look was a week ago; the time of the look is stored, so a restart does not bring it forward. The bank syncs hourly, but a habit takes weeks to show, and a daily list would be the review that was removed. At most 5 wait at a time. Those that wait stay on the list before new ones join.
 
-**Only keys are stored.** `suggestion_reviews` keeps which suggestions were offered and which were dismissed. What they say is worked out from the ledger every time it is shown, and again when one is applied. One that is no longer true is gone, and applying it then changes nothing.
+**Check the preview again before applying.** `suggestion_reviews` keeps which suggestions were offered and which were dismissed. What they say is worked out from the ledger every time it is shown, and again when one is applied. The client sends the version of the preview it showed. If the direction, entries or impact changed, Offbook refreshes the preview without applying it. Budget changes include shared limits even when the owner has no entries in a category.
 
 **A dismissal lasts** until at least twice as many entries, and 3 more, speak for the suggestion.
 
@@ -33,7 +33,7 @@ Transactions are filed without a review, so nobody goes through them one by one 
 
 **The owner's choices stay.** Applying never moves an entry the owner chose a category for, by hand or by rule, except when the category itself is merged. Transfers, trades, split entries and amounts are never touched. Everyone shares the categories, so only an administrator gets suggestions about them. Tags, merchants and rules are each owner's own.
 
-**Every one can be undone**, with the receipt that the other changes use. For that, a merged category keeps its bank categories: reading them follows `replaced_by` to the category that took over, instead of rewriting them, and undoing the merge gives them back.
+**Every one can be undone**, with the receipt that the other changes use. For that, a merged category keeps its bank categories and cached classification answers: reading them follows `replaced_by` to the category that took over, instead of rewriting them, and undoing the merge gives them back.
 
 ## Alternatives
 

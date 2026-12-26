@@ -78,13 +78,14 @@ function Line({ v, options, busy, accountName, onApply, onDismiss }: Shared & { 
 function Why({ v }: { v: Improvement }) {
   const totals = moved(v)
   const from = v.impact ?? []
+  const budgets = budgetMoves(v)
   const parts = [
     v.reason,
-    v.count ? transactions(v.count) : v.kind === 'rule' ? 'New transactions only' : '',
+    !v.count && v.kind === 'rule' ? 'New transactions only' : transactions(v.count),
     totals.length > 0 && <>Moves {totals.map((t, i) => <span key={t.currency}>{i > 0 && ', '}<AmountDisplay amount={t.amount} currency={t.currency} /></span>)} in
       reports{from.length > 1 ? ` from ${from.length} categories` : from[0].from === v.subject ? '' : ` from ${from[0].from}`}</>,
-    ...budgetMoves(v),
-    totals.length ? '' : 'Reports and budgets stay the same',
+    ...budgets,
+    !totals.length && !budgets.length && !v.budgets && !v.others && 'Reports and budgets stay the same',
     alongside(v),
   ].filter(Boolean)
   // The dot stays with the words before it when a line breaks.
@@ -96,6 +97,6 @@ function Scope({ v }: { v: Improvement }) {
   const { count, transactions: list, kind } = v
   const text = kind === 'rule' && list.length > count
     ? (count ? `The first ${number(count)} would change. ` : '') + 'You filed the rest yourself; those stay as they are.'
-    : list.length < count ? `The newest ${number(list.length)} of ${number(count)}.` : ''
+    : ''
   return text ? <p className="text-xs text-sub">{text}</p> : null
 }

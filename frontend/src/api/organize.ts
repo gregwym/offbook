@@ -39,8 +39,8 @@ export async function getImprovements(): Promise<Improvement[]> {
   return res.data.data
 }
 
-export async function applyImprovement(key: string): Promise<OrganizeApplied> {
-  const res = await apiClient.post<ApiItem<OrganizeApplied>>('/organize/suggestions/apply', { key })
+export async function applyImprovement(key: string, version: string): Promise<OrganizeApplied> {
+  const res = await apiClient.post<ApiItem<OrganizeApplied>>('/organize/suggestions/apply', { key, version })
   return res.data.data
 }
 

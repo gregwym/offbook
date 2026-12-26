@@ -23,6 +23,6 @@ export const view = (groups: OrganizeGroup[], more: Partial<OrganizeView> = {}):
 })
 
 export const improvement = (key: string, more: Partial<Improvement> = {}): Improvement => ({
-  key, kind: 'rename', subject: 'Dining', target: 'Food', reason: 'Shorter', count: 1, category_id: 1,
+  key, version: 'v1', kind: 'rename', subject: 'Dining', target: 'Food', reason: 'Shorter', count: 1, category_id: 1,
   transactions: [entry(90, { category_id: 1, unsettled: false })], ...more,
 })

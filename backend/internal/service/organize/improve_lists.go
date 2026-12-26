@@ -36,7 +36,7 @@ func (s *Service) categoryImprovements(ctx context.Context, b *book, state model
 	if err != nil {
 		return nil, err
 	}
-	budgets, err := s.budgets(ctx, b)
+	plans, err := s.plans(ctx, b)
 	if err != nil {
 		return nil, err
 	}
@@ -57,22 +57,14 @@ func (s *Service) categoryImprovements(ctx context.Context, b *book, state model
 		if err != nil {
 			return nil, err
 		}
-		c := b.cats.byID[v.CategoryID]
 		all := everyone[v.CategoryID]
-		v.Others = max(0, all.Transactions-use[v.CategoryID].Transactions)
+		own := use[v.CategoryID]
+		v.Others = max(0, all.Transactions+all.Splits-own.Transactions-own.Splits)
 		v.size = int(use[v.CategoryID].Transactions)
-		switch v.Kind {
-		case moveCategory:
-			budget := cmp.Or(budgets[c.ID], budgets[value(v.parent)])
-			v.Impact = b.moves(rows, v.Target, budget, budgets)
-		case mergeCategory:
-			target := b.cats.byID[v.TargetID]
-			budget := budgets.of(target)
-			if budgets[c.ID] != "" {
-				// Its budget goes along.
-				budget = cmp.Or(budgets[target.ID], target.Name)
-			}
-			v.Impact = b.moves(rows, v.Target, budget, budgets)
+		if v.Kind == moveCategory || v.Kind == mergeCategory {
+			v.Impact, v.BudgetMoves = b.moves(rows, v.Target), b.changed(plans, v, rows)
+		}
+		if v.Kind == mergeCategory {
 			v.Rules, v.Budgets = all.Rules, all.Budgets
 		}
 		v.show(rows, len(rows))
@@ -102,8 +94,9 @@ type lists struct {
 }
 
 func (l lists) merge(from, to model.Category, reason string) (Improvement, bool) {
-	// Merged into Transfer, spending would drop out of reports.
-	if l.b.catalog.CheckRemoval(from.ID, &to.ID) != nil || l.b.cats.uncounted(from.ID) != l.b.cats.uncounted(to.ID) {
+	// Merged into Transfer, spending would drop out of reports. Merging a
+	// group would move everything under it as well.
+	if l.everyone[from.ID].Subcategories > 0 || l.b.catalog.CheckRemoval(from.ID, &to.ID) != nil || l.b.cats.uncounted(from.ID) != l.b.cats.uncounted(to.ID) {
 		return Improvement{}, false
 	}
 	return Improvement{
@@ -136,7 +129,7 @@ func (l lists) sameName() []Improvement {
 		})
 		for _, c := range same[1:] {
 			// Money in and money out can share a name, such as Interest.
-			if l.everyone[c.ID].Subcategories > 0 || l.income(c) != l.income(same[0]) {
+			if l.income(c) != l.income(same[0]) {
 				continue
 			}
 			if v, ok := l.merge(c, same[0], "Same name in two places"); ok {

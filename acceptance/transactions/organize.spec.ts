@@ -35,16 +35,16 @@ async function serve(page: Page) {
   const settled = (merchant: string, ids: number[], amount: string, category_id: number) =>
     entries(merchant, ids, amount).map(t => ({ ...t, category_id, unsettled: false }))
   let suggestions = [
-    { key: 'merge:6:7', kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 7, target_id: 6, reason: 'Same meaning', count: 2, budgets: 1,
-      impact: [{ from: 'Travel › Hotels', to: 'Travel', budget_to: 'Travel', count: 2, totals: [{ currency: 'USD', amount: '-260' }] }],
+    { key: 'merge:6:7', version: 'shown', kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 7, target_id: 6, reason: 'Same meaning', count: 2, budgets: 1, budget_moves: [{ household: true, from: 'Travel › Hotels', to: 'Travel', added: true }],
+      impact: [{ from: 'Travel › Hotels', to: 'Travel', count: 2, totals: [{ currency: 'USD', amount: '-260' }] }],
       transactions: settled('Night Train and Sleeper Reservations Office', [11, 12], '-130', 7) },
-    { key: 'file:x:5', kind: 'file', subject: 'Harbor Fish Market and Seafood Restaurant of Springfield', target: 'Dining', reason: '8 of 11 transactions are there', count: 3,
+    { key: 'file:x:5', version: 'shown', kind: 'file', subject: 'Harbor Fish Market and Seafood Restaurant of Springfield', target: 'Dining', reason: '8 of 11 transactions are there', count: 3,
       impact: [{ from: 'Travel', to: 'Dining', count: 2, totals: [{ currency: 'USD', amount: '-48.2' }] },
         { from: 'Uncategorized', to: 'Dining', count: 1, totals: [{ currency: 'CAD', amount: '-12' }] }],
       transactions: settled('Harbor Fish Market', [13, 14, 15], '-24.1', 6) },
-    { key: 'rule:y:5', kind: 'rule', subject: 'Noodle Bar', target: 'Dining', reason: 'You chose this 3 times by hand', count: 0,
+    { key: 'rule:y:5', version: 'shown', kind: 'rule', subject: 'Noodle Bar', target: 'Dining', reason: 'You chose this 3 times by hand', count: 0,
       transactions: settled('Noodle Bar', [16, 17, 18], '-18', 5) },
-    { key: 'unused:9', kind: 'remove', subject: 'Hobbies', reason: 'Nothing is in it', count: 0, transactions: [] },
+    { key: 'unused:9', version: 'shown', kind: 'remove', subject: 'Hobbies', reason: 'Nothing is in it', count: 0, transactions: [] },
   ]
   const answered: string[] = []
   const reply = (route: Route, data: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
@@ -69,7 +69,8 @@ async function serve(page: Page) {
       } })
     }
     if (path.startsWith('/organize/suggestions/')) {
-      const { key } = JSON.parse(req.postData()!) as { key: string }
+      const { key, version } = JSON.parse(req.postData()!) as { key: string, version?: string }
+      if (path.endsWith('apply')) expect(version).toBe('shown')
       answered.push(path.split('/').pop() + ' ' + key)
       suggestions = suggestions.filter(s => s.key !== key)
       return reply(route, { data: path.endsWith('apply') ? { receipt_id: 21, updated: 3 } : null })
@@ -154,6 +155,7 @@ test('each suggestion says what it does and is applied, undone or dismissed as a
   await expect(dialog.getByRole('article')).toHaveCount(4)
   await expect(line(/^Merge/)).toContainText('Same meaning · 2 transactions · Moves −$260.00 in reports')
   await expectFits(page)
+  await expect(line(/^Merge/)).toContainText('Household budget Travel › Hotels → Travel (limits combined)')
   await page.screenshot({ path: testInfo.outputPath('suggestions.png') })
 
   await line(/^File/).getByRole('button', { name: /^Show transactions/ }).click()

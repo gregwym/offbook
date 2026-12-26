@@ -200,15 +200,20 @@ export function useOrganize(userId: number, onChange: () => void) {
     try {
       await step()
     } catch (err) {
-      if (!isAxiosError<{ code?: string }>(err) || err.response?.data?.code !== 'SUGGESTION_GONE') return explain(err, task)
+      const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code : undefined
+      if (code !== 'SUGGESTION_GONE' && code !== 'SUGGESTION_CHANGED') return explain(err, task)
       setImproved(undefined)
-      if (await attempt('Refreshing…', 'load your transactions', load)) setMessage('That suggestion no longer applies, so nothing changed.')
+      if (await attempt('Refreshing…', 'load your transactions', load)) {
+        setMessage(code === 'SUGGESTION_CHANGED'
+          ? 'That suggestion changed, so nothing was applied. Check it and try again.'
+          : 'That suggestion no longer applies, so nothing changed.')
+      }
     }
     return ''
   }
 
   const accept = (v: Improvement) => answer('apply this suggestion', async () => {
-    const result = await applyImprovement(v.key)
+    const result = await applyImprovement(v.key, v.version)
     if (v.kind === 'merge') change(mergeCategory(draft, v.category_id!, v.target_id!))
     onChange()
     setImproved({ text: `Done: ${improvementTitle(v)}.`, receiptId: result.receipt_id })

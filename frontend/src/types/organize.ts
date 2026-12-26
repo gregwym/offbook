@@ -57,10 +57,20 @@ export type OrganizeRun = {
   updated_at: string
 }
 
+export type BudgetMove = {
+  household?: boolean
+  from?: string
+  to?: string
+  // Both had a budget for the same period, so their limits are added together.
+  added?: boolean
+}
+
 // One change to the categories, tags or rules that the ledger gives a reason
 // for (ADR 0052). It is applied or dismissed as a whole.
 export type Improvement = {
   key: string
+  // Names what it says, so only what the owner saw is applied.
+  version: string
   kind: 'rename' | 'move' | 'merge' | 'remove' | 'file' | 'rule' | 'merge_tag' | 'remove_tag'
   subject: string
   target?: string
@@ -71,11 +81,11 @@ export type Improvement = {
   impact?: {
     from: string
     to: string
-    budget_from?: string
-    budget_to?: string
     count: number
     totals: { currency: string, amount: string }[]
   }[]
+  // What it does to the owner’s own and household budgets.
+  budget_moves?: BudgetMove[]
   // What goes along with a category, and other members' transactions in it.
   rules?: number
   budgets?: number

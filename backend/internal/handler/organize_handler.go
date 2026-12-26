@@ -47,9 +47,12 @@ func (h *OrganizeHandler) Register(g *gin.RouterGroup) {
 		h.reply(c)(append([]organize.Improvement{}, list...), err)
 	})
 	g.POST("/organize/suggestions/apply", func(c *gin.Context) {
-		var in suggestionKey
+		var in struct {
+			suggestionKey
+			Version string `json:"version" binding:"required"`
+		}
 		if h.bind(c, &in) {
-			h.reply(c)(h.svc.Accept(c.Request.Context(), h.user(c), in.Key))
+			h.reply(c)(h.svc.Accept(c.Request.Context(), h.user(c), in.Key, in.Version))
 		}
 	})
 	g.POST("/organize/suggestions/dismiss", func(c *gin.Context) {
@@ -89,6 +92,8 @@ func (*OrganizeHandler) reply(c *gin.Context) func(any, error) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": string(service.AnalysisSettings)})
 		case errors.Is(err, organize.ErrSuggestionGone):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "SUGGESTION_GONE"})
+		case errors.Is(err, organize.ErrSuggestionChanged):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "SUGGESTION_CHANGED"})
 		case err != nil:
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		default:

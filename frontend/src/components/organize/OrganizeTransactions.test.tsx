@@ -53,9 +53,9 @@ function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}, rest
       return ok({ receipt_id: 8, updated: 1, ...applied })
     }),
     http.post(`${API}/organize/suggestions/:action`, async ({ request, params }) => {
-      const { key } = await request.json() as { key: string }
-      sent.push([params.action as string, key])
-      drop(key)
+      const body = await request.json() as { key: string, version?: string }
+      sent.push([params.action as string, body])
+      drop(body.key)
       return ok(params.action === 'apply' ? { receipt_id: 8, updated: 1 } : null)
     }),
     http.post(`${API}/changes/8/undo`, () => ok({ restored: 1, kept: 0, kept_categories: 0 })),
@@ -241,8 +241,9 @@ it('asks before discarding an analysis together with choices', async () => {
 
 it('applies an improvement on its own, moves choices with a merge, and can undo it', async () => {
   const merge = improvement('merge:2:3', {
-    kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 3, target_id: 2, reason: 'Same thing', count: 2, rules: 1,
-    impact: [{ from: 'Travel › Hotels', to: 'Travel', budget_to: 'Travel', count: 2, totals: [{ currency: 'USD', amount: '-84.5' }] }],
+    version: 'merge:v2', kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 3, target_id: 2, reason: 'Same thing', count: 2, rules: 1,
+    impact: [{ from: 'Travel › Hotels', to: 'Travel', count: 2, totals: [{ currency: 'USD', amount: '-84.5' }] }],
+    budget_moves: [{ to: 'Travel' }],
     transactions: [entry(7, { name: 'Night train', category_id: 3 }), entry(8, { category_id: 3 })],
   })
   const { sent } = serve(view([kiosk], { suggestions: [merge] }))
@@ -252,14 +253,14 @@ it('applies an improvement on its own, moves choices with a merge, and can undo 
   press('Back')
   const line = within(screen.getByRole('article', { name: 'Merge Travel › Hotels into Travel' }))
   expect(line.getByText(/^Same thing/).closest('p')).toHaveTextContent(
-    'Same thing · 2 transactions · Moves −$84.50 in reports · Budget none → Travel · Includes 1 rule')
+    'Same thing · 2 transactions · Moves −$84.50 in reports · Personal budget none → Travel · Includes 1 rule')
   expect(line.queryByText('Night train')).toBeNull()
   fireEvent.click(line.getByRole('button', { name: /^Show transactions/ }))
   expect(line.getByText('Night train')).toBeVisible()
   fireEvent.click(line.getByRole('button', { name: 'Apply' }))
   expect(await screen.findByText('Done: Merge Travel › Hotels into Travel.')).toBeVisible()
   await waitFor(() => expect(screen.queryByRole('article')).toBeNull())
-  expect(sent).toEqual([['apply', 'merge:2:3']])
+  expect(sent).toEqual([['apply', { key: 'merge:2:3', version: 'merge:v2' }]])
   expect(changed).toHaveBeenCalledOnce()
   expect(row('Kiosk')).toHaveTextContent('Travel')
   expect(row('Kiosk')).not.toHaveTextContent('Hotels')
@@ -279,7 +280,7 @@ it('asks about improvements on one page only, and keeps a dismissal', async () =
   expect(await screen.findByText('The server could not dismiss this suggestion. database is busy')).toBeVisible()
   dismiss()
   await waitFor(() => expect(screen.queryByText(/Rename Dining/)).toBeNull())
-  expect(sent).toEqual([['dismiss', 'rename:1']])
+  expect(sent).toEqual([['dismiss', { key: 'rename:1' }]])
 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled())
   press('Continue')
@@ -298,9 +299,9 @@ it('tells rules and spelling fixes apart from what changes reports', async () =>
     improvement('rule:a:1', { kind: 'rule', subject: 'Corner Cafe', target: 'Dining', reason: 'You chose this 3 times by hand', count: 0 }),
     improvement('merge_tag:trip', { kind: 'merge_tag', subject: 'trip', target: 'Trip', reason: 'Two spellings of one tag' }),
     improvement('unused:9', { kind: 'remove', subject: 'Hobbies', target: undefined, reason: 'Nothing is in it', count: 0, transactions: [] }),
-    improvement('file:b:1', { kind: 'file', subject: 'Market', target: 'Dining', reason: '8 of 11 transactions are there', count: 3, impact: [
-      { from: 'Travel', to: 'Dining', budget_to: 'Food', count: 2, totals: [{ currency: 'USD', amount: '-20' }] },
-      { from: 'Uncategorized', to: 'Dining', budget_to: 'Food', count: 1, totals: [{ currency: 'USD', amount: '-5' }, { currency: 'CAD', amount: '-7' }] },
+    improvement('file:b:1', { kind: 'file', subject: 'Market', target: 'Dining', reason: '8 of 11 transactions are there', count: 3, budget_moves: [{ to: 'Food' }], impact: [
+      { from: 'Travel', to: 'Dining', count: 2, totals: [{ currency: 'USD', amount: '-20' }] },
+      { from: 'Uncategorized', to: 'Dining', count: 1, totals: [{ currency: 'USD', amount: '-5' }, { currency: 'CAD', amount: '-7' }] },
     ] }),
   ] }))
   await open()
@@ -310,8 +311,23 @@ it('tells rules and spelling fixes apart from what changes reports', async () =>
   expect(line('Always file Corner Cafe under Dining')).toHaveTextContent('You filed the rest yourself; those stay as they are.')
   expect(line('Merge tag trip into Trip')).toHaveTextContent('1 transaction · Reports and budgets stay the same')
   expect(within(line('Remove Hobbies')).queryByRole('button', { name: /^Show/ })).toBeNull()
-  expect(line('File Market under Dining')).toHaveTextContent('Moves −$25.00, −CA$7.00 in reports from 2 categories · Budget none → Food')
+  expect(line('File Market under Dining')).toHaveTextContent('Moves −$25.00, −CA$7.00 in reports from 2 categories · Personal budget none → Food')
   expect(screen.queryByText('Nothing to organize.')).toBeNull()
+})
+
+it('shows household budgets with combined limits and other members’ work without saying nothing changes', async () => {
+  serve(view([], { suggestions: [
+    improvement('merge:1:2', { kind: 'merge', subject: 'Dining', target: 'Travel', category_id: 1, target_id: 2, reason: 'Same as Travel', count: 0,
+      budgets: 1, transactions: [], budget_moves: [{ household: true, from: 'Dining', to: 'Travel', added: true }] }),
+    improvement('move:1:2', { kind: 'move', subject: 'Dining', target: 'Travel', reason: 'Others filed here', count: 0, others: 4, transactions: [] }),
+  ] }))
+  await open()
+  const merged = screen.getByRole('article', { name: 'Merge Dining into Travel' })
+  expect(merged).toHaveTextContent('Same as Travel · 0 transactions · Household budget Dining → Travel (limits combined) · Includes 1 budget')
+  expect(merged).not.toHaveTextContent('Reports and budgets stay the same')
+  const moved = screen.getByRole('article', { name: 'Move Dining to Travel' })
+  expect(moved).toHaveTextContent('Others filed here · 0 transactions · Includes 4 transactions of other members')
+  expect(moved).not.toHaveTextContent('Reports and budgets stay the same')
 })
 
 it('reads the list again when a suggestion is out of date', async () => {
@@ -324,6 +340,22 @@ it('reads the list again when a suggestion is out of date', async () => {
   press('Apply')
   expect(await screen.findByText('That suggestion no longer applies, so nothing changed.')).toBeVisible()
   expect(screen.getByText('Nothing to organize.')).toBeVisible()
+  expect(changed).not.toHaveBeenCalled()
+})
+
+it('refreshes and asks to check a suggestion that changed since it was shown', async () => {
+  const { state } = serve(view([], { suggestions: [improvement('rename:1', { version: 'old' })] }))
+  let sent: unknown
+  server.use(http.post(`${API}/organize/suggestions/apply`, async ({ request }) => {
+    sent = await request.json()
+    state.view = view([], { suggestions: [improvement('rename:1', { version: 'new', reason: 'Now two more' })] })
+    return HttpResponse.json({ code: 'SUGGESTION_CHANGED', error: 'changed' }, { status: 409 })
+  }))
+  await open()
+  press('Apply')
+  expect(await screen.findByText('That suggestion changed, so nothing was applied. Check it and try again.')).toBeVisible()
+  expect(sent).toEqual({ key: 'rename:1', version: 'old' })
+  expect(await screen.findByText(/^Now two more/)).toBeVisible()
   expect(changed).not.toHaveBeenCalled()
 })
 

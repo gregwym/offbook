@@ -26,10 +26,10 @@ export function moved({ impact = [] }: Improvement): { currency: string, amount:
 }
 
 // budgetMoves says which budget counts the transactions afterwards, once for
-// each pair of budgets.
-export const budgetMoves = ({ impact = [] }: Improvement): string[] => [...new Set(impact
-  .filter(i => (i.budget_from ?? '') !== (i.budget_to ?? ''))
-  .map(i => `Budget ${i.budget_from || 'none'} → ${i.budget_to || 'none'}`))]
+// each pair of budgets, and whether their limits are added together.
+export const budgetMoves = ({ budget_moves = [] }: Improvement): string[] => [...new Set(budget_moves
+  .filter(m => (m.from ?? '') !== (m.to ?? ''))
+  .map(m => `${m.household ? 'Household' : 'Personal'} budget ${m.from || 'none'} → ${m.to || 'none'}${m.added ? ' (limits combined)' : ''}`))]
 
 const plural = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`
 

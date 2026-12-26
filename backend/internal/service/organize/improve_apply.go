@@ -13,8 +13,9 @@ import (
 )
 
 // Accept applies one suggestion as a change that can be undone. It is worked
-// out again first, so only what is still true happens.
-func (s *Service) Accept(ctx context.Context, uid int64, key string) (*Applied, error) {
+// out again first, so only what is still true happens, and only as the owner
+// saw it.
+func (s *Service) Accept(ctx context.Context, uid int64, key, version string) (*Applied, error) {
 	out := &Applied{}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		in := s.within(tx)
@@ -29,6 +30,9 @@ func (s *Service) Accept(ctx context.Context, uid int64, key string) (*Applied, 
 		i := slices.IndexFunc(list, func(v Improvement) bool { return v.Key == key })
 		if i < 0 {
 			return ErrSuggestionGone
+		}
+		if list[i].Version != version {
+			return ErrSuggestionChanged
 		}
 		if err := in.improve(ctx, tx, uid, list[i]); err != nil {
 			return err

@@ -37,7 +37,7 @@ func (s *Service) merchantImprovements(ctx context.Context, b *book) ([]Improvem
 		}
 		byKey[key] = append(byKey[key], t)
 	}
-	budgets, err := s.budgets(ctx, b)
+	plans, err := s.plans(ctx, b)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (s *Service) merchantImprovements(ctx context.Context, b *book) ([]Improvem
 		if err != nil {
 			return nil, err
 		}
-		if v, ok := b.merchantImprovement(merchant{key, rows}, settled, budgets); ok {
+		if v, ok := b.merchantImprovement(merchant{key, rows}, settled, plans); ok {
 			out = append(out, v)
 		}
 	}
@@ -79,7 +79,7 @@ func corrected(t *model.Transaction) bool {
 	return t.Source != "manual" && value(t.CategorizationMethod) == "manual"
 }
 
-func (b *book) merchantImprovement(m merchant, settled []model.Transaction, budgets budgeted) (Improvement, bool) {
+func (b *book) merchantImprovement(m merchant, settled []model.Transaction, plans []plan) (Improvement, bool) {
 	target, chosen := m.target()
 	c, live := b.cats.byID[target]
 	if !live {
@@ -119,7 +119,7 @@ func (b *book) merchantImprovement(m merchant, settled []model.Transaction, budg
 	name := merchantName(&m.rows[len(m.rows)-1].Transaction)
 	v := Improvement{
 		Subject: name, Target: b.catalog.Path(c), TargetID: target,
-		merchant: words(name), Impact: b.moves(move, b.catalog.Path(c), budgets.of(c), budgets),
+		merchant: words(name), Impact: b.moves(move, b.catalog.Path(c)), BudgetMoves: b.refiled(plans, move, c),
 	}
 	for _, r := range move {
 		v.ids = append(v.ids, r.ID)

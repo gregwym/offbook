@@ -103,9 +103,12 @@ func TestCategoryRenameReporting(t *testing.T) {
 	}
 	answered := func(question string) []int64 {
 		t.Helper()
-		var ids []int64
-		check(g.Model(&model.ClassificationAnswer{}).Where("user_id = ? AND question = ?", member, question).Pluck("category_id", &ids).Error)
-		return ids
+		answers, err := repository.NewClassificationRepository(g).Answers(ctx, member, nil)
+		check(err)
+		if id := answers[question].CategoryID; id != nil {
+			return []int64{*id}
+		}
+		return nil
 	}
 	answer("gym", gym.ID)
 	const pfcPrimary, pfcDetailed = "RENAMETEST_PRIMARY", "RENAMETEST_PRIMARY_DETAIL"

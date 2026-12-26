@@ -13,6 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
+	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/records"
 )
 
@@ -58,7 +59,7 @@ func (w *world) only(list []Improvement) Improvement {
 
 func (w *world) accept(v Improvement) *Applied {
 	w.Helper()
-	out, err := w.svc.Accept(w.Context(), w.user, v.Key)
+	out, err := w.svc.Accept(w.Context(), w.user, v.Key, v.Version)
 	w.ok(err)
 	if out.ReceiptID == 0 {
 		w.Fatalf("%s cannot be undone", v.Key)
@@ -103,7 +104,7 @@ func TestMerchantInDifferentCategories(t *testing.T) {
 	if v.Kind != fileMerchant || v.Subject != "Bulk Barn" || v.TargetID != groceries || v.Count != 2 || len(v.Transactions) != 2 {
 		t.Fatalf("got %+v", v)
 	}
-	if len(v.Impact) != 1 || v.Impact[0].Totals[0].Amount != "-30.5" || v.Impact[0].BudgetFrom != "Shopping" || v.Impact[0].BudgetTo != "" {
+	if len(v.Impact) != 1 || v.Impact[0].Totals[0].Amount != "-30.5" || !slices.Equal(v.BudgetMoves, []BudgetMove{{From: "Shopping"}}) {
 		t.Fatalf("impact %+v", v.Impact)
 	}
 	if got := w.view().Suggestions; len(got) != 1 || got[0].Key != v.Key {
@@ -124,7 +125,7 @@ func TestMerchantInDifferentCategories(t *testing.T) {
 	if got := w.waiting(); len(got) != 0 {
 		t.Fatalf("left after applying: %+v", got)
 	}
-	if _, err := w.svc.Accept(t.Context(), w.user, v.Key); !errors.Is(err, ErrSuggestionGone) {
+	if _, err := w.svc.Accept(t.Context(), w.user, v.Key, v.Version); !errors.Is(err, ErrSuggestionGone) {
 		t.Fatalf("applied twice: %v", err)
 	}
 	w.undo(done.ReceiptID)
@@ -222,6 +223,17 @@ func TestMergingCategoriesCanBeUndone(t *testing.T) {
 	w.ok(w.db.Create(&budget).Error)
 	w.ok(w.db.Exec("INSERT INTO plaid_category_map (plaid_primary, plaid_detailed, category_id) VALUES ('TWIN', 'TWIN_DETAIL', ?)", twin).Error)
 	defer w.db.Exec("DELETE FROM plaid_category_map WHERE plaid_primary = 'TWIN'")
+	run := model.ClassificationRun{UserID: w.user, Trigger: model.ClassifyOwner, State: model.RunDone}
+	w.ok(w.db.Create(&run).Error)
+	w.ok(w.db.Create(&model.ClassificationAnswer{UserID: w.user, RunID: run.ID, Question: "old", CategoryID: &twin, Confidence: 0.95}).Error)
+	answer := func(want int64) {
+		t.Helper()
+		answers, err := repository.NewClassificationRepository(w.db).Answers(t.Context(), w.user, nil)
+		w.ok(err)
+		if got := value(answers["old"].CategoryID); got != want {
+			t.Fatalf("cached answer refers to %d, want %d", got, want)
+		}
+	}
 	mapped := func() int64 {
 		t.Helper()
 		list, err := repository.PlaidCategories(t.Context(), w.db)
@@ -236,16 +248,18 @@ func TestMergingCategoriesCanBeUndone(t *testing.T) {
 	if v.Kind != mergeCategory || v.CategoryID != twin || v.TargetID != groceries || v.Count != 1 || v.Budgets != 1 {
 		t.Fatalf("got %+v", v)
 	}
-	if i := v.Impact[0]; i.BudgetFrom != "groceries" || i.BudgetTo != "Groceries" {
+	if !slices.Equal(v.BudgetMoves, []BudgetMove{{From: v.Subject, To: v.Target}}) {
 		t.Fatalf("impact %+v", v.Impact)
 	}
 	done := w.accept(v)
+	answer(groceries)
 	w.filedAs("merged", moved, groceries, "manual")
 	w.ok(w.db.First(&budget, budget.ID).Error)
 	if budget.CategoryID != groceries || mapped() != groceries {
 		t.Fatalf("budget in %d, bank category in %d", budget.CategoryID, mapped())
 	}
 	w.undo(done.ReceiptID)
+	answer(twin)
 	w.filedAs("undone", moved, twin, "manual")
 	w.ok(w.db.First(&budget, budget.ID).Error)
 	if budget.CategoryID != twin || mapped() != twin {
@@ -256,6 +270,58 @@ func TestMergingCategoriesCanBeUndone(t *testing.T) {
 	if got := w.waiting(); len(got) != 0 {
 		t.Fatalf("a member was offered %+v", got)
 	}
+}
+
+func TestMergeNeedsCurrentPreview(t *testing.T) {
+	w := newWorld(t)
+	a := w.newCategory("Crockery", w.category("shopping"), 0)
+	b := w.newCategory("Crockery", 0, 0)
+	w.spend("China", "-1", filed(a, "manual"))
+	first := w.only(w.look())
+	w.spend("Cups", "-2", filed(b, "manual"))
+	sameDirection := w.only(w.waiting())
+	w.spend("Plates", "-3", filed(b, "manual"))
+	reversed := w.only(w.waiting())
+	if first.CategoryID != b || sameDirection.CategoryID != b || reversed.CategoryID != a || reversed.Key != first.Key {
+		t.Fatalf("expected same pair with a new direction: %+v", reversed)
+	}
+	for _, old := range []Improvement{first, sameDirection} {
+		if _, err := w.svc.Accept(w.Context(), w.user, old.Key, old.Version); !errors.Is(err, ErrSuggestionChanged) {
+			t.Fatalf("stale merge: %v", err)
+		}
+	}
+	w.accept(reversed)
+}
+
+func TestMergeHouseholdBudgetWithoutMyTransactions(t *testing.T) {
+	w := newWorld(t)
+	home, err := household.NewService(w.db, "").Create(t.Context(), w.user, "Our home")
+	w.ok(err)
+	a := w.newCategory("Tableware", w.category("shopping"), 0)
+	b := w.newCategory("Tableware", 0, 0)
+	preview := w.only(w.look())
+	for _, id := range []int64{a, b} {
+		w.ok(w.db.Create(&model.Budget{HouseholdID: &home.ID, CategoryID: id, Period: "monthly", Amount: decimal.NewFromInt(25), IsActive: true}).Error)
+	}
+	if _, err := w.svc.Accept(w.Context(), w.user, preview.Key, preview.Version); !errors.Is(err, ErrSuggestionChanged) {
+		t.Fatalf("applied after budget changed: %v", err)
+	}
+	v := w.only(w.waiting())
+	if v.Count != 0 || v.Budgets != 1 || !slices.Equal(v.BudgetMoves, []BudgetMove{{From: v.Subject, To: v.Target, Household: true, Added: true}}) {
+		t.Fatalf("missing household budget impact: %+v", v)
+	}
+	done := w.accept(v)
+	check := func(n int, amount int64) {
+		t.Helper()
+		var budgets []model.Budget
+		w.ok(w.db.Where("household_id = ?", home.ID).Find(&budgets).Error)
+		if len(budgets) != n || !budgets[0].Amount.Equal(decimal.NewFromInt(amount)) {
+			t.Fatalf("household budgets: %+v", budgets)
+		}
+	}
+	check(1, 50)
+	w.undo(done.ReceiptID)
+	check(2, 25)
 }
 
 func TestUnusedCategories(t *testing.T) {
@@ -369,7 +435,7 @@ func TestDismissedUntilMuchChanged(t *testing.T) {
 	// Someone else's answer is their own.
 	w.user = w.newUser(false)
 	w.ok(w.svc.Dismiss(t.Context(), w.user, v.Key))
-	if _, err := w.svc.Accept(t.Context(), w.user, v.Key); !errors.Is(err, ErrSuggestionGone) {
+	if _, err := w.svc.Accept(t.Context(), w.user, v.Key, v.Version); !errors.Is(err, ErrSuggestionGone) {
 		t.Fatalf("applied for another user: %v", err)
 	}
 }
