@@ -1,7 +1,7 @@
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { moneyScale, moneyText, num } from '../../lib/money'
 import type { FlowPeriod } from '../../lib/cashFlow'
-import { ChartBox } from './chart'
+import { ChartBox, StepName } from './chart'
 import { Reader } from './Reader'
 import { AXIS, GRID } from './style'
 import type { Reading } from './useReading'
@@ -34,16 +34,7 @@ export function FlowChart({ periods, currency, height, reading }: { periods: Flo
               tickLine={false}
               axisLine={false}
               height={24}
-              tick={(p) => {
-                const at = data.findIndex((d) => d.key === p.payload.value)
-                const bold = data[at]?.key === on
-                // A few names, counted back from the latest so that one always shows.
-                return (data.length - 1 - at) % Math.ceil(data.length / (dense ? 4 : 6)) !== 0 ? <g /> : (
-                  <text x={Number(p.x)} y={Number(p.y) + 9} textAnchor={dense && at === data.length - 1 ? 'end' : 'middle'} fontSize={11} fontWeight={bold ? 650 : 400} fill={bold ? 'var(--color-ink)' : 'var(--color-sub)'}>
-                    {data[at]?.tick}
-                  </text>
-                )
-              }}
+              tick={(p) => <StepName {...p} steps={data} on={on} dense={dense} />}
             />
             <YAxis ticks={ticks} domain={[ticks[0], ticks[ticks.length - 1]]} tickFormatter={label} tick={AXIS} tickLine={false} axisLine={false} width={AXIS_WIDTH} />
             <Bar isAnimationActive={false} activeBar={false} dataKey="income" stackId={dense ? 'flow' : 'income'} radius={dense ? 1 : [4, 4, 0, 0]}>

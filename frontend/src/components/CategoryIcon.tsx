@@ -16,7 +16,10 @@ const ICONS: Record<string, LucideIcon> = {
 // neither and shows a tag.
 export function CategoryIcon({ category, size = 34 }: { category?: Pick<Category, 'icon' | 'color'> | null; size?: number }) {
   const Icon = ICONS[category?.icon ?? ''] ?? Tag
-  const color = category?.color || 'var(--color-soft)'
+  return <IconTile icon={Icon} color={category?.color || 'var(--color-soft)'} size={size} />
+}
+
+export function IconTile({ icon: Icon, color, size = 34 }: { icon: LucideIcon; color: string; size?: number }) {
   return (
     <span
       aria-hidden="true"

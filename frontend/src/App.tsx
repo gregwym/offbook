@@ -19,6 +19,7 @@ import { SignupPage } from './pages/SignupPage'
 // React.lazy wants default exports; our pages are named exports, so we
 // adapt each module inline. Keep the adaption shape identical so the
 // Suspense + chunk splits stay symmetric across pages.
+const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage').then((m) => ({ default: m.InvestmentsPage })))
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })))
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })))
 const AccountActivityPage = lazy(() => import('./pages/AccountActivityPage').then((m) => ({ default: m.AccountActivityPage })))
@@ -84,10 +85,7 @@ export default function App() {
           <Route path="/rules" element={<LazyRoute><RulesPage /></LazyRoute>} />
           <Route path="/budgets" element={<LazyRoute><BudgetsPage /></LazyRoute>} />
           <Route path="/savings-goals" element={<LazyRoute><SavingsGoalsPage /></LazyRoute>} />
-          {/* /investments was dissolved per ADR-0013 — allocation moved to
-              Insights, holdings to Accounts, trades to Transactions. Keep
-              the redirect so bookmarks survive (#268). */}
-          <Route path="/investments" element={<Navigate to="/insights" replace />} />
+          <Route path="/investments" element={<LazyRoute><InvestmentsPage /></LazyRoute>} />
           {/* /ai is deferred in v6 — AI provider config lives in Settings.
               Redirect bookmarks to Settings rather than 404. */}
           <Route path="/ai" element={<Navigate to="/settings/ai" replace />} />
@@ -95,6 +93,7 @@ export default function App() {
 
           {/* Household surfaces reuse the scope-agnostic pages — the active
               scope swaps the data source, not the component (v6 IA). */}
+          <Route path="/h/investments" element={<LazyRoute><InvestmentsPage /></LazyRoute>} />
           <Route path="/h/insights"  element={<LazyRoute><InsightsPage /></LazyRoute>} />
           <Route path="/h/dashboard" element={<Navigate to="/h/insights" replace />} />
           <Route path="/h/budgets"   element={<LazyRoute><BudgetsPage /></LazyRoute>} />
