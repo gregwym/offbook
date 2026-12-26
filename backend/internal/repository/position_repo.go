@@ -146,7 +146,7 @@ func (r *positionRepo) applyVesting(ctx context.Context, rows []model.Position, 
 	for i := range rows {
 		p := &rows[i]
 		stockPlan := timeline.StockPlan[p.AccountID] && p.AssetKind == model.AssetKindEquity
-		split := ApplyVesting(p.Quantity, stockPlan, timeline.Records[VestingKey{p.AccountID, p.AssetID}], at)
+		split := timeline.Split(p.Quantity, p.AccountID, p.AssetID, stockPlan, at)
 		if !split.Tracked {
 			continue
 		}

@@ -115,7 +115,7 @@ func (r *DashboardRepository) PortfolioPositions(ctx context.Context, accounts A
 	for i := range rows {
 		p := &rows[i]
 		stockPlan := timeline.StockPlan[p.AccountID] && p.AssetKind == model.AssetKindEquity
-		split := ApplyVesting(p.Quantity, stockPlan, timeline.Records[VestingKey{p.AccountID, p.AssetID}], at)
+		split := timeline.Split(p.Quantity, p.AccountID, p.AssetID, stockPlan, at)
 		p.VestingTracked, p.VestedQuantity, p.UnvestedQuantity, p.UnknownVestingQuantity = split.Tracked, split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
 		p.VestingState, p.VestingReason = split.State, split.Reason
 	}

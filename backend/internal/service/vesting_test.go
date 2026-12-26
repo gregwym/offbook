@@ -331,6 +331,55 @@ func TestPortfolioVesting(t *testing.T) {
 		}
 	})
 
+	t.Run("sale above the close price is gain not vesting coverage", func(t *testing.T) {
+		p := newPortfolio(t)
+		stock := stockAsset(t, p.g, "PVEST9")
+		p.prices(stock, on(4, 30), "10", on(5, 1), "10", on(5, 2), "10")
+		plan := p.account("Plan", "investment")
+		p.entry(plan, stock, on(5, 1), "100", model.KindOpeningBalance)
+		p.trade(plan, on(5, 2), p.usd, "120", stock, "10")
+		p.settle()
+		seedVestComplete(t, p.g, p.user, plan, stock, on(4, 30).Add(12*time.Hour), "100", "40")
+		seedVestComplete(t, p.g, p.user, plan, stock, on(5, 2).Add(12*time.Hour), "90", "30")
+
+		r := p.read(span(on(5, 1), on(5, 3)))
+		want(t, "start", r.Start, "400")
+		want(t, "end", r.End, "420")
+		want(t, "net deposits", r.NetDeposits.Total, "0")
+		want(t, "gain", r.Gain.Total, "20")
+		if pt := findPoint(t, r, "2026-05-02"); !pt.Value.Equal(decimal.RequireFromString("420")) || !pt.Gain.Equal(decimal.RequireFromString("20")) {
+			t.Errorf("sale day point = %+v, want value 420 gain 20", pt)
+		}
+		h := holdingOf(t, r, stock)
+		if h.Quantity.String() != "90" || h.VestedQuantity == nil || h.VestedQuantity.String() != "30" ||
+			h.UnvestedQuantity == nil || h.UnvestedQuantity.String() != "60" || h.Value == nil || !h.Value.Equal(decimal.NewFromInt(300)) {
+			t.Errorf("stock holding = %+v", h)
+		}
+	})
+
+	t.Run("sale above close plus new vesting splits gain from coverage", func(t *testing.T) {
+		p := newPortfolio(t)
+		stock := stockAsset(t, p.g, "PVEST10")
+		p.prices(stock, on(4, 30), "10", on(5, 1), "10", on(5, 2), "10")
+		plan := p.account("Plan", "investment")
+		p.entry(plan, stock, on(5, 1), "100", model.KindOpeningBalance)
+		p.trade(plan, on(5, 2), p.usd, "120", stock, "10")
+		p.settle()
+		seedVestComplete(t, p.g, p.user, plan, stock, on(4, 30).Add(12*time.Hour), "100", "40")
+		seedVestComplete(t, p.g, p.user, plan, stock, on(5, 2).Add(12*time.Hour), "90", "50")
+
+		r := p.read(span(on(5, 1), on(5, 3)))
+		want(t, "start", r.Start, "400")
+		want(t, "end", r.End, "620")
+		want(t, "net deposits", r.NetDeposits.Total, "200")
+		want(t, "gain", r.Gain.Total, "20")
+		h := holdingOf(t, r, stock)
+		if h.Quantity.String() != "90" || h.VestedQuantity == nil || h.VestedQuantity.String() != "50" ||
+			h.UnvestedQuantity == nil || h.UnvestedQuantity.String() != "40" || h.Value == nil || !h.Value.Equal(decimal.NewFromInt(500)) {
+			t.Errorf("stock holding = %+v", h)
+		}
+	})
+
 	t.Run("recorded transfer of a partially vested holding does not double count", func(t *testing.T) {
 		p := newPortfolio(t)
 		stock := stockAsset(t, p.g, "PVEST3")

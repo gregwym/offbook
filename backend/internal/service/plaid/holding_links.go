@@ -371,7 +371,13 @@ func (g *holdingGroup) measureVesting(indices []int, totalIdx int) {
 				vValue = nil
 				addReason(tr.reason)
 			case tr.state == model.VestingComplete:
-				if baseState == model.VestingComplete && hasVested && !vSum.Equal(*tr.vested) {
+				disagree := false
+				if hasVested && tr.vested != nil {
+					lower := vSum
+					upper := totalQ.Sub(uSum)
+					disagree = tr.vested.LessThan(lower) || tr.vested.GreaterThan(upper)
+				}
+				if disagree {
 					state = model.VestingUnknown
 					vSum, uSum, xSum = decimal.Zero, decimal.Zero, totalQ
 					hasVested, hasUnvested = false, false
@@ -515,6 +521,11 @@ func storeHoldingLinks(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, 
 		}
 		acc.stockPlan = acc.stockPlan || g.stockPlan
 	}
+	hasEvidence := func(accountID, assetID int64) (bool, error) {
+		var exists bool
+		err := tx.WithContext(ctx).Raw(`SELECT EXISTS(SELECT 1 FROM holding_vesting_evidence WHERE account_id = ? AND asset_id = ?)`, accountID, assetID).Scan(&exists).Error
+		return exists, err
+	}
 	for k, g := range groups {
 		ref := accounts[k.accountID]
 		sec := securities[k.securityID]
@@ -534,14 +545,10 @@ func storeHoldingLinks(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, 
 			VestedQuantity: g.vestedQuantity, UnvestedQuantity: g.unvestedQuantity, UnknownQuantity: g.unknownQuantity,
 			VestedValue: g.vestedValue, VestingState: g.vestingState, VestingReason: g.vestingReason, StockPlan: g.stockPlan,
 		})
-		if g.vestingState == "" {
-			continue
-		}
 		currency := ""
 		if len(g.rows) > 0 {
 			currency = g.rows[0].IsoCurrencyCode
 		}
-		mergeEvidence(ref.ID, id, g, currency)
 		// A manually matched code is valued under its chosen asset, so keep the
 		// same evidence there too. Ambiguous codes without a choice stay on the
 		// source asset only.
@@ -549,8 +556,41 @@ func storeHoldingLinks(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, 
 		if err := tx.WithContext(ctx).Raw(`SELECT chosen_asset_id FROM plaid_holding_links WHERE account_id = ? AND security_id = ?`, ref.ID, k.securityID).Scan(&choices).Error; err != nil {
 			return err
 		}
-		if len(choices) > 0 && choices[0].ChosenAssetID != nil && *choices[0].ChosenAssetID != 0 && *choices[0].ChosenAssetID != id {
-			mergeEvidence(ref.ID, *choices[0].ChosenAssetID, g, currency)
+		chosen := int64(0)
+		if len(choices) > 0 && choices[0].ChosenAssetID != nil {
+			chosen = *choices[0].ChosenAssetID
+		}
+		if g.vestingState == "" {
+			// Ordinary reports without vesting stay untracked. Once an asset
+			// had vesting evidence, a later report that omits it is missing
+			// evidence, not proof that the old split still stands.
+			tracked, err := hasEvidence(ref.ID, id)
+			if err != nil {
+				return err
+			}
+			if !tracked && chosen != 0 && chosen != id {
+				tracked, err = hasEvidence(ref.ID, chosen)
+				if err != nil {
+					return err
+				}
+			}
+			if !tracked {
+				continue
+			}
+			missing := &holdingGroup{
+				quantity: cloneDecimal(g.quantity), vestingState: model.VestingUnknown,
+				unknownQuantity: cloneDecimal(g.quantity), vestingReason: "Vesting details missing from this report",
+				stockPlan: g.stockPlan,
+			}
+			mergeEvidence(ref.ID, id, missing, currency)
+			if chosen != 0 && chosen != id {
+				mergeEvidence(ref.ID, chosen, missing, currency)
+			}
+			continue
+		}
+		mergeEvidence(ref.ID, id, g, currency)
+		if chosen != 0 && chosen != id {
+			mergeEvidence(ref.ID, chosen, g, currency)
 		}
 	}
 	for account, rows := range byAccount {

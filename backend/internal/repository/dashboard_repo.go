@@ -278,9 +278,8 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 // applyHoldingVesting fills the valuation split of a holding from its total
 // reported quantity and evidence learned up to the instant.
 func applyHoldingVesting(h *Holding, timeline VestingTimeline, at time.Time) {
-	key := VestingKey{AccountID: h.AccountID, AssetID: h.AssetID}
 	stockPlan := timeline.StockPlan[h.AccountID] && h.Kind == model.AssetKindEquity
-	split := ApplyVesting(h.Quantity, stockPlan, timeline.Records[key], at)
+	split := timeline.Split(h.Quantity, h.AccountID, h.AssetID, stockPlan, at)
 	h.CountedQuantity, h.UnvestedQuantity, h.UnknownVestingQuantity = split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
 	h.VestingState, h.VestingReason, h.VestingTracked = split.State, split.Reason, split.Tracked
 }

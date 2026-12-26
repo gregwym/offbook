@@ -87,8 +87,8 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 	}
 	for i := range rows {
 		row := &rows[i]
-		split := ApplyVesting(row.Quantity, timeline.StockPlan[row.AccountID] && row.Kind == model.AssetKindEquity,
-			timeline.Records[VestingKey{AccountID: row.AccountID, AssetID: row.AssetID}],
+		split := timeline.Split(row.Quantity, row.AccountID, row.AssetID,
+			timeline.StockPlan[row.AccountID] && row.Kind == model.AssetKindEquity,
 			row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond))
 		row.Quantity = split.CountedQuantity
 	}

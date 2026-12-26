@@ -120,6 +120,24 @@ func TestHoldingsVestingSource(t *testing.T) {
 		}
 		check(t, rows, "100", model.VestingUnknown, nil, nil, d("100"), "Reported total and its parts disagree on vesting")
 	})
+	t.Run("total above confirmed part bounds is unknown", func(t *testing.T) {
+		// The total claims 60 vested of 100, but a detail row confirms 60
+		// unvested and the other 40 lack a state, so at most 40 can be vested.
+		rows := []PlaidHolding{
+			vestRow(d("100"), d("1000"), d("60"), d("600"), true),
+			vestRow(d("60"), d("600"), d("0"), d("0"), true),
+			vestRow(d("40"), d("400"), nil, nil, true),
+		}
+		check(t, rows, "100", model.VestingUnknown, nil, nil, d("100"), "Reported total and its parts disagree on vesting")
+	})
+	t.Run("total within confirmed part bounds resolves missing detail", func(t *testing.T) {
+		rows := []PlaidHolding{
+			vestRow(d("100"), d("1000"), d("40"), d("400"), true),
+			vestRow(d("60"), d("600"), d("0"), d("0"), true),
+			vestRow(d("40"), d("400"), nil, nil, true),
+		}
+		check(t, rows, "100", model.VestingComplete, d("40"), d("60"), d("0"), "")
+	})
 	t.Run("ordinary holding without vesting fields is unchanged", func(t *testing.T) {
 		rows := []PlaidHolding{
 			vestRow(d("4"), d("40"), nil, nil, false),

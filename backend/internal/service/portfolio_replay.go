@@ -147,12 +147,11 @@ func (r *replay) tracked(key holdingKey) bool {
 	if r.stockPlan(key) {
 		return true
 	}
-	_, ok := r.vesting.Records[repository.VestingKey{AccountID: key.account, AssetID: key.asset}]
-	return ok
+	return r.vesting.Tracked(key.account, key.asset)
 }
 
 func (r *replay) splitAt(key holdingKey, total decimal.Decimal, day time.Time) repository.VestingSplit {
-	return repository.ApplyVesting(total, r.stockPlan(key), r.vesting.Records[repository.VestingKey{AccountID: key.account, AssetID: key.asset}], r.dayEnd(day))
+	return r.vesting.Split(total, key.account, key.asset, r.stockPlan(key), r.dayEnd(day))
 }
 
 func (r *replay) run() replayed {
@@ -291,13 +290,15 @@ func (r *replay) run() replayed {
 				out.pricedFrom[e.AssetID] = time.Time{}
 			}
 		}
+		tradeUnits := map[holdingKey]decimal.Decimal{}
+		tradeMoved := map[holdingKey]decimal.Decimal{}
 		for _, e := range today {
 			partner, isTrade := tradePartner(e, today)
 			switch {
 			case !isTrade:
 				r.single(e, day, at, record, out.income)
 			case e.ID < partner.ID: // Each trade once.
-				r.trade(e, partner, day, at, record)
+				r.trade(e, partner, day, at, record, tradeUnits, tradeMoved)
 			}
 		}
 
@@ -317,9 +318,11 @@ func (r *replay) run() replayed {
 			countedNow := split.CountedQuantity
 			prev := countedPrev[key]
 			if price, ok := r.price(key.asset, day); ok {
-				desired := countedNow.Sub(prev).Mul(price)
-				if !knownBefore[key.asset] {
-					desired = countedNow.Mul(price)
+				desired := countedNow.Mul(price)
+				if knownBefore[key.asset] {
+					// Trades already book their actual proceeds, so only the
+					// vested-unit change the trade does not explain is coverage.
+					desired = tradeMoved[key].Add(countedNow.Sub(prev).Sub(tradeUnits[key]).Mul(price))
 				}
 				existing := at(key).in.Sub(inStart[key])
 				if correction := desired.Sub(existing); !correction.IsZero() {
@@ -474,7 +477,7 @@ func (r *replay) single(e repository.PortfolioEntry, day time.Time, at func(hold
 
 // trade books both sides of a trade at one price. Against a holding without a
 // price the money comes from outside, or leaves.
-func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at func(holdingKey) *tally, record func(PortfolioActivity)) {
+func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at func(holdingKey) *tally, record func(PortfolioActivity), tradeUnits, tradeMoved map[holdingKey]decimal.Decimal) {
 	in, out := e, partner
 	if in.Amount.IsNegative() {
 		in, out = out, in
@@ -502,8 +505,11 @@ func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at f
 			if leg.Amount.IsNegative() {
 				moved = paid.Neg()
 			}
-			t := at(holdingKey{leg.AccountID, leg.AssetID})
+			key := holdingKey{leg.AccountID, leg.AssetID}
+			t := at(key)
 			t.in = t.in.Add(moved)
+			tradeUnits[key] = tradeUnits[key].Add(leg.Amount)
+			tradeMoved[key] = tradeMoved[key].Add(moved)
 			a.NetDeposit = a.NetDeposit.Add(moved)
 		}
 	}

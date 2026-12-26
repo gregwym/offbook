@@ -2,6 +2,7 @@ package plaid_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestVestingSourceSync(t *testing.T) {
@@ -253,5 +255,220 @@ func TestVestingSourceSync(t *testing.T) {
 	}
 	if !again.Balance.Equal(owner.Balance) || !strings.Contains(again.VestingReason, "Vesting") && again.VestingReason == "" {
 		t.Errorf("repeat account = %s / %s", again.Balance, again.VestingReason)
+	}
+}
+
+func TestVestingSyncMissingFields(t *testing.T) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	uid := seedPlaidTestUser(t, db)
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	sec := []map[string]any{{
+		"security_id": "miss-rsu", "ticker_symbol": "MISSVEST", "name": "Synthetic vested stock", "type": "equity",
+		"iso_currency_code": "USD",
+	}}
+	holding := func(withVesting bool) map[string]any {
+		h := map[string]any{
+			"account_id": "miss-account", "security_id": "miss-rsu", "quantity": 100,
+			"institution_price": 10, "institution_price_as_of": "2026-05-09",
+			"institution_value": 1000, "iso_currency_code": "USD",
+		}
+		if withVesting {
+			h["vested_quantity"] = 40
+			h["vested_value"] = 400
+		}
+		return h
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, "miss", now, sec, []map[string]any{holding(true)})
+	if err := f.sync(now); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	accounts := repository.NewAccountRepository(db)
+	acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assetID int64
+	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'MISSVEST' AND kind = 'equity'`).Scan(&assetID).Error; err != nil || assetID == 0 {
+		t.Fatalf("asset: %d %v", assetID, err)
+	}
+	assets := repository.NewAssetRepository(db)
+	positions := repository.NewCurrentPositionRepository(db)
+	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+	detail := service.NewAccountService(db, accounts, assets, positions).WithValuation(val)
+
+	first, err := detail.OwnerDetail(ctx, uid, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Balance.String() != "400" || !first.BalanceComplete || first.VestingPartial {
+		t.Fatalf("first detail = balance %s complete=%t partial=%t", first.Balance, first.BalanceComplete, first.VestingPartial)
+	}
+
+	later := now.Add(24 * time.Hour)
+	f.setHoldings(holding(false))
+	if err := f.sync(later); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	var evidence []model.HoldingVestingEvidence
+	if err := db.Where("account_id = ? AND asset_id = ?", acct.ID, assetID).Order("as_of, id").Find(&evidence).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(evidence) != 2 {
+		t.Fatalf("evidence rows = %d, want 2: %+v", len(evidence), evidence)
+	}
+	latest := evidence[len(evidence)-1]
+	if latest.State != model.VestingUnknown || latest.Reason != "Vesting details missing from this report" ||
+		latest.Quantity == nil || latest.Quantity.String() != "100" || latest.VestedQuantity != nil {
+		t.Fatalf("missing report evidence = %+v", latest)
+	}
+	second, err := detail.OwnerDetail(ctx, uid, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Balance.String() != "400" || second.BalanceComplete || !second.VestingPartial {
+		t.Errorf("second detail = balance %s complete=%t partial=%t", second.Balance, second.BalanceComplete, second.VestingPartial)
+	}
+	if second.Positions == nil || len(*second.Positions) != 1 {
+		t.Fatalf("positions = %+v", second.Positions)
+	}
+	p := (*second.Positions)[0]
+	if p.Quantity.String() != "100" || p.VestingState != model.VestingPartial || p.VestedQuantity == nil || p.VestedQuantity.String() != "40" ||
+		p.UnknownVestingQuantity == nil || p.UnknownVestingQuantity.String() != "60" || p.VestingReason == "" {
+		t.Errorf("position after missing fields = %+v", p)
+	}
+	var ledgerTotal decimal.Decimal
+	if err := db.Raw(`SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = ? AND asset_id = ? AND deleted_at IS NULL`, acct.ID, assetID).Scan(&ledgerTotal).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !ledgerTotal.Equal(decimal.NewFromInt(100)) {
+		t.Errorf("ledger total = %s, want 100", ledgerTotal)
+	}
+}
+
+func TestVestingManualMappingUsesSourceEvidence(t *testing.T) {
+	cases := []struct {
+		name    string
+		subtype string
+	}{
+		{"ordinary account", "brokerage"},
+		{"stock plan account", "stock plan"},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openPlaidTestDB(t)
+			ctx := t.Context()
+			uid := seedPlaidTestUser(t, db)
+			now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+			symbol, secID := fmt.Sprintf("MAPVEST%d", i), fmt.Sprintf("map-rsu-%d", i)
+			sec := []map[string]any{{
+				"security_id": secID, "ticker_symbol": symbol, "name": "Synthetic mapped stock", "type": "equity",
+				"iso_currency_code": "USD",
+			}}
+			row := map[string]any{
+				"account_id": fmt.Sprintf("map%d-account", i), "security_id": secID, "quantity": 100,
+				"institution_price": 10, "institution_price_as_of": "2026-05-09",
+				"institution_value": 1000, "iso_currency_code": "USD",
+				"vested_quantity": 40, "vested_value": 400,
+			}
+			f := newPortfolioOpeningFixture(t, db, uid, fmt.Sprintf("map%d", i), now, sec, []map[string]any{row})
+			f.subtype = tc.subtype
+			if err := f.sync(now); err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			accounts := repository.NewAccountRepository(db)
+			acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := "Synthetic mapped target " + symbol
+			target := &model.Asset{Symbol: fmt.Sprintf("MAPTGT%d", i), Kind: model.AssetKindEquity, DisplayName: &name, Precision: 4}
+			if err := db.Create(target).Error; err != nil {
+				t.Fatal(err)
+			}
+			usd := testutil.LookupUSDAssetID(t, db)
+			if err := repository.NewPriceRepository(db).Insert(ctx, &model.Price{
+				AssetID: target.ID, QuoteAssetID: usd, AsOf: now.Add(-time.Hour), Price: decimal.NewFromInt(10), Source: "test",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			assets := repository.NewAssetRepository(db)
+			positions := repository.NewCurrentPositionRepository(db)
+			val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+			detail := service.NewAccountService(db, accounts, assets, positions).WithValuation(val)
+
+			var link struct {
+				ID   int64
+				AsOf time.Time
+			}
+			if err := db.Raw(`SELECT id, as_of FROM plaid_holding_links WHERE account_id = ? AND present AND security_id = ?`, acct.ID, secID).Scan(&link).Error; err != nil || link.ID == 0 {
+				t.Fatalf("link: %+v %v", link, err)
+			}
+			choice := service.HoldingChoice{ID: link.ID, AsOf: link.AsOf, AssetID: &target.ID}
+			if err := detail.ChooseHolding(ctx, uid, acct.ID, choice); err != nil {
+				t.Fatalf("choose holding: %v", err)
+			}
+
+			owner, err := detail.OwnerDetail(ctx, uid, acct.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if owner.Balance.String() != "400" || !owner.BalanceComplete || owner.VestingPartial {
+				t.Errorf("detail before sync = balance %s complete=%t partial=%t", owner.Balance, owner.BalanceComplete, owner.VestingPartial)
+			}
+			if owner.Positions == nil || len(*owner.Positions) != 1 {
+				t.Fatalf("positions = %+v", owner.Positions)
+			}
+			p := (*owner.Positions)[0]
+			if p.AssetID != target.ID || p.Quantity.String() != "100" || p.VestedQuantity == nil || p.VestedQuantity.String() != "40" ||
+				p.UnvestedQuantity == nil || p.UnvestedQuantity.String() != "60" || p.VestingState != model.VestingComplete {
+				t.Errorf("mapped position = %+v", p)
+			}
+
+			dashRepo := repository.NewDashboardRepository(db)
+			held, err := dashRepo.Holdings(ctx, repository.AccountsOf(uid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, h := range held {
+				if h.AssetID != target.ID {
+					continue
+				}
+				found = true
+				if h.Quantity.String() != "100" || h.CountedQuantity.String() != "40" || h.VestingState != model.VestingComplete {
+					t.Errorf("dashboard holding = %+v", h)
+				}
+			}
+			if !found {
+				t.Fatalf("dashboard holdings missing target %d: %+v", target.ID, held)
+			}
+			all, err := dashRepo.PortfolioPositions(ctx, repository.AccountsOf(uid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = false
+			for _, pp := range all {
+				if pp.AssetID != target.ID {
+					continue
+				}
+				found = true
+				if pp.Quantity.String() != "100" || pp.CountedQuantity().String() != "40" || pp.VestingState != model.VestingComplete {
+					t.Errorf("portfolio position = %+v", pp)
+				}
+			}
+			if !found {
+				t.Fatalf("portfolio positions missing target %d: %+v", target.ID, all)
+			}
+			dash := service.NewDashboardService(dashRepo, val)
+			dash.SetClock(func() time.Time { return now })
+			summary, err := dash.Summarize(ctx, repository.PersonalBook(uid), service.PeriodCurrentMonth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if summary.NetWorth != "400" || !summary.NetWorthComplete {
+				t.Errorf("summary net worth = %s complete=%t", summary.NetWorth, summary.NetWorthComplete)
+			}
+		})
 	}
 }
