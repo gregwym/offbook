@@ -62,7 +62,7 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 //	asset_id     — exact ledger asset, requires account_id (positive int64)
 //	category_id  — exact match OR the literal "null" to find uncategorized rows
 //	from, to     — inclusive date range on transaction_date, YYYY-MM-DD or RFC3339
-//	search       — case-insensitive substring match on description + merchant_name
+//	search       — case-insensitive substring match on description, merchant_name and csv display name
 //	tag          — exact tag (#544)
 //	spending     — true = the spending lens (#571): only rows the spending
 //	               figures count; category_id then matches split lines, and

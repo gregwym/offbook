@@ -139,7 +139,13 @@ func (s *Service) Pass(ctx context.Context) error {
 		}
 		s.pause(ctx, settleDelay)
 		if err := s.auto(ctx); !errors.Is(err, errYield) {
-			return err
+			if err != nil {
+				return err
+			}
+			if err := s.nameCSV(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("[job] csv display names: %v", err)
+			}
+			return nil
 		}
 	}
 }

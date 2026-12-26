@@ -414,7 +414,9 @@ function TransactionList({ scope }: { scope?: Scope }) {
           mode="create"
           categories={categories}
           defaults={{
-            pattern: txDisplayName(dialog.tx),
+            // Match the ledger's own text, not the readable CSV title: a rule
+            // is a matching key, and #1117 display names are not.
+            pattern: dialog.tx.merchant_name?.trim() || dialog.tx.description_clean?.trim() || dialog.tx.description?.trim() || '',
             match_type: 'contains',
             category_id: dialog.tx.category_id ?? undefined,
             // A new rule comes before the existing ones.

@@ -52,6 +52,52 @@ function extractionReply(body) {
   }
 }
 
+function csvNamesReply(body) {
+  const user = body?.messages?.find((m) => m.role === 'user')?.content ?? ''
+  const lines = String(user).split('\n')
+  const out = []
+  for (const line of lines) {
+    const match = line.match(/^(\d+),(debit|credit),(.*)$/)
+    if (!match) continue
+    const [, ref, , rawDescription] = match
+    const description = rawDescription.toUpperCase()
+    let name = rawDescription.replace(/^"(.*)"$/, '$1').replace(/""/g, '"') || 'Imported transaction'
+    if (description.includes('TRANSFER TO SAVINGS')) name = 'Savings transfer'
+    else if (description.includes('NORTHWIND PAYROLL') || description.includes('PAYROLL')) name = 'Payroll from Northwind'
+    else if (description.includes('INTEREST PAID')) name = 'Interest paid'
+    else if (description.includes('HARBOR MARKET')) name = 'Harbor Market'
+    out.push(`${ref},${name}`)
+  }
+  return {
+    choices: [{
+      finish_reason: 'stop',
+      message: { role: 'assistant', content: out.join('\n') },
+    }],
+  }
+}
+
+function categorizeReply(body) {
+  const user = body?.messages?.find((m) => m.role === 'user')?.content ?? ''
+  const lines = String(user).split('\n')
+  let inTransactions = false
+  const out = []
+  for (const line of lines) {
+    if (line === 'TRANSACTIONS') {
+      inTransactions = true
+      continue
+    }
+    if (!inTransactions) continue
+    const match = line.match(/^(\d+),/)
+    if (match) out.push(`${match[1]},,0,,,Not needed`)
+  }
+  return {
+    choices: [{
+      finish_reason: 'stop',
+      message: { role: 'assistant', content: out.join('\n') },
+    }],
+  }
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`)
   if (req.method === 'GET' && url.pathname === '/health') {
@@ -98,18 +144,22 @@ const server = http.createServer((req, res) => {
           for (const match of part.text.matchAll(/Page (\d+) image\./g)) pages = Math.max(pages, Number(match[1]))
         }
       }
+      const system = body?.messages?.[0]?.content ?? ''
+      const isNames = typeof system === 'string' && system.includes('short, readable names for a household')
+      const isCategorize = typeof system === 'string' && system.includes("You sort a household's bank")
       requests.push({
         path: url.pathname,
         model: body?.model ?? '',
         effort: body?.reasoning_effort ?? '',
         pages,
+        kind: isNames ? 'csv_names' : isCategorize ? 'categorize' : 'statement',
         has_pdf_file: Array.isArray(content) && content.some((part) => part?.type === 'file'),
         has_image: Array.isArray(content) && content.some((part) => part?.type === 'image_url'),
         content_chars: typeof content === 'string' ? content.length : JSON.stringify(content ?? '').length,
       })
       const reply = () => {
         if (res.writableEnded || res.destroyed) return
-        sendJSON(res, 200, extractionReply(body))
+        sendJSON(res, 200, isNames ? csvNamesReply(body) : isCategorize ? categorizeReply(body) : extractionReply(body))
       }
       if (delayMs > 0) setTimeout(reply, delayMs)
       else reply()

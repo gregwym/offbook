@@ -112,6 +112,10 @@ type Transaction struct {
 	// are kept for the user to re-save, but reporting falls back to the
 	// parent row until then. Derived on read; never persisted.
 	SplitsNeedAttention bool `gorm:"-" json:"splits_need_attention,omitempty"`
+	// CSVDisplayName (#1117) is the readable name derived for a CSV flow from
+	// its own cache table. Derived on read; never persisted and never used as
+	// a merchant, classification or matching field.
+	CSVDisplayName *string `gorm:"-" json:"csv_display_name,omitempty"`
 
 	Account      *Account     `gorm:"foreignKey:AccountID" json:"-"`
 	Asset        *Asset       `gorm:"foreignKey:AssetID" json:"-"`
