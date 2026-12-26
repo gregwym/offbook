@@ -266,3 +266,47 @@ it('shows what a holding cost and how far it has moved, only where the cost is k
   expect(await screen.findByText('Gain since bought')).toBeVisible()
   expect(screen.getByLabelText('Holding')).toHaveTextContent('Cost$80.00')
 })
+
+it('shows on every view how a statement is being read, until it can be reviewed', async () => {
+  const portfolio = { ...account1, account_type: 'investment', positions: [{ asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100' }] }
+  const job = { id: 5, account_id: 1, status: 'processing', phase: 'extracting', source: 'pdf', file_name: 'plan.pdf', dispatch_state: 'may_have_sent', rows_total: 0, statement: { processed_pages: 2, page_count: 6 }, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' }
+  const preview = {
+    committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+    total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+    rows: [{ line: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
+  }
+  let current: Record<string, unknown> = job
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [current], failed: [] })),
+    http.get('/api/v1/imports/5', () => HttpResponse.json({ data: current })),
+  )
+  openAccount('/accounts/1/holdings/22')
+  expect(await screen.findByText('Reading “plan.pdf”…')).toBeVisible()
+  expect(screen.getByText('2 of 6 pages')).toBeVisible()
+  current = { ...job, status: 'extracted', phase: 'preview', preview }
+  expect(await screen.findByText('“plan.pdf” is ready to review', undefined, { timeout: 4000 })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+  expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+})
+
+it('says why a statement failed until the owner dismisses it', async () => {
+  const failed = { id: 6, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: 'plan.pdf', error_code: 'interrupted', error_message: 'Offbook restarted before this reading finished. Nothing was posted to your ledger.', dispatch_state: 'may_have_sent', rows_total: 0, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' }
+  let dismissed = 0
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: account1 })),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [{ ...failed, attention: true }, { ...failed, id: 4, file_name: 'older.pdf' }] })),
+    http.post('/api/v1/imports/6/discard', () => { dismissed++; return HttpResponse.json({ data: failed }) }),
+  )
+  openAccount('/accounts/1')
+  const list = await screen.findByRole('list', { name: 'Statement imports' })
+  expect(list).toHaveTextContent(/Could not read “plan.pdf”.*Nothing was posted to your ledger/)
+  expect(list).not.toHaveTextContent('older.pdf')
+  fireEvent.click(within(list).getByRole('button', { name: 'Try again' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByRole('alert')).toHaveTextContent(/Offbook restarted/)
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'Statement imports' })).toBeNull())
+  expect(dismissed).toBe(1)
+})

@@ -131,7 +131,7 @@ test('global statement extraction works across entries, upload limits, resume an
     await expect(dialog.getByText('Send to this destination')).toBeVisible()
     const slowStarted = Date.now()
     await dialog.getByRole('button', { name: 'Send & preview' }).click()
-    await expect(dialog.getByText(/^Job #/)).toBeVisible({ timeout: 10_000 })
+    await expect(dialog.getByText(/You can close this window/)).toBeVisible({ timeout: 10_000 })
     await closeImport(page)
     await page.waitForTimeout(2_000)
     expect((await mockStats()).count).toBe(1)

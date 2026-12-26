@@ -6,15 +6,16 @@ import { AmountDisplay } from '../AmountDisplay'
 import { LoadFailed } from '../LoadFailed'
 import { TimeAgo } from '../TimeAgo'
 import { OpeningEffects } from '../ImportDecisions'
-import { isNotUndoable, undoErrMsg } from './importFile'
+import { PHASE_LABEL, isNotUndoable, jobFailureMessage, jobPhase, pagesRead, undoErrMsg } from './importFile'
 
-// ImportHistoryList is the per-account audit of committed imports (#376): what
-// was imported when, row outcomes, and whether it reconciled to the statement's
-// own total. A mismatch is called out in amber, never buried.
+// ImportHistoryList is the per-account audit of imports (#376): what was
+// imported when, row outcomes, and whether it reconciled to the statement's own
+// total. A mismatch is called out in amber, and an attempt that failed says why.
 export function ImportHistoryList({
   entries,
   active,
   failed,
+  loadFailed,
   currency,
   onUndone,
   onRefresh,
@@ -23,7 +24,8 @@ export function ImportHistoryList({
 }: {
   entries: ImportHistoryEntry[] | null
   active: ImportJob[] | null
-  failed: boolean
+  failed: ImportJob[]
+  loadFailed: boolean
   currency?: string
   onUndone: (entry: ImportHistoryEntry) => void
   onRefresh: () => void
@@ -61,7 +63,7 @@ export function ImportHistoryList({
   if (entries === null && active === null) {
     return <p className="text-xs text-sub">Loading import history…</p>
   }
-  if (failed) {
+  if (loadFailed) {
     return <LoadFailed what="import history" retry={onRefresh} />
   }
   const activeJobs = active ?? []
@@ -78,7 +80,7 @@ export function ImportHistoryList({
                   <p className="font-medium text-ink break-all">{job.file_name || `${job.source.toUpperCase()} extraction`}</p>
                   <p className="text-xs text-sub">
                     {job.status === 'processing'
-                      ? job.phase === 'checking' ? 'Checking the extracted rows…' : 'Extracting…'
+                      ? [`${PHASE_LABEL[jobPhase(job)]}…`, pagesRead(job)].filter(Boolean).join(' ')
                       : 'Preview ready to review'}
                     {' · '}nothing has been posted to the ledger
                   </p>
@@ -91,6 +93,22 @@ export function ImportHistoryList({
                 >
                   Resume preview
                 </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {failed.length > 0 && (
+        <div className="mb-3">
+          <h3 className="eyebrow mb-1">Could not be read</h3>
+          <ul className="divide-y divide-line rounded-lg border border-line text-sm">
+            {failed.map((job) => (
+              <li key={job.id} className="px-3 py-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="font-medium text-ink break-all">{job.file_name || `${job.source.toUpperCase()} import`}</span>
+                  <span className="text-xs text-sub"><TimeAgo when={job.updated_at} /></span>
+                </div>
+                <p className="mt-0.5 text-xs text-sub">{jobFailureMessage(job)}</p>
               </li>
             ))}
           </ul>

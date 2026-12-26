@@ -5,6 +5,7 @@ import { useOriginState } from '../../lib/origin'
 import { accountReconciliationHref, canUpdateBalance, isBrokerage } from '../../lib/accountActions'
 import { useAccountsStore } from '../../store/accountsStore'
 import type { Account } from '../../types/account'
+import type { ImportJob } from '../../types/transaction'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { ImportTransactionsModal } from '../ImportTransactionsModal'
 import { Menu } from '../Menu'
@@ -49,9 +50,11 @@ function Line({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
 }
 
 // AccountDialog is the form behind one of those actions.
-export function AccountDialog({ account, action, onClose, onChange, onDeleted }: {
+export function AccountDialog({ account, action, importJob, onClose, onChange, onDeleted }: {
   account: Account
   action: AccountAction
+  // The reading that Import opens on.
+  importJob?: ImportJob
   onClose: () => void
   // The account, its balance or its transactions changed.
   onChange: () => void
@@ -65,7 +68,7 @@ export function AccountDialog({ account, action, onClose, onChange, onDeleted }:
     case 'balance':
       return <UpdateBalanceModal account={account} onClose={onClose} onUpdated={onChange} />
     case 'import':
-      return <ImportTransactionsModal accounts={accounts.some((a) => a.id === account.id) ? accounts : [account]} initialAccountID={account.id} onClose={onClose} onImported={onChange} onUndone={onChange} />
+      return <ImportTransactionsModal accounts={accounts.some((a) => a.id === account.id) ? accounts : [account]} initialAccountID={account.id} initialJob={importJob} onClose={onClose} onImported={onChange} onUndone={onChange} />
     case 'sources':
       return <SourceRecordsModal title="Sources" sub={account.name} accountID={account.id} onClose={onClose} />
     case 'edit':

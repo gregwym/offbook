@@ -11,14 +11,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
-
-// DefaultExtractMaxTokens is generous — a dense statement page can hold dozens
-// of rows, each a JSON object. Bounded so a runaway response can't bill
-// unboundedly.
-const DefaultExtractMaxTokens = 8192
 
 // extractSystemPrompt steers the model to emit ONLY the JSON object. The import
 // layer is the trust boundary, so the prompt optimizes for parseability, not
@@ -45,12 +39,11 @@ const extractUserPrompt = `Extract all transactions from this statement as the J
 // through ingestion.NewRow so the deterministic validators (not the LLM) decide
 // admissibility.
 type ClaudeExtractor struct {
-	apiKey    string
-	endpoint  string
-	model     string
-	effort    *string
-	maxTokens int
-	http      *http.Client
+	apiKey   string
+	endpoint string
+	model    string
+	effort   *string
+	http     *http.Client
 }
 
 // ClaudeConfig is a Claude connection. The key is required.
@@ -73,18 +66,13 @@ func NewClaudeExtractor(cfg ClaudeConfig) (*ClaudeExtractor, error) {
 	if cfg.Effort != nil {
 		effort = *cfg.Effort
 	}
-	client := &http.Client{Timeout: replyTimeout(effort), CheckRedirect: noRedirect}
-	maxTokens := DefaultExtractMaxTokens
-	if effort != "" {
-		maxTokens = categorization.MaxTokens(effort)
-	}
+	client := &http.Client{Timeout: statementTimeout(effort), CheckRedirect: noRedirect}
 	return &ClaudeExtractor{
-		apiKey:    cfg.APIKey,
-		endpoint:  endpoint,
-		model:     model,
-		effort:    cfg.Effort,
-		maxTokens: maxTokens,
-		http:      client,
+		apiKey:   cfg.APIKey,
+		endpoint: endpoint,
+		model:    model,
+		effort:   cfg.Effort,
+		http:     client,
 	}, nil
 }
 
@@ -104,22 +92,39 @@ func (e *ClaudeExtractor) Handles(mime string) bool {
 	}
 }
 
-// Extract sends the document plus the extraction instruction in one
-// non-streaming Messages call, parses the JSON object, and re-validates each
-// row through ingestion.NewRow into a neutral *ingestion.Extraction.
+// Extract reads the document in as many non-streaming Messages calls as its
+// length needs and re-validates each row through ingestion.NewRow into a
+// neutral *ingestion.Extraction.
 func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
 	docBlock, source, err := blockAndSource(doc)
 	if err != nil {
 		return nil, err
 	}
+	method := doc.Method
+	if method == "" {
+		method = "photo"
+		if ingestion.MediaType(doc.MIME, "") == "application/pdf" {
+			method = "native_pdf"
+		}
+	}
+	effort := ""
+	if e.effort != nil {
+		effort = *e.effort
+	}
+	return readStatement(ctx, doc, effort, source, method, func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error) {
+		return e.ask(ctx, docBlock, part, maxTokens)
+	})
+}
 
+// ask sends the statement once, with the request for one part of it.
+func (e *ClaudeExtractor) ask(ctx context.Context, docBlock claudeContentBlock, part statementPart, maxTokens int) (*documentExtraction, error) {
 	reqBody := claudeExtractRequest{
 		Model:     e.model,
-		MaxTokens: e.maxTokens,
+		MaxTokens: maxTokens,
 		System:    extractSystemPrompt,
 		Messages: []claudeExtractMessage{{
 			Role:    "user",
-			Content: []claudeContentBlock{docBlock, {Type: "text", Text: extractUserPrompt}},
+			Content: []claudeContentBlock{docBlock, {Type: "text", Text: part.prompt()}},
 		}},
 	}
 	if e.effort != nil && *e.effort != "" {
@@ -144,12 +149,12 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, ErrUnauthorized
-		}
-		return nil, fmt.Errorf("ai: claude extract returned HTTP %d", resp.StatusCode)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, classifyProviderTransport(err)
+	}
+	if err := statementStatus(resp.StatusCode, body); err != nil {
+		return nil, err
 	}
 
 	var apiResp claudeExtractResponse
@@ -157,31 +162,13 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		return nil, fmt.Errorf("ai: parse claude extract response: %w", err)
 	}
 	if apiResp.StopReason == "max_tokens" || apiResp.StopReason == "model_context_window_exceeded" {
-		return nil, ingestion.ErrIncompleteExtraction
+		return nil, errCutOff
 	}
 	text := apiResp.text()
 	if strings.TrimSpace(text) == "" {
 		return nil, ingestion.ErrEmptyExtraction
 	}
-	parsed, err := parseExtractionJSON(text)
-	if err != nil {
-		return nil, err
-	}
-	if len(parsed.Rows) == 0 && len(parsed.Positions) == 0 && strings.TrimSpace(parsed.ClosingBalance) == "" {
-		return nil, ingestion.ErrEmptyExtraction
-	}
-
-	// Re-validate every proposed row through the shared deterministic parser —
-	// a hallucinated date/amount becomes an error row, never a transaction.
-	method := doc.Method
-	if method == "" {
-		if ingestion.MediaType(doc.MIME, "") == "application/pdf" {
-			method = "native_pdf"
-		} else {
-			method = "photo"
-		}
-	}
-	return buildExtraction(parsed, source, doc, method)
+	return parseExtractionJSON(text)
 }
 
 // blockAndSource maps a document to its Anthropic content block and the

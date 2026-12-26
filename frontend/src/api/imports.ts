@@ -45,11 +45,11 @@ function asImportError(err: unknown): never {
   throw err
 }
 
-// listImportActivity returns committed history and resumable work separately.
-// Resumable jobs are never mixed into the undoable rows.
+// listImportActivity returns committed history, resumable work and failed
+// attempts separately. Only committed rows can be undone.
 export async function listImportActivity(accountID: number): Promise<ImportActivity> {
-  const res = await apiClient.get<ApiList<ImportHistoryEntry> & { active?: ImportJob[] }>('/imports', { params: { account_id: accountID } })
-  return { entries: res.data.data, active: res.data.active ?? [] }
+  const res = await apiClient.get<ApiList<ImportHistoryEntry> & { active?: ImportJob[]; failed?: ImportJob[] }>('/imports', { params: { account_id: accountID } })
+  return { entries: res.data.data, active: res.data.active ?? [], failed: res.data.failed ?? [] }
 }
 
 // undoImport removes the rows a committed import created (IMP-01). The
@@ -65,18 +65,31 @@ export async function undoImport(jobID: number, review?: ImportReview): Promise<
 export async function extractStatement(
   accountID: number,
   file: File,
-  opts: { configVersion: string; allowDuplicate?: boolean; consent: boolean },
+  opts: {
+    configVersion: string
+    allowDuplicate?: boolean
+    consent: boolean
+    // Send an equity plan statement that Offbook could not read on its own.
+    readWithAI?: boolean
+    // The whole file has left this device; the server is reading it now.
+    onUploaded?: () => void
+  },
 ): Promise<ImportJob> {
   const form = new FormData()
   form.append('file', file)
   form.append('consent', opts.consent ? 'true' : 'false')
   form.append('config_version', opts.configVersion)
   if (opts.allowDuplicate) form.append('allow_duplicate', 'true')
+  if (opts.readWithAI) form.append('read_with_ai', 'true')
   try {
     const res = await apiClient.post<ApiItem<ImportJob>>(
       '/imports/extract',
       form,
-      { params: { account_id: accountID }, headers: { 'Content-Type': 'multipart/form-data' } },
+      {
+        params: { account_id: accountID },
+        headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: ({ loaded, total }) => { if (total && loaded >= total) opts.onUploaded?.() },
+      },
     )
     return res.data.data
   } catch (err) {

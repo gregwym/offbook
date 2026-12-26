@@ -7,16 +7,16 @@ import { listCategories } from '../api/categories'
 import { isBrokerage } from '../lib/accountActions'
 import { isLiabilityType, type Account } from '../types/account'
 import type { GlobalAISettings } from '../types/aiSettings'
-import type { ColumnMapping, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport } from '../types/transaction'
+import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport } from '../types/transaction'
 import type { PickerCategory } from './CategoryPicker'
 import { ImportDecisions } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
 import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices'
-import { ExtractionStatus } from './import/ExtractionStatus'
 import { ImportHistoryList } from './import/ImportHistoryList'
 import { ImportOutcome } from './import/ImportOutcome'
+import { ImportProgress } from './import/ImportProgress'
 import { NotOnStatement } from './import/NotOnStatement'
 import { OriginalDocument } from './import/OriginalDocument'
 import { PreviewSummary } from './import/PreviewSummary'
@@ -25,7 +25,7 @@ import { SignCheck } from './import/SignCheck'
 import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
-import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, jobFailureMessage, type ExtractionPhase } from './import/importFile'
+import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, isUnreadLocally, jobFailureMessage, jobPhase } from './import/importFile'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
 import { useOriginalDocument } from './import/useOriginalDocument'
@@ -34,6 +34,8 @@ type Props = {
   accounts: Account[]
   // Preselect this account when opened from a per-account affordance.
   initialAccountID?: number
+  // Open on this reading: its progress, its preview or why it failed.
+  initialJob?: ImportJob
   onClose: () => void
   // Called after a successful commit so the caller can refresh its list.
   onImported: (result: ImportResult) => void
@@ -41,31 +43,28 @@ type Props = {
   onUndone?: () => void
 }
 
-type History = { accountID: string; entries: ImportHistoryEntry[]; active: ImportJob[]; failed: boolean }
-
-function extractionPhase(uploading: boolean, job: ImportJob | null): ExtractionPhase | null {
-  if (uploading) return 'uploading'
-  if (job?.status === 'failed') return 'failed'
-  if (job?.status !== 'processing') return null
-  return job.phase === 'checking' ? 'checking' : 'extracting'
-}
+type History = ImportActivity & { accountID: string; loadFailed: boolean }
 
 // ImportTransactionsModal drives statement import. A CSV is parsed directly. A
 // PDF or photo is read by the configured AI after an explicit Send & preview
 // click; that preview can be resumed, imported, discarded or undone. Notices
 // about a preview inform the owner and never disable Import.
-export function ImportTransactionsModal({ accounts, initialAccountID, onClose, onImported, onUndone }: Props) {
+export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, onClose, onImported, onUndone }: Props) {
   const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
   const [file, setFile] = useState<File | null>(null)
-  const [preview, setPreview] = useState<ImportResult | null>(null)
+  const [preview, setPreview] = useState<ImportResult | null>(initialJob?.preview ?? null)
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
   const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
   const [categories, setCategories] = useState<PickerCategory[]>([])
   const [categoriesFailed, setCategoriesFailed] = useState(false)
-  const [job, setJob] = useState<ImportJob | null>(null)
+  const [job, setJob] = useState<ImportJob | null>(initialJob ?? null)
   const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit' | 'discard'>(false)
-  const [error, setError] = useState<string | null>(null)
+  const [uploaded, setUploaded] = useState(false)
+  // What the owner allowed for the chosen file: a second import, or AI after
+  // Offbook could not read it.
+  const [allowed, setAllowed] = useState({ again: false, ai: false })
+  const [error, setError] = useState<string | null>(initialJob?.status === 'failed' ? jobFailureMessage(initialJob) : null)
   const [notice, setNotice] = useState<string | null>(null)
   const [duplicate, setDuplicate] = useState<{ prior: PriorImport | null } | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
@@ -74,6 +73,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const [aiSettingsLoading, setAiSettingsLoading] = useState(true)
   const [aiSettingsError, setAiSettingsError] = useState<string | null>(null)
   const historyRef = useRef<HTMLDivElement | null>(null)
+  const errorRef = useRef<HTMLDivElement | null>(null)
   const [headers, setHeaders] = useState<string[] | null>(null)
   const [mapping, setMapping] = useState<Partial<ColumnMapping>>({})
   const [amountShape, setAmountShape] = useState<AmountShape>('single')
@@ -86,6 +86,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const original = useOriginalDocument(file, preview && mode === 'ai' ? job?.content_hash : undefined)
   const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
   const history = historyState?.accountID === accountID ? historyState : null
+  const unreadLocally = isUnreadLocally(job)
+  // The buttons stay in view while the top of a long form does not.
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: 'center' }) }, [error])
   const refreshHistory = () => setHistoryVersion((v) => v + 1)
 
   const loadAISettings = useCallback(() => {
@@ -114,8 +117,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     if (!accountID) return
     let cancelled = false
     listImportActivity(Number(accountID))
-      .then(({ entries, active }) => { if (!cancelled) setHistoryState({ accountID, entries, active, failed: false }) })
-      .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], active: [], failed: true }) })
+      .then((activity) => { if (!cancelled) setHistoryState({ accountID, ...activity, loadFailed: false }) })
+      .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], active: [], failed: [], loadFailed: true }) })
     return () => { cancelled = true }
   }, [accountID, historyVersion])
 
@@ -143,6 +146,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   }
   const startOver = (f: File | null) => {
     setFile(f)
+    setAllowed({ again: false, ai: false })
     show(null, null)
     clearMessages()
     setHeaders(null)
@@ -222,16 +226,21 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
   // Send the document only after the explicit click. The request names the
   // destination shown on screen, so a changed one is shown again first.
-  const runExtract = async (allowDuplicate = false) => {
+  const runExtract = async (more: Partial<typeof allowed> = {}) => {
     if (!file || !aiSettings || !extractionTarget) return
+    const allow = { ...allowed, ...more }
+    setAllowed(allow)
     clearMessages()
     show(null, null)
+    setUploaded(false)
     setBusy('extract')
     try {
       receiveJob(await extractStatement(Number(accountID), file, {
         configVersion: aiSettings.version,
         consent: true,
-        allowDuplicate,
+        allowDuplicate: allow.again,
+        readWithAI: allow.ai,
+        onUploaded: () => setUploaded(true),
       }))
     } catch (err) {
       const code = err instanceof ImportError ? err.code : undefined
@@ -254,12 +263,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     if (!file) return
     clearMessages()
     show(null, null)
+    setUploaded(false)
     setBusy('extract')
     try {
       receiveJob(await extractStatement(Number(accountID), file, {
         configVersion: aiSettings?.version ?? '',
         consent: false,
         allowDuplicate,
+        onUploaded: () => setUploaded(true),
       }))
     } catch (err) {
       const code = err instanceof ImportError ? err.code : undefined
@@ -386,7 +397,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   }
 
   const uploading = busy === 'extract'
-  const phase = preview ? null : extractionPhase(uploading, job)
+  const phase = uploading ? (uploaded ? 'reading' : 'uploading') : job?.status === 'processing' ? jobPhase(job) : null
   const working = busy !== false || job?.status === 'processing'
   const requestClose = () => { if (!uploading) onClose() }
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
@@ -413,10 +424,16 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   )
 
   return (
-    <ModalShell size="lg" title="Import transactions" onClose={requestClose} closeDisabled={uploading}>
+    <ModalShell
+      size="lg"
+      title="Import transactions"
+      onClose={requestClose}
+      closeDisabled={uploading}
+      headerExtra={phase && <ImportProgress phase={phase} fileName={job?.file_name || file?.name || 'statement'} job={job} leavable={!uploading} />}
+    >
       <div className="sheet-body space-y-4">
         {error && (
-          <div role="alert" className="note note-error">
+          <div ref={errorRef} role="alert" className={`note ${unreadLocally ? 'note-warn' : 'note-error'}`}>
             {error}
             {error.toLowerCase().includes('administrator') && (
               <> <Link to="/settings/ai" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
@@ -471,10 +488,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             target={extractionTarget}
             loading={aiSettingsLoading}
             error={aiSettingsError}
+            unread={unreadLocally}
             onLeave={requestClose}
           />
         )}
-        {phase && <ExtractionStatus phase={phase} fileName={job?.file_name || file?.name || 'statement'} jobID={job?.id} />}
         {headers && <ColumnMapper headers={headers} shape={amountShape} mapping={mapping} onShape={setAmountShape} onMapping={setMapping} />}
         {duplicate && (
           <AlreadyImported
@@ -488,7 +505,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 void runLocalPreview(true)
                 return
               }
-              void runExtract(true)
+              void runExtract({ again: true })
             }}
           />
         )}
@@ -546,7 +563,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             <ImportHistoryList
               entries={history?.entries ?? null}
               active={history?.active ?? null}
-              failed={history?.failed ?? false}
+              failed={history?.failed ?? []}
+              loadFailed={history?.loadFailed ?? false}
               currency={account?.currency}
               onUndone={handleUndone}
               onRefresh={refreshHistory}
@@ -559,7 +577,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
       <div className="sheet-foot justify-between!">
         <span className="text-xs text-sub">
-          {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : preview ? readCount(preview) : ''}
+          {phase ? `${PHASE_LABEL[phase]}…` : preview ? readCount(preview) : ''}
         </span>
         {outcome ? <button type="button" onClick={onClose} className={PRIMARY}>Done</button> : (
           <div className="flex flex-wrap gap-2">
@@ -587,14 +605,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               </button>
               {importButton}
             </> : !extractionTarget && file && mode === 'ai' && !isPhoto(file) ? (
-              <button type="button" onClick={() => void runLocalPreview()} disabled={working || !file} className={PRIMARY}>
+              <button type="button" onClick={() => void runLocalPreview()} disabled={working || !file || unreadLocally} className={PRIMARY}>
                 <UploadCloud size={15} />
-                {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : 'Preview PDF'}
+                {phase ? `${PHASE_LABEL[phase]}…` : 'Preview PDF'}
               </button>
             ) : (
-              <button type="button" onClick={() => void runExtract()} disabled={working || !file || !extractionTarget} className={PRIMARY}>
+              <button type="button" onClick={() => void runExtract(unreadLocally ? { ai: true } : {})} disabled={working || !file || !extractionTarget} className={PRIMARY}>
                 <Sparkles size={15} />
-                {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : 'Send & preview'}
+                {phase ? `${PHASE_LABEL[phase]}…` : unreadLocally ? 'Send to AI & preview' : 'Send & preview'}
               </button>
             )}
           </div>

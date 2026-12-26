@@ -12,20 +12,18 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 // OpenAIExtractor implements non-streaming statement extraction for official
 // OpenAI (native PDF) and compatible image endpoints (page images plus any
-// readable text). It never uploads a separate Files object and never retries.
+// readable text). It never uploads a separate Files object.
 type OpenAIExtractor struct {
 	apiKey    string
 	baseURL   string
 	model     string
 	effort    *string
 	nativePDF bool
-	maxTokens int
 	http      *http.Client
 }
 
@@ -45,14 +43,10 @@ func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePD
 	if effort != nil {
 		effortValue = *effort
 	}
-	client := &http.Client{Timeout: replyTimeout(effortValue), CheckRedirect: noRedirect}
-	maxTokens := DefaultExtractMaxTokens
-	if effortValue != "" {
-		maxTokens = categorization.MaxTokens(effortValue)
-	}
+	client := &http.Client{Timeout: statementTimeout(effortValue), CheckRedirect: noRedirect}
 	return &OpenAIExtractor{
 		apiKey: cfg.APIKey, baseURL: base, model: model, effort: effort,
-		nativePDF: nativePDF, maxTokens: maxTokens, http: client,
+		nativePDF: nativePDF, http: client,
 	}
 }
 
@@ -97,13 +91,30 @@ type openAIExtractRequest struct {
 }
 
 func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
+	source, method := "photo", "photo"
+	if ingestion.MediaType(doc.MIME, "") == "application/pdf" {
+		source, method = "pdf", "page_images"
+		if e.nativePDF {
+			method = "native_pdf"
+		}
+	}
+	effort := ""
+	if e.effort != nil {
+		effort = *e.effort
+	}
+	return readStatement(ctx, doc, effort, source, method, func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error) {
+		return e.ask(ctx, doc, part, maxTokens)
+	})
+}
+
+// ask sends the statement once, with the request for one part of it. The
+// request comes last, so the provider can reuse the document between parts.
+func (e *OpenAIExtractor) ask(ctx context.Context, doc ingestion.Document, part statementPart, maxTokens int) (*documentExtraction, error) {
 	mt := ingestion.MediaType(doc.MIME, "")
-	parts := []openAIContentPart{{Type: "text", Text: extractUserPrompt}}
-	method := ""
+	var parts []openAIContentPart
 	switch mt {
 	case "application/pdf":
 		if e.nativePDF {
-			method = "native_pdf"
 			parts = append(parts, openAIContentPart{
 				Type: "file",
 				File: &openAIFilePart{
@@ -112,11 +123,13 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 				},
 			})
 		} else {
-			method = "page_images"
 			if len(doc.PageImages) == 0 {
 				return nil, ingestion.ErrUnsupportedMediaType
 			}
 			for i, img := range doc.PageImages {
+				if !part.needs(i + 1) {
+					continue
+				}
 				text := ""
 				if doc.PDF != nil && i < len(doc.PDF.Pages) {
 					text = strings.TrimSpace(doc.PDF.Pages[i].Text)
@@ -134,13 +147,13 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 			}
 		}
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		method = "photo"
 		parts = append(parts, openAIContentPart{
 			Type: "image_url", ImageURL: &openAIImageURL{URL: "data:" + mt + ";base64," + base64.StdEncoding.EncodeToString(doc.Data)},
 		})
 	default:
 		return nil, ingestion.ErrUnsupportedMediaType
 	}
+	parts = append(parts, openAIContentPart{Type: "text", Text: part.prompt()})
 	reqBody := openAIExtractRequest{
 		Model: e.model,
 		Messages: []openAIExtractMessage{
@@ -148,7 +161,7 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 			{Role: "user", Content: parts},
 		},
 		Stream:    false,
-		MaxTokens: e.maxTokens,
+		MaxTokens: maxTokens,
 	}
 	if e.effort != nil && *e.effort != "" {
 		reqBody.ReasoningEffort = e.effort
@@ -174,26 +187,8 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	if err != nil {
 		return nil, classifyProviderTransport(err)
 	}
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, ErrUnauthorized
-	case http.StatusTooManyRequests:
-		var env struct {
-			Error struct {
-				Code string `json:"code"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(body, &env) == nil && env.Error.Code == "insufficient_quota" {
-			return nil, ErrQuota
-		}
-		return nil, ErrRateLimited
-	case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
-		return nil, ErrRejected
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return nil, ErrTimeout
-	default:
-		return nil, ErrUnavailable
+	if err := statementStatus(resp.StatusCode, body); err != nil {
+		return nil, err
 	}
 	var reply struct {
 		Choices []struct {
@@ -205,24 +200,16 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		return nil, ingestion.ErrIncompleteExtraction
 	}
 	choice := reply.Choices[0]
-	if choice.FinishReason == "length" || choice.FinishReason == "content_filter" {
+	switch choice.FinishReason {
+	case "length":
+		return nil, errCutOff
+	case "content_filter":
 		return nil, ingestion.ErrIncompleteExtraction
 	}
 	if strings.TrimSpace(choice.Message.Content) == "" {
 		return nil, ingestion.ErrEmptyExtraction
 	}
-	parsed, err := parseExtractionJSON(choice.Message.Content)
-	if err != nil {
-		return nil, err
-	}
-	if len(parsed.Rows) == 0 && len(parsed.Positions) == 0 && strings.TrimSpace(parsed.ClosingBalance) == "" {
-		return nil, ingestion.ErrEmptyExtraction
-	}
-	source := "pdf"
-	if mt != "application/pdf" {
-		source = "photo"
-	}
-	return buildExtraction(parsed, source, doc, method)
+	return parseExtractionJSON(choice.Message.Content)
 }
 
 func classifyProviderTransport(err error) error {

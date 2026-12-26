@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -36,12 +37,25 @@ type IngestionJobRepository interface {
 	// ListActiveByAccount returns processing/extracted jobs separately from the
 	// undoable completed history.
 	ListActiveByAccount(ctx context.Context, userID, accountID int64) ([]model.IngestionJob, error)
+	// ListFailedByAccount returns attempts that failed for a recorded reason,
+	// newest first, and whether the same file was tried again later. Previews
+	// that the user discarded or that a local reading replaced are left out.
+	ListFailedByAccount(ctx context.Context, userID, accountID int64, limit int) ([]FailedImport, error)
+	// SetProgress records how far a processing job is. It changes nothing on a
+	// job that already ended.
+	SetProgress(ctx context.Context, userID, id int64, meta json.RawMessage, now time.Time) error
 	// MarkProcessingInterrupted fails jobs left by an unclean process exit.
 	MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error)
-	// BeginDispatch atomically claims the one outbound send for the user's
-	// processing job. It changes at most one row and only when the job is not
+	// BeginDispatch atomically claims the sending of the user's processing job. It changes at most one row and only when the job is not
 	// discarded and has never been dispatched.
 	BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error)
+}
+
+// FailedImport is a failed attempt. Retried is set when the same file was
+// uploaded to the same account again after it.
+type FailedImport struct {
+	model.IngestionJob
+	Retried bool
 }
 
 type ingestionJobRepo struct {
@@ -122,13 +136,32 @@ func (r *ingestionJobRepo) ListActiveByAccount(ctx context.Context, userID, acco
 	return jobs, err
 }
 
+func (r *ingestionJobRepo) ListFailedByAccount(ctx context.Context, userID, accountID int64, limit int) ([]FailedImport, error) {
+	jobs := []FailedImport{}
+	err := r.db.WithContext(ctx).Table("ingestion_jobs AS j").
+		Select(`j.*, EXISTS (SELECT 1 FROM ingestion_jobs later
+			WHERE later.user_id = j.user_id AND later.account_id = j.account_id
+			  AND later.content_hash = j.content_hash AND later.id > j.id) AS retried`).
+		Where("j.user_id = ? AND j.account_id = ? AND j.status = 'failed' AND j.error_code NOT IN ('discarded', 'superseded')", userID, accountID).
+		Order("j.created_at DESC, j.id DESC").
+		Limit(limit).
+		Scan(&jobs).Error
+	return jobs, err
+}
+
+func (r *ingestionJobRepo) SetProgress(ctx context.Context, userID, id int64, meta json.RawMessage, now time.Time) error {
+	return r.db.WithContext(ctx).Model(&model.IngestionJob{}).
+		Where("id = ? AND user_id = ? AND status = ?", id, userID, "processing").
+		Updates(map[string]any{"statement_meta": meta, "updated_at": now}).Error
+}
+
 func (r *ingestionJobRepo) MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error) {
 	res := r.db.WithContext(ctx).Model(&model.IngestionJob{}).
 		Where("status = ?", "processing").
 		Updates(map[string]any{
 			"status":        "failed",
 			"error_code":    "interrupted",
-			"error_message": "The server restarted before this extraction finished. Nothing was automatically resent.",
+			"error_message": "Offbook restarted before this reading finished. Nothing was posted to your ledger.",
 			"updated_at":    now,
 		})
 	return res.RowsAffected, res.Error
