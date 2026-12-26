@@ -40,6 +40,8 @@ const flagged = {
   ],
 }
 
+const total = (fields: object = {}) => ({ asset_id: 1, posted: '110', pending: '0', entries: 2, ...fields })
+
 function stubWidth(wide: boolean) {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: wide,
@@ -83,24 +85,38 @@ describe('ReconciliationPage', () => {
     expect(posted).toEqual([{ id: 91, match: -1, version: 'visible' }])
   })
 
-  it('separates posted, pending, later activity and independent reports on mobile', async () => {
+  it('reads an ordinary account in one line', async () => {
     stubWidth(false)
-    const cp = { ...flagged.checkpoints[1], asset_id: 1, transaction_id: null, kind: undefined, needs_attention: false }
-    const report = { ...reconciliationReport,
-      totals: [{asset_id: 1, posted: '125', pending: '-4'}],
-      checkpoints: [
-        { ...cp, source: 'plaid', as_of: '2026-05-03T12:00:00Z', ledger: '121', observed_quantity: '121', difference: '0', latest: true },
-        { ...cp, observation_id: 1, source: 'statement', report_kind: 'closing', as_of: '2026-04-30T00:00:00Z', ledger: '100', observed_quantity: '95', difference: '-5' },
-      ],
-    }
-    server.use(http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })))
+    const cp = { ...flagged.checkpoints[1], transaction_id: null, kind: undefined, needs_attention: false, latest: true }
+    server.use(http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport,
+      totals: [total({ posted: '125', pending: '-4' })],
+      checkpoints: [{ ...cp, source: 'plaid', as_of: '2026-05-03T12:00:00Z', ledger: '121', observed_quantity: '121', difference: '0', delta: '0' }],
+    } })))
     renderReconciliation()
     const figures = await screen.findByLabelText('USD ledger and report')
-    expect(figures).toHaveTextContent('Posted ledger$125.00Pending−$4.00Latest report$121.00DifferenceNone')
-    expect(screen.getByText(/^Statement ·/).closest('dl')).toHaveTextContent('$95.00Ledger at close$100.00Difference−$5.00Posted after close$25.00')
-    expect(screen.queryByText(/Reported balances match/)).toBeNull()
+    expect(figures).toHaveTextContent('Reported$121.00Your ledger$121.00DifferenceMatched')
+    expect(figures.parentElement).toHaveTextContent(/Your bank · May 3.* · Posted today \$125\.00 · Pending −\$4\.00/)
+    expect(screen.queryByText(/balances match/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Import statement' }))
     expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible()
+  })
+
+  it('sets a linked card’s live report beside its last statement', async () => {
+    const cp = { ...flagged.checkpoints[1], transaction_id: null, kind: undefined, needs_attention: false }
+    server.use(
+      http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: { ...account1, account_type: 'credit_card', statement_status: 'unverified' } })),
+      http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, statement_status: 'unverified',
+        totals: [total({ posted: '-125' })],
+        checkpoints: [
+          { ...cp, source: 'plaid', as_of: '2026-05-03T12:00:00Z', ledger: '-125', observed_quantity: '-125', difference: '0' },
+          { ...cp, observation_id: 1, source: 'statement', report_kind: 'closing', as_of: '2026-04-30T00:00:00Z', ledger: '-100', observed_quantity: '-95', difference: '5' },
+        ],
+      } })),
+    )
+    renderReconciliation()
+    expect(await screen.findByLabelText('USD ledger and report')).toHaveTextContent('Reported−$125.00Your ledger−$125.00DifferenceNone')
+    expect(screen.getByText(/^Statement ·/).closest('dl')).toHaveTextContent('−$95.00Ledger at close−$100.00Difference+$5.00Posted after close−$25.00')
+    expect(screen.queryByText('Matched')).toBeNull()
   })
 
   it.each([true, false])('keeps card reports informational without a verified statement (wide=%s)', async (wide) => {
@@ -123,7 +139,7 @@ describe('ReconciliationPage', () => {
   it('waits for the statement of a linked card and offers no adjustment', async () => {
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified' }
     const report = { ...reconciliationReport, statement_status: 'unverified', open_difference: '100', needs_attention: false,
-      totals: [{ asset_id: card.primary_quote_asset_id, posted: '-205', pending: '0' }],
+      totals: [total({ posted: '-205' })],
       checkpoints: [{ ...flagged.checkpoints[1], asset_id: card.primary_quote_asset_id, source: 'plaid', kind: undefined, transaction_id: null, needs_attention: false, difference: '100' }] }
     server.use(
       http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })),
@@ -131,20 +147,25 @@ describe('ReconciliationPage', () => {
     )
     renderReconciliation()
     expect(await screen.findByText(/Waiting for this period’s statement/)).toBeVisible()
-    expect(screen.getAllByText('$100.00')[0].closest('.text-warn')).toBeNull()
+    expect(screen.getByText('+$100.00').closest('.text-warn')).toBeNull()
     expect(screen.queryByRole('button', { name: /adjustment/i })).toBeNull()
   })
 
   it('lets the owner settle a balance they entered for a linked card', async () => {
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified' }
     const report = { ...reconciliationReport, statement_status: 'unverified', needs_attention: true,
-      checkpoints: [{ ...flagged.checkpoints[1], source: 'manual', kind: undefined, transaction_id: null, latest: true, can_confirm: true, difference: '-25' }] }
+      totals: [total()],
+      checkpoints: [
+        { ...flagged.checkpoints[0], observation_id: 9, kind: undefined, transaction_id: null, ledger: '-60', observed_quantity: '-60', difference: '0' },
+        { ...flagged.checkpoints[1], source: 'manual', kind: undefined, transaction_id: null, latest: true, can_confirm: true, ledger: '875', difference: '-25' },
+      ] }
     server.use(
       http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })),
       http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })),
     )
     renderReconciliation()
-    expect(await screen.findByText('−$25.00')).toBeVisible()
+    // The bank's newer figure is not what the owner entered.
+    expect((await screen.findByText('−$25.00')).closest('dl')).toHaveTextContent(/^You · .*\$850\.00Ledger on report date\$875\.00/)
     expect(screen.getByRole('button', { name: 'Preview adjustment' })).toBeVisible()
   })
 
@@ -177,11 +198,14 @@ describe('ReconciliationPage', () => {
     const preview = { observation_id: 7, asset_id: 1, difference: '-10', current: '110' }
     const report = {
       ...reconciliationReport,
+      totals: [total()],
       checkpoints: [{ ...flagged.checkpoints[1], ...preview, latest: true, ledger: '110', observed_quantity: '100', after: '100', can_confirm: true, kind: undefined, transaction_id: null }],
       related: { 1: [{ id: 3, date: '2026-01-02', amount: '10', description: 'Sample fee', source: 'plaid', late: true }] },
     }
     server.use(
-      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: posted.length ? reconciliationReport : report })),
+      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: posted.length
+        ? { ...reconciliationReport, totals: [total({ posted: '100' })], checkpoints: [{ ...report.checkpoints[0], ledger: '100', difference: '0', can_confirm: false }] }
+        : report })),
       http.post('/api/v1/accounts/:id/reconciliation/adjustment', async ({ request }) => {
         posted.push(await request.json())
         return HttpResponse.json({}, { status })
@@ -192,14 +216,14 @@ describe('ReconciliationPage', () => {
     expect(screen.getByText(/Sample fee/)).toBeVisible()
     expect(screen.queryByText('Confirm adjustment')).toBeNull()
     fireEvent.click(screen.getByText('Preview adjustment'))
-    expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$10.00')
+    expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$10.00 on')
     expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('from $110.00 to $100.00')
     fireEvent.click(screen.getByText('Cancel'))
     expect(posted).toHaveLength(0)
     fireEvent.click(screen.getByText('Preview adjustment'))
     fireEvent.click(screen.getByText('Confirm adjustment'))
     expect(await screen.findByText(status === 201 ? /Adjustment recorded/ : /Could not confirm/)).toBeVisible()
-    expect(await screen.findByText(/Reported balances match/)).toBeVisible()
+    expect(await screen.findByText('Matched')).toBeVisible()
     expect(posted).toEqual([preview])
     expect(screen.queryByText('Confirm adjustment')).toBeNull()
   })
@@ -207,12 +231,12 @@ describe('ReconciliationPage', () => {
   it.each(['checking', 'credit_card'])('explains an unconfirmed %s opening', async (account_type) => {
     server.use(
       http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: { ...account1, account_type, balance_unconfirmed: true, balance_complete: false } })),
-      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, checkpoints: [] } })),
+      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, totals: [total()], checkpoints: [] } })),
     )
     renderReconciliation()
     expect(await screen.findByText(/Opening balance unconfirmed/)).toBeVisible()
-    expect(await screen.findByText(/No balances reported yet/)).toBeVisible()
-    expect(screen.queryByText(/Reported balances match|Preview adjustment|Some holdings/)).toBeNull()
+    expect(await screen.findByLabelText('USD ledger and report')).toHaveTextContent('ReportedNo report yetYour ledger$110.00DifferenceCan’t compare yet')
+    expect(screen.queryByText(/Matched|Balance history|Preview adjustment|Some holdings/)).toBeNull()
   })
 
   it.each(['investment', 'crypto', 'checking', 'credit_card'])('keeps the %s account navigation on a direct link', async (account_type) => {
@@ -241,7 +265,8 @@ describe('ReconciliationPage', () => {
       current: '0', after: difference, can_confirm: true, kind: undefined, transaction_id: null,
     })
     server.use(
-      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, checkpoints: [at(7, '10'), at(8, '25')] } })),
+      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport,
+        totals: [total({ posted: '0' }), total({ asset_id: 2, posted: '0' })], checkpoints: [at(7, '10'), { ...at(8, '25'), asset_id: 2 }] } })),
       http.post('/api/v1/accounts/:id/reconciliation/adjustment', async ({ request }) => {
         posted.push(((await request.json()) as { observation_id: number }).observation_id)
         return HttpResponse.json({}, { status: posted.length > accepted ? 409 : 201 })
@@ -249,7 +274,8 @@ describe('ReconciliationPage', () => {
     )
     renderReconciliation()
     fireEvent.click(await screen.findByRole('button', { name: 'Preview all adjustments' }))
-    expect(screen.getByRole('region', { name: '2 differences' })).toHaveTextContent('Today $0.00 → $25.00')
+    expect(screen.getByRole('region', { name: '2 adjustments' })).toHaveTextContent('+$10.00Today $0.00 → $10.00')
+    expect(screen.queryByRole('button', { name: 'Preview adjustment' })).toBeNull()
     expect(posted).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 adjustments' }))
     expect(await screen.findByText(notice)).toBeVisible()
@@ -259,6 +285,7 @@ describe('ReconciliationPage', () => {
   it('lists unmatched transfers under a mismatched checkpoint and links each row to the transaction', async () => {
     const report = {
       ...reconciliationReport,
+      totals: [total()],
       checkpoints: [{
         ...flagged.checkpoints[1], latest: true, ledger: '110', observed_quantity: '100', difference: '-10',
         current: '110', after: '100', can_confirm: true, kind: undefined, transaction_id: null,
@@ -267,16 +294,15 @@ describe('ReconciliationPage', () => {
     }
     server.use(http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: report })))
     renderReconciliation()
-    expect(await screen.findByRole('heading', { name: 'Transfers with no matching entry on the other side' })).toBeVisible()
-    expect(screen.getByText('These may explain the difference. Nothing is changed.')).toBeVisible()
-    const link = screen.getByRole('link', { name: /Move to external/ })
+    const link = await screen.findByRole('link', { name: /Move to external/ })
     expect(link).toHaveAttribute('href', '/accounts/1?transaction=42')
-    expect(link.closest('li')).toHaveTextContent(/May 1(, 2026)?−\$250\.00$/)
+    expect(link.closest('li')).toHaveTextContent(/^Unmatched transferMove to external · May 1(, 2026)?−\$250\.00$/)
   })
 
   it('shows no unmatched transfer section when the mismatched checkpoint has none', async () => {
     const report = {
       ...reconciliationReport,
+      totals: [total()],
       checkpoints: [{
         ...flagged.checkpoints[1], latest: true, ledger: '110', observed_quantity: '100', difference: '-10',
         current: '110', after: '100', can_confirm: true, kind: undefined, transaction_id: null,
@@ -285,9 +311,8 @@ describe('ReconciliationPage', () => {
     }
     server.use(http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: report })))
     renderReconciliation()
-    expect(await screen.findByText(/USD difference/)).toBeVisible()
-    expect(screen.queryByText('Transfers with no matching entry on the other side')).toBeNull()
-    expect(screen.queryByText('These may explain the difference. Nothing is changed.')).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Preview adjustment' })).toBeVisible()
+    expect(screen.queryByText('Unmatched transfer')).toBeNull()
   })
 
   it('renders the checkpoint history without a stuck loading state or error banner', async () => {
@@ -335,5 +360,150 @@ describe('ReconciliationPage', () => {
     fireEvent.change(within(cards[1]).getByLabelText('Note'), { target: { value: 'bank fee' } })
     fireEvent.click(within(cards[1]).getByRole('button', { name: 'Mark reviewed' }))
     await vi.waitFor(() => expect(acked).toEqual({ note: 'bank fee' }))
+  })
+
+  it('folds reports in a row that repeat a matched balance', async () => {
+    const plain = (id: number, day: number, observed: string, fields: object = {}) => ({
+      ...reconciliationReport.checkpoints[0], observation_id: id, as_of: `2026-05-${String(day).padStart(2, '0')}T20:00:00Z`,
+      observed_quantity: observed, prior_fold: observed, ledger: observed, delta: '0', difference: '0', kind: undefined, transaction_id: null, ...fields,
+    })
+    server.use(http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, checkpoints: [
+      plain(9, 9, '40'),
+      plain(8, 8, '0'),
+      plain(20, 8, '3', { asset_id: 2 }),
+      plain(7, 7, '0.00'),
+      plain(6, 6, '0'),
+      plain(5, 5, '0', { source: 'manual' }),
+      plain(4, 4, '0', { prior_fold: '10', delta: '-10', kind: 'adjustment', transaction_id: 4, acknowledged_note: 'fee' }),
+      plain(3, 3, '0'),
+    ] } })))
+    renderReconciliation()
+    const title = await screen.findByText('Balance history (8)')
+    expect(title.closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(title)
+    const table = await screen.findByRole('table')
+    const rows = () => within(table).getAllByRole('row').slice(1).map((row) => row.textContent)
+    expect(rows()).toHaveLength(6)
+    expect(rows()[1]).toMatch(/^USD cash · \$0\.00 unchangedYour bank · May 6–8(, 2026)? · 3 reportsView reports$/)
+    fireEvent.click(within(table).getByRole('button', { name: 'View reports' }))
+    expect(rows()).toHaveLength(9)
+    expect(rows()[3]).toMatch(/^May 7.*Your bank\$0\.00/)
+    fireEvent.click(within(table).getByRole('button', { name: 'Hide reports' }))
+    expect(rows()).toHaveLength(6)
+  })
+
+  describe('brokerage', () => {
+    const asset = (id: number, symbol: string, kind = 'equity') => ({ asset_id: id, symbol, kind, quantity: '1', value: '10' })
+    const show = (report: object, account: object = {}) => {
+      server.use(
+        http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: { ...account1, name: 'Stock plan', account_type: 'investment', last_observed_at: '2026-05-08T20:00:00Z',
+          last_observed_source: 'plaid', last_observed_balance: '0', positions: [asset(1, 'USD', 'fiat'), { ...asset(2, 'ACME'), vesting_state: 'complete' }, asset(3, 'BRIO'), asset(4, 'LUMA')], ...account } })),
+        http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, checkpoints: [], ...report } })),
+      )
+      renderReconciliation()
+    }
+    const reported = (fields: object = {}) => ({ quantity: '12', as_of: '2026-05-08T20:00:00Z', source: 'plaid', ledger: '12', difference: '0', observation_id: 30, ...fields })
+    const vesting = { quantity: '50', vested_quantity: '35', unvested_quantity: '15', unknown_vesting_quantity: '0', vesting_state: 'complete', observation_id: undefined }
+    const cash = total({ posted: '0', entries: 0, reported: reported({ quantity: '0', ledger: '0' }) })
+    const row = (name: string) => screen.getByLabelText(`${name} ledger and report`)
+
+    it('says what cannot be compared when only the bank lists the shares', async () => {
+      show({ totals: [cash, total({ asset_id: 2, posted: '0', entries: 0, reported: reported({ ...vesting, ledger: '0', difference: undefined }) })] })
+      const sections = (await screen.findAllByRole('heading', { level: 3 })).map((heading) => heading.textContent)
+      expect(sections).toEqual(['Stocks', 'RSUs · Not in your balance', 'Cash'])
+      expect(row('ACME')).toHaveTextContent('Reported35 vested shares50 total · 15 unvestedLedger on report dateNo transactionsDifferenceCan’t compare yet')
+      expect(screen.getByText(/^Import a statement with ACME transactions/)).toHaveTextContent('to compare the 35 vested shares.')
+      expect(screen.getByRole('region', { name: 'RSUs' })).toHaveTextContent('ACME15 unvested')
+      expect(row('USD')).toHaveTextContent('Reported$0.00Ledger on report date$0.00DifferenceMatched')
+      // Only the cash matches, and nothing on the page says more than that.
+      expect(screen.getAllByText(/Matched|match/)).toHaveLength(1)
+      const balance = screen.getByLabelText('Account balance').parentElement!
+      expect(balance).toHaveTextContent('Vested shares and cash')
+      expect(balance).not.toHaveTextContent('reported')
+      expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+    })
+
+    it('reviews a difference that has no report to adjust from', async () => {
+      show({ related: { 2: [{ id: 3, date: '2026-05-02', amount: '37', description: 'Sample release', source: 'csv' }] }, totals: [
+        cash,
+        total({ asset_id: 3, posted: '12', reported: reported() }),
+        total({ asset_id: 4, posted: '0', reported: reported({ quantity: '1', ledger: '0', difference: '1' }) }),
+        total({ asset_id: 2, posted: '38', pending: '-1', reported: reported({ ...vesting, ledger: '37', difference: '-2' }) }),
+      ] })
+      expect(await screen.findByText('2 differences')).toBeVisible()
+      const stocks = within(screen.getByRole('region', { name: 'Stocks' }))
+      expect(stocks.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['LUMA', 'ACME', 'BRIO'])
+      expect(row('ACME')).toHaveTextContent('37 sharesPosted today 38 shares · Pending −1 shareDifference−2 sharesMore in your ledger')
+      expect(row('LUMA')).toHaveTextContent('Reported1 shareLedger on report date0 sharesDifference+1 shareFewer in your ledger')
+      expect(row('BRIO')).toHaveTextContent('Matched')
+      expect(screen.getByText(/^Review ACME transactions/)).toHaveTextContent('can’t be used to post an adjustment')
+      expect(screen.queryByRole('button', { name: /adjustment/ })).toBeNull()
+      fireEvent.click(screen.getByText('Related transactions (1)'))
+      expect(screen.getByRole('link', { name: /Sample release/ })).toHaveAttribute('href', '/accounts/1?transaction=3')
+    })
+
+    const statement = { ...flagged.checkpoints[1], observation_id: 7, asset_id: 2, source: 'statement', report_kind: 'position', as_of: '2026-05-08T00:00:00Z',
+      kind: undefined, transaction_id: null, needs_attention: false, latest: true, can_confirm: true, observed_quantity: '35', ledger: '32', difference: '3', current: '32', after: '35' }
+
+    it('previews an adjustment in shares', async () => {
+      show({ checkpoints: [statement], totals: [total({ asset_id: 2, posted: '32',
+        reported: reported({ ...vesting, quantity: '35', as_of: statement.as_of, source: 'statement', ledger: '32', difference: '3', observation_id: 7 }) })] })
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview adjustment' }))
+      expect(row('ACME')).toHaveTextContent('Reported35 vested shares50 total · 15 unvested')
+      expect(screen.getByText(/Your statement · May 8/)).toBeVisible()
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent(/^Add 3 ACME shares on May 8(, 2026)?\. Today’s ledger will change from 32 to 35 shares\.$/)
+    })
+
+    it('keeps an older statement’s adjustment off a newer report in parts', async () => {
+      show({ checkpoints: [statement], totals: [total({ asset_id: 2, posted: '32', reported: reported({ ...vesting, vested_quantity: '40', unvested_quantity: '10', ledger: '32', difference: '8' }) })] })
+      await screen.findByText('1 difference')
+      expect(row('ACME')).toHaveTextContent('40 vested shares')
+      const button = screen.getByRole('button', { name: 'Preview adjustment' })
+      const own = screen.getByText(/Your statement · May 8/).closest('dl')!
+      expect(own).toHaveTextContent('35 sharesLedger on report date32 sharesDifference+3 shares')
+      expect(own.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      fireEvent.click(button)
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('from 32 to 35 shares')
+    })
+
+    it('never guesses how much of a holding is owned', async () => {
+      show({ totals: [
+        total({ asset_id: 2, posted: '20', reported: reported({ ...vesting, vested_quantity: '10', unvested_quantity: '0', unknown_vesting_quantity: '40', vesting_state: 'partial', ledger: '20', difference: undefined }) }),
+        total({ asset_id: 3, posted: '4', pending: '0' }),
+        total({ asset_id: 4, posted: '0', pending: '0' }),
+      ] })
+      await screen.findByText(/does not say how many ACME shares have vested/)
+      expect(row('ACME')).toHaveTextContent('50 shares10 vested · 40 vesting unknownLedger on report date20 sharesDifferenceCan’t compare yet')
+      expect(row('BRIO')).toHaveTextContent('ReportedNo report yetLedger on report date4 sharesDifferenceCan’t compare yet')
+      expect(screen.queryByText('LUMA')).toBeNull()
+    })
+
+    it.each([
+      ['what has vested is recorded', { ledger: '35', difference: '0' }, 'Matched'],
+      ['nothing can be compared', { ledger: '0', difference: undefined }, 'Can’t compare yet'],
+    ])('does not ask for an adjustment when %s', async (_, fields, says) => {
+      const cp = { ...flagged.checkpoints[1], asset_id: 2, observation_id: 30, transaction_id: null, kind: undefined, needs_attention: false,
+        latest: true, observed_quantity: '50', ledger: fields.ledger, difference: '15', can_confirm: false }
+      show({ checkpoints: [cp], totals: [total({ asset_id: 2, posted: fields.ledger, reported: reported({ ...vesting, observation_id: 30, ...fields }) })] })
+      expect(await screen.findByText(says)).toBeVisible()
+      expect(screen.queryByText(/before adjusting|1 difference/)).toBeNull()
+    })
+
+    it('asks for a review when entries reach the whole total but only part is owned', async () => {
+      const cp = { ...flagged.checkpoints[1], asset_id: 2, observation_id: 30, transaction_id: null, kind: undefined, needs_attention: false,
+        latest: true, observed_quantity: '50', ledger: '50', difference: '0', can_confirm: false }
+      show({ checkpoints: [cp], totals: [total({ asset_id: 2, posted: '50', reported: reported({ ...vesting, observation_id: 30, ledger: '50', difference: '-15' }) })] })
+      expect(await screen.findByText('1 difference')).toBeVisible()
+      expect(row('ACME')).toHaveTextContent('Reported35 vested shares50 total · 15 unvestedLedger on report date50 sharesDifference−15 sharesMore in your ledger')
+      expect(screen.getByText(/^Review ACME transactions/)).toBeVisible()
+      expect(screen.queryByText('Matched')).toBeNull()
+      expect(screen.queryByRole('button', { name: /adjustment/ })).toBeNull()
+    })
+
+    it('names the awards that the ledger holds', async () => {
+      show({ totals: [total({ asset_id: 2, posted: '52', reported: reported({ ...vesting, ledger: '50', difference: '0' }) })] })
+      await screen.findByText('Matched')
+      expect(row('ACME')).toHaveTextContent('Reported35 vested shares50 total · 15 unvestedLedger on report date50 sharesIncludes 15 unvested · Posted today 52 shares')
+    })
   })
 })

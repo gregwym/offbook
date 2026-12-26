@@ -1,5 +1,13 @@
 package repository
 
+import (
+	"context"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
 // A decision belongs to an active account connection, never to a ticker
 // globally. Keep the provider identifier out of the response.
 const HoldingLinksSQL = `SELECT h.*, a.user_id,
@@ -9,6 +17,45 @@ const HoldingLinksSQL = `SELECT h.*, a.user_id,
  JOIN plaid_items i ON i.id=h.plaid_item_id AND i.user_id=a.user_id AND i.deleted_at IS NULL
  AND a.plaid_item_id=i.plaid_item_id AND a.plaid_account_id IS NOT NULL
  WHERE h.present AND a.is_active AND a.account_type IN ('investment','crypto')`
+
+// ReportedHolding is the total of one asset in an account's current report.
+type ReportedHolding struct {
+	AssetID  int64
+	Quantity decimal.Decimal
+	AsOf     time.Time
+}
+
+// ReportedHoldings adds up the current reports of each asset, under the asset
+// the bank reported like the ledger. An asset with an unknown part is left out.
+func ReportedHoldings(ctx context.Context, db *gorm.DB, accountID int64) ([]ReportedHolding, error) {
+	if db == nil {
+		return nil, nil
+	}
+	var out []ReportedHolding
+	err := db.WithContext(ctx).Raw(`SELECT h.source_asset_id AS asset_id, SUM(h.quantity) AS quantity, MAX(h.as_of) AS as_of
+ FROM (`+HoldingLinksSQL+`) h WHERE h.account_id = ? AND NOT h.ambiguous AND h.source_asset_id IS NOT NULL
+ GROUP BY h.source_asset_id HAVING bool_and(h.quantity IS NOT NULL) ORDER BY h.source_asset_id`, accountID).Scan(&out).Error
+	return out, err
+}
+
+// EntryFromReport is an opening or adjustment beside the report it came from.
+type EntryFromReport struct {
+	AccountID, AssetID int64
+	Amount, Observed   decimal.Decimal
+	AsOf               time.Time
+}
+
+// EntriesFromReports lists the entries that a report put in the ledger of an
+// investment account, oldest report first.
+func EntriesFromReports(ctx context.Context, db *gorm.DB, accounts AccountSet) ([]EntryFromReport, error) {
+	condition, value := accounts.where("t.user_id", "t.account_id")
+	var out []EntryFromReport
+	err := db.WithContext(ctx).Raw(`SELECT t.account_id, t.asset_id, t.amount, o.observed_quantity AS observed, o.as_of
+ FROM transactions t JOIN account_balance_observations o ON o.id = t.caused_by_observation_id AND o.asset_id = t.asset_id
+ JOIN accounts a ON a.id = t.account_id AND a.account_type IN ('investment','crypto')
+ WHERE `+condition+` AND t.deleted_at IS NULL AND t.kind IN ('opening_balance','adjustment') ORDER BY o.as_of, t.id`, value).Scan(&out).Error
+	return out, err
+}
 
 // A historical code has units in the ledger but no present report.
 // Only its account can assign it. A fresh report takes precedence again.

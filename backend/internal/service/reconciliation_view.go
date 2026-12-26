@@ -67,14 +67,34 @@ type UnmatchedTransfer struct {
 	Amount      decimal.Decimal `json:"amount"`
 }
 
-// ReconciliationReport is the per-account reconciliation view (#370):
-// observation history, fold-vs-reported at each checkpoint, and whether the
-// account has any unacknowledged unexplained delta.
+// LedgerTotal is what the ledger holds of one asset today, and in a portfolio
+// account the report to compare it with.
 type LedgerTotal struct {
 	AssetID int64           `json:"asset_id"`
 	Posted  decimal.Decimal `json:"posted"`
 	Pending decimal.Decimal `json:"pending"`
+	// Entries tells an asset without transactions from one that adds up to zero.
+	Entries  int            `json:"entries"`
+	Reported *HoldingReport `json:"reported,omitempty"`
 }
+
+// HoldingReport is the newest report of one asset, beside the ledger on its day.
+type HoldingReport struct {
+	// ObservationID is absent when the bank listed the asset in parts. Parts
+	// never open or adjust the ledger (ADR 0031), so they have no checkpoint.
+	ObservationID *int64          `json:"observation_id,omitempty"`
+	Quantity      decimal.Decimal `json:"quantity"`
+	AsOf          time.Time       `json:"as_of"`
+	Source        string          `json:"source"`
+	*HoldingVestingSummary
+	Ledger decimal.Decimal `json:"ledger"`
+	// Difference is absent when the two cannot be compared yet.
+	Difference *decimal.Decimal `json:"difference,omitempty"`
+}
+
+// ReconciliationReport is the per-account reconciliation view (#370):
+// observation history, fold-vs-reported at each checkpoint, and whether the
+// account has any unacknowledged unexplained delta.
 type ReconciliationReport struct {
 	AsOf            time.Time     `json:"ledger_as_of"`
 	Totals          []LedgerTotal `json:"totals,omitempty"`
@@ -240,6 +260,11 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	status := statementStatus(account)
 	anyFlagged := false
 	now := time.Now().UTC()
+	vesting, err := loadReportedVesting(ctx, s.db, repository.Accounts(accountID))
+	if err != nil {
+		return nil, err
+	}
+	portfolio := model.IsPortfolioAccountType(account.AccountType)
 	var totals []LedgerTotal
 	var open *decimal.Decimal
 	quoted := false
@@ -251,28 +276,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			AsOf:             o.AsOf,
 			Source:           o.Source,
 			ObservedQuantity: o.ObservedQuantity,
-			PriorFold:        o.ObservedQuantity,
 			Acknowledged:     true,
-		}
-
-		if tx != nil {
-			fold, err := s.txRepo.FoldBeforeReconciliation(ctx, tx)
-			if err != nil {
-				return nil, fmt.Errorf("fold before checkpoint: %w", err)
-			}
-			cp.PriorFold = fold
-			cp.Delta = tx.Amount
-			id := tx.ID
-			cp.TransactionID = &id
-			cp.Kind = tx.Kind
-			cp.Acknowledged = tx.AcknowledgedAt != nil
-			cp.AcknowledgedAt = tx.AcknowledgedAt
-			cp.AcknowledgedNote = tx.AcknowledgedNote
-
-			if tx.Kind == model.KindAdjustment && !cp.Acknowledged && exceedsReconciliationThreshold(cp.Delta, cp.PriorFold, s.flagPctThreshold) {
-				cp.NeedsAttention = true
-				// Retain the legacy review action in history only.
-			}
 		}
 
 		comparison, seen := comparisons[o.AssetID]
@@ -306,6 +310,24 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			cp.Ledger, cp.CutoffUncertain = balance, false
 		}
 		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
+		cp.PriorFold, cp.Delta = cp.Ledger, cp.Difference
+		if tx != nil {
+			cp.Delta = tx.Amount
+			if _, ok := balances[o.ID]; ok {
+				// The statement decides which entries count by its close.
+				cp.PriorFold = cp.Ledger.Sub(tx.Amount)
+			} else if cp.PriorFold, err = s.txRepo.FoldBeforeReconciliation(ctx, tx); err != nil {
+				return nil, fmt.Errorf("fold before checkpoint: %w", err)
+			}
+			id := tx.ID
+			cp.TransactionID = &id
+			cp.Kind = tx.Kind
+			cp.Acknowledged = tx.AcknowledgedAt != nil
+			cp.AcknowledgedAt = tx.AcknowledgedAt
+			cp.AcknowledgedNote = tx.AcknowledgedNote
+			// Retain the legacy review action in history only.
+			cp.NeedsAttention = tx.Kind == model.KindAdjustment && !cp.Acknowledged && exceedsReconciliationThreshold(cp.Delta, cp.PriorFold, s.flagPctThreshold)
+		}
 		if !cp.Difference.IsZero() {
 			var after *time.Time
 			if i+1 < len(observations) {
@@ -339,29 +361,42 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			if tx != nil && tx.Kind == model.KindAdjustment {
 				cp.Delta = tx.Amount
 			}
-		} else if tx == nil {
-			cp.PriorFold = cp.Ledger
-			cp.Delta = cp.Difference
 		}
-		if cp.Latest && !cp.Difference.IsZero() {
+		var held *HoldingReport
+		differs := !cp.Difference.IsZero()
+		if cp.Latest && portfolio {
+			split := vesting.split(accountID, o.AssetID, o.ObservedQuantity, cp.AsOf)
+			held = &HoldingReport{ObservationID: &cp.ObservationID, Quantity: o.ObservedQuantity, AsOf: cp.AsOf, Source: o.Source,
+				HoldingVestingSummary: trackedVesting(split), Ledger: cp.Ledger}
+			if !cp.CutoffUncertain {
+				held.Difference = vesting.ownedDifference(split, accountID, o.AssetID, cp.AsOf, o.ObservedQuantity, cp.Ledger)
+				differs = held.Difference != nil && !held.Difference.IsZero()
+			}
+		}
+		if cp.Latest && differs {
 			anyFlagged = true
 			cp.Current = comparison.current
 			cp.After = cp.Current.Add(cp.Difference)
-			cp.CanConfirm = !cp.CutoffUncertain && !confirmed[o.ID] && !cp.AsOf.After(time.Now().UTC())
+			// An adjustment records the whole report, so it must not bring in
+			// awards that are not owned yet.
+			cp.CanConfirm = !cp.CutoffUncertain && !confirmed[o.ID] && !cp.AsOf.After(now) &&
+				(held == nil || held.Difference.Equal(cp.Difference))
 			comparison.pending = true
 		} else if comparison.pending && cp.Difference.IsZero() && comparison.since.IsZero() {
 			comparison.since = cp.AsOf
 		}
+		if held != nil {
+			if len(comparison.rows) == 0 && vesting.kinds[o.AssetID] != model.AssetKindFiat && !cp.CanConfirm && !held.Quantity.IsZero() {
+				held.Difference = nil
+			}
+			i := slices.IndexFunc(totals, func(t LedgerTotal) bool { return t.AssetID == o.AssetID })
+			totals[i].Reported = held
+		}
 		checkpoints = append(checkpoints, cp)
 	}
 
-	for id, comparison := range comparisons {
-		if comparison.pending {
-			related[id] = comparison.related()
-		}
-	}
 	// Activity-only assets have no observation to drive a checkpoint.
-	if model.IsPortfolioAccountType(account.AccountType) {
+	if portfolio {
 		pairs, err := s.txRepo.DistinctAccountAssetPairs(ctx, userID)
 		if err != nil {
 			return nil, err
@@ -384,6 +419,16 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		}
 		totals = append(totals, ledgerTotal(id, rows, now))
 	}
+	if portfolio {
+		if totals, err = s.addHoldingReports(ctx, account, vesting, byAsset, totals, comparisons, now); err != nil {
+			return nil, err
+		}
+	}
+	for id, comparison := range comparisons {
+		if comparison.pending {
+			related[id] = comparison.related()
+		}
+	}
 	return &ReconciliationReport{AsOf: now, Totals: totals, Related: related, StatementStatus: status, OpenDifference: open,
 		AccountID:      accountID,
 		Checkpoints:    checkpoints,
@@ -391,8 +436,144 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	}, nil
 }
 
+// addHoldingReports compares each holding that the bank listed in parts, when
+// its report is newer than every balance reported for it.
+func (s *ReconciliationService) addHoldingReports(ctx context.Context, account *model.Account, vesting reportedVesting, reports map[int64][]model.AccountBalanceObservation,
+	totals []LedgerTotal, comparisons map[int64]*ledgerComparison, now time.Time) ([]LedgerTotal, error) {
+	held, err := repository.ReportedHoldings(ctx, s.db, account.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reported holdings: %w", err)
+	}
+	for _, h := range held {
+		// Newest first.
+		if seen := reports[h.AssetID]; len(seen) > 0 && !h.AsOf.After(seen[0].AsOf) {
+			continue
+		}
+		rows, err := s.txRepo.ListByAccountAndAsset(ctx, account.UserID, account.ID, h.AssetID)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(totals, func(t LedgerTotal) bool { return t.AssetID == h.AssetID })
+		if i < 0 {
+			i = len(totals)
+			totals = append(totals, ledgerTotal(h.AssetID, rows, now))
+		}
+		at := h.AsOf.UTC()
+		split := vesting.split(account.ID, h.AssetID, h.Quantity, at)
+		report := &HoldingReport{Quantity: h.Quantity, AsOf: at, Source: "plaid", HoldingVestingSummary: trackedVesting(split), Ledger: newLedgerComparison(rows).through(at)}
+		if len(rows) > 0 || h.Quantity.IsZero() {
+			report.Difference = vesting.ownedDifference(split, account.ID, h.AssetID, at, h.Quantity, report.Ledger)
+		}
+		totals[i].Reported = report
+		if report.Difference != nil && !report.Difference.IsZero() {
+			comparison := comparisons[h.AssetID]
+			if comparison == nil {
+				comparison = newLedgerComparison(rows)
+				comparisons[h.AssetID] = comparison
+			}
+			comparison.pending = true
+		}
+	}
+	return totals, nil
+}
+
+// reportedVesting splits reported quantities into owned units and awards, the
+// way the account's holdings do.
+type reportedVesting struct {
+	timeline repository.VestingTimeline
+	kinds    map[int64]string
+	// entries are the openings and adjustments that came from a report.
+	entries map[repository.VestingKey][]repository.EntryFromReport
+}
+
+func loadReportedVesting(ctx context.Context, db *gorm.DB, accounts repository.AccountSet) (reportedVesting, error) {
+	v := reportedVesting{kinds: map[int64]string{}, entries: map[repository.VestingKey][]repository.EntryFromReport{}}
+	timeline, err := repository.LoadVestingTimeline(ctx, db, accounts)
+	if err != nil {
+		return v, fmt.Errorf("vesting: %w", err)
+	}
+	v.timeline = timeline
+	if db == nil {
+		return v, nil
+	}
+	var assets []model.Asset
+	if err := db.WithContext(ctx).Select("id", "kind").Find(&assets).Error; err != nil {
+		return v, fmt.Errorf("asset kinds: %w", err)
+	}
+	for _, a := range assets {
+		v.kinds[a.ID] = a.Kind
+	}
+	entries, err := repository.EntriesFromReports(ctx, db, accounts)
+	if err != nil {
+		return v, fmt.Errorf("entries from reports: %w", err)
+	}
+	for _, e := range entries {
+		key := repository.VestingKey{AccountID: e.AccountID, AssetID: e.AssetID}
+		v.entries[key] = append(v.entries[key], e)
+	}
+	return v, nil
+}
+
+func (v reportedVesting) split(accountID, assetID int64, quantity decimal.Decimal, at time.Time) repository.VestingSplit {
+	stockPlan := v.timeline.StockPlan[accountID] && v.kinds[assetID] == model.AssetKindEquity
+	return v.timeline.Split(quantity, accountID, assetID, stockPlan, at, false)
+}
+
+func trackedVesting(split repository.VestingSplit) *HoldingVestingSummary {
+	if !split.Tracked {
+		return nil
+	}
+	return summaryFromSplit(split)
+}
+
+// awardsInLedger is how many units that are not owned the ledger still holds at
+// an instant. Only an opening or adjustment from a report that includes awards
+// puts them there. They leave as they vest, so there are never more of them
+// than any report since then has shown.
+func (v reportedVesting) awardsInLedger(accountID, assetID int64, at time.Time) decimal.Decimal {
+	key := repository.VestingKey{AccountID: accountID, AssetID: assetID}
+	held, records := decimal.Zero, v.timeline.Records[key]
+	vestThrough := func(until time.Time) {
+		for ; len(records) > 0 && !records[0].AsOf.After(until); records = records[1:] {
+			if r := records[0]; r.State == model.VestingComplete && r.Quantity != nil && r.VestedQuantity != nil {
+				held = decimal.Min(held, r.Quantity.Sub(*r.VestedQuantity))
+			}
+		}
+	}
+	for _, e := range v.entries[key] {
+		if e.AsOf.After(at) {
+			break
+		}
+		vestThrough(e.AsOf)
+		split := v.split(accountID, assetID, e.Observed, e.AsOf)
+		held = decimal.Min(e.Observed.Sub(split.CountedQuantity), held.Add(decimal.Max(e.Amount, decimal.Zero)))
+	}
+	vestThrough(at)
+	return held
+}
+
+// ownedDifference is what a report says is owned, with the awards that the
+// ledger still holds, less the ledger. It is nil while the owned part is
+// unknown, unless the ledger holds the whole report.
+func (v reportedVesting) ownedDifference(split repository.VestingSplit, accountID, assetID int64, at time.Time, quantity, ledger decimal.Decimal) *decimal.Decimal {
+	difference := quantity.Sub(ledger)
+	if !split.Tracked {
+		return &difference
+	}
+	awards := split.UnvestedQuantity.Add(split.UnknownQuantity)
+	held := decimal.Min(awards, v.awardsInLedger(accountID, assetID, at))
+	if split.Incomplete() {
+		if difference.IsZero() && held.Equal(awards) {
+			return &difference
+		}
+		return nil
+	}
+	difference = split.CountedQuantity.Add(held).Sub(ledger)
+	return &difference
+}
+
 func ledgerTotal(asset int64, rows []model.Transaction, now time.Time) LedgerTotal {
-	total := LedgerTotal{AssetID: asset}
+	total := LedgerTotal{AssetID: asset, Entries: len(rows)}
 	for _, r := range rows {
 		if beforeDay(now, r.TransactionDate) {
 			continue
@@ -435,7 +616,21 @@ func (s *ReconciliationService) AttentionSummaries(ctx context.Context, userID i
 		return nil, err
 	}
 	out := make(map[int64]AttentionSummary)
+	if len(diffs) == 0 {
+		return out, nil
+	}
+	vesting, err := loadReportedVesting(ctx, s.db, repository.AccountsOf(userID))
+	if err != nil {
+		return nil, err
+	}
 	for _, diff := range diffs {
+		// Awards that are not owned are missing from the ledger by design.
+		split := vesting.split(diff.AccountID, diff.AssetID, diff.Observed, diff.AsOf)
+		owned := vesting.ownedDifference(split, diff.AccountID, diff.AssetID, diff.AsOf, diff.Observed, diff.Observed.Sub(diff.Delta))
+		if owned == nil || owned.IsZero() {
+			continue
+		}
+		diff.Delta = *owned
 		sum := out[diff.AccountID]
 		sum.Count++
 		if sum.Count == 1 {

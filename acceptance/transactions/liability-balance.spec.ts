@@ -104,7 +104,7 @@ async function confirmCardReport(page: Page, difference: string, balance: string
   await expect(page.getByText(`Post ${difference} on`)).toBeVisible()
   await expectNoOverflow(page)
   await page.getByRole('button', { name: 'Confirm adjustment' }).click()
-  await expect(page.getByText(/Reported balances match/)).toBeVisible()
+  await expect(page.getByLabel('USD ledger and report')).toContainText('Matched')
   await expect(page.getByLabel('Account balance', { exact: true })).toHaveText(balance)
 }
 

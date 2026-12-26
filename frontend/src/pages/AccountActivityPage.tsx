@@ -163,7 +163,8 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           title={account.name}
           sub={[accountTypeLabel(account.account_type), account.last_four && `••${account.last_four}`, !account.is_active && 'Inactive'].filter(Boolean).join(' · ')}
         >
-          <button type="button" onClick={() => setAction('import')} className="btn"><Upload size={16} /> Import</button>
+          {/* Reconciliation has its own import, beside what it settles. */}
+          {view.kind !== 'reconciliation' && <button type="button" onClick={() => setAction('import')} className="btn"><Upload size={16} /> Import</button>}
           {main}
           <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} />
         </PageHeader>
@@ -196,7 +197,7 @@ function Standing({ account, stale }: { account: Account; stale: boolean }) {
           <AccountFigure account={account} />
         </div>
         <PriceDate value={account.holdings_pending ? undefined : account.prices_from} label="Oldest price" />
-        <ReportedProvenance account={account} />
+        {isBrokerage(account) ? <Composition account={account} /> : <ReportedProvenance account={account} />}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <Checked account={account} />
@@ -207,7 +208,20 @@ function Standing({ account, stale }: { account: Account; stale: boolean }) {
   )
 }
 
-// Checked says how the ledger compares with the last report.
+// Composition says what a brokerage balance adds up. Each holding and the cash
+// have reports of their own, so no single one can speak for the total.
+function Composition({ account }: { account: Account }) {
+  if (account.holdings_notice) return <ReportedProvenance account={{ ...account, last_observed_balance: null }} />
+  if (!account.positions || account.holdings_pending) return null
+  const held = account.positions.filter((position) => position.kind !== 'fiat')
+  const kinds = [...new Set(held.map((position) => position.kind))]
+  const stocks = held.some((position) => position.vesting_state) ? 'Vested shares' : 'Stocks'
+  const securities = kinds.length === 1 ? kinds[0] === 'equity' ? stocks : assetKindLabel(kinds[0]) : 'Holdings'
+  return <div className="mt-0.5 text-xs text-sub">{held.length === 0 ? 'Cash' : `${securities} and cash`}</div>
+}
+
+// Checked says how the ledger compares with the last report. A brokerage
+// account has a report for each holding, so Reconciliation says it for each.
 function Checked({ account: a }: { account: Account }) {
   if (a.needs_attention) return <AttentionLink account={a} />
   if (a.balance_unconfirmed) return <span className="badge badge-warn">Missing report · unverified</span>
@@ -215,7 +229,7 @@ function Checked({ account: a }: { account: Account }) {
     if (a.card_balance?.open_difference) return <span className="badge">Waiting for this period’s statement</span>
     return <span className="badge">{a.card_balance?.statement_day ? <>Statement confirmed · <DateDisplay value={a.card_balance.statement_day} /></> : 'Statement not verified'}</span>
   }
-  if (!a.last_observed_at || a.holdings_notice) return null
+  if (!a.last_observed_at || a.holdings_notice || isBrokerage(a)) return null
   return <span className="badge badge-gain">Matched · <DateDisplay value={a.last_observed_at} /></span>
 }
 

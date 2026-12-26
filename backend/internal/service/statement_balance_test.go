@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -336,4 +337,70 @@ func TestSettleStatements(t *testing.T) {
 	if stamp() != before {
 		t.Error("a second start wrote to the ledger")
 	}
+}
+
+// The history of a statement reads as a sum: what it reported, less what the
+// transactions add up to by then, is what was recorded for it.
+func TestStatementBalances_HistoryAddsUp(t *testing.T) {
+	recorded := func(b *statementBook, source string, day int) *service.ReconciliationCheckpoint {
+		b.Helper()
+		report, err := service.NewReconciliationService(repository.NewTransactionRepository(b.db), repository.NewBalanceObservationRepository(b.db),
+			repository.NewAccountRepository(b.db), 0.01).WithDB(b.db).Report(b.Context(), b.uid, b.aid)
+		b.ok(err)
+		for i, cp := range report.Checkpoints {
+			if cp.Source == source && cp.AsOf.Day() == day {
+				return &report.Checkpoints[i]
+			}
+		}
+		b.Fatalf("no %s report on day %d: %+v", source, day, report.Checkpoints)
+		return nil
+	}
+	is := func(b *statementBook, cp *service.ReconciliationCheckpoint, kind, reported, transactions, difference string) {
+		b.Helper()
+		got := []string{cp.Kind, cp.ObservedQuantity.String(), cp.PriorFold.String(), cp.Delta.String()}
+		if want := []string{kind, reported, transactions, difference}; !slices.Equal(got, want) {
+			b.Errorf("history shows %v, want %v", got, want)
+		}
+	}
+	june := statementFile{name: "june.pdf", closing: "1100", day: "2026-06-30", rows: []string{"2026-06-01 -20 Grocer", "2026-06-15 1500 Payroll", "2026-06-30 -900 Rent"}}
+	may := statementFile{name: "may.pdf", closing: "530", day: "2026-05-31", rows: []string{"2026-05-09 -30 Grocer", "2026-05-31 -5 Cafe"}}
+
+	t.Run("a statement opens the account", func(t *testing.T) {
+		b := newStatementBook(t)
+		b.add(june.name, june.extraction())
+		is(b, recorded(b, "statement", 30), model.KindOpeningBalance, "1100", "580", "520")
+		// Later entries say nothing about the day of the report.
+		b.ok(repository.NewTransactionRepository(b.db).Create(b.Context(), &model.Transaction{UserID: b.uid, AccountID: b.aid, AssetID: b.asset,
+			Kind: model.KindFlow, Source: "manual", Amount: decimal.NewFromInt(-7), TransactionDate: time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)}))
+		is(b, recorded(b, "statement", 30), model.KindOpeningBalance, "1100", "580", "520")
+	})
+	t.Run("an older statement moves the opening", func(t *testing.T) {
+		b := newStatementBook(t)
+		b.add(june.name, june.extraction())
+		b.add(may.name, may.extraction())
+		is(b, recorded(b, "statement", 31), "", "530", "530", "0")
+		// The opening stays with the report that first called for it. The
+		// entries now include May and the 10 that went out unseen.
+		is(b, recorded(b, "statement", 30), model.KindOpeningBalance, "1100", "535", "565")
+	})
+	t.Run("the owner reported a balance before the statement", func(t *testing.T) {
+		b := newStatementBook(t)
+		at := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
+		_, err := service.ReconcilePosition(b.Context(), repository.NewTransactionRepository(b.db), repository.NewBalanceObservationRepository(b.db),
+			b.uid, b.aid, b.asset, decimal.NewFromInt(1100), at, "manual")
+		b.ok(err)
+		is(b, recorded(b, "manual", 10), model.KindOpeningBalance, "1100", "0", "1100")
+		b.add(june.name, june.extraction())
+		is(b, recorded(b, "manual", 10), model.KindOpeningBalance, "1100", "580", "520")
+	})
+	t.Run("the owner reported a past day", func(t *testing.T) {
+		b := newStatementBook(t)
+		rows, day := repository.NewTransactionRepository(b.db), time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
+		b.ok(rows.Create(b.Context(), &model.Transaction{UserID: b.uid, AccountID: b.aid, AssetID: b.asset,
+			Kind: model.KindFlow, Source: "manual", Amount: decimal.NewFromInt(-40), TransactionDate: day}))
+		_, err := service.ReconcilePosition(b.Context(), rows, repository.NewBalanceObservationRepository(b.db),
+			b.uid, b.aid, b.asset, decimal.NewFromInt(960), day, "manual")
+		b.ok(err)
+		is(b, recorded(b, "manual", 10), model.KindOpeningBalance, "960", "-40", "1000")
+	})
 }

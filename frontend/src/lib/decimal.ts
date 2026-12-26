@@ -49,3 +49,6 @@ export function absDecimal(a: string): string {
   const t = (a ?? '').trim()
   return t.startsWith('-') ? subDecimal('0', t) : subDecimal(t, '0')
 }
+
+// isZero tells an exact zero, however many zeros it is written with.
+export const isZero = (a: string): boolean => toScaled(a) === 0n
