@@ -12,11 +12,11 @@ The issuer's statement does tell. Offbook already compared each statement line w
 
 ## Decision
 
-**The preview of a card statement lists the entries it leaves out.** This needs a credit card account and a file with a closing balance. Entries that repeat a line, with the same amount and a name in common at most ten days apart, are selected as a group. The owner confirms them together with the import. An entry without such a line is listed and not selected.
+**The preview of a card statement lists the entries it leaves out.** This needs a credit card account and a file with a closing balance. Entries that repeat a line, with the same amount and a matching merchant name at most ten days apart, are selected as a group. For this suggestion the descriptions must be identical and nonempty or share a majority of their combined word occurrences. Sharing only “Store” in two different two-word names is insufficient. The owner confirms them together with the import. An entry without such a line is listed and not selected.
 
-**Nothing is selected without proof.** The lines have to add up to the figures the statement prints. A CSV has no such figures, so its list starts unselected.
+**Nothing is selected without proof.** The lines have to add up to the figures the statement prints. A CSV has no such figures, so its list starts unselected. A file without this proof also does not count as the statement next to another one.
 
-**A line can find an entry of another day.** The statement and the bank can date one purchase differently, up to ten days. The same amount is required, one entry per line. The names have to agree too, unless the statements at hand cover the entry's day and the ten days after it.
+**A line can find an entry of another day.** The statement and the bank can date one purchase differently, up to ten days. The same amount is required, one entry per line. The closest name goes first and the closest day second, so another shop's entry of the same day and amount does not take the line. Between different days the names have to agree, unless complete statements cover the entry's day and the ten days after it.
 
 **The next statement can still list an entry.** One in the last ten days of what the statements cover is shown and not selected, and the next statement decides. The statements give the same result in any order.
 

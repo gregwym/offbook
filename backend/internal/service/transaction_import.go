@@ -393,7 +393,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				return nil, ErrDifferenceChanged
 			}
 			used[choice] = true
-			l.matchNearby(*t)
+			l.matchEntry(*t)
 			continue
 		}
 		rest = append(rest, i)
@@ -411,16 +411,16 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 	}
-	for n, id := range pairByName(names, available) {
-		if id != 0 {
-			l := &lines[free[n]]
-			l.result.Status, l.result.Match = ImportDuplicate, id
-			l.evidence.TransactionID = &l.result.Match
-			used[id] = true
-		}
-	}
 	if period != nil {
-		b.pairNearby(lines, free, *period, taken)
+		b.pairEntries(lines, free, available, *period, taken)
+	} else {
+		for n, id := range pairByName(names, available) {
+			if id != 0 {
+				l := &lines[free[n]]
+				l.result.Status, l.result.Match = ImportDuplicate, id
+				l.evidence.TransactionID = &l.result.Match
+			}
+		}
 	}
 	for _, i := range rest {
 		l := &lines[i]
@@ -520,7 +520,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		leaving = []int64{} // nobody saw the suggestion
 	}
 	if period != nil {
-		if r.NotListed, err = b.reviewStatement(*period, closing, ingestion.RowsAddUp(ext), lines, leaving); err != nil {
+		if r.NotListed, err = b.reviewStatement(*period, closing, lines, leaving); err != nil {
 			return nil, err
 		}
 	} else if len(leaving) > 0 {
@@ -586,7 +586,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
-	r.receipt.Covers = period
+	if period != nil && period.proven {
+		r.receipt.Covers = period
+	}
 	if r.NotListed != nil {
 		for _, e := range r.NotListed.Entries {
 			switch {

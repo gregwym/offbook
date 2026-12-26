@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -55,6 +56,10 @@ type ListedLine struct {
 type StatementPeriod struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
+	// proven: the lines read add up to the statement's own totals. Without
+	// that a line may be missing, and then an entry it does not list can still
+	// be on it.
+	proven bool
 }
 
 func (p StatementPeriod) holds(day time.Time) bool { return day.After(p.From) && !day.After(p.To) }
@@ -64,7 +69,7 @@ func cardPeriod(a *model.Account, ext *ingestion.Extraction) *StatementPeriod {
 	if a.AccountType != "credit_card" || ext.ClosingBalance == nil || ext.ClosingBalanceAt == nil {
 		return nil
 	}
-	p := &StatementPeriod{To: calendarDay(*ext.ClosingBalanceAt)}
+	p := &StatementPeriod{To: calendarDay(*ext.ClosingBalanceAt), proven: ingestion.RowsAddUp(ext)}
 	p.From = p.To
 	if ext.Statement != nil {
 		if from, err := time.Parse(time.DateOnly, ext.Statement.PeriodStart); err == nil && !from.After(p.To) {
@@ -84,7 +89,7 @@ func calendarDay(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
-// covered joins the period with those of the imported statements around it.
+// covered joins the period with those of the proven statements around it.
 func (b accountBook) covered(p StatementPeriod) StatementPeriod {
 	for grown := true; grown; {
 		grown = false
@@ -104,9 +109,13 @@ func (b accountBook) covered(p StatementPeriod) StatementPeriod {
 }
 
 // decided reports whether every statement that could list an entry of this day
-// is here. An entry can take transitDays to reach one.
+// is here and complete. An entry can take transitDays to reach one.
 func (p StatementPeriod) decided(day time.Time) bool {
-	return p.holds(day) && !day.AddDate(0, 0, transitDays).After(p.To)
+	return p.proven && !p.open(day)
+}
+
+func (p StatementPeriod) open(day time.Time) bool {
+	return !p.holds(day) || day.AddDate(0, 0, transitDays).After(p.To)
 }
 
 func bankDay(t model.Transaction) time.Time {
@@ -182,10 +191,11 @@ func (b accountBook) nearby(l *importLine, period StatementPeriod, taken func(in
 	return out
 }
 
-// pairNearby gives the lines that no entry of the same day fits the closest
-// one that is left: by name, then by day. An entry that was left out before
-// comes last.
-func (b accountBook) pairNearby(lines []importLine, free []int, period StatementPeriod, taken func(int64) bool) {
+// pairEntries gives each free line the closest entry that is left: by name,
+// then by day. So an entry of the same day and amount with another name does
+// not take the line from the purchase it names. An entry that was left out
+// before comes last. sameDay has the entries of the line's own day.
+func (b accountBook) pairEntries(lines []importLine, free []int, sameDay [][]Candidate, period StatementPeriod, taken func(int64) bool) {
 	type pair struct {
 		line  int
 		entry model.Transaction
@@ -193,13 +203,18 @@ func (b accountBook) pairNearby(lines []importLine, free []int, period Statement
 		days  int
 	}
 	var pairs []pair
-	for _, i := range free {
+	for n, i := range free {
 		l := &lines[i]
-		if l.result.Match != 0 {
-			continue
+		add := func(t model.Transaction, days int) {
+			pairs = append(pairs, pair{i, t, likeness(l.row.Description, value(t.Description)), days})
+		}
+		for _, c := range sameDay[n] {
+			add(*b.row(c.ID), 0)
 		}
 		for _, t := range b.nearby(l, period, taken) {
-			pairs = append(pairs, pair{i, t, likeness(l.row.Description, value(t.Description)), daysApart(lineDays(l.row), entryDays(t))})
+			if !slices.ContainsFunc(sameDay[n], func(c Candidate) bool { return c.ID == t.ID }) {
+				add(t, daysApart(lineDays(l.row), entryDays(t)))
+			}
 		}
 	}
 	aside := func(p pair) int {
@@ -218,12 +233,12 @@ func (b accountBook) pairNearby(lines []importLine, free []int, period Statement
 			continue
 		}
 		used[p.entry.ID] = true
-		l.matchNearby(p.entry)
+		l.matchEntry(p.entry)
 	}
 }
 
-// matchNearby links the line to an entry of another day.
-func (l *importLine) matchNearby(t model.Transaction) {
+// matchEntry links the line to an entry of the ledger.
+func (l *importLine) matchEntry(t model.Transaction) {
 	l.result.Status, l.result.Match = ImportDuplicate, t.ID
 	l.evidence.TransactionID = &l.result.Match
 	if t.DeletedAt.Valid {
@@ -238,7 +253,7 @@ func (l *importLine) matchNearby(t model.Transaction) {
 
 // reviewStatement lists the entries that a card statement leaves out. chosen
 // is what the owner wants left out, or nil to take the suggestion.
-func (b accountBook) reviewStatement(period StatementPeriod, asset int64, verified bool, lines []importLine, chosen []int64) (*StatementReview, error) {
+func (b accountBook) reviewStatement(period StatementPeriod, asset int64, lines []importLine, chosen []int64) (*StatementReview, error) {
 	covered, before := b.covered(period), b.onFiles()
 	listed := maps.Clone(before)
 	type line struct {
@@ -272,26 +287,32 @@ func (b accountBook) reviewStatement(period StatementPeriod, asset int64, verifi
 	// Entries around the period are this statement's business too: it can be
 	// the one that was missing to decide about them.
 	from, to := period.From.AddDate(0, 0, -transitDays), period.To.AddDate(0, 0, transitDays)
-	out := &StatementReview{Verified: verified}
+	out := &StatementReview{Verified: period.proven}
 	for _, t := range b.Rows {
 		day := bankDay(t)
 		if t.Kind != model.KindFlow || t.Pending || t.AssetID != asset || listed[t.ID] || kept[t.ID] ||
 			day.Before(from) || day.After(to) || day.Before(covered.From) || day.After(covered.To) {
 			continue
 		}
-		e := UnlistedEntry{ID: t.ID, Date: t.TransactionDate, Amount: t.Amount, Description: value(t.Description), Open: !covered.decided(day)}
+		e := UnlistedEntry{ID: t.ID, Date: t.TransactionDate, Amount: t.Amount, Description: value(t.Description), Open: covered.open(day)}
 		best := 0.0
 		nearest := transitDays + 1
 		for _, l := range known {
 			score, days := likeness(e.Description, l.Description), daysApart(entryDays(t), l.days)
-			if l.amount.Equal(t.Amount) && score > 0 && days <= transitDays && (score > best || score == best && days < nearest) {
+			// A shared word such as "Store" in two different names is
+			// weak evidence. Require most of the words to agree before
+			// offering to leave out a purchase.
+			if !l.amount.Equal(t.Amount) || score <= 0.5 || strings.TrimSpace(e.Description) == "" || days > transitDays {
+				continue
+			}
+			if score > best || score == best && days < nearest {
 				best, nearest, e.Like = score, days, new(l.ListedLine)
 			}
 		}
 		if e.Open && e.Like == nil {
 			continue
 		}
-		e.suggested = verified && !e.Open && e.Like != nil
+		e.suggested = covered.decided(day) && e.Like != nil
 		e.LeaveOut = e.suggested
 		if chosen != nil {
 			e.LeaveOut = slices.Contains(chosen, t.ID)

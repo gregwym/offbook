@@ -205,6 +205,72 @@ func TestCardStatement_AnotherDay(t *testing.T) {
 	b.shows("03-04 -100 SHOE SHOP 0042", "03-15 -9 Unknown")
 }
 
+// The name says which purchase a line is, before the day does. An entry of
+// that day with another name is not on the statement, and the one it names is.
+func TestCardStatement_NameBeforeDay(t *testing.T) {
+	for name, tt := range map[string]struct {
+		bank, rows, offers, shows []string
+	}{
+		"another shop on the day": {
+			[]string{"2026-03-05 -40 Coffee", "2026-03-06 -40 Grocer"},
+			[]string{"2026-03-05 -40 Grocer"},
+			[]string{"[ ] 03-05 -40 Coffee"},
+			[]string{"03-05 -40 Coffee", "03-06 -40 Grocer"},
+		},
+		"another shop with a word in common": {
+			[]string{"2026-03-05 -40 Coffee Store", "2026-03-06 -40 Grocer Store"},
+			[]string{"2026-03-05 -40 Grocer Store"},
+			[]string{"[ ] 03-05 -40 Coffee Store"},
+			[]string{"03-05 -40 Coffee Store", "03-06 -40 Grocer Store"},
+		},
+		"and the shop sent twice": {
+			[]string{"2026-03-05 -40 Coffee", "2026-03-06 -40 Grocer", "2026-03-08 -40 Grocer"},
+			[]string{"2026-03-05 -40 Grocer"},
+			[]string{"[ ] 03-05 -40 Coffee", "[x] 03-08 -40 Grocer like 03-05"},
+			[]string{"03-05 -40 Coffee", "03-06 -40 Grocer"},
+		},
+		"both on the statement": {
+			[]string{"2026-03-05 -40 Coffee", "2026-03-06 -40 Grocer"},
+			[]string{"2026-03-05 -40 Grocer", "2026-03-05 -40 Coffee"},
+			nil,
+			[]string{"03-05 -40 Coffee", "03-06 -40 Grocer"},
+		},
+		"no name in common": {
+			[]string{"2026-03-05 -40 SQ 1234", "2026-03-07 -40 Kiosk"},
+			[]string{"2026-03-05 -40 Grocer"},
+			[]string{"[ ] 03-07 -40 Kiosk"},
+			[]string{"03-05 -40 SQ 1234", "03-07 -40 Kiosk"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCardBook(t)
+			b.bank(tt.bank...)
+			f := cardFile{"2026-03-01", "2026-03-31", "-80", tt.rows}
+			b.offers(b.add("march", f.extraction()), tt.offers...)
+			b.shows(tt.shows...)
+		})
+	}
+}
+
+// A statement with a line missing does not decide about its neighbour's
+// entries either. Once it is read in full it does.
+func TestCardStatement_IncompleteNeighbour(t *testing.T) {
+	b := newCardBook(t)
+	b.bank("2026-03-28 -100 Shoe Shop", "2026-03-30 -100 Shoe Shop")
+	all := []string{"03-28 -100 Shoe Shop", "03-30 -100 Shoe Shop"}
+	april := cardFile{"2026-04-01", "2026-04-30", "-200", []string{"2026-04-20 -5 Tea"}}
+	missed := april.extraction()
+	missed.Statement.Summary.Net = "-105"
+	b.add("april, one line missing", missed)
+	b.offers(b.add("march", cardFile{"2026-03-01", "2026-03-31", "-100", []string{"2026-03-28 -100 Shoe Shop"}}.extraction()),
+		"[ ] 03-30 -100 Shoe Shop like 03-28 open")
+	b.shows(append(all, "04-20 -5 Tea")...)
+
+	april.rows = append(april.rows, "2026-04-02 -100 Shoe Shop")
+	b.offers(b.add("april", april.extraction()))
+	b.shows(append(all, "04-20 -5 Tea")...)
+}
+
 // Near the end of a statement the next one can still list an entry. The two
 // statements decide the same in any order.
 func TestCardStatement_EdgeOfThePeriod(t *testing.T) {
