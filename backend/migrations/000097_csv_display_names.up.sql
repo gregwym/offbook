@@ -1,4 +1,4 @@
--- ADR 0055: readable names for imported CSV transactions. A cache beside
+-- ADR 0058: readable names for imported CSV transactions. A cache beside
 -- the ledger, so original descriptions, matching keys and classification
 -- stay untouched. Recomputable from each row's description and direction.
 CREATE TABLE csv_display_names (
@@ -16,7 +16,6 @@ CREATE TABLE csv_display_names (
 );
 
 CREATE INDEX csv_display_names_lookup ON csv_display_names (user_id, input_key);
-CREATE INDEX csv_display_names_name ON csv_display_names (user_id, lower(display_name));
 
 -- One row per model request, so CSV names share the classification daily
 -- budget without mixing into classification runs.

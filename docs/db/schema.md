@@ -507,7 +507,6 @@ Schema version: `000098` (golang-migrate head)
 **Indexes**
 
 - `csv_display_names_lookup`: `CREATE INDEX csv_display_names_lookup ON public.csv_display_names USING btree (user_id, input_key)`
-- `csv_display_names_name`: `CREATE INDEX csv_display_names_name ON public.csv_display_names USING btree (user_id, lower(display_name))`
 
 ## holding_vesting_accounts
 
