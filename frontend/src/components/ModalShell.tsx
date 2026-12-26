@@ -71,7 +71,8 @@ export function ModalShell({
   // Read before React moves focus to an autoFocus field inside.
   const [opener] = useState(() => document.activeElement as HTMLElement | null)
   const latest = useRef({ onClose, closeDisabled })
-  useEffect(() => { latest.current = { onClose, closeDisabled } })
+  // Before the change is on screen, so that a key pressed right then finds it.
+  useLayoutEffect(() => { latest.current = { onClose, closeDisabled } })
 
   useLayoutEffect(() => {
     if (place && panel.current) return keepScroll(`sheet:${place}`, panel.current)
