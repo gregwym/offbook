@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { refreshPrices } from '../../api/prices'
+import { Toast } from '../transactions/Toast'
 
 // RefreshPricesButton triggers the user-initiated price refresh (ADR-0014
 // Phase 1). Clicking is the egress consent: public symbols and calendar
@@ -42,7 +43,9 @@ export function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyInco
       >
         <RefreshCw size={16} className={busy ? 'animate-spin' : undefined} />
       </button>
-      {(busy || note) && <p role="status" className="basis-full text-right text-xs text-sub">{busy ? 'Refreshing prices…' : note}</p>}
+      {busy && <p role="status" className="basis-full text-right text-xs text-sub">Refreshing prices…</p>}
+      {/* The button can sit in a pinned header, where a line that stays would cover the page. */}
+      {note && <Toast message={note} busy={false} onDismiss={() => setNote(null)} />}
       {error && <p role="alert" className="basis-full text-right text-xs text-loss">{error}</p>}
     </>
   )

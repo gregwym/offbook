@@ -94,6 +94,24 @@ test('the period can be changed from the card being read', async ({ page }, test
     await page.setViewportSize(size)
   })
 
+  await test.step('the result of a price refresh does not stay in the header', async () => {
+    await page.route('**/dashboard/allocation*', (route) => route.fulfill({ json: { data: [{ kind: 'equity', value: '100', complete: true }], total: 1 } }))
+    await page.route('**/prices/refresh', (route) => route.fulfill({ json: {
+      data: { refreshed: 2, historical: 15, history_incomplete: true, skipped: ['ONE', 'TWO', 'THREE'] },
+    } }))
+    await page.goto('/insights?period=last-month')
+    await expect(spending).toContainText('$650.00')
+    await scrollTo(spending, 130)
+    const { height } = await box(header)
+    await header.getByRole('button', { name: 'Refresh prices' }).click()
+    const result = page.getByRole('status').filter({ hasText: '15 historical prices added' })
+    await expect(result).toBeInViewport({ ratio: 1 })
+    await expect.poll(async () => (await box(header)).height).toBe(height)
+    await page.screenshot({ path: testInfo.outputPath('refreshed.png') })
+    await result.getByRole('button', { name: 'Dismiss' }).click()
+    await expect(result).toHaveCount(0)
+  })
+
   await test.step('it leaves with the cards that follow it', async () => {
     // Low enough for the short Today of this small book to fill the screen.
     await page.setViewportSize({ width: page.viewportSize()!.width, height: 480 })

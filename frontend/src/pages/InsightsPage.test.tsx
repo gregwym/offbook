@@ -931,6 +931,8 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(note).toHaveTextContent('2 prices refreshed')
     expect(note).toHaveTextContent('not updated: GRT')
     expect(note).toHaveTextContent('Refresh again to retry')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/historical prices added/)).toBeNull()
   })
 
   it('shows Refresh prices when the headline is partial', async () => {
