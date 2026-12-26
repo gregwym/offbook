@@ -248,8 +248,8 @@ func TestMergingCategoriesCanBeUndone(t *testing.T) {
 	if v.Kind != mergeCategory || v.CategoryID != twin || v.TargetID != groceries || v.Count != 1 || v.Budgets != 1 {
 		t.Fatalf("got %+v", v)
 	}
-	if !slices.Equal(v.BudgetMoves, []BudgetMove{{From: v.Subject, To: v.Target}}) {
-		t.Fatalf("impact %+v", v.Impact)
+	if !slices.Equal(v.BudgetMoves, []BudgetMove{{From: v.Subject, To: v.Target}, {To: v.Target, Existing: true}}) {
+		t.Fatalf("budget moves %+v", v.BudgetMoves)
 	}
 	done := w.accept(v)
 	answer(groceries)
@@ -322,6 +322,70 @@ func TestMergeHouseholdBudgetWithoutMyTransactions(t *testing.T) {
 	check(1, 50)
 	w.undo(done.ReceiptID)
 	check(2, 25)
+}
+
+// Merging a budget into a subcategory gives it its own budget, so its existing
+// spending leaves its parent's budget. The preview shows both moves and the
+// ledger follows them through the undo.
+func TestMergeBudgetTakesTargetExistingSpendingFromParent(t *testing.T) {
+	w := newWorld(t)
+	home, err := household.NewService(w.db, "").Create(t.Context(), w.user, "Our home")
+	w.ok(err)
+	_, err = household.NewService(w.db, "").SetShare(t.Context(), w.user, w.account, home.ID, model.VisibilityBalanceAndTxns)
+	w.ok(err)
+	shopping, groceries := w.category("shopping"), w.category("groceries")
+	a := w.newCategory("Bakeware", groceries, 0)
+	b := w.newCategory("Bakeware", shopping, 0)
+	for _, budget := range []model.Budget{
+		{HouseholdID: &home.ID, CategoryID: a, Period: "monthly", Amount: decimal.NewFromInt(25), IsActive: true},
+		{HouseholdID: &home.ID, CategoryID: shopping, Period: "monthly", Amount: decimal.NewFromInt(100), IsActive: true},
+	} {
+		w.ok(w.db.Create(&budget).Error)
+	}
+	w.spend("Whisk", "-12", filed(b, "manual"))
+	v := w.only(w.look())
+	if v.Kind != mergeCategory || v.CategoryID != a || v.TargetID != b || v.Count != 0 {
+		t.Fatalf("got %+v", v)
+	}
+	if want := []BudgetMove{
+		{Household: true, From: v.Subject, To: v.Target},
+		{Household: true, From: "Shopping", To: v.Target, Existing: true},
+	}; !slices.Equal(v.BudgetMoves, want) {
+		t.Fatalf("budget moves = %+v, want %+v", v.BudgetMoves, want)
+	}
+	budgets := service.NewBudgetService(repository.NewBudgetRepository(w.db), repository.NewCategoryRepository(w.db))
+	shared, err := household.NewService(w.db, "").Book(t.Context(), w.user)
+	w.ok(err)
+	spent := func() map[int64]decimal.Decimal {
+		t.Helper()
+		list, err := budgets.Spend(t.Context(), shared, time.Now())
+		w.ok(err)
+		out := map[int64]decimal.Decimal{}
+		for _, s := range list {
+			out[s.CategoryID] = s.Spent
+		}
+		return out
+	}
+	before := spent()
+	if !before[shopping].Equal(decimal.NewFromInt(12)) || !before[a].Equal(decimal.Zero) {
+		t.Fatalf("before: parent=%s source=%s, want 12 and 0", before[shopping], before[a])
+	}
+	if _, ok := before[b]; ok {
+		t.Fatalf("before: target already has a budget: %+v", before)
+	}
+	done := w.accept(v)
+	after := spent()
+	if !after[shopping].Equal(decimal.Zero) || !after[b].Equal(decimal.NewFromInt(12)) {
+		t.Fatalf("after: parent=%s target=%s, want 0 and 12", after[shopping], after[b])
+	}
+	w.undo(done.ReceiptID)
+	undone := spent()
+	if !undone[shopping].Equal(decimal.NewFromInt(12)) || !undone[a].Equal(decimal.Zero) {
+		t.Fatalf("after undo: parent=%s source=%s, want 12 and 0", undone[shopping], undone[a])
+	}
+	if _, ok := undone[b]; ok {
+		t.Fatalf("after undo: target still has a budget: %+v", undone)
+	}
 }
 
 func TestUnusedCategories(t *testing.T) {

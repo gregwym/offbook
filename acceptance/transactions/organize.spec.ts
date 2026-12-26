@@ -35,7 +35,7 @@ async function serve(page: Page) {
   const settled = (merchant: string, ids: number[], amount: string, category_id: number) =>
     entries(merchant, ids, amount).map(t => ({ ...t, category_id, unsettled: false }))
   let suggestions = [
-    { key: 'merge:6:7', version: 'shown', kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 7, target_id: 6, reason: 'Same meaning', count: 2, budgets: 1, budget_moves: [{ household: true, from: 'Travel › Hotels', to: 'Travel', added: true }],
+    { key: 'merge:6:7', version: 'shown', kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 7, target_id: 6, reason: 'Same meaning', count: 2, budgets: 2, budget_moves: [{ household: true, from: 'Travel › Hotels', to: 'Travel', added: true }, { from: 'Travel › Hotels', to: 'Travel' }, { to: 'Travel', existing: true }],
       impact: [{ from: 'Travel › Hotels', to: 'Travel', count: 2, totals: [{ currency: 'USD', amount: '-260' }] }],
       transactions: settled('Night Train and Sleeper Reservations Office', [11, 12], '-130', 7) },
     { key: 'file:x:5', version: 'shown', kind: 'file', subject: 'Harbor Fish Market and Seafood Restaurant of Springfield', target: 'Dining', reason: '8 of 11 transactions are there', count: 3,
@@ -156,6 +156,7 @@ test('each suggestion says what it does and is applied, undone or dismissed as a
   await expect(line(/^Merge/)).toContainText('Same meaning · 2 transactions · Moves −$260.00 in reports')
   await expectFits(page)
   await expect(line(/^Merge/)).toContainText('Household budget Travel › Hotels → Travel (limits combined)')
+  await expect(line(/^Merge/)).toContainText('Personal budget none → Travel (existing spending)')
   await page.screenshot({ path: testInfo.outputPath('suggestions.png') })
 
   await line(/^File/).getByRole('button', { name: /^Show transactions/ }).click()

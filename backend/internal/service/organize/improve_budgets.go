@@ -20,6 +20,8 @@ type BudgetMove struct {
 	// Added means that both had a budget for the same period, so the limit of
 	// From is added to that of To.
 	Added bool `json:"added,omitempty"`
+	// Existing means the spending already in To moves from From to To.
+	Existing bool `json:"existing,omitempty"`
 }
 
 // plan is the active budgets of the owner or of their household.
@@ -57,12 +59,11 @@ func (s *Service) plans(ctx context.Context, b *book) ([]plan, error) {
 // of is the category whose budget counts another one: its own, or that of the
 // category above it. It is 0 without a budget.
 func (p plan) of(c model.Category) int64 {
-	for _, id := range []int64{c.ID, value(c.ParentID)} {
-		if len(p.periods[id]) > 0 {
-			return id
-		}
+	id := service.BudgetGroup(c, len(p.periods[c.ID]) > 0)
+	if len(p.periods[id]) == 0 {
+		return 0
 	}
-	return 0
+	return id
 }
 
 // leaves lists the categories that rows this plan counts are in now. A
@@ -102,6 +103,16 @@ func (b *book) changed(plans []plan, v Improvement, rows []row) []BudgetMove {
 				Household: p.household, From: v.Subject, To: v.Target,
 				Added: slices.ContainsFunc(own, func(period string) bool { return slices.Contains(p.periods[v.TargetID], period) }),
 			})
+			target := b.cats.byID[v.TargetID]
+			if before := p.of(target); before != target.ID {
+				from := ""
+				if before != 0 {
+					from = b.catalog.Path(b.cats.byID[before])
+				}
+				out = append(out, BudgetMove{
+					Household: p.household, From: from, To: v.Target, Existing: true,
+				})
+			}
 		case v.Kind == mergeCategory && used:
 			out = b.passes(out, p, p.of(c), p.of(b.cats.byID[v.TargetID]))
 		case v.Kind == moveCategory && used:

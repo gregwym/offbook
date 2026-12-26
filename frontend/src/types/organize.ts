@@ -63,6 +63,8 @@ export type BudgetMove = {
   to?: string
   // Both had a budget for the same period, so their limits are added together.
   added?: boolean
+  // Spending already in To moves from From to To.
+  existing?: boolean
 }
 
 // One change to the categories, tags or rules that the ledger gives a reason

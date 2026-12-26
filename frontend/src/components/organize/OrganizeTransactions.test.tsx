@@ -330,6 +330,19 @@ it('shows household budgets with combined limits and other members’ work witho
   expect(moved).not.toHaveTextContent('Reports and budgets stay the same')
 })
 
+it('shows target existing spending moving with a household budget', async () => {
+  serve(view([], { suggestions: [
+    improvement('merge:1:3', { kind: 'merge', subject: 'Dining', target: 'Travel › Hotels', category_id: 1, target_id: 3, reason: 'Same place',
+      count: 0, transactions: [], budget_moves: [
+        { household: true, from: 'Dining', to: 'Travel › Hotels' },
+        { household: true, from: 'Travel', to: 'Travel › Hotels', existing: true },
+      ] }),
+  ] }))
+  await open()
+  expect(screen.getByRole('article', { name: 'Merge Dining into Travel › Hotels' }))
+    .toHaveTextContent('Same place · 0 transactions · Household budget Dining → Travel › Hotels · Household budget Travel → Travel › Hotels (existing spending)')
+})
+
 it('reads the list again when a suggestion is out of date', async () => {
   const { state } = serve(view([], { suggestions: [improvement('rename:1')] }))
   server.use(http.post(`${API}/organize/suggestions/apply`, () => {
