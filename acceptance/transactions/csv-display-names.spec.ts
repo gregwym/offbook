@@ -85,12 +85,15 @@ test.describe('CSV readable display names', () => {
       await dialog.getByRole('button', { name: 'Import 3 new' }).click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
 
-      // The list is readable at once (the local short name is already there
-      // without any extra step). The background pass fills the model names;
-      // opening the list again shows them.
+      // The list is readable at once, without any extra step: it shows the local
+      // short name, or the model name when the background pass was faster.
       await page.goto('/transactions')
-      for (const [raw, name] of [[transferRaw, 'Transfer To Savings'], [payrollRaw, 'Deposit From Northwind Payroll'], [interestRaw, 'Interest Paid']]) {
-        await expect(txRow(page, raw).getByText(name, { exact: true })).toBeVisible({ timeout: 10_000 })
+      for (const [raw, name] of [
+        [transferRaw, /^(Transfer To Savings|Savings transfer)$/],
+        [payrollRaw, /^(Deposit From Northwind Payroll|Payroll from Northwind)$/],
+        [interestRaw, /^Interest [Pp]aid$/],
+      ] as const) {
+        await expect(txRow(page, raw).getByText(name)).toBeVisible({ timeout: 10_000 })
         await expect(txRow(page, raw).getByText(raw, { exact: true })).toHaveCount(0)
       }
       await expect.poll(async () => {
