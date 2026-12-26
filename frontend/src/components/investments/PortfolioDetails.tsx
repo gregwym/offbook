@@ -87,7 +87,8 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
       return <>
         <ul><PanelRow title="Deposits" value={amount(flows.deposits)} /><PanelRow title="Withdrawals" value={amount(flows.withdrawals)} />
           {num(flows.other) !== 0 && <PanelRow title="Coverage and adjustments" sub="Previously held assets, changes in price coverage and balance corrections" value={signed(flows.other)} />}
-          <PanelRow title="Internal transfers" sub="Money moved between these accounts cancels out. Prices can change in transit." value={amount(flows.internal)} /></ul>
+        </ul>
+        {r.accounts.length > 1 && <p className="text-sm text-sub">Transfers between these accounts appear on both sides. Equal amounts cancel out in the total.</p>}
         <Activity view={view} kind="deposits" />
       </>
     case 'contributors':

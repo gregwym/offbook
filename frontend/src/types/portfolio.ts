@@ -19,7 +19,7 @@ export type Portfolio = {
   points: PortfolioPoint[]
   start: string
   end: string
-  net_deposits: { total: string; deposits: string; withdrawals: string; other: string; internal: string; internal_transfers: number }
+  net_deposits: { total: string; deposits: string; withdrawals: string; other: string }
   gain: PortfolioGain
   // Time-weighted, as a fraction. Null when it cannot be told.
   return: string | null
@@ -104,6 +104,4 @@ export type PortfolioActivity = {
   counter_symbol?: string
   counter_quantity?: string
   net_deposit: string
-  // A move between two accounts of the report.
-  internal: boolean
 }

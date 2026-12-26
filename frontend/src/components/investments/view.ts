@@ -75,7 +75,6 @@ export const selected = ({ accounts }: Portfolio): PortfolioAccount[] => account
 
 // entryTitle names an entry by what it did.
 export function entryTitle(e: PortfolioActivity, currency: string): string {
-  if (e.internal) return e.symbol === currency ? 'Internal transfer' : `Internal transfer · ${e.symbol}`
   const name = {
     buy: 'Buy', sell: 'Sell', dividend: 'Dividends', interest: 'Interest', reward: 'Rewards', fee: 'Fee', deposit: 'Deposit',
     withdrawal: 'Withdrawal', added: 'Already held', priced: 'First price', adjustment: 'Adjustment',

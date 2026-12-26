@@ -12,7 +12,7 @@ const account = { account_id: 1, name: 'Broker', account_type: 'investment', own
 const sample: Portfolio = {
   from: '2026-01-01', to: '2026-01-31', current: true, currency: 'USD', interval: 'month', limited_by: [],
   gain, accounts: [account], complete: true, start: '100', end: '170', return: '0.20',
-  net_deposits: { total: '50', deposits: '50', withdrawals: '0', other: '0', internal: '0', internal_transfers: 0 },
+  net_deposits: { total: '50', deposits: '50', withdrawals: '0', other: '0' },
   points: [
     { date: '2025-12-31', value: '100', net_deposits: '0', gain: '0', return: '0', complete: true },
     { date: '2026-01-31', value: '170', net_deposits: '50', gain: '20', return: '0.20', complete: true },
