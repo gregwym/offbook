@@ -50,11 +50,18 @@ type Document struct {
 	Answered func()
 }
 
+// ReadingRules changes when a statement is read or checked in another way. A
+// preview that an earlier version left waiting is then read again when the
+// owner chooses the file again.
+const ReadingRules = 2
+
 // Extraction is the neutral, source-tagged output every Extractor produces:
 // the rows to import plus optional CSV echo metadata for the column-mapping
 // fallback UI. Source is the value written to transactions.source.
 type Extraction struct {
 	Source string `json:"source"`
+	// Rules is the ReadingRules that a staged reading was made by.
+	Rules int `json:"rules,omitempty"`
 	// Rows serializes: the AI import path stages an Extraction as JSONB in
 	// ingestion_jobs and rehydrates it on commit (ADR-0019 §7). Extraction is
 	// an internal type — the API surface is ImportResult, not this.

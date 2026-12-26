@@ -3,12 +3,11 @@ import { TimeAgo } from '../TimeAgo'
 
 // AlreadyImported stops before a second paid reading of the same document; the
 // owner can still ask for one.
-export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain, local = false }: {
+export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain }: {
   prior: PriorImport | null
   disabled: boolean
   onShowHistory: () => void
   onExtractAgain: () => void
-  local?: boolean
 }) {
   return (
     <div role="alert" className="note note-warn">
@@ -27,9 +26,7 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer font-medium">Extract again</summary>
         <p className="mt-1">
-          {local
-            ? 'Reading this file again uses the local reader when it recognizes the statement. It only overrides the whole-file duplicate check; per-transaction duplicates are still skipped. Nothing has been sent yet.'
-            : 'Extracting again is a new paid request to the AI service. It only overrides the whole-file duplicate check; per-transaction duplicates are still skipped. Nothing has been sent yet.'}
+          Extracting again is a new paid request to the AI service. It only overrides the whole-file duplicate check; per-transaction duplicates are still skipped. Nothing has been sent yet.
         </p>
         <button
           type="button"

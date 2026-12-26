@@ -170,15 +170,9 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 	return 0
 }
 
-// statementSecurities are the securities whose asset the account decides: all
-// of a local reading, and those that an AI reading names without a ticker.
+// statementSecurities are the securities that a statement names without a
+// ticker, so the account decides which asset they are.
 func statementSecurities(ext *ingestion.Extraction) []ingestion.ParsedPosition {
-	if ext.Statement == nil {
-		return nil
-	}
-	if ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod {
-		return ext.Positions
-	}
 	var out []ingestion.ParsedPosition
 	for _, r := range ext.Rows {
 		if r.Security != "" && !slices.ContainsFunc(out, func(p ingestion.ParsedPosition) bool { return p.Symbol == r.Symbol }) {

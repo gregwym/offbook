@@ -1,10 +1,10 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import pg from 'pg'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { qaDatabaseURL } from '../fixtures/env.mjs'
 import { call, createThrowawayUser, deleteThrowawayUsers, savePrice, signin, withQAClient } from '../fixtures/state.mjs'
-import { syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
+import { equityStatementReading, syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 const mockURL = process.env.QA_AI_MOCK_URL ?? 'http://localhost:18001'
@@ -21,6 +21,54 @@ async function mockStats(): Promise<{ count: number }> {
   return res.json() as Promise<{ count: number }>
 }
 
+type Reading = Parameters<typeof equityStatementReading>
+
+const plan = (...reading: Reading) => ({
+  name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF(...reading),
+})
+
+// reads sets what the AI answers for the statement.
+async function reads(...reading: Reading) {
+  const res = await fetch(`${mockURL}/control/config`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ statement: equityStatementReading(...reading) }),
+  })
+  if (!res.ok) throw new Error(`mock config: HTTP ${res.status}`)
+}
+
+async function connectAI(cookie: string) {
+  const conn = await call(cookie, 'POST', '/ai/connections', {
+    name: 'QA Synthetic Mock', protocol: 'openai', endpoint: 'http://ai-mock:8099/v1', api_key: 'qa-synthetic-key',
+  })
+  await call(cookie, 'PUT', '/ai/use-cases/statement_extraction', { connection_id: conn.data.id, model: 'gpt-6-luna', effort: 'high' })
+}
+
+const forgetAI = () => withQAClient(async (client) => {
+  await client.query('DELETE FROM ai_use_cases')
+  await client.query('DELETE FROM ai_connections')
+})
+
+// The AI settings are shared, so one journey uses them at a time.
+async function asAdmin(suite: string, journey: (user: { id: number; email: string; password: string }, cookie: string) => Promise<void>) {
+  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+  await deleteThrowawayUsers(suite)
+  const user = await createThrowawayUser({ suite })
+  const lock = new pg.Client({ connectionString: qaDatabaseURL() })
+  await lock.connect()
+  await lock.query('SELECT pg_advisory_lock(960960)')
+  try {
+    await resetMock()
+    await forgetAI()
+    await withQAClient((client) => client.query('UPDATE users SET is_admin = TRUE WHERE id = $1', [user.id]))
+    await journey(user, await signin(user.email, user.password))
+  } finally {
+    await resetMock().catch(() => undefined)
+    await forgetAI().catch(() => undefined)
+    await lock.query('SELECT pg_advisory_unlock(960960)').catch(() => undefined)
+    await lock.end().catch(() => undefined)
+    await deleteThrowawayUsers(suite).catch(() => undefined)
+  }
+}
+
 async function openImport(page: Page) {
   await page.goto('/accounts')
   await accountAction(page, 'Import transactions', accountName)
@@ -29,29 +77,11 @@ async function openImport(page: Page) {
   return dialog
 }
 
-test('an equity plan Account Summary is read locally and its holdings show', async ({ page }, testInfo) => {
+test('an equity plan statement is read on the first click and its holdings show', async ({ page }, testInfo) => {
   test.setTimeout(120_000)
-  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
-  const suite = `equity-${testInfo.project.name}`
-  await deleteThrowawayUsers(suite)
-  const user = await createThrowawayUser({ suite })
-  const lock = new pg.Client({ connectionString: qaDatabaseURL() })
-  await lock.connect()
-  await lock.query('SELECT pg_advisory_lock(960960)')
-  try {
-    await resetMock()
-    await withQAClient(async (client) => {
-      await client.query('UPDATE users SET is_admin = TRUE WHERE id = $1', [user.id])
-      await client.query('DELETE FROM ai_use_cases')
-      await client.query('DELETE FROM ai_connections')
-    })
-    const cookie = await signin(user.email, user.password)
-    const conn = await call(cookie, 'POST', '/ai/connections', {
-      name: 'QA Synthetic Mock', protocol: 'openai', endpoint: 'http://ai-mock:8099/v1', api_key: 'qa-synthetic-key',
-    })
-    await call(cookie, 'PUT', '/ai/use-cases/statement_extraction', {
-      connection_id: conn.data.id, model: 'gpt-6-luna', effort: 'high',
-    })
+  await asAdmin(`equity-${testInfo.project.name}`, async (user, cookie) => {
+    await connectAI(cookie)
+    await reads()
     await call(cookie, 'POST', '/assets/ensure', { symbol: 'ACME', kind: 'equity', display_name: 'ACME' })
     await savePrice({ symbol: 'ACME', kind: 'equity', price: '70.00' })
     const account = await call(cookie, 'POST', '/accounts', {
@@ -71,9 +101,7 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
       }
       const dialog = page.getByRole('dialog')
       await expect(dialog).toBeVisible()
-      await dialog.getByLabel('File', { exact: true }).setInputFiles({
-        name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF(),
-      })
+      await dialog.getByLabel('File', { exact: true }).setInputFiles(plan())
       await expect(dialog.getByText('Send to this destination')).toBeVisible()
       await dialog.getByRole('button', { name: 'Send & preview' }).click()
       await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
@@ -81,7 +109,8 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
       await expect(dialog.getByText('Unvested 15').first()).toBeVisible()
       await expect(dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ })).toBeDisabled()
       await expectNoOverflow(page)
-      expect((await mockStats()).count, 'the local reader made no paid AI call').toBe(0)
+      await expect(dialog.getByText(/In the stock table, the opening plus every change equals the closing shares \(ACME 0 → 35\)/)).toBeVisible()
+      await expect(dialog.getByText('Check these before importing')).toHaveCount(0)
       await dialog.getByRole('button', { name: 'Discard preview' }).click()
       await expect(dialog.getByText('Preview discarded. Nothing was posted to your ledger.')).toBeVisible()
       await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()
@@ -89,9 +118,7 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     }
 
     const dialog = await openImport(page)
-    await dialog.getByLabel('File', { exact: true }).setInputFiles({
-      name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF(),
-    })
+    await dialog.getByLabel('File', { exact: true }).setInputFiles(plan())
     await dialog.getByRole('button', { name: 'Send & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     // The account is new, so the owner confirms once that ACME is the ticker.
@@ -100,7 +127,7 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await expect(dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ })).toBeEnabled()
     await dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
-    expect((await mockStats()).count).toBe(0)
+    expect((await mockStats()).count, 'each click sends the statement once').toBe(3)
 
     const txns = await call(cookie, 'GET', '/transactions?limit=50')
     const descriptions = (txns.data as { description: string }[]).map((t) => t.description)
@@ -161,46 +188,41 @@ test('an equity plan Account Summary is read locally and its holdings show', asy
     await expect(page.getByRole('rowgroup', { name: 'Stocks' })).toHaveCount(0)
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('equity-unvested-only.png'), fullPage: true })
-  } finally {
-    await resetMock().catch(() => undefined)
-    await withQAClient(async (client) => {
-      await client.query('DELETE FROM ai_use_cases')
-      await client.query('DELETE FROM ai_connections')
-    }).catch(() => undefined)
-    await lock.query('SELECT pg_advisory_unlock(960960)').catch(() => undefined)
-    await lock.end().catch(() => undefined)
-    await deleteThrowawayUsers(suite).catch(() => undefined)
-  }
+  })
 })
 
-test('a duplicate equity statement re-reads locally without AI and adds no rows', async ({ page }, testInfo) => {
+test('without AI the import says so, and the same statement adds nothing twice', async ({ page }, testInfo) => {
   test.setTimeout(120_000)
-  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
-  const suite = `equity-noai-${testInfo.project.name}`
-  await deleteThrowawayUsers(suite)
-  const user = await createThrowawayUser({ suite })
-  const lock = new pg.Client({ connectionString: qaDatabaseURL() })
-  await lock.connect()
-  await lock.query('SELECT pg_advisory_lock(960960)')
-  const pdf = () => ({
-    name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF('Example Holdings'),
-  })
-  try {
-    await resetMock()
-    await withQAClient(async (client) => {
-      await client.query('DELETE FROM ai_use_cases')
-      await client.query('DELETE FROM ai_connections')
-    })
-    const cookie = await signin(user.email, user.password)
+  await asAdmin(`equity-noai-${testInfo.project.name}`, async (user, cookie) => {
     await call(cookie, 'POST', '/accounts', {
       name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
     })
     await signIn(page, user.email, user.password)
 
+    const send = (dialog: Locator) => dialog.getByRole('button', { name: 'Send & preview' })
+    const unconnected = await openImport(page)
+    await unconnected.getByLabel('File', { exact: true }).setInputFiles(plan('Example Holdings'))
+    await expect(unconnected.getByText('Connect one for Statement extraction in Settings first, or import a CSV file.')).toBeVisible()
+    await expect(send(unconnected)).toBeDisabled()
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-no-ai.png') })
+    await connectAI(cookie)
+
+    // A statement that does not add up says by how much.
+    await reads('Example Holdings', '15', '36.000000')
     const dialog = await openImport(page)
-    await dialog.getByLabel('File', { exact: true }).setInputFiles(pdf())
-    await expect(dialog.getByRole('button', { name: /Send & preview/ })).toHaveCount(0)
-    await dialog.getByRole('button', { name: 'Preview PDF' }).click()
+    await dialog.getByLabel('File', { exact: true }).setInputFiles(plan('Example Holdings', '15', '36.000000'))
+    await send(dialog).click()
+    await expect(dialog.getByText(/goes from 0 to 36 shares, but its lines add up to 35: a difference of 1 shares/)).toBeVisible({ timeout: 20_000 })
+    await expect(dialog.getByText(/opening plus every change equals/)).toHaveCount(0)
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-difference.png') })
+    await dialog.getByRole('button', { name: 'Discard preview' }).click()
+    await expect(dialog.getByText('Preview discarded.')).toBeVisible()
+
+    await reads('Example Holdings')
+    await dialog.getByLabel('File', { exact: true }).setInputFiles(plan('Example Holdings'))
+    await send(dialog).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     // The statement prints a company name, so the owner gives its ticker once.
     const symbol = dialog.getByLabel('Symbol for Example Holdings')
@@ -215,11 +237,10 @@ test('a duplicate equity statement re-reads locally without AI and adds no rows'
     await dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
     expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
-    expect((await mockStats()).count).toBe(0)
 
     const again = await openImport(page)
-    await again.getByLabel('File', { exact: true }).setInputFiles(pdf())
-    await again.getByRole('button', { name: 'Preview PDF' }).click()
+    await again.getByLabel('File', { exact: true }).setInputFiles(plan('Example Holdings'))
+    await send(again).click()
     await expect(again.getByText(/You already imported this exact statement/)).toBeVisible()
     await again.locator('summary', { hasText: 'Extract again' }).click()
     await again.getByRole('button', { name: 'Extract again' }).click()
@@ -237,27 +258,14 @@ test('a duplicate equity statement re-reads locally without AI and adds no rows'
     expect(body.data?.inserted_count ?? 0).toBe(0)
     await expect(page.getByRole('dialog')).toBeHidden()
     expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
-    expect((await mockStats()).count).toBe(0)
-  } finally {
-    await resetMock().catch(() => undefined)
-    await withQAClient(async (client) => {
-      await client.query('DELETE FROM ai_use_cases')
-      await client.query('DELETE FROM ai_connections')
-    }).catch(() => undefined)
-    await lock.query('SELECT pg_advisory_unlock(960960)').catch(() => undefined)
-    await lock.end().catch(() => undefined)
-    await deleteThrowawayUsers(suite).catch(() => undefined)
-  }
+  })
 })
 
 test('releases that add up to one bank entry count once', async ({ page }, testInfo) => {
   test.setTimeout(120_000)
-  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
-  const suite = `equity-total-${testInfo.project.name}`
-  await deleteThrowawayUsers(suite)
-  const user = await createThrowawayUser({ suite })
-  try {
-    const cookie = await signin(user.email, user.password)
+  await asAdmin(`equity-total-${testInfo.project.name}`, async (user, cookie) => {
+    await connectAI(cookie)
+    await reads('ACME', '15', '35.000000', [15, 9, 6])
     await call(cookie, 'POST', '/assets/ensure', { symbol: 'ACME', kind: 'equity', display_name: 'ACME' })
     const account = await call(cookie, 'POST', '/accounts', {
       name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
@@ -274,11 +282,8 @@ test('releases that add up to one bank entry count once', async ({ page }, testI
     await signIn(page, user.email, user.password)
 
     const dialog = await openImport(page)
-    await dialog.getByLabel('File', { exact: true }).setInputFiles({
-      name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf',
-      buffer: syntheticEquityStatementPDF('ACME', '15', '35.000000', [15, 9, 6]),
-    })
-    await dialog.getByRole('button', { name: /Send & preview|Preview PDF/ }).click()
+    await dialog.getByLabel('File', { exact: true }).setInputFiles(plan('ACME', '15', '35.000000', [15, 9, 6]))
+    await dialog.getByRole('button', { name: 'Send & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     const ticker = dialog.getByRole('button', { name: 'Use this ticker' })
     if (await ticker.isVisible()) await ticker.click()
@@ -299,19 +304,14 @@ test('releases that add up to one bank entry count once', async ({ page }, testI
     expect(records.rows.map((row: { shares: number }) => row.shares)).toEqual([6, 9, 15])
     await page.goto(`/accounts/${accountID}/holdings`)
     await expect(page.getByText(/^35( units)?$/).filter({ visible: true }).first()).toBeVisible()
-  } finally {
-    await deleteThrowawayUsers(suite).catch(() => undefined)
-  }
+  })
 })
 
 test('releases that fit two bank entries wait until the owner chooses', async ({ page }, testInfo) => {
   test.setTimeout(120_000)
-  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
-  const suite = `equity-ask-${testInfo.project.name}`
-  await deleteThrowawayUsers(suite)
-  const user = await createThrowawayUser({ suite })
-  try {
-    const cookie = await signin(user.email, user.password)
+  await asAdmin(`equity-ask-${testInfo.project.name}`, async (user, cookie) => {
+    await connectAI(cookie)
+    await reads('ACME', '15', '35.000000', [15, 9, 6])
     await call(cookie, 'POST', '/assets/ensure', { symbol: 'ACME', kind: 'equity', display_name: 'ACME' })
     const account = await call(cookie, 'POST', '/accounts', {
       name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
@@ -324,11 +324,8 @@ test('releases that fit two bank entries wait until the owner chooses', async ({
     await signIn(page, user.email, user.password)
 
     const dialog = await openImport(page)
-    await dialog.getByLabel('File', { exact: true }).setInputFiles({
-      name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf',
-      buffer: syntheticEquityStatementPDF('ACME', '15', '35.000000', [15, 9, 6]),
-    })
-    await dialog.getByRole('button', { name: /Send & preview|Preview PDF/ }).click()
+    await dialog.getByLabel('File', { exact: true }).setInputFiles(plan('ACME', '15', '35.000000', [15, 9, 6]))
+    await dialog.getByRole('button', { name: 'Send & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     const ticker = dialog.getByRole('button', { name: 'Use this ticker' })
     if (await ticker.isVisible()) await ticker.click()
@@ -359,7 +356,5 @@ test('releases that fit two bank entries wait until the owner chooses', async ({
     await expect(page.getByText(/to check$/)).toHaveCount(0)
     await expectNoOverflow(page)
     expect(await onTheDay()).toHaveLength(0)
-  } finally {
-    await deleteThrowawayUsers(suite).catch(() => undefined)
-  }
+  })
 })

@@ -254,49 +254,53 @@ describe('ImportTransactionsModal import history (#376)', () => {
     await waitFor(() => expect(screen.queryByText(/already imported this exact statement/)).not.toBeInTheDocument())
   })
 
-  it('re-reads a duplicate PDF locally when no AI destination is configured', async () => {
-    const requests: Array<{ consent: FormDataEntryValue | null; allow: FormDataEntryValue | null }> = []
+  it('says to connect AI in Settings first when none is connected, and sends nothing', async () => {
+    let sent = 0
     server.use(
       http.get(`${API}/ai/settings`, () =>
         HttpResponse.json({ data: { can_manage: true, version: 'v0', connections: [], use_cases: [] } }),
       ),
-      http.post(`${API}/imports/extract`, async ({ request }) => {
-        const form = await request.formData()
-        requests.push({ consent: form.get('consent'), allow: form.get('allow_duplicate') })
-        if (form.get('allow_duplicate') !== 'true') {
-          return HttpResponse.json(
-            { error: 'dup', code: 'DUPLICATE_STATEMENT', prior: { job_id: 1 } },
-            { status: 409 },
-          )
-        }
-        return HttpResponse.json({
-          data: aiJob({
-            committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
-            total_rows: 0, new_count: 0, duplicate_count: 1, error_count: 0, review_count: 0, inserted_count: 0,
-            rows: [],
-            assets: [{ source: 'EXAMPLE-HOLDINGS', symbol: 'ACME', name: 'Example Holdings', asset_status: 'existing', in_account: true, settled: true }],
-          }),
-        })
-      }),
+      http.post(`${API}/imports/extract`, () => { sent++; return HttpResponse.json({}, { status: 500 }) }),
     )
     const { container } = render(
       <MemoryRouter><ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} /></MemoryRouter>,
     )
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement
-    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
-    const localButton = await screen.findByRole('button', { name: /Preview PDF/ })
-    await waitFor(() => expect(localButton).toBeEnabled())
-    expect(screen.queryByRole('button', { name: /Send & preview/ })).not.toBeInTheDocument()
-    fireEvent.click(localButton)
-    expect(await screen.findByText(/already imported this exact statement/)).toBeInTheDocument()
-    fireEvent.click(screen.getByText('Extract again', { selector: 'summary' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Extract again' }))
-    await waitFor(() => expect(requests).toHaveLength(2))
-    await waitFor(() => expect(screen.queryByText(/already imported this exact statement/)).not.toBeInTheDocument())
-    expect(requests[0]).toEqual({ consent: 'false', allow: null })
-    expect(requests[1]).toEqual({ consent: 'false', allow: 'true' })
-    expect(await screen.findByText(/as in your earlier import/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Change symbol/ })).not.toBeInTheDocument()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    expect(await screen.findByText('Connect one for Statement extraction in Settings first, or import a CSV file.')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open AI settings' })).toHaveAttribute('href', '/settings/ai')
+    const send = screen.getByRole('button', { name: 'Send & preview' })
+    expect(send).toBeDisabled()
+    fireEvent.click(send)
+    expect(sent).toBe(0)
+  })
+
+  it('says that a stock plan statement adds up and asks nothing', async () => {
+    const preview = (reconciled: boolean) => ({
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [], reconciled,
+      total_rows: 2, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [
+        { line: 1, date: '2026-01-01T00:00:00Z', amount: '0', description: 'Opening shares ACME', activity: 'opening', symbol: 'ACME', status: 'report', confidence: 1, needs_review: false },
+        { line: 2, date: '2026-03-10T00:00:00Z', amount: '64', description: 'Release', symbol: 'ACME', status: 'new', confidence: 1, needs_review: false },
+      ],
+      statement: {
+        page_count: 1, processed_pages: 1,
+        share_tables: [{ symbol: 'ACME', opening: '0', change: '64', closing: '64' }, { symbol: 'ACME', opening: '5', change: '0', closing: '5' }],
+        issues: reconciled ? [] : [{ code: 'unbalanced', message: 'The activity table of ACME goes from 0 to 64 shares, but its lines add up to 60: a difference of 4 shares.' }],
+      },
+    })
+    const jobs = [preview(true), preview(false)]
+    server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(jobs.shift()!, 15) })))
+    const { container } = renderModal()
+    const read = async (name: string) => {
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], name, { type: 'application/pdf' })] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Send & preview' }))
+    }
+    await read('right.pdf')
+    expect(await screen.findByText(/In all 2 stock tables, the opening plus every change equals the closing shares \(ACME 0 → 64, ACME 5 → 5\)/)).toBeVisible()
+    expect(screen.queryByRole('checkbox', { name: /I verified the entire period/ })).not.toBeInTheDocument()
+    await read('wrong.pdf')
+    expect(await screen.findByText(/a difference of 4 shares/)).toBeVisible()
+    expect(screen.queryByText(/opening plus every change equals/)).not.toBeInTheDocument()
   })
 
   it('shows unvested share units separately and explains the extra account total', async () => {
@@ -309,7 +313,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         asset_status: 'existing', unvested_quantity: '15', unvested_explained: true,
         effect: { current_quantity: '50', adjustment: '-15', kind: 'pending' },
       }],
-      statement: { page_count: 1, processed_pages: 1, issues: [{ code: 'options_excluded', message: 'Options on this statement are not included in holdings or unvested share units.' }] },
+      statement: { page_count: 1, processed_pages: 1, issues: [{ code: 'not_counted', message: 'A sale of 2 shares on 2026-01-05 is not in the activity table, so it was not counted.' }] },
     }
     server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 15) })))
     const { container } = renderModal()
@@ -319,7 +323,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect((await screen.findAllByText(/Includes 15 unvested units from this statement/)).length).toBeGreaterThan(0)
     expect(screen.queryByText(/Difference for review/)).not.toBeInTheDocument()
     expect(screen.getByText('Unvested 15')).toBeVisible()
-    expect(screen.getByText(/Options on this statement are not included/)).toBeVisible()
+    expect(screen.getByText(/A sale of 2 shares on 2026-01-05 is not in the activity table/)).toBeVisible()
   })
 
   it('lets the owner confirm an unmatched statement symbol before importing', async () => {
@@ -576,41 +580,6 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(heading.getByText('Read').closest('li')).toHaveAttribute('aria-current', 'step')
     phase = 'checking'
     await waitFor(() => expect(heading.getByText('Check').closest('li')).toHaveAttribute('aria-current', 'step'), { timeout: 4000 })
-  })
-
-  it('asks before AI reads an equity plan statement that could not be read here', async () => {
-    const asked: Array<FormDataEntryValue | null> = []
-    server.use(
-      http.post(`${API}/imports/extract`, async ({ request }) => {
-        const form = await request.formData()
-        asked.push(form.get('read_with_ai'))
-        // The duplicate check comes first, and its answer stays given.
-        if (form.get('allow_duplicate') !== 'true') {
-          return HttpResponse.json({ error: 'dup', code: 'DUPLICATE_STATEMENT', prior: { job_id: 1 } }, { status: 409 })
-        }
-        if (form.get('read_with_ai') !== 'true') {
-          return HttpResponse.json({ data: {
-            ...aiJob({}, 23), preview: undefined, status: 'failed', phase: 'failed', dispatch_state: 'not_sent', error_code: 'equity_shares',
-            error_message: 'Offbook could not read this equity plan statement on its own: the shares do not add up. Nothing was sent to AI and nothing was saved.',
-          } })
-        }
-        return HttpResponse.json({ data: aiJob({
-          committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
-          total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
-          rows: [{ line: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
-        }, 24) })
-      }),
-    )
-    const { container } = renderModal()
-    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], 'plan.pdf', { type: 'application/pdf' })] } })
-    fireEvent.click(await screen.findByRole('button', { name: /Send & preview/ }))
-    fireEvent.click(await screen.findByText('Extract again', { selector: 'summary' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Extract again' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/the shares do not add up.*You can have AI read it instead/)
-    expect(screen.getByText('Send to this destination')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Send to AI & preview' }))
-    expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
-    expect(asked).toEqual([null, null, 'true'])
   })
 
   describe('reading a failed file again', () => {

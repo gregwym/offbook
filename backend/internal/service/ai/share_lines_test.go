@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -114,9 +115,58 @@ func TestReadStatement_StockPlanEventsCountOnce(t *testing.T) {
 			}
 			// Line numbers name a line for good, so a second reading matches.
 			again := readPlan(t, s, nil)
-			if !slices.EqualFunc(ext.Rows, again.Rows, func(a, b ingestion.ParsedRow) bool { return a.Line == b.Line && a.Description == b.Description && a.Date.Equal(b.Date) }) {
+			if !slices.EqualFunc(ext.Rows, again.Rows, func(a, b ingestion.ParsedRow) bool {
+				return a.Line == b.Line && a.Description == b.Description && a.Date.Equal(b.Date)
+			}) {
 				t.Error("a second reading numbers the lines in another way")
 			}
 		})
+	}
+}
+
+// A table of a security can have a column of cash too. What it hands to the
+// table of cash never left the account, and units that are not shares yet are
+// no holding.
+func TestReadStatement_CashOfAStockTable(t *testing.T) {
+	s := planstatement.New(planstatement.Northwind)
+	line := func(day, activity, security, quantity, amount string) string {
+		return fmt.Sprintf(`{"page":1,"date":%q,"description":%q,"activity":%q,"table":"activity","security":%q,"quantity":%q,"amount":%q,"confidence":1,"source_text":"x"}`,
+			day, activity, activity, security, quantity, amount)
+	}
+	reply := `{"statement":{"account_type":"brokerage","currency":"USD"},"rows":[` + strings.Join([]string{
+		line("2026-01-01", "opening", "Cash - USD", "", "10.00"),
+		line("2026-03-10", "Cash transfer in", "Cash - USD", "", "90.00"),
+		line("2026-03-11", "Transfer out", "Cash - USD", "", "-90.00"),
+		line("2026-12-15", "closing", "Cash - USD", "", "10.00"),
+		line("2026-01-01", "opening", "Northwind Robotics Inc - NYSE", "5", "0.00"),
+		line("2026-03-10", "Dividend", "Northwind Robotics Inc - NYSE", "0.000", "100.00"),
+		line("2026-03-10", "Withholding", "Northwind Robotics Inc - NYSE", "", "-6.00"),
+		line("2026-03-10", "Cash transfer out", "Northwind Robotics Inc - NYSE", "", "-90.00"),
+		line("2026-12-15", "closing", "Northwind Robotics Inc - NYSE", "5", "4.00"),
+	}, ",") + `],"positions":[{"symbol":"NWRB","name":"Northwind Robotics Inc","asset_kind":"equity","quantity":"5","unvested":"1,250","confidence":1}],"statement_date":"2026-12-15"}`
+	ext := readPlan(t, s, func(first, _ int) string {
+		if first == 1 {
+			return reply
+		}
+		return `{"rows":[]}`
+	})
+	var money []string
+	for _, r := range ext.Rows {
+		if r.Symbol == "" && !r.Report() {
+			money = append(money, r.Amount.String())
+		}
+	}
+	if !slices.Equal(money, []string{"-90", "100", "-6"}) {
+		t.Errorf("money = %v, want the dividend, its tax and what was paid out", money)
+	}
+	if _, notices := ingestion.CheckTotals(ext); len(notices) > 0 {
+		t.Errorf("notices = %+v", notices)
+	}
+	// The table proves its own lines, so none asks for a look at the page.
+	if slices.ContainsFunc(ext.Statement.Issues, func(i ingestion.StatementIssue) bool { return strings.HasPrefix(i.Code, "source_") }) {
+		t.Errorf("issues = %+v", ext.Statement.Issues)
+	}
+	if len(ext.Positions) != 1 || len(ext.Vesting) != 1 || ext.Vesting[0].Symbol != "NWRB" || ext.Vesting[0].VestedQuantity.String() != "5" || ext.Vesting[0].UnvestedQuantity.String() != "1250" {
+		t.Errorf("positions = %+v, unvested = %+v", ext.Positions, ext.Vesting)
 	}
 }

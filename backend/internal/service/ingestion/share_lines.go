@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -93,12 +94,9 @@ func NewShareLine(row ParsedRow, activity, symbol, quantity, cash string, f Shar
 		table = shareActivity
 	}
 	l := ShareLine{Row: row, table: table, symbol: strings.ToUpper(strings.TrimSpace(symbol))}
-	if sec, ok := newEqSection(f.Security); ok && !sec.isCash {
-		l.name = sec.name
-		if l.symbol == "" && sec.symbol != SymbolFromName(sec.name) {
-			l.symbol = sec.symbol
-		}
-	}
+	name, ticker := securityLabel(f.Security)
+	l.name = name
+	fillText(&l.symbol, ticker)
 	for _, figure := range []struct {
 		text string
 		to   **decimal.Decimal
@@ -139,6 +137,12 @@ func NewShareLine(row ParsedRow, activity, symbol, quantity, cash string, f Shar
 		}
 	}
 	return l, true
+}
+
+// TableEnd reports an opening or closing line.
+func TableEnd(activity string) bool {
+	a := strings.ToLower(strings.TrimSpace(activity))
+	return strings.HasPrefix(a, "opening") || strings.HasPrefix(a, "closing")
 }
 
 func (l ShareLine) kindOf(activity string) string {
@@ -268,6 +272,54 @@ func (m *shareMerge) note(code string, page int, format string, args ...any) {
 var assetNameSuffixes = []string{
 	"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
 	"class", "common", "stock", "shares",
+}
+
+var (
+	tickerInParens = regexp.MustCompile(`\(([A-Za-z0-9.\-]{1,32})\)\s*$`)
+	cashLabel      = regexp.MustCompile(`(?i)^cash(?:\s*-?\s*\(?[a-z]{3}\)?)?$`)
+)
+
+// securityLabel reads a printed "<name> (<ticker>) - <exchange>". Everything
+// but the name can be missing. A table of cash names no security.
+func securityLabel(label string) (name, ticker string) {
+	label = strings.TrimSpace(label)
+	if cashLabel.MatchString(label) {
+		return "", ""
+	}
+	name, _, _ = strings.Cut(label, " - ")
+	name = strings.TrimSpace(name)
+	if m := tickerInParens.FindStringSubmatch(name); m != nil {
+		if short := strings.TrimSpace(strings.TrimSuffix(name, m[0])); short != "" {
+			return short, strings.ToUpper(m[1])
+		}
+	}
+	return name, ""
+}
+
+// NamesSecurity tells the table of a security from a table of cash.
+func NamesSecurity(label string) bool {
+	name, ticker := securityLabel(label)
+	return name+ticker != ""
+}
+
+// SymbolFromName stands in for the ticker that a statement does not print. It
+// keeps every word, so it cannot pass for the ticker of another company. A
+// one-word label stays as printed, because it can be a ticker.
+func SymbolFromName(name string) string {
+	var words []string
+	for _, w := range strings.Fields(strings.ReplaceAll(name, "|", " ")) {
+		if w = strings.Trim(w, ",.;:()[]"); w != "" {
+			words = append(words, w)
+		}
+	}
+	sym := ""
+	for _, r := range strings.ToUpper(strings.Join(words, "-")) {
+		if len(sym)+len(string(r)) > 32 {
+			break
+		}
+		sym += string(r)
+	}
+	return sym
 }
 
 // AssetNameKey is a security's name without such words.
@@ -802,6 +854,17 @@ func (m *shareMerge) add(e *shareEvent, kind string, amount decimal.Decimal, cas
 // reportEnds adds what the activity tables of a security print at both ends
 // together, and the holding if the statement lists none.
 func (m *shareMerge) reportEnds() {
+	// The table of a security can hold cash too, next to the table of cash.
+	for _, l := range m.lines {
+		if (l.kind == "opening" || l.kind == "closing") && l.cash != nil {
+			for i := range m.ext.Rows {
+				if r := &m.ext.Rows[i]; r.Activity == l.kind && r.Symbol == "" {
+					r.Amount = r.Amount.Add(*l.cash)
+					break
+				}
+			}
+		}
+	}
 	var symbols []string
 	for _, t := range m.tables {
 		if t.closed && !slices.Contains(symbols, t.Symbol) {

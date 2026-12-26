@@ -173,6 +173,15 @@ function ReconcileNote({ result, currency }: { result: ImportResult; currency?: 
       </p>
     )
   }
+  const tables = result.statement?.share_tables ?? []
+  if (result.reconciled && tables.length > 0) {
+    return (
+      <p className="text-xs text-gain">
+        ✓ In {tables.length === 1 ? 'the stock table' : `all ${tables.length} stock tables`}, the opening plus every change equals the closing shares
+        {' '}({tables.map((t) => `${t.symbol} ${t.opening} → ${t.closing}`).join(', ')}).
+      </p>
+    )
+  }
   if (result.reconciled) {
     return (
       <p className="text-xs text-gain">

@@ -26,7 +26,7 @@ import { SignCheck } from './import/SignCheck'
 import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
-import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, isUnreadLocally, jobFailureMessage, jobPhase, sendErrMsg } from './import/importFile'
+import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, jobPhase, sendErrMsg } from './import/importFile'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
 import { keptOriginal, useOriginalDocument } from './import/useOriginalDocument'
@@ -62,9 +62,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [job, setJob] = useState<ImportJob | null>(initialJob ?? null)
   const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit' | 'discard'>(false)
   const [uploaded, setUploaded] = useState(false)
-  // What the owner allowed for the chosen file: a second import, or AI after
-  // Offbook could not read it.
-  const [allowed, setAllowed] = useState({ again: false, ai: false })
+  // The owner allowed a second import of the chosen file.
+  const [again, setAgain] = useState(false)
   const [error, setError] = useState<string | null>(initialJob?.status === 'failed' ? jobFailureMessage(initialJob) : null)
   const [notice, setNotice] = useState<string | null>(null)
   const [duplicate, setDuplicate] = useState<{ prior: PriorImport | null } | null>(null)
@@ -88,7 +87,6 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
   const history = historyState?.accountID === accountID ? historyState : null
   const failed = job?.status === 'failed'
-  const unreadLocally = !!file && isUnreadLocally(job)
   // The buttons stay in view while the top of a long form does not.
   useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: 'center' }) }, [error, job])
   const refreshHistory = () => setHistoryVersion((v) => v + 1)
@@ -148,7 +146,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }
   const startOver = (f: File | null) => {
     setFile(f)
-    setAllowed({ again: false, ai: false })
+    setAgain(false)
     show(null, null)
     clearMessages()
     setHeaders(null)
@@ -228,10 +226,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
   // Send the document only after the explicit click. The request names the
   // destination shown on screen, so a changed one is shown again first.
-  const runExtract = async (more: Partial<typeof allowed> = {}) => {
+  const runExtract = async (allowDuplicate = again) => {
     if (!file || !aiSettings || !extractionTarget) return
-    const allow = { ...allowed, ...more }
-    setAllowed(allow)
+    setAgain(allowDuplicate)
     clearMessages()
     show(null, null)
     setUploaded(false)
@@ -240,8 +237,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       receiveJob(await extractStatement(Number(accountID), file, {
         configVersion: aiSettings.version,
         consent: true,
-        allowDuplicate: allow.again,
-        readWithAI: allow.ai,
+        allowDuplicate,
         onUploaded: () => setUploaded(true),
       }))
     } catch (err) {
@@ -254,37 +250,6 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       setError(code === 'AI_TARGET_CHANGED'
         ? 'AI settings changed before sending. Nothing was sent; review the updated destination and click Send & preview again.'
         : await sendErrMsg(err, file))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // A PDF the local equity-plan reader recognizes needs no AI connection or
-  // consent to send: try it before any destination is configured.
-  const runLocalPreview = async (allowDuplicate = false) => {
-    if (!file) return
-    clearMessages()
-    show(null, null)
-    setUploaded(false)
-    setBusy('extract')
-    try {
-      receiveJob(await extractStatement(Number(accountID), file, {
-        configVersion: aiSettings?.version ?? '',
-        consent: false,
-        allowDuplicate,
-        onUploaded: () => setUploaded(true),
-      }))
-    } catch (err) {
-      const code = err instanceof ImportError ? err.code : undefined
-      if (err instanceof ImportError && code === 'DUPLICATE_STATEMENT') {
-        setDuplicate({ prior: (err.data as { prior?: PriorImport } | undefined)?.prior ?? null })
-        return
-      }
-      if (code === 'AI_IMPORT_UNAVAILABLE' || code === 'AI_TARGET_CHANGED' || code === 'IMPORT_CONSENT_REQUIRED') {
-        setError('This PDF is not an equity-plan Account Summary the local reader recognizes. Configure statement extraction to send it for AI reading.')
-        return
-      }
-      setError(await sendErrMsg(err, file))
     } finally {
       setBusy(false)
     }
@@ -437,8 +402,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     >
       <div className="sheet-body space-y-4">
         {error && (
-          <div ref={errorRef} role="alert" className={`note ${unreadLocally ? 'note-warn' : 'note-error'}`}>
-            {failed && !unreadLocally && (
+          <div ref={errorRef} role="alert" className="note note-error">
+            {failed && (
               <p className="mb-1 font-medium">
                 {file
                   ? `“${file.name}” is still here. Read it again with the button below, or choose another file.`
@@ -446,7 +411,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               </p>
             )}
             {error}
-            {error.toLowerCase().includes('administrator') && (
+            {/administrator|in Settings/.test(error) && (
               <> <Link to="/settings/ai" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
             )}
           </div>
@@ -492,7 +457,6 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             target={extractionTarget}
             loading={aiSettingsLoading}
             error={aiSettingsError}
-            unread={unreadLocally}
             onLeave={requestClose}
           />
         )}
@@ -501,16 +465,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           <AlreadyImported
             prior={duplicate.prior}
             disabled={working}
-            local={!extractionTarget && !!file && !isPhoto(file)}
             onShowHistory={() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            onExtractAgain={() => {
-              if (!file) return
-              if (!extractionTarget && !isPhoto(file)) {
-                void runLocalPreview(true)
-                return
-              }
-              void runExtract({ again: true })
-            }}
+            onExtractAgain={() => void runExtract(true)}
           />
         )}
 
@@ -608,15 +564,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
               {importButton}
-            </> : !extractionTarget && file && mode === 'ai' && !isPhoto(file) ? (
-              <button type="button" onClick={() => void runLocalPreview()} disabled={working || !file || unreadLocally} className={PRIMARY}>
-                <UploadCloud size={15} />
-                {phase ? `${PHASE_LABEL[phase]}…` : 'Preview PDF'}
-              </button>
-            ) : (
-              <button type="button" onClick={() => void runExtract(unreadLocally ? { ai: true } : {})} disabled={working || !file || !extractionTarget} className={PRIMARY}>
+            </> : (
+              <button type="button" onClick={() => void runExtract()} disabled={working || !file || !extractionTarget} className={PRIMARY}>
                 <Sparkles size={15} />
-                {phase ? `${PHASE_LABEL[phase]}…` : unreadLocally ? 'Send to AI & preview' : 'Send & preview'}
+                {phase ? `${PHASE_LABEL[phase]}…` : 'Send & preview'}
               </button>
             )}
           </div>

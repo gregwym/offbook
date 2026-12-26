@@ -20,16 +20,14 @@ var (
 	ErrPDFToolsUnavailable = errors.New("PDF tools are not available in this server image")
 )
 
-type PDFWord struct {
-	XMin, YMin, XMax, YMax float64
-	Text                   string
+type pdfWord struct {
+	x, y float64
+	text string
 }
 
 type PDFLine struct {
-	Y     float64
-	X     float64
-	Text  string
-	Words []PDFWord
+	Y    float64
+	Text string
 }
 
 type PDFPage struct {
@@ -106,33 +104,29 @@ func parseBBox(r io.Reader) ([]PDFPage, error) {
 	dec.Strict = false
 	var pages []PDFPage
 	var cur *PDFPage
-	var words []PDFWord
+	var words []pdfWord
 	flushLines := func() {
 		if cur == nil {
 			return
 		}
 		sort.SliceStable(words, func(i, j int) bool {
-			if words[i].YMin != words[j].YMin {
-				return words[i].YMin < words[j].YMin
+			if words[i].y != words[j].y {
+				return words[i].y < words[j].y
 			}
-			return words[i].XMin < words[j].XMin
+			return words[i].x < words[j].x
 		})
 		var lines []PDFLine
 		for _, w := range words {
 			placed := false
 			for i := range lines {
-				if abs(lines[i].Y-w.YMin) <= 2.5 {
-					lines[i].Words = append(lines[i].Words, w)
-					if w.XMin < lines[i].X {
-						lines[i].X = w.XMin
-					}
-					lines[i].Text += " " + w.Text
+				if abs(lines[i].Y-w.y) <= 2.5 {
+					lines[i].Text += " " + w.text
 					placed = true
 					break
 				}
 			}
 			if !placed {
-				lines = append(lines, PDFLine{Y: w.YMin, X: w.XMin, Text: w.Text, Words: []PDFWord{w}})
+				lines = append(lines, PDFLine{Y: w.y, Text: w.text})
 			}
 		}
 		sort.SliceStable(lines, func(i, j int) bool { return lines[i].Y < lines[j].Y })
@@ -179,26 +173,22 @@ func parseBBox(r io.Reader) ([]PDFPage, error) {
 				if cur == nil {
 					continue
 				}
-				var w PDFWord
+				var w pdfWord
 				for _, a := range t.Attr {
 					f, _ := strconv.ParseFloat(a.Value, 64)
 					switch strings.ToLower(a.Name.Local) {
 					case "xmin":
-						w.XMin = f
+						w.x = f
 					case "ymin":
-						w.YMin = f
-					case "xmax":
-						w.XMax = f
-					case "ymax":
-						w.YMax = f
+						w.y = f
 					}
 				}
 				var text string
 				if err := dec.DecodeElement(&text, &t); err != nil {
 					return nil, err
 				}
-				w.Text = strings.TrimSpace(text)
-				if w.Text != "" {
+				w.text = strings.TrimSpace(text)
+				if w.text != "" {
 					words = append(words, w)
 				}
 			}

@@ -18,11 +18,6 @@ export function pagesRead(job: ImportJob | null): string | null {
   return done && total && total > 1 ? `${done} of ${total} pages` : null
 }
 
-// An equity plan statement that Offbook recognized but could not read on its
-// own. Nothing was sent; the owner decides whether AI reads it.
-export const isUnreadLocally = (job: ImportJob | null) =>
-  job?.status === 'failed' && !!job.error_code?.startsWith('equity_')
-
 const isPdf = (file: File) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 
 export const isPhoto = (file: File) => file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)
@@ -60,6 +55,8 @@ export async function hashFileHex(file: File): Promise<string | null> {
   }
 }
 
+export const NOT_CONNECTED = 'No AI is connected to read statements. Connect one in Settings first, or import a CSV file.'
+
 // Failures recorded by earlier versions end with advice that reads as if the
 // same file could not be read again.
 const DISCOURAGES_RETRY = / (Choose the file again only if you intend a new request|Do not click Send again unless you intend to make a new request)\.$/
@@ -67,19 +64,18 @@ const DISCOURAGES_RETRY = / (Choose the file again only if you intend a new requ
 // jobFailureMessage says why a reading failed and what to do about it.
 export function jobFailureMessage(job: ImportJob): string {
   const message = (job.error_message || 'The reading did not finish. Nothing was posted to your ledger.').replace(DISCOURAGES_RETRY, '')
-  if (isUnreadLocally(job)) return `${message} You can have AI read it instead, or import a CSV export.`
   switch (job.error_code) {
     case 'unauthorized':
       return `${message} Ask an administrator to update the connection in Settings.`
     case 'not_configured':
-      return 'Statement extraction is not configured. Ask an instance administrator to choose a connection in Settings.'
+      return NOT_CONNECTED
     default:
       return message
   }
 }
 
 const IMPORT_MESSAGES: Record<string, string> = {
-  AI_IMPORT_UNAVAILABLE: 'Statement extraction is not configured. Ask an instance administrator, or choose a CSV file.',
+  AI_IMPORT_UNAVAILABLE: NOT_CONNECTED,
   FILE_TOO_LARGE: 'This upload is over the 16 MiB whole-request limit. Nothing was sent to the AI service. Choose a smaller file or a CSV export.',
   IMPORT_EMPTY_EXTRACTION: 'No transactions could be read from this file. Try a clearer scan or a CSV export.',
   UNSUPPORTED_MEDIA_TYPE: 'The selected model does not support this file. Ask an administrator to choose a compatible connection or model; no other service was tried.',

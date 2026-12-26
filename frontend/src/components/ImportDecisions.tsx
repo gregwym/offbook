@@ -85,7 +85,8 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
     </section>}
     {closing && !opening && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.derive}
       onChange={(e) => revise({ ...review, derive: e.target.checked })} /> Use the dated closing balance to check the opening</label>}
-    {(opening || review.derive) && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.complete}
+    {/* Nothing is held back when the statement proves its own opening. */}
+    {(review.derive || opening && (review.complete || result.changes?.some((c) => c.blocked))) && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.complete}
       onChange={(e) => revise({ ...review, complete: e.target.checked })} /> I verified the entire period, including cutoff dates, with no missing or unresolved activity.</label>}
     <OpeningEffects changes={result.changes} account={account} review={review} revise={revise} />
   </fieldset>

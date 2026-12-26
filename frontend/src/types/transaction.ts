@@ -245,6 +245,8 @@ export type StatementMetadata = {
   balances?: Array<{ kind: string; amount: string; date?: string; page?: number }>
   credit_card?: { statement_balance?: string; minimum_payment?: string; due_date?: string }
   issues?: StatementIssue[]
+  // The activity tables of a stock plan statement, checked end to end.
+  share_tables?: Array<{ symbol: string; page?: number; opening: string; change: string; closing: string }>
   image_only_pages?: number[]
   extraction_method?: string
   target_host?: string

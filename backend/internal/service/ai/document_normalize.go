@@ -20,14 +20,55 @@ func (r extractedRow) inCashTable() bool {
 	return strings.EqualFold(strings.TrimSpace(r.Table), "activity") && strings.TrimSpace(r.Quantity) == "" && strings.TrimSpace(r.Amount) != ""
 }
 
+// cashEnds reports whether the table of cash prints its opening and closing.
+func cashEnds(rows []extractedRow) bool {
+	prints := func(end string) bool {
+		return slices.ContainsFunc(rows, func(r extractedRow) bool {
+			return r.inCashTable() && !ingestion.NamesSecurity(r.Security) && strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Activity)), end)
+		})
+	}
+	return prints("opening") && prints("closing")
+}
+
+// insideTransfers are the lines, by index, where the table of a security hands
+// its cash to the table of cash. The money stays in the account.
+func insideTransfers(rows []extractedRow) map[int]bool {
+	inside := map[int]bool{}
+	for i, out := range rows {
+		if !out.inCashTable() || !ingestion.NamesSecurity(out.Security) || !strings.HasPrefix(strings.TrimSpace(out.Amount), "-") {
+			continue
+		}
+		for j, in := range rows {
+			if !inside[j] && in.inCashTable() && !ingestion.NamesSecurity(in.Security) && in.Date == out.Date &&
+				strings.TrimSpace(in.Amount) == strings.TrimPrefix(strings.TrimSpace(out.Amount), "-") {
+				inside[i], inside[j] = true, true
+				break
+			}
+		}
+	}
+	return inside
+}
+
 // buildExtraction converts model JSON into the neutral, deterministically
 // re-validated extraction. When local PDF facts or structured page metadata
 // are present it also runs source checks and lists what they noticed.
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
 	var shares []ingestion.ShareLine
+	for i := range parsed.Rows {
+		// A stock table prints 0 shares next to money that moves none.
+		if r := &parsed.Rows[i]; r.Table != "" && strings.Trim(r.Quantity, "0. ") == "" && strings.Trim(r.Amount, "-0. ") != "" && !ingestion.TableEnd(r.Activity) {
+			r.Quantity = ""
+		}
+	}
 	cashTable := slices.ContainsFunc(parsed.Rows, extractedRow.inCashTable)
-	for _, r := range parsed.Rows {
+	inside := insideTransfers(parsed.Rows)
+	proved := cashEnds(parsed.Rows)
+	inTable := map[int]bool{} // by line
+	for i, r := range parsed.Rows {
+		if inside[i] {
+			continue
+		}
 		row := ingestion.NewRow(len(ext.Rows)+1, r.Date, r.Amount, r.Description, r.Confidence)
 		row.Reference = r.Reference
 		row.Currency = r.Currency
@@ -49,6 +90,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		if cashTable && r.Table != "" && !r.inCashTable() {
 			continue // it only explains money that the cash table lists
 		}
+		inTable[row.Line] = r.inCashTable()
 		ext.Rows = append(ext.Rows, ingestion.WithActivity(row, r.Activity, r.Symbol, r.AssetKind, r.Quantity, r.Amount, r.Description))
 	}
 	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
@@ -180,7 +222,8 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	// On pages with readable text, match each row's date, amount and
 	// description to its own source line. Occupancy prevents one line from being
 	// reused for several rows while still allowing genuinely repeated same-day
-	// same-amount lines.
+	// same-amount lines. A stock plan's cash table needs none of this when it
+	// prints its opening and closing: those prove every line and its sign.
 	for page := 1; page <= pageCount; page++ {
 		if doc.PDF == nil || page > len(doc.PDF.Pages) {
 			continue
@@ -193,7 +236,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		occupied := make([]bool, len(lines))
 		for i := range ext.Rows {
 			r := &ext.Rows[i]
-			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
+			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" || proved && inTable[r.Line] {
 				continue
 			}
 			checkRowAgainstLines(r, lines, occupied, meta.AccountType, addIssue)
