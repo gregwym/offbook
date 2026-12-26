@@ -517,8 +517,8 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 
 // tradedCost is what the entries say the units in the ledger cost, or nil when
 // they don't say it for every unit.
-func tradedCost(ctx context.Context, db *gorm.DB, userID, accountID, assetID, primaryAssetID int64) (*decimal.Decimal, error) {
-	result, err := valuation.Recompute(ctx, repository.NewTransactionRepository(db), repository.NewPriceRepository(db), userID, accountID, assetID, primaryAssetID)
+func tradedCost(ctx context.Context, entries repository.TransactionRepository, prices repository.PriceRepository, userID, accountID, assetID, primaryAssetID int64) (*decimal.Decimal, error) {
+	result, err := valuation.Recompute(ctx, entries, prices, userID, accountID, assetID, primaryAssetID)
 	if err != nil {
 		return nil, fmt.Errorf("cost of asset %d: %w", assetID, err)
 	}
@@ -586,7 +586,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			}
 			cost := p.CostBasis
 			if p.UnitsDiffer {
-				if cost, err = tradedCost(ctx, s.db, userID, r.ID, a.ID, primary); err != nil {
+				if cost, err = tradedCost(ctx, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary); err != nil {
 					return err
 				}
 			}

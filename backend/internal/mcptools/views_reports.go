@@ -2,6 +2,7 @@ package mcptools
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
@@ -127,7 +128,56 @@ func (src Sources) reportViews() []View {
 			}
 			return src.Dashboard.Trades(ctx, book, from, until)
 		}),
+		report(src, "reports.portfolio", "What investment and crypto accounts are worth and earned: start + net deposits + gain = end, with holdings, income, a time-weighted return and what is missing. The last twelve months when no days are given. limited_by names accounts whose records start later than that.", func(ctx context.Context, book repository.Book, in portfolioInput) (*service.Portfolio, error) {
+			query, err := in.query(src)
+			if err != nil {
+				return nil, err
+			}
+			return src.Dashboard.Portfolio(ctx, book, query)
+		}),
+		view("reports.portfolio_activity", "Purchases, sales, income, deposits and withdrawals of investment accounts, newest first. The days are those of reports.portfolio.", func(ctx context.Context, userID int64, in struct {
+			portfolioInput
+			AssetID mcpserver.ID `json:"asset_id,omitempty"`
+			Kind    string       `json:"kind,omitempty" jsonschema:"income, deposits (all that counts as a net deposit), or one kind such as buy, sell or fee."`
+			mcpserver.Page
+		}) (Result, error) {
+			book, err := src.book(ctx, userID, in.scope)
+			if err != nil {
+				return Result{}, err
+			}
+			query, err := in.query(src)
+			if err != nil {
+				return Result{}, err
+			}
+			rows, _, err := src.Dashboard.PortfolioActivity(ctx, book, service.PortfolioActivityQuery{PortfolioQuery: query, AssetID: int64(in.AssetID), Kind: in.Kind, Limit: math.MaxInt32})
+			if err != nil {
+				return Result{}, err
+			}
+			return page(rows, in.Page, nil)
+		}),
 	}
+}
+
+type portfolioInput struct {
+	scopedDays
+	AccountID mcpserver.ID `json:"account_id,omitempty" jsonschema:"One account. All investment accounts when left out."`
+}
+
+func (in portfolioInput) query(src Sources) (service.PortfolioQuery, error) {
+	from, to, err := in.bounds()
+	if err != nil {
+		return service.PortfolioQuery{}, err
+	}
+	span := src.Dashboard.LastMonths(time.Time{}, 12)
+	if to != nil {
+		span = src.Dashboard.LastMonths(*to, 12)
+		span.To = to.AddDate(0, 0, 1)
+	}
+	if from != nil {
+		span.From = *from
+	}
+	span.Every = ""
+	return service.PortfolioQuery{Span: span, AccountID: int64(in.AccountID)}, nil
 }
 
 func (src Sources) householdViews() []View {

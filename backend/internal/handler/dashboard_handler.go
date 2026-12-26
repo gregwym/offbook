@@ -33,6 +33,8 @@ func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/recurring", h.Recurring)
 	g.GET("/dashboard/accounts", h.Accounts)
 	g.GET("/dashboard/account-changes", h.AccountChanges)
+	g.GET("/dashboard/portfolio", h.Portfolio)
+	g.GET("/dashboard/portfolio/activity", h.PortfolioActivity)
 }
 
 // Accounts lists the book's accounts with their balances. For a household

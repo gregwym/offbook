@@ -1,0 +1,104 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+)
+
+// PortfolioEntry is one ledger row of an investment account. A code that the
+// owner matched to another one counts as that asset.
+type PortfolioEntry struct {
+	ID        int64
+	AccountID int64
+	AssetID   int64
+	// Day is the day the row counts from (openingDaysSQL). An opening counts
+	// from the first row of its asset, whatever date it was written on.
+	Day    time.Time
+	Kind   string
+	Amount decimal.Decimal
+	// Slug and ParentSlug are those of its category, empty without one.
+	Slug       string
+	ParentSlug string
+	PairID     *int64
+	Label      string
+}
+
+// PortfolioEntries lists every ledger row of the accounts up to a day, oldest
+// first.
+func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts AccountSet, through time.Time) ([]PortfolioEntry, error) {
+	condition, value := accounts.where("t.user_id", "t.account_id")
+	var rows []PortfolioEntry
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT * FROM (
+			SELECT t.id, t.account_id, COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id,
+			       CASE WHEN t.kind = ? THEN MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, t.asset_id)
+			            ELSE t.transaction_date END AS day,
+			       t.kind, t.amount, COALESCE(c.slug, '') AS slug, COALESCE(parent.slug, '') AS parent_slug,
+			       t.transfer_pair_id AS pair_id,
+			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label
+			FROM transactions t `+openingDaysJoin+`
+			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
+			LEFT JOIN categories c ON c.id = t.category_id
+			LEFT JOIN categories parent ON parent.id = c.parent_id
+			WHERE t.deleted_at IS NULL AND `+condition+`
+		) entries WHERE day <= ?::date AND amount <> 0
+		ORDER BY day, id
+	`, model.KindOpeningBalance, value, through.Format(time.DateOnly)).Scan(&rows).Error
+	for i := range rows {
+		rows[i].Day = rows[i].Day.UTC()
+	}
+	return rows, err
+}
+
+// PortfolioPosition is what an account holds of an asset now, and what the bank
+// or the ledger says it cost.
+type PortfolioPosition struct {
+	AccountID   int64
+	AssetID     int64
+	OwnerUserID int64
+	Quantity    decimal.Decimal
+	Unconfirmed bool
+	// CostBasis is in CostCurrencyID, the owner's primary currency. When
+	// UnitsDiffer the bank's cost is for another quantity than the ledger's.
+	CostBasis      *decimal.Decimal
+	CostCurrencyID int64
+	UnitsDiffer    bool
+}
+
+// PortfolioPositions lists what the accounts hold now, zero quantities too.
+func (r *DashboardRepository) PortfolioPositions(ctx context.Context, accounts AccountSet) ([]PortfolioPosition, error) {
+	condition, value := accounts.where("p.user_id", "p.account_id")
+	var rows []PortfolioPosition
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT p.account_id, p.asset_id, p.user_id AS owner_user_id, p.quantity, p.cost_basis, p.units_differ,
+		       owner.primary_currency_asset_id AS cost_currency_id, `+currentUnconfirmedSQL+` AS unconfirmed
+		FROM `+currentPositionsSQL+`
+		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
+		JOIN users owner ON owner.id = p.user_id
+		WHERE `+condition+`
+		ORDER BY p.account_id, p.asset_id
+	`, value).Scan(&rows).Error
+	return rows, err
+}
+
+// Assets reads assets by ID.
+func (r *DashboardRepository) Assets(ctx context.Context, ids []int64) (map[int64]model.Asset, error) {
+	var rows []model.Asset
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64]model.Asset, len(rows))
+	for _, a := range rows {
+		out[a.ID] = a
+	}
+	return out, nil
+}
+
+// CostSources are what the cost of a holding is worked out from.
+func (r *DashboardRepository) CostSources() (TransactionRepository, PriceRepository) {
+	return NewTransactionRepository(r.db), NewPriceRepository(r.db)
+}
