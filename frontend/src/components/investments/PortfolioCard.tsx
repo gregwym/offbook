@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { ChevronRight, Clock3, Info } from 'lucide-react'
 import { addDecimal } from '../../lib/decimal'
@@ -25,8 +26,10 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
   const { currency, complete } = report
   const additions = num(report.net_deposits.other) !== 0
   const byReturn = metric === 'return'
-  const reading = useReading()
   const points = byReturn ? report.points.filter((p) => p.return != null) : report.points
+  const [params] = useSearchParams()
+  const pinned = points.findIndex(p => p.date === params.get('pin'))
+  const reading = useReading(pinned < 0 ? null : pinned)
   const picked = reading.pinned == null ? undefined : points[reading.pinned]
   return (
     <section aria-label="Portfolio value" className="card card-pad @container flex flex-col">

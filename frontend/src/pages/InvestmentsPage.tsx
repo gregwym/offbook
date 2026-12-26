@@ -28,7 +28,10 @@ export function InvestmentsPage() {
   const { report, loading, failed, retry } = usePortfolio(scope, query)
   const [by, setBy] = useState<GroupBy>('class')
   const [metric, setMetric] = useState<Metric>('value')
-  const update = (next: URLSearchParams) => setParams(next, { replace: true, state: location.state })
+  const update = (next: URLSearchParams) => {
+    next.delete('pin')
+    setParams(next, { replace: true, state: location.state })
+  }
   const first = report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
   const view = report && { scope, report, query: { ...query, from: report.from }, panels }
   const detailed = report?.accounts.filter(a => a.visibility !== 'balance_only') ?? []
@@ -72,7 +75,7 @@ export function InvestmentsPage() {
               {!report.complete && 'Partial. Some holdings or prices are missing. '}<span className="link">See coverage</span>
             </button>}
             <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-              <PortfolioCard view={view} metric={metric} onMetric={setMetric} />
+              <PortfolioCard key={[report.from,report.to,query.account_id,metric,params.get('pin')].join()} view={view} metric={metric} onMetric={setMetric} />
               <AllocationCard view={view} by={by} onBy={setBy} />
             </div>
             <HoldingsCard view={view} />

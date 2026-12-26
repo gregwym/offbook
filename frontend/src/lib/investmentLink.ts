@@ -1,0 +1,22 @@
+import type { Period } from './period'
+import { dayBefore } from './spendingLink'
+import type { Scope } from '../types/scope'
+
+// The requested range survives the trip even if priced history begins later.
+export function investmentLink({ account, asset, period, scope, pin }: {
+  account?: number; asset?: number; period?: Period; scope?: Scope; pin?: string
+}) {
+  const params = new URLSearchParams()
+  if (account) params.set('account', String(account))
+  if (asset) {
+    params.set('panel', 'holding')
+    params.set('asset', String(asset))
+  }
+  if (period) {
+    params.set('period', 'custom')
+    params.set('from', period.from)
+    params.set('to', dayBefore(period.to))
+    if (pin) params.set('pin', pin)
+  }
+  return (scope === 'household' ? '/h' : '') + '/investments?' + params.toString()
+}

@@ -130,7 +130,12 @@ function TransactionList({ scope }: { scope?: Scope }) {
   const actions = useTransactionActions(store)
   // The drawer that is open under any dialog: a transaction, a trade, or one
   // side of that trade.
-  const [open, setOpen] = useState<{ trade?: number; tx?: number }>({})
+  const [tx, showTransaction] = useState<number>()
+  const open = { trade: filters.trade, tx }
+  const setOpen = (next: { trade?: number; tx?: number }) => {
+    if (next.trade !== open.trade) filters.selectTrade(next.trade)
+    showTransaction(next.tx)
+  }
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [newRule, setNewRule] = useState<string | null>(null)
   const close = useCallback(() => setDialog(null), [])
