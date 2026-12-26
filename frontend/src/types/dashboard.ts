@@ -53,6 +53,11 @@ export type NetWorthPoint = {
   complete: boolean
   // The same value split by asset kind (#374 drill-in); slices sum to total.
   by_kind?: { kind: string; value: string; complete: boolean }[]
+  // What accounts already held when their history started, after the point
+  // before this one. It is no change in net worth. Accounts that share only
+  // their balance are one sum without a name. A holding that never had a price
+  // has no value, and a change over it is unknown.
+  joined?: { account_id?: number; name?: string; date?: string; kind?: string; value?: string }[]
 }
 
 // AssetClassAllocation mirrors backend service.KindValue (#341).

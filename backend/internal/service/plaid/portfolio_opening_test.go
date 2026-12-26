@@ -3,6 +3,7 @@ package plaid_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -375,14 +376,19 @@ func runPortfolioOpeningLocalDayCase(t *testing.T, name string) {
 			t.Errorf("quantity on %s for asset %d = %q, want %s", tc.wantDay, asset, sameDay[asset], want)
 		}
 	}
-	before := quantitiesAt(t, db, userID, localDay.AddDate(0, 0, -1))
-	if before[aID] != "10" {
-		t.Errorf("earlier security quantity before opening = %q, want 10", before[aID])
+	// What had no trade was there as well since the first activity (ADR 0053),
+	// and nothing is known before it.
+	started, err := time.Parse(time.DateOnly, tc.activityDay)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, asset := range []int64{bID, cID, cashID} {
-		if qty, ok := before[asset]; ok && qty != "0" {
-			t.Errorf("empty-history asset %d appeared before local report day with %s", asset, qty)
+	for _, day := range []time.Time{started, localDay.AddDate(0, 0, -1)} {
+		if got := quantitiesAt(t, db, userID, day); !maps.Equal(got, sameDay) {
+			t.Errorf("quantities on %s = %v, want %v", day.Format(time.DateOnly), got, sameDay)
 		}
+	}
+	if got := quantitiesAt(t, db, userID, started.AddDate(0, 0, -1)); len(got) > 0 {
+		t.Errorf("quantities before the first activity = %v, want none", got)
 	}
 
 	diffs := reconciliationDifferences(t, db, userID, account.ID)

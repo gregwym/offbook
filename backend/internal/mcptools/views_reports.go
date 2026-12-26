@@ -86,7 +86,7 @@ func (src Sources) reportViews() []View {
 		report(src, "reports.allocation", "Value by asset class.", func(ctx context.Context, book repository.Book, _ scope) ([]service.KindValue, error) {
 			return src.Dashboard.Allocation(ctx, book)
 		}),
-		report(src, "reports.net_worth", "Net worth at each month end.", func(ctx context.Context, book repository.Book, in struct {
+		report(src, "reports.net_worth", "Net worth at each month end. joined is what accounts already held when their history starts, which is no change in net worth. One without a value never had a price.", func(ctx context.Context, book repository.Book, in struct {
 			scope
 			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
 		}) ([]service.NetWorthPoint, error) {

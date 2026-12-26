@@ -102,6 +102,23 @@ type NetWorthPoint struct {
 	Total    string      `json:"total"`
 	Complete bool        `json:"complete"`
 	ByKind   []KindValue `json:"by_kind"`
+	// Joined is what the ledger starts to know about after the point before.
+	// It was there already, so it is no change in net worth.
+	Joined []JoinedValue `json:"joined,omitempty"`
+}
+
+// JoinedValue is what an account already held of one asset kind on the day its
+// history starts, at the prices of the day before, or at its first price.
+// Accounts that share only their balance come as one sum, without a kind,
+// account or day.
+type JoinedValue struct {
+	AccountID int64  `json:"account_id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Date      string `json:"date,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	// Value is left out for a holding that never had a price. A change over
+	// that day is then unknown.
+	Value string `json:"value,omitempty"`
 }
 
 // KindValue is what a book holds of one asset kind. Complete is false when a
@@ -345,8 +362,16 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, s
 	if err != nil {
 		return nil, err
 	}
+	openings, err := s.repo.Openings(ctx, book.Balances, instants[len(instants)-1])
+	if err != nil {
+		return nil, err
+	}
 	trend := *s
 	trend.val = s.val.ForSeries(instants[len(instants)-1])
+	joins, err := trend.joins(ctx, openings, steps[0].from, instants[len(instants)-1], currency)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]NetWorthPoint, 0, len(instants))
 	for i, at := range instants {
 		// Before the first holding the history is unknown, not zero (#618).
@@ -358,14 +383,136 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, s
 		if err != nil {
 			return nil, err
 		}
+		since := joins
+		joins = joins[countThrough(joins, at):]
+		var joined []JoinedValue
+		if len(out) > 0 { // The first point is what the rest is compared with.
+			joined = joinedValues(book, since[:len(since)-len(joins)])
+		}
 		out = append(out, NetWorthPoint{
 			Date:     at.Format(time.DateOnly),
 			Total:    worth.total.String(),
 			Complete: worth.complete && (!pending || at.Before(now)),
 			ByKind:   worth.byKind,
+			Joined:   joined,
 		})
 	}
 	return out, nil
+}
+
+// join is an opening from the day it counts in the totals.
+type join struct {
+	repository.Opening
+	day   time.Time
+	value decimal.NullDecimal // of the opening, null without any price
+}
+
+// joins values openings at the close of the day before their history starts,
+// or else at their first price through `last`, and sorts them by that day.
+func (s *DashboardService) joins(ctx context.Context, openings []repository.Opening, start, last time.Time, currency model.Asset) ([]join, error) {
+	out := make([]join, 0, len(openings))
+	type quote struct {
+		account, asset int64
+		at             time.Time
+	}
+	late := map[quote]int{}
+	days := map[int64][]time.Time{}
+	for _, o := range openings {
+		j := join{Opening: o, day: o.Day}
+		position := model.Position{AssetID: o.AssetID, Quantity: decimal.NewFromInt(1)}
+		// A position can predate the report and still have its first price
+		// within it. Prices before the baseline need no further lookup.
+		from := o.Day
+		if from.Before(start) {
+			from = start
+		}
+		for closes := from; !closes.After(last.Add(time.Nanosecond)); closes = closes.AddDate(0, 0, 1) {
+			v, err := s.val.Value(ctx, position, closes.Add(-time.Nanosecond), currency.ID)
+			if errors.Is(err, valuation.ErrNoPrice) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			j.value = decimal.NewNullDecimal(v.Value.Mul(o.Quantity))
+			if closes.After(from) {
+				// The asset had no price at the start. Only the units
+				// still held at its first priced close enter the total.
+				at := closes.Add(-time.Nanosecond)
+				k := quote{o.AccountID, o.AssetID, at}
+				j.day = closes.AddDate(0, 0, -1)
+				j.Quantity = decimal.Zero
+				j.value = decimal.NewNullDecimal(v.Value)
+				if _, seen := late[k]; !seen {
+					late[k] = len(out)
+					days[o.AccountID] = append(days[o.AccountID], at)
+				}
+			}
+			break
+		}
+		out = append(out, j)
+	}
+	// Use the same holdings as the chart, even for a quote between two
+	// plotted days. Several source symbols can map to one priced asset.
+	for account, dates := range days {
+		slices.SortFunc(dates, time.Time.Compare)
+		dates = slices.Compact(dates)
+		positions, err := s.repo.HoldingsOn(ctx, repository.Accounts(account), dates)
+		if err != nil {
+			return nil, err
+		}
+		for i, held := range positions {
+			for _, h := range held {
+				if n, ok := late[quote{account, h.AssetID, dates[i]}]; ok && !h.BalanceUnconfirmed {
+					out[n].Quantity = h.Quantity
+					out[n].value.Decimal = out[n].value.Decimal.Mul(h.Quantity)
+				}
+			}
+		}
+	}
+	out = slices.DeleteFunc(out, func(j join) bool { return j.Quantity.IsZero() })
+	slices.SortStableFunc(out, func(a, b join) int { return a.day.Compare(b.day) })
+	return out, nil
+}
+
+// countThrough counts the joins, oldest first, up to an instant.
+func countThrough(joins []join, at time.Time) int {
+	after := slices.IndexFunc(joins, func(j join) bool { return j.day.After(at) })
+	if after < 0 {
+		return len(joins)
+	}
+	return after
+}
+
+// joinedValues adds up joins by account and asset kind. Which account of those
+// that share only a balance held what stays private, so they are one.
+func joinedValues(book repository.Book, joins []join) []JoinedValue {
+	var out []JoinedValue
+	sums := map[JoinedValue]decimal.Decimal{}
+	for _, j := range joins {
+		var row JoinedValue
+		if book.NamesHoldings(j.AccountID) {
+			row.Kind = model.AllocationKind(j.Kind, j.Symbol)
+			row.AccountID, row.Name, row.Date = j.AccountID, j.AccountName, j.Day.Format(time.DateOnly)
+		}
+		if !j.value.Valid {
+			if !slices.Contains(out, row) {
+				out = append(out, row)
+			}
+			continue
+		}
+		row.Value = "sum"
+		if _, ok := sums[row]; !ok {
+			out = append(out, row)
+		}
+		sums[row] = sums[row].Add(j.value.Decimal)
+	}
+	for i := range out {
+		if sum, ok := sums[out[i]]; ok {
+			out[i].Value = sum.String()
+		}
+	}
+	return out
 }
 
 // Allocation returns today's holdings by asset kind (fiat, equity, fund,

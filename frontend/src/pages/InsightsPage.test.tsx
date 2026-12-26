@@ -316,6 +316,55 @@ describe('InsightsPage time period', () => {
     expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$500.00')
   })
 
+  it('does not call it a rise when an account joins with what it already held', async () => {
+    const kinds = (cash: string, fund: string) => [{ kind: 'fiat', value: cash, complete: true }, { kind: 'fund', value: fund, complete: true }]
+    server.use(
+      http.get('*/dashboard/net-worth', () => json([
+        { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+        {
+          date: '2026-09-30', total: '6100', complete: true, by_kind: kinds('1050', '5050'),
+          joined: [
+            { account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'fund', value: '5000' },
+            { account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'fiat', value: '30' },
+          ],
+        },
+        { date: '2026-10-30', total: '6150', complete: true, by_kind: kinds('1050', '5100'), joined: [{ value: '20' }] },
+      ])),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '6150' })),
+      http.get('*/dashboard/allocation', () => json(kinds('1050', '5100'))),
+    )
+    renderPage(<InsightsPage />, '/?period=1y')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/when added/)).toHaveTextContent('Not counting $5,050.00 already in several accounts when added')
+    expect(net).toHaveTextContent('+$100.00')
+
+    const details = await open('Net worth details')
+    const byClass = within(details).getByRole('table', { name: 'By asset class' })
+    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent('Unknown')
+    expect(within(byClass).getByRole('row', { name: /^Funds/ })).toHaveTextContent('Unknown')
+    const joined = within(details).getByRole('table', { name: /not counted as change/ })
+    expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16$5,030.00')
+    expect(within(joined).getByRole('row', { name: /^Shared accounts/ })).toHaveTextContent('Shared accounts$20.00')
+  })
+
+  it('shows no change over a holding that never had a price', async () => {
+    const kinds = (cash: string) => [{ kind: 'fiat', value: cash, percentage: 100, complete: true }]
+    server.use(
+      http.get('*/dashboard/net-worth', () => json([
+        { date: '2026-08-31', total: '1000', complete: true, by_kind: kinds('1000') },
+        { date: '2026-09-30', total: '1900', complete: true, by_kind: kinds('1900'), joined: [{ account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'equity' }] },
+      ])),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '1900' })),
+      http.get('*/dashboard/allocation', () => json(kinds('1900'))),
+    )
+    renderPage(<InsightsPage />, '/?period=1y')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/Change unknown/)).toHaveTextContent('Something in Brokerage never had a price')
+    expect(net).not.toHaveTextContent('+$900.00')
+    const joined = within(await open('Net worth details')).getByRole('table', { name: /not counted as change/ })
+    expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16No price')
+  })
+
   it('opens on the day in the address once the points arrive', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))

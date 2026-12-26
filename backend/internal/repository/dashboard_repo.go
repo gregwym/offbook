@@ -262,7 +262,8 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 // An opening_balance row is the balance before an asset's first known row
 // (ADR-0017), whatever date it was written on. Months before a statement or a
 // connection therefore include the starting balance (#528). Before the first
-// row the history is unknown and nothing is returned (#680).
+// row the history is unknown and nothing is returned (#680). See openingDaysSQL
+// for the day a holding found on a connection counts from.
 func (r *DashboardRepository) HoldingsAt(ctx context.Context, accounts AccountSet, at time.Time) ([]Holding, error) {
 	days, err := r.HoldingsOn(ctx, accounts, []time.Time{at})
 	if err != nil {
@@ -346,18 +347,18 @@ func holdingsOf(rows []dayHolding) []Holding {
 // holdings reads the holdings of each day, comma-separated YYYY-MM-DD. An open
 // day is read on its own.
 func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
-	condition, value := accounts.where("user_id", "account_id")
+	condition, value := accounts.where("t.user_id", "t.account_id")
 	args := []any{model.KindOpeningBalance, days, value}
 	positions := trendPositions(open, days, accounts, &args)
 	var rows []dayHolding
 	err := r.db.WithContext(ctx).Raw(`
 		WITH balances AS (
-			SELECT day, user_id, account_id, asset_id,
-			       SUM(amount) FILTER (WHERE kind = ? OR transaction_date <= day) AS quantity
-			FROM transactions, unnest(string_to_array(?, ',')::date[]) AS day
-			WHERE deleted_at IS NULL AND `+condition+`
-			GROUP BY day, user_id, account_id, asset_id
-			HAVING MIN(transaction_date) <= day
+			SELECT day, t.user_id, t.account_id, t.asset_id,
+			       SUM(t.amount) FILTER (WHERE t.kind = ? OR t.transaction_date <= day) AS quantity
+			FROM transactions t `+openingDaysJoin+`, unnest(string_to_array(?, ',')::date[]) AS day
+			WHERE t.deleted_at IS NULL AND `+condition+`
+			GROUP BY day, t.user_id, t.account_id, t.asset_id
+			HAVING MIN(`+ledgerDaySQL+`) <= day
 		)
 		SELECT p.day, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
 		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed
@@ -404,26 +405,26 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 // EarliestFlowDate is where the book's income and spending history starts, or
 // nil when it has none. Averages skip the months before it (#692).
 func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MIN(transaction_date) FILTER (WHERE kind = 'flow')")
+	return r.transactionDate(ctx, book, "MIN(t.transaction_date) FILTER (WHERE t.kind = 'flow')")
 }
 
 // EarliestEntryDate is the day of the first ledger entry of any kind that the
 // book may show, or nil when there is none.
 func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MIN(transaction_date)")
+	return r.transactionDate(ctx, book, "MIN("+ledgerDaySQL+")")
 }
 
 // LatestTransactionDate is how far the book's data reaches, or nil when it is
 // empty. A charge has stopped only when the book has moved past it (#653).
 func (r *DashboardRepository) LatestTransactionDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MAX(transaction_date)")
+	return r.transactionDate(ctx, book, "MAX(t.transaction_date)")
 }
 
 func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, aggregate string) (*time.Time, error) {
-	condition, value := book.Flows.where("user_id", "account_id")
+	condition, value := book.Flows.where("t.user_id", "t.account_id")
 	var date sql.NullTime
 	err := r.db.WithContext(ctx).Raw(
-		`SELECT `+aggregate+` FROM transactions WHERE deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
+		`SELECT `+aggregate+` FROM transactions t `+openingDaysJoin+` WHERE t.deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
 	if err != nil || !date.Valid {
 		return nil, err
 	}
