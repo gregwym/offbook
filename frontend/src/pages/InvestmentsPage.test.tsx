@@ -120,3 +120,78 @@ it('explains coverage before the first record without presenting a reversed date
   expect(dialog).toHaveTextContent('Records from 2025-04-01')
   expect(dialog).not.toHaveTextContent(/Mar(ch)? 31/)
 })
+
+it('names a linked day that comes before the shared records instead of passing off the latest value', async () => {
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-09-30&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for September 2025\. These accounts compare from Jan 1/)
+  fireEvent.keyDown(card.getByRole('slider'), { key: 'ArrowLeft' })
+  expect(card.queryByRole('status')).toBeNull()
+})
+
+it('keeps a linked day that has a value selected', async () => {
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('December 2025'))
+  expect(card.queryByRole('status')).toBeNull()
+})
+
+it.each([
+  ['with a deposit', { records_from: '2026-01-01', starts_with_balance: false, start: '0' }],
+  ['with a balance', { records_from: '2026-01-01', starts_with_balance: true, start: '0' }],
+])('does not take the day before records start %s for a value', async (_, first) => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, start: '0', accounts: [{ ...account, ...first }],
+    points: [{ ...sample.points[0], value: '0' }, { ...sample.points[1], date: '2026-01-30', value: '160' }, sample.points[1]] } })))
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for December 2025\. These accounts compare from Jan 1/)
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('January 2026'))
+  // Reading the chart to its left end stays within the records, in both metrics.
+  for (const [metric, name, first] of [['Value', 'Portfolio value', /Jan 30, 2026: \$160/], ['Return', 'Time-weighted return', /Jan 30, 2026: \+20/]] as const) {
+    fireEvent.click(screen.getByRole('button', { name: metric }))
+    const slider = await screen.findByRole('slider', { name })
+    fireEvent.keyDown(slider, { key: 'Home' })
+    expect(slider).toHaveAttribute('aria-valuetext', expect.stringMatching(first))
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' })
+    expect(slider).not.toHaveAttribute('aria-valuetext', expect.stringContaining('December 2025'))
+  }
+})
+
+it('shows no trend from the day before the records to the only value there is', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, start: '0',
+    accounts: [{ ...account, records_from: '2026-01-01', starts_with_balance: false, start: '0' }],
+    points: [{ ...sample.points[0], value: '0' }, sample.points[1]] } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByText('The trend appears once there is a second value.')).toBeVisible()
+  expect(card.queryByRole('slider')).toBeNull()
+})
+
+it('keeps the day before the period when another account already had records', async () => {
+  const later = { ...account, account_id: 2, name: 'New broker', records_from: '2026-01-01', starts_with_balance: false, start: '0' }
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, accounts: [account, later] } })))
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('December 2025'))
+  expect(card.queryByRole('status')).toBeNull()
+})
+
+it('says why a holding is missing when the accounts overlap only later', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, limited_by: [1] } })))
+  renderPage(<InvestmentsPage />, '/investments?panel=holding&asset=99&period=all')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(/No holding for this period/)).toHaveTextContent('compared from 2026-01-01, when records overlap for Broker')
+  fireEvent.click(dialog.getByRole('button', { name: 'See coverage' }))
+  expect(await screen.findByText('Records from 2025-04-01')).toBeVisible()
+})
+
+it('lets a nested detail return to a directly linked panel or close to the portfolio', async () => {
+  renderPage(<InvestmentsPage />, '/investments?panel=performance')
+  const open = async () => fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: /Investment gain/ }))
+  await open()
+  fireEvent.click(await screen.findByRole('button', { name: /Back/ }))
+  await open()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Performance details' })).toBeVisible()
+})

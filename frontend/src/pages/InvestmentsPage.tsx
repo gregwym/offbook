@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
+import type { PortfolioQuery } from '../api/portfolio'
 import { BackLink } from '../components/BackLink'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { PageHeader } from '../components/PageHeader'
@@ -24,11 +25,20 @@ export function InvestmentsPage() {
   const panels = usePanels()
   const choice = readChoice(params, '1y')
   const period = periodOf(choice, todayISO())
-  const query = { account_id: Number(params.get('account')) || undefined, from: choice.key === 'all' ? undefined : period.from, to: period.to }
+  const interval = params.get('interval')
+  const query: PortfolioQuery = {
+    interval: interval === 'day' || interval === 'week' || interval === 'month' || interval === 'quarter' ? interval : undefined,
+    account_id: Number(params.get('account')) || undefined,
+    from: choice.key === 'all' ? undefined : period.from, to: period.to,
+  }
   const { report, loading, failed, retry } = usePortfolio(scope, query)
   const [by, setBy] = useState<GroupBy>('class')
   const [metric, setMetric] = useState<Metric>('value')
-  const update = (next: URLSearchParams) => setParams(next, { replace: true, state: location.state })
+  const update = (next: URLSearchParams) => {
+    next.delete('pin')
+    next.delete('interval')
+    setParams(next, { replace: true, state: location.state })
+  }
   const first = report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
   const view = report && { scope, report, query: { ...query, from: report.from }, panels }
   const detailed = report?.accounts.filter(a => a.visibility !== 'balance_only') ?? []
@@ -72,7 +82,7 @@ export function InvestmentsPage() {
               {!report.complete && 'Partial. Some holdings or prices are missing. '}<span className="link">See coverage</span>
             </button>}
             <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-              <PortfolioCard view={view} metric={metric} onMetric={setMetric} />
+              <PortfolioCard key={[report.from,report.to,report.interval,query.account_id,metric,params.get('pin')].join()} view={view} metric={metric} onMetric={setMetric} />
               <AllocationCard view={view} by={by} onBy={setBy} />
             </div>
             <HoldingsCard view={view} />

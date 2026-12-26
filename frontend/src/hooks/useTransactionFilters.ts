@@ -139,6 +139,8 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
     tag, setTag,
     searchInput, setSearchInput,
     focusID, clearFocus,
+    trade: Number(digits('trade')) || undefined,
+    selectTrade: (id?: number) => setURL({ trade: id ? String(id) : '' }),
     spending, spendingLabel,
     exitSpending: () => setURL({ spending: '', merchant: '', category_id: '', subcategory_ids: '', from: '', to: '' }),
     chips,

@@ -1,3 +1,5 @@
+import { DetailLink } from '../DetailLink'
+import { investmentLink } from '../../lib/investmentLink'
 import { type Trade, tradeTitle } from '../../lib/transactionRows'
 import type { Account } from '../../types/account'
 import type { Asset } from '../../types/asset'
@@ -41,6 +43,9 @@ export function TradeDrawer({ trade, account, assetByID, categoryByID, onOpen, o
         <dl className="mt-4 divide-y divide-line border-t border-line">
           <DetailLine label="Account">{account?.name ?? `#${security.account_id}`}</DetailLine>
         </dl>
+        {/* The records of its own account always reach the trade. All accounts
+            together are compared only from where the last of them starts. */}
+        <DetailLink className="link mt-3 inline-flex" to={investmentLink({ account: security.account_id, asset: security.asset_id })}>View {assetByID.get(security.asset_id)?.symbol} in Investments</DetailLink>
       </div>
     </ModalShell>
   )

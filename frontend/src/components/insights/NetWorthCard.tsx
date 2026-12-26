@@ -1,3 +1,6 @@
+import { useSearchParams } from 'react-router-dom'
+import { investmentLink } from '../../lib/investmentLink'
+import { DetailLink } from '../DetailLink'
 import type { ReactNode } from 'react'
 import { Clock3, TrendingDown, TrendingUp } from 'lucide-react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
@@ -193,13 +196,23 @@ function Points({ at, ...props }: Props & { at?: string }) {
   const { data, view } = props
   const points = pointsOf(props)
   const from = points.findIndex((p) => p.date === at)
-  const reading = useReading(from < 0 ? null : from)
+  const [params, setParams] = useSearchParams()
+  const local = useReading(from < 0 ? null : from)
+  const reading = { ...local, pin: (i: number | null) => {
+    local.pin(i)
+    const next = new URLSearchParams(params)
+    if (i != null && points[i]) next.set('day', points[i].date)
+    else next.delete('day')
+    setParams(next, { replace: true })
+  } }
+  const pin = reading.pinned == null ? undefined : points[reading.pinned]?.date
   const currency = data.net_worth_currency
   const rows = [...points].reverse()
   return (
     <>
       <Trend {...props} height={240} reading={reading} />
-      <KindTable data={data} view={view} at={reading.pinned == null ? undefined : points[reading.pinned]?.date} />
+      <DetailLink className="link my-3 inline-flex" to={investmentLink({ scope: data.scope, period: view.period, pin })}>View Investments</DetailLink>
+      <KindTable data={data} view={view} at={pin} />
       <JoinedTable joined={joinedIn(points.slice(1))} currency={currency} />
       {points.length > 1 && (
         <DetailTable caption={INTERVALS[view.period.interval].caption} head={['Date', 'Net worth', 'Change']}>
