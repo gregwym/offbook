@@ -83,15 +83,16 @@ func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time,
 	if pos.BalanceUnconfirmed {
 		return Priced{}, ErrUnconfirmedBalance
 	}
-	if pos.Quantity.IsZero() || pos.AssetID == quoteAssetID {
-		return Priced{Value: pos.Quantity}, nil
+	quantity := pos.CountedQuantity()
+	if quantity.IsZero() || pos.AssetID == quoteAssetID {
+		return Priced{Value: quantity}, nil
 	}
 	direct, err := s.latest(ctx, pos.AssetID, quoteAssetID, asOf)
 	if err != nil {
 		return Priced{}, err
 	}
 	if direct != nil {
-		return Priced{Value: pos.Quantity.Mul(direct.Price), AsOf: &direct.AsOf}, nil
+		return Priced{Value: quantity.Mul(direct.Price), AsOf: &direct.AsOf}, nil
 	}
 
 	asset, err := s.assets.GetByID(ctx, pos.AssetID)
@@ -117,7 +118,7 @@ func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time,
 		return Priced{}, &MissingExchangeRate{From: *native, To: quoteAssetID}
 	}
 	return Priced{
-		Value: pos.Quantity.Mul(price.Price).Mul(rate.Price),
+		Value: quantity.Mul(price.Price).Mul(rate.Price),
 		AsOf:  Older(&price.AsOf, &rate.AsOf),
 	}, nil
 }
@@ -141,10 +142,15 @@ type SetValuation struct {
 	// Unpriced lists missing prices only for confirmed quantities.
 	Unpriced              []int64
 	HasUnconfirmedBalance bool
+	// VestingIncomplete is true when some reported units have unknown vesting
+	// and are left out of the total.
+	VestingIncomplete bool
 }
 
 // Complete reports whether all quantities are confirmed and priced.
-func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 && !v.HasUnconfirmedBalance }
+func (v SetValuation) Complete() bool {
+	return len(v.Unpriced) == 0 && !v.HasUnconfirmedBalance && !v.VestingIncomplete
+}
 
 // ValuePositions values an arbitrary set of positions in quoteAssetID at asOf
 // and reports which ones could not be priced. This is the single derivation
@@ -175,6 +181,9 @@ func (s *Service) valuePositions(ctx context.Context, positions []model.Position
 		if unconfirmed {
 			out.HasUnconfirmedBalance = true
 			p.BalanceUnconfirmed = false
+		}
+		if p.VestingPartial() {
+			out.VestingIncomplete = true
 		}
 		v, err := s.Value(ctx, p, asOf, quoteAssetID)
 		if errors.Is(err, ErrNoPrice) {

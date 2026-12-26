@@ -236,11 +236,11 @@ func (s *DashboardService) value(ctx context.Context, book repository.Book, hold
 	named := map[int64]bool{}
 	for _, h := range holdings {
 		kind := model.AllocationKind(h.Kind, h.Symbol)
-		v, err := s.val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.Quantity}, at.UTC(), currency.ID)
+		v, err := s.val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, at.UTC(), currency.ID)
 		if err != nil && !errors.Is(err, valuation.ErrNoPrice) {
 			return worth{}, fmt.Errorf("value asset %d: %w", h.AssetID, err)
 		}
-		if err != nil || h.BalanceUnconfirmed {
+		if err != nil || h.BalanceUnconfirmed || h.VestingPartial() {
 			out.complete, partial[kind] = false, true
 		}
 		if err != nil && !h.BalanceUnconfirmed {

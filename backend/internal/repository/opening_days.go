@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // openingDaysSQL is the day each opening of a linked investment account counts
@@ -76,5 +78,19 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 	for i := range rows {
 		rows[i].Day = rows[i].Day.UTC()
 	}
-	return rows, err
+	if len(rows) == 0 {
+		return rows, err
+	}
+	timeline, err := LoadVestingTimeline(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		row := &rows[i]
+		split := timeline.Split(row.Quantity, row.AccountID, row.AssetID,
+			timeline.StockPlan[row.AccountID] && row.Kind == model.AssetKindEquity,
+			row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond), false)
+		row.Quantity = split.CountedQuantity
+	}
+	return rows, nil
 }

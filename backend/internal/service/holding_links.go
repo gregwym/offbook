@@ -24,6 +24,17 @@ type HoldingSource struct {
 	Quantity      *decimal.Decimal `json:"quantity"`
 	Ledger        *decimal.Decimal `json:"ledger"`
 	Parts         json.RawMessage  `json:"parts" gorm:"type:jsonb"`
+	// Vesting evidence from the current report, if any.
+	VestedQuantity   *decimal.Decimal `json:"vested_quantity,omitempty"`
+	UnvestedQuantity *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	UnknownQuantity  *decimal.Decimal `json:"unknown_vesting_quantity,omitempty"`
+	VestedValue      *decimal.Decimal `json:"vested_value,omitempty"`
+	VestingState     string           `json:"vesting_state,omitempty"`
+	VestingReason    string           `json:"vesting_reason,omitempty"`
+	StockPlan        bool             `json:"stock_plan,omitempty"`
+	// Last confirmed split when this report lacks a complete state.
+	LastVestedQuantity *decimal.Decimal `json:"last_vested_quantity,omitempty"`
+	LastVestingAsOf    *time.Time       `json:"last_vesting_as_of,omitempty"`
 }
 
 // Only the owner web page exposes the breakdown and editing handles.
@@ -43,12 +54,19 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 	}
 	err := s.db.WithContext(ctx).Raw(`
  SELECT h.id,h.symbol,h.security_name,h.as_of,CASE WHEN NOT h.ambiguous THEN h.source_asset_id END AS automatic_id,
- h.chosen_asset_id,h.target_id,h.quantity,h.parts,p.quantity AS ledger
+ h.chosen_asset_id,h.target_id,h.quantity,h.parts,p.quantity AS ledger,
+ h.vested_quantity,h.unvested_quantity,h.unknown_quantity,h.vested_value,h.vesting_state,h.vesting_reason,h.stock_plan,
+ h.confirmed_vested_quantity AS last_vested_quantity,h.confirmed_as_of AS last_vesting_as_of
  FROM (`+repository.HoldingLinksSQL+`) h
  LEFT JOIN positions p ON p.user_id=h.user_id AND p.account_id=h.account_id AND p.asset_id=h.target_id AND p.deleted_at IS NULL
  WHERE h.user_id=? AND h.account_id=? ORDER BY h.symbol,h.id`, userID, accountID).Scan(&rows).Error
 	if err != nil {
 		return nil, err
+	}
+	for i := range rows {
+		if source := &rows[i]; source.VestingState == "" || source.VestingState == model.VestingComplete {
+			source.LastVestedQuantity, source.LastVestingAsOf = nil, nil
+		}
 	}
 	var old []HoldingSource
 	err = s.db.WithContext(ctx).Raw(`SELECT -asset_id AS id,symbol,asset_id AS automatic_id,chosen_asset_id,

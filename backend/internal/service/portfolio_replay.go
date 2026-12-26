@@ -60,6 +60,8 @@ type PortfolioActivity struct {
 	// NetDeposit is how much of it came from outside the portfolio.
 	NetDeposit     decimal.Decimal `json:"net_deposit"`
 	counterAssetID int64
+	// vesting marks the coverage change of vested units, counted at the close.
+	vesting bool
 }
 
 // holdingKey is one asset in one account.
@@ -105,6 +107,10 @@ type replay struct {
 	price func(asset int64, day time.Time) (value decimal.Decimal, ok bool)
 	// now is what the accounts hold at the end, when that is today.
 	now map[holdingKey]decimal.Decimal
+	// mapped marks the holdings of now that add up the reports mapped to them.
+	mapped map[holdingKey]bool
+	// vesting is the evidence timeline of the report's accounts.
+	vesting repository.VestingTimeline
 }
 
 // portfolioDay is the close of a day. Everything but the value adds up from
@@ -127,12 +133,34 @@ type replayed struct {
 	// pricedFrom is the first day of the period with a price, for an asset that
 	// was held before it. The zero day means it has none.
 	pricedFrom map[int64]time.Time
+	// vesting is the split at the last read day of each tracked holding.
+	vesting map[holdingKey]repository.VestingSplit
+}
+
+func (r *replay) dayEnd(day time.Time) time.Time {
+	return day.Add(24*time.Hour - time.Nanosecond)
+}
+
+func (r *replay) stockPlan(key holdingKey) bool {
+	return r.vesting.StockPlan[key.account] && r.assets[key.asset].Kind == model.AssetKindEquity
+}
+
+func (r *replay) tracked(key holdingKey) bool {
+	if r.stockPlan(key) {
+		return true
+	}
+	return r.vesting.Tracked(key.account, key.asset, false) || r.vesting.Tracked(key.account, key.asset, r.mapped[key])
+}
+
+func (r *replay) splitAt(key holdingKey, total decimal.Decimal, day time.Time) repository.VestingSplit {
+	return r.vesting.Split(total, key.account, key.asset, r.stockPlan(key), r.dayEnd(day), r.mapped[key] && day.Equal(r.last))
 }
 
 func (r *replay) run() replayed {
 	out := replayed{
 		holdings: map[holdingKey]*tally{}, units: map[holdingKey]decimal.Decimal{},
 		income: map[time.Time]map[string]decimal.Decimal{}, pricedFrom: map[int64]time.Time{},
+		vesting: map[holdingKey]repository.VestingSplit{},
 	}
 	at := func(key holdingKey) *tally {
 		if out.holdings[key] == nil {
@@ -161,9 +189,18 @@ func (r *replay) run() replayed {
 	})
 	known := map[int64]bool{}
 	total := portfolioDay{day: before, growth: decimal.NewNullDecimal(decimal.NewFromInt(1))}
+	countedPrev := map[holdingKey]decimal.Decimal{}
 	for key, units := range out.units {
+		split := r.splitAt(key, units, before)
+		countedPrev[key] = split.CountedQuantity
 		if units.IsZero() {
 			continue
+		}
+		if split.Incomplete() {
+			total.incomplete = true
+		}
+		if r.tracked(key) {
+			out.vesting[key] = split
 		}
 		price, ok := r.price(key.asset, before)
 		if !ok {
@@ -171,7 +208,10 @@ func (r *replay) run() replayed {
 			continue
 		}
 		known[key.asset] = true
-		at(key).start = units.Mul(price)
+		if split.CountedQuantity.IsZero() {
+			continue
+		}
+		at(key).start = split.CountedQuantity.Mul(price)
 		total.value = total.value.Add(at(key).start)
 	}
 	// Keep a neutral factor internally until there is a comparable base.
@@ -189,7 +229,7 @@ func (r *replay) run() replayed {
 			a.Date, a.Symbol = day.Format(time.DateOnly), r.assets[a.AssetID].Symbol
 			// Only money available at the open belongs in today's base.
 			// The first quote is a change in coverage at the close.
-			open := a.NetDeposit.IsPositive() && a.Kind != ActivityPriced
+			open := a.NetDeposit.IsPositive() && a.Kind != ActivityPriced && !a.vesting
 			if open && a.Kind == ActivityAdded {
 				_, open = r.price(a.AssetID, total.day)
 			}
@@ -199,6 +239,11 @@ func (r *replay) run() replayed {
 				atClose = atClose.Add(a.NetDeposit)
 			}
 			out.activity = append(out.activity, a)
+		}
+		knownBefore := maps.Clone(known)
+		inStart := map[holdingKey]decimal.Decimal{}
+		for key := range out.units {
+			inStart[key] = at(key).in
 		}
 		// From the first price on, a holding counts with what it was worth then.
 		for _, key := range slices.SortedFunc(maps.Keys(out.units), compareKeys) {
@@ -211,10 +256,17 @@ func (r *replay) run() replayed {
 				out.pricedFrom[key.asset] = time.Time{}
 				continue
 			}
-			value := units.Mul(price)
-			at(key).in = at(key).in.Add(value)
+			counted := units
+			if r.tracked(key) {
+				counted = countedPrev[key]
+			}
+			value := counted.Mul(price)
 			out.pricedFrom[key.asset] = day
-			record(PortfolioActivity{Kind: ActivityPriced, AccountID: key.account, AssetID: key.asset, Quantity: units, Value: &value, NetDeposit: value})
+			if value.IsZero() {
+				continue
+			}
+			at(key).in = at(key).in.Add(value)
+			record(PortfolioActivity{Kind: ActivityPriced, AccountID: key.account, AssetID: key.asset, Quantity: counted, Value: &value, NetDeposit: value})
 		}
 		for key, units := range out.units {
 			if _, ok := r.price(key.asset, day); ok && !units.IsZero() {
@@ -240,20 +292,66 @@ func (r *replay) run() replayed {
 				out.pricedFrom[e.AssetID] = time.Time{}
 			}
 		}
+		tradeUnits := map[holdingKey]decimal.Decimal{}
+		tradeMoved := map[holdingKey]decimal.Decimal{}
 		for _, e := range today {
 			partner, isTrade := tradePartner(e, today)
 			switch {
 			case !isTrade:
 				r.single(e, day, at, record, out.income)
 			case e.ID < partner.ID: // Each trade once.
-				r.trade(e, partner, day, at, record)
+				r.trade(e, partner, day, at, record, tradeUnits, tradeMoved)
 			}
 		}
 
+		// Vesting changes the counted units without changing the ledger. The
+		// value of newly vested units enters as coverage, never as gain, and
+		// any difference from what the ledger entries counted is corrected once.
+		incompleteToday := false
+		for key, raw := range out.units {
+			if !r.tracked(key) {
+				continue
+			}
+			split := r.splitAt(key, raw, day)
+			out.vesting[key] = split
+			if split.Incomplete() {
+				incompleteToday = true
+			}
+			countedNow := split.CountedQuantity
+			prev := countedPrev[key]
+			if price, ok := r.price(key.asset, day); ok {
+				desired := countedNow.Mul(price)
+				if knownBefore[key.asset] {
+					// Trades already book their actual proceeds, so only the
+					// vested-unit change the trade does not explain is coverage.
+					desired = tradeMoved[key].Add(countedNow.Sub(prev).Sub(tradeUnits[key]).Mul(price))
+				}
+				existing := at(key).in.Sub(inStart[key])
+				if correction := desired.Sub(existing); !correction.IsZero() {
+					at(key).in = at(key).in.Add(correction)
+					value := correction
+					kind := ActivityAdded
+					if correction.IsNegative() {
+						kind = ActivityAdjustment
+					}
+					record(PortfolioActivity{Kind: kind, AccountID: key.account, AssetID: key.asset,
+						Quantity: countedNow.Sub(prev), Value: &value, NetDeposit: correction, vesting: true})
+				}
+			}
+			countedPrev[key] = countedNow
+		}
+
 		was := total
-		total = portfolioDay{day: day, growth: was.growth, deposits: was.deposits.Add(atOpen).Add(atClose)}
+		total = portfolioDay{day: day, growth: was.growth, deposits: was.deposits.Add(atOpen).Add(atClose), incomplete: incompleteToday}
 		for key, units := range out.units {
 			if units.IsZero() {
+				continue
+			}
+			counted := units
+			if r.tracked(key) {
+				counted = out.vesting[key].CountedQuantity
+			}
+			if counted.IsZero() {
 				continue
 			}
 			price, ok := r.price(key.asset, day)
@@ -261,7 +359,7 @@ func (r *replay) run() replayed {
 				total.incomplete = true
 				continue
 			}
-			total.value = total.value.Add(units.Mul(price))
+			total.value = total.value.Add(counted.Mul(price))
 		}
 		total.gain = total.value.Sub(out.days[0].value).Sub(total.deposits)
 		if total.growth.Valid {
@@ -273,8 +371,14 @@ func (r *replay) run() replayed {
 		appendPoint(total)
 	}
 	for key, units := range out.units {
-		if price, ok := r.price(key.asset, r.last); ok && !units.IsZero() {
-			at(key).end = units.Mul(price)
+		counted := units
+		if r.tracked(key) {
+			split := r.splitAt(key, units, r.last)
+			out.vesting[key] = split
+			counted = split.CountedQuantity
+		}
+		if price, ok := r.price(key.asset, r.last); ok && !counted.IsZero() {
+			at(key).end = counted.Mul(price)
 		}
 	}
 	return out
@@ -375,7 +479,7 @@ func (r *replay) single(e repository.PortfolioEntry, day time.Time, at func(hold
 
 // trade books both sides of a trade at one price. Against a holding without a
 // price the money comes from outside, or leaves.
-func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at func(holdingKey) *tally, record func(PortfolioActivity)) {
+func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at func(holdingKey) *tally, record func(PortfolioActivity), tradeUnits, tradeMoved map[holdingKey]decimal.Decimal) {
 	in, out := e, partner
 	if in.Amount.IsNegative() {
 		in, out = out, in
@@ -403,8 +507,11 @@ func (r *replay) trade(e, partner repository.PortfolioEntry, day time.Time, at f
 			if leg.Amount.IsNegative() {
 				moved = paid.Neg()
 			}
-			t := at(holdingKey{leg.AccountID, leg.AssetID})
+			key := holdingKey{leg.AccountID, leg.AssetID}
+			t := at(key)
 			t.in = t.in.Add(moved)
+			tradeUnits[key] = tradeUnits[key].Add(leg.Amount)
+			tradeMoved[key] = tradeMoved[key].Add(moved)
 			a.NetDeposit = a.NetDeposit.Add(moved)
 		}
 	}

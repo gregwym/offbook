@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,9 +105,19 @@ type RecurringTxnRow struct {
 
 // Holding is what an account holds of one asset, before it is priced.
 type Holding struct {
-	AccountID          int64
-	AssetID            int64
-	Quantity           decimal.Decimal
+	AccountID int64
+	AssetID   int64
+	// Quantity is the reported total, including unvested units. Valuation
+	// includes CountedQuantity only (vested units when VestingTracked).
+	Quantity               decimal.Decimal
+	CountedQuantity        decimal.Decimal
+	UnvestedQuantity       decimal.Decimal
+	UnknownVestingQuantity decimal.Decimal
+	VestingState           string
+	VestingReason          string
+	VestingTracked         bool
+	// Mapped marks a total made of the current reports that map to the asset.
+	Mapped             bool
 	Kind               string
 	Symbol             string
 	BalanceUnconfirmed bool
@@ -242,7 +253,7 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 	condition, value := accounts.where("p.user_id", "p.account_id")
 	var rows []Holding
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT p.account_id, p.asset_id, p.quantity, held.kind, held.symbol,
+		SELECT p.account_id, p.asset_id, p.quantity, p.mapped, held.kind, held.symbol,
 		       `+currentUnconfirmedSQL+` AS balance_unconfirmed,
 		       a.primary_quote_asset_id AS account_currency_id, currency.symbol AS account_currency
 		FROM `+currentPositionsSQL+`
@@ -252,7 +263,41 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 		WHERE p.quantity <> 0 AND `+condition+`
 		ORDER BY held.kind, held.symbol, p.asset_id, p.account_id
 	`, value).Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return rows, err
+	}
+	timeline, err := LoadVestingTimeline(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
+	at := time.Now().UTC()
+	for i := range rows {
+		applyHoldingVesting(&rows[i], timeline, at)
+	}
+	return rows, nil
+}
+
+// applyHoldingVesting fills the valuation split of a holding from its total
+// reported quantity and evidence learned up to the instant.
+func applyHoldingVesting(h *Holding, timeline VestingTimeline, at time.Time) {
+	stockPlan := timeline.StockPlan[h.AccountID] && h.Kind == model.AssetKindEquity
+	split := timeline.Split(h.Quantity, h.AccountID, h.AssetID, stockPlan, at, h.Mapped)
+	h.CountedQuantity, h.UnvestedQuantity, h.UnknownVestingQuantity = split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
+	h.VestingState, h.VestingReason, h.VestingTracked = split.State, split.Reason, split.Tracked
+}
+
+// CountedQuantity is what valuation includes.
+func (h Holding) CountedQuantityValue() decimal.Decimal {
+	if h.VestingTracked {
+		return h.CountedQuantity
+	}
+	return h.Quantity
+}
+
+// VestingPartial is true while some units lack a vesting state.
+func (h Holding) VestingPartial() bool {
+	return h.VestingTracked && (h.UnknownVestingQuantity.IsPositive() ||
+		h.VestingState == model.VestingPartial || h.VestingState == model.VestingUnknown)
 }
 
 // HoldingsAt returns what the accounts held at a past instant, one row per
@@ -350,6 +395,8 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 	condition, value := accounts.where("t.user_id", "t.account_id")
 	args := []any{model.KindOpeningBalance, days, value}
 	positions := trendPositions(open, days, accounts, &args)
+	// Keep accounts separate until vesting is applied: one account's unvested
+	// units must never be deducted from another account's holding.
 	var rows []dayHolding
 	err := r.db.WithContext(ctx).Raw(`
 		WITH balances AS (
@@ -360,16 +407,99 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 			GROUP BY day, t.user_id, t.account_id, t.asset_id
 			HAVING MIN(`+ledgerDaySQL+`) <= day
 		)
-		SELECT p.day, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
-		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed
+		SELECT p.day, p.account_id, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
+		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed, BOOL_OR(p.mapped) AS mapped
 		FROM (`+positions+`) p
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
 		JOIN assets held ON held.id = p.asset_id
-		GROUP BY p.day, p.asset_id, held.kind, held.symbol
+		GROUP BY p.day, p.account_id, p.asset_id, held.kind, held.symbol
 		HAVING SUM(p.quantity) <> 0
-		ORDER BY p.day, held.kind, held.symbol, p.asset_id
+		ORDER BY p.day, p.account_id, p.asset_id
 	`, args...).Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	timeline, err := LoadVestingTimeline(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
+	type dayAsset struct{ day, asset int64 }
+	byKey := map[dayAsset]*dayHolding{}
+	reasons := map[dayAsset][]string{}
+	var order []dayAsset
+	for i := range rows {
+		row := &rows[i]
+		row.Day = row.Day.UTC()
+		applyHoldingVesting(&row.Holding, timeline, row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond))
+		if row.VestingReason != "" {
+			reasons[dayAsset{row.Day.Unix(), row.AssetID}] = append(reasons[dayAsset{row.Day.Unix(), row.AssetID}], row.VestingReason)
+		}
+		k := dayAsset{row.Day.Unix(), row.AssetID}
+		current, ok := byKey[k]
+		if !ok {
+			copyRow := *row
+			copyRow.AccountID = 0
+			byKey[k], order = &copyRow, append(order, k)
+			continue
+		}
+		current.Quantity = current.Quantity.Add(row.Quantity)
+		current.CountedQuantity = current.CountedQuantity.Add(row.CountedQuantity)
+		current.UnvestedQuantity = current.UnvestedQuantity.Add(row.UnvestedQuantity)
+		current.UnknownVestingQuantity = current.UnknownVestingQuantity.Add(row.UnknownVestingQuantity)
+		current.BalanceUnconfirmed = current.BalanceUnconfirmed || row.BalanceUnconfirmed
+		current.VestingTracked = current.VestingTracked || row.VestingTracked
+		switch {
+		case current.VestingState == model.VestingUnknown || row.VestingState == model.VestingUnknown:
+			if row.VestingState != "" {
+				current.VestingState = model.VestingUnknown
+			}
+		case current.VestingState == model.VestingPartial || row.VestingState == model.VestingPartial:
+			if row.VestingState != "" {
+				current.VestingState = model.VestingPartial
+			}
+		case row.VestingState != "":
+			current.VestingState = model.VestingComplete
+		}
+	}
+	out := make([]dayHolding, 0, len(order))
+	for _, k := range order {
+		row := byKey[k]
+		if row.Quantity.IsZero() {
+			continue
+		}
+		if row.VestingTracked {
+			if row.UnknownVestingQuantity.IsPositive() {
+				if row.VestingState != model.VestingUnknown {
+					row.VestingState = model.VestingPartial
+				}
+			}
+			row.VestingReason = strings.Join(uniqueStrings(reasons[k]), "; ")
+		}
+		out = append(out, *row)
+	}
+	slices.SortStableFunc(out, func(a, b dayHolding) int {
+		if !a.Day.Equal(b.Day) {
+			return a.Day.Compare(b.Day)
+		}
+		switch {
+		case a.AssetID < b.AssetID:
+			return -1
+		case a.AssetID > b.AssetID:
+			return 1
+		}
+		return 0
+	})
+	return out, nil
+}
+
+func uniqueStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // RecurringCandidates returns every spending row in the book's history, by

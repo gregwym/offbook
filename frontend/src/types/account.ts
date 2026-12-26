@@ -16,6 +16,15 @@ export type UnpricedAsset = {
   quote?: string
 }
 
+export type HoldingSourcePart = {
+  quantity: string | null
+  reason?: 'duplicate' | 'total' | 'included'
+  vested_quantity?: string
+  vested_value?: string
+  vesting_state?: string
+  vesting_reason?: string
+}
+
 export type HoldingSource = {
   activity_only?: boolean
   activity_units?: string
@@ -28,7 +37,16 @@ export type HoldingSource = {
   target_id: number | null
   quantity: string | null
   ledger: string | null
-  parts: { quantity: string | null; reason?: 'duplicate' | 'total' | 'included' }[]
+  parts: HoldingSourcePart[]
+  vested_quantity?: string
+  unvested_quantity?: string
+  unknown_vesting_quantity?: string
+  vested_value?: string
+  vesting_state?: string
+  vesting_reason?: string
+  stock_plan?: boolean
+  last_vested_quantity?: string
+  last_vesting_as_of?: string
 }
 
 export type Account = {
@@ -100,6 +118,12 @@ export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
   // Present only when the cost of every unit is known.
   cost?: string
   gain?: string
+  // Vesting split of quantity. Absent on ordinary holdings without evidence.
+  vested_quantity?: string
+  unvested_quantity?: string
+  unknown_vesting_quantity?: string
+  vesting_state?: 'complete' | 'partial' | 'unknown'
+  vesting_reason?: string
 }
 
 // SyncStatus mirrors the CHECK constraint in migration 000027 on

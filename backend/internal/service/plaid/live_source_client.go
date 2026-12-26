@@ -19,6 +19,8 @@ type sourceBalances struct {
 
 type sourceAccount struct {
 	ID       string         `json:"account_id"`
+	Type     string         `json:"type,omitempty"`
+	Subtype  string         `json:"subtype,omitempty"`
 	Balances sourceBalances `json:"balances"`
 }
 
@@ -32,6 +34,8 @@ type sourceHolding struct {
 	InstitutionPriceAsOf *string       `json:"institution_price_as_of"`
 	InstitutionPriceTime *string       `json:"institution_price_datetime"`
 	CostBasis            *sourceNumber `json:"cost_basis"`
+	VestedQuantity       *sourceNumber `json:"vested_quantity,omitempty"`
+	VestedValue          *sourceNumber `json:"vested_value,omitempty"`
 }
 
 type sourceHoldingBatch struct {

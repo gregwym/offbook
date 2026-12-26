@@ -187,6 +187,22 @@ type holdingsImport struct {
 	recordStatus bool
 }
 
+func knownStockPlanConnection(item *model.PlaidItem) bool {
+	if item == nil {
+		return false
+	}
+	for _, value := range []*string{item.InstitutionName, item.InstitutionID} {
+		if value != nil && strings.Contains(strings.ToLower(*value), "shareworks") {
+			return true
+		}
+	}
+	return false
+}
+
+func knownStockPlanAccount(item *model.PlaidItem, ref accountRef) bool {
+	return knownStockPlanConnection(item) || strings.Contains(strings.ToLower(ref.InstitutionSlug), "shareworks")
+}
+
 func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, connection itemAccounts) (HoldingsReconcileResult, error) {
 	snapshot, userID, asOf := h.snapshot, item.UserID, h.asOf
 	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
@@ -196,6 +212,33 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		Where("id = (SELECT primary_currency_asset_id FROM users WHERE id = ?)", userID).
 		Pluck("symbol", &primary).Error; err != nil {
 		return result, fmt.Errorf("plaid: load primary currency: %w", err)
+	}
+	accountIDCache := map[string]accountRef{}
+	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
+	cashAliases := make(map[string]int64)
+	var assetConflict bool
+
+	// Resolve the accounts first so stock plan identity is known before rows
+	// are grouped; the same connection may also hold an ordinary brokerage.
+	for _, h := range snapshot.Holdings {
+		if _, ok := accountIDCache[h.PlaidAccountID]; !ok {
+			if ref, err := resolveAccount(ctx, tx, item, h.PlaidAccountID, accountIDCache); err == nil && ref.ID != 0 {
+				accountIDCache[h.PlaidAccountID] = ref
+			}
+		}
+	}
+	for id := range snapshot.PortfolioBalances {
+		if _, ok := accountIDCache[id]; !ok {
+			if ref, err := resolveAccount(ctx, tx, item, id, accountIDCache); err == nil && ref.ID != 0 {
+				accountIDCache[id] = ref
+			}
+		}
+	}
+	for i := range snapshot.Holdings {
+		h := &snapshot.Holdings[i]
+		if snapshot.StockPlanAccounts[h.PlaidAccountID] || knownStockPlanAccount(item, accountIDCache[h.PlaidAccountID]) {
+			h.StockPlanAccount = true
+		}
 	}
 	groups := groupHoldings(snapshot.Holdings, primary)
 	snapshot.Holdings = uniqueReportedHoldings(snapshot.Holdings)
@@ -227,11 +270,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			delete(missing, h.PlaidAccountID)
 		}
 	}
-	accountIDCache := map[string]accountRef{}
-	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
-	cashAliases := make(map[string]int64)
-	var assetConflict bool
-
 	for id := range missing {
 		if connection.open(id) {
 			return result, errors.New("investment holdings missing for a reported balance; retry sync in Linked Institutions")
@@ -396,7 +434,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			groups[k].ambiguous = !confirmed
 		}
 	}
-	if err := storeHoldingLinks(ctx, tx, item, accountIDCache, h.snapshot, groups, securities, assetBySecurity, asOf); err != nil {
+	if err := storeHoldingLinks(ctx, tx, item, accountIDCache, snapshot, groups, securities, assetBySecurity, asOf); err != nil {
 		return result, err
 	}
 	// Neither cash identity is absent. Other securities still reconcile.

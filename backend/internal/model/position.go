@@ -29,6 +29,34 @@ type Position struct {
 	// UnitsDiffer marks a current projection where the bank last reported other
 	// units than the ledger holds, so its cost may belong to those.
 	UnitsDiffer bool `gorm:"->;-:migration" json:"-"`
+	// Vesting split for valuation; the fields are projected at read time and
+	// Quantity remains the reported total.
+	VestingTracked         bool            `gorm:"->;-:migration" json:"-"`
+	VestedQuantity         decimal.Decimal `gorm:"->;-:migration" json:"-"`
+	UnvestedQuantity       decimal.Decimal `gorm:"->;-:migration" json:"-"`
+	UnknownVestingQuantity decimal.Decimal `gorm:"->;-:migration" json:"-"`
+	VestingState           string          `gorm:"->;-:migration" json:"-"`
+	VestingReason          string          `gorm:"->;-:migration" json:"-"`
+	// Mapped marks a total made of the current reports that map to the asset.
+	Mapped bool `gorm:"->;-:migration" json:"-"`
+	// AssetKind is projected with the holding so stock plan identity does not
+	// turn cash or funds into unknown vesting units.
+	AssetKind string `gorm:"->;-:migration" json:"-"`
+}
+
+// CountedQuantity is what valuation includes: vested units for a tracked
+// vesting holding, otherwise the reported total.
+func (p Position) CountedQuantity() decimal.Decimal {
+	if p.VestingTracked {
+		return p.VestedQuantity
+	}
+	return p.Quantity
+}
+
+// VestingPartial is true while some reported units lack a vesting state.
+func (p Position) VestingPartial() bool {
+	return p.VestingTracked && (p.UnknownVestingQuantity.IsPositive() ||
+		p.VestingState == VestingPartial || p.VestingState == VestingUnknown)
 }
 
 func (Position) TableName() string { return "positions" }
