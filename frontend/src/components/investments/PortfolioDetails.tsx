@@ -30,7 +30,7 @@ export function PortfolioDetails({ view, by }: Props) {
   const additions = target.panel === 'deposits' && num(report.net_deposits.other) !== 0
   const name = additions ? 'Net additions' : target.panel === 'holding' && report.holdings.find(h => h.asset_id === target.asset)?.symbol
   return <DetailSheet title={name || titles[target.panel]} onClose={panels.close} size="lg"
-    sub={day ? spanLabel({ from: report.from, to: day }) : spanLabel(report)}
+    sub={report.points.length ? spanLabel({ from: report.from, to: day ?? report.to }) : undefined}
     headerExtra={panels.back && <button className="link mt-2" onClick={panels.back}>← Back</button>}>
     <div className="sheet-body">
       {day && more.loading ? <p role="status">Loading…</p> : day && more.failed

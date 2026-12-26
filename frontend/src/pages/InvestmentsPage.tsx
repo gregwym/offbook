@@ -57,7 +57,15 @@ export function InvestmentsPage() {
           <p className="text-sm text-sub">Balance only · {report.accounts.filter(a => a.visibility === 'balance_only').map(a => a.name).join(', ')}. Holdings and returns below cover only accounts sharing transactions.</p>
         </section>}
         {selected(report).length > 0 && (!report.points.length
-          ? <p className="card card-pad">No shared period of investment history. Try a later date or one account.</p>
+          ? <>
+            <p className="card card-pad">
+              {report.from > report.to
+                ? <>Investment history for this selection starts on {report.from}. Choose a later date. </>
+                : 'No investment history for this selection. '}
+              <button type="button" className="link" onClick={() => panels.open({ panel: 'coverage' })}>See coverage</button>
+            </p>
+            {panels.current?.panel === 'coverage' && <PortfolioDetails view={view} by={by} />}
+          </>
           : <>
             {(report.limited_by.length > 0 || !report.complete) && <button className="note note-warn text-left" onClick={() => panels.open({ panel: 'coverage' })}>
               {report.limited_by.length > 0 && <>Comparing from {report.from}, when records overlap for {report.limited_by.map(id => accountName(report, id)).join(', ')}. </>}

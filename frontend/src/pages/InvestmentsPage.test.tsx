@@ -85,3 +85,38 @@ it('shows a change in price coverage separately from money paid in', async () =>
   expect(details.getByText('Deposits').closest('li')).toHaveTextContent('$5.00')
   expect(details.getByText('Coverage and adjustments').closest('li')).toHaveTextContent('$45.00')
 })
+
+it('shows current holdings when switching from Show sold to an account without sales', async () => {
+  const sold = { ...sample.holdings[0], asset_id: 11, symbol: 'PAST', name: 'Former fund', quantity: '0', value: '0' }
+  server.use(http.get('*/dashboard/portfolio', ({ request }) => {
+    const brokerOnly = new URL(request.url).searchParams.get('account_id') === '1'
+    return HttpResponse.json({ data: { ...sample,
+      accounts: [account, { ...account, account_id: 2, name: 'Retirement', selected: !brokerOnly }],
+      holdings: brokerOnly ? sample.holdings : [...sample.holdings, sold],
+    } })
+  }))
+  renderPage(<InvestmentsPage />, '/investments')
+  const holdings = within(await screen.findByRole('region', { name: 'Holdings' }))
+  fireEvent.click(holdings.getByRole('button', { name: 'Show sold' }))
+  expect(holdings.getByText('PAST')).toBeVisible()
+  expect(holdings.queryByText('ACME')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Investment account'), { target: { value: '1' } })
+  expect(await holdings.findByText('ACME')).toBeVisible()
+  expect(holdings.queryByText('PAST')).toBeNull()
+  expect(holdings.queryByText('No holdings on this date.')).toBeNull()
+})
+
+it('explains coverage before the first record without presenting a reversed date range or zero return', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: {
+    ...sample, from: '2025-04-01', to: '2025-03-31', current: false, limited_by: [1],
+    points: [], holdings: [], income: [], return: null,
+  } })))
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-03-01&to=2025-03-31')
+  expect(await screen.findByText(/2025-04-01/)).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Portfolio value' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'See coverage' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveTextContent('Broker')
+  expect(dialog).toHaveTextContent('Records from 2025-04-01')
+  expect(dialog).not.toHaveTextContent(/Mar(ch)? 31/)
+})

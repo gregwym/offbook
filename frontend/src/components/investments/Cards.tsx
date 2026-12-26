@@ -46,10 +46,12 @@ export function IncomeCard({ view: { report, panels } }: Props) {
 
 export function HoldingsCard({ view: { report, panels } }: Props) {
   const [search, setSearch] = useState('')
-  const [closed, setClosed] = useState(false)
+  const [showSold, setShowSold] = useState(false)
   const [sort, setSort] = useState('value')
   const [asc, setAsc] = useState(false)
-  const rows = (closed ? sold(report) : held(report))
+  const sales = sold(report)
+  const showingSold = showSold && sales.length > 0
+  const rows = (showingSold ? sales : held(report))
     .filter(h => (h.symbol + ' ' + h.name).toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => {
       if (sort === 'value' && (a.value == null || b.value == null)) return Number(a.value == null) - Number(b.value == null)
@@ -66,7 +68,7 @@ export function HoldingsCard({ view: { report, panels } }: Props) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <CardHeader title="Holdings" />
       <div className="flex flex-wrap items-center gap-3">
-        {!!sold(report).length && <button type="button" className="link" onClick={() => setClosed(!closed)}>{closed ? 'Show holdings' : 'Show sold'}</button>}
+        {sales.length > 0 && <button type="button" className="link" onClick={() => setShowSold(!showingSold)}>{showingSold ? 'Show holdings' : 'Show sold'}</button>}
         <input type="search" aria-label="Search holdings" placeholder="Search holdings" className="input input-sm w-48 max-w-full" value={search} onChange={e => setSearch(e.target.value)} />
       </div>
     </div>
@@ -78,7 +80,7 @@ export function HoldingsCard({ view: { report, panels } }: Props) {
     </div>
     {!rows.length && <p className="empty">{search ? 'No matching holdings.' : 'No holdings on this date.'}</p>}
     {rows.map(h => {
-      const gain = h.value == null && !closed ? '—' : <GainAmount amount={h.gain.total} currency={report.currency} />
+      const gain = h.value == null && !showingSold ? '—' : <GainAmount amount={h.gain.total} currency={report.currency} />
       return <button key={h.asset_id} type="button" className={grid + ' w-full border-t border-line py-3 text-sm hover:bg-tint'}
         onClick={() => panels.open({ panel: 'holding', asset: h.asset_id })}>
         <span className="flex min-w-0 items-center gap-2 text-left"><HoldingIcon holding={h} />

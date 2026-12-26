@@ -21,6 +21,13 @@ test('one portfolio combines two accounts and separates money paid in from gain'
     await savePrice({ symbol, kind: 'equity', price, asOf: ago(days) })
   }
   await signIn(page, user.email, user.password)
+  await page.goto('/investments?period=custom&from=' + ago(100) + '&to=' + ago(90))
+  await expect(page.getByText(/Investment history for this selection/)).toContainText(ago(80))
+  await page.getByRole('button', { name: 'See coverage' }).click()
+  const coverage = page.getByRole('dialog')
+  await expect(coverage.getByText('Records from ' + ago(80))).toHaveCount(2)
+  await expectNoClipping(page, 'coverage before the first record')
+  await page.goto('/insights')
   await page.getByRole('link', { name: 'Investments', exact: true }).click()
   const card = page.getByRole('region', { name: 'Portfolio value' })
   await expect(card).toContainText('$43,200')
