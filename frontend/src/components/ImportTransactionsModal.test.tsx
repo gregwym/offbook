@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { ImportTransactionsModal } from './ImportTransactionsModal'
+import type { ImportJob } from '../types/transaction'
+import { hashFileHex } from './import/importFile'
 
 const API = '/api/v1'
 
@@ -611,14 +613,114 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(asked).toEqual([null, null, 'true'])
   })
 
-  it('keeps failed attempts in the history with the reason', async () => {
-    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [], failed: [
-      { ...aiJob({}, 25), preview: undefined, status: 'failed', phase: 'failed', file_name: 'cut.pdf', error_code: 'interrupted', error_message: 'Offbook restarted before this reading finished. Nothing was posted to your ledger.' },
-    ] })))
-    renderModal()
-    expect(await screen.findByText('Could not be read')).toBeVisible()
-    expect(screen.getByText('cut.pdf')).toBeVisible()
-    expect(screen.getByText(/Nothing was posted to your ledger.*Choose the file again/)).toBeVisible()
+  describe('reading a failed file again', () => {
+    const previewed = {
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
+    }
+    const failedJob = (file: string, more: Record<string, unknown> = {}) => ({
+      ...aiJob({}, 25), preview: undefined, status: 'failed', phase: 'failed', file_name: file, error_code: 'incomplete',
+      error_message: 'The provider response was cut off before the statement was complete. Choose the file again only if you intend a new request.', ...more,
+    })
+    const pdf = (name: string, body = name) => new File([body], name, { type: 'application/pdf' })
+    const fileInput = () => screen.getByLabelText<HTMLInputElement>('File', { selector: 'input[type="file"]' })
+    const openOn = (job: object) => render(
+      <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} initialJob={job as ImportJob} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    // Answers with these in turn and counts the requests.
+    const answer = (...jobs: Record<string, unknown>[]) => {
+      const sent = { count: 0 }
+      server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: jobs[sent.count++] })))
+      return sent
+    }
+
+    it('asks for the file when this tab does not have it, and reads it', async () => {
+      const sent = answer(aiJob(previewed, 26))
+      openOn(failedJob('march.pdf', { content_hash: 'f'.repeat(64) }))
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent(/Choose “march.pdf” again.*Offbook does not keep the file/)
+      expect(alert).toHaveTextContent('was cut off before the statement was complete')
+      expect(alert).not.toHaveTextContent(/only if you intend/)
+      expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Send & preview' })).toBeDisabled()
+      // Another file than the one that failed is as good.
+      fireEvent.change(fileInput(), { target: { files: [pdf('march-new.pdf')] } })
+      expect(await screen.findByText(/“march-new.pdf” · 1 KB/)).toBeVisible()
+      expect(sent.count).toBe(0)
+      fireEvent.click(screen.getByRole('button', { name: 'Send & preview' }))
+      expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+      expect(sent.count).toBe(1)
+    })
+
+    it('has the file at hand while the tab stays open, and sends it only after the click', async () => {
+      const file = pdf('april.pdf')
+      const hash = (await hashFileHex(file))!
+      const sent = answer(failedJob('april.pdf', { content_hash: hash }), aiJob(previewed, 27))
+      const first = renderModal()
+      fireEvent.change(fileInput(), { target: { files: [file] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Send & preview' }))
+      // In the same window the file is still chosen.
+      expect(await screen.findByRole('alert')).toHaveTextContent(/“april.pdf” is still here/)
+      expect(screen.getByRole('button', { name: 'Send & preview' })).toBeEnabled()
+      first.unmount()
+
+      openOn(failedJob('april.pdf', { content_hash: hash }))
+      expect(screen.getByRole('alert')).toHaveTextContent(/“april.pdf” is still here/)
+      expect(await screen.findByText(/“april.pdf” · 1 KB/)).toBeVisible()
+      expect(sent.count).toBe(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Send & preview' }))
+      expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+      expect(sent.count).toBe(2)
+    })
+
+    it('starts from the history too', async () => {
+      server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failedJob('may.pdf')] })))
+      renderModal()
+      expect(await screen.findByText('Could not be read')).toBeVisible()
+      expect(screen.getByText('may.pdf')).toBeVisible()
+      expect(screen.getByText(/was cut off before the statement was complete/)).not.toHaveTextContent(/only if you intend/)
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(screen.getByRole('alert')).toHaveTextContent(/Choose “may.pdf” again/)
+      expect(screen.getByRole('button', { name: 'Send & preview' })).toBeVisible()
+    })
+
+    it('takes the same file again, and forgets it with the account', async () => {
+      const second = { ...fx.account1, id: 2, name: 'Second account' }
+      render(<ImportTransactionsModal accounts={[fx.account1, second]} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} />)
+      const input = fileInput()
+      // A browser reports a choice only when the value changes.
+      const cleared = vi.spyOn(input, 'value', 'set')
+      fireEvent.change(input, { target: { files: [pdf('june.pdf')] } })
+      await screen.findByText('Send to this destination')
+      expect(cleared).not.toHaveBeenCalled()
+      fireEvent.click(input)
+      expect(cleared).toHaveBeenLastCalledWith('')
+      cleared.mockClear()
+      fireEvent.change(screen.getByLabelText('Account'), { target: { value: String(second.id) } })
+      expect(cleared).toHaveBeenLastCalledWith('')
+      expect(screen.queryByText('Send to this destination')).toBeNull()
+    })
+
+    it('says so when the chosen file changed on the disk', async () => {
+      const file = pdf('july.pdf')
+      server.use(http.post(`${API}/imports/extract`, () => HttpResponse.error()))
+      renderModal()
+      fireEvent.change(fileInput(), { target: { files: [file] } })
+      await screen.findByText('Send to this destination')
+      vi.spyOn(file, 'slice').mockReturnValue({ arrayBuffer: () => Promise.reject(new DOMException('changed', 'NotReadableError')) } as unknown as Blob)
+      fireEvent.click(screen.getByRole('button', { name: 'Send & preview' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('This file was changed or moved after you chose it. Choose it again.')
+    })
+  })
+
+  it('does not offer CSV buttons while a statement is read', async () => {
+    const reading = { ...aiJob({}, 28), status: 'processing', phase: 'extracting', preview: undefined }
+    server.use(http.get(`${API}/imports/28`, () => HttpResponse.json({ data: reading })))
+    render(<ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} initialJob={reading as ImportJob} onClose={vi.fn()} onImported={vi.fn()} />)
+    expect(await screen.findByRole('list', { name: 'Import progress' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
   })
 
   it('resumes an active preview from history and discards only that preview', async () => {

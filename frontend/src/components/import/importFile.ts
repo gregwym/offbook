@@ -60,19 +60,19 @@ export async function hashFileHex(file: File): Promise<string | null> {
   }
 }
 
+// Failures recorded by earlier versions end with advice that reads as if the
+// same file could not be read again.
+const DISCOURAGES_RETRY = / (Choose the file again only if you intend a new request|Do not click Send again unless you intend to make a new request)\.$/
+
 // jobFailureMessage says why a reading failed and what to do about it.
 export function jobFailureMessage(job: ImportJob): string {
-  const message = job.error_message || 'The reading did not finish. Nothing was posted to your ledger.'
+  const message = (job.error_message || 'The reading did not finish. Nothing was posted to your ledger.').replace(DISCOURAGES_RETRY, '')
   if (isUnreadLocally(job)) return `${message} You can have AI read it instead, or import a CSV export.`
   switch (job.error_code) {
     case 'unauthorized':
       return `${message} Ask an administrator to update the connection in Settings.`
     case 'not_configured':
       return 'Statement extraction is not configured. Ask an instance administrator to choose a connection in Settings.'
-    case 'timeout':
-    case 'unavailable':
-    case 'interrupted':
-      return `${message} No automatic retry was made. Choose the file again to try once more.`
     default:
       return message
   }
@@ -88,6 +88,13 @@ const IMPORT_MESSAGES: Record<string, string> = {
 
 export function importErrMsg(err: unknown): string {
   return (err instanceof ImportError && IMPORT_MESSAGES[err.code ?? '']) || errMsg(err)
+}
+
+// sendErrMsg also names a file that the browser can no longer read, because it
+// was saved again or moved after it was chosen.
+export async function sendErrMsg(err: unknown, file: File): Promise<string> {
+  const readable = err instanceof ImportError || await file.slice(0, 1).arrayBuffer().then(() => true, () => false)
+  return readable ? importErrMsg(err) : 'This file was changed or moved after you chose it. Choose it again.'
 }
 
 // undoErrMsg keeps a refused undo in plain language; the server's message for

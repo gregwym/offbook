@@ -476,7 +476,8 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 }
 
 // A failed reading stays in the account's import list with its reason, and
-// asks for attention until the owner dismisses it.
+// asks for attention until the owner dismisses it. The same file can be read
+// again.
 func TestImportHistory_ListsFailures(t *testing.T) {
 	env := newStatementTestEnv(t)
 	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -517,5 +518,13 @@ func TestImportHistory_ListsFailures(t *testing.T) {
 	}
 	if again := list(); len(again) != 1 || again[0].Code != "incomplete" || again[0].Attention {
 		t.Fatalf("failed after dismissal = %+v, want the reason without attention", again)
+	}
+	code, retryID, _ := env.postExtractJSON(t, "cut.png", syntheticPhoto("cut"), version)
+	if code != http.StatusAccepted || retryID == 0 || retryID == jobID {
+		t.Fatalf("same file again = %d job %d, want a new job after %d", code, retryID, jobID)
+	}
+	env.waitJobDone(t, retryID)
+	if again := list(); len(again) != 2 || again[0].ID != retryID || !again[0].Attention || again[1].Attention {
+		t.Fatalf("failed after the second reading = %+v, want only job %d to ask for attention", again, retryID)
 	}
 }

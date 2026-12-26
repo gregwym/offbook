@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import pg from 'pg'
 import { accountAction } from '../fixtures/accountRow.mjs'
@@ -121,13 +122,22 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     // 2. A reading that fails says so on the account and stays in the history.
     await mock('reset')
     await mock('config', { long: { rows: 15, max_rows: 1 } })
-    await close(await send(page, 'cut-off.pdf', syntheticLongPDF({ pages: 2, rows: 15 })))
+    await close(await send(page, 'cut-off.pdf', syntheticLongPDF({ pages: 1, rows: 15 })))
     await page.goto(`${home}/holdings`)
     await expect(imports).toContainText(/Could not read “cut-off.pdf”.*Nothing was saved/, { timeout: 15_000 })
     await expectNoOverflow(page)
     await shot('4-failed')
     await imports.getByRole('button', { name: 'Try again' }).click()
-    await expect(dialog.getByRole('alert')).toContainText('ended before the statement was complete')
+    // The page was loaded again, so the file is gone. The window asks for it.
+    const alert = dialog.getByRole('alert')
+    const fileBox = dialog.getByLabel('File', { exact: true })
+    const sendButton = dialog.getByRole('button', { name: 'Send & preview' })
+    await expect(alert).toContainText(/Choose “cut-off.pdf” again.*ended before the statement was complete/)
+    await expect(alert).toBeInViewport({ ratio: 1 })
+    await expect(fileBox).toBeInViewport({ ratio: 1 })
+    await expect(sendButton).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeHidden()
+    await expectNoOverflow(page)
     await shot('5-failed-window')
     await dialog.getByRole('heading', { name: 'Could not be read' }).scrollIntoViewIfNeeded()
     await shot('6-history')
@@ -139,16 +149,62 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await expect(dialog.getByRole('heading', { name: 'Could not be read' })).toBeVisible()
     await expect(imports).toBeHidden()
 
+    // The history starts another try. It fails too, with the file at hand.
+    const path = testInfo.outputPath('cut-off.pdf')
+    const statement = syntheticLongPDF({ pages: 1, rows: 15 })
+    await writeFile(path, statement)
+    const choose = async () => {
+      const chooser = page.waitForEvent('filechooser')
+      await fileBox.click()
+      await (await chooser).setFiles(path)
+    }
+    const chosen = () => fileBox.evaluate((input: HTMLInputElement) => input.files?.[0]?.name)
+    await dialog.getByRole('button', { name: 'Try again' }).click()
+    await expect(alert).toContainText('Choose “cut-off.pdf” again')
+    await expect(alert).toBeInViewport({ ratio: 1 })
+    await choose()
+    await sendButton.click()
+    await expect(alert).toContainText('“cut-off.pdf” is still here', { timeout: 15_000 })
+    await expect(sendButton).toBeEnabled()
+    await close(dialog)
+
+    // Try again on the account has it as well, and sends it after the click.
+    await imports.getByRole('button', { name: 'Try again' }).click()
+    await expect(alert).toContainText('“cut-off.pdf” is still here')
+    expect(await chosen()).toBe('cut-off.pdf')
+    await expect(sendButton).toBeEnabled()
+    await expectNoOverflow(page)
+    await shot('7-file-at-hand')
+    await mock('reset')
+    await mock('config', { long: { rows: 15, max_rows: 30 } })
+    expect(await requests()).toBe(0)
+    await sendButton.click()
+    await expect(dialog.getByText('15 rows read')).toBeVisible({ timeout: 20_000 })
+    expect(await requests()).toBe(1)
+    await shot('8-read-again')
+    await dialog.getByRole('button', { name: 'Discard preview' }).click()
+    await expect(dialog.getByText('Preview discarded.')).toBeVisible()
+
+    // A file that was saved again has to be chosen again, under the same name.
+    await writeFile(path, Buffer.concat([statement, Buffer.from('\n')]))
+    await sendButton.click()
+    await expect(alert).toContainText('changed or moved after you chose it')
+    await choose()
+    await expect(alert).toBeHidden()
+    expect(await chosen()).toBe('cut-off.pdf')
+    await expect(sendButton).toBeEnabled()
+    await close(dialog)
+    await expect(imports).toBeHidden()
+
     // 3. An equity plan statement that does not add up is not sent until the
     // owner says so.
     await mock('reset')
     await send(page, 'plan-summary.pdf', syntheticEquityStatementPDF('ACME', '15', '36.000000'))
-    const alert = dialog.getByRole('alert')
     await expect(alert).toContainText(/could not read this equity plan statement on its own.*Nothing was sent to AI/)
     await expect(alert).toBeInViewport({ ratio: 1 })
     expect(await requests()).toBe(0)
     await expectNoOverflow(page)
-    await shot('7-ask-before-ai')
+    await shot('9-ask-before-ai')
     await dialog.getByRole('button', { name: 'Send to AI & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     expect(await requests()).toBe(1)
