@@ -84,7 +84,7 @@ function Holding({ row, settling }: { row: HoldingRow; settling: Settling }) {
         </div>
         <dl aria-label={`${asset.symbol} ledger and report`} className="grid gap-x-4 gap-y-2 @2xl:col-span-3 @2xl:grid-cols-subgrid">
           <Figure label="Reported"><Reported row={row} /></Figure>
-          <Figure label="Ledger on report date" note={<Since total={total} ledger={reported?.ledger} asset={asset} />}>
+          <Figure label="Ledger on report date" note={<>{row.held && `Includes ${quantityText(row.held)} unvested`}<Since total={total} ledger={reported?.ledger} asset={asset} after={row.held != null} /></>}>
             {entered ? <Quantity value={reported?.ledger ?? total.posted} asset={asset} /> : <Unknown>No transactions</Unknown>}
           </Figure>
           <Figure label="Difference" note={row.differs && sideOf(reported!.difference!, asset)}>
@@ -130,15 +130,14 @@ function holdingHint({ asset, total, reported, owned, differs, unknown, cash, ch
     : null
 }
 
-// Reported is the quantity that the ledger is compared with. A ledger usually
-// records owned shares, but one opened from the report holds its whole total.
+// Reported is what the report says is owned, or the whole of it while nobody
+// knows how much that is.
 function Reported({ row: { reported, asset, owned, awards, unknown } }: { row: HoldingRow }) {
   if (!reported) return <Unknown>No report yet</Unknown>
   if (awards.length === 0) return <Quantity value={reported.quantity} asset={asset} />
   const whole = awards.reduce((sum, award) => addDecimal(sum, award.quantity), owned)
-  const compared = reported.difference == null ? owned : addDecimal(reported.ledger, reported.difference)
   const parts = awards.map((award) => `${quantityText(award.quantity)} ${award.status.toLowerCase()}`)
-  if (unknown || !isZero(subDecimal(compared, owned))) {
+  if (unknown) {
     const vested = isZero(owned) ? [] : [`${quantityText(owned)} vested`]
     return <><Quantity value={whole} asset={asset} /><Note>{[...vested, ...parts].join(' · ')}</Note></>
   }

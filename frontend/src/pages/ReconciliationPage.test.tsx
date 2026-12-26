@@ -500,10 +500,10 @@ describe('ReconciliationPage', () => {
       expect(screen.queryByRole('button', { name: /adjustment/ })).toBeNull()
     })
 
-    it('compares the whole total with a ledger that holds it', async () => {
-      show({ totals: [total({ asset_id: 2, posted: '50', reported: reported({ ...vesting, ledger: '50', difference: '0' }) })] })
+    it('names the awards that the ledger holds', async () => {
+      show({ totals: [total({ asset_id: 2, posted: '52', reported: reported({ ...vesting, ledger: '50', difference: '0' }) })] })
       await screen.findByText('Matched')
-      expect(row('ACME')).toHaveTextContent('Reported50 shares35 vested · 15 unvestedLedger on report date50 shares')
+      expect(row('ACME')).toHaveTextContent('Reported35 vested shares50 total · 15 unvestedLedger on report date50 sharesIncludes 15 unvested · Posted today 52 shares')
     })
   })
 })

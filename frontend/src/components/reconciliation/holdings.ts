@@ -1,4 +1,4 @@
-import { isZero } from '../../lib/decimal'
+import { addDecimal, isZero, subDecimal } from '../../lib/decimal'
 import { splitVesting } from '../../lib/vesting'
 import type { LedgerTotal, ReconciliationReport } from '../../types/reconciliation'
 import type { QuantityAsset } from './Quantity'
@@ -16,6 +16,10 @@ export function holdingRow(total: LedgerTotal, asset: QuantityAsset, report: Rec
   const reported = total.reported
   const { owned, awards } = reported ? splitVesting(reported) : { owned: '0', awards: [] }
   const differs = reported?.difference != null && !isZero(reported.difference)
+  const unknown = awards.some((award) => award.status === 'Vesting unknown')
+  // A ledger opened from the whole report holds awards beside the owned units.
+  // The server counts them on the ledger's side.
+  const held = reported?.difference != null && !unknown ? subDecimal(addDecimal(reported.ledger, reported.difference), owned) : '0'
   const cash = asset.kind === 'fiat'
   // The checkpoint that an adjustment can come from. A newer report in parts
   // leaves an older statement its own figures.
@@ -23,7 +27,8 @@ export function holdingRow(total: LedgerTotal, asset: QuantityAsset, report: Rec
   const own = cp && cp.observation_id === reported?.observation_id
   return {
     total, asset, reported, owned, awards, cash,
-    unknown: awards.some((award) => award.status === 'Vesting unknown'),
+    unknown,
+    held: isZero(held) || subDecimal(reported!.ledger, held).startsWith('-') ? undefined : held,
     // Awards alone can set a report apart from the ledger. Nothing is open then.
     checkpoint: own && differs ? cp : undefined,
     earlier: own || !cp?.can_confirm ? undefined : cp,
@@ -33,7 +38,7 @@ export function holdingRow(total: LedgerTotal, asset: QuantityAsset, report: Rec
     differs,
     // Nothing owned, nothing reported and nothing recorded needs no row.
     shown: cash || (reported
-      ? total.entries > 0 || !isZero(owned) || awards.some((award) => award.status === 'Vesting unknown')
+      ? total.entries > 0 || !isZero(owned) || unknown
       : !isZero(total.posted) || !isZero(total.pending)),
   }
 }

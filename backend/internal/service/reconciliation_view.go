@@ -369,7 +369,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			held = &HoldingReport{ObservationID: &cp.ObservationID, Quantity: o.ObservedQuantity, AsOf: cp.AsOf, Source: o.Source,
 				HoldingVestingSummary: trackedVesting(split), Ledger: cp.Ledger}
 			if !cp.CutoffUncertain {
-				held.Difference = vesting.ownedDifference(split, accountID, o.AssetID, o.ObservedQuantity, cp.Ledger)
+				held.Difference = vesting.ownedDifference(split, accountID, o.AssetID, cp.AsOf, o.ObservedQuantity, cp.Ledger)
 				differs = held.Difference != nil && !held.Difference.IsZero()
 			}
 		}
@@ -462,7 +462,7 @@ func (s *ReconciliationService) addHoldingReports(ctx context.Context, account *
 		split := vesting.split(account.ID, h.AssetID, h.Quantity, at)
 		report := &HoldingReport{Quantity: h.Quantity, AsOf: at, Source: "plaid", HoldingVestingSummary: trackedVesting(split), Ledger: newLedgerComparison(rows).through(at)}
 		if len(rows) > 0 || h.Quantity.IsZero() {
-			report.Difference = vesting.ownedDifference(split, account.ID, h.AssetID, h.Quantity, report.Ledger)
+			report.Difference = vesting.ownedDifference(split, account.ID, h.AssetID, at, h.Quantity, report.Ledger)
 		}
 		totals[i].Reported = report
 		if report.Difference != nil && !report.Difference.IsZero() {
@@ -482,13 +482,12 @@ func (s *ReconciliationService) addHoldingReports(ctx context.Context, account *
 type reportedVesting struct {
 	timeline repository.VestingTimeline
 	kinds    map[int64]string
-	// awards is how many units that were not owned the ledger took in with an
-	// opening or adjustment from a report.
-	awards map[repository.VestingKey]decimal.Decimal
+	// entries are the openings and adjustments that came from a report.
+	entries map[repository.VestingKey][]repository.EntryFromReport
 }
 
 func loadReportedVesting(ctx context.Context, db *gorm.DB, accounts repository.AccountSet) (reportedVesting, error) {
-	v := reportedVesting{kinds: map[int64]string{}, awards: map[repository.VestingKey]decimal.Decimal{}}
+	v := reportedVesting{kinds: map[int64]string{}, entries: map[repository.VestingKey][]repository.EntryFromReport{}}
 	timeline, err := repository.LoadVestingTimeline(ctx, db, accounts)
 	if err != nil {
 		return v, fmt.Errorf("vesting: %w", err)
@@ -510,10 +509,7 @@ func loadReportedVesting(ctx context.Context, db *gorm.DB, accounts repository.A
 	}
 	for _, e := range entries {
 		key := repository.VestingKey{AccountID: e.AccountID, AssetID: e.AssetID}
-		split := v.split(e.AccountID, e.AssetID, e.Observed, e.AsOf.UTC())
-		if split.Tracked && e.Amount.IsPositive() {
-			v.awards[key] = decimal.Min(e.Observed.Sub(split.CountedQuantity), v.awards[key].Add(e.Amount))
-		}
+		v.entries[key] = append(v.entries[key], e)
 	}
 	return v, nil
 }
@@ -530,24 +526,49 @@ func trackedVesting(split repository.VestingSplit) *HoldingVestingSummary {
 	return summaryFromSplit(split)
 }
 
-// ownedDifference is what a report says is owned less the ledger. Entries
-// record owned units. Only a report that opened or adjusted the ledger puts
-// awards in it, so the whole total matches only while those cover the awards
-// reported now. It is nil while the owned part is unknown.
-func (v reportedVesting) ownedDifference(split repository.VestingSplit, accountID, assetID int64, quantity, ledger decimal.Decimal) *decimal.Decimal {
+// awardsInLedger is how many units that are not owned the ledger still holds at
+// an instant. Only an opening or adjustment from a report that includes awards
+// puts them there. They leave as they vest, so there are never more of them
+// than any report since then has shown.
+func (v reportedVesting) awardsInLedger(accountID, assetID int64, at time.Time) decimal.Decimal {
+	key := repository.VestingKey{AccountID: accountID, AssetID: assetID}
+	held, records := decimal.Zero, v.timeline.Records[key]
+	vestThrough := func(until time.Time) {
+		for ; len(records) > 0 && !records[0].AsOf.After(until); records = records[1:] {
+			if r := records[0]; r.State == model.VestingComplete && r.Quantity != nil && r.VestedQuantity != nil {
+				held = decimal.Min(held, r.Quantity.Sub(*r.VestedQuantity))
+			}
+		}
+	}
+	for _, e := range v.entries[key] {
+		if e.AsOf.After(at) {
+			break
+		}
+		vestThrough(e.AsOf)
+		split := v.split(accountID, assetID, e.Observed, e.AsOf)
+		held = decimal.Min(e.Observed.Sub(split.CountedQuantity), held.Add(decimal.Max(e.Amount, decimal.Zero)))
+	}
+	vestThrough(at)
+	return held
+}
+
+// ownedDifference is what a report says is owned, with the awards that the
+// ledger still holds, less the ledger. It is nil while the owned part is
+// unknown, unless the ledger holds the whole report.
+func (v reportedVesting) ownedDifference(split repository.VestingSplit, accountID, assetID int64, at time.Time, quantity, ledger decimal.Decimal) *decimal.Decimal {
 	difference := quantity.Sub(ledger)
 	if !split.Tracked {
 		return &difference
 	}
-	awards := quantity.Sub(split.CountedQuantity)
-	recorded := v.awards[repository.VestingKey{AccountID: accountID, AssetID: assetID}]
-	if difference.IsZero() && recorded.GreaterThanOrEqual(awards) {
-		return &difference
-	}
+	awards := split.UnvestedQuantity.Add(split.UnknownQuantity)
+	held := decimal.Min(awards, v.awardsInLedger(accountID, assetID, at))
 	if split.Incomplete() {
+		if difference.IsZero() && held.Equal(awards) {
+			return &difference
+		}
 		return nil
 	}
-	difference = split.CountedQuantity.Sub(ledger)
+	difference = split.CountedQuantity.Add(held).Sub(ledger)
 	return &difference
 }
 
@@ -605,7 +626,7 @@ func (s *ReconciliationService) AttentionSummaries(ctx context.Context, userID i
 	for _, diff := range diffs {
 		// Awards that are not owned are missing from the ledger by design.
 		split := vesting.split(diff.AccountID, diff.AssetID, diff.Observed, diff.AsOf)
-		owned := vesting.ownedDifference(split, diff.AccountID, diff.AssetID, diff.Observed, diff.Observed.Sub(diff.Delta))
+		owned := vesting.ownedDifference(split, diff.AccountID, diff.AssetID, diff.AsOf, diff.Observed, diff.Observed.Sub(diff.Delta))
 		if owned == nil || owned.IsZero() {
 			continue
 		}

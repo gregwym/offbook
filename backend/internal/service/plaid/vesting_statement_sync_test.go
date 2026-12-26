@@ -565,24 +565,45 @@ func TestReconciliationShowsHoldingReportedInParts(t *testing.T) {
 	}
 }
 
-// One reported row does open the ledger, with its whole total. A ledger of only
-// the owned units is right too: no adjustment may add the awards to it.
-func TestReconciliationNeverAddsAwards(t *testing.T) {
-	f := newReportedFixture(t, grantRow(50, 35))
-	_, total := f.report()
-	if got := compares(total); got != "50 35 15, 50 0" || total.Reported.ObservationID == nil {
-		t.Errorf("opened from the report: %s in %+v", got, total.Reported)
+// next makes the bank report the given rows four days later.
+func (f *reportedFixture) next(holdings ...map[string]any) {
+	f.t.Helper()
+	f.at = f.at.AddDate(0, 0, 4)
+	f.setHoldings(holdings...)
+	if err := f.sync(f.at); err != nil {
+		f.t.Fatal(err)
 	}
-	f.enter("-15", f.at.AddDate(0, 0, -5))
+}
+
+// settle confirms the adjustment of the newest report as the page offers it.
+func (f *reportedFixture) settle(report *service.ReconciliationReport) (offered bool, err error) {
+	f.t.Helper()
+	i := slices.IndexFunc(report.Checkpoints, func(cp service.ReconciliationCheckpoint) bool { return cp.AssetID == f.assetID && cp.Latest })
+	if i < 0 {
+		f.t.Fatalf("checkpoints = %+v, want the newest report", report.Checkpoints)
+	}
+	cp := report.Checkpoints[i]
+	accounts := service.NewAccountService(f.db, repository.NewAccountRepository(f.db), repository.NewAssetRepository(f.db), repository.NewPositionRepository(f.db))
+	_, err = accounts.ConfirmDifference(f.t.Context(), f.userID, f.account, service.DifferencePreview{
+		AssetID: f.assetID, ObservationID: cp.ObservationID, Difference: &cp.Difference, Current: &cp.Current,
+	})
+	return cp.CanConfirm, err
+}
+
+// A ledger of only the owned units is right, also when the bank reports them in
+// one row with the awards: no adjustment may add the awards to it.
+func TestReconciliationNeverAddsAwards(t *testing.T) {
+	f := newReportedFixture(t, grantRow(35, 35))
+	f.next(grantRow(50, 35))
 	report, total := f.report()
-	if got := compares(total); got != "50 35 15, 35 0" || report.NeedsAttention {
+	if got := compares(total); got != "50 35 15, 35 0" || report.NeedsAttention || total.Reported.ObservationID == nil {
 		t.Errorf("only owned units: %s, attention %v", got, report.NeedsAttention)
 	}
 	flags, err := f.recon.AttentionSummaries(t.Context(), f.userID)
 	if err != nil || len(flags) != 0 {
 		t.Errorf("attention = %+v %v, want none", flags, err)
 	}
-	f.enter("-5", f.at.AddDate(0, 0, -5))
+	f.enter("-5", f.at.AddDate(0, 0, -2))
 	report, total = f.report()
 	if got := compares(total); got != "50 35 15, 30 5" {
 		t.Errorf("five owned units are missing: %s", got)
@@ -590,54 +611,58 @@ func TestReconciliationNeverAddsAwards(t *testing.T) {
 	if flags, err = f.recon.AttentionSummaries(t.Context(), f.userID); err != nil || flags[f.account].Delta.String() != "5" {
 		t.Errorf("attention = %+v %v, want 5", flags, err)
 	}
-	i := slices.IndexFunc(report.Checkpoints, func(cp service.ReconciliationCheckpoint) bool { return cp.AssetID == f.assetID && cp.Latest })
-	if i < 0 || report.Checkpoints[i].CanConfirm {
-		t.Fatalf("checkpoints = %+v, want one that cannot be confirmed", report.Checkpoints)
-	}
-	cp := report.Checkpoints[i]
-	accounts := service.NewAccountService(f.db, repository.NewAccountRepository(f.db), repository.NewAssetRepository(f.db), repository.NewPositionRepository(f.db))
-	_, err = accounts.ConfirmDifference(t.Context(), f.userID, f.account, service.DifferencePreview{
-		AssetID: f.assetID, ObservationID: cp.ObservationID, Difference: &cp.Difference, Current: &cp.Current,
-	})
-	if !errors.Is(err, service.ErrDifferenceChanged) {
-		t.Errorf("confirm = %v, want it refused", err)
+	if offered, err := f.settle(report); offered || !errors.Is(err, service.ErrDifferenceChanged) {
+		t.Errorf("adjustment offered %v, confirm = %v, want it refused", offered, err)
 	}
 }
 
-// A ledger that equals the whole reported total only matches when a report put
-// those awards in it. Ordinary entries for them are too many owned units.
-func TestReconciliationOnlyOpeningsHoldAwards(t *testing.T) {
+// An opening from one row holds its awards too. They stay out of every later
+// difference until they vest, and ordinary entries never count as awards.
+func TestReconciliationKeepsAwardsOfOpening(t *testing.T) {
+	one := func(quantity, vested int) []map[string]any { return []map[string]any{grantRow(quantity, vested)} }
 	for _, tc := range []struct {
 		name            string
-		opened, vested  int
+		opened          []map[string]any
+		later           [][]map[string]any
 		entered, wanted string
 		attention       string
+		offered         bool
 	}{
-		{"opened with owned units", 35, 35, "15", "50 35 15, 50 -15", "-15"},
-		{"opened with fewer awards", 20, 10, "30", "50 35 15, 50 -15", "-15"},
-		{"opened with the awards", 40, 25, "10", "50 35 15, 50 0", ""},
-		{"opened before vesting was known", 40, -1, "10", "50 35 15, 50 0", ""},
+		{"nothing changed", one(50, 35), nil, "", "50 35 15, 50 0", "", false},
+		{"an owned unit is missing", one(50, 35), [][]map[string]any{one(51, 36)}, "", "51 36 15, 50 1", "1", true},
+		{"an owned unit too many", one(50, 35), [][]map[string]any{one(50, 35)}, "1", "50 35 15, 51 -1", "-1", true},
+		{"awards vested", one(50, 35), [][]map[string]any{one(50, 40)}, "", "50 40 10, 50 0", "", false},
+		{"new awards", one(50, 35), [][]map[string]any{one(60, 35)}, "", "60 35 25, 50 0", "", false},
+		{"new awards after all vested", one(50, 35), [][]map[string]any{one(50, 50), one(60, 50)}, "", "60 50 10, 50 0", "", false},
+		{"opened with owned units", one(35, 35), [][]map[string]any{one(50, 35)}, "15", "50 35 15, 50 -15", "-15", false},
+		{"opened with fewer awards", one(20, 10), [][]map[string]any{one(50, 35)}, "30", "50 35 15, 50 -5", "-5", false},
+		{"opened before vesting was known", one(40, -1), [][]map[string]any{one(50, 35)}, "10", "50 35 15, 50 0", "", false},
+		{"vesting still unknown", one(50, -1), [][]map[string]any{one(51, -1)}, "", "51 0 0, 50 unknown", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newReportedFixture(t, grantRow(tc.opened, tc.vested))
-			f.at = f.at.AddDate(0, 0, 4)
-			f.enter(tc.entered, f.at.AddDate(0, 0, -2))
-			f.setHoldings(grantRow(50, 35))
-			if err := f.sync(f.at); err != nil {
-				t.Fatal(err)
+			f := newReportedFixture(t, tc.opened...)
+			for _, holdings := range tc.later {
+				f.next(holdings...)
+			}
+			if tc.entered != "" {
+				f.enter(tc.entered, f.at.AddDate(0, 0, -2))
 			}
 			report, total := f.report()
 			if got := compares(total); got != tc.wanted || report.NeedsAttention != (tc.attention != "") {
 				t.Errorf("%s, attention %v, want %s", got, report.NeedsAttention, tc.wanted)
 			}
-			for _, cp := range report.Checkpoints {
-				if cp.AssetID == f.assetID && cp.CanConfirm {
-					t.Errorf("%+v offers an adjustment", cp)
-				}
-			}
 			flags, err := f.recon.AttentionSummaries(t.Context(), f.userID)
 			if flag, ok := flags[f.account]; err != nil || ok != (tc.attention != "") || (ok && flag.Delta.String() != tc.attention) {
 				t.Errorf("attention = %+v %v, want %q", flags, err, tc.attention)
+			}
+			offered, err := f.settle(report)
+			if offered != tc.offered || (err == nil) != tc.offered {
+				t.Fatalf("adjustment offered %v, confirm = %v, want %v", offered, err, tc.offered)
+			}
+			if tc.offered {
+				if _, total = f.report(); !total.Reported.Difference.IsZero() {
+					t.Errorf("after the adjustment: %s", compares(total))
+				}
 			}
 		})
 	}
