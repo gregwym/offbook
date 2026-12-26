@@ -1,15 +1,16 @@
 import { isAxiosError } from 'axios'
 import { useCallback, useEffect, useState } from 'react'
-import { deleteCategory, updateCategory } from '../../api/categories'
 import { undoChange } from '../../api/changes'
 import { updateUserSettings } from '../../api/userSettings'
 import {
-  applyOrganize, discardOrganizeRun, dismissSuggestion, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun, startOrganizeRun,
+  applyImprovement, applyOrganize, discardOrganizeRun, dismissImprovement, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun,
+  startOrganizeRun,
 } from '../../api/organize'
 import { decisions, emptyDraft, forget, hasDecisions, leftText, mergeCategory, transactions, type OrganizeDraft, type OrganizeRow } from '../../lib/organize'
 import { clearOrganizeDraft, loadOrganizeDraft, saveOrganizeDraft } from '../../lib/organizeDraft'
+import { improvementTitle } from '../../lib/improvements'
 import { formatUndone } from '../../lib/ruleChanges'
-import type { CategorySuggestion, OrganizeEstimate, OrganizeRun, OrganizeView } from '../../types/organize'
+import type { Improvement, OrganizeEstimate, OrganizeRun, OrganizeView } from '../../types/organize'
 
 export const analysisErrors: Record<string, string> = {
   ANALYSIS_SETTINGS: 'Choose a model and turn on categorization in Settings.',
@@ -44,6 +45,8 @@ export function useOrganize(userId: number, onChange: () => void) {
   const [message, setMessage] = useState('')
   const [failure, setFailure] = useState<{ text: string, retry: () => void }>()
   const [saved, setSaved] = useState<Saved>()
+  // The improvement applied last, which can be undone right here.
+  const [improved, setImproved] = useState<{ text: string, receiptId?: number }>()
   const [estimate, setEstimate] = useState<OrganizeEstimate>()
   const [editing, setEditing] = useState(false)
   const run = view?.run
@@ -81,6 +84,7 @@ export function useOrganize(userId: number, onChange: () => void) {
   function start() {
     setOpen(true)
     setSaved(undefined)
+    setImproved(undefined)
     void attempt('Checking transactions and building choices…', 'load your transactions', load)
   }
 
@@ -171,6 +175,7 @@ export function useOrganize(userId: number, onChange: () => void) {
     change(rest)
     onChange()
     setView(undefined)
+    setImproved(undefined)
     setSaved({
       receiptId: result.receipt_id, count: done.filter(t => !skipped.has(t.id)).length, skipped: skipped.size,
       refused: rows.filter(r => refused.has(r.key)).map(r => ({ merchant: r.group.merchant, reason: refused.get(r.key)! })),
@@ -183,41 +188,47 @@ export function useOrganize(userId: number, onChange: () => void) {
   const undo = (receiptId: number) => attempt('', 'undo the last run', async () => {
     const result = await undoChange(receiptId)
     setSaved(undefined)
+    setImproved(undefined)
     onChange()
     await load()
     setMessage(formatUndone(result))
   })
 
-  // Accepting a category suggestion is an ordinary category edit. It returns
-  // what went wrong, if anything.
-  async function accept(s: CategorySuggestion): Promise<string> {
+  // answer returns what went wrong, if anything. Someone may have changed the
+  // ledger since this list was read; then the list is read again.
+  async function answer(task: string, step: () => Promise<void>): Promise<string> {
     try {
-      if (s.action === 'merge') {
-        await deleteCategory(s.category_id, s.target_id!)
-        change(mergeCategory(draft, s.category_id, s.target_id!))
-      } else {
-        await updateCategory(s.category_id, s.action === 'rename' ? { name: s.proposed_name } : { parent_id: s.proposed_parent_id ?? null })
-      }
+      await step()
     } catch (err) {
-      return explain(err, 'apply this suggestion')
+      const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code : undefined
+      if (code !== 'SUGGESTION_GONE' && code !== 'SUGGESTION_CHANGED') return explain(err, task)
+      setImproved(undefined)
+      if (await attempt('Refreshing…', 'load your transactions', load)) {
+        setMessage(code === 'SUGGESTION_CHANGED'
+          ? 'That suggestion changed, so nothing was applied. Check it and try again.'
+          : 'That suggestion no longer applies, so nothing changed.')
+      }
     }
-    onChange()
-    await attempt('Category updated. Refreshing…', 'load your transactions', load)
     return ''
   }
 
-  async function dismiss(s: CategorySuggestion): Promise<string> {
-    try {
-      await dismissSuggestion(s)
-    } catch (err) {
-      return explain(err, 'dismiss this suggestion')
-    }
-    setView(v => v && { ...v, suggestions: v.suggestions?.filter(other => other !== s) })
-    return ''
-  }
+  const accept = (v: Improvement) => answer('apply this suggestion', async () => {
+    const result = await applyImprovement(v.key, v.version)
+    if (v.kind === 'merge') change(mergeCategory(draft, v.category_id!, v.target_id!))
+    onChange()
+    setImproved({ text: `Done: ${improvementTitle(v)}.`, receiptId: result.receipt_id })
+    await attempt('Refreshing…', 'load your transactions', load)
+  })
+
+  const dismiss = (v: Improvement) => answer('dismiss this suggestion', async () => {
+    await dismissImprovement(v.key)
+    onChange()
+    // Another one may have waited for this answer.
+    await attempt('', 'load your transactions', load)
+  })
 
   return {
-    open, view, run, draft, change, busy, message, failure, saved, estimate, editing,
+    open, view, run, draft, change, busy, message, failure, saved, improved, estimate, editing,
     start, close, analyze, offer, edit: () => setEditing(true), closePanel, savePreferences, pause, discard, decided: hasDecisions(draft), apply, undo, accept, dismiss,
     reviewRest: () => setSaved(undefined),
   }

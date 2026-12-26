@@ -50,6 +50,7 @@ GET /api/v1/me/scope
 GET /api/v1/me/settings
 GET /api/v1/organize
 GET /api/v1/organize/run
+GET /api/v1/organize/suggestions
 GET /api/v1/plaid/items
 GET /api/v1/plaid/items/:item_id/errors
 GET /api/v1/plaid/items/:item_id/relink
@@ -105,6 +106,7 @@ POST /api/v1/organize/apply
 POST /api/v1/organize/estimate
 POST /api/v1/organize/run
 POST /api/v1/organize/run/pause
+POST /api/v1/organize/suggestions/apply
 POST /api/v1/organize/suggestions/dismiss
 POST /api/v1/plaid/errors/:error_id/dismiss
 POST /api/v1/plaid/errors/:error_id/retry

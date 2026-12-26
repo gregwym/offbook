@@ -281,6 +281,15 @@ func (s *BudgetService) measured(ctx context.Context, book repository.Book, on t
 	return budgets, covers, quote, err
 }
 
+// BudgetGroup returns the category whose budget counts c: its parent when c
+// is a subcategory without an active budget of its own, otherwise c itself.
+func BudgetGroup(c model.Category, own bool) int64 {
+	if c.ParentID != nil && !own {
+		return *c.ParentID
+	}
+	return c.ID
+}
+
 // coverage maps each budget's id to the categories whose spending it counts
 // (#596): its own category, plus each direct subcategory of it that has no
 // active budget of its own. A subcategory's spending therefore belongs to at
@@ -299,8 +308,8 @@ func (s *BudgetService) coverage(ctx context.Context, book repository.Book, budg
 	}
 	children := map[int64][]int64{}
 	for _, c := range cats {
-		if c.ParentID != nil && !ownBudget[c.ID] {
-			children[*c.ParentID] = append(children[*c.ParentID], c.ID)
+		if group := BudgetGroup(c, ownBudget[c.ID]); group != c.ID {
+			children[group] = append(children[group], c.ID)
 		}
 	}
 	out := make(map[int64][]int64, len(budgets))

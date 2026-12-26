@@ -6,17 +6,17 @@ import { ConfirmDialog } from '../ConfirmDialog'
 import { ModalShell } from '../ModalShell'
 import { NewCategoryDialog } from '../NewCategoryDialog'
 import { AnalysisStatus, PreferencesPanel } from './Analysis'
-import { CategorySuggestions } from './CategorySuggestions'
 import { Impact } from './Impact'
+import { Improvements } from './Improvements'
 import { NewCategoryEditor } from './NewCategoryEditor'
 import { ReviewTable } from './ReviewTable'
 import { active, savedText, useOrganize } from './useOrganize'
 
 // Opening the organizer only reads. The owner decides when the model is
-// asked. Then: categories (only when a change is suggested), one review list,
-// apply. Each question has one place.
+// asked. Then: suggestions (only when there are any), one review list, apply.
+// Each question has one place.
 const steps = [
-  { name: 'Categories', title: 'Confirm new categories' },
+  { name: 'Suggestions', title: 'Confirm new categories' },
   { name: 'Review', title: 'Review transactions' },
   { name: 'Apply', title: 'Apply changes' },
 ]
@@ -24,9 +24,10 @@ const link = 'link min-h-10'
 const primary = 'btn btn-primary'
 const bar = 'inset flex flex-wrap items-center justify-between gap-2'
 
-export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
-  // Shown on the button, so that open questions are seen without opening it.
-  unsettled?: number
+export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
+  // How many questions and suggestions wait. The button shows it, so that they
+  // are seen without opening it.
+  waiting?: number
   onChange: () => void
   accountName: (id: number) => string | undefined
 }) {
@@ -37,15 +38,15 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   // The row a new category is being added for.
   const [adding, setAdding] = useState<{ key: string, name: string }>()
   const [discarding, setDiscarding] = useState(false)
-  const { view, run, draft, busy, saved } = o
+  const { view, run, draft, busy, saved, improved } = o
 
   const suggested = view && isAdmin ? proposals(view, draft) : []
-  const changes = isAdmin && view?.suggestions || []
+  const improvements = view?.suggestions ?? []
   const rows = view ? rowsFor(view, draft, isAdmin) : []
   const selected = rows.filter(r => r.selected.length)
   const count = selected.reduce((n, r) => n + r.selected.length, 0)
   const problem = view ? draftProblem(suggested, view.options) : ''
-  const first = suggested.length || changes.length ? 0 : 1
+  const first = suggested.length || improvements.length ? 0 : 1
   const current = Math.max(step, first)
   const model = view?.model?.split(' / ').pop() ?? ''
   const working = !!view && !saved && !active(run) && !o.estimate && !o.editing
@@ -59,8 +60,8 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   }
 
   return <>
-    <button type="button" disabled={!!busy} aria-label={`Organize transactions${unsettled > 0 ? ` · ${number(unsettled)}` : ''}`} className="btn" onClick={open}>
-      <Layers size={16} /> Organize{unsettled > 0 && <span className="badge badge-accent -my-1">{number(unsettled)}</span>}
+    <button type="button" disabled={!!busy} aria-label={`Organize transactions${waiting > 0 ? ` · ${number(waiting)}` : ''}`} className="btn" onClick={open}>
+      <Layers size={16} /> Organize{waiting > 0 && <span className="badge badge-accent -my-1">{number(waiting)}</span>}
     </button>
     {o.open && <ModalShell look="full" title="Organize transactions" onClose={o.close}
       headerExtra={reviewing && <ol className="mt-3 flex gap-2 text-xs font-medium">
@@ -90,6 +91,10 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
               onClick={() => { setStep(1); o.reviewRest() }}>Review the rest</button>}
           </div>
         </>}
+        {improved && !saved && <div role="status" className="note flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <span className="min-w-0 break-words">{improved.text}</span>
+          {improved.receiptId && <button type="button" disabled={!!busy} className={link} onClick={() => void o.undo(improved.receiptId!)}>Undo</button>}
+        </div>}
         {!saved && run && opening && <AnalysisStatus run={run} busy={!!busy} onPause={() => void o.pause()}
           onContinue={() => void o.analyze()} onDiscard={() => o.decided ? setDiscarding(true) : void o.discard()} />}
         {(o.estimate || o.editing) && view && <PreferencesPanel model={model} estimate={o.estimate} preferences={view.preferences} rules={view.rules}
@@ -105,8 +110,9 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
             <button type="button" disabled={!!busy} className={link} onClick={() => void o.offer()}>Re-analyze all merchants</button>
           </div>
         </section>}
-        {working && opening && changes.length > 0 && <CategorySuggestions suggestions={changes} onApply={o.accept} onDismiss={o.dismiss} />}
-        {working && !rows.length && !changes.length && <p role="status">Nothing to organize.</p>}
+        {working && opening && improvements.length > 0 && <Improvements list={improvements} options={view.options} busy={!!busy} accountName={accountName}
+          onApply={o.accept} onDismiss={o.dismiss} />}
+        {working && !rows.length && !improvements.length && <p role="status">Nothing to organize.</p>}
         {reviewing && <>
           {(current > 0 || suggested.length > 0) && <h3 className="text-xl font-semibold text-ink">{steps[current].title}</h3>}
           {current === 0 && suggested.map(p => <NewCategoryEditor key={p.key} proposal={p} options={view.options}

@@ -1,4 +1,4 @@
-// Mirrors backend/internal/service/organize (ADR 0043).
+// Mirrors backend/internal/service/organize (ADR 0043, ADR 0054).
 
 export type OrganizeTransaction = {
   id: number
@@ -57,17 +57,45 @@ export type OrganizeRun = {
   updated_at: string
 }
 
-export type CategorySuggestion = {
-  action: 'rename' | 'move' | 'merge'
-  category_id: number
-  proposed_name?: string
-  proposed_parent_id?: number
-  target_id?: number
-  before: string
-  after: string
+export type BudgetMove = {
+  household?: boolean
+  from?: string
+  to?: string
+  // Both had a budget for the same period, so their limits are added together.
+  added?: boolean
+  // Spending already in To moves from From to To.
+  existing?: boolean
+}
+
+// One change to the categories, tags or rules that the ledger gives a reason
+// for (ADR 0054). It is applied or dismissed as a whole.
+export type Improvement = {
+  key: string
+  // Names what it says, so only what the owner saw is applied.
+  version: string
+  kind: 'rename' | 'move' | 'merge' | 'remove' | 'file' | 'rule' | 'merge_tag' | 'remove_tag'
+  subject: string
+  target?: string
   reason: string
-  examples?: string[]
-  usage: { transactions: number }
+  // How many transactions change.
+  count: number
+  // What moves in the spending report. Without it the report stays as it is.
+  impact?: {
+    from: string
+    to: string
+    count: number
+    totals: { currency: string, amount: string }[]
+  }[]
+  // What it does to the owner’s own and household budgets.
+  budget_moves?: BudgetMove[]
+  // What goes along with a category, and other members' transactions in it.
+  rules?: number
+  budgets?: number
+  others?: number
+  // The newest ones it is about. The first `count` of them change.
+  transactions: OrganizeTransaction[]
+  category_id?: number
+  target_id?: number
 }
 
 export type OrganizeView = {
@@ -81,7 +109,7 @@ export type OrganizeView = {
   // The fixed rules every request starts with.
   rules: string
   run: OrganizeRun | null
-  suggestions?: CategorySuggestion[]
+  suggestions?: Improvement[]
 }
 
 export type OrganizeEstimate = {

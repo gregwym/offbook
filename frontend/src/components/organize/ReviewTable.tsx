@@ -9,6 +9,7 @@ import type { OrganizeOption, OrganizeTransaction } from '../../types/organize'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryPicker } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
+import { Entries } from './Entries'
 
 type Shared = {
   options: OrganizeOption[]
@@ -78,7 +79,7 @@ type Line = Shared & { row: OrganizeRow, open: boolean, toggle: () => void }
 const counted = (row: OrganizeRow) => row.selected.length ? row.selected : row.transactions
 
 function TableLine(line: Line) {
-  const { row, open, options, accountName } = line
+  const { row, open, accountName } = line
   const accounts = accountsOf(row, accountName)
   return <Fragment>
     <tr className="*:min-w-0 *:px-3 *:py-2 *:align-middle">
@@ -103,31 +104,13 @@ function TableLine(line: Line) {
       <td><Reason row={row} /></td>
     </tr>
     {open && <tr className="bg-muted/60"><td colSpan={7} className="px-4 py-2">
-      <Transactions {...line} render={(list, box) => <table className="w-full table-fixed text-left text-xs [overflow-wrap:normal]">
-        <colgroup>{['w-8', 'w-20', 'w-40', '', 'w-28', 'w-32', 'w-44'].map((w, i) => <col key={i} className={w} />)}</colgroup>
-        <thead className="table-head">
-          <tr className="*:whitespace-nowrap *:px-2 *:py-1">
-            <th /><th>Date</th><th>Name</th><th>Bank description</th><th className="text-right">Amount</th><th>Account</th><th>Category</th>
-          </tr>
-        </thead>
-        <tbody>
-          {list.map(t => <tr key={t.id} className="border-t border-line *:truncate *:px-2 *:py-1.5">
-            <td>{box(t)}</td>
-            <td className="text-body"><DateDisplay value={t.date} /></td>
-            <td className="font-medium text-ink" title={t.name}>{t.name}</td>
-            <td className="text-sub" title={t.bank_description}>{t.bank_description || '—'}</td>
-            <td className="text-right"><AmountDisplay amount={t.amount} currency={t.currency} inflow /></td>
-            <td className="text-body">{accountName(t.account_id) ?? `#${t.account_id}`}</td>
-            <td><span className="inline-block max-w-full truncate rounded border border-stroke px-1.5 py-0.5 text-body">{categoryPath(options, t.category_id)}</span></td>
-          </tr>)}
-        </tbody>
-      </table>} />
+      <Transactions {...line} wide />
     </td></tr>}
   </Fragment>
 }
 
 function CardLine(line: Line) {
-  const { row, open, options, accountName } = line
+  const { row, open } = line
   return <div className="space-y-1.5 p-3">
     <div className="flex min-w-0 items-center gap-2"><PickBox {...line} /><Opener {...line} /><Merchant {...line} /></div>
     <div className="whitespace-nowrap pl-6 text-sm text-body">
@@ -137,18 +120,7 @@ function CardLine(line: Line) {
     <div className="min-w-0 pl-6"><Choice {...line} /></div>
     <div className="min-w-0 pl-6"><Reason row={row} /></div>
     {open && <div className="pt-1 pl-6">
-      <Transactions {...line} render={(list, box) => list.map(t => {
-        const details = [t.bank_description, accountName(t.account_id) ?? `#${t.account_id}`, categoryPath(options, t.category_id)].filter(Boolean).join(' · ')
-        return <div key={t.id} className="card mb-1.5 px-2.5 py-1.5">
-          <div className="flex min-w-0 items-center gap-2 text-xs">
-            {box(t)}
-            <span className="shrink-0 whitespace-nowrap text-sub"><DateDisplay value={t.date} /></span>
-            <span className="min-w-0 flex-1 truncate font-medium text-ink">{t.name}</span>
-            <span className="shrink-0 whitespace-nowrap text-right"><AmountDisplay amount={t.amount} currency={t.currency} inflow /></span>
-          </div>
-          <div className="mt-0.5 truncate pl-6 text-[11px] text-sub" title={details}>{details}</div>
-        </div>
-      })} />
+      <Transactions {...line} />
     </div>}
   </div>
 }
@@ -169,18 +141,11 @@ function Merchant({ row, toggle }: Line) {
     className="block min-w-0 max-w-full truncate whitespace-nowrap text-left font-semibold text-ink hover:underline">{row.group.merchant}</button>
 }
 
-// Transactions lists a row's entries, the first ten until asked for all.
-function Transactions({ row, draft, busy, onChange, render }: Line & {
-  render: (list: OrganizeTransaction[], box: (t: OrganizeTransaction) => React.ReactNode) => React.ReactNode
-}) {
-  const [all, setAll] = useState(false)
+function Transactions({ row, draft, busy, options, accountName, onChange, wide = false }: Line & { wide?: boolean }) {
   const picked = new Set(row.selected.map(t => t.id))
-  return <>
-    {render(all ? row.transactions : row.transactions.slice(0, 10), t => <input type="checkbox" className="shrink-0" checked={picked.has(t.id)}
-      disabled={busy || !row.target} aria-label={`Select ${t.name} ${t.id}`} onChange={e => onChange(pick(draft, [t], e.target.checked))} />)}
-    {row.transactions.length > 10 && !all && <button type="button" onClick={() => setAll(true)}
-      className="link text-xs">Show all {number(row.transactions.length)}</button>}
-  </>
+  return <Entries list={row.transactions} options={options} accountName={accountName} wide={wide}
+    box={t => <input type="checkbox" className="shrink-0" checked={picked.has(t.id)}
+      disabled={busy || !row.target} aria-label={`Select ${t.name} ${t.id}`} onChange={e => onChange(pick(draft, [t], e.target.checked))} />} />
 }
 
 // Choice is the row's destination: the suggestion, or what the owner picked.

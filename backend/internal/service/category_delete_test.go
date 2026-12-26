@@ -198,10 +198,9 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		if esp.ParentID == nil || *esp.ParentID != cafes.ID {
 			t.Errorf("Espresso parent = %v, want Cafes", esp.ParentID)
 		}
-		var answerCat int64
-		g.Raw("SELECT category_id FROM classification_answers WHERE user_id = ?", alice).Scan(&answerCat)
-		if answerCat != cafes.ID {
-			t.Errorf("AI answer category = %d, want Cafes", answerCat)
+		answers, err := repository.NewClassificationRepository(g).Answers(ctx, alice, nil)
+		if err != nil || answers["q"].CategoryID == nil || *answers["q"].CategoryID != cafes.ID {
+			t.Errorf("AI answers = %v, want Cafes, err %v", answers, err)
 		}
 
 		// The Coffee budget folds into the Cafes budget for the same period.
@@ -262,10 +261,9 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		if _, err := budgets.Get(ctx, repository.UserOwner(alice), cafesBudget.ID); err == nil {
 			t.Error("Cafes budget still live")
 		}
-		var answers int64
-		g.Raw("SELECT count(*) FROM classification_answers WHERE user_id = ?", alice).Scan(&answers)
-		if answers != 0 {
-			t.Errorf("answers = %d, want 0", answers)
+		answers, err := repository.NewClassificationRepository(g).Answers(ctx, alice, nil)
+		if err != nil || len(answers) != 0 {
+			t.Errorf("answers = %v, want none, err %v", answers, err)
 		}
 		var esp model.Category
 		g.First(&esp, espresso.ID)

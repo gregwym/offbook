@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 
-// Organize, from suggestions to undo (ADR 0043). The API is a small stateful
+// Organize, from suggestions to undo (ADR 0043, ADR 0054). The API is a small stateful
 // stand-in with synthetic data, so no model is asked and no ledger is needed.
 
 const now = '2026-07-01T00:00:00Z'
@@ -32,10 +32,21 @@ async function serve(page: Page) {
     group('Grand Meridian International Hotel and Conference Center', [3], '-420', { source: 'ai', reason: 'AI did not suggest a category' }),
     group('Happy Paws', [4], '-65', { suggestion: { new: { name: 'Pets' } }, source: 'ai', confidence: .93, reason: 'A veterinary clinic', ready: true }),
   ]
+  const settled = (merchant: string, ids: number[], amount: string, category_id: number) =>
+    entries(merchant, ids, amount).map(t => ({ ...t, category_id, unsettled: false }))
   let suggestions = [
-    { action: 'rename', category_id: 6, proposed_name: 'Trips', before: 'Travel', after: 'Trips', reason: 'Shorter', usage: { transactions: 12 } },
-    { action: 'rename', category_id: 5, proposed_name: 'Food', before: 'Dining', after: 'Food', reason: 'Shorter', usage: { transactions: 9 } },
+    { key: 'merge:6:7', version: 'shown', kind: 'merge', subject: 'Travel › Hotels', target: 'Travel', category_id: 7, target_id: 6, reason: 'Same meaning', count: 2, budgets: 2, budget_moves: [{ household: true, from: 'Travel › Hotels', to: 'Travel', added: true }, { from: 'Travel › Hotels', to: 'Travel' }, { to: 'Travel', existing: true }],
+      impact: [{ from: 'Travel › Hotels', to: 'Travel', count: 2, totals: [{ currency: 'USD', amount: '-260' }] }],
+      transactions: settled('Night Train and Sleeper Reservations Office', [11, 12], '-130', 7) },
+    { key: 'file:x:5', version: 'shown', kind: 'file', subject: 'Harbor Fish Market and Seafood Restaurant of Springfield', target: 'Dining', reason: '8 of 11 transactions are there', count: 3,
+      impact: [{ from: 'Travel', to: 'Dining', count: 2, totals: [{ currency: 'USD', amount: '-48.2' }] },
+        { from: 'Uncategorized', to: 'Dining', count: 1, totals: [{ currency: 'CAD', amount: '-12' }] }],
+      transactions: settled('Harbor Fish Market', [13, 14, 15], '-24.1', 6) },
+    { key: 'rule:y:5', version: 'shown', kind: 'rule', subject: 'Noodle Bar', target: 'Dining', reason: 'You chose this 3 times by hand', count: 0,
+      transactions: settled('Noodle Bar', [16, 17, 18], '-18', 5) },
+    { key: 'unused:9', version: 'shown', kind: 'remove', subject: 'Hobbies', reason: 'Nothing is in it', count: 0, transactions: [] },
   ]
+  const answered: string[] = []
   const reply = (route: Route, data: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
   await page.route('**/api/v1/**', async route => {
     const req = route.request()
@@ -48,6 +59,7 @@ async function serve(page: Page) {
       '/ai/settings': { connections: [], use_cases: [] },
       '/categories': categories, '/accounts': [account],
       '/changes/runs': [], '/changes/21/undo': { restored: 3, kept: 0, kept_categories: 0 },
+      '/organize/suggestions': suggestions,
     }
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {
@@ -56,10 +68,12 @@ async function serve(page: Page) {
         options: categories.map(c => ({ id: c.id, name: c.name, parent_id: c.parent_id ?? undefined, can_parent: !c.parent_id, budget: '' })),
       } })
     }
-    if (path === '/organize/suggestions/dismiss') {
-      const { category_id } = JSON.parse(req.postData()!) as { category_id: number }
-      suggestions = suggestions.filter(s => s.category_id !== category_id)
-      return reply(route, { data: null })
+    if (path.startsWith('/organize/suggestions/')) {
+      const { key, version } = JSON.parse(req.postData()!) as { key: string, version?: string }
+      if (path.endsWith('apply')) expect(version).toBe('shown')
+      answered.push(path.split('/').pop() + ' ' + key)
+      suggestions = suggestions.filter(s => s.key !== key)
+      return reply(route, { data: path.endsWith('apply') ? { receipt_id: 21, updated: 3 } : null })
     }
     if (path === '/organize/apply') {
       const { decisions } = JSON.parse(req.postData()!) as { decisions: Decision[] }
@@ -69,7 +83,7 @@ async function serve(page: Page) {
     }
     return reply(route, { data: req.method() === 'GET' ? [] : {}, total: 0 })
   })
-  return applied
+  return { applied, answered }
 }
 
 async function expectFits(page: Page) {
@@ -82,11 +96,11 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   const errors: string[] = []
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   page.on('pageerror', error => errors.push(String(error)))
-  const applied = await serve(page)
+  const { applied } = await serve(page)
   const dialog = page.getByRole('dialog', { name: 'Organize transactions' })
   const next = dialog.getByRole('button', { name: 'Continue' })
   const hotel = dialog.getByRole('button', { name: /^Category for Grand Meridian/ })
-  const open = async () => page.getByRole('button', { name: 'Organize transactions' }).click()
+  const open = async () => page.getByRole('button', { name: /^Organize transactions/ }).click()
 
   await page.goto('/transactions')
   await open()
@@ -97,11 +111,9 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await expect(dialog.getByText('Sort these.')).toBeVisible()
   await expectFits(page)
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await dialog.getByRole('button', { name: 'Dismiss' }).first().click()
-  await expect(dialog.getByText(/Rename Travel/)).toHaveCount(0)
   await next.click()
   await expect(dialog.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
-  await expect(dialog.getByText(/Rename/)).toHaveCount(0)
+  await expect(dialog.getByRole('article')).toHaveCount(0)
   await expect(dialog.getByText('AI 93%')).toBeVisible()
   await hotel.click()
   await page.getByRole('listbox').getByRole('option', { name: /Hotels/ }).click()
@@ -112,8 +124,6 @@ test('choices survive a reload, everything possible is saved, and it can be undo
 
   await page.reload()
   await open()
-  await expect(dialog.getByText(/Rename Dining/)).toBeVisible()
-  await expect(dialog.getByText(/Rename Travel/)).toHaveCount(0)
   await next.click()
   await expect(hotel).toContainText('Hotels')
   await expect(dialog.getByText('3 merchants · 3 transactions selected')).toBeVisible()
@@ -134,4 +144,36 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await expect(page.getByRole('listbox')).toBeInViewport({ ratio: 0.99 })
   await page.keyboard.press('Escape')
   expect(errors).toEqual([])
+})
+
+test('each suggestion says what it does and is applied, undone or dismissed as a whole', async ({ page }, testInfo) => {
+  const { answered } = await serve(page)
+  const dialog = page.getByRole('dialog', { name: 'Organize transactions' })
+  const line = (name: RegExp) => dialog.getByRole('article', { name })
+  await page.goto('/transactions')
+  await page.getByRole('button', { name: 'Organize transactions · 4' }).click()
+  await expect(dialog.getByRole('article')).toHaveCount(4)
+  await expect(line(/^Merge/)).toContainText('Same meaning · 2 transactions · Moves −$260.00 in reports')
+  await expectFits(page)
+  await expect(line(/^Merge/)).toContainText('Household budget Travel › Hotels → Travel (limits combined)')
+  await expect(line(/^Merge/)).toContainText('Personal budget none → Travel (existing spending)')
+  await page.screenshot({ path: testInfo.outputPath('suggestions.png') })
+
+  await line(/^File/).getByRole('button', { name: /^Show transactions/ }).click()
+  await expect(line(/^File/)).toContainText('Travel → Dining · 2 transactions')
+  await expectFits(page)
+  await page.screenshot({ path: testInfo.outputPath('suggestion-open.png') })
+  await line(/^File/).getByRole('button', { name: 'Apply' }).click()
+  await expect(dialog.getByText(/^Done: File Harbor/)).toBeVisible()
+  await expect(line(/^File/)).toHaveCount(0)
+  await expectFits(page)
+  await page.screenshot({ path: testInfo.outputPath('suggestion-applied.png') })
+  await dialog.getByRole('button', { name: 'Undo' }).click()
+  await expect(dialog.getByText(/3 transactions are back/)).toBeVisible()
+
+  await line(/^Remove/).getByRole('button', { name: 'Dismiss' }).click()
+  await expect(line(/^Remove/)).toHaveCount(0)
+  expect(answered).toEqual(['apply file:x:5', 'dismiss unused:9'])
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Organize transactions · 2' })).toBeVisible()
 })

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md), and undoing a run by [ADR 0050](0050-one-undo.md).
+Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md), undoing a run by [ADR 0050](0050-one-undo.md), and changes to the categories, tags and rules are suggested by [ADR 0054](0054-periodic-improvements.md).
 
 ## Context
 
@@ -19,7 +19,7 @@ Classification had grown two engines: a queue for new transactions and a job for
 
 **Arriving transactions use the same rules.** `Filer` (`internal/service/filing.go`) holds the steps that need no model and no comparison between transactions: a rule, the owner's history and the bank categories it is sure of, transfers included. Bank sync, statement import and Organize all call it, so the source of a transaction never changes how it is filed.
 
-**No review state.** What still needs the owner follows from the category: a transaction without one, or one with a `guess`. A guess is a bank category the bank is not sure of, or an entry that came back from the bank after the owner deleted it. Only these are open questions, and the Transactions page shows their number on the Organize button. Anything the owner chose, by hand or by rule, including leaving it uncategorized, is settled and never asked again, also not when everything is analyzed again.
+**No review state.** What still needs the owner follows from the category: a transaction without one, or one with a `guess`. A guess is a bank category the bank is not sure of, or an entry that came back from the bank after the owner deleted it. Only these are open questions, and the Transactions page shows their number on the Organize button, together with the improvements that wait. Anything the owner chose, by hand or by rule, including leaving it uncategorized, is settled and never asked again, also not when everything is analyzed again.
 
 **The owner's decision is final.** Apply takes `{transactions, category | new category | keep}` and never compares it with the suggestion. It refuses only what cannot be written, such as a category that is gone, names it, and saves the rest as one run that [can be undone](0050-one-undo.md). The browser keeps unfinished choices per transaction, so they survive reloads, failures and different grouping.
 
@@ -31,7 +31,7 @@ Classification had grown two engines: a queue for new transactions and a job for
 
 Transfer is among the categories the model may choose, but such a suggestion waits for the owner, because it takes money out of income and spending, unless the bank says the same or the money is in an investment account. Investment buys and sells are not: those file themselves.
 
-**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories; each is an ordinary category edit. Dismissing one takes it out of the run, so it does not come back until the owner starts a new analysis, which may suggest it again (`TestDismissedCategoryChangeIsGone`).
+**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories. They are listed with the [other improvements](0054-periodic-improvements.md), and a dismissed one stays away (`TestDismissedCategoryChangeIsGone`).
 
 ## Alternatives
 

@@ -6,6 +6,7 @@
 package organize
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -35,6 +36,7 @@ type Config struct {
 type Service struct {
 	db      *gorm.DB
 	runs    repository.ClassificationRepository
+	reviews repository.SuggestionRepository
 	target  service.TargetSource
 	factory service.CategorizerFactory
 	Config
@@ -45,9 +47,16 @@ type Service struct {
 
 func New(db *gorm.DB, target service.TargetSource, factory service.CategorizerFactory, cfg Config) *Service {
 	return &Service{
-		db: db, runs: repository.NewClassificationRepository(db), target: target, factory: factory, Config: cfg,
+		db: db, runs: repository.NewClassificationRepository(db), reviews: repository.NewSuggestionRepository(db), target: target, factory: factory, Config: cfg,
 		now: time.Now, pause: sleep,
 	}
+}
+
+// within is the service inside a database transaction.
+func (s *Service) within(tx *gorm.DB) *Service {
+	in := *s
+	in.db, in.runs, in.reviews = tx, repository.NewClassificationRepository(tx), repository.NewSuggestionRepository(tx)
+	return &in
 }
 
 func sleep(ctx context.Context, d time.Duration) {
@@ -134,7 +143,7 @@ type View struct {
 	Preferences string                   `json:"preferences"`
 	Rules       string                   `json:"rules"`
 	Run         *model.ClassificationRun `json:"run"`
-	Suggestions []CategorySuggestion     `json:"suggestions,omitempty"`
+	Suggestions []Improvement            `json:"suggestions,omitempty"`
 }
 
 // View builds the current decisions. It never writes and never asks the
@@ -155,27 +164,40 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 	if b.target != nil {
 		out.Model = b.target.Provider + " / " + b.target.Model
 	}
-	budgets, err := repository.NewBudgetRepository(s.db).List(ctx, repository.UserOwner(uid))
+	budgets, err := s.budgets(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	budgeted := map[int64]bool{}
-	for _, v := range budgets {
-		budgeted[v.CategoryID] = budgeted[v.CategoryID] || v.IsActive
-	}
 	for _, c := range b.cats.order {
-		o := Option{ID: c.ID, Name: c.Name, ParentID: c.ParentID, CanParent: b.cats.canParent(c.ID)}
-		if budgeted[c.ID] {
-			o.Budget = c.Name
-		} else if c.ParentID != nil && budgeted[*c.ParentID] {
-			o.Budget = b.cats.byID[*c.ParentID].Name
-		}
-		out.Options = append(out.Options, o)
+		out.Options = append(out.Options, Option{
+			ID: c.ID, Name: c.Name, ParentID: c.ParentID, CanParent: b.cats.canParent(c.ID), Budget: budgets.of(c),
+		})
 	}
-	if run != nil {
-		out.Suggestions, err = s.suggestions(ctx, uid, run)
-	}
+	out.Suggestions, err = s.improvements(ctx, b)
 	return out, err
+}
+
+// budgeted are the names of the categories with an active budget.
+type budgeted map[int64]string
+
+func (s *Service) budgets(ctx context.Context, b *book) (budgeted, error) {
+	list, err := repository.NewBudgetRepository(s.db).List(ctx, repository.UserOwner(b.uid))
+	if err != nil {
+		return nil, err
+	}
+	out := budgeted{}
+	for _, v := range list {
+		if v.IsActive {
+			out[v.CategoryID] = b.cats.byID[v.CategoryID].Name
+		}
+	}
+	return out, nil
+}
+
+// of names the budget that counts a category: its own, or that of the
+// category above it.
+func (v budgeted) of(c model.Category) string {
+	return cmp.Or(v[c.ID], v[value(c.ParentID)])
 }
 
 func (s *Service) preferences(ctx context.Context, uid int64) (string, error) {

@@ -31,19 +31,20 @@ func OpenReceipt(ctx context.Context, tx *gorm.DB, r *model.ChangeReceipt) error
 	return tx.Exec(`SELECT set_config('timezone', 'UTC', TRUE), set_config('offbook.receipt_id', ?, TRUE)`, strconv.FormatInt(r.ID, 10)).Error
 }
 
-// CloseReceipt ends it and counts the entries that changed. When there are none
-// it takes the receipt away, so there is nothing to undo.
+// CloseReceipt ends it and counts the entries that changed. When nothing at all
+// changed it takes the receipt away, so there is nothing to undo.
 func CloseReceipt(ctx context.Context, tx *gorm.DB, r *model.ChangeReceipt) (int, error) {
 	tx = tx.WithContext(ctx)
 	if err := tx.Exec(`SELECT set_config('offbook.receipt_id', '', TRUE)`).Error; err != nil {
 		return 0, err
 	}
-	var changed int
-	if err := tx.Raw(`SELECT count(DISTINCT row_id) FROM record_changes WHERE receipt_id = ? AND table_name = 'transactions'`, r.ID).Scan(&changed).Error; err != nil {
+	var changed struct{ Entries, Rows int }
+	if err := tx.Raw(`SELECT count(DISTINCT row_id) FILTER (WHERE table_name = 'transactions') AS entries, count(*) AS rows
+		FROM record_changes WHERE receipt_id = ?`, r.ID).Scan(&changed).Error; err != nil {
 		return 0, err
 	}
-	if changed > 0 {
-		return changed, nil
+	if changed.Rows > 0 {
+		return changed.Entries, nil
 	}
 	err := tx.Delete(r).Error
 	r.ID = 0

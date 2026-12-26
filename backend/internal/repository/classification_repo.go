@@ -66,16 +66,6 @@ func (r ClassificationRepository) UpdateRun(ctx context.Context, id int64, state
 	return res.RowsAffected == 1, res.Error
 }
 
-// DropSuggestion takes the changes suggested for a category out of the owner's
-// run, in one statement so two tabs cannot undo each other.
-func (r ClassificationRepository) DropSuggestion(ctx context.Context, uid, categoryID int64) error {
-	return r.db.WithContext(ctx).Exec(`UPDATE classification_runs SET suggestions = (
-			SELECT COALESCE(jsonb_agg(s ORDER BY n), '[]') FROM jsonb_array_elements(suggestions) WITH ORDINALITY AS kept (s, n)
-			WHERE s->>'category_slug' <> (SELECT slug FROM categories WHERE id = ?))
-		WHERE user_id = ? AND trigger = ? AND jsonb_typeof(suggestions) = 'array'
-			AND EXISTS (SELECT 1 FROM categories WHERE id = ?)`, categoryID, uid, model.ClassifyOwner, categoryID).Error
-}
-
 // DeleteOwnerRun discards the owner's run together with its answers.
 func (r ClassificationRepository) DeleteOwnerRun(ctx context.Context, uid int64) error {
 	return r.db.WithContext(ctx).Where("user_id = ? AND trigger = ?", uid, model.ClassifyOwner).
@@ -91,7 +81,8 @@ func (r ClassificationRepository) AutoCallsSince(ctx context.Context, since time
 }
 
 // Answers returns the user's answers by question, only those saved at or
-// after since when it is set.
+// after since when it is set. One that names a merged category stands for the
+// one it went into, and one that names a deleted category no longer counts.
 func (r ClassificationRepository) Answers(ctx context.Context, uid int64, since *time.Time) (map[string]model.ClassificationAnswer, error) {
 	q := r.db.WithContext(ctx).Where("user_id = ?", uid)
 	if since != nil {
@@ -101,8 +92,19 @@ func (r ClassificationRepository) Answers(ctx context.Context, uid int64, since 
 	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	live, err := Successors(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
 	out := make(map[string]model.ClassificationAnswer, len(rows))
 	for _, a := range rows {
+		if a.CategoryID != nil {
+			id, ok := live[*a.CategoryID]
+			if !ok {
+				continue
+			}
+			a.CategoryID = &id
+		}
 		out[a.Question] = a
 	}
 	return out, nil

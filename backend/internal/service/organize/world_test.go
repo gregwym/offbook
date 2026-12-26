@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
+	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/records"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -234,6 +235,6 @@ func (w *world) apply(decisions ...Decision) *Applied {
 
 func (w *world) undo(receipt int64) {
 	w.Helper()
-	_, err := records.New(w.db, nil).Undo(w.Context(), w.user, receipt, false)
+	_, err := records.New(w.db, household.NewService(w.db, "").Book).Undo(w.Context(), w.user, receipt, false)
 	w.ok(err)
 }

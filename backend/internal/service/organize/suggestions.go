@@ -3,35 +3,14 @@ package organize
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 
-	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-// CategorySuggestion proposes a change to the category list. It is only
-// shown while accepting it would change something and save.
-type CategorySuggestion struct {
-	Action           string                   `json:"action"` // rename, move or merge
-	CategoryID       int64                    `json:"category_id"`
-	ProposedName     string                   `json:"proposed_name,omitempty"`
-	ProposedParentID *int64                   `json:"proposed_parent_id,omitempty"`
-	TargetID         int64                    `json:"target_id,omitempty"`
-	Before           string                   `json:"before"`
-	After            string                   `json:"after"`
-	Reason           string                   `json:"reason"`
-	Examples         []string                 `json:"examples,omitempty"`
-	Usage            repository.CategoryUsage `json:"usage"`
-}
-
-const (
-	maxOutcomes    = 120
-	maxSuggestions = 20
-)
+const maxOutcomes = 120
 
 // categoryUse is what the owner keeps in a category.
 type categoryUse struct {
@@ -57,11 +36,11 @@ func (s *Service) categoryUse(ctx context.Context, uid int64) (map[int64]categor
 
 // reviewInput describes the category list, how it is used and what the run
 // suggests to do with it.
-func (s *Service) reviewInput(ctx context.Context, b *book) (categorization.CategoryReviewInput, map[int64]categoryUse, error) {
+func (s *Service) reviewInput(ctx context.Context, b *book) (categorization.CategoryReviewInput, error) {
 	var input categorization.CategoryReviewInput
 	use, err := s.categoryUse(ctx, b.uid)
 	if err != nil {
-		return input, nil, err
+		return input, err
 	}
 	for _, c := range b.cats.order {
 		u := use[c.ID]
@@ -98,7 +77,7 @@ func (s *Service) reviewInput(ctx context.Context, b *book) (categorization.Cate
 			strings.Compare(x.Proposed, y.Proposed), strings.Compare(x.Reason, y.Reason))
 	})
 	input.Outcomes = input.Outcomes[:min(len(input.Outcomes), maxOutcomes)]
-	return input, use, nil
+	return input, nil
 }
 
 // name is how a suggestion reads.
@@ -110,82 +89,6 @@ func (b *book) name(s suggestion) string {
 		return parent + " › " + s.name
 	}
 	return s.name
-}
-
-// suggestions reads the run's saved proposals against today's categories.
-func (s *Service) suggestions(ctx context.Context, uid int64, run *model.ClassificationRun) ([]CategorySuggestion, error) {
-	var found []categorization.CategoryReviewSuggestion
-	if run.Suggestions == nil || json.Unmarshal([]byte(*run.Suggestions), &found) != nil || len(found) == 0 {
-		return nil, nil
-	}
-	list, err := repository.NewCategoryRepository(s.db).List(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	use, err := s.categoryUse(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	all := service.NewCategoryCatalog(list)
-	bySlug := newCategories(list).bySlug
-	seen := map[int64]bool{}
-	var out []CategorySuggestion
-	for _, f := range found {
-		id := bySlug[f.CategorySlug]
-		u := use[id]
-		if id == 0 || seen[id] || f.Confidence < s.Threshold || u.CategoryUsage == (repository.CategoryUsage{}) || len(out) == maxSuggestions {
-			continue
-		}
-		v := CategorySuggestion{
-			Action: f.Action, CategoryID: id, Before: all.Path(all[id]), Reason: sanitizeReason(f.Reason), Examples: u.examples, Usage: u.CategoryUsage,
-		}
-		if !v.settle(all, f, bySlug) {
-			continue
-		}
-		seen[id] = true
-		out = append(out, v)
-	}
-	return out, nil
-}
-
-// Dismiss drops the change suggested for a category from the owner's run. A new
-// analysis may suggest one again.
-func (s *Service) Dismiss(ctx context.Context, uid, categoryID int64) error {
-	return s.runs.DropSuggestion(ctx, uid, categoryID)
-}
-
-// settle works out what accepting the suggestion changes. It reports false
-// when that is nothing, or would not save.
-func (v *CategorySuggestion) settle(all service.CategoryCatalog, f categorization.CategoryReviewSuggestion, bySlug map[string]int64) bool {
-	after := all[v.CategoryID]
-	switch v.Action {
-	case "rename":
-		name, err := all.CheckUpdate(after.ID, f.NewName, after.ParentID)
-		if err != nil {
-			return false
-		}
-		after.Name, v.ProposedName = name, name
-	case "move":
-		after.ParentID = nil
-		if f.NewParentSlug != "" {
-			parent := bySlug[f.NewParentSlug]
-			after.ParentID = &parent
-		}
-		if _, err := all.CheckUpdate(after.ID, after.Name, after.ParentID); err != nil {
-			return false
-		}
-		v.ProposedParentID = after.ParentID
-	case "merge":
-		v.TargetID = bySlug[f.TargetSlug]
-		if v.TargetID == 0 || all.CheckRemoval(after.ID, &v.TargetID) != nil {
-			return false
-		}
-		after = all[v.TargetID]
-	default:
-		return false
-	}
-	v.After = all.Path(after)
-	return !strings.EqualFold(v.Before, v.After)
 }
 
 func sanitizeReason(s string) string {

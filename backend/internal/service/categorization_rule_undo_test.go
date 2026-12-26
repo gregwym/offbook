@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/records"
 )
@@ -165,14 +166,21 @@ func TestCategorizationRuleService_Undo(t *testing.T) {
 				t.Errorf("undoable %v; want %v", got, want)
 			}
 		}
-		bulk := model.ChangeReceipt{UserID: f.userID, Origin: model.OriginBulkEdit, OperationHash: make([]byte, 32), RequestDigest: make([]byte, 32)}
-		if err := f.g.Create(&bulk).Error; err != nil {
+		bulk := model.ChangeReceipt{UserID: f.userID, Origin: model.OriginBulkEdit}
+		if err := f.g.Transaction(func(tx *gorm.DB) error {
+			if err := repository.OpenReceipt(ctx, tx, &bulk); err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Transaction{}).Where("id = ?", theirs.ID).Update("notes", "by hand").Error; err != nil {
+				return err
+			}
+			_, err := repository.CloseReceipt(ctx, tx, &bulk)
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		undoable(bulk.ID, second.ReceiptID, first.ReceiptID)
-		if err := f.g.Delete(&bulk).Error; err != nil {
-			t.Fatal(err)
-		}
+		undo(t, f.g, f.userID, bulk.ID)
 		undo(t, f.g, f.userID, first.ReceiptID)
 		if load(mine.ID).CategoryID != nil || load(theirs.ID).CategoryID == nil {
 			t.Error("only the rows of the older run come back")

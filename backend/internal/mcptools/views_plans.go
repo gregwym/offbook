@@ -52,6 +52,13 @@ func (src Sources) planViews() []View {
 			}
 			return page(v.Groups, in, nil)
 		}),
+		view("improvements", "Changes to categories, tags and rules that the ledger gives a reason for, as Organize offers them. Offbook looks for new ones once a week.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
+			list, err := src.Organize.Improvements(ctx, userID)
+			if err != nil {
+				return Result{}, err
+			}
+			return page(list, in, nil)
+		}),
 		report(src, "budgets", "Budgets.", func(ctx context.Context, book repository.Book, _ scope) ([]model.Budget, error) {
 			return src.Budgets.List(ctx, book.Plans)
 		}),

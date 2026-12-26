@@ -8,6 +8,7 @@ import {
   type TransactionListFilter,
 } from '../api/transactions'
 import { undoChange } from '../api/changes'
+import { getImprovements } from '../api/organize'
 import type { Undone } from '../types/change'
 import type {
   BulkEditAction,
@@ -39,9 +40,9 @@ type State = {
   setCategory: (id: number, categoryID: number | null) => Promise<void>
   update: (id: number, input: UpdateTransactionInput) => Promise<Transaction>
   remove: (id: number) => Promise<void>
-  // How many transactions of any account nobody is sure about yet, once the
-  // changes under way are saved.
-  countUnsettled: () => Promise<number>
+  // How many answers Organize waits for, once the changes under way are saved:
+  // transactions of any account nobody is sure about yet, and improvements.
+  countWaiting: () => Promise<number>
   // Bulk category / hide edit and its undo (#567). Both reload the page
   // afterwards, since the edit can move rows in or out of the active filter.
   // Errors land in `error` and are rethrown.
@@ -209,9 +210,10 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
     }
   },
 
-  countUnsettled: async () => {
+  countWaiting: async () => {
     while (underWay.size > 0) await Promise.allSettled(underWay)
-    return (await listTransactions({ unsettled: true, limit: 1 })).total
+    const [unsettled, improvements] = await Promise.all([listTransactions({ unsettled: true, limit: 1 }), getImprovements()])
+    return unsettled.total + improvements.length
   },
 
   remove: async (id) => {

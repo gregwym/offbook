@@ -64,7 +64,7 @@ In the frontend, `pages/` put a screen together, `components/<page>/` hold its p
 
 ## How a transaction gets its category
 
-The first source with an answer wins: the category it has, a rule, a bank transfer, how the owner filed the merchant before, a bank category the bank is sure of, a model. Bank sync and imports file what they can as rows arrive, with the same code (`service/filing.go`); Organize goes through it when the owner asks and shows the result for confirmation. A model is only asked what is left, and its answer is kept. See [ADR 0043](ADR/0043-one-classification-flow.md).
+The first source with an answer wins: the category it has, a rule, a bank transfer, how the owner filed the merchant before, a bank category the bank is sure of, a model. Bank sync and imports file what they can as rows arrive, with the same code (`service/filing.go`); Organize goes through it when the owner asks and shows the result for confirmation. A model is only asked what is left, and its answer is kept. See [ADR 0043](ADR/0043-one-classification-flow.md). Once a week Organize also [suggests improvements](ADR/0054-periodic-improvements.md) to the categories, tags and rules.
 
 A transfer is a category and reports leave that category out ([ADR 0036](ADR/0036-transfers-by-category.md)). Categories are shared by the whole instance and administrators edit them ([ADR 0038](ADR/0038-shared-category-catalog.md)).
 

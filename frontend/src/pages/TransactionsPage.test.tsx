@@ -3,6 +3,7 @@ import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
+import { improvement } from '../test/organize'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import type { TransactionListFilter } from '../api/transactions'
@@ -107,8 +108,9 @@ describe('TransactionsPage categories by hand', () => {
     expect(screen.getByText('Pending')).toBeInTheDocument()
   })
 
-  // What the AI is not sure about waits in Organize; the button says how many.
-  it('counts the unsettled transactions on Organize and follows a category picked here', async () => {
+  // What the AI is not sure about and what could be improved waits in
+  // Organize; the button says how many.
+  it('counts what waits in Organize and follows a category picked here', async () => {
     const row = { ...fx.transaction1, id: 72, description: 'OPEN CAFE', category_id: null, categorization_method: null }
     let unsettled = 3
     server.use(
@@ -116,6 +118,7 @@ describe('TransactionsPage categories by hand', () => {
         const count = new URL(request.url).searchParams.get('unsettled') === 'true'
         return HttpResponse.json(count ? { data: [], total: unsettled } : { data: [row], total: 1 })
       }),
+      http.get(`${API}/organize/suggestions`, () => HttpResponse.json({ data: [improvement('rename:1')] })),
       http.patch(`${API}/transactions/72`, async () => {
         await delay(30)
         unsettled = 2
@@ -123,10 +126,10 @@ describe('TransactionsPage categories by hand', () => {
       }),
     )
     renderPage(<TransactionsPage />)
-    expect(await screen.findByRole('button', { name: 'Organize transactions · 3' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Organize transactions · 4' })).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('button', { name: 'Category for OPEN CAFE' })[0])
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Groceries' }))
-    expect(await screen.findByRole('button', { name: 'Organize transactions · 2' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Organize transactions · 3' })).toBeInTheDocument()
     expect(screen.queryByText(/review/i)).toBeNull()
   })
 })
