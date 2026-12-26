@@ -1,4 +1,4 @@
--- ADR 0052: once a week Offbook looks for categories, tags and rules worth
+-- ADR 0054: once a week Offbook looks for categories, tags and rules worth
 -- improving. What it finds follows from the ledger, so only the owner's
 -- answers and what the last look offered are kept.
 CREATE TABLE suggestion_reviews (

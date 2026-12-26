@@ -1,4 +1,4 @@
-# ADR 0052: Suggested improvements come by themselves
+# ADR 0054: Suggested improvements come by themselves
 
 ## Status
 

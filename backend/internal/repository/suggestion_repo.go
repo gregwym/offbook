@@ -12,7 +12,7 @@ import (
 )
 
 // SuggestionRepository keeps what the owner answered to suggested
-// improvements, and reads the evidence for them (ADR 0052).
+// improvements, and reads the evidence for them (ADR 0054).
 type SuggestionRepository struct{ db *gorm.DB }
 
 func NewSuggestionRepository(db *gorm.DB) SuggestionRepository { return SuggestionRepository{db: db} }

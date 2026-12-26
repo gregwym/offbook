@@ -16,7 +16,7 @@ What an assistant changed was kept in `change_receipts` and `record_changes`, wr
 
 **What changed since stays.** An action over many entries is undone for every entry that is still as it left it, and says how many it kept. The edits of an assistant belong together, so one that changed since still stops that undo. An undo is itself a receipt. Undoing twice gives the same answer.
 
-**A category that was replaced is followed.** When the owner merges a category into another one, `categories.replaced_by` says which. An undo that would bring back the old one uses the new one. A merge applied from a [suggestion](0052-periodic-improvements.md) can itself be undone, which brings the category back first.
+**A category that was replaced is followed.** When the owner merges a category into another one, `categories.replaced_by` says which. An undo that would bring back the old one uses the new one. A merge applied from a [suggestion](0054-periodic-improvements.md) can itself be undone, which brings the category back first.
 
 **Undoing an import stays separate.** It also has to restore balance reports and starting dates, and to say which other statement must be undone first.
 

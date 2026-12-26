@@ -6,7 +6,7 @@ import (
 )
 
 // SuggestionReview is where the weekly look for improvements stands for one
-// user (ADR 0052). The suggestions themselves follow from the ledger.
+// user (ADR 0054). The suggestions themselves follow from the ledger.
 type SuggestionReview struct {
 	UserID    int64      `gorm:"primaryKey"`
 	CheckedAt *time.Time `gorm:""`

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 
-// Organize, from suggestions to undo (ADR 0043, ADR 0052). The API is a small stateful
+// Organize, from suggestions to undo (ADR 0043, ADR 0054). The API is a small stateful
 // stand-in with synthetic data, so no model is asked and no ledger is needed.
 
 const now = '2026-07-01T00:00:00Z'

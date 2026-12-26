@@ -1,7 +1,7 @@
 import type { Improvement } from '../types/organize'
 import { addDecimal } from './decimal'
 
-// Words for improvements to the categories, tags and rules (ADR 0052).
+// Words for improvements to the categories, tags and rules (ADR 0054).
 
 // improvementTitle says what changes.
 export function improvementTitle({ kind, subject, target }: Improvement): string {

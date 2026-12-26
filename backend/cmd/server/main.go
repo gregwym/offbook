@@ -142,7 +142,7 @@ func main() {
 	})
 	go organizer.Work(schedulerCtx)
 
-	// improvements (ADR 0052): looks once a week for categories, tags and rules
+	// improvements (ADR 0054): looks once a week for categories, tags and rules
 	// worth changing. The database knows when the last look was, so this daily
 	// pass mostly finds nobody due and a restart brings nothing forward.
 	runner.Register(jobs.Job{

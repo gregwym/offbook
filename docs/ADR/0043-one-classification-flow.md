@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md), undoing a run by [ADR 0050](0050-one-undo.md), and changes to the categories, tags and rules are suggested by [ADR 0052](0052-periodic-improvements.md).
+Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md), undoing a run by [ADR 0050](0050-one-undo.md), and changes to the categories, tags and rules are suggested by [ADR 0054](0054-periodic-improvements.md).
 
 ## Context
 
@@ -31,7 +31,7 @@ Classification had grown two engines: a queue for new transactions and a job for
 
 Transfer is among the categories the model may choose, but such a suggestion waits for the owner, because it takes money out of income and spending, unless the bank says the same or the money is in an investment account. Investment buys and sells are not: those file themselves.
 
-**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories. They are listed with the [other improvements](0052-periodic-improvements.md), and a dismissed one stays away (`TestDismissedCategoryChangeIsGone`).
+**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories. They are listed with the [other improvements](0054-periodic-improvements.md), and a dismissed one stays away (`TestDismissedCategoryChangeIsGone`).
 
 ## Alternatives
 

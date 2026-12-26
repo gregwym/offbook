@@ -1,4 +1,4 @@
-// Mirrors backend/internal/service/organize (ADR 0043, ADR 0052).
+// Mirrors backend/internal/service/organize (ADR 0043, ADR 0054).
 
 export type OrganizeTransaction = {
   id: number
@@ -68,7 +68,7 @@ export type BudgetMove = {
 }
 
 // One change to the categories, tags or rules that the ledger gives a reason
-// for (ADR 0052). It is applied or dismissed as a whole.
+// for (ADR 0054). It is applied or dismissed as a whole.
 export type Improvement = {
   key: string
   // Names what it says, so only what the owner saw is applied.

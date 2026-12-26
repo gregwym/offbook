@@ -47,7 +47,7 @@ var (
 )
 
 // Improvement is one change to the categories, tags or rules that the ledger
-// gives a reason for (ADR 0052). It is worked out from the ledger every time,
+// gives a reason for (ADR 0054). It is worked out from the ledger every time,
 // so it is gone once it is done or no longer true.
 type Improvement struct {
 	// Key names the same suggestion from one look to the next.
