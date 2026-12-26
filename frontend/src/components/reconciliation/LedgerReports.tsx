@@ -71,7 +71,7 @@ function Holding({ row, settling }: { row: HoldingRow; settling: Settling }) {
   const entered = total.entries > 0 || row.cash
   const hint = reported && holdingHint(row)
   return (
-    <li className="border-t border-line py-4 wrap-anywhere">
+    <li className="border-t border-line py-4 wrap-anywhere first:border-t-0">
       <div className={`grid items-start gap-x-4 gap-y-3 ${PAD} ${COLUMNS}`}>
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-md bg-tint text-xs font-semibold text-accent">
@@ -343,7 +343,7 @@ function Evidence({ transfers = [], entries, asset, accountId }: {
   return (
     <div className="mx-3.5 mt-4 -mb-4 border-t border-line md:mx-5">
       {transfers.length > 0 && (
-        <ul aria-label={`Unmatched ${asset.symbol} transfers`} className="max-h-72 overflow-auto">
+        <ul aria-label={`Unmatched ${asset.symbol} transfers`} className="-mr-1.5 max-h-72 overflow-auto pr-1.5">
           {transfers.map((t) => (
             <Entry key={t.id} accountId={accountId} id={t.id} title="Unmatched transfer" name={t.description || 'Transfer'} date={t.date} amount={t.amount} asset={asset} />
           ))}
@@ -352,7 +352,7 @@ function Evidence({ transfers = [], entries, asset, accountId }: {
       {entries.length > 0 && (
         <details className={`group ${transfers.length > 0 ? 'border-t border-line' : ''}`}>
           <Summary flush>Related transactions ({entries.length})</Summary>
-          <ul className="max-h-72 overflow-auto border-t border-line">
+          <ul className="-mr-1.5 max-h-72 overflow-auto border-t border-line pr-1.5">
             {entries.map((r) => (
               <Entry
                 key={r.id}

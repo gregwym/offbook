@@ -478,6 +478,17 @@ describe('ReconciliationPage', () => {
       expect(screen.queryByText('LUMA')).toBeNull()
     })
 
+    it.each([
+      ['what has vested is recorded', { ledger: '35', difference: '0' }, 'Matched'],
+      ['nothing can be compared', { ledger: '0', difference: undefined }, 'Can’t compare yet'],
+    ])('does not ask for an adjustment when %s', async (_, fields, says) => {
+      const cp = { ...flagged.checkpoints[1], asset_id: 2, observation_id: 30, transaction_id: null, kind: undefined, needs_attention: false,
+        latest: true, observed_quantity: '50', ledger: fields.ledger, difference: '15', can_confirm: false }
+      show({ checkpoints: [cp], totals: [total({ asset_id: 2, posted: fields.ledger, reported: reported({ ...vesting, observation_id: 30, ...fields }) })] })
+      expect(await screen.findByText(says)).toBeVisible()
+      expect(screen.queryByText(/before adjusting|1 difference/)).toBeNull()
+    })
+
     it('compares the whole total with a ledger that holds it', async () => {
       show({ totals: [total({ asset_id: 2, posted: '50', reported: reported({ ...vesting, ledger: '50', difference: '0' }) })] })
       await screen.findByText('Matched')

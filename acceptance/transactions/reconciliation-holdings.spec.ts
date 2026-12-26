@@ -25,6 +25,8 @@ test('a brokerage account is compared holding by holding', async ({ page }, test
     asset[symbol] = (await post(cookie, '/assets/ensure', { symbol, kind: 'equity', display_name: symbol })).data.id
     await savePrice({ symbol, kind: 'equity', price: '10.00' })
   }
+  // The phone width that the page was designed at.
+  if (page.viewportSize()!.width < 768) await page.setViewportSize({ width: 390, height: 844 })
   const reported = ago(1)
   const grants = [[35, 35], [9, 0], [6, 0]].map(([quantity, vested]) => ({ quantity: `${quantity}`, vested_quantity: `${vested}`, vesting_state: 'complete' }))
   await withQAClient(async (client: { query: (sql: string, values: unknown[]) => Promise<{ rows: { id: string }[] }> }) => {
@@ -36,11 +38,11 @@ test('a brokerage account is compared holding by holding', async ({ page }, test
     await client.query(
       `INSERT INTO plaid_holding_links (account_id, plaid_item_id, security_id, symbol, security_name, source_asset_id, ambiguous, as_of, present,
         quantity, parts, vested_quantity, unvested_quantity, unknown_quantity, vesting_state, stock_plan)
-       VALUES ($1, $2, 'qa-grants', 'QRPA', 'QA Grants', $3, false, $4, true, 50, $5, 35, 15, 0, 'complete', true)`,
+       VALUES ($1, $2, 'qa-grants', 'QRPA', 'QA Grants', $3, false, $4, true, 50, $5, 35, 15, 0, 'complete', false)`,
       [account, rows[0].id, asset.QRPA, reported, JSON.stringify(grants)])
     await client.query(
       `INSERT INTO holding_vesting_evidence (user_id, account_id, asset_id, as_of, source, quantity, vested_quantity, unvested_quantity, unknown_quantity, currency, state, stock_plan)
-       VALUES ($1, $2, $3, $4, 'plaid', 50, 35, 15, 0, 'USD', 'complete', true)`, [user.id, account, asset.QRPA, reported])
+       VALUES ($1, $2, $3, $4, 'plaid', 50, 35, 15, 0, 'USD', 'complete', false)`, [user.id, account, asset.QRPA, reported])
     // The bank says every day that the plan holds no cash.
     for (let days = 1; days <= 11; days++) {
       await client.query(
@@ -88,13 +90,12 @@ test('a brokerage account is compared holding by holding', async ({ page }, test
 
   // Two shares too many on the ledger, beside one holding that matches and one
   // that its owner reported and can settle.
-  const enter = (symbol: string, amount: string) => post(cookie, '/transactions', {
-    account_id: account, asset_id: asset[symbol], amount, description: `QA ${symbol} shares`, transaction_date: date(ago(20)),
-  })
-  await enter('QRPA', '37')
-  await enter('QRPB', '12')
-  await enter('QRPC', '5')
   await withQAClient(async (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }) => {
+    for (const [symbol, quantity] of [['QRPA', 37], ['QRPB', 12], ['QRPC', 5]] as const) {
+      await client.query(
+        `INSERT INTO transactions (user_id, account_id, asset_id, amount, description, transaction_date, source) VALUES ($1, $2, $3, $4, $5, $6, 'csv')`,
+        [user.id, account, asset[symbol], quantity, `QA ${symbol} shares`, date(ago(20))])
+    }
     for (const [symbol, quantity] of [['QRPB', 12], ['QRPC', 8]] as const) {
       await client.query(
         `INSERT INTO account_balance_observations (user_id, account_id, asset_id, observed_quantity, as_of, source) VALUES ($1, $2, $3, $4, $5, 'statement')`,

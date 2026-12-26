@@ -24,7 +24,8 @@ export function holdingRow(total: LedgerTotal, asset: QuantityAsset, report: Rec
   return {
     total, asset, reported, owned, awards, cash,
     unknown: awards.some((award) => award.status === 'Vesting unknown'),
-    checkpoint: own ? cp : undefined,
+    // Awards alone can set a report apart from the ledger. Nothing is open then.
+    checkpoint: own && differs ? cp : undefined,
     earlier: own || !cp?.can_confirm ? undefined : cp,
     entries: report.related?.[total.asset_id] ?? [],
     // What to look at first: differences, then what cannot be compared.
