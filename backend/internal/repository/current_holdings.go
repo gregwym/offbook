@@ -38,6 +38,25 @@ func ReportedHoldings(ctx context.Context, db *gorm.DB, accountID int64) ([]Repo
 	return out, err
 }
 
+// EntryFromReport is an opening or adjustment beside the report it came from.
+type EntryFromReport struct {
+	AccountID, AssetID int64
+	Amount, Observed   decimal.Decimal
+	AsOf               time.Time
+}
+
+// EntriesFromReports lists the entries that a report put in the ledger of an
+// investment account, oldest report first.
+func EntriesFromReports(ctx context.Context, db *gorm.DB, accounts AccountSet) ([]EntryFromReport, error) {
+	condition, value := accounts.where("t.user_id", "t.account_id")
+	var out []EntryFromReport
+	err := db.WithContext(ctx).Raw(`SELECT t.account_id, t.asset_id, t.amount, o.observed_quantity AS observed, o.as_of
+ FROM transactions t JOIN account_balance_observations o ON o.id = t.caused_by_observation_id AND o.asset_id = t.asset_id
+ JOIN accounts a ON a.id = t.account_id AND a.account_type IN ('investment','crypto')
+ WHERE `+condition+` AND t.deleted_at IS NULL AND t.kind IN ('opening_balance','adjustment') ORDER BY o.as_of, t.id`, value).Scan(&out).Error
+	return out, err
+}
+
 // A historical code has units in the ledger but no present report.
 // Only its account can assign it. A fresh report takes precedence again.
 const ActivityAssetsSQL = `SELECT t.user_id,t.account_id,t.asset_id,MAX(t.updated_at) AS as_of,

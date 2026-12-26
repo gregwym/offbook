@@ -157,7 +157,7 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 			return err
 		}
 		split := vesting.split(accountID, in.AssetID, latest.ObservedQuantity, latest.AsOf.UTC())
-		if owned := ownedDifference(split, latest.ObservedQuantity, fold); owned == nil || !owned.Equal(delta) {
+		if owned := vesting.ownedDifference(split, accountID, in.AssetID, latest.ObservedQuantity, fold); owned == nil || !owned.Equal(delta) {
 			return ErrDifferenceChanged // it would bring in awards that are not owned
 		}
 		var n int64

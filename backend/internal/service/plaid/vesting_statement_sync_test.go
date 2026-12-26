@@ -518,7 +518,7 @@ func TestReconciliationShowsHoldingReportedInParts(t *testing.T) {
 	f.enter("5", before)
 	is("the owned units are all recorded", "50 35 15, 35 0")
 	f.enter("15", before)
-	is("the ledger carries the whole total", "50 35 15, 50 0")
+	is("entries of the whole total are 15 too many", "50 35 15, 50 -15")
 	f.enter("-50", before)
 	if total := is("the entries add up to nothing", "50 35 15, 0 35"); total.Entries != 5 {
 		t.Errorf("entries = %d, want 5", total.Entries)
@@ -601,5 +601,44 @@ func TestReconciliationNeverAddsAwards(t *testing.T) {
 	})
 	if !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Errorf("confirm = %v, want it refused", err)
+	}
+}
+
+// A ledger that equals the whole reported total only matches when a report put
+// those awards in it. Ordinary entries for them are too many owned units.
+func TestReconciliationOnlyOpeningsHoldAwards(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		opened, vested  int
+		entered, wanted string
+		attention       string
+	}{
+		{"opened with owned units", 35, 35, "15", "50 35 15, 50 -15", "-15"},
+		{"opened with fewer awards", 20, 10, "30", "50 35 15, 50 -15", "-15"},
+		{"opened with the awards", 40, 25, "10", "50 35 15, 50 0", ""},
+		{"opened before vesting was known", 40, -1, "10", "50 35 15, 50 0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReportedFixture(t, grantRow(tc.opened, tc.vested))
+			f.at = f.at.AddDate(0, 0, 4)
+			f.enter(tc.entered, f.at.AddDate(0, 0, -2))
+			f.setHoldings(grantRow(50, 35))
+			if err := f.sync(f.at); err != nil {
+				t.Fatal(err)
+			}
+			report, total := f.report()
+			if got := compares(total); got != tc.wanted || report.NeedsAttention != (tc.attention != "") {
+				t.Errorf("%s, attention %v, want %s", got, report.NeedsAttention, tc.wanted)
+			}
+			for _, cp := range report.Checkpoints {
+				if cp.AssetID == f.assetID && cp.CanConfirm {
+					t.Errorf("%+v offers an adjustment", cp)
+				}
+			}
+			flags, err := f.recon.AttentionSummaries(t.Context(), f.userID)
+			if flag, ok := flags[f.account]; err != nil || ok != (tc.attention != "") || (ok && flag.Delta.String() != tc.attention) {
+				t.Errorf("attention = %+v %v, want %q", flags, err, tc.attention)
+			}
+		})
 	}
 }

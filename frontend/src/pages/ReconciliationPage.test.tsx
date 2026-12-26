@@ -489,6 +489,17 @@ describe('ReconciliationPage', () => {
       expect(screen.queryByText(/before adjusting|1 difference/)).toBeNull()
     })
 
+    it('asks for a review when entries reach the whole total but only part is owned', async () => {
+      const cp = { ...flagged.checkpoints[1], asset_id: 2, observation_id: 30, transaction_id: null, kind: undefined, needs_attention: false,
+        latest: true, observed_quantity: '50', ledger: '50', difference: '0', can_confirm: false }
+      show({ checkpoints: [cp], totals: [total({ asset_id: 2, posted: '50', reported: reported({ ...vesting, observation_id: 30, ledger: '50', difference: '-15' }) })] })
+      expect(await screen.findByText('1 difference')).toBeVisible()
+      expect(row('ACME')).toHaveTextContent('Reported35 vested shares50 total · 15 unvestedLedger on report date50 sharesDifference−15 sharesMore in your ledger')
+      expect(screen.getByText(/^Review ACME transactions/)).toBeVisible()
+      expect(screen.queryByText('Matched')).toBeNull()
+      expect(screen.queryByRole('button', { name: /adjustment/ })).toBeNull()
+    })
+
     it('compares the whole total with a ledger that holds it', async () => {
       show({ totals: [total({ asset_id: 2, posted: '50', reported: reported({ ...vesting, ledger: '50', difference: '0' }) })] })
       await screen.findByText('Matched')

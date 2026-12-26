@@ -100,7 +100,8 @@ func (r *balanceObservationRepo) DeleteByImportJob(ctx context.Context, userID, 
 // Compare only the newest report per asset, including every opening and
 // movements through the report's UTC day, just like FoldQuantityThrough. The
 // ledger of a cash account follows its statements, so they never differ. A
-// linked card is compared as in service.comparedReport.
+// linked card is compared as in service.comparedReport. An asset with vesting
+// evidence is listed even when the totals agree: its awards still need a look.
 type BalanceDifference struct {
 	AccountID, AssetID int64
 	AsOf               time.Time
@@ -126,7 +127,8 @@ func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID i
  FROM latest o LEFT JOIN transactions t ON t.user_id=o.user_id AND t.account_id=o.account_id AND t.asset_id=o.asset_id
  AND t.deleted_at IS NULL AND (t.kind='opening_balance' OR t.transaction_date <= (o.as_of AT TIME ZONE 'UTC')::date)
  GROUP BY o.account_id,o.asset_id,o.as_of,o.observed_quantity
- HAVING o.observed_quantity <> COALESCE(SUM(t.amount),0)`, userID).Scan(&differences).Error
+ HAVING o.observed_quantity <> COALESCE(SUM(t.amount),0)
+  OR EXISTS (SELECT 1 FROM holding_vesting_evidence v WHERE v.account_id=o.account_id AND v.asset_id=o.asset_id)`, userID).Scan(&differences).Error
 	return differences, err
 }
 

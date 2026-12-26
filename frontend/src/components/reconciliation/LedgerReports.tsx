@@ -114,7 +114,7 @@ function Holding({ row, settling }: { row: HoldingRow; settling: Settling }) {
 
 // holdingHint says what would make a holding comparable, or why its difference
 // has no adjustment.
-function holdingHint({ asset, total, reported, owned, differs, unknown, cash }: HoldingRow): ReactNode {
+function holdingHint({ asset, total, reported, owned, differs, unknown, cash, checkpoint }: HoldingRow): ReactNode {
   if (!reported) return null
   if (reported.difference == null) {
     if (total.entries === 0 && !cash) {
@@ -125,7 +125,7 @@ function holdingHint({ asset, total, reported, owned, differs, unknown, cash }: 
     if (unknown) return <>The report does not say how many {asset.symbol} shares have vested. A statement that lists them can settle this.</>
     return 'Check which closing-day entries belong to this statement.'
   }
-  return differs && reported.observation_id == null
+  return differs && !checkpoint
     ? <>Review {asset.symbol} transactions. This report can’t be used to post an adjustment.</>
     : null
 }
