@@ -20,7 +20,7 @@ const personalRoutes = [
   '/settings/mcp',
   '/settings/about',
 ]
-const householdRoutes = ['/h/insights', '/h/budgets', '/h/goals', '/h/members', '/h/ai', '/h/settings']
+const householdRoutes = ['/h/insights', '/h/investments', '/h/budgets', '/h/goals', '/h/members', '/h/ai', '/h/settings']
 
 test.describe('baseline route smoke', () => {
   test('response classifier accepts known unauthenticated probes', () => {

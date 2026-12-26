@@ -1,4 +1,4 @@
-# ADR 0055: Vesting evidence is separate from the ledger
+# ADR 0056: Vesting evidence is separate from the ledger
 
 ## Status
 

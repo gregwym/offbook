@@ -168,6 +168,9 @@ func (r *transactionRepo) GetByID(ctx context.Context, userID, id int64) (*model
 	if err := r.attachSplits(ctx, rows); err != nil {
 		return nil, err
 	}
+	if err := AttachCSVDisplayNames(ctx, r.db, userID, rows); err != nil {
+		return nil, err
+	}
 	return &rows[0], nil
 }
 

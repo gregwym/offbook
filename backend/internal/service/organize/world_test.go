@@ -45,6 +45,25 @@ type fakeModel struct {
 	seen   *categorization.CategoryReviewInput
 	// preferences came with the last request.
 	preferences string
+	// names answers CSV display-name requests when set.
+	nameHook  func(call int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error)
+	nameCalls [][]categorization.NameCandidate
+}
+
+func (m *fakeModel) NameCSV(_ context.Context, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+	m.nameCalls = append(m.nameCalls, asked)
+	if m.nameHook != nil {
+		return m.nameHook(len(m.nameCalls), asked)
+	}
+	return nil, nil
+}
+
+func (m *fakeModel) nameQuestions() int {
+	n := 0
+	for _, c := range m.nameCalls {
+		n += len(c)
+	}
+	return n
 }
 
 func (m *fakeModel) Categorize(_ context.Context, asked []categorization.Candidate, _ []categorization.CategoryOption) ([]categorization.Verdict, error) {
@@ -95,6 +114,8 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() {
 		// Every test starts from the seeded catalog and no running work.
 		db.Exec("DELETE FROM classification_runs")
+		db.Exec("DELETE FROM csv_display_names")
+		db.Exec("DELETE FROM csv_display_name_calls")
 		db.Exec("UPDATE transactions SET deleted_at = now()")
 		db.Exec("UPDATE categories SET deleted_at = now() WHERE NOT is_system")
 	})

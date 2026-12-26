@@ -21,7 +21,7 @@ export function useParts(slices: Slice[]) {
     document.addEventListener('pointerover', arrived)
     return () => document.removeEventListener('pointerover', arrived)
   }, [])
-  const parts: Part[] = slices.map((s, i) => ({ ...s, value: Math.max(num(s.amount), 0), color: SERIES[i % SERIES.length] }))
+  const parts: Part[] = slices.map((s, i) => ({ ...s, value: Math.max(num(s.amount), 0), color: s.color ?? SERIES[i % SERIES.length] }))
   const pick: Pick = {
     pinned,
     hover: (key) => setOver(mouse.current ? key : null),

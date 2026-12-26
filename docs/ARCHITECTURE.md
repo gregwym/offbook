@@ -4,7 +4,7 @@ Offbook is one family's own books: accounts, transactions, holdings, balances an
 
 ## What everything else rests on
 
-1. **The books are the transactions.** The quantity of an asset in an account is the sum of its transactions. `positions` is a stored copy of that sum and can be rebuilt at any time ([ADR 0017](ADR/0017-event-sourced-quantity.md)). A reported balance is evidence to compare with the books. Only the balance of a statement changes them by itself, through the opening and one adjustment per period ([ADR 0051](ADR/0051-statements-settle-balances.md)). Reported vesting is separate evidence by the day it was learned; valuation counts only the vested units and never rewrites the reported total ([ADR 0055](ADR/0055-vesting-evidence.md)).
+1. **The books are the transactions.** The quantity of an asset in an account is the sum of its transactions. `positions` is a stored copy of that sum and can be rebuilt at any time ([ADR 0017](ADR/0017-event-sourced-quantity.md)). A reported balance is evidence to compare with the books. Only the balance of a statement changes them by itself, through the opening and one adjustment per period ([ADR 0051](ADR/0051-statements-settle-balances.md)). Reported vesting is separate evidence by the day it was learned; valuation counts only the vested units and never rewrites the reported total ([ADR 0056](ADR/0056-vesting-evidence.md)).
 2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The backend does the arithmetic. The frontend turns a string into a number only to show or compare it, in a chart or a budget bar.
 3. **What came in is kept as it came in.** Every bank record and every line of a file is a row in `source_records`, with the entry it stands behind. One entry can have several ([ADR 0049](ADR/0049-source-records.md)). What Offbook made of them can change, for example when an import is withdrawn. Reading the same thing twice changes nothing.
 4. **The owner's decision is final.** Offbook may use what it worked out as a default, a hint, or something it fills in by itself. It never uses it to refuse, change or undo what the owner entered. Only what cannot be written is refused.
@@ -76,7 +76,7 @@ request + ?scope → handler.Books → repository.Book → dashboard, budgets, g
 
 A `Book` names the accounts whose balances count and those whose transactions may be read, the reporting currency, and whose budgets and goals apply. A report takes a book and does not ask whose it is. A household's book holds only what its members share, so a report cannot show more than that ([ADR 0044](ADR/0044-one-book.md)).
 
-The Investments page has one report. It replays the entries of the investment and crypto accounts and splits the change in value into net deposits and gain ([ADR 0054](ADR/0054-portfolio-report.md)).
+The Investments page has one report. It replays the entries of the investment and crypto accounts and splits the change in value into net deposits and gain ([ADR 0055](ADR/0055-portfolio-report.md)).
 
 One instance has many users, and a user is in at most one household. Each account is private, shared as a balance, or shared with its transactions. Private is the default. Every row a user owns carries `user_id`.
 

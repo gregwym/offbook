@@ -1,0 +1,122 @@
+import { beforeEach, expect, it } from 'vitest'
+import { http, HttpResponse } from 'msw'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { server } from '../test/server'
+import { renderPage, resetStores } from '../test/testUtils'
+import { InvestmentsPage } from './InvestmentsPage'
+import type { Portfolio } from '../types/portfolio'
+
+const gain = { total: '20', market: '18', dividends: '2', interest: '0', rewards: '0', fees: '0' }
+const account = { account_id: 1, name: 'Broker', account_type: 'investment', owner_user_id: 1, visibility: 'balance_and_txns' as const,
+  selected: true, value: '170', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '170' }
+const sample: Portfolio = {
+  from: '2026-01-01', to: '2026-01-31', current: true, currency: 'USD', interval: 'month', limited_by: [],
+  gain, accounts: [account], complete: true, start: '100', end: '170', return: '0.20',
+  net_deposits: { total: '50', deposits: '50', withdrawals: '0', other: '0' },
+  points: [
+    { date: '2025-12-31', value: '100', net_deposits: '0', gain: '0', return: '0', complete: true },
+    { date: '2026-01-31', value: '170', net_deposits: '50', gain: '20', return: '0.20', complete: true },
+  ],
+  holdings: [{ symbol: 'ACME', asset_id: 10, kind: 'fund', name: 'Example fund', quantity: '2', price: '85', value: '170', cost: '120', price_as_of: null,
+    unconfirmed: false, start: '100', net_invested: '50', gain, trend: [], accounts: [{ account_id: 1, quantity: '2', value: '170', cost: '120' }] }],
+  income: [{ from: '2026-01-01', to: '2026-02-01', dividends: '2', interest: '0', rewards: '0' }],
+  unpriced: [], oldest_price: null, activity: [], activity_count: 0, shared: null,
+}
+
+beforeEach(() => {
+  resetStores()
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: sample })),
+    http.get('*/dashboard/portfolio/activity', () => HttpResponse.json({ data: [], total: 0 })))
+})
+
+it('keeps deposits apart from gain and distinguishes period gain from cost basis', async () => {
+  renderPage(<InvestmentsPage />, '/investments')
+  fireEvent.click(await screen.findByRole('button', { name: 'Performance details' }))
+  const sheet = await screen.findByRole('dialog')
+  expect(sheet).toHaveTextContent('Net deposits')
+  expect(sheet).toHaveTextContent('$50.00')
+  expect(sheet).toHaveTextContent('$20.00')
+  fireEvent.click(within(sheet).getByRole('button', { name: /Investment gain/ }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /ACME/ }))
+  expect(screen.getByRole('dialog')).toHaveTextContent('Period gain+$20.00')
+  expect(screen.getByText('Since bought').closest('li')).toHaveTextContent('+$50.00')
+  expect(await screen.findByText('No activity for this selection.')).toBeVisible()
+})
+
+it('shows a shared total without returns or holdings for a balance-only household', async () => {
+  server.use(http.get('*/dashboard/portfolio', ({ request }) => {
+    expect(new URL(request.url).searchParams.get('scope')).toBe('household')
+    return HttpResponse.json({ data: { ...sample, accounts: [{ ...account, visibility: 'balance_only', selected: false }],
+      shared: { value: '170', complete: true, points: [] }, points: [], holdings: [] } })
+  }))
+  renderPage(<InvestmentsPage />, '/h/investments')
+  expect(await screen.findByText(/Balance only/)).toBeVisible()
+  expect(screen.queryByText(/time-weighted return/)).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Holdings' })).toBeNull()
+})
+
+it('shows coverage and missing prices, and accepts a holding search', async () => {
+  const missing = { ...sample.holdings[0], value: null, price: null, cost: null }
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, holdings: [missing],
+    limited_by: [1], complete: false, return: null, unpriced: [{ asset_id: 10, symbol: 'ACME', kind: 'fund', priced_from: null }] } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  expect(await screen.findByText(/Comparing from/)).toHaveTextContent('Broker')
+  expect(screen.getByText('No price')).toBeVisible()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'other' } })
+  expect(screen.getByText('No matching holdings.')).toBeVisible()
+  fireEvent.click(screen.getByText('See coverage'))
+  expect(await screen.findByText('No price available')).toBeVisible()
+})
+
+it('leaves the figures out when there are no investment accounts', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, accounts: [] } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  expect(await screen.findByText('No investment or crypto accounts yet.')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Portfolio value' })).toBeNull()
+})
+
+it('shows a change in price coverage separately from money paid in', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: {
+    ...sample, net_deposits: { ...sample.net_deposits, deposits: '5', other: '45' },
+  } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  fireEvent.click(await screen.findByRole('button', { name: /Net additions/ }))
+  const details = within(await screen.findByRole('dialog'))
+  expect(details.getByText('Deposits').closest('li')).toHaveTextContent('$5.00')
+  expect(details.getByText('Coverage and adjustments').closest('li')).toHaveTextContent('$45.00')
+})
+
+it('shows current holdings when switching from Show sold to an account without sales', async () => {
+  const sold = { ...sample.holdings[0], asset_id: 11, symbol: 'PAST', name: 'Former fund', quantity: '0', value: '0' }
+  server.use(http.get('*/dashboard/portfolio', ({ request }) => {
+    const brokerOnly = new URL(request.url).searchParams.get('account_id') === '1'
+    return HttpResponse.json({ data: { ...sample,
+      accounts: [account, { ...account, account_id: 2, name: 'Retirement', selected: !brokerOnly }],
+      holdings: brokerOnly ? sample.holdings : [...sample.holdings, sold],
+    } })
+  }))
+  renderPage(<InvestmentsPage />, '/investments')
+  const holdings = within(await screen.findByRole('region', { name: 'Holdings' }))
+  fireEvent.click(holdings.getByRole('button', { name: 'Show sold' }))
+  expect(holdings.getByText('PAST')).toBeVisible()
+  expect(holdings.queryByText('ACME')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Investment account'), { target: { value: '1' } })
+  expect(await holdings.findByText('ACME')).toBeVisible()
+  expect(holdings.queryByText('PAST')).toBeNull()
+  expect(holdings.queryByText('No holdings on this date.')).toBeNull()
+})
+
+it('explains coverage before the first record without presenting a reversed date range or zero return', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: {
+    ...sample, from: '2025-04-01', to: '2025-03-31', current: false, limited_by: [1],
+    points: [], holdings: [], income: [], return: null,
+  } })))
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-03-01&to=2025-03-31')
+  expect(await screen.findByText(/2025-04-01/)).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Portfolio value' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'See coverage' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveTextContent('Broker')
+  expect(dialog).toHaveTextContent('Records from 2025-04-01')
+  expect(dialog).not.toHaveTextContent(/Mar(ch)? 31/)
+})

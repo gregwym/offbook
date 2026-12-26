@@ -11,6 +11,7 @@ export function bookForPath(pathname: string): Scope {
 // each surface on its personal counterpart; surfaces without a personal
 // counterpart fall back to the personal Insights page.
 const HOUSEHOLD_TO_PERSONAL: Record<string, string> = {
+  '/h/investments': '/investments',
   '/h/insights': '/insights',
   '/h/dashboard': '/insights',
   '/h/budgets': '/budgets',
@@ -28,6 +29,7 @@ export function personalPathForHouseholdPath(pathname: string): string {
 // a section with no counterpart in the target book opens the target's
 // Insights page.
 const PERSONAL_TO_HOUSEHOLD: Record<string, string> = {
+  '/investments': '/h/investments',
   '/insights': '/h/insights',
   '/budgets': '/h/budgets',
   '/savings-goals': '/h/goals',

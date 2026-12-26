@@ -90,8 +90,16 @@ func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
 	return cond, args
 }
 
-// filtered builds the List query's WHERE over transactions.
-func (r *transactionRepo) filtered(ctx context.Context, userID int64, f TransactionFilter) *gorm.DB {
+// filtered builds the List query's WHERE over transactions. Search first
+// materializes the resolved CSV display names for this user, so a visible
+// name (model answer or local fallback) is always searchable through the
+// same display_name column the list reads.
+func (r *transactionRepo) filtered(ctx context.Context, userID int64, f TransactionFilter) (*gorm.DB, error) {
+	if f.Search != "" {
+		if _, err := EnsureCSVDisplayNamesForUser(ctx, r.db, userID); err != nil {
+			return nil, err
+		}
+	}
 	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ?", userID)
 
 	if f.AccountID != nil {
@@ -130,16 +138,22 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	}
 	if s := f.Search; s != "" {
 		pattern := "%" + s + "%"
-		q = q.Where("description ILIKE ? OR merchant_name ILIKE ?", pattern, pattern)
+		q = q.Where(`description ILIKE ? OR merchant_name ILIKE ? OR EXISTS (
+			SELECT 1 FROM csv_display_names d
+			WHERE d.user_id = ? AND d.transaction_id = transactions.id AND d.display_name ILIKE ?)`,
+			pattern, pattern, userID, pattern)
 	}
 	if f.Tag != "" {
 		q = q.Where("tags @> ARRAY[?]::text[]", f.Tag)
 	}
-	return q
+	return q, nil
 }
 
 func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error) {
-	q := r.filtered(ctx, userID, f)
+	q, err := r.filtered(ctx, userID, f)
+	if err != nil {
+		return nil, 0, err
+	}
 
 	limit := f.Limit
 	if limit <= 0 {
@@ -151,7 +165,6 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 
 	var total int64
 	if f.GroupTrades && f.AssetID == nil && !f.Spending {
-		var err error
 		q, total, err = r.tradeActivityPage(ctx, q, limit, f.Offset)
 		if err != nil {
 			return nil, 0, err
@@ -178,6 +191,9 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 		}
 	}
 	if err := r.attachSplits(ctx, out); err != nil {
+		return nil, 0, err
+	}
+	if err := AttachCSVDisplayNames(ctx, r.db, userID, out); err != nil {
 		return nil, 0, err
 	}
 	return out, total, nil
@@ -212,9 +228,13 @@ func (r *transactionRepo) tradeActivityPage(ctx context.Context, matches *gorm.D
 // with f.Spending.
 func (r *transactionRepo) SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (decimal.Decimal, error) {
 	cond, args := spendLineCond(userID, f)
-	ids := r.filtered(ctx, userID, f).Select("id")
+	q, err := r.filtered(ctx, userID, f)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	ids := q.Select("id")
 	var s string
-	err := r.db.WithContext(ctx).Raw(
+	err = r.db.WithContext(ctx).Raw(
 		"SELECT COALESCE(SUM(-s.amount), 0)::text FROM spend_lines s JOIN transactions m ON m.id = s.id WHERE "+cond+" AND s.id IN (?)",
 		append(args, ids)...,
 	).Scan(&s).Error

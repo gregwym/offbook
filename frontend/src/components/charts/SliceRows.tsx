@@ -4,7 +4,7 @@ import { AmountDisplay } from '../AmountDisplay'
 import { RowLink } from '../RowLink'
 
 // One part of a whole. `to` or `onOpen` leads to what is behind it.
-export type Slice = { key: string; name: string; amount: string; note?: ReactNode; to?: string; onOpen?: () => void }
+export type Slice = { key: string; name: string; amount: string; color?: string; note?: ReactNode; to?: string; onOpen?: () => void }
 export type Part = Slice & { value: number; color: string }
 
 // SliceRows lists the parts of a chart. A row reads its part in the chart; the
