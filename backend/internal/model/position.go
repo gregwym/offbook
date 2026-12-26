@@ -37,6 +37,8 @@ type Position struct {
 	UnknownVestingQuantity decimal.Decimal `gorm:"->;-:migration" json:"-"`
 	VestingState           string          `gorm:"->;-:migration" json:"-"`
 	VestingReason          string          `gorm:"->;-:migration" json:"-"`
+	// Mapped marks a total made of the current reports that map to the asset.
+	Mapped bool `gorm:"->;-:migration" json:"-"`
 	// AssetKind is projected with the holding so stock plan identity does not
 	// turn cash or funds into unknown vesting units.
 	AssetKind string `gorm:"->;-:migration" json:"-"`

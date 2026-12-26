@@ -75,6 +75,8 @@ type PortfolioPosition struct {
 	VestingState           string
 	VestingReason          string
 	AssetKind              string
+	// Mapped marks a total made of the current reports that map to the asset.
+	Mapped bool
 }
 
 // CountedQuantity is what valuation includes.
@@ -95,7 +97,7 @@ func (r *DashboardRepository) PortfolioPositions(ctx context.Context, accounts A
 	condition, value := accounts.where("p.user_id", "p.account_id")
 	var rows []PortfolioPosition
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT p.account_id, p.asset_id, p.user_id AS owner_user_id, p.quantity, p.cost_basis, p.units_differ, held.kind AS asset_kind,
+		SELECT p.account_id, p.asset_id, p.user_id AS owner_user_id, p.quantity, p.cost_basis, p.units_differ, held.kind AS asset_kind, p.mapped,
 		       owner.primary_currency_asset_id AS cost_currency_id, `+currentUnconfirmedSQL+` AS unconfirmed
 		FROM `+currentPositionsSQL+`
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
@@ -115,7 +117,7 @@ func (r *DashboardRepository) PortfolioPositions(ctx context.Context, accounts A
 	for i := range rows {
 		p := &rows[i]
 		stockPlan := timeline.StockPlan[p.AccountID] && p.AssetKind == model.AssetKindEquity
-		split := timeline.Split(p.Quantity, p.AccountID, p.AssetID, stockPlan, at)
+		split := timeline.Split(p.Quantity, p.AccountID, p.AssetID, stockPlan, at, p.Mapped)
 		p.VestingTracked, p.VestedQuantity, p.UnvestedQuantity, p.UnknownVestingQuantity = split.Tracked, split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
 		p.VestingState, p.VestingReason = split.State, split.Reason
 	}

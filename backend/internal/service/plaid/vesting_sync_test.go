@@ -337,6 +337,17 @@ func TestVestingSyncMissingFields(t *testing.T) {
 		p.UnknownVestingQuantity == nil || p.UnknownVestingQuantity.String() != "60" || p.VestingReason == "" {
 		t.Errorf("position after missing fields = %+v", p)
 	}
+	// Reported holdings gives the same reason and the last confirmed split.
+	if len(second.HoldingSources) != 1 {
+		t.Fatalf("holding sources = %+v", second.HoldingSources)
+	}
+	source := second.HoldingSources[0]
+	if source.VestingState != model.VestingUnknown || source.VestingReason != "Vesting details missing from this report" ||
+		source.VestedQuantity != nil || source.UnknownQuantity == nil || source.UnknownQuantity.String() != "100" ||
+		source.LastVestedQuantity == nil || source.LastVestedQuantity.String() != "40" ||
+		source.LastVestingAsOf == nil || !source.LastVestingAsOf.Equal(now) {
+		t.Errorf("source after missing fields = %+v", source)
+	}
 	var ledgerTotal decimal.Decimal
 	if err := db.Raw(`SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE account_id = ? AND asset_id = ? AND deleted_at IS NULL`, acct.ID, assetID).Scan(&ledgerTotal).Error; err != nil {
 		t.Fatal(err)
@@ -471,4 +482,221 @@ func TestVestingManualMappingUsesSourceEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// vestingLots is an account with two securities of 100 units at $10.
+type vestingLots struct {
+	*portfolioOpeningFixture
+	account int64
+	detail  *service.AccountService
+	repo    *repository.DashboardRepository
+	dash    *service.DashboardService
+	row     func(lot int, vested any) map[string]any
+}
+
+// newVestingLots syncs the lots with 40 and 30 units vested. With shared they
+// resolve to one asset.
+func newVestingLots(t *testing.T, prefix string, now time.Time, shared bool) vestingLots {
+	t.Helper()
+	db := openPlaidTestDB(t)
+	uid := seedPlaidTestUser(t, db)
+	var securities []map[string]any
+	for lot := 1; lot <= 2; lot++ {
+		security := map[string]any{
+			"security_id": fmt.Sprintf("%s-lot%d", prefix, lot), "ticker_symbol": fmt.Sprintf("%s%d", strings.ToUpper(prefix), lot),
+			"name": fmt.Sprintf("Synthetic lot %s %d", prefix, lot), "type": "equity", "iso_currency_code": "USD",
+		}
+		if shared {
+			security["ticker_symbol"], security["name"] = strings.ToUpper(prefix), "Synthetic lots "+prefix
+			security["isin"], security["cusip"] = "US0000000002", "000000002"
+		}
+		securities = append(securities, security)
+	}
+	row := func(lot int, vested any) map[string]any {
+		h := map[string]any{
+			"account_id": prefix + "-account", "security_id": fmt.Sprintf("%s-lot%d", prefix, lot), "quantity": 100,
+			"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": 1000, "iso_currency_code": "USD",
+		}
+		if vested != nil {
+			h["vested_quantity"] = vested
+		}
+		return h
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, prefix, now, securities, []map[string]any{row(1, 40), row(2, 30)})
+	if err := f.sync(now); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	accounts, assets := repository.NewAccountRepository(db), repository.NewAssetRepository(db)
+	acct, err := accounts.FindByPlaidAccountID(t.Context(), uid, f.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positions := repository.NewCurrentPositionRepository(db)
+	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+	repo := repository.NewDashboardRepository(db)
+	lots := vestingLots{
+		portfolioOpeningFixture: f, account: acct.ID, repo: repo, row: row,
+		detail: service.NewAccountService(db, accounts, assets, positions).WithValuation(val),
+		dash:   service.NewDashboardService(repo, val),
+	}
+	lots.dash.SetClock(func() time.Time { return now.Add(48 * time.Hour) })
+	return lots
+}
+
+func (l vestingLots) link(lot int) (link struct {
+	ID            int64
+	SourceAssetID int64
+	ChosenAssetID *int64
+	AsOf          time.Time
+}) {
+	l.t.Helper()
+	if err := l.db.Raw(`SELECT id, source_asset_id, chosen_asset_id, as_of FROM plaid_holding_links WHERE account_id = ? AND present AND security_id = ?`,
+		l.account, fmt.Sprintf("%s-lot%d", l.prefix, lot)).Scan(&link).Error; err != nil || link.ID == 0 {
+		l.t.Fatalf("link of lot %d: %+v %v", lot, link, err)
+	}
+	return link
+}
+
+func (l vestingLots) choose(lot int, target int64) {
+	l.t.Helper()
+	link := l.link(lot)
+	if err := l.detail.ChooseHolding(l.t.Context(), l.userID, l.account, service.HoldingChoice{ID: link.ID, AsOf: link.AsOf, Previous: link.ChosenAssetID, AssetID: &target}); err != nil {
+		l.t.Fatalf("choose holding: %v", err)
+	}
+}
+
+// closed describes the past days of net worth and of the investment report.
+func (l vestingLots) closed(first time.Time) string {
+	l.t.Helper()
+	day := first.Truncate(24 * time.Hour)
+	points, err := l.dash.NetWorth(l.t.Context(), repository.PersonalBook(l.userID), service.Span{From: day, To: day.AddDate(0, 0, 2), Every: service.EveryDay})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	var out []string
+	for _, p := range points {
+		out = append(out, fmt.Sprintf("%s %s %t", p.Date, p.Total, p.Complete))
+	}
+	report := l.portfolio(day)
+	for _, p := range report.Points[:len(report.Points)-1] {
+		out = append(out, fmt.Sprintf("%s %s %t", p.Date, p.Value, p.Complete))
+	}
+	return strings.Join(out, "\n")
+}
+
+// portfolio reports from a day to today, two days later.
+func (l vestingLots) portfolio(day time.Time) *service.Portfolio {
+	l.t.Helper()
+	report, err := l.dash.Portfolio(l.t.Context(), repository.PersonalBook(l.userID),
+		service.PortfolioQuery{Span: service.Span{From: day, To: day.AddDate(0, 0, 3), Every: service.EveryDay}})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if !report.Current || len(report.Points) != 4 {
+		l.t.Fatalf("report current=%t points=%+v", report.Current, report.Points)
+	}
+	return report
+}
+
+func (l vestingLots) balance(want string, complete bool) {
+	l.t.Helper()
+	owner, err := l.detail.OwnerDetail(l.t.Context(), l.userID, l.account)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if owner.Balance.String() != want || owner.BalanceComplete != complete || owner.VestingPartial == complete {
+		l.t.Errorf("balance = %s complete=%t partial=%t, want %s complete=%t", owner.Balance, owner.BalanceComplete, owner.VestingPartial, want, complete)
+	}
+}
+
+func TestVestingMappingKeepsClosedDays(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	l := newVestingLots(t, "closedmap", now, false)
+	first, second := l.link(1).SourceAssetID, l.link(2).SourceAssetID
+	if first == second {
+		t.Fatal("the lots share an asset")
+	}
+	before := l.closed(now)
+	if !strings.Contains(before, "2026-05-10 700 true") || strings.Contains(before, "false") {
+		t.Fatalf("closed days before the match:\n%s", before)
+	}
+	check := func(when string) {
+		t.Helper()
+		if after := l.closed(now); after != before {
+			t.Errorf("closed days %s:\n%s\nbefore the match:\n%s", when, after, before)
+		}
+		l.balance("700", true)
+		report := l.portfolio(now.Truncate(24 * time.Hour))
+		if last := report.Points[len(report.Points)-1]; last.Value.String() != "700" || !last.Gain.IsZero() || !last.Complete {
+			t.Errorf("report today %s = %+v", when, last)
+		}
+		// The open day has the matched total.
+		held, err := l.repo.HoldingsAt(t.Context(), repository.Accounts(l.account), time.Now().Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(held) != 1 || held[0].AssetID != first || held[0].Quantity.String() != "200" || held[0].CountedQuantity.String() != "70" ||
+			held[0].UnvestedQuantity.String() != "130" || held[0].VestingState != model.VestingComplete {
+			t.Errorf("open day %s = %+v", when, held)
+		}
+	}
+	l.choose(2, first)
+	check("after the match")
+	if err := l.sync(now.Add(24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check("after the next sync")
+	l.choose(2, 0)
+	if after := l.closed(now); after != before {
+		t.Errorf("closed days after undoing the match:\n%s\nbefore:\n%s", after, before)
+	}
+	l.balance("700", true)
+}
+
+func TestVestingLotsOfOneAsset(t *testing.T) {
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+
+	t.Run("a report without vesting keeps the last confirmed units", func(t *testing.T) {
+		l := newVestingLots(t, "lotgone", now, true)
+		if l.link(1).SourceAssetID != l.link(2).SourceAssetID {
+			t.Fatal("the lots do not share an asset")
+		}
+		l.balance("700", true)
+		l.setHoldings(l.row(1, nil), l.row(2, nil))
+		if err := l.sync(now.Add(24 * time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		l.balance("700", false)
+	})
+
+	t.Run("lots matched apart keep their own split", func(t *testing.T) {
+		l := newVestingLots(t, "lotapart", now, true)
+		before := l.closed(now)
+		name := "Synthetic other share"
+		other := &model.Asset{Symbol: "LOTOTHER", Kind: model.AssetKindEquity, DisplayName: &name, Precision: 4}
+		if err := l.db.Create(other).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repository.NewPriceRepository(l.db).Insert(t.Context(), &model.Price{
+			AssetID: other.ID, QuoteAssetID: testutil.LookupUSDAssetID(t, l.db), AsOf: now.Add(-time.Hour), Price: decimal.NewFromInt(10), Source: "test",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		l.choose(2, other.ID)
+		l.balance("700", true)
+		if after := l.closed(now); after != before {
+			t.Errorf("closed days after the match:\n%s\nbefore:\n%s", after, before)
+		}
+	})
+
+	t.Run("a lot without fields next to one that has them is unknown from the start", func(t *testing.T) {
+		l := newVestingLots(t, "lotmixed", now, true)
+		for day := 1; day <= 2; day++ {
+			l.setHoldings(l.row(1, 40), l.row(2, nil))
+			if err := l.sync(now.Add(time.Duration(day) * 24 * time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			l.balance("400", false)
+		}
+	})
 }

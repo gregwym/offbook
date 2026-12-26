@@ -107,6 +107,8 @@ type replay struct {
 	price func(asset int64, day time.Time) (value decimal.Decimal, ok bool)
 	// now is what the accounts hold at the end, when that is today.
 	now map[holdingKey]decimal.Decimal
+	// mapped marks the holdings of now that add up the reports mapped to them.
+	mapped map[holdingKey]bool
 	// vesting is the evidence timeline of the report's accounts.
 	vesting repository.VestingTimeline
 }
@@ -147,11 +149,11 @@ func (r *replay) tracked(key holdingKey) bool {
 	if r.stockPlan(key) {
 		return true
 	}
-	return r.vesting.Tracked(key.account, key.asset)
+	return r.vesting.Tracked(key.account, key.asset, false) || r.vesting.Tracked(key.account, key.asset, r.mapped[key])
 }
 
 func (r *replay) splitAt(key holdingKey, total decimal.Decimal, day time.Time) repository.VestingSplit {
-	return r.vesting.Split(total, key.account, key.asset, r.stockPlan(key), r.dayEnd(day))
+	return r.vesting.Split(total, key.account, key.asset, r.stockPlan(key), r.dayEnd(day), r.mapped[key] && day.Equal(r.last))
 }
 
 func (r *replay) run() replayed {

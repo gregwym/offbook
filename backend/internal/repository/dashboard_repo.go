@@ -116,9 +116,11 @@ type Holding struct {
 	VestingState           string
 	VestingReason          string
 	VestingTracked         bool
-	Kind                   string
-	Symbol                 string
-	BalanceUnconfirmed     bool
+	// Mapped marks a total made of the current reports that map to the asset.
+	Mapped             bool
+	Kind               string
+	Symbol             string
+	BalanceUnconfirmed bool
 	// AccountCurrencyID is the currency the account reports its balance in.
 	// AccountCurrency is its symbol, empty when it is not a real currency.
 	AccountCurrencyID int64
@@ -251,7 +253,7 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 	condition, value := accounts.where("p.user_id", "p.account_id")
 	var rows []Holding
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT p.account_id, p.asset_id, p.quantity, held.kind, held.symbol,
+		SELECT p.account_id, p.asset_id, p.quantity, p.mapped, held.kind, held.symbol,
 		       `+currentUnconfirmedSQL+` AS balance_unconfirmed,
 		       a.primary_quote_asset_id AS account_currency_id, currency.symbol AS account_currency
 		FROM `+currentPositionsSQL+`
@@ -279,7 +281,7 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 // reported quantity and evidence learned up to the instant.
 func applyHoldingVesting(h *Holding, timeline VestingTimeline, at time.Time) {
 	stockPlan := timeline.StockPlan[h.AccountID] && h.Kind == model.AssetKindEquity
-	split := timeline.Split(h.Quantity, h.AccountID, h.AssetID, stockPlan, at)
+	split := timeline.Split(h.Quantity, h.AccountID, h.AssetID, stockPlan, at, h.Mapped)
 	h.CountedQuantity, h.UnvestedQuantity, h.UnknownVestingQuantity = split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
 	h.VestingState, h.VestingReason, h.VestingTracked = split.State, split.Reason, split.Tracked
 }
@@ -406,7 +408,7 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 			HAVING MIN(`+ledgerDaySQL+`) <= day
 		)
 		SELECT p.day, p.account_id, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
-		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed
+		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed, BOOL_OR(p.mapped) AS mapped
 		FROM (`+positions+`) p
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
 		JOIN assets held ON held.id = p.asset_id

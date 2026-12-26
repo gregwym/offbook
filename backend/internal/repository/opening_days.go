@@ -89,7 +89,7 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 		row := &rows[i]
 		split := timeline.Split(row.Quantity, row.AccountID, row.AssetID,
 			timeline.StockPlan[row.AccountID] && row.Kind == model.AssetKindEquity,
-			row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond))
+			row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond), false)
 		row.Quantity = split.CountedQuantity
 	}
 	return rows, nil

@@ -350,11 +350,12 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 			return nil, err
 		}
 		run.positions = slices.DeleteFunc(run.positions, func(p repository.PortfolioPosition) bool { return !selected[p.AccountID] })
-		run.replay.now = map[holdingKey]decimal.Decimal{}
+		run.replay.now, run.replay.mapped = map[holdingKey]decimal.Decimal{}, map[holdingKey]bool{}
 		for _, p := range run.positions {
 			ids = append(ids, p.AssetID)
 			key := holdingKey{p.AccountID, p.AssetID}
 			run.replay.now[key] = run.replay.now[key].Add(p.Quantity)
+			run.replay.mapped[key] = p.Mapped
 		}
 	}
 	if run.replay.assets, err = s.repo.Assets(ctx, ids); err != nil {
