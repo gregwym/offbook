@@ -1,4 +1,5 @@
 import type { Interval } from '../lib/period'
+import type { Vesting } from '../lib/vesting'
 import type { NetWorthPoint } from './dashboard'
 
 // Portfolio mirrors backend service.Portfolio. Money is in `currency`, as
@@ -60,8 +61,9 @@ export type PortfolioPoint = { date: string; value: string; net_deposits: string
 export type PortfolioGain = { total: string; market: string; dividends: string; interest: string; rewards: string; fees: string }
 
 // One asset across the accounts. One that was sold in the period has no
-// quantity left, but a gain.
-export type PortfolioHolding = {
+// quantity left, but a gain. The vesting fields split quantity; value counts
+// only the vested units.
+export type PortfolioHolding = Vesting & {
   asset_id: number
   symbol: string
   name: string
@@ -71,7 +73,7 @@ export type PortfolioHolding = {
   price_as_of: string | null
   value: string | null
   unconfirmed: boolean
-  accounts: { account_id: number; quantity: string; value: string | null; cost: string | null }[]
+  accounts: { account_id: number; quantity: string; vested_quantity?: string; value: string | null; cost: string | null }[]
   start: string
   net_invested: string
   gain: PortfolioGain

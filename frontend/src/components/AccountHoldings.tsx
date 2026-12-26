@@ -1,13 +1,15 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { assetTransactionsHref } from '../lib/accountActions'
-import { priceDigits } from '../lib/money'
+import { num, priceDigits } from '../lib/money'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
+import { splitVesting, type Award } from '../lib/vesting'
 import type { Account, AccountPosition } from '../types/account'
 import { ASSET_KINDS, assetKindLabel } from '../types/asset'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
 import { Gain } from './Gain'
-import { ReportedHoldings, VestingSummary } from './HoldingSources'
+import { ReportedHoldings } from './HoldingSources'
 import { PriceDate } from './PriceDate'
 import { RowLink } from './RowLink'
 
@@ -18,6 +20,8 @@ const ROW = 'col-span-full grid grid-cols-subgrid items-center gap-x-3 px-3.5 md
 
 export function AccountHoldings({ account, refreshAccount }: { account: Account; refreshAccount: () => void }) {
   const positions = account.positions ?? []
+  const owned = positions.filter((position) => !position.vesting_state || num(position.vested_quantity ?? '0') !== 0)
+  const awards = positions.flatMap((position) => splitVesting(position).awards.map((award) => ({ position, award })))
 
   return (
     <div className="space-y-4">
@@ -49,7 +53,7 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
                 <span role="columnheader" className="w-7"><span className="sr-only">Transactions</span></span>
               </div>
               {ASSET_KINDS.map((kind) => {
-                const group = positions.filter((position) => (position.allocation_kind ?? position.kind) === kind)
+                const group = owned.filter((position) => (position.allocation_kind ?? position.kind) === kind)
                 if (group.length === 0) return null
                 return (
                   <div key={kind} role="rowgroup" aria-label={assetKindLabel(kind)} className="col-span-full grid grid-cols-subgrid border-line nth-[n+3]:border-t">
@@ -60,6 +64,14 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
                   </div>
                 )
               })}
+              {awards.length > 0 && (
+                <div role="rowgroup" aria-label="RSUs" className="col-span-full grid grid-cols-subgrid border-line nth-[n+3]:border-t">
+                  <div role="row" className={`min-h-9 bg-canvas ${ROW}`}>
+                    <span role="rowheader" className="col-span-full text-xs text-sub"><b className="font-semibold">RSUs</b> · Not in your balance</span>
+                  </div>
+                  {awards.map(({ position, award }) => <AwardRow key={position.asset_id + award.status} account={account} position={position} award={award} />)}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -69,7 +81,48 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
   )
 }
 
+// Holding is the part of a position that is owned and counted in the balance.
 function Holding({ account, position }: { account: Account; position: AccountPosition }) {
+  const { owned, awards } = splitVesting(position)
+  return (
+    <Row account={account} position={position} quantity={owned}
+      note={<>
+        {position.balance_unconfirmed && <div className="text-xs text-warn">Unverified · no opening or reported quantity</div>}
+        {awards.length === 0 && position.vesting_reason && <div className="text-xs text-warn wrap-anywhere">{position.vesting_reason}</div>}
+      </>}>
+      <div className="font-semibold text-ink">
+        {position.value === null
+          ? <span className="text-xs font-medium text-warn">{position.balance_unconfirmed ? 'Quantity unverified' : 'No price yet'}</span>
+          : <AmountDisplay amount={position.value} currency={account.currency} />}
+        {position.gain && position.cost && <div className="text-xs font-medium"><Gain gain={position.gain} cost={position.cost} currency={account.currency} /></div>}
+      </div>
+    </Row>
+  )
+}
+
+// AwardRow is a part of a position that no balance counts, so its value is
+// quieter than the ones that add up.
+function AwardRow({ account, position, award }: { account: Account; position: AccountPosition; award: Award }) {
+  const unknown = award.status === 'Vesting unknown'
+  return (
+    <Row account={account} position={position} quantity={award.quantity} award={award.status}
+      note={position.vesting_reason && <div className="text-xs text-warn wrap-anywhere">{position.vesting_reason}</div>}>
+      <div className="text-sub">
+        {award.value !== null && <AmountDisplay amount={award.value} currency={account.currency} />}
+        <div className={`text-xs ${unknown ? 'text-warn' : ''}`}>{award.status}</div>
+      </div>
+    </Row>
+  )
+}
+
+function Row({ account, position, quantity, award, note, children }: {
+  account: Account
+  position: AccountPosition
+  quantity: string
+  award?: Award['status']
+  note?: ReactNode
+  children: ReactNode
+}) {
   const { symbol, display_name: name } = position
   return (
     <div role="row" className={`relative border-t border-line py-3 hover:bg-canvas ${ROW}`}>
@@ -78,26 +131,21 @@ function Holding({ account, position }: { account: Account; position: AccountPos
         <div className="min-w-0">
           <div className="font-semibold text-ink wrap-anywhere">{symbol}</div>
           {name && name !== symbol && <div className="truncate text-xs text-sub">{name}</div>}
-          {position.balance_unconfirmed && <div className="text-xs text-warn">Unverified · no opening or reported quantity</div>}
-          {(position.kind !== 'fiat' || symbol !== account.currency) && <div className="text-xs text-sub wrap-anywhere @2xl:hidden">{position.quantity} units</div>}
-          <VestingSummary vesting={position} className="mt-1 @2xl:hidden" />
+          {(position.kind !== 'fiat' || symbol !== account.currency) && <div className="text-xs text-sub wrap-anywhere @2xl:hidden">{quantity} units</div>}
+          {note}
         </div>
       </div>
-      <div role="cell" className="hidden text-right text-body wrap-anywhere @2xl:block">{position.quantity}</div>
+      <div role="cell" className="hidden text-right text-body wrap-anywhere @2xl:block">{quantity}</div>
       <div role="cell" className="hidden text-right text-body @2xl:block">
         {position.price ? <AmountDisplay amount={position.price} currency={account.currency} fractionDigits={priceDigits(position.price)} /> : <span className="text-soft">—</span>}
         {position.price_as_of && <div className="text-xs text-sub"><DateDisplay value={position.price_as_of} /></div>}
       </div>
-      <div role="cell" className="text-right font-semibold text-ink">
-        {position.value === null
-          ? <span className="text-xs font-medium text-warn">{position.balance_unconfirmed ? 'Quantity unverified' : 'No price yet'}</span>
-          : <AmountDisplay amount={position.value} currency={account.currency} />}
-        {position.gain && position.cost && <div className="text-xs font-medium"><Gain gain={position.gain} cost={position.cost} currency={account.currency} /></div>}
-        <VestingSummary vesting={position} className="hidden text-right @2xl:block" />
+      <div role="cell" className="text-right">
+        {children}
         <div className="@2xl:hidden"><PriceDate value={position.price_as_of} label="Price from" /></div>
       </div>
       <div role="cell" className="flex justify-end">
-        <RowLink wide to={assetTransactionsHref(account.id, position.asset_id)} label={`${symbol} ${name ?? ''} (${assetKindLabel(position.kind)}) transactions`} />
+        <RowLink wide to={assetTransactionsHref(account.id, position.asset_id)} label={`${symbol} ${name ?? ''} (${award ?? assetKindLabel(position.kind)}) transactions`} />
       </div>
     </div>
   )

@@ -2,6 +2,7 @@ import { useActivity, usePortfolio } from '../../hooks/usePortfolio'
 import type { Panel, PanelTarget } from '../../hooks/usePanels'
 import { addDays, isDay, stepLabel } from '../../lib/period'
 import { num, priceDigits } from '../../lib/money'
+import { splitVesting } from '../../lib/vesting'
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { DetailLink } from '../DetailLink'
@@ -119,7 +120,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
         <button className="link" onClick={go('coverage')}>See coverage</button>
       </>
       return <>
-        <h3 className="font-semibold">{h.name} · {unitsText(h, h.quantity)}</h3>
+        <h3 className="font-semibold">{h.name} · {unitsText(h, splitVesting(h).owned)}</h3>
         <ul>
           <PanelRow title="Value" value={h.value == null ? 'Unavailable' : amount(h.value)} />
           <PanelRow title="Price" sub={h.price_as_of && <DateDisplay value={h.price_as_of} />} value={h.price != null ? <AmountDisplay amount={h.price} currency={currency} fractionDigits={priceDigits(h.price)} /> : 'No price'} />
@@ -128,9 +129,16 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
           {r.current && <><PanelRow title="Cost basis" value={amount(h.cost)} />
             <PanelRow title="Since bought" sub={h.cost == null ? 'Cost unavailable' : 'Value less cost basis'} value={signed(sinceBought(h))} /></>}
         </ul>
+        {splitVesting(h).awards.length > 0 && <>
+          <h3 className="mt-5 font-semibold">RSUs</h3>
+          <p className="text-xs text-sub">Not in your portfolio value.</p>
+          <ul>{splitVesting(h).awards.map(award => <PanelRow key={award.status} title={award.status} sub={unitsText(h, award.quantity)}
+            value={award.value != null && <span className="text-sub">{amount(award.value)}</span>} />)}</ul>
+          {h.vesting_reason && <p className="text-xs text-warn wrap-anywhere">{h.vesting_reason}</p>}
+        </>}
         <h3 className="mt-5 font-semibold">Accounts</h3>
         <ul>{h.accounts.map(a => <PanelRow key={a.account_id} title={accountName(r, a.account_id)}
-          sub={<>{unitsText(h, a.quantity)} · Cost {amount(a.cost)}</>} value={amount(a.value)}
+          sub={<>{unitsText(h, a.vested_quantity ?? a.quantity)} · Cost {amount(a.cost)}</>} value={amount(a.value)}
           to={scope === 'personal' ? '/accounts/' + a.account_id + '/holdings/' + h.asset_id : undefined} />)}</ul>
         {query.account_id && <DetailLink className="link" to={(scope === 'personal' ? '' : '/h') + '/investments?period=custom&from=' + r.from + '&to=' + r.to + '&panel=holding&asset=' + h.asset_id}>View {h.symbol} across accounts</DetailLink>}
         <h3 className="mt-5 font-semibold">Activity</h3>

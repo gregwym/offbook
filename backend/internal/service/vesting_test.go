@@ -283,6 +283,9 @@ func TestPortfolioVesting(t *testing.T) {
 			h.VestingState != model.VestingComplete || h.Cost != nil {
 			t.Errorf("holding = %+v", h)
 		}
+		if part := h.Accounts[0]; part.Quantity.String() != "100" || part.VestedQuantity == nil || part.VestedQuantity.String() != "50" {
+			t.Errorf("holding account = %+v, want 50 of 100 vested", part)
+		}
 		want(t, "holding start", h.Start, "400")
 		want(t, "holding net invested", h.NetInvested, "100")
 		want(t, "holding gain", h.Gain.Total, "50")

@@ -147,10 +147,13 @@ type PortfolioHolding struct {
 }
 
 type PortfolioHoldingAccount struct {
-	AccountID int64            `json:"account_id"`
-	Quantity  decimal.Decimal  `json:"quantity"`
-	Value     *decimal.Decimal `json:"value"`
-	Cost      *decimal.Decimal `json:"cost"`
+	AccountID int64           `json:"account_id"`
+	Quantity  decimal.Decimal `json:"quantity"`
+	// VestedQuantity is the part of Quantity that Value counts, present when
+	// this account has vesting evidence for the asset.
+	VestedQuantity *decimal.Decimal `json:"vested_quantity,omitempty"`
+	Value          *decimal.Decimal `json:"value"`
+	Cost           *decimal.Decimal `json:"cost"`
 }
 
 type PortfolioPrice struct {
@@ -643,6 +646,9 @@ func (s *DashboardService) portfolioHoldings(run *portfolioRun, prices func(int6
 		}
 		if !units.IsZero() {
 			part := PortfolioHoldingAccount{AccountID: key.account, Quantity: units}
+			if split := run.result.vesting[key]; split.Tracked {
+				part.VestedQuantity = new(split.CountedQuantity)
+			}
 			if h.Price != nil {
 				part.Value = new(did.end)
 			}

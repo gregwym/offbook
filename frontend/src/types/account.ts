@@ -1,3 +1,4 @@
+import type { Vesting } from '../lib/vesting'
 import type { AssetKind } from './asset'
 
 // Account mirrors backend model.Account. Money fields arrive as decimal
@@ -114,7 +115,8 @@ export type Account = {
   attention_amount?: string | null
 }
 
-export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
+// The vesting fields split quantity. They are absent on ordinary holdings.
+export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & Vesting & {
   kind: AssetKind
   allocation_kind?: AssetKind
   display_name?: string
@@ -126,12 +128,6 @@ export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
   // Present only when the cost of every unit is known.
   cost?: string
   gain?: string
-  // Vesting split of quantity. Absent on ordinary holdings without evidence.
-  vested_quantity?: string
-  unvested_quantity?: string
-  unknown_vesting_quantity?: string
-  vesting_state?: 'complete' | 'partial' | 'unknown'
-  vesting_reason?: string
 }
 
 // SyncStatus mirrors the CHECK constraint in migration 000027 on
