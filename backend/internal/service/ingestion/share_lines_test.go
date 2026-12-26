@@ -101,6 +101,12 @@ func TestMergeShares(t *testing.T) {
 			"detail|2|2026-06-05|sale|30||W-1|Kite Lab|proceeds=300.00",
 			"detail|3|2026-06-05|sale|30||W-2|Kite Lab|proceeds=330.00",
 		}, held("4"), []string{"2026-06-05 KTE -30 for 300", "2026-06-05 KTE -30 for 330"}, nil},
+		{"a payment with another number belongs to another sale", []string{
+			"activity|1|2026-01-01|opening|64|||Kite Lab",
+			"activity|1|2026-06-05|sale|-30||W-1|Kite Lab",
+			"activity|1|2026-12-31|closing|34|||Kite Lab",
+			"detail|2|2026-06-05|sale|30||W-2|Kite Lab|proceeds=330.00 fees=1.00",
+		}, held("34"), []string{"2026-06-05 KTE -30"}, []string{"A sale of 30 shares on 2026-06-05 is not in the activity table"}},
 		{"a list that the reader called an activity table", []string{
 			"activity|1|2026-03-10|release|||R-1|Kite Lab|released=100 withheld=36 kept=64",
 			"activity|2|2026-01-01|opening|0|||Kite Lab",

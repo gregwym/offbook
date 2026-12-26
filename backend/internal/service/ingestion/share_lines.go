@@ -627,11 +627,15 @@ func same(l *ShareLine, e *shareEvent) bool {
 	if l.kind != base.kind {
 		return false
 	}
+	id := e.id()
+	if l.id != "" && id != "" && l.id != id {
+		return false // two numbers are two events, whatever else is equal
+	}
 	if l.kind != "release" {
 		return l.quantity != nil && base.quantity != nil && l.quantity.Equal(*base.quantity)
 	}
-	if id := e.id(); l.id != "" && id != "" {
-		return l.id == id
+	if l.id != "" && id != "" {
+		return true
 	}
 	a, b := l.left(), base.left()
 	return a != nil && b != nil && a.Equal(*b)

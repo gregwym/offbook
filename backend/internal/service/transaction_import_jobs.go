@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -158,8 +159,9 @@ func (s *TransactionService) StartStatementExtraction(
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return nil, false, err
 	}
-	if active != nil && active.Status == "extracted" && readingRulesOf(active) != ingestion.ReadingRules {
-		// An older version read this file, so its preview can be wrong.
+	if active != nil && active.Status == "extracted" && misreadShares(active) {
+		// An older version read this stock plan statement, and its preview
+		// cannot be saved right.
 		if err := s.retirePreview(ctx, active, "superseded", "Replaced by a new reading of this statement. Nothing from this preview was saved."); err != nil {
 			return nil, false, err
 		}
@@ -481,11 +483,21 @@ func (s *TransactionService) retirePreview(ctx context.Context, job *model.Inges
 	return s.jobRepo.Update(ctx, job)
 }
 
-// readingRulesOf is the version of the rules that a waiting preview was read by.
-func readingRulesOf(job *model.IngestionJob) int {
-	var ext struct{ Rules int }
-	_ = json.Unmarshal(job.Extraction, &ext) // unreadable is no current reading
-	return ext.Rules
+// misreadShares reports whether a waiting preview is one that ReadingRules
+// changed: a stock plan statement that the former local reader read, or one
+// where AI found shares without a ticker. Any other preview stays as it is.
+func misreadShares(job *model.IngestionJob) bool {
+	var ext ingestion.Extraction
+	if err := json.Unmarshal(job.Extraction, &ext); err != nil || ext.Rules == ingestion.ReadingRules {
+		return false
+	}
+	if job.Extractor != nil && *job.Extractor == "deterministic" {
+		return true
+	}
+	return slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool {
+		const symbol, units = 3, 4 // as the AI answered them
+		return !r.Valid() && len(r.Raw) > units && strings.TrimSpace(r.Raw[symbol]) == "" && strings.TrimSpace(r.Raw[units]) != ""
+	})
 }
 
 // RecoverInterruptedImports is called at boot. Leftover processing jobs from a

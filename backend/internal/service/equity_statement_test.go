@@ -824,8 +824,8 @@ func TestEquityStatementImport_TransferInNotIncome(t *testing.T) {
 	}
 }
 
-// A preview that an earlier version read is not resumed: the same file is read
-// again by today's rules. One of this version is.
+// A stock plan preview that an earlier version read wrong is not resumed: the
+// same file is read again by today's rules. Any other preview is.
 func TestImportReadsAgainAfterTheRulesChange(t *testing.T) {
 	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 	ctx, now := context.Background(), time.Now()
@@ -835,6 +835,15 @@ func TestImportReadsAgainAfterTheRulesChange(t *testing.T) {
 		t.Fatalf("same version: job %+v created=%v err=%v, want the waiting preview", again, created, err)
 	}
 	if err := g.Exec("UPDATE ingestion_jobs SET extraction = extraction - 'rules' WHERE id = ?", old.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Older rules read it, but nothing in it is about shares without a ticker,
+	// as in the preview of a bank or a card.
+	if again, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc.Document, &now, "v1", false); err != nil || created || again.ID != old.ID {
+		t.Fatalf("ordinary preview of an earlier version: job %+v created=%v err=%v, want it kept", again, created, err)
+	}
+	if err := g.Exec(`UPDATE ingestion_jobs SET extraction = jsonb_set(extraction, '{rows}',
+		'[{"line":1,"date":"2026-03-10T00:00:00Z","amount":"0","raw":["2026-03-10","Release","","","64","release","","",""],"error":"Check the asset symbol and units"}]') WHERE id = ?`, old.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(false), "upgrade"), false)

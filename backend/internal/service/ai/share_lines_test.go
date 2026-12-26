@@ -137,12 +137,14 @@ func TestReadStatement_CashOfAStockTable(t *testing.T) {
 		line("2026-01-01", "opening", "Cash - USD", "", "10.00"),
 		line("2026-03-10", "Cash transfer in", "Cash - USD", "", "90.00"),
 		line("2026-03-11", "Transfer out", "Cash - USD", "", "-90.00"),
-		line("2026-12-15", "closing", "Cash - USD", "", "10.00"),
+		line("2026-04-02", "Deposit", "Cash - USD", "", "7.00"),
+		line("2026-12-15", "closing", "Cash - USD", "", "17.00"),
 		line("2026-01-01", "opening", "Northwind Robotics Inc - NYSE", "5", "0.00"),
 		line("2026-03-10", "Dividend", "Northwind Robotics Inc - NYSE", "0.000", "100.00"),
 		line("2026-03-10", "Withholding", "Northwind Robotics Inc - NYSE", "", "-6.00"),
 		line("2026-03-10", "Cash transfer out", "Northwind Robotics Inc - NYSE", "", "-90.00"),
-		line("2026-12-15", "closing", "Northwind Robotics Inc - NYSE", "5", "4.00"),
+		line("2026-04-02", "Fee", "Northwind Robotics Inc - NYSE", "", "-7.00"),
+		line("2026-12-15", "closing", "Northwind Robotics Inc - NYSE", "5", "-3.00"),
 	}, ",") + `],"positions":[{"symbol":"NWRB","name":"Northwind Robotics Inc","asset_kind":"equity","quantity":"5","unvested":"1,250","confidence":1}],"statement_date":"2026-12-15"}`
 	ext := readPlan(t, s, func(first, _ int) string {
 		if first == 1 {
@@ -156,8 +158,8 @@ func TestReadStatement_CashOfAStockTable(t *testing.T) {
 			money = append(money, r.Amount.String())
 		}
 	}
-	if !slices.Equal(money, []string{"-90", "100", "-6"}) {
-		t.Errorf("money = %v, want the dividend, its tax and what was paid out", money)
+	if !slices.Equal(money, []string{"-90", "7", "100", "-6", "-7"}) {
+		t.Errorf("money = %v, want the dividend, its tax, what was paid out, and a fee and a deposit of one amount", money)
 	}
 	if _, notices := ingestion.CheckTotals(ext); len(notices) > 0 {
 		t.Errorf("notices = %+v", notices)

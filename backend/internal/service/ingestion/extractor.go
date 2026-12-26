@@ -50,9 +50,9 @@ type Document struct {
 	Answered func()
 }
 
-// ReadingRules changes when a statement is read or checked in another way. A
-// preview that an earlier version left waiting is then read again when the
-// owner chooses the file again.
+// ReadingRules changes when stock plan statements are read in another way. A
+// preview of one that an earlier version left waiting is then read again when
+// the owner chooses the file again.
 const ReadingRules = 2
 
 // Extraction is the neutral, source-tagged output every Extractor produces:

@@ -30,16 +30,19 @@ func cashEnds(rows []extractedRow) bool {
 	return prints("opening") && prints("closing")
 }
 
+var transferRE = regexp.MustCompile(`(?i)\btransfer`)
+
 // insideTransfers are the lines, by index, where the table of a security hands
-// its cash to the table of cash. The money stays in the account.
+// its cash to the table of cash. The money stays in the account. Both lines
+// have to call it a transfer: a fee and a deposit can have the same amount.
 func insideTransfers(rows []extractedRow) map[int]bool {
 	inside := map[int]bool{}
 	for i, out := range rows {
-		if !out.inCashTable() || !ingestion.NamesSecurity(out.Security) || !strings.HasPrefix(strings.TrimSpace(out.Amount), "-") {
+		if !out.inCashTable() || !transferRE.MatchString(out.Description) || !ingestion.NamesSecurity(out.Security) || !strings.HasPrefix(strings.TrimSpace(out.Amount), "-") {
 			continue
 		}
 		for j, in := range rows {
-			if !inside[j] && in.inCashTable() && !ingestion.NamesSecurity(in.Security) && in.Date == out.Date &&
+			if !inside[j] && in.inCashTable() && transferRE.MatchString(in.Description) && !ingestion.NamesSecurity(in.Security) && in.Date == out.Date &&
 				strings.TrimSpace(in.Amount) == strings.TrimPrefix(strings.TrimSpace(out.Amount), "-") {
 				inside[i], inside[j] = true, true
 				break
