@@ -608,7 +608,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
               {importButton}
-            </> : !aiSettingsLoading && !extractionTarget && file && !isPhoto(file) ? (
+            </> : !extractionTarget && file && mode === 'ai' && !isPhoto(file) ? (
               <button type="button" onClick={() => void runLocalPreview()} disabled={working || !file || unreadLocally} className={PRIMARY}>
                 <UploadCloud size={15} />
                 {phase ? `${PHASE_LABEL[phase]}…` : 'Preview PDF'}
