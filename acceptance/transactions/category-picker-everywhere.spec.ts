@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 import { categoryTrigger } from '../fixtures/categoryPicker.mjs'
-import { expectNoClipping } from '../fixtures/layout.mjs'
+import { expectNoClipping, expectReachable } from '../fixtures/layout.mjs'
 import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // #959: the same nested, searchable picker with "+ New category" is used in
@@ -115,11 +115,7 @@ async function verifyPicker(page: Page, scope: Locator, triggerName: string, wid
   const padding = async (loc: Locator) => Number.parseInt(await loc.evaluate((el) => getComputedStyle(el).paddingLeft), 10)
   expect(await padding(child)).toBeGreaterThan(await padding(parent))
   await expectNoClipping(page, `${name} picker with long names`)
-  const box = await list.boundingBox()
-  const vw = page.viewportSize()!.width
-  expect(box, 'the picker list is rendered').not.toBeNull()
-  expect(box!.x, 'the picker list starts on screen').toBeGreaterThanOrEqual(-1)
-  expect(box!.x + box!.width, 'the picker list stays on screen').toBeLessThanOrEqual(vw + 1)
+  await expectReachable(list)
 
   // Searching shows full paths, keeps same-name categories distinct, and
   // leaves "+ New category" at the end.
@@ -197,6 +193,76 @@ test.describe('nested category picker everywhere (#959)', () => {
 
     expect(writes, 'opening, searching, starting and canceling create no category, transaction, split, rule or budget').toEqual([])
     expect(errors).toEqual([])
+  })
+
+  // A small phone, a tall one, and one held sideways.
+  test('every menu and picker can be read and tapped on a phone', async ({ page }, testInfo) => {
+    await mockApp(page, [])
+    for (const [width, height] of [[320, 568], [393, 852], [844, 390]]) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/transactions')
+      const open = async (scope: Page | Locator, trigger: string, list: Locator) => {
+        await scope.getByRole('button', { name: trigger, exact: true }).locator('visible=true').click()
+        await expectReachable(list)
+        await page.screenshot({ path: testInfo.outputPath(`${width}-${trigger.replace(/\W+/g, '-')}.png`) })
+        await page.keyboard.press('Escape')
+        await expect(list).toBeHidden()
+      }
+      const row = txRow(page, txLabel)
+      await expect(row).toBeVisible()
+      await open(row, `Category for ${txLabel}`, page.getByRole('listbox'))
+      await open(page, 'Switch book · Personal', page.getByRole('menu'))
+      await open(page, 'Account menu', page.getByRole('menu'))
+      if (width < 768) await open(page, 'More', page.getByRole('menu'))
+      await page.getByLabel('Select all transactions on this page').check()
+      await open(page.getByRole('region', { name: 'Bulk actions' }), 'Set category for selected', page.getByRole('listbox'))
+      await txAction(page, txLabel, `Split ${txLabel}`)
+      const split = page.getByRole('dialog', { name: `Split ${txLabel}` })
+      await open(split, 'Category for part 2', page.getByRole('listbox'))
+      await page.goto('/accounts')
+      await open(page, `Manage ${account.name}`, page.getByRole('menu'))
+    }
+  })
+
+  // A browser test has no phone keyboard. What it does to the page is shrink the
+  // visual viewport while the page keeps its size, so the button can be under it.
+  test('a picker stays above the phone keyboard', async ({ page }, testInfo) => {
+    await mockApp(page, [])
+    await page.addInitScript(() => {
+      const view = Object.assign(new EventTarget(), { offsetTop: 0, height: window.innerHeight })
+      Object.defineProperty(window, 'visualViewport', { value: view })
+    })
+    for (const [width, height] of [[320, 568], [393, 852], [844, 390]]) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/transactions')
+      await expect(txRow(page, txLabel)).toBeVisible()
+      await page.getByLabel('Select all transactions on this page').check()
+      const trigger = page.getByRole('region', { name: 'Bulk actions' }).getByRole('button', { name: 'Set category for selected' })
+      await trigger.click()
+      const box = page.getByRole('combobox', { name: 'Search categories' })
+      await expect(box).toBeFocused()
+      // The keyboard begins just above the button.
+      const visible = Math.floor((await trigger.boundingBox())!.y) - 10
+      await page.evaluate((left) => {
+        Object.assign(window.visualViewport!, { height: left })
+        window.visualViewport!.dispatchEvent(new Event('resize'))
+      }, visible)
+      const inside = async (what: Locator) => {
+        const at = (await what.boundingBox())!
+        expect(at.y).toBeGreaterThanOrEqual(0)
+        expect(at.y + at.height).toBeLessThanOrEqual(visible)
+      }
+      const list = page.getByRole('listbox')
+      await inside(box)
+      await inside(list)
+      await inside(list.getByRole('option').first())
+      await page.screenshot({ path: testInfo.outputPath(`${width}-keyboard.png`) })
+      await box.fill('coffee')
+      await inside(box)
+      await inside(list.getByRole('option').first())
+      await list.getByRole('option').first().click()
+      await expect(list).toBeHidden()
+    }
   })
 
   test('shared household budget includes the shared custom catalog and admin create option', async ({ page }, testInfo) => {
