@@ -328,7 +328,7 @@ describe('InsightsPage time period', () => {
             { account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'fiat', value: '30' },
           ],
         },
-        { date: '2026-10-30', total: '6150', complete: true, by_kind: kinds('1050', '5100'), joined: [{ kind: 'fiat', value: '20' }] },
+        { date: '2026-10-30', total: '6150', complete: true, by_kind: kinds('1050', '5100'), joined: [{ value: '20' }] },
       ])),
       http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '6150' })),
       http.get('*/dashboard/allocation', () => json(kinds('1050', '5100'))),
@@ -340,8 +340,8 @@ describe('InsightsPage time period', () => {
 
     const details = await open('Net worth details')
     const byClass = within(details).getByRole('table', { name: 'By asset class' })
-    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent(/\$1,050\.00\$0\.00$/)
-    expect(within(byClass).getByRole('row', { name: /^Funds/ })).toHaveTextContent('+$100.00')
+    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent('Unknown')
+    expect(within(byClass).getByRole('row', { name: /^Funds/ })).toHaveTextContent('Unknown')
     const joined = within(details).getByRole('table', { name: /not counted as change/ })
     expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16$5,030.00')
     expect(within(joined).getByRole('row', { name: /^Shared accounts/ })).toHaveTextContent('Shared accounts$20.00')

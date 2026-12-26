@@ -43,7 +43,10 @@ const sumOf = (joined: Joined) => joined.reduce((sum, j) => addDecimal(sum, j.va
 // Null when nobody knows what that was worth.
 function changeOver(points: NetWorthPoint[], kind?: string): string | null {
   const valueOf = (p: NetWorthPoint) => kind ? p.by_kind?.find((k) => k.kind === kind)?.value ?? '0' : p.total
-  const joined = joinedIn(points.slice(1)).filter((j) => !kind || j.kind === kind)
+  const all = joinedIn(points.slice(1))
+  // A shared opening has no asset breakdown. Only the total can be compared.
+  if (kind && all.some((j) => !j.kind)) return null
+  const joined = all.filter((j) => !kind || j.kind === kind)
   if (joined.some((j) => j.value == null)) return null
   return subDecimal(subDecimal(valueOf(points[points.length - 1]), valueOf(points[0])), sumOf(joined))
 }

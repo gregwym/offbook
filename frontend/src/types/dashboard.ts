@@ -57,7 +57,7 @@ export type NetWorthPoint = {
   // before this one. It is no change in net worth. Accounts that share only
   // their balance are one sum without a name. A holding that never had a price
   // has no value, and a change over it is unknown.
-  joined?: { account_id?: number; name?: string; date?: string; kind: string; value?: string }[]
+  joined?: { account_id?: number; name?: string; date?: string; kind?: string; value?: string }[]
 }
 
 // AssetClassAllocation mirrors backend service.KindValue (#341).

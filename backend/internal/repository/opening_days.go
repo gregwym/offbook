@@ -54,10 +54,10 @@ type Opening struct {
 	Day         time.Time
 }
 
-// Openings lists the openings whose first day is after `after` and not after
+// Openings lists the openings whose first day is not after
 // `through`, oldest first. The history of an asset can start before the day
 // its opening was written on.
-func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet, after, through time.Time) ([]Opening, error) {
+func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet, through time.Time) ([]Opening, error) {
 	condition, value := accounts.where("t.user_id", "t.account_id")
 	var rows []Opening
 	err := r.db.WithContext(ctx).Raw(`
@@ -70,9 +70,9 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 		WHERE t.deleted_at IS NULL AND `+condition+`
 		GROUP BY a.id, held.id, t.asset_id
 		HAVING SUM(t.amount) FILTER (WHERE t.kind = 'opening_balance') <> 0
-		   AND MIN(`+ledgerDaySQL+`) > ?::date AND MIN(`+ledgerDaySQL+`) <= ?::date
+		   AND MIN(`+ledgerDaySQL+`) <= ?::date
 		ORDER BY day, a.id, held.symbol, held.id
-	`, value, after.Format(time.DateOnly), through.Format(time.DateOnly)).Scan(&rows).Error
+	`, value, through.Format(time.DateOnly)).Scan(&rows).Error
 	for i := range rows {
 		rows[i].Day = rows[i].Day.UTC()
 	}

@@ -109,13 +109,13 @@ type NetWorthPoint struct {
 
 // JoinedValue is what an account already held of one asset kind on the day its
 // history starts, at the prices of the day before, or at its first price.
-// Accounts that share only their balance come as one sum per kind, without an
-// account and a day.
+// Accounts that share only their balance come as one sum, without a kind,
+// account or day.
 type JoinedValue struct {
 	AccountID int64  `json:"account_id,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Date      string `json:"date,omitempty"`
-	Kind      string `json:"kind"`
+	Kind      string `json:"kind,omitempty"`
 	// Value is left out for a holding that never had a price. A change over
 	// that day is then unknown.
 	Value string `json:"value,omitempty"`
@@ -362,13 +362,13 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, s
 	if err != nil {
 		return nil, err
 	}
-	openings, err := s.repo.Openings(ctx, book.Balances, instants[0], instants[len(instants)-1])
+	openings, err := s.repo.Openings(ctx, book.Balances, instants[len(instants)-1])
 	if err != nil {
 		return nil, err
 	}
 	trend := *s
 	trend.val = s.val.ForSeries(instants[len(instants)-1])
-	joins, err := trend.joins(ctx, openings, instants[len(instants)-1], currency)
+	joins, err := trend.joins(ctx, openings, steps[0].from, instants[len(instants)-1], currency)
 	if err != nil {
 		return nil, err
 	}
@@ -409,12 +409,18 @@ type join struct {
 
 // joins values openings at the close of the day before their history starts,
 // or else at their first price through `last`, and sorts them by that day.
-func (s *DashboardService) joins(ctx context.Context, openings []repository.Opening, last time.Time, currency model.Asset) ([]join, error) {
+func (s *DashboardService) joins(ctx context.Context, openings []repository.Opening, start, last time.Time, currency model.Asset) ([]join, error) {
 	out := make([]join, 0, len(openings))
 	for _, o := range openings {
 		j := join{Opening: o, day: o.Day}
 		position := model.Position{AssetID: o.AssetID, Quantity: o.Quantity}
-		for closes := o.Day; !closes.After(last.Add(time.Nanosecond)); closes = closes.AddDate(0, 0, 1) {
+		// A position can predate the report and still have its first price
+		// within it. Prices before the baseline need no further lookup.
+		from := o.Day
+		if from.Before(start) {
+			from = start
+		}
+		for closes := from; !closes.After(last.Add(time.Nanosecond)); closes = closes.AddDate(0, 0, 1) {
 			v, err := s.val.Value(ctx, position, closes.Add(-time.Nanosecond), currency.ID)
 			if errors.Is(err, valuation.ErrNoPrice) {
 				continue
@@ -449,8 +455,9 @@ func joinedValues(book repository.Book, joins []join) []JoinedValue {
 	var out []JoinedValue
 	sums := map[JoinedValue]decimal.Decimal{}
 	for _, j := range joins {
-		row := JoinedValue{Kind: model.AllocationKind(j.Kind, j.Symbol)}
+		var row JoinedValue
 		if book.NamesHoldings(j.AccountID) {
+			row.Kind = model.AllocationKind(j.Kind, j.Symbol)
 			row.AccountID, row.Name, row.Date = j.AccountID, j.AccountName, j.Day.Format(time.DateOnly)
 		}
 		if !j.value.Valid {
