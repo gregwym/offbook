@@ -3,6 +3,7 @@ import type { Panel, PanelTarget } from '../../hooks/usePanels'
 import { addDays, isDay, stepLabel } from '../../lib/period'
 import { num, priceDigits } from '../../lib/money'
 import { AmountDisplay } from '../AmountDisplay'
+import { DateDisplay } from '../DateDisplay'
 import { DetailLink } from '../DetailLink'
 import { DetailSheet } from '../insights/DetailSheet'
 import { GainAmount, ReturnBadge } from './Change'
@@ -26,7 +27,8 @@ export function PortfolioDetails({ view, by }: Props) {
   const through = day ? { ...query, to: addDays(day, 1) } : null
   const more = usePortfolio(scope, through)
   const data = through && more.report ? { ...view, report: more.report, query: through } : view
-  const name = target.panel === 'holding' && report.holdings.find(h => h.asset_id === target.asset)?.symbol
+  const additions = target.panel === 'deposits' && num(report.net_deposits.other) !== 0
+  const name = additions ? 'Net additions' : target.panel === 'holding' && report.holdings.find(h => h.asset_id === target.asset)?.symbol
   return <DetailSheet title={name || titles[target.panel]} onClose={panels.close} size="lg"
     sub={day ? spanLabel({ from: report.from, to: day }) : spanLabel(report)}
     headerExtra={panels.back && <button className="link mt-2" onClick={panels.back}>← Back</button>}>
@@ -57,7 +59,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
         <ReturnBadge value={r.return} />
         <ul>
           <PanelRow title="Start value" value={amount(r.start)} onOpen={go('start')} />
-          <PanelRow title="Net deposits" value={amount(flows.total)} onOpen={go('deposits')} />
+          <PanelRow title={num(flows.other) ? 'Net additions' : 'Net deposits'} value={amount(flows.total)} onOpen={go('deposits')} />
           <PanelRow title="Investment gain" value={signed(gain.total)} onOpen={go('contributors')} />
           <PanelRow title={r.complete ? 'End value' : 'Priced end value'} value={amount(r.end)} />
         </ul>
@@ -66,7 +68,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
       </>
     case 'method':
       return <div className="space-y-4">
-        <p>Investment gain is end value minus start value minus net deposits. Buying or selling moves value between cash and holdings. Dividends, interest and rewards count toward gain.</p>
+        <p>Investment gain is the change in value after allowing for deposits, withdrawals, corrections and changes in price coverage. Buying or selling moves value between cash and holdings. Dividends, interest and rewards count toward gain.</p>
         <p>Time-weighted return links the returns of the individual days. It measures performance independently of how much you added or withdrew. It is not annualized.</p>
         {r.return == null && <p className="note note-warn">No comparable return. A missing value or a day without a positive starting investment can prevent a comparison.</p>}
         <button className="link" onClick={go('coverage')}>See coverage</button>
@@ -84,7 +86,8 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
     case 'deposits':
       return <>
         <ul><PanelRow title="Deposits" value={amount(flows.deposits)} /><PanelRow title="Withdrawals" value={amount(flows.withdrawals)} />
-          <PanelRow title="Internal transfers" sub="Excluded from net deposits" value={amount(flows.internal)} /></ul>
+          {num(flows.other) !== 0 && <PanelRow title="Coverage and adjustments" sub="Previously held assets, changes in price coverage and balance corrections" value={signed(flows.other)} />}
+          <PanelRow title="Internal transfers" sub="Money moved between these accounts cancels out. Prices can change in transit." value={amount(flows.internal)} /></ul>
         <Activity view={view} kind="deposits" />
       </>
     case 'contributors':
@@ -115,7 +118,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
         <h3 className="font-semibold">{h.name} · {unitsText(h, h.quantity)}</h3>
         <ul>
           <PanelRow title="Value" value={h.value == null ? 'Unavailable' : amount(h.value)} />
-          <PanelRow title="Price" sub={h.price_as_of} value={h.price != null ? <AmountDisplay amount={h.price} currency={currency} fractionDigits={priceDigits(h.price)} /> : 'No price'} />
+          <PanelRow title="Price" sub={h.price_as_of && <DateDisplay value={h.price_as_of} />} value={h.price != null ? <AmountDisplay amount={h.price} currency={currency} fractionDigits={priceDigits(h.price)} /> : 'No price'} />
           <PanelRow title="Period gain" value={signed(h.value == null && num(h.quantity) ? null : h.gain.total)} />
           <PanelRow title="Income" value={amount(incomeOf(h.gain))} onOpen={go('income', { asset: h.asset_id })} />
           {r.current && <><PanelRow title="Cost basis" value={amount(h.cost)} />

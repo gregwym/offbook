@@ -67,7 +67,7 @@ export function HoldingsCard({ view: { report, panels } }: Props) {
       <CardHeader title="Holdings" />
       <div className="flex flex-wrap items-center gap-3">
         {!!sold(report).length && <button type="button" className="link" onClick={() => setClosed(!closed)}>{closed ? 'Show holdings' : 'Show sold'}</button>}
-        <input type="search" aria-label="Search holdings" placeholder="Search holdings" className="field min-h-10 w-48 max-w-full" value={search} onChange={e => setSearch(e.target.value)} />
+        <input type="search" aria-label="Search holdings" placeholder="Search holdings" className="input input-sm w-48 max-w-full" value={search} onChange={e => setSearch(e.target.value)} />
       </div>
     </div>
     <div className={grid + ' mt-2 text-xs text-sub'}>

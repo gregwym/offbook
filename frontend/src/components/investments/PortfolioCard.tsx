@@ -23,6 +23,7 @@ const METRICS = [{ value: 'value', label: 'Value' }, { value: 'return', label: '
 export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView; metric: Metric; onMetric: (metric: Metric) => void }) {
   const { report, panels } = view
   const { currency, complete } = report
+  const additions = num(report.net_deposits.other) !== 0
   const byReturn = metric === 'return'
   const reading = useReading()
   const points = byReturn ? report.points.filter((p) => p.return != null) : report.points
@@ -69,12 +70,12 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-sub">
         <span className="flex items-center gap-1.5"><span className="h-0.75 w-3.5 rounded-full bg-chart" />{byReturn ? 'Time-weighted return' : 'Portfolio'}</span>
-        {!byReturn && <span className="flex items-center gap-1.5"><span className="w-3.5 border-t-2 border-dashed border-income" />Start + net deposits</span>}
+        {!byReturn && <span className="flex items-center gap-1.5"><span className="w-3.5 border-t-2 border-dashed border-income" />Start + {additions ? 'net additions' : 'net deposits'}</span>}
         <span className="ml-auto">{INTERVALS[report.interval].name}</span>
       </div>
       <div className="mt-4 grid grid-cols-3 border-t border-line pt-4">
         <Cell label="Start value" onOpen={() => panels.open({ panel: 'start' })}><Whole amount={report.start} currency={currency} /></Cell>
-        <Cell label="Net deposits" onOpen={() => panels.open({ panel: 'deposits' })}><Whole amount={report.net_deposits.total} currency={currency} showPlus /></Cell>
+        <Cell label={additions ? 'Net additions' : 'Net deposits'} onOpen={() => panels.open({ panel: 'deposits' })}><Whole amount={report.net_deposits.total} currency={currency} showPlus /></Cell>
         <Cell label={complete ? 'Investment gain' : 'Priced gain'} onOpen={() => panels.open({ panel: 'contributors' })}><Whole amount={report.gain.total} currency={currency} showPlus signed /></Cell>
       </div>
     </section>
@@ -85,9 +86,9 @@ const gainText = (p: PortfolioPoint, currency: string) => `Gain ${num(p.gain) > 
 
 function Cell({ label, onOpen, children }: { label: string; onOpen: () => void; children: ReactNode }) {
   return (
-    <button type="button" onClick={onOpen} className="group min-w-0 border-l border-line pl-2.5 text-left first:border-l-0 first:pl-0 @md:pl-6">
+    <button type="button" onClick={onOpen} className="group flex min-w-0 flex-col justify-between border-l border-line pl-2.5 text-left first:border-l-0 first:pl-0 @md:pl-6">
       <span className="flex items-center gap-0.5 text-[0.71875rem] text-sub group-hover:text-accent @md:gap-1 @md:text-xs">{label} <ChevronRight size={13} aria-hidden="true" className="shrink-0" /></span>
-      <span className="mt-1 block text-[0.9375rem] font-semibold tracking-[-0.035em] text-ink @md:text-xl">{children}</span>
+      <span className="mt-1 block max-w-full wrap-anywhere text-[0.9375rem] font-semibold tracking-[-0.035em] text-ink @md:text-xl">{children}</span>
     </button>
   )
 }

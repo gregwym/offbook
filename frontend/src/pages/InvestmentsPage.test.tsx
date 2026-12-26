@@ -12,7 +12,7 @@ const account = { account_id: 1, name: 'Broker', account_type: 'investment', own
 const sample: Portfolio = {
   from: '2026-01-01', to: '2026-01-31', current: true, currency: 'USD', interval: 'month', limited_by: [],
   gain, accounts: [account], complete: true, start: '100', end: '170', return: '0.20',
-  net_deposits: { total: '50', deposits: '50', withdrawals: '0', internal: '0', internal_transfers: 0 },
+  net_deposits: { total: '50', deposits: '50', withdrawals: '0', other: '0', internal: '0', internal_transfers: 0 },
   points: [
     { date: '2025-12-31', value: '100', net_deposits: '0', gain: '0', return: '0', complete: true },
     { date: '2026-01-31', value: '170', net_deposits: '50', gain: '20', return: '0.20', complete: true },
@@ -73,4 +73,15 @@ it('leaves the figures out when there are no investment accounts', async () => {
   renderPage(<InvestmentsPage />, '/investments')
   expect(await screen.findByText('No investment or crypto accounts yet.')).toBeVisible()
   expect(screen.queryByRole('region', { name: 'Portfolio value' })).toBeNull()
+})
+
+it('shows a change in price coverage separately from money paid in', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: {
+    ...sample, net_deposits: { ...sample.net_deposits, deposits: '5', other: '45' },
+  } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  fireEvent.click(await screen.findByRole('button', { name: /Net additions/ }))
+  const details = within(await screen.findByRole('dialog'))
+  expect(details.getByText('Deposits').closest('li')).toHaveTextContent('$5.00')
+  expect(details.getByText('Coverage and adjustments').closest('li')).toHaveTextContent('$45.00')
 })

@@ -19,7 +19,7 @@ export type Portfolio = {
   points: PortfolioPoint[]
   start: string
   end: string
-  net_deposits: { total: string; deposits: string; withdrawals: string; internal: string; internal_transfers: number }
+  net_deposits: { total: string; deposits: string; withdrawals: string; other: string; internal: string; internal_transfers: number }
   gain: PortfolioGain
   // Time-weighted, as a fraction. Null when it cannot be told.
   return: string | null
