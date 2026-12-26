@@ -96,6 +96,32 @@ test.describe('reconnect a bank that needs re-auth', () => {
     await expect(pill).toHaveCount(1)
     await expect(banner).toHaveCount(0)
   })
+
+  test('a bank whose access is about to expire says so before it stops', async ({ page }, testInfo) => {
+    process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+    const user = await createThrowawayUser({ suite: `expiring-${testInfo.project.name}` })
+    await withQAClient((client) => client.query(
+      `INSERT INTO plaid_items (user_id, plaid_item_id, access_token_enc, institution_name, status, last_sync_status, last_synced_at, consent_expires_at)
+       SELECT $1, $2 || name, '\\x00'::bytea, name, 'active', 'ok', NOW(), NOW() + days * INTERVAL '1 day'
+       FROM (VALUES ('QA Soon Bank', 5), ('QA Later Bank', 90), ('QA Undated Bank', NULL)) AS bank (name, days)`,
+      [user.id, `qa-expiring-${randomBytes(6).toString('hex')}`],
+    ))
+
+    await signIn(page, user.email, user.password)
+    await page.goto('/insights')
+    const banner = page.getByRole('status').filter({ hasText: 'QA Soon Bank' })
+    await expect(banner).toContainText('QA Soon Bank · Access expires ')
+    await expectNoClipping(page, 'insights with an expiring bank')
+    await page.screenshot({ path: testInfo.outputPath('expiring-banner.png'), fullPage: true })
+    await banner.getByRole('link', { name: 'Reconnect' }).click()
+
+    await page.waitForURL(/\/settings\/institutions$/)
+    await expect(page.getByText(/Access expires .+\. Reauthorize to keep it updating\./)).toHaveCount(1)
+    await expect(page.getByText(/Access expires/)).toHaveCount(2)
+    await expect(page.getByRole('button', { name: 'Reauthorize QA Soon Bank' })).toBeVisible()
+    await expectNoClipping(page, 'institutions with an expiring bank')
+    await page.screenshot({ path: testInfo.outputPath('expiring-settings.png'), fullPage: true })
+  })
 })
 
 async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']>) {

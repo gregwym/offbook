@@ -29,6 +29,9 @@ type PlaidItemRepository interface {
 	// ClearCursor makes the next sync read the bank's whole history again.
 	ClearCursor(ctx context.Context, userID, id int64) error
 	SetInvestmentTransactionsEnabled(ctx context.Context, userID, id int64, enabled bool) error
+	// SetConsentExpiry stores the date Plaid reports now, or none. It leaves
+	// updated_at alone: ClearReauthorization reads that as a newer sync result.
+	SetConsentExpiry(ctx context.Context, userID, id int64, at *time.Time) error
 	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
 	// start of a sync ('syncing') and on failure ('error' with the message).
@@ -118,6 +121,12 @@ func (r *plaidItemRepo) SetInvestmentTransactionsEnabled(ctx context.Context, us
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (r *plaidItemRepo) SetConsentExpiry(ctx context.Context, userID, id int64, at *time.Time) error {
+	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ? AND consent_expires_at IS DISTINCT FROM ?", userID, id, at).
+		UpdateColumn("consent_expires_at", at).Error
 }
 
 func (r *plaidItemRepo) FillInstitution(ctx context.Context, userID, id int64, institutionID, name *string) error {

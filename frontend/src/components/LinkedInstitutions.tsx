@@ -4,9 +4,11 @@ import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { Link } from 'react-router-dom'
 import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syncItem } from '../api/plaid'
 import { errMsg } from '../lib/errors'
+import { consentOf } from '../lib/plaidConsent'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import type { PlaidItem } from '../types/plaid'
 import { ConfirmDialog } from './ConfirmDialog'
+import { DateDisplay } from './DateDisplay'
 import { LoadFailed } from './LoadFailed'
 import { SettingsCard } from './settings/SettingsCard'
 import { PlaidRelinkModal } from './PlaidRelinkModal'
@@ -141,6 +143,8 @@ export function LinkedInstitutions() {
         const errCount = it.unresolved_sync_errors ?? 0
         const needsReconnect = it.last_sync_status === 'reauth_required'
         const disconnected = it.last_sync_status === 'disconnected'
+        const consent = consentOf(it)
+        const consentDue = consent !== null && consent.state !== 'later'
         const reauthorizationData = it.reauthorize_for?.map((product) =>
           product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
         const label = it.institution_name ?? it.plaid_item_id
@@ -170,6 +174,12 @@ export function LinkedInstitutions() {
                       what to do, so only other statuses show it (#641). */}
                   {it.last_sync_error && !needsReconnect ? ` · ${it.last_sync_error}` : ''}
                 </div>
+                {consent && (
+                  <p className={`mt-0.5 text-xs ${consentDue ? 'text-warn' : 'text-sub'}`}>
+                    Access {consent.state === 'expired' ? 'expired' : 'expires'} <DateDisplay value={consent.day} />
+                    {consentDue && '. Reauthorize to keep it updating.'}
+                  </p>
+                )}
                 {reauthorizationData && <p className="mt-0.5 text-xs text-sub">Reauthorize to share {reauthorizationData}.</p>}
                 {it.replaced && <p className="mt-0.5 text-xs text-sub">A newer connection now updates these accounts. You can disconnect this one.</p>}
               </div>
@@ -191,7 +201,7 @@ export function LinkedInstitutions() {
                   type="button"
                   onClick={() => void onReconnect(it)}
                   disabled={reconnectItemID !== null || syncing === it.plaid_item_id}
-                  className={`btn btn-sm ${needsReconnect ? 'btn-primary' : ''}`}
+                  className={`btn btn-sm ${needsReconnect || consentDue ? 'btn-primary' : ''}`}
                   aria-label={`Reauthorize ${connectionLabel}`}
                 >
                   {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
@@ -220,7 +230,9 @@ export function LinkedInstitutions() {
           }}
           onClose={() => setDisconnecting(null)}
         >
-          This ends Plaid’s access to the bank, and its accounts stop updating. Existing accounts and transactions stay.
+          {disconnecting.replaced || disconnecting.last_sync_status === 'disconnected'
+            ? 'This ends Plaid’s access through this connection.'
+            : 'This ends Plaid’s access to the bank, and its accounts stop updating.'} Existing accounts and transactions stay.
         </ConfirmDialog>
       )}
       {relinkItem && (

@@ -28,6 +28,9 @@ function item(id: number, name: string, status: PlaidItem['last_sync_status']): 
   }
 }
 
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+const until = (it: PlaidItem, days: number): PlaidItem => ({ ...it, consent_expires_at: inDays(days) })
+
 function serveItems(...items: PlaidItem[]) {
   server.use(http.get(`${API}/plaid/items`, () => HttpResponse.json({ data: items, total: items.length })))
 }
@@ -83,6 +86,49 @@ describe('ReconnectBanner', () => {
     expect(page).toBeEmptyDOMElement()
     await again(item(1, 'Chase', 'reauth_required'), item(2, 'Ally', 'reauth_required'))
     expect(screen.getByRole('status')).toBeVisible()
+  })
+
+  it('warns two weeks before access expires, and not earlier or without a date', async () => {
+    serveItems(until(item(1, 'Chase', 'ok'), 15), item(2, 'Ally', 'error'))
+    const page = await show()
+    expect(page).toBeEmptyDOMElement()
+    serveItems(until(item(1, 'Chase', 'ok'), 13), item(2, 'Ally', 'error'))
+    await act(() => useReconnectStore.getState().load())
+    expect(screen.getByRole('status')).toHaveTextContent(/^Chase · Access expires \w+ \d+(, \d+)?Reconnect$/)
+    serveItems(until(item(1, 'Chase', 'ok'), 13), until(item(2, 'Ally', 'error'), 2))
+    await act(() => useReconnectStore.getState().load())
+    expect(screen.getByRole('status')).toHaveTextContent('2 banks need you to sign in again soon')
+  })
+
+  it('says when access expired, and puts banks that stopped first', async () => {
+    serveItems(until(item(1, 'Chase', 'ok'), 3), until(item(2, 'Ally', 'ok'), -1))
+    await show()
+    expect(screen.getByRole('status')).toHaveTextContent(/^Ally · Access expired /)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('status')).toHaveTextContent(/^Chase · Access expires /)
+  })
+
+  it('says it again when a bank stops after its early notice was closed, or gets a new date', async () => {
+    const soon = until(item(1, 'Chase', 'ok'), 3)
+    serveItems(soon)
+    const page = await show()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    await act(() => useReconnectStore.getState().load())
+    expect(page).toBeEmptyDOMElement()
+    serveItems({ ...soon, last_sync_status: 'reauth_required' })
+    await act(() => useReconnectStore.getState().load())
+    expect(screen.getByRole('status')).toHaveTextContent(/^Chase · Last sync /)
+    serveItems(until(soon, 180))
+    await act(() => useReconnectStore.getState().load())
+    expect(page).toBeEmptyDOMElement()
+    serveItems(until(soon, 5))
+    await act(() => useReconnectStore.getState().load())
+    expect(screen.getByRole('status')).toHaveTextContent(/^Chase · Access expires /)
+  })
+
+  it('leaves out a connection a newer one replaced', async () => {
+    serveItems({ ...until(item(1, 'Chase', 'ok'), 3), replaced: true })
+    expect(await show()).toBeEmptyDOMElement()
   })
 
   it('shows the next user of the tab no bank of the last one', async () => {

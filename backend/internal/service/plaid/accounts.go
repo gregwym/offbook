@@ -68,6 +68,11 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 		return out, err
 	}
 
+	// Authorizing again moves the date, and the sync after it brings the new one.
+	if err := s.itemRepo.SetConsentExpiry(ctx, userID, item.ID, result.ConsentExpiresAt); err != nil {
+		return out, fmt.Errorf("plaid: save consent expiry: %w", err)
+	}
+
 	var institution string
 	switch {
 	case result.InstitutionID != nil && *result.InstitutionID != "":
