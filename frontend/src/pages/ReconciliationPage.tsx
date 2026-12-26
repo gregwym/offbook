@@ -96,12 +96,12 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   return (
     <div className="space-y-4">
       <section className="card overflow-clip" aria-labelledby="reconciliation-title">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 md:px-5">
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <h2 id="reconciliation-title" className="card-title">Ledger and reports</h2>
             {different > 0 && <span className="badge badge-warn">{different === 1 ? '1 difference' : `${different} differences`}</span>}
           </div>
-          <button type="button" className="btn btn-sm" onClick={() => setImporting(true)}><Upload size={15} /> Import statement</button>
+          <button type="button" className="btn btn-sm shrink-0" onClick={() => setImporting(true)}><Upload size={15} /> Import statement</button>
         </div>
         {confirmable.length > 1 && <SettleAll checkpoints={confirmable} asset={asset} settling={settling} />}
         {report && (brokerage
