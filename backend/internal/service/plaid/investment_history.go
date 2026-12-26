@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 type SyncInvestmentTransactionsResult struct {
@@ -301,6 +302,47 @@ func applyInvestmentHistory(
 	if err != nil {
 		return result, err
 	}
+	book := func(row PlaidInvestmentTransaction, plan InvestmentPlan) error {
+		primary, cashLeg := plan.legs()
+		switch plan.Action {
+		case ActionPair:
+			for _, leg := range []*model.Transaction{plan.Security, plan.Cash} {
+				leg.FillDescriptionClean()
+				filer.Rule(leg).SetActions(leg)
+			}
+			if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
+				return err
+			}
+			recordChange(*plan.Security)
+			recordChange(*plan.Cash)
+			result.PairedInserted++
+		case ActionSingleCash, ActionSingleSecurity:
+			entry := plan.Cash
+			if plan.Action == ActionSingleSecurity {
+				entry = plan.Security
+				result.SecurityInserted++
+			} else {
+				result.CashInserted++
+			}
+			filer.File(entry, repository.BankCategory{Product: "investment", Kind: row.Type, Subtype: row.Subtype})
+			if err := txRepo.Create(ctx, entry); err != nil {
+				return err
+			}
+			recordChange(*entry)
+		}
+		if err := row.source.claim(ctx, tx, primary, cashLeg, ""); err != nil {
+			return err
+		}
+		existing[sources.Key{AccountID: primary.AccountID, ID: row.PlaidTransactionID}] = sources.Booked{Record: row.source.row, Entry: *primary, Cash: cashLeg}
+		return nil
+	}
+	type arrival struct {
+		row  PlaidInvestmentTransaction
+		plan InvestmentPlan
+	}
+	var shares []service.ShareArrival
+	var later []arrival
+	repeated := map[sources.Key]bool{}
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok || strings.EqualFold(row.Type, "cancel") {
@@ -386,16 +428,22 @@ func applyInvestmentHistory(
 			row.source.outcome(model.SourceFailed, reason)
 			continue
 		}
-		primary := plan.Security
-		var cashLeg *model.Transaction
-		if primary == nil {
-			primary = plan.Cash
-		} else {
-			cashLeg = plan.Cash
-		}
+		primary, cashLeg := plan.legs()
 		if primary == nil {
 			result.Skipped++
 			row.source.outcome(model.SourceSkipped, "no_ledger_effect")
+			continue
+		}
+		if plan.Action == ActionSingleSecurity && securities[*row.PlaidSecurityID].stock() {
+			if repeated[key] {
+				row.source.outcome(model.SourceSkipped, sources.DuplicateAdded)
+				continue
+			}
+			repeated[key] = true
+			filer.AddStock(assetID)
+			// The shares of a day can add up to what a file says.
+			shares = append(shares, service.ShareArrival{Record: &row.source.row, Entry: primary})
+			later = append(later, arrival{row, plan})
 			continue
 		}
 		if held, err := service.ReviewProviderActivity(ctx, tx, &row.source.row, primary, cashLeg, nil); err != nil {
@@ -406,36 +454,20 @@ func applyInvestmentHistory(
 			}
 			continue
 		}
-		switch plan.Action {
-		case ActionPair:
-			for _, leg := range []*model.Transaction{plan.Security, plan.Cash} {
-				leg.FillDescriptionClean()
-				filer.Rule(leg).SetActions(leg)
-			}
-			if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
-				return result, err
-			}
-			recordChange(*plan.Security)
-			recordChange(*plan.Cash)
-			result.PairedInserted++
-		case ActionSingleCash, ActionSingleSecurity:
-			entry := plan.Cash
-			if plan.Action == ActionSingleSecurity {
-				entry = plan.Security
-				result.SecurityInserted++
-			} else {
-				result.CashInserted++
-			}
-			filer.File(entry, repository.BankCategory{Product: "investment", Kind: row.Type, Subtype: row.Subtype})
-			if err := txRepo.Create(ctx, entry); err != nil {
-				return result, err
-			}
-			recordChange(*entry)
-		}
-		if err := row.source.claim(ctx, tx, primary, cashLeg, ""); err != nil {
+		if err := book(row, plan); err != nil {
 			return result, err
 		}
-		existing[key] = sources.Booked{Record: row.source.row, Entry: *primary, Cash: cashLeg}
+	}
+	own, err := service.ReviewShareArrivals(ctx, tx, shares, func(i int, held *ingestion.ParsedRow) error {
+		return later[i].row.source.hold(ctx, tx, held)
+	})
+	if err != nil {
+		return result, err
+	}
+	for _, i := range own {
+		if err := book(later[i].row, later[i].plan); err != nil {
+			return result, err
+		}
 	}
 	if err := extendInvestmentOpenings(ctx, tx, userID, accounts, holdings, fresh); err != nil {
 		return result, err

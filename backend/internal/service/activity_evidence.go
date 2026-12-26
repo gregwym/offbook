@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -59,6 +60,11 @@ type Candidate struct {
 	Source      string  `json:"source"`
 	Description *string `json:"description"`
 	Pending     bool    `json:"pending"`
+	// Day and Total are set when the entry was found by the shares of a whole
+	// day, and Entries when those are several.
+	Day     string           `json:"day,omitempty"`
+	Total   *decimal.Decimal `json:"total,omitempty"`
+	Entries []int64          `json:"entries,omitempty"`
 }
 
 func checksum(v ...any) string {
@@ -81,7 +87,7 @@ func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
 		if !e.compatible(r) || (e.Source == "plaid" && r.Source == "plaid") {
 			continue
 		}
-		out = append(out, Candidate{r.ID, r.Source, r.Description, r.Pending})
+		out = append(out, Candidate{ID: r.ID, Source: r.Source, Description: r.Description, Pending: r.Pending})
 	}
 	return out
 }
@@ -177,10 +183,12 @@ type accountBook struct {
 	Receipts  []ImportReceipt
 	Decisions []*model.CardResolution
 	Protected map[int64]bool
+	// Stocks are the assets here that are shares of a company.
+	Stocks map[int64]bool `json:"-"`
 }
 
 func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (accountBook, error) {
-	b := accountBook{Protected: map[int64]bool{}}
+	b := accountBook{Protected: map[int64]bool{}, Stocks: map[int64]bool{}}
 	if db == nil {
 		return b, nil
 	}
@@ -230,6 +238,13 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 	}
 	for _, id := range protected {
 		b.Protected[id] = true
+	}
+	var stocks []int64
+	if err := db.Raw(`SELECT id FROM assets WHERE kind=? AND id IN (SELECT asset_id FROM transactions WHERE user_id=? AND account_id=?)`, model.AssetKindEquity, uid, aid).Scan(&stocks).Error; err != nil {
+		return b, err
+	}
+	for _, id := range stocks {
+		b.Stocks[id] = true
 	}
 	for _, o := range b.Reports {
 		b.Decisions = append(b.Decisions, o.CardResolution)
@@ -327,32 +342,41 @@ func unbooked(db *gorm.DB, uid, aid int64, arrivals []Arrival) ([]Arrival, error
 	}), nil
 }
 
+func arrivalRow(rec *model.SourceRecord, row, cash *model.Transaction) ingestion.ParsedRow {
+	input := ingestion.ParsedRow{Reference: rec.SourceKey, Date: row.TransactionDate, Amount: row.Amount, Description: value(row.Description), Confidence: 1}
+	if cash != nil {
+		input.Cash = &cash.Amount
+	}
+	return input
+}
+
+// hold keeps an arrival as a record that is not booked. entry is the one it
+// stands behind.
+func (a ShareArrival) hold(input ingestion.ParsedRow, outcome, reason string, entry *model.Transaction) {
+	rec, row := a.Record, a.Entry
+	if row.Pending {
+		outcome, reason = model.SourceReview, model.SourcePending
+	}
+	rec.Current, rec.Outcome, rec.Reason = true, outcome, reason
+	rec.AssetID, rec.Amount, rec.ReferenceDigest = row.AssetID, row.Amount, referenceDigest(row.UserID, row.AccountID, input)
+	if entry != nil {
+		rec.TransactionID = &entry.ID
+		if entry.Kind == model.KindTradeLeg {
+			rec.CashTransactionID = entry.TransferPairID
+		}
+	}
+}
+
 // ReviewProviderActivity looks for an entry of a file that a new bank record
 // is about. It fills in what becomes of rec and returns the record in
 // Offbook's terms, or nil when the record is an entry of its own. An entry
 // whose name is closer to one of the waiting arrivals is left for it.
 func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceRecord, row, cash *model.Transaction, waiting []Arrival) (*ingestion.ParsedRow, error) {
 	uid, aid := row.UserID, row.AccountID
-	input := ingestion.ParsedRow{Reference: rec.SourceKey, Date: row.TransactionDate, Amount: row.Amount, Confidence: 1}
-	if row.Description != nil {
-		input.Description = *row.Description
-	}
-	if cash != nil {
-		input.Cash = &cash.Amount
-	}
-	e := ActivityEvidence{SourceRecord: model.SourceRecord{Source: model.SourcePlaid, BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
+	input := arrivalRow(rec, row, cash)
+	e := ActivityEvidence{SourceRecord: model.SourceRecord{BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
 	held := func(outcome, reason string, entry *model.Transaction) (*ingestion.ParsedRow, error) {
-		if row.Pending {
-			outcome, reason = model.SourceReview, model.SourcePending
-		}
-		rec.Current, rec.Outcome, rec.Reason = true, outcome, reason
-		rec.AssetID, rec.Amount, rec.ReferenceDigest = row.AssetID, row.Amount, referenceDigest(uid, aid, input)
-		if entry != nil {
-			rec.TransactionID = &entry.ID
-			if entry.Kind == model.KindTradeLeg {
-				rec.CashTransactionID = entry.TransferPairID
-			}
-		}
+		ShareArrival{rec, row}.hold(input, outcome, reason, entry)
 		return &input, nil
 	}
 	q := tx.WithContext(ctx)
@@ -360,7 +384,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 	if err := q.Where("user_id=? AND account_id=? AND current AND ((source='plaid' AND source_key=?) OR reference_digest=?)", uid, aid, rec.SourceKey, checksum(uid, aid, rec.SourceKey)).Find(&b.Links).Error; err != nil {
 		return nil, err
 	}
-	if prior := b.link(e.Source, rec.SourceKey); prior != nil {
+	if prior := b.link(model.SourcePlaid, rec.SourceKey); prior != nil {
 		var linked *model.Transaction
 		if prior.TransactionID != nil {
 			var entries []model.Transaction
@@ -371,10 +395,14 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 				linked = &entries[0]
 			}
 		}
+		rec.TotalOf = prior.TotalOf
 		switch {
 		case prior.AssetID == row.AssetID && (prior.Reason == model.SourcePending) == row.Pending && checksum(prior.Original) == checksum(input):
 			return held(prior.Outcome, prior.Reason, linked)
+		case prior.Reason == model.SourceTotal && linked != nil && prior.AssetID == row.AssetID && prior.Amount.Equal(row.Amount) && prior.BookedDate == e.BookedDate:
+			return held(model.SourceLinked, model.SourceTotal, linked)
 		case cash == nil && linked != nil && e.compatible(*linked):
+			rec.TotalOf = nil
 			return held(model.SourceLinked, "", linked)
 		}
 		return held(model.SourceReview, model.SourceConflict, linked)
@@ -392,11 +420,15 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 		}
 		return held(model.SourceLinked, "", t)
 	}
-	// An entry this connection already reported is another purchase.
-	claimed := q.Model(&model.SourceRecord{}).Select("transaction_id").
-		Where("user_id=? AND account_id=? AND source='plaid' AND current AND transaction_id IS NOT NULL AND plaid_item_id=?", uid, aid, rec.PlaidItemID)
+	// An entry this connection already reported is another purchase, unless
+	// it took that back and a file kept the entry.
+	reports := func() *gorm.DB {
+		return q.Table("source_records AS s").Select("1").Where("s.user_id=? AND s.account_id=? AND s.source='plaid' AND s.current", uid, aid)
+	}
+	claimed := reports().Where("s.plaid_item_id=? AND s.outcome<>? AND (s.transaction_id=transactions.id OR s.total_of @> to_jsonb(transactions.id))", rec.PlaidItemID, model.SourceCancelled)
+	cancelled := reports().Where("s.outcome=? AND s.transaction_id=transactions.id", model.SourceCancelled)
 	var candidates []model.Transaction
-	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?) AND id NOT IN (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, claimed).
+	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND amount=? AND (transaction_date=? OR posted_date=?) AND (source<>'plaid' OR EXISTS (?)) AND NOT EXISTS (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, cancelled, claimed).
 		Order("id").Find(&candidates).Error; err != nil {
 		return nil, err
 	}
@@ -470,10 +502,13 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 func (e *ActivityEvidence) describe(b accountBook, version string) {
 	if e.Outcome == model.SourceLinked || e.Outcome == model.SourceReview && e.Reason != model.SourcePending {
 		e.Candidates = e.candidates(b.Rows)
-		// A card statement can give another day than the entry it belongs to.
+		_, totals := b.waitingTotal(*e)
+		e.Candidates = append(e.Candidates, totals...)
+		// A card statement can give another day than the entry it belongs to,
+		// and a total another amount.
 		if e.TransactionID != nil && !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == *e.TransactionID }) {
-			if t := b.row(*e.TransactionID); t != nil && e.JobID != nil {
-				e.Candidates = append(e.Candidates, Candidate{t.ID, t.Source, t.Description, t.Pending})
+			if t := b.row(*e.TransactionID); t != nil && (e.JobID != nil || e.Reason == model.SourceTotal) {
+				e.Candidates = append(e.Candidates, Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Pending: t.Pending, Entries: e.TotalOf})
 			}
 		}
 	}
@@ -509,85 +544,58 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 			if in.Version != e.Version || !e.decidable() || in.Match == 0 {
 				return ErrDifferenceChanged
 			}
+			records := []int64{e.ID}
+			// What adds up to a total is decided together.
+			together := map[int64]bool{}
+			if i := slices.IndexFunc(e.Candidates, func(c Candidate) bool { return c.Total != nil && (in.Match < 0 || c.ID == in.Match) }); i >= 0 {
+				together, _ = b.waitingTotal(e)
+			}
 			if in.Match > 0 {
 				match := b.row(in.Match)
-				if !sameTrade(b, match, e.Original.Cash) || !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match && !c.Pending }) {
+				chosen := slices.IndexFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match && !c.Pending })
+				if chosen < 0 || !sameTrade(b, match, e.Original.Cash) {
 					return ErrDifferenceChanged
 				}
+				entries := []int64{in.Match}
+				if e.TotalOf = e.Candidates[chosen].Entries; len(e.TotalOf) > 0 {
+					entries = e.TotalOf
+				}
 				for _, x := range b.Links {
-					if x.ID != e.ID && x.TransactionID != nil && *x.TransactionID == in.Match && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
+					if together[x.ID] && x.ID != e.ID {
+						records = append(records, x.ID)
+						continue
+					}
+					if x.ID != e.ID && slices.ContainsFunc(x.Entries(), func(id int64) bool { return slices.Contains(entries, id) }) && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
 						return ErrDifferenceChanged
 					}
 				}
-				e.TransactionID, e.CashTransactionID = &in.Match, nil
+				// The same choice again leaves a total one.
+				if len(together) > 1 || len(entries) > 1 {
+					e.Reason = model.SourceTotal
+				} else if value(e.TransactionID) != in.Match {
+					e.Reason = ""
+				}
+				e.Outcome, e.TransactionID, e.CashTransactionID = model.SourceLinked, &in.Match, nil
 				if match.Kind == model.KindTradeLeg {
 					e.CashTransactionID = match.TransferPairID
 				}
-				e.Outcome, e.Reason = model.SourceLinked, ""
+				if err := e.decide(ts.db, records...); err != nil {
+					return err
+				}
 			} else {
 				if e.TransactionID != nil || in.Match != -1 {
 					return ErrDifferenceChanged
 				}
-				assets := []int64{e.AssetID}
-				if e.Original.Cash != nil {
-					assets = append(assets, a.PrimaryQuoteAssetID)
-				}
-				settled := !model.IsPortfolioAccountType(a.AccountType)
-				for _, asset := range assets {
-					if settled {
-						if err := NoteBalance(ctx, ts.db, uid, aid, asset); err != nil {
+				for _, x := range b.Links {
+					if together[x.ID] && x.ID != e.ID {
+						if err := ts.recordSeparately(ctx, a, b, &x); err != nil {
 							return err
 						}
-						continue
-					}
-					if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Original.Date)) || (o == nil && protected) {
-						return ErrDifferenceChanged
 					}
 				}
-				t := buildImportTxn(uid, a, e.Source, e.Original, e.JobID)
-				t.AssetID = e.AssetID
-				filer, err := ts.filer(ctx, uid)
-				if err != nil {
+				if err := ts.recordSeparately(ctx, a, b, &e); err != nil {
 					return err
 				}
-				if e.Original.Cash == nil {
-					filer.File(&t, repository.BankCategory{})
-				} else {
-					filer.Rule(&t).SetActions(&t)
-				}
-				entries, err := ts.createActivity(ctx, a.PrimaryQuoteAssetID, &t, e.Original.Cash)
-				if err != nil {
-					return err
-				}
-				for _, entry := range entries {
-					if err := ts.refreshPosition(ctx, uid, aid, entry.AssetID); err != nil {
-						return err
-					}
-				}
-				if e.JobID != nil {
-					for _, receipt := range b.Receipts {
-						if receipt.JobID != *e.JobID || receipt.Undone {
-							continue
-						}
-						for _, entry := range entries {
-							receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
-						}
-						data, err := json.Marshal(receipt)
-						if err != nil {
-							return err
-						}
-						if err := ts.db.Model(&model.IngestionJob{}).Where("id=? AND user_id=? AND account_id=?", *e.JobID, uid, aid).Update("reconciliation", string(data)).Error; err != nil {
-							return err
-						}
-					}
-				}
-				e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
-				e.Outcome, e.Reason = model.SourceBooked, ""
-			}
-			if err := ts.db.Model(&model.SourceRecord{}).Where("id=?", e.ID).Updates(map[string]any{
-				"transaction_id": e.TransactionID, "cash_transaction_id": e.CashTransactionID, "outcome": e.Outcome, "reason": e.Reason,
-			}).Error; err != nil {
-				return err
 			}
 			// A statement now shows another entry.
 			if _, err := settleAside(ctx, ts.db, uid, aid, b.Receipts); err != nil {
@@ -597,4 +605,72 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 		}
 		return ErrDifferenceChanged
 	})
+}
+
+// recordSeparately books a waiting record as an entry of its own.
+func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Account, b accountBook, e *ActivityEvidence) error {
+	uid, aid := a.UserID, a.ID
+	assets := []int64{e.AssetID}
+	if e.Original.Cash != nil {
+		assets = append(assets, a.PrimaryQuoteAssetID)
+	}
+	settled := !model.IsPortfolioAccountType(a.AccountType)
+	for _, asset := range assets {
+		if settled {
+			if err := NoteBalance(ctx, ts.db, uid, aid, asset); err != nil {
+				return err
+			}
+			continue
+		}
+		if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Original.Date)) || (o == nil && protected) {
+			return ErrDifferenceChanged
+		}
+	}
+	t := buildImportTxn(uid, a, e.Source, e.Original, e.JobID)
+	t.AssetID = e.AssetID
+	filer, err := ts.filer(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if e.Original.Cash == nil {
+		filer.File(&t, repository.BankCategory{})
+	} else {
+		filer.Rule(&t).SetActions(&t)
+	}
+	entries, err := ts.createActivity(ctx, a.PrimaryQuoteAssetID, &t, e.Original.Cash)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := ts.refreshPosition(ctx, uid, aid, entry.AssetID); err != nil {
+			return err
+		}
+	}
+	if e.JobID != nil {
+		for i := range b.Receipts {
+			receipt := &b.Receipts[i]
+			if receipt.JobID != *e.JobID || receipt.Undone {
+				continue
+			}
+			for _, entry := range entries {
+				receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
+			}
+			data, err := json.Marshal(receipt)
+			if err != nil {
+				return err
+			}
+			if err := ts.db.Model(&model.IngestionJob{}).Where("id=? AND user_id=? AND account_id=?", *e.JobID, uid, aid).Update("reconciliation", string(data)).Error; err != nil {
+				return err
+			}
+		}
+	}
+	e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
+	e.Outcome, e.Reason, e.TotalOf = model.SourceBooked, "", nil
+	return e.decide(ts.db, e.ID)
+}
+
+// decide saves what became of e, for it and for the records decided with it.
+func (e *ActivityEvidence) decide(db *gorm.DB, records ...int64) error {
+	return db.Model(&model.SourceRecord{}).Where("id IN ?", records).
+		Select("transaction_id", "cash_transaction_id", "outcome", "reason", "total_of").Updates(&e.SourceRecord).Error
 }

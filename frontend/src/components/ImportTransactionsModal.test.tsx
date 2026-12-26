@@ -876,6 +876,33 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ version: 'revised', matches: { 3: 19 }, related: [33] })))
   })
 
+  it('shows lines that add up to one bank entry together, with one choice for all', async () => {
+    const asked = vi.fn()
+    const fits = [
+      { id: 19, source: 'plaid', description: 'Distribution', day: '2025-03-09', total: '20' },
+      { id: 21, source: 'plaid', description: 'Distribution', day: '2025-03-11', total: '20' },
+    ]
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const review = JSON.parse(String((await request.formData()).get('review') ?? '{}'))
+      asked(review.matches)
+      const match = review.matches?.[3]
+      return HttpResponse.json({ data: { source: 'csv', total_rows: 2, new_count: 0, duplicate_count: 0, version: 'v', mapping: {},
+        rows: [[3, '12'], [4, '8']].map(([line, amount]) => ({
+          date: '2025-03-10', line, amount, symbol: 'ACME', description: `Release ${line}`, together: [3, 4], candidates: fits,
+          ...(match ? { status: 'duplicate', match } : { status: 'review', error: 'Check the matching entry' }),
+        })) } })
+    }))
+    const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const choice = await screen.findByLabelText('Handle lines 3, 4')
+    expect(screen.getAllByText(/These lines add up to/)).toHaveLength(1)
+    expect(choice).toHaveTextContent('Link #19 · plaid · Distribution · 20 shares on 2025-03-09')
+    fireEvent.change(choice, { target: { value: '21' } })
+    expect(await screen.findByText(/which the bank already recorded on/)).toHaveTextContent('These lines add up to 20 ACME, which the bank already recorded on Mar 11, 2025. The shares count once.')
+    expect(asked).toHaveBeenLastCalledWith({ 3: 21, 4: 21 })
+  })
+
   it('leaves out what a card statement does not list, as a group or one by one', async () => {
     const saved = vi.fn()
     const entries = [

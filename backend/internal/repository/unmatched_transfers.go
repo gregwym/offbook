@@ -11,12 +11,12 @@ import (
 // transfer may be dated and still count as matching.
 const unmatchedTransferWindowDays = 5
 
-func (r *transactionRepo) ListUnmatchedTransfers(ctx context.Context, userID, accountID int64, after *time.Time, through time.Time) ([]model.Transaction, error) {
+func (r *transactionRepo) ListUnmatchedTransfers(ctx context.Context, userID, accountID, assetID int64, after *time.Time, through time.Time) ([]model.Transaction, error) {
 	var out []model.Transaction
 	q := r.db.WithContext(ctx).
 		Model(&model.Transaction{}).
-		Where(`user_id = ? AND account_id = ? AND hidden_at IS NULL AND transfer_pair_id IS NULL
-			AND txn_in_transfer_category(category_id)`, userID, accountID).
+		Where(`user_id = ? AND account_id = ? AND asset_id = ? AND hidden_at IS NULL AND transfer_pair_id IS NULL
+			AND txn_in_transfer_category(category_id)`, userID, accountID, assetID).
 		Where("transaction_date <= ?", through.UTC().Format(time.DateOnly))
 	if after != nil {
 		q = q.Where("transaction_date > ?", after.UTC().Format(time.DateOnly))

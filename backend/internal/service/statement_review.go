@@ -273,7 +273,7 @@ func (l *importLine) matchEntry(t model.Transaction) {
 		l.tx.DeletedAt, l.tx.DeletedBy = gorm.DeletedAt{}, nil
 	}
 	if !slices.ContainsFunc(l.result.Candidates, func(c Candidate) bool { return c.ID == t.ID }) {
-		l.result.Candidates = append(l.result.Candidates, Candidate{t.ID, t.Source, t.Description, t.Pending})
+		l.result.Candidates = append(l.result.Candidates, Candidate{ID: t.ID, Source: t.Source, Description: t.Description, Pending: t.Pending})
 	}
 }
 

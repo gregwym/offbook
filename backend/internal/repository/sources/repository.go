@@ -5,6 +5,7 @@ package sources
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -122,6 +123,13 @@ func (r *Repository) Save(ctx context.Context, row *model.SourceRecord, text Sav
 	if row.Reason != DuplicateAdded {
 		updates["outcome"] = row.Outcome
 		updates["reason"] = row.Reason
+		if row.Current {
+			total, err := json.Marshal(row.TotalOf)
+			if err != nil {
+				return err
+			}
+			updates["total_of"] = gorm.Expr("NULLIF(?::jsonb, 'null')", string(total))
+		}
 		// Repeated pending additions are sightings, not revisions. Preserve
 		// the correction label and replay time for this exact payload.
 		if row.Product != "bank" || row.Outcome != model.SourceReview || row.Event != "added" {
@@ -287,7 +295,7 @@ func (r *Repository) List(ctx context.Context, userID, accountID int64, f Filter
 		q = q.Where("s.source_key = ?", f.SourceKey)
 	}
 	if f.TransactionID != 0 {
-		q = q.Where("(s.transaction_id = ? OR s.cash_transaction_id = ?)", f.TransactionID, f.TransactionID)
+		q = q.Where("(s.transaction_id = ? OR s.cash_transaction_id = ? OR s.total_of @> to_jsonb(?::bigint))", f.TransactionID, f.TransactionID, f.TransactionID)
 	}
 	if f.From != "" {
 		q = q.Where("s.booked_date >= ?", f.From)
@@ -327,11 +335,9 @@ func (r *Repository) Find(ctx context.Context, userID, accountID, id int64) (Det
 	if row.OriginalDescription != nil && row.OriginalDescriptionAt != nil {
 		detail.SupplementalDescription = &BankDescription{Text: *row.OriginalDescription, ReceivedAt: *row.OriginalDescriptionAt}
 	}
-	var ids []int64
-	for _, id := range []*int64{row.TransactionID, row.CashTransactionID} {
-		if id != nil {
-			ids = append(ids, *id)
-		}
+	ids := row.Entries()
+	if row.CashTransactionID != nil {
+		ids = append(ids, *row.CashTransactionID)
 	}
 	if len(ids) == 0 {
 		return detail, nil

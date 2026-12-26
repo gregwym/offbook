@@ -11,7 +11,7 @@ export function MatchOptions({ candidates, distinct }: { candidates?: Candidate[
   return <>
     <option value={0}>Leave for review</option>
     {candidates?.map((c) => <option key={c.id} value={c.id} disabled={c.pending}>
-      Link #{c.id} · {c.source} · {c.description}{c.pending && ' (pending)'}
+      Link #{c.id} · {c.source} · {c.description}{c.total && ` · ${c.total} shares on ${c.day}`}{c.pending && ' (pending)'}
     </option>)}
     {distinct && <option value={-1}>Record as a separate transaction</option>}
   </>
@@ -35,8 +35,25 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
   // Statements settle a bank or card account without the owner's help.
   const closing = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance)
   if (!overlaps.length && !result.changes?.length && !closing && !result.absent) return null
-  const line = (r: ImportResult['rows'][number]) => <div key={r.line} className="space-y-1 py-2">
-    <p>Line {r.line} · <DateDisplay value={r.date} /> · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
+  const text = (r: ImportResult['rows'][number]) => <p key={r.line}>Line {r.line} · <DateDisplay value={r.date} /> · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
+  // One choice settles all the lines of a total.
+  const total = (r: ImportResult['rows'][number], lines: number[]) => {
+    const found = r.candidates?.find((c) => c.id === r.match)
+    const shares = <strong>{r.candidates?.[0]?.total} {r.symbol}</strong>
+    return <div key={r.line} className="space-y-1 py-2">
+      {rows.filter((row) => lines.includes(row.line)).map(text)}
+      <p className="text-ink">{lines.length > 1 ? 'These lines add up to' : 'This line is'} {shares}{found
+        ? <>, which the bank already recorded on <DateDisplay value={found.day} />. The shares count once.</>
+        : '. More than one match is possible, so choose here.'}</p>
+      <select aria-label={`Handle ${lines.length > 1 ? 'lines' : 'line'} ${lines.join(', ')}`} className="input w-full"
+        value={r.match ?? review.matches?.[r.line] ?? 0}
+        onChange={(e) => revise({ ...review, matches: { ...review.matches, ...Object.fromEntries(lines.map((n) => [n, Number(e.target.value)])) } })}>
+        <MatchOptions candidates={r.candidates} distinct />
+      </select>
+    </div>
+  }
+  const line = (r: ImportResult['rows'][number]) => r.together ? r.line === r.together[0] && total(r, r.together) : <div key={r.line} className="space-y-1 py-2">
+    {text(r)}
     {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
       <select aria-label={`Handle line ${r.line}`} className="input w-full"
         value={r.match ?? review.matches?.[r.line] ?? 0}

@@ -119,12 +119,12 @@ type TransactionRepository interface {
 	// CountLiveByImportJobs counts live rows with no other active support.
 	CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error)
 	// ListUnmatchedTransfers returns the account's live, non-hidden,
-	// unpaired rows in the Transfer category or its subcategories, dated
+	// unpaired rows of an asset in the Transfer category or its subcategories, dated
 	// after after's calendar day when after is non-nil and through through's
 	// calendar day, with no live unpaired row in another of the user's
 	// accounts carrying the same asset, the exact opposite amount, and a
 	// date within five days. Read-only; nothing is persisted.
-	ListUnmatchedTransfers(ctx context.Context, userID, accountID int64, after *time.Time, through time.Time) ([]model.Transaction, error)
+	ListUnmatchedTransfers(ctx context.Context, userID, accountID, assetID int64, after *time.Time, through time.Time) ([]model.Transaction, error)
 }
 
 // CategorizationScopes enumerates the valid `scope` values for

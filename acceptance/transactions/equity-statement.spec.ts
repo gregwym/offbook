@@ -249,3 +249,57 @@ test('a duplicate equity statement re-reads locally without AI and adds no rows'
     await deleteThrowawayUsers(suite).catch(() => undefined)
   }
 })
+
+test('releases that add up to one bank entry count once', async ({ page }, testInfo) => {
+  test.setTimeout(120_000)
+  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+  const suite = `equity-total-${testInfo.project.name}`
+  await deleteThrowawayUsers(suite)
+  const user = await createThrowawayUser({ suite })
+  try {
+    const cookie = await signin(user.email, user.password)
+    await call(cookie, 'POST', '/assets/ensure', { symbol: 'ACME', kind: 'equity', display_name: 'ACME' })
+    const account = await call(cookie, 'POST', '/accounts', {
+      name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
+    })
+    const accountID = account.data.id as number
+    // The bank reported all shares of the day at once.
+    const bank = await withQAClient(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description)
+         SELECT $1, $2, id, 'flow', 30, '2025-07-15', 'plaid', 'Distribution' FROM assets WHERE symbol = 'ACME' AND kind = 'equity' RETURNING id`,
+        [user.id, accountID])
+      return Number(rows[0].id)
+    })
+    await signIn(page, user.email, user.password)
+
+    const dialog = await openImport(page)
+    await dialog.getByLabel('File', { exact: true }).setInputFiles({
+      name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf',
+      buffer: syntheticEquityStatementPDF('ACME', '15', '35.000000', [15, 9, 6]),
+    })
+    await dialog.getByRole('button', { name: /Send & preview|Preview PDF/ }).click()
+    await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    const ticker = dialog.getByRole('button', { name: 'Use this ticker' })
+    if (await ticker.isVisible()) await ticker.click()
+    const total = dialog.getByText(/^These lines add up to 30 ACME, which the bank already recorded on Jul 15, 2025\. The shares count once\.$/)
+    await expect(total).toBeVisible()
+    await expect(dialog.getByText('4 new', { exact: true })).toBeVisible()
+    await total.scrollIntoViewIfNeeded()
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-total.png') })
+    await dialog.getByRole('button', { name: /^(Save statement|Import 4 new)$/ }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+
+    const entries = (await call(cookie, 'GET', '/transactions?limit=50')).data as { id: number; transaction_date: string; symbol?: string }[]
+    expect(entries.filter((entry) => entry.transaction_date.startsWith('2025-07-15')).map((entry) => entry.id)).toEqual([bank])
+    // Each line keeps its original behind the bank's entry.
+    const records = await withQAClient((client) => client.query(
+      'SELECT amount::numeric::int AS shares FROM source_records WHERE transaction_id = $1 AND current ORDER BY 1', [bank]))
+    expect(records.rows.map((row: { shares: number }) => row.shares)).toEqual([6, 9, 15])
+    await page.goto(`/accounts/${accountID}/holdings`)
+    await expect(page.getByText(/^35( units)?$/).filter({ visible: true }).first()).toBeVisible()
+  } finally {
+    await deleteThrowawayUsers(suite).catch(() => undefined)
+  }
+})
