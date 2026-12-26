@@ -68,50 +68,68 @@ func subjects(s string) []string {
 
 // payees are the subjects that are not a purpose: "Rent payment" names nobody.
 func payees(s string) []string {
-	return slices.DeleteFunc(subjects(s), func(w string) bool { return len(purposesOf(w)) > 0 })
+	return slices.DeleteFunc(subjects(s), isPurpose)
 }
+
+func isPurpose(word string) bool { return len(purposesOf(word)) > 0 }
 
 // NamesCSVSubject reports whether a name still tells with whom the money moved,
 // or what for when the bank's text names nobody. One that dropped it would make
-// different payees look the same. Spelled-out abbreviations count: "Wells
-// Fargo" names "WF".
+// different payees look the same.
 func NamesCSVSubject(input, name string) bool {
-	asked := payees(input)
-	if len(asked) == 0 {
-		asked = subjects(input)
+	if whom := payees(input); len(whom) > 0 {
+		return slices.ContainsFunc(whom, func(s string) bool { return namesPayee(name, s) })
 	}
-	words := letters.FindAllString(strings.ToLower(name), -1)
-	return len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return names(words, s) })
+	asked := subjects(input)
+	return len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool {
+		return names(name, s, func(w string) bool { return !generic[w] })
+	})
 }
 
-func names(words []string, subject string) bool {
+// namesPayee takes no purpose for a payee: "Rent payment" does not name "Renton".
+func namesPayee(name, payee string) bool {
+	return names(name, payee, func(w string) bool { return !generic[w] && !isPurpose(w) })
+}
+
+// names reports whether a name has a word of the bank's text, whole or spelled
+// out. Only words that tell something count as evidence.
+func names(name, subject string, tells func(string) bool) bool {
+	words := letters.FindAllString(strings.ToLower(name), -1)
 	for i, w := range words {
-		if len(w) > 2 && strings.Contains(subject, w) && !generic[w] {
+		if len(w) > 2 && tells(w) && strings.Contains(subject, w) || spells(words[i:], subject, tells, false) {
 			return true
 		}
-		if w[0] != subject[0] {
-			continue
-		}
-		initials := ""
-		for _, next := range words[i:] {
-			initials += next[:1]
-		}
-		// "chk" is in "checking", "wf" in the initials of "Wells Fargo" and
-		// the initials of "Goldman Sachs" start "gsbank".
-		if subsequence(subject, strings.Join(words[i:], "")) || len(initials) > 1 && strings.HasPrefix(subject, initials[:2]) {
+		// The initials of "Goldman Sachs" start "gsbank".
+		if i+1 < len(words) && tells(w) && tells(words[i+1]) && strings.HasPrefix(subject, w[:1]+words[i+1][:1]) {
 			return true
 		}
 	}
 	return false
 }
 
-func subsequence(short, long string) bool {
-	for i := 0; i < len(long) && short != ""; i++ {
-		if long[i] == short[0] {
-			short = short[1:]
+// spells reports whether the words abbreviate to short, each giving its first
+// letter and maybe more: "chk" for "checking", "wf" for "Wells Fargo", "bofa"
+// for "Bank of America". One of them must tell something.
+func spells(words []string, short string, tells func(string) bool, told bool) bool {
+	if short == "" {
+		return told
+	}
+	if len(words) == 0 {
+		return false
+	}
+	w, rest := words[0], short
+	if w[0] == short[0] {
+		for i := 0; i < len(w) && rest != ""; i++ {
+			if w[i] != rest[0] {
+				continue
+			}
+			rest = rest[1:]
+			if spells(words[1:], rest, tells, told || tells(w)) {
+				return true
+			}
 		}
 	}
-	return short == ""
+	return generic[w] && spells(words[1:], short, tells, told)
 }
 
 // purposes keep money of a different nature apart, whatever name it got.
@@ -150,7 +168,7 @@ func purposesOf(s string) []string {
 func CSVSubject(description, name string) (string, string) {
 	input := CSVDisplayInput(description)
 	whom := payees(input)
-	if len(whom) == 0 || !names(letters.FindAllString(strings.ToLower(name), -1), whom[0]) {
+	if len(whom) == 0 || !namesPayee(name, whom[0]) {
 		name = input
 	}
 	return name, strings.Join(purposesOf(input), " ")

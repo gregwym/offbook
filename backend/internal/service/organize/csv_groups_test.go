@@ -121,17 +121,23 @@ func TestOrganizeGroupsImportedRowsByReadableName(t *testing.T) {
 // Two payees for the same purpose stay two decisions when the model calls both
 // the same, with one suggestion for both and without any.
 func TestSamePurposeOfTwoPayeesStaysApart(t *testing.T) {
-	for _, slug := range []string{"", "housing"} {
+	for _, c := range []struct{ a, b, slug string }{
+		{"Fabrikam", "Contoso", ""},
+		{"Fabrikam", "Contoso", "housing"},
+		// The payees start like the purpose.
+		{"Renton", "Rental", ""},
+		{"Renton", "Rental", "housing"},
+	} {
 		w := newWorld(t)
-		a := csvTx(w, "PAYMENT TO FABRIKAM CARD-RENT PMT Q1W2E3R4T5", "-900")
-		b := csvTx(w, "PAYMENT TO CONTOSO CARD-RENT PMT Z9Y8X7W6V5", "-900")
+		a := csvTx(w, "RENT PAYMENT TO "+strings.ToUpper(c.a)+" HOMES Q1W2E3R4T5", "-900")
+		b := csvTx(w, "RENT PAYMENT TO "+strings.ToUpper(c.b)+" HOMES Z9Y8X7W6V5", "-900")
 		w.names(map[string]string{"RENT": "Rent payment"})
-		if slug != "" {
-			w.sorts(map[string]string{"RENT": slug})
+		if c.slug != "" {
+			w.sorts(map[string]string{"RENT": c.slug})
 		}
 		w.run(false)
 		w.together(false, a, b)
-		if x, y := w.group(a).Merchant, w.group(b).Merchant; !strings.Contains(x, "Fabrikam") || !strings.Contains(y, "Contoso") {
+		if x, y := w.group(a).Merchant, w.group(b).Merchant; !strings.Contains(x, c.a) || !strings.Contains(y, c.b) {
 			t.Errorf("titles %q and %q do not say who was paid", x, y)
 		}
 		// Also with such a name from the cache.

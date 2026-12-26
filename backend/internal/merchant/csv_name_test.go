@@ -43,6 +43,16 @@ func TestNamesCSVSubject(t *testing.T) {
 		{"PAYMENT TO FABRIKAM CARD-RENT", "Rent payment", false},
 		{"DEPOSIT FROM CONTOSO INC-PAYROLL", "Payroll", false},
 		{"INTEREST PAID", "Interest", true},
+		// A purpose or a word such as "card" is not a part of a payee's name.
+		{"RENT PAYMENT TO RENTON PROPERTIES", "Rent payment", false},
+		{"RENT PAYMENT TO RENTAL HOMES", "Rent payment", false},
+		{"RENT PAYMENT TO RENTON PROPERTIES", "Renton Properties rent", true},
+		{"TAX PAYMENT TO TAXIMO", "Tax payment", false},
+		{"FEE TO FEEDER SUPPLY", "Fee", false},
+		{"PAYMENT TO CPX", "Card payment", false},
+		{"PAYMENT TO RPM", "Rent payment", false},
+		{"PAYMENT TO BOFA", "Bank of America", true},
+		{"TMOBILE AUTO PAY", "T-Mobile", true},
 	} {
 		if got := NamesCSVSubject(c.input, c.name); got != c.want {
 			t.Errorf("NamesCSVSubject(%q, %q) = %v", c.input, c.name, got)
@@ -72,6 +82,9 @@ func TestCSVSubject(t *testing.T) {
 	}
 	if same("PAYMENT TO CONTOSO-RENT PMT", "Rent payment", "PAYMENT TO FABRIKAM-RENT PMT", "Rent payment") {
 		t.Error("different payees were joined by their purpose")
+	}
+	if same("RENT PAYMENT TO RENTON PROPERTIES", "Rent payment", "RENT PAYMENT TO RENTAL HOMES", "Rent payment") {
+		t.Error("payees whose names start like their purpose were joined by it")
 	}
 	if same("DEPOSIT FROM CONTOSO-EXPENSE REIMB URSEMENT", "Expense reimbursement", "DEPOSIT FROM FABRIKAM-EXPENSE REIMB URSEMENT", "Expense reimbursement") {
 		t.Error("different payees were joined by a cut purpose word")
