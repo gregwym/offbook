@@ -51,6 +51,10 @@ func TestSyncItem_ShareTotalsOfAnImportedStatement(t *testing.T) {
 		{"arrivals only", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 16}}, 1, 0, 0, 11, 16, nil, 0},
 		// Several bank records for one line are not compared.
 		{"several for one line", []int64{20}, []report{{"t1", "2026-03-10", 12}, {"t2", "2026-03-10", 8}}, 0, 0, 2, 40, 20, nil, 20},
+		{"arrivals a day later, of one line", []int64{16, -5}, []report{{"t1", "2026-03-11", 16}}, 1, 0, 0, 11, 16, nil, 0},
+		{"withheld shares a day earlier", []int64{16, -5}, []report{{"t1", "2026-03-10", 16}, {"t2", "2026-03-09", -5}}, 2, 0, 0, 11, 11, nil, 0},
+		{"one line that two reports could fit", []int64{16}, []report{{"t1", "2026-03-09", 16}, {"t2", "2026-03-11", 16}}, 0, 2, 0, 16, 0, nil, 0},
+		{"one line and three days", []int64{16}, []report{{"t1", "2026-03-13", 16}}, 0, 0, 1, 32, 16, nil, 0},
 		{"posted a day later", []int64{10, 6, 4}, []report{{"t1", "2026-03-11", 20}}, 1, 0, 0, 20, 20, nil, 0},
 		{"two reports could fit", []int64{10, 6, 4}, []report{{"t1", "2026-03-09", 20}, {"t2", "2026-03-11", 20}}, 0, 2, 0, 20, 0, nil, 0},
 		{"another total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 19}}, 0, 0, 1, 39, 19, nil, 19},
@@ -300,7 +304,7 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 			id     string
 			day    int
 			shares int64
-			covers []int64 // the lines it is the total of
+			covers []int64 // the lines it is the total of, or the only one
 		}
 		var bank []record
 		totals := map[string][]int64{}
@@ -319,13 +323,10 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 				bank = append(bank, record{shares: l})
 			}
 		}
-		apart := []int{0, 0, 1, 2}[rng.IntN(4)]
 		for _, side := range []string{"net", "in", "out"} {
 			switch covers := totals[side]; {
-			case len(covers) > 1:
-				bank = append(bank, record{day: apart, shares: sum(covers), covers: covers})
-			case len(covers) == 1:
-				bank = append(bank, record{shares: covers[0]})
+			case len(covers) > 0:
+				bank = append(bank, record{day: []int{0, 0, 0, -2, -1, 1, 2}[rng.IntN(7)], shares: sum(covers), covers: covers})
 			}
 		}
 		if mode == "other" {
@@ -410,7 +411,7 @@ func TestSyncItem_ShareTotalsInAnyOrder(t *testing.T) {
 			}
 			next := 0
 			report := func(r record) {
-				reported = append(reported, b.report(r.id, fmt.Sprintf("2026-03-%d", 10+r.day), int(r.shares)))
+				reported = append(reported, b.report(r.id, fmt.Sprintf("2026-03-%02d", 10+r.day), int(r.shares)))
 				live = append(live, r)
 			}
 			for i, step := range steps {

@@ -570,7 +570,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 					}
 				}
 				// The same choice again leaves a total one.
-				if len(together) > 0 {
+				if len(together) > 1 || len(entries) > 1 {
 					e.Reason = model.SourceTotal
 				} else if value(e.TransactionID) != in.Match {
 					e.Reason = ""

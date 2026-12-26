@@ -42,10 +42,10 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
     const shares = <strong>{r.candidates?.[0]?.total} {r.symbol}</strong>
     return <div key={r.line} className="space-y-1 py-2">
       {rows.filter((row) => lines.includes(row.line)).map(text)}
-      <p className="text-ink">These lines add up to {shares}{found
+      <p className="text-ink">{lines.length > 1 ? 'These lines add up to' : 'This line is'} {shares}{found
         ? <>, which the bank already recorded on <DateDisplay value={found.day} />. The shares count once.</>
         : '. More than one match is possible, so choose here.'}</p>
-      <select aria-label={`Handle lines ${lines.join(', ')}`} className="input w-full"
+      <select aria-label={`Handle ${lines.length > 1 ? 'lines' : 'line'} ${lines.join(', ')}`} className="input w-full"
         value={r.match ?? review.matches?.[r.line] ?? 0}
         onChange={(e) => revise({ ...review, matches: { ...review.matches, ...Object.fromEntries(lines.map((n) => [n, Number(e.target.value)])) } })}>
         <MatchOptions candidates={r.candidates} distinct />
