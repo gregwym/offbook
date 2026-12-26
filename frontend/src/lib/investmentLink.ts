@@ -3,6 +3,7 @@ import { dayBefore } from './spendingLink'
 import type { Scope } from '../types/scope'
 
 // The requested range survives the trip even if priced history begins later.
+// An asset opens on all its history: it can be sold for longer than a year.
 export function investmentLink({ account, asset, period, scope, pin }: {
   account?: number; asset?: number; period?: Period; scope?: Scope; pin?: string
 }) {
@@ -11,6 +12,7 @@ export function investmentLink({ account, asset, period, scope, pin }: {
   if (asset) {
     params.set('panel', 'holding')
     params.set('asset', String(asset))
+    params.set('period', 'all')
   }
   if (period) {
     params.set('period', 'custom')

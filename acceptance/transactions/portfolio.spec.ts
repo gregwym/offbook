@@ -68,10 +68,10 @@ test('one portfolio combines two accounts and separates money paid in from gain'
   await page.goto('/accounts/' + ids[1])
   await page.getByRole('button', { name: 'Open Buy QAPORT' }).click()
   await dialog.getByRole('link', { name: 'View QAPORT in Investments' }).click()
-  await expect(dialog).toContainText('360 shares')
+  await expect(dialog).toContainText('80 shares')
   await dialog.getByRole('button', { name: /Buy/ }).first().click()
   await dialog.getByRole('button', { name: /Back/ }).click()
-  await expect(dialog).toContainText('360 shares')
+  await expect(dialog).toContainText('80 shares')
   await dialog.getByRole('button', { name: /Buy/ }).first().click()
   await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(dialog).toContainText('Buy QAPORT')
@@ -98,4 +98,53 @@ test('one portfolio combines two accounts and separates money paid in from gain'
   await expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', new RegExp(dateLabel))
   await page.setViewportSize({ width: 820, height: 1024 })
   await expectNoClipping(page, 'tablet')
+})
+
+test('an old sold trade and a day before the shared records both explain themselves', async ({ page }, info) => {
+  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+  const user = await createThrowawayUser({ suite: 'portfolio-old-' + info.project.name })
+  const cookie = await signin(user.email, user.password)
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
+  const open = async (name: string, account_type: string) =>
+    (await post(cookie, '/accounts', { name, institution_slug: 'manual', account_type, currency: 'USD' })).data.id as number
+  const asset = (await post(cookie, '/assets/ensure', { symbol: 'QAPAST', kind: 'equity', display_name: 'Former Fund' })).data.id
+  for (const [days, price] of [[600, '100'], [500, '110']] as const) await savePrice({ symbol: 'QAPAST', kind: 'equity', price, asOf: ago(days) })
+  const former = await open('Former broker', 'investment')
+  await post(cookie, '/transactions', { account_id: former, amount: '1000', transaction_date: ago(600), description: 'Deposit', source: 'csv' })
+  await post(cookie, `/accounts/${former}/trades`, { kind: 'buy', asset_id: asset, quantity: '10', price: '100', trade_date: ago(600) })
+  await post(cookie, `/accounts/${former}/trades`, { kind: 'sell', asset_id: asset, quantity: '10', price: '110', trade_date: ago(500) })
+  await signIn(page, user.email, user.password)
+
+  await page.goto('/accounts/' + former)
+  await page.getByRole('button', { name: 'Open Sell QAPAST' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('link', { name: 'View QAPAST in Investments' }).click()
+  await expect(dialog).toContainText('Former Fund')
+  await expect(dialog).toContainText('+$100.00')
+  await expect(dialog.getByRole('button', { name: /Sell/ }).first()).toBeVisible()
+  await expectNoClipping(page, 'sold holding')
+  await page.screenshot({ path: info.outputPath('sold.png') })
+
+  // Checking was there long before the only investment records of this person.
+  const later = await createThrowawayUser({ suite: 'portfolio-late-' + info.project.name })
+  const lateCookie = await signin(later.email, later.password)
+  for (const [name, type, days] of [['Checking', 'checking', 300], ['New broker', 'investment', 40]] as const) {
+    const id = (await post(lateCookie, '/accounts', { name, institution_slug: 'manual', account_type: type, currency: 'USD' })).data.id
+    await post(lateCookie, '/transactions', { account_id: id, amount: '5000', transaction_date: ago(days), description: 'Deposit', source: 'csv' })
+  }
+  await page.context().clearCookies()
+  await signIn(page, later.email, later.password)
+  const month = new Date(ago(150))
+  month.setUTCMonth(month.getUTCMonth() + 1, 0)
+  const end = month.toISOString().slice(0, 10)
+  await page.goto('/insights?period=custom&from=' + ago(360) + '&to=' + ago(1) + '&detail=net-worth&day=' + end)
+  await dialog.getByRole('link', { name: 'View Investments' }).click()
+  const card = page.getByRole('region', { name: 'Portfolio value' })
+  const named = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  await expect(card.getByRole('status')).toContainText('No comparable value for ' + named)
+  await expect(page).toHaveURL(new RegExp('pin=' + end))
+  await expectNoClipping(page, 'day before the records')
+  await page.screenshot({ path: info.outputPath('early-day.png') })
+  await page.getByRole('link', { name: 'Back to Insights' }).click()
+  await expect(page).toHaveURL(new RegExp('day=' + end))
 })

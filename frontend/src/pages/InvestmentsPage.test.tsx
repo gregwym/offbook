@@ -121,6 +121,30 @@ it('explains coverage before the first record without presenting a reversed date
   expect(dialog).not.toHaveTextContent(/Mar(ch)? 31/)
 })
 
+it('names a linked day that comes before the shared records instead of passing off the latest value', async () => {
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-09-30&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for September 2025\. These accounts compare from Jan 1/)
+  fireEvent.keyDown(card.getByRole('slider'), { key: 'ArrowLeft' })
+  expect(card.queryByRole('status')).toBeNull()
+})
+
+it('keeps a linked day that has a value selected', async () => {
+  renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
+  const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
+  expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('December 2025'))
+  expect(card.queryByRole('status')).toBeNull()
+})
+
+it('says why a holding is missing when the accounts overlap only later', async () => {
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, limited_by: [1] } })))
+  renderPage(<InvestmentsPage />, '/investments?panel=holding&asset=99&period=all')
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(/No holding for this period/)).toHaveTextContent('compared from 2026-01-01, when records overlap for Broker')
+  fireEvent.click(dialog.getByRole('button', { name: 'See coverage' }))
+  expect(await screen.findByText('Records from 2025-04-01')).toBeVisible()
+})
+
 it('lets a nested detail return to a directly linked panel or close to the portfolio', async () => {
   renderPage(<InvestmentsPage />, '/investments?panel=performance')
   const open = async () => fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: /Investment gain/ }))
