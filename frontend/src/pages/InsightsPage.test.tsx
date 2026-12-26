@@ -257,6 +257,24 @@ describe('InsightsPage time period', () => {
     expect(within(details).getByRole('link', { name: 'Sep 1 – Sep 30, 2026 spending transactions' })).toHaveAttribute('href', `/transactions?spending=1&${days}`)
   })
 
+  it('names the days on screen until the figures of the next ones arrive', async () => {
+    let arrive = () => {}
+    const waiting = new Promise<void>((resolve) => { arrive = resolve })
+    server.use(http.get('*/dashboard/cash-flow', async ({ request }) => {
+      const q = new URL(request.url).searchParams
+      // September is also what October is compared with, in one step.
+      if (q.get('from') === '2026-09-01' && q.get('interval') === 'day') await waiting
+      return json([flow('2026-10-05', '2026-10-06', '5', '2', '3')])
+    }))
+    renderPage(<InsightsPage />)
+    await screen.findByLabelText('Oct 1 – Oct 30, 2026 totals')
+    const header = screen.getByRole('heading', { name: 'Insights' }).closest('header')
+    pick('Last month')
+    expect(header).toHaveTextContent('Oct 1 – Oct 30, 2026')
+    arrive()
+    await waitFor(() => expect(header).toHaveTextContent('Sep 1 – Sep 30, 2026'))
+  })
+
   it('compares nothing when the history starts inside the days before', async () => {
     server.use(
       http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, history_from: '2026-09-10', flows_from: '2026-09-10' })),

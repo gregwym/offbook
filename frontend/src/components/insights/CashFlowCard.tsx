@@ -20,8 +20,10 @@ import { comparable, type PeriodView, whileLoading } from './view'
 type Props = { data: InsightsData; view: PeriodView }
 
 export function CashFlowCard({ onOpen, ...props }: Props & { onOpen: () => void }) {
+  // Its height differs between periods. The browser holds on to another card
+  // when that happens, so the one being read below stays where it is.
   return (
-    <section aria-label="Cash flow" aria-busy={props.view.loading} className={`card card-pad flex flex-col ${whileLoading(props.view)}`}>
+    <section aria-label="Cash flow" aria-busy={props.view.loading} className={`card card-pad flex flex-col [overflow-anchor:none] ${whileLoading(props.view)}`}>
       <CardHeader title="Cash flow" detail={{ label: 'Cash flow details', onOpen }} />
       {/* Other days draw other bars, so nothing stays picked. */}
       <Flow key={props.view.period.label} {...props} />

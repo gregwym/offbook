@@ -17,7 +17,7 @@ import { RecurringCard, RecurringDetail, UpcomingDetail } from '../components/in
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
 import { SpendingCard, SpendingDetail } from '../components/insights/SpendingCard'
 import { CompareDetail, Summary } from '../components/insights/Summary'
-import { type PeriodView, SPENDING_VIEWS, type SpendingView } from '../components/insights/view'
+import { type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from '../components/insights/view'
 
 export function InsightsPage() {
   const result = useScopedInsights()
@@ -49,23 +49,28 @@ export function InsightsPage() {
   const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={pick} />
   const view = { period: report?.period ?? chosen, report, loading, retry }
   const started = loaded != null && !isFreshSignup(loaded)
+  // The days on screen. Where they do not fit on one line, each date stays whole.
+  const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
 
   return (
     <>
-      {/* A phone names these days in the picker only, except the ones picked by hand. */}
-      <PageHeader title="Insights" sub={started && <span className={choice.key === 'custom' ? undefined : 'max-md:hidden'}>{chosen.label}</span>}>
-        {started && picker}
-        {(needsPrices || needsHistory) && (
-          <RefreshPricesButton onRefreshed={(incomplete) => {
-            setHistoryIncomplete(incomplete)
-            result.reload()
-          }} />
-        )}
-      </PageHeader>
-
-      {result.state === 'loading' && <div className="card empty">Loading…</div>}
-      {result.state === 'error' && <div className="note note-error">{result.error}</div>}
-      {loaded && (started ? <Cards data={loaded} view={view} picker={picker} reload={result.reload} /> : <FreshSignupEmpty />)}
+      {/* The header stays in view while the cards it sets the days of do. */}
+      <div>
+        <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>
+          {started && picker}
+          {(needsPrices || needsHistory) && (
+            <RefreshPricesButton onRefreshed={(incomplete) => {
+              setHistoryIncomplete(incomplete)
+              result.reload()
+            }} />
+          )}
+        </PageHeader>
+        {result.state === 'loading' && <div className="card empty">Loading…</div>}
+        {result.state === 'error' && <div className="note note-error">{result.error}</div>}
+        {loaded && (started ? <PeriodCards data={loaded} view={view} /> : <FreshSignupEmpty />)}
+      </div>
+      {started && <TodayCards data={loaded} reload={result.reload} />}
+      {started && <Details data={loaded} view={view} picker={picker} />}
     </>
   )
 }
@@ -73,9 +78,9 @@ export function InsightsPage() {
 const DETAILS = ['net-worth', 'cash-flow', 'spending', 'allocation', 'recurring', 'compare', 'upcoming'] as const
 type Detail = (typeof DETAILS)[number]
 
-function Cards({ data, view, picker, reload }: { data: InsightsData; view: PeriodView; picker: ReactNode; reload: () => void }) {
-  // What is open is kept in the address, so the way back from a page behind it
-  // finds it open.
+// What is open is kept in the address, so the way back from a page behind it
+// finds it open.
+function useOpened() {
   const [params, setParams] = useSearchParams()
   const write = (changes: Record<string, string | undefined>) => setParams((now) => {
     const next = new URLSearchParams(now)
@@ -85,42 +90,62 @@ function Cards({ data, view, picker, reload }: { data: InsightsData; view: Perio
     }
     return next
   }, { replace: true })
-  const detail = DETAILS.find((d) => d === params.get('detail'))
-  const open = (detail: Detail, day?: string) => write({ detail, day })
-  const close = () => write({ detail: undefined, day: undefined, category: undefined })
-  const tab = SPENDING_VIEWS.find((v) => v.value === params.get('spending'))?.value ?? 'categories'
-  const spending = { data, view, tab, onTab: (next: SpendingView) => write({ spending: next === 'categories' ? undefined : next }) }
+  return {
+    params,
+    write,
+    open: (detail: Detail, day?: string) => write({ detail, day }),
+    tab: SPENDING_VIEWS.find((v) => v.value === params.get('spending'))?.value ?? 'categories',
+    onTab: (next: SpendingView) => write({ spending: next === 'categories' ? undefined : next }),
+  }
+}
+
+function PeriodCards({ data, view }: { data: InsightsData; view: PeriodView }) {
+  const { write, open, tab, onTab } = useOpened()
   return (
-    <>
-      <div className="grid gap-3 md:gap-4 lg:gap-5">
-        <Summary data={data} view={view} onCompare={(id) => write({ detail: 'compare', category: String(id ?? 'none') })} onUpcoming={() => open('upcoming')} />
-        {/* A short phone shows both figures first, then what stands out. */}
-        <div className="grid gap-3 *:min-w-0 short:contents short:*:nth-[-n+2]:order-first md:gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
-          <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
-          <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
-          <SpendingCard {...spending} onOpen={() => open('spending')} />
-          <BudgetsCard data={data} view={view} />
-        </div>
-        <div className="mt-2 flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-semibold tracking-[-0.03em]">Today</h2>
-          <span className="text-xs text-sub"><DateDisplay value={todayISO()} hideYearWhenCurrent={false} /></span>
-        </div>
-        <div className="grid gap-3 *:min-w-0 md:gap-4 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
-          <AllocationCard data={data} onOpen={() => open('allocation')} />
-          <RecurringCard data={data} retry={reload} onOpen={() => open('recurring')} />
-          <GoalsCard data={data} />
-        </div>
-        <AccountsCard data={data} />
+    <div className="grid gap-3 md:gap-4 lg:gap-5">
+      <Summary data={data} view={view} onCompare={(id) => write({ detail: 'compare', category: String(id ?? 'none') })} onUpcoming={() => open('upcoming')} />
+      {/* A short phone shows both figures first, then what stands out. */}
+      <div className="grid gap-3 *:min-w-0 short:contents short:*:nth-[-n+2]:order-first md:gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
+        <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
+        <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
+        <SpendingCard data={data} view={view} tab={tab} onTab={onTab} onOpen={() => open('spending')} />
+        <BudgetsCard data={data} view={view} />
       </div>
-      {detail === 'net-worth' && <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />}
-      {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} picker={picker} onClose={close} />}
-      {detail === 'spending' && <SpendingDetail {...spending} picker={picker} onClose={close} />}
-      {detail === 'allocation' && <AllocationDetail data={data} view={view} onClose={close} />}
-      {detail === 'compare' && <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />}
-      {detail === 'upcoming' && <UpcomingDetail data={data} onClose={close} />}
-      {detail === 'recurring' && <RecurringDetail data={data} onClose={close} />}
-    </>
+    </div>
   )
+}
+
+function TodayCards({ data, reload }: { data: InsightsData; reload: () => void }) {
+  const { open } = useOpened()
+  return (
+    <div className="mt-5 grid gap-3 md:mt-6 md:gap-4 lg:mt-7 lg:gap-5">
+      <div className="flex items-center gap-4">
+        <h2 className="text-xl font-semibold tracking-[-0.03em]">Today</h2>
+        <span className="h-px flex-1 bg-line" />
+        <span className="text-xs text-sub"><DateDisplay value={todayISO()} hideYearWhenCurrent={false} /></span>
+      </div>
+      <div className="grid gap-3 *:min-w-0 md:gap-4 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
+        <AllocationCard data={data} onOpen={() => open('allocation')} />
+        <RecurringCard data={data} retry={reload} onOpen={() => open('recurring')} />
+        <GoalsCard data={data} />
+      </div>
+      <AccountsCard data={data} />
+    </div>
+  )
+}
+
+function Details({ data, view, picker }: { data: InsightsData; view: PeriodView; picker: ReactNode }) {
+  const { params, write, tab, onTab } = useOpened()
+  const close = () => write({ detail: undefined, day: undefined, category: undefined })
+  switch (DETAILS.find((d) => d === params.get('detail'))) {
+    case 'net-worth': return <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />
+    case 'cash-flow': return <CashFlowDetail data={data} view={view} picker={picker} onClose={close} />
+    case 'spending': return <SpendingDetail data={data} view={view} tab={tab} onTab={onTab} picker={picker} onClose={close} />
+    case 'allocation': return <AllocationDetail data={data} view={view} onClose={close} />
+    case 'compare': return <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />
+    case 'upcoming': return <UpcomingDetail data={data} onClose={close} />
+    case 'recurring': return <RecurringDetail data={data} onClose={close} />
+  }
 }
 
 // hasPriceableAssets is true when the scope holds something a price or an
