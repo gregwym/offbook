@@ -411,9 +411,15 @@ type join struct {
 // or else at their first price through `last`, and sorts them by that day.
 func (s *DashboardService) joins(ctx context.Context, openings []repository.Opening, start, last time.Time, currency model.Asset) ([]join, error) {
 	out := make([]join, 0, len(openings))
+	type quote struct {
+		account, asset int64
+		at             time.Time
+	}
+	late := map[quote]int{}
+	days := map[int64][]time.Time{}
 	for _, o := range openings {
 		j := join{Opening: o, day: o.Day}
-		position := model.Position{AssetID: o.AssetID, Quantity: o.Quantity}
+		position := model.Position{AssetID: o.AssetID, Quantity: decimal.NewFromInt(1)}
 		// A position can predate the report and still have its first price
 		// within it. Prices before the baseline need no further lookup.
 		from := o.Day
@@ -428,14 +434,43 @@ func (s *DashboardService) joins(ctx context.Context, openings []repository.Open
 			if err != nil {
 				return nil, err
 			}
-			j.value = decimal.NewNullDecimal(v.Value)
-			if closes.After(o.Day) {
+			j.value = decimal.NewNullDecimal(v.Value.Mul(o.Quantity))
+			if closes.After(from) {
+				// The asset had no price at the start. Only the units
+				// still held at its first priced close enter the total.
+				at := closes.Add(-time.Nanosecond)
+				k := quote{o.AccountID, o.AssetID, at}
 				j.day = closes.AddDate(0, 0, -1)
+				j.Quantity = decimal.Zero
+				j.value = decimal.NewNullDecimal(v.Value)
+				if _, seen := late[k]; !seen {
+					late[k] = len(out)
+					days[o.AccountID] = append(days[o.AccountID], at)
+				}
 			}
 			break
 		}
 		out = append(out, j)
 	}
+	// Use the same holdings as the chart, even for a quote between two
+	// plotted days. Several source symbols can map to one priced asset.
+	for account, dates := range days {
+		slices.SortFunc(dates, time.Time.Compare)
+		dates = slices.Compact(dates)
+		positions, err := s.repo.HoldingsOn(ctx, repository.Accounts(account), dates)
+		if err != nil {
+			return nil, err
+		}
+		for i, held := range positions {
+			for _, h := range held {
+				if n, ok := late[quote{account, h.AssetID, dates[i]}]; ok && !h.BalanceUnconfirmed {
+					out[n].Quantity = h.Quantity
+					out[n].value.Decimal = out[n].value.Decimal.Mul(h.Quantity)
+				}
+			}
+		}
+	}
+	out = slices.DeleteFunc(out, func(j join) bool { return j.Quantity.IsZero() })
 	slices.SortStableFunc(out, func(a, b join) int { return a.day.Compare(b.day) })
 	return out, nil
 }

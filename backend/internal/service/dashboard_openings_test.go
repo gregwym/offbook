@@ -234,3 +234,40 @@ func TestDashboard_NetWorth_FirstPriceDuringReport(t *testing.T) {
 		t.Fatalf("first quote counted as growth: %+v", points)
 	}
 }
+
+// Two accounts held the same fund. One sold all its units before the report,
+// the other sold some before the first price. A later sale inside the same
+// chart step must not change what first became visible.
+func TestDashboard_NetWorth_OnlyUnitsStillHeldAtFirstPriceJoin(t *testing.T) {
+	svc, userID, checking, g := newDashboardSvc(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	on := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 0, 0, 0, 0, time.UTC) }
+	asset := fundAsset(t, g, "AFTERSALE")
+	sold := linkedBrokerage(t, g, userID, "Sold", "sold")
+	kept := linkedBrokerage(t, g, userID, "Kept", "kept")
+	seedNetWorthTxn(t, g, userID, checking, usd, model.KindOpeningBalance, on(3, 1), "100")
+	for _, account := range []int64{sold, kept} {
+		seedNetWorthTxn(t, g, userID, account, asset, model.KindOpeningBalance, on(3, 1), "5")
+	}
+	seedNetWorthTxn(t, g, userID, sold, asset, model.KindTradeLeg, on(3, 20), "-5")
+	seedNetWorthTxn(t, g, userID, kept, asset, model.KindTradeLeg, on(4, 2), "-2")
+	insertNetWorthPrice(t, g, asset, usd, "10", on(4, 3))
+	seedNetWorthTxn(t, g, userID, kept, asset, model.KindTradeLeg, on(4, 4), "-3")
+	seedNetWorthTxn(t, g, userID, kept, usd, model.KindTradeLeg, on(4, 4), "30")
+	read := func(ids ...int64) []service.NetWorthPoint {
+		t.Helper()
+		book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(ids...), Flows: repository.Accounts(ids...)}
+		points, err := svc.NetWorth(t.Context(), book, service.Span{From: on(4, 1), To: on(5, 1), Every: "month"})
+		if err != nil || len(points) != 2 {
+			t.Fatalf("net worth: %v, %v", points, err)
+		}
+		return points
+	}
+	if p := read(checking, sold); p[0].Total != "100" || p[1].Total != "100" || len(p[1].Joined) != 0 {
+		t.Errorf("a price after liquidation should change nothing: %+v", p)
+	}
+	want := service.JoinedValue{AccountID: kept, Name: "Kept", Date: "2026-03-01", Kind: "fund", Value: "30"}
+	if p := read(checking, sold, kept); p[1].Total != "130" || !slices.Equal(p[1].Joined, []service.JoinedValue{want}) {
+		t.Errorf("only three units acquired a price: %+v", p)
+	}
+}
