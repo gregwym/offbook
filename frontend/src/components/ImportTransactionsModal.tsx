@@ -391,7 +391,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const requestClose = () => { if (!uploading) onClose() }
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
-  const canSave = !!preview && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
+  const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
   const leftOut = preview?.not_listed?.entries.filter((e) => e.leave_out).length ?? 0
   const importLabel = busy === 'commit' ? 'Importing…'
     : preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'

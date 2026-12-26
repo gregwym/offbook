@@ -92,12 +92,18 @@ type ImportAssetPreview struct {
 	Name        string      `json:"name,omitempty"`
 	AssetStatus AssetStatus `json:"asset_status,omitempty"`
 	InAccount   bool        `json:"in_account,omitempty"`
-	// NeedsConfirmation: no single holding of the account is this security.
+	// NeedsConfirmation: the statement prints no ticker and no single holding of
+	// the account is this security. The import waits for the owner's ticker, so
+	// that a later sync of the holding finds the same asset.
 	NeedsConfirmation bool `json:"needs_confirmation,omitempty"`
 	// Settled: this statement repeats entries that an earlier import booked, so
 	// it stays with their asset. Undoing that import frees the choice.
 	Settled bool `json:"settled,omitempty"`
 }
+
+// ErrAssetUnconfirmed refuses an import that would book a security under a
+// symbol made up from its name.
+var ErrAssetUnconfirmed = errors.New("enter the ticker of each security that the statement names without one")
 
 // AccountAssetChoice is a holding in the destination account offered when an
 // extracted symbol does not match one by itself.
@@ -129,24 +135,16 @@ func assetNameKey(s string) string {
 func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
 	named := symbol == ingestion.SymbolFromName(name)
 	key := assetNameKey(name)
-	var out, made []model.Asset
+	var out []model.Asset
 	for _, a := range held {
 		if a.Kind != model.AssetKindEquity {
 			continue
 		}
 		display := value(a.DisplayName)
 		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && assetNameKey(display) == key
-		switch {
-		case named && a.Symbol == symbol && strings.Contains(key, " "):
-			made = append(made, a)
-		case strings.EqualFold(a.Symbol, symbol) || sameName:
+		if strings.EqualFold(a.Symbol, symbol) || sameName {
 			out = append(out, a)
 		}
-	}
-	// An import made this symbol up from the name while the account had no such
-	// holding. It gives way to the holding that a sync added since.
-	if len(out) == 0 {
-		return made
 	}
 	return out
 }
@@ -172,7 +170,8 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 		return 0
 	}
 	for _, e := range b.Links {
-		if e.Source != source || e.TransactionID == nil || e.BookedDate != row.Date.Format(time.DateOnly) || !e.Amount.Equal(row.Amount) ||
+		// A dividend names the security too, but it is cash and has no symbol.
+		if e.Source != source || e.TransactionID == nil || e.Original.Symbol == "" || e.BookedDate != row.Date.Format(time.DateOnly) || !e.Amount.Equal(row.Amount) ||
 			!strings.Contains(strings.ToUpper(e.Original.Description), strings.ToUpper(name)) {
 			continue
 		}
@@ -186,8 +185,9 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 // resolveStatementAssets gives every security that an equity plan statement
 // names one asset, for its new rows and its holding alike. In order: what the
 // entries that this statement repeats are booked to, the owner's choice, the
-// one holding it matches. Anything else is shown for the owner to confirm or
-// change. A repeated row always stays with its own entry.
+// one holding it matches, the ticker it prints. Without any of these the import
+// waits for the owner to give the ticker. A repeated row always stays with its
+// own entry.
 func (s *TransactionService) resolveStatementAssets(ctx context.Context, account *model.Account, ext *ingestion.Extraction, b accountBook) (*ingestion.Extraction, []ImportAssetPreview, []AccountAssetChoice, error) {
 	held, err := s.accountHeldAssets(ctx, account)
 	if err != nil {
@@ -204,7 +204,6 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 		}
 		view := ImportAssetPreview{Source: p.Symbol, Symbol: p.Symbol, Name: p.Name, AssetStatus: AssetNew}
 		var asset *model.Asset
-		ambiguous := false
 		var latest time.Time
 		repeated := map[int]bool{}
 		for i, row := range ext.Rows {
@@ -232,7 +231,7 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			if chosen == "" {
 				matches = matchHeldAssets(held, p.Symbol, p.Name)
 			} else {
-				view.Symbol = chosen
+				p.Symbol = chosen
 				for _, a := range held {
 					if a.Symbol == chosen {
 						matches = append(matches, a)
@@ -242,23 +241,27 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			if len(matches) == 1 {
 				asset = &matches[0]
 			} else {
-				ambiguous = len(matches) > 1
-				if asset, err = s.resolveAsset(ctx, view.Symbol, p.AssetKind); err != nil {
+				printed := view.Source != ingestion.SymbolFromName(p.Name)
+				view.NeedsConfirmation = chosen == "" && (!printed || len(matches) > 1)
+				if asset, err = s.resolveAsset(ctx, p.Symbol, p.AssetKind); err != nil {
 					return nil, nil, nil, err
 				}
 			}
 		}
-		t := target{view.Symbol, p.AssetKind}
+		t := target{p.Symbol, p.AssetKind}
 		if asset != nil {
 			t = target{asset.Symbol, asset.Kind}
-			view.Symbol, view.AssetStatus = asset.Symbol, AssetExisting
+			view.AssetStatus = AssetExisting
 			view.InAccount = slices.ContainsFunc(held, func(a model.Asset) bool { return a.ID == asset.ID })
 		}
-		view.NeedsConfirmation = !view.Settled && (ambiguous || !view.InAccount)
-		targets[p.Symbol] = t
+		view.Symbol = t.symbol
+		if view.NeedsConfirmation && len(strings.Fields(p.Name)) > 1 {
+			view.Symbol = "" // several words are no ticker to suggest
+		}
+		targets[view.Source] = t
 		previews = append(previews, view)
 		for i, row := range ext.Rows {
-			if row.Symbol == p.Symbol && !repeated[i] {
+			if row.Symbol == view.Source && !repeated[i] {
 				out.Rows[i].Symbol, out.Rows[i].AssetKind = t.symbol, t.kind
 			}
 		}

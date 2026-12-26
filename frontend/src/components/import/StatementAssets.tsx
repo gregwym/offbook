@@ -9,10 +9,11 @@ type Props = {
   revise: (review: ImportReview) => void
 }
 
-function AssetSymbolField({ asset, busy, onChoose }: {
+function AssetSymbolField({ asset, busy, onChoose, onConfirm }: {
   asset: ImportAssetPreview
   busy: boolean
   onChoose: (value: string) => void
+  onConfirm: (value: string) => void
 }) {
   const [value, setValue] = useState(asset.symbol)
   const label = asset.name || asset.source
@@ -33,14 +34,14 @@ function AssetSymbolField({ asset, busy, onChoose }: {
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault()
-            onChoose(value)
+            onConfirm(value)
           }
         }}
       />
       {asset.needs_confirmation && (
-        <span className={asset.asset_status === 'new' ? 'badge badge-accent border-accent/35 bg-tint text-accent' : 'badge border-warn/30 bg-warn-wash text-warn'}>
-          {asset.asset_status === 'new' ? 'new asset' : asset.in_account ? 'more than one match' : 'not in your holdings'}
-        </span>
+        <button type="button" className="text-xs text-accent hover:underline disabled:opacity-50" disabled={busy || !value.trim()} onClick={() => onConfirm(value)}>
+          Use this ticker
+        </button>
       )}
     </div>
   )
@@ -48,7 +49,8 @@ function AssetSymbolField({ asset, busy, onChoose }: {
 
 // StatementAssets shows which asset each security printed on a statement is
 // booked to. The owner can change it before the import, unless the statement
-// repeats entries that an earlier import booked.
+// repeats entries that an earlier import booked. A name that matches no single
+// holding needs its ticker before the import can be saved.
 export function StatementAssets({ result, review, busy, revise }: Props) {
   const [changing, setChanging] = useState<string[]>([])
   const assets = result.assets ?? []
@@ -56,9 +58,9 @@ export function StatementAssets({ result, review, busy, revise }: Props) {
   const open = (a: ImportAssetPreview) => !a.settled && (a.needs_confirmation || changing.includes(a.source))
   const matched = assets.filter((a) => !open(a))
   const editable = assets.filter(open)
-  const choose = (asset: ImportAssetPreview, value: string) => {
+  const choose = (asset: ImportAssetPreview, value: string, confirmed = false) => {
     const symbol = value.trim().toUpperCase()
-    if (!symbol || symbol === asset.symbol) return
+    if (!symbol || (symbol === asset.symbol && !(confirmed && asset.needs_confirmation))) return
     setChanging((sources) => sources.filter((source) => source !== asset.source))
     revise({ ...review, symbols: { ...review.symbols, [asset.source]: symbol } })
   }
@@ -70,7 +72,7 @@ export function StatementAssets({ result, review, busy, revise }: Props) {
           {matched.map((asset) => (
             <li key={asset.source} className="break-words">
               {asset.name || asset.source} → <span className="font-medium text-body">{asset.symbol}</span>{' '}
-              {asset.settled ? 'as in your earlier import' : 'matches your holding'}
+              {asset.settled ? 'as in your earlier import' : asset.in_account ? 'matches your holding' : 'not in this account yet'}
               {!asset.settled && (
                 <button
                   type="button"
@@ -89,7 +91,7 @@ export function StatementAssets({ result, review, busy, revise }: Props) {
       {editable.length > 0 && <>
         {editable.some((a) => a.needs_confirmation) && (
           <p className="text-xs text-sub">
-            Offbook could not match these to one holding in this account. Check the ticker or choose one from your account.
+            Offbook could not match these to one holding in this account. Enter the ticker once to save this statement.
           </p>
         )}
         <datalist id="statement-account-assets">
@@ -104,6 +106,7 @@ export function StatementAssets({ result, review, busy, revise }: Props) {
               asset={asset}
               busy={busy}
               onChoose={(value) => choose(asset, value)}
+              onConfirm={(value) => choose(asset, value, true)}
             />
           ))}
         </div>

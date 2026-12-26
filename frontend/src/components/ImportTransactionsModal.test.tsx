@@ -328,11 +328,14 @@ describe('ImportTransactionsModal import history (#376)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Send & preview/ }))
     const field = await screen.findByLabelText('Symbol for Example Holdings')
     expect(field).toHaveValue('EXAMPLE')
+    // The suggestion alone is not an answer.
+    expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeDisabled()
     fireEvent.change(field, { target: { value: 'acme' } })
     fireEvent.blur(field)
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({ preview: true, symbols: { EXAMPLE: 'ACME' } })
     expect(await screen.findByText(/matches your holding/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
     // A match stays open to change until the import is saved.
     fireEvent.click(screen.getByRole('button', { name: 'Change symbol for Example Holdings' }))
     const again = screen.getByLabelText('Symbol for Example Holdings')
@@ -340,6 +343,32 @@ describe('ImportTransactionsModal import history (#376)', () => {
     fireEvent.blur(again)
     await waitFor(() => expect(bodies).toHaveLength(2))
     expect(bodies[1]).toMatchObject({ preview: true, symbols: { EXAMPLE: 'OTHER' } })
+  })
+
+  it('takes a one-word name as the ticker only after a click', async () => {
+    const preview = {
+      committed: false, source: 'pdf', version: 'v1', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, date: '2025-07-15T00:00:00Z', amount: '30', description: 'Release', symbol: 'ACME', status: 'new', confidence: 1, needs_review: false }],
+      assets: [{ source: 'ACME', symbol: 'ACME', name: 'ACME', asset_status: 'new', needs_confirmation: true }],
+    }
+    const bodies: Array<Record<string, unknown>> = []
+    server.use(
+      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 12) })),
+      http.post(`${API}/imports/12/commit`, async ({ request }) => {
+        bodies.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: { ...preview, version: 'v2', assets: [{ ...preview.assets[0], needs_confirmation: false }] } })
+      }),
+    )
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /Send & preview/ }))
+    expect(await screen.findByLabelText('Symbol for ACME')).toHaveValue('ACME')
+    expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Use this ticker' }))
+    expect(await screen.findByText(/not in this account yet/)).toBeInTheDocument()
+    expect(bodies[0]).toMatchObject({ preview: true, symbols: { ACME: 'ACME' } })
+    expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
   })
 
   it('a commit refused as already imported drops the preview and refreshes history (#649)', async () => {

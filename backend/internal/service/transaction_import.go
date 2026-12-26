@@ -183,6 +183,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if ext, assetViews, accountAssets, err = s.resolveStatementAssets(ctx, a, ext, b); err != nil {
 			return nil, err
 		}
+		if commit && slices.ContainsFunc(assetViews, func(v ImportAssetPreview) bool { return v.NeedsConfirmation }) {
+			return nil, ErrAssetUnconfirmed
+		}
 	}
 	source := ext.Source
 	if source == "" {

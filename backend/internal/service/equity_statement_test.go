@@ -287,7 +287,7 @@ func TestEquityStatementAssetNeedsConfirmation(t *testing.T) {
 		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
 	}
 	a := view.Preview.Assets[0]
-	if a.Source != "EXAMPLE-HOLDINGS" || a.Symbol != "EXAMPLE-HOLDINGS" || a.AssetStatus != service.AssetNew || a.InAccount || !a.NeedsConfirmation {
+	if a.Source != "EXAMPLE-HOLDINGS" || a.Symbol != "" || a.AssetStatus != service.AssetNew || a.InAccount || !a.NeedsConfirmation {
 		t.Errorf("unmatched asset preview = %+v, want confirmation for EXAMPLE-HOLDINGS", a)
 	}
 	if len(view.Preview.AccountAssets) == 0 || view.Preview.AccountAssets[0].Symbol != "ACME" {
@@ -327,8 +327,8 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 		want            service.ImportAssetPreview
 	}{
 		{"North Energy - NYSE", "North Energy Inc.", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
-		{"North Energy - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NORTH-ENERGY", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
-		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NORTH-ENERGY", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		{"North Energy - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 		{"North Energy (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
 		{"North Telecom (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Telecom", AssetStatus: service.AssetExisting, InAccount: true}},
 		// One word can be the ticker NORTH or the company North Inc.
@@ -357,12 +357,19 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 			if len(view.Preview.AccountAssets) != 2 {
 				t.Errorf("choices = %+v, want both holdings", view.Preview.AccountAssets)
 			}
-			if got := view.Preview.Positions[0].Symbol; got != tc.want.Symbol {
-				t.Errorf("holding goes to %s, want %s", got, tc.want.Symbol)
-			}
-			for _, r := range view.Preview.Rows {
-				if r.Symbol != "" && r.Symbol != tc.want.Symbol {
-					t.Errorf("row goes to %s, want %s", r.Symbol, tc.want.Symbol)
+			if tc.want.NeedsConfirmation {
+				_, err := svc.Reviewing(service.ImportReview{Version: view.Preview.Version, Complete: true}).CommitJob(context.Background(), uid, view.ID, nil)
+				if !errors.Is(err, service.ErrAssetUnconfirmed) {
+					t.Errorf("import without a ticker: err = %v, want ErrAssetUnconfirmed", err)
+				}
+			} else {
+				if got := view.Preview.Positions[0].Symbol; got != tc.want.Symbol {
+					t.Errorf("holding goes to %s, want %s", got, tc.want.Symbol)
+				}
+				for _, r := range view.Preview.Rows {
+					if r.Symbol != "" && r.Symbol != tc.want.Symbol {
+						t.Errorf("row goes to %s, want %s", r.Symbol, tc.want.Symbol)
+					}
 				}
 			}
 			// Any match can be changed before the import.
@@ -447,7 +454,8 @@ func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 }
 
 // eqSvcReleases is a statement of one plan that names North Energy without a
-// ticker and has one release of 10 shares on 15 July of each year.
+// ticker. Each year it has a release of 10 shares on 15 July and, on that day, a
+// dividend of $10 that is withheld in full.
 func eqSvcReleases(from, to int) *ingestion.PDFAnalysis {
 	header := []eqSvcLine{
 		{text: "Example Holder Account Summary"},
@@ -457,14 +465,16 @@ func eqSvcReleases(from, to int) *ingestion.PDFAnalysis {
 		{text: "All currencies are in US Dollars unless specified."},
 		{text: "Summary of Long Share Holding Account"},
 	}
-	shares := func(year int) string { return fmt.Sprintf("%d.000000", 10*(year-2022)) }
+	shares := func(year int) string { return fmt.Sprintf("%d.000000", 10*(year-2023)) }
 	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
 	activity = append(activity,
 		eqSvcRow(map[int]string{0: "Stock: North Energy - NYSE"}),
 		eqSvcRow(map[int]string{0: fmt.Sprintf("01-Jan-%d", from), 1: "Opening Value", 3: "$0.00", 4: shares(from), 5: "$50.00", 6: "$500.00", 7: "$500.00"}),
 	)
 	for year := from; year <= to; year++ {
-		activity = append(activity, eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: fmt.Sprintf("Release (RB%d)", year), 2: "Participant", 4: "10.000000", 7: "$600.00"}))
+		activity = append(activity, eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: fmt.Sprintf("Release (RB%d)", year), 2: "Participant", 4: "10.000000", 7: "$600.00"}),
+			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "Dividend (Cash)", 2: "Participant", 3: "$10.00"}),
+			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}))
 	}
 	activity = append(activity,
 		eqSvcRow(map[int]string{0: fmt.Sprintf("31-Dec-%d", to), 1: "Closing Value", 3: "$0.00", 4: shares(to + 1), 5: "$70.00", 6: "$700.00", 7: "$700.00"}),
@@ -472,91 +482,103 @@ func eqSvcReleases(from, to int) *ingestion.PDFAnalysis {
 	return &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
 }
 
-// The first statement can arrive before the account has the holding. Once a
-// sync adds it, a statement of another period goes to that holding. Only lines
-// that repeat booked entries stay with the asset of those entries.
-func TestEquityStatementLaterPeriodMatchesSyncedHolding(t *testing.T) {
+// The first statement can arrive before the account has the holding. The owner
+// gives the ticker, so the holding that a sync adds later is the same asset, and
+// overlapping statements never split it.
+func TestEquityStatementOverlapAfterSyncKeepsOneHolding(t *testing.T) {
 	svc, uid, aid, g, _ := newEquityImportSvc(t)
 	ctx := context.Background()
-	const made = "NORTH-ENERGY"
-	drop := func(symbol string) {
-		g.Unscoped().Where("asset_id IN (SELECT id FROM assets WHERE symbol = ?)", symbol).Delete(&model.Position{})
-		g.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{})
-	}
+	const source = "NORTH-ENERGY"
 	clear := func() {
 		for _, m := range []any{&model.SourceRecord{}, &model.AccountBalanceObservation{}, &model.Position{}, &model.Transaction{}} {
 			g.Unscoped().Where("account_id = ?", aid).Delete(m)
 		}
-		drop(made)
-		drop("NE")
+		g.Unscoped().Where("symbol IN ?", []string{source, "NE"}).Delete(&model.Asset{})
 	}
 	t.Cleanup(clear)
-	commit := func(view *service.ImportJobView) *service.ImportResult {
-		t.Helper()
-		return eqSvcCommit(t, svc, uid, view)
+	clear() // a new account without holdings
+
+	type entry struct {
+		Symbol string
+		N      int64
 	}
-	count := func(symbol string) (n int64) {
+	check := func(when, wantShares string, wantReleases int64) {
 		t.Helper()
-		if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND asset_id IN (SELECT id FROM assets WHERE symbol = ?)", aid, model.KindFlow, symbol).Count(&n).Error; err != nil {
+		var held []struct {
+			Symbol   string
+			Quantity decimal.Decimal
+		}
+		if err := g.Raw(`SELECT a.symbol, p.quantity FROM positions p JOIN assets a ON a.id = p.asset_id
+			WHERE p.account_id = ? AND a.kind <> 'fiat' AND p.quantity <> 0 AND p.deleted_at IS NULL`, aid).Scan(&held).Error; err != nil {
 			t.Fatal(err)
 		}
-		return n
+		if len(held) != 1 || held[0].Symbol != "NE" || !held[0].Quantity.Equal(decimal.RequireFromString(wantShares)) {
+			t.Errorf("%s: holdings = %+v, want one NE with %s", when, held, wantShares)
+		}
+		var booked []entry
+		if err := g.Raw(`SELECT a.symbol, count(*) AS n FROM transactions t JOIN assets a ON a.id = t.asset_id
+			WHERE t.account_id = ? AND t.kind = 'flow' AND a.kind <> 'fiat' AND t.deleted_at IS NULL GROUP BY a.symbol`, aid).Scan(&booked).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(booked) != 1 || booked[0] != (entry{"NE", wantReleases}) {
+			t.Errorf("%s: releases = %+v, want %d on NE", when, booked, wantReleases)
+		}
 	}
 
 	early := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2023), "2023"), false)
-	if a := early.Preview.Assets[0]; a.Symbol != made || !a.NeedsConfirmation {
-		t.Fatalf("no holding yet: asset = %+v, want %s to confirm", a, made)
+	if a := early.Preview.Assets[0]; a.Symbol != "" || !a.NeedsConfirmation {
+		t.Fatalf("no holding yet: asset = %+v, want a question for the ticker", a)
 	}
-	if res := commit(early); res.InsertedCount != 1 {
-		t.Fatalf("first import added %d, want 1; rows=%+v", res.InsertedCount, res.Rows)
+	if _, err := svc.Reviewing(service.ImportReview{Version: early.Preview.Version, Complete: true}).CommitJob(ctx, uid, early.ID, nil); !errors.Is(err, service.ErrAssetUnconfirmed) {
+		t.Fatalf("import without a ticker: err = %v, want ErrAssetUnconfirmed", err)
 	}
+	var made int64
+	if err := g.Model(&model.Asset{}).Where("symbol = ?", source).Count(&made).Error; err != nil || made != 0 {
+		t.Fatalf("refused import made %d assets, err %v", made, err)
+	}
+	review := service.ImportReview{Symbols: map[string]string{source: "ne"}, Complete: true}
+	chosen := eqSvcRevisePreview(t, svc, uid, early, review)
+	if a := chosen.Assets[0]; a.Symbol != "NE" || a.NeedsConfirmation {
+		t.Fatalf("after giving the ticker: %+v, want NE", a)
+	}
+	review.Version = chosen.Version
+	if res, err := svc.Reviewing(review).CommitJob(ctx, uid, early.ID, nil); err != nil || res.InsertedCount != 3 {
+		t.Fatalf("first import: %+v err=%v, want 3 rows", res, err)
+	}
+	check("first import", "10", 1)
 
+	// The sync finds the asset by its ticker and reports today's 20 shares.
 	ne, err := repository.NewAssetRepository(g).EnsureBySymbolKind(ctx, "NE", "equity", "North Energy Inc.")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.NewPositionRepository(g).Upsert(ctx, &model.Position{UserID: uid, AccountID: aid, AssetID: ne.ID, Quantity: decimal.NewFromInt(30)}); err != nil {
+	at := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	if _, err := service.ReconcilePosition(ctx, repository.NewTransactionRepository(g), repository.NewBalanceObservationRepository(g), uid, aid, ne.ID, decimal.NewFromInt(20), at, "plaid", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RefreshBalance(ctx, g, uid, aid, ne.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	// Another period: the synced holding, and the owner can still change it.
-	next := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2024, 2024), "2024"), false)
-	if a := next.Preview.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.Settled || a.NeedsConfirmation || next.Preview.Positions[0].Symbol != "NE" {
-		t.Errorf("another period: asset = %+v, holding = %s, want NE open to change", a, next.Preview.Positions[0].Symbol)
-	}
-	changed := eqSvcRevisePreview(t, svc, uid, next, service.ImportReview{Symbols: map[string]string{made: "ACME"}, Complete: true})
-	if a := changed.Assets[0]; a.Symbol != "ACME" || a.Settled || changed.Positions[0].Symbol != "ACME" {
-		t.Errorf("another period, changed: asset = %+v, want ACME", a)
-	}
-
-	// The same file and an overlapping one stay with the booked entry.
-	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2023), "2023"), true)
-	if a := again.Preview.Assets[0]; a.Symbol != made || !a.Settled || again.Preview.NewCount != 0 || again.Preview.ErrorCount != 0 {
-		t.Errorf("read again: asset = %+v new=%d errors=%d, want %s settled 0/0", a, again.Preview.NewCount, again.Preview.ErrorCount, made)
-	}
 	overlap := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2024), "overlap"), false)
-	if a := overlap.Preview.Assets[0]; a.Symbol != made || !a.Settled || overlap.Preview.DuplicateCount != 1 {
-		t.Errorf("overlap: asset = %+v dup=%d, want %s settled 1", a, overlap.Preview.DuplicateCount, made)
+	if a := overlap.Preview.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.NeedsConfirmation || overlap.Preview.DuplicateCount != 3 {
+		t.Errorf("overlap: asset = %+v dup=%d, want NE and 3; rows=%+v", a, overlap.Preview.DuplicateCount, overlap.Preview.Rows)
 	}
+	if res := eqSvcCommit(t, svc, uid, overlap); res.InsertedCount != 3 {
+		t.Errorf("overlap added %d, want 3; rows=%+v", res.InsertedCount, res.Rows)
+	}
+	check("overlap", "20", 2)
 
-	if res := commit(next); res.InsertedCount != 1 {
-		t.Fatalf("another period added %d, want 1; rows=%+v", res.InsertedCount, res.Rows)
+	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2024), "overlap"), true)
+	if res := eqSvcCommit(t, svc, uid, again); res.InsertedCount != 0 || res.ErrorCount != 0 {
+		t.Errorf("read again: added=%d errors=%d, want 0/0", res.InsertedCount, res.ErrorCount)
 	}
-	if count(made) != 1 || count("NE") != 1 {
-		t.Errorf("entries: %s=%d NE=%d, want 1/1", made, count(made), count("NE"))
-	}
+	check("read again", "20", 2)
 
-	// The whole history repeats entries of both. None is added twice, and what
-	// is new follows the latest.
-	all := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2025), "all"), false)
-	if a := all.Preview.Assets[0]; a.Symbol != "NE" || !a.Settled || all.Preview.DuplicateCount != 2 {
-		t.Errorf("whole history: asset = %+v dup=%d, want NE settled 2; rows=%+v", a, all.Preview.DuplicateCount, all.Preview.Rows)
-	}
-	if res := commit(all); res.InsertedCount != 1 {
-		t.Errorf("whole history added %d, want 1; rows=%+v", res.InsertedCount, res.Rows)
-	}
-	if count(made) != 1 || count("NE") != 2 {
-		t.Errorf("entries: %s=%d NE=%d, want 1/2", made, count(made), count("NE"))
+	// A period that repeats nothing goes to the same holding, and can be changed.
+	next := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2025, 2025), "2025"), false)
+	if a := next.Preview.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.Settled || a.NeedsConfirmation {
+		t.Errorf("another period: asset = %+v, want NE open to change", a)
 	}
 }
 

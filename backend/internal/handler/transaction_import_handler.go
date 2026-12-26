@@ -365,6 +365,8 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrDifferenceChanged):
 		c.JSON(409, gin.H{"error": "The records changed or the link cannot be verified. Review again.", "code": "REVIEW_CHANGED"})
+	case errors.Is(err, service.ErrAssetUnconfirmed):
+		c.JSON(http.StatusConflict, gin.H{"error": "Enter the ticker of each security that this statement names without one.", "code": "ASSET_UNCONFIRMED"})
 	case errors.As(err, &dup):
 		c.JSON(http.StatusConflict, gin.H{
 			"error": dup.Error() + " — nothing was sent to your AI provider",
