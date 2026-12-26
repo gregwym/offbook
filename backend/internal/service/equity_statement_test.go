@@ -824,46 +824,6 @@ func TestEquityStatementImport_TransferInNotIncome(t *testing.T) {
 	}
 }
 
-// A stock plan preview that an earlier version read wrong is not resumed: the
-// same file is read again by today's rules. Any other preview is.
-func TestImportReadsAgainAfterTheRulesChange(t *testing.T) {
-	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
-	ctx, now := context.Background(), time.Now()
-	doc := eqSvcDoc(t, eqSvcStatement(false), "upgrade")
-	old := eqSvcJob(t, svc, uid, aid, doc, false)
-	if again, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc.Document, &now, "v1", false); err != nil || created || again.ID != old.ID {
-		t.Fatalf("same version: job %+v created=%v err=%v, want the waiting preview", again, created, err)
-	}
-	if err := g.Exec("UPDATE ingestion_jobs SET extraction = extraction - 'rules' WHERE id = ?", old.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	// Older rules read it, but nothing in it is about shares without a ticker,
-	// as in the preview of a bank or a card.
-	if again, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc.Document, &now, "v1", false); err != nil || created || again.ID != old.ID {
-		t.Fatalf("ordinary preview of an earlier version: job %+v created=%v err=%v, want it kept", again, created, err)
-	}
-	if err := g.Exec(`UPDATE ingestion_jobs SET extraction = jsonb_set(extraction, '{rows}',
-		'[{"line":1,"date":"2026-03-10T00:00:00Z","amount":"0","raw":["2026-03-10","Release","","","64","release","","",""],"error":"Check the asset symbol and units"}]') WHERE id = ?`, old.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(false), "upgrade"), false)
-	if view.ID == old.ID {
-		t.Fatal("resumed the preview of an earlier version")
-	}
-	if replaced, err := svc.GetImportJob(ctx, uid, old.ID); err != nil || replaced.Status != "failed" || replaced.ErrorCode != "superseded" || replaced.Preview != nil {
-		t.Errorf("replaced preview = %+v, err=%v", replaced, err)
-	}
-	if active, err := svc.ListActiveImportJobs(ctx, uid, aid); err != nil || len(active) != 1 || active[0].ID != view.ID {
-		t.Errorf("waiting = %+v, err=%v, want only the new preview", active, err)
-	}
-	if res := eqSvcCommit(t, svc, uid, view); res.InsertedCount != 5 {
-		t.Errorf("import added %d, want 5", res.InsertedCount)
-	}
-	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
-		t.Errorf("ACME = %s, want 145", got)
-	}
-}
-
 func eqSvcRowSignature(rows []service.ImportRowResult) []string {
 	var out []string
 	for _, r := range rows {

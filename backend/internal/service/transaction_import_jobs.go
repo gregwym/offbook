@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -155,24 +154,14 @@ func (s *TransactionService) StartStatementExtraction(
 		return nil, false, err
 	}
 	hash := contentHash(doc.Data)
-	active, err := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return nil, false, err
-	}
-	if active != nil && active.Status == "extracted" && misreadShares(active) {
-		// An older version read this stock plan statement, and its preview
-		// cannot be saved right.
-		if err := s.retirePreview(ctx, active, "superseded", "Replaced by a new reading of this statement. Nothing from this preview was saved."); err != nil {
-			return nil, false, err
-		}
-		active = nil
-	}
-	if active != nil {
+	if active, err := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); err == nil && active != nil {
 		// Same user/account/file in progress or awaiting preview resumes the
 		// existing job and never sends a second request, even if an older
 		// import of the same bytes also exists.
 		v, verr := s.jobView(ctx, userID, active, true)
 		return v, false, verr
+	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, false, err
 	}
 	prior, err := s.findPrior(ctx, userID, accountID, hash)
 	if err != nil {
@@ -393,7 +382,6 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 		return nil, err
 	}
 	reconcile(preview, ext)
-	ext.Rules = ingestion.ReadingRules
 	staged, err := json.Marshal(ext)
 	if err != nil {
 		return nil, err
@@ -466,38 +454,17 @@ func (s *TransactionService) DiscardImportJob(ctx context.Context, userID, jobID
 	if job.Status != "extracted" {
 		return s.jobView(ctx, userID, job, false)
 	}
-	if err := s.retirePreview(ctx, job, "discarded", "Preview discarded by the user. Nothing was posted to the ledger."); err != nil {
+	code, msg := "discarded", "Preview discarded by the user. Nothing was posted to the ledger."
+	job.Status = "failed"
+	job.ErrorCode, job.ErrorMessage = &code, &msg
+	job.DiscardedAt = &now
+	job.Extraction = nil
+	job.StatementMeta = nil
+	job.UpdatedAt = now
+	if err := s.jobRepo.Update(ctx, job); err != nil {
 		return nil, err
 	}
 	return s.jobView(ctx, userID, job, false)
-}
-
-// retirePreview ends a waiting preview. The job stays in the history with the
-// reason.
-func (s *TransactionService) retirePreview(ctx context.Context, job *model.IngestionJob, code, message string) error {
-	now := time.Now().UTC()
-	job.Status = "failed"
-	job.ErrorCode, job.ErrorMessage = &code, &message
-	job.DiscardedAt, job.UpdatedAt = &now, now
-	job.Extraction, job.StatementMeta = nil, nil
-	return s.jobRepo.Update(ctx, job)
-}
-
-// misreadShares reports whether a waiting preview is one that ReadingRules
-// changed: a stock plan statement that the former local reader read, or one
-// where AI found shares without a ticker. Any other preview stays as it is.
-func misreadShares(job *model.IngestionJob) bool {
-	var ext ingestion.Extraction
-	if err := json.Unmarshal(job.Extraction, &ext); err != nil || ext.Rules == ingestion.ReadingRules {
-		return false
-	}
-	if job.Extractor != nil && *job.Extractor == "deterministic" {
-		return true
-	}
-	return slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool {
-		const symbol, units = 3, 4 // as the AI answered them
-		return !r.Valid() && len(r.Raw) > units && strings.TrimSpace(r.Raw[symbol]) == "" && strings.TrimSpace(r.Raw[units]) != ""
-	})
 }
 
 // RecoverInterruptedImports is called at boot. Leftover processing jobs from a

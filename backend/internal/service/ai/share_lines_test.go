@@ -124,9 +124,9 @@ func TestReadStatement_StockPlanEventsCountOnce(t *testing.T) {
 	}
 }
 
-// A table of a security can have a column of cash too. What it hands to the
-// table of cash never left the account, and units that are not shares yet are
-// no holding.
+// A table of a security can have a column of cash too. Its lines are booked
+// like those of the table of cash, also when one goes out and in between them,
+// and units that are not shares yet are no holding.
 func TestReadStatement_CashOfAStockTable(t *testing.T) {
 	s := planstatement.New(planstatement.Northwind)
 	line := func(day, activity, security, quantity, amount string) string {
@@ -158,8 +158,8 @@ func TestReadStatement_CashOfAStockTable(t *testing.T) {
 			money = append(money, r.Amount.String())
 		}
 	}
-	if !slices.Equal(money, []string{"-90", "7", "100", "-6", "-7"}) {
-		t.Errorf("money = %v, want the dividend, its tax, what was paid out, and a fee and a deposit of one amount", money)
+	if !slices.Equal(money, []string{"90", "-90", "7", "100", "-6", "-90", "-7"}) {
+		t.Errorf("money = %v, want every line of both tables", money)
 	}
 	if _, notices := ingestion.CheckTotals(ext); len(notices) > 0 {
 		t.Errorf("notices = %+v", notices)

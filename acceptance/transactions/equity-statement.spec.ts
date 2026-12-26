@@ -107,7 +107,7 @@ test('an equity plan statement is read on the first click and its holdings show'
       await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
       await expect(dialog.getByLabel('Symbol for ACME')).toHaveValue('ACME')
       await expect(dialog.getByText('Unvested 15').first()).toBeVisible()
-      await expect(dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ })).toBeDisabled()
+      await expect(dialog.getByRole('button', { name: /^(Save statement|Import 7 new)$/ })).toBeDisabled()
       await expectNoOverflow(page)
       await expect(dialog.getByText(/In the stock table, the opening plus every change equals the closing shares \(ACME 0 → 35\)/)).toBeVisible()
       await expect(dialog.getByText('Check these before importing')).toHaveCount(0)
@@ -124,8 +124,8 @@ test('an equity plan statement is read on the first click and its holdings show'
     // The account is new, so the owner confirms once that ACME is the ticker.
     await dialog.getByRole('button', { name: 'Use this ticker' }).click()
     await expect(dialog.getByText('ACME → ACME')).toBeVisible()
-    await expect(dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ })).toBeEnabled()
-    await dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ }).click()
+    await expect(dialog.getByRole('button', { name: /^(Save statement|Import 7 new)$/ })).toBeEnabled()
+    await dialog.getByRole('button', { name: /^(Save statement|Import 7 new)$/ }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
     expect((await mockStats()).count, 'each click sends the statement once').toBe(3)
 
@@ -227,16 +227,16 @@ test('without AI the import says so, and the same statement adds nothing twice',
     // The statement prints a company name, so the owner gives its ticker once.
     const symbol = dialog.getByLabel('Symbol for Example Holdings')
     await expect(symbol).toHaveValue('')
-    await expect(dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: /^(Save statement|Import 7 new)$/ })).toBeDisabled()
     const revised = page.waitForResponse((res) => /\/imports\/\d+\/commit$/.test(new URL(res.url()).pathname))
     await symbol.fill('ACME')
     await symbol.blur()
     expect((await revised).ok()).toBe(true)
     await expect(dialog.getByText('Example Holdings → ACME')).toBeVisible()
     await expectNoOverflow(page)
-    await dialog.getByRole('button', { name: /^(Save statement|Import 5 new)$/ }).click()
+    await dialog.getByRole('button', { name: /^(Save statement|Import 7 new)$/ }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
-    expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
+    expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(7)
 
     const again = await openImport(page)
     await again.getByLabel('File', { exact: true }).setInputFiles(plan('Example Holdings'))
@@ -257,7 +257,7 @@ test('without AI the import says so, and the same statement adds nothing twice',
     const body = await committed.json() as { data?: { inserted_count?: number } }
     expect(body.data?.inserted_count ?? 0).toBe(0)
     await expect(page.getByRole('dialog')).toBeHidden()
-    expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(5)
+    expect((await call(cookie, 'GET', '/transactions?limit=50')).data as unknown[]).toHaveLength(7)
   })
 })
 
@@ -289,11 +289,11 @@ test('releases that add up to one bank entry count once', async ({ page }, testI
     if (await ticker.isVisible()) await ticker.click()
     const total = dialog.getByText(/^These lines add up to 30 ACME, which the bank already recorded on Jul 15, 2025\. The shares count once\.$/)
     await expect(total).toBeVisible()
-    await expect(dialog.getByText('4 new', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('6 new', { exact: true })).toBeVisible()
     await total.scrollIntoViewIfNeeded()
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('equity-total.png') })
-    await dialog.getByRole('button', { name: /^(Save statement|Import 4 new)$/ }).click()
+    await dialog.getByRole('button', { name: /^(Save statement|Import 6 new)$/ }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
 
     const entries = (await call(cookie, 'GET', '/transactions?limit=50')).data as { id: number; transaction_date: string; symbol?: string }[]

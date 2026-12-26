@@ -86,7 +86,38 @@ func TestMergeShares(t *testing.T) {
 			"activity|1|2026-12-31|closing|5|||Kite Lab",
 			"detail|2|2026-05-10|release|||R-1|Kite Lab|released=100 withheld=36 sold=64 kept=0 proceeds=640.00 fees=0.40 paid=639.60",
 			"detail|3|2026-05-12|sale|-64||W-9|Kite Lab|proceeds=640.00 fees=0.40 paid=639.60",
-		}, held("5"), []string{"2026-05-10 KTE 100", "2026-05-10 KTE -36", "2026-05-10 KTE -64 for 639.6", "2026-05-10 -639.6"}, nil},
+		}, held("5"), []string{"2026-05-10 KTE 100", "2026-05-10 KTE -36", "2026-05-10 KTE -64 for 639.6", "2026-05-10 -639.6"}, []string{"A sale of 64 shares on 2026-05-12 is not in the activity table"}},
+		{"a payment without a number is the only release that sold as much", []string{
+			"detail|2|2026-05-10|release|||R-1|Kite Lab|released=100 withheld=36 sold=64 kept=0 proceeds=640.00 fees=0.40 paid=639.60",
+			"detail|3|2026-05-12|sale|-64|||Kite Lab|proceeds=640.00 fees=0.40 paid=639.60",
+		}, held("0"), []string{"2026-05-10 KTE 100", "2026-05-10 KTE -36", "2026-05-10 KTE -64 for 639.6", "2026-05-10 -639.6"}, nil},
+		{"the money of a release stays with that release", []string{
+			"activity|1|2026-01-01|opening|64|||Kite Lab",
+			"activity|1|2026-03-10|release|64||R-1|Kite Lab",
+			"activity|1|2026-03-10|sale|-30|300.00||Kite Lab",
+			"activity|1|2026-03-10|sale|-30|||Kite Lab",
+			"activity|1|2026-12-31|closing|68|||Kite Lab",
+			"detail|2|2026-03-10|release|||R-1|Kite Lab|released=100 withheld=36 sold=30 kept=34 proceeds=330.00 fees=1.00",
+		}, held("68"), []string{"2026-03-10 KTE -30 for 300", "2026-03-10 KTE -30", "2026-03-10 KTE 100", "2026-03-10 KTE -36"}, nil},
+		{"a payment that fits two sales goes to neither", []string{
+			"activity|1|2026-01-01|opening|64|||Kite Lab",
+			"activity|1|2026-06-05|sale|-30|||Kite Lab",
+			"activity|1|2026-06-08|sale|-30|||Kite Lab",
+			"activity|1|2026-12-31|closing|4|||Kite Lab",
+			"detail|2|2026-06-05|sale|30||W-1|Kite Lab|proceeds=300.00",
+		}, held("4"), []string{"2026-06-05 KTE -30", "2026-06-08 KTE -30"}, []string{"The details of a sale of 30 shares on 2026-06-05 fit more than one line"}},
+		{"a release that fits two lines goes to neither", []string{
+			"activity|1|2026-01-01|opening|0|||Kite Lab",
+			"activity|1|2026-03-12|release|64|||Kite Lab",
+			"activity|1|2026-03-13|release|64|||Kite Lab",
+			"activity|1|2026-12-31|closing|128|||Kite Lab",
+			"detail|2|2026-03-10|release|||R-1|Kite Lab|released=100 withheld=36 kept=64",
+		}, held("128"), []string{"2026-03-12 KTE 64", "2026-03-13 KTE 64"}, []string{"The details of a release of 64 shares on 2026-03-10 fit more than one line"}},
+		{"without an activity table an unclear line stays visible", []string{
+			"detail|1|2026-03-10|release|||R-1|Kite Lab|released=64 kept=64",
+			"detail|1|2026-03-10|release|||R-2|Kite Lab|released=64 kept=64",
+			"list|2|2026-03-11|release||||Kite Lab|released=64 kept=64",
+		}, held("128"), []string{"2026-03-10 KTE 64", "2026-03-10 KTE 64", "2026-03-11 KTE 64"}, []string{"A release of 64 shares on 2026-03-11 can be the same as more than one other line"}},
 		{"a sale and its payment are one, newest line first", []string{
 			"activity|1|2026-12-31|closing|34|||Kite Lab",
 			"activity|1|2026-06-05|sale|-30|||Kite Lab",
@@ -171,34 +202,82 @@ func TestMergeShares(t *testing.T) {
 	}
 }
 
-// A statement can list the money in a cash table of its own as well.
-func TestMergeSharesBooksMoneyOnce(t *testing.T) {
-	ext := &Extraction{Statement: &StatementMetadata{}}
+// Two names that close at the same number of shares do not tell which one a
+// holding is.
+func TestMergeSharesDoesNotGuessATicker(t *testing.T) {
+	ext := &Extraction{Statement: &StatementMetadata{}, Positions: []ParsedPosition{NewPosition(1, "KTE", "K. Laboratories", "equity", "64", "", "", "2026-12-31", time.Time{}, 1)}}
 	var lines []ShareLine
-	for i, text := range []string{
-		"activity|1|2026-01-01|opening||0",
-		"activity|1|2026-06-05|Sale proceeds||299",
-		"activity|1|2026-06-06|Paid to bank||-299",
-		"activity|1|2026-06-20|Dividend||4",
-		"activity|2|2026-01-01|opening|64|||Kite Lab",
-		"activity|2|2026-06-05|sale|-30|||Kite Lab",
-		"activity|2|2026-12-31|closing|34|||Kite Lab",
-		"detail|3|2026-06-05|sale|30||W-1|Kite Lab|proceeds=300 fees=1 paid=299",
+	for _, text := range []string{
+		"activity|1|2026-01-01|opening|64|||Kite Lab", "activity|1|2026-12-31|closing|64|||Kite Lab",
+		"activity|2|2026-01-01|opening|64|||Other Works", "activity|2|2026-12-31|closing|64|||Other Works",
 	} {
-		row, line, ok := told(t, text)
-		if ok {
-			lines = append(lines, line)
-			continue
-		}
-		row.Line = i + 1
-		if row.Description != "opening" {
-			ext.Rows = append(ext.Rows, row)
-		}
+		_, line, _ := told(t, text)
+		lines = append(lines, line)
 	}
 	ext.MergeShares(lines)
-	want := []string{"2026-06-06 -299", "2026-06-20 4", "2026-06-05 KITE-LAB -30 for 299"}
-	if got := booked(ext.Rows); !slices.Equal(got, want) {
-		t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	for _, table := range ext.Statement.ShareTables {
+		if table.Symbol == "KTE" {
+			t.Errorf("tables = %+v, want no table under KTE", ext.Statement.ShareTables)
+		}
+	}
+}
+
+// A statement can list the money in a cash table of its own as well. Only what
+// fits nothing else is that money.
+func TestMergeSharesBooksMoneyOnce(t *testing.T) {
+	table := []string{"activity|2|2026-01-01|opening|94|||Kite Lab", "activity|2|2026-06-05|sale|-30|||Kite Lab"}
+	end := "activity|2|2026-12-31|closing|64|||Kite Lab"
+	paid := "detail|3|2026-06-05|sale|30||W-1|Kite Lab|proceeds=300 fees=1 paid=299"
+	kept := "detail|3|2026-06-05|sale|30||W-1|Kite Lab|proceeds=300 fees=1"
+	for _, tc := range []struct {
+		name   string
+		cash   []string
+		shares []string
+		want   []string
+		notice string
+	}{
+		{"the net and what was paid out", []string{"2026-06-05|Sale proceeds||299", "2026-06-06|Paid to bank||-299", "2026-06-20|Dividend||4"}, []string{end, paid},
+			[]string{"2026-06-06 -299", "2026-06-20 4", "2026-06-05 KITE-LAB -30 for 299"}, ""},
+		{"the gross and the fees", []string{"2026-06-05|Sale proceeds||300", "2026-06-05|Fee||-1"}, []string{end, kept},
+			[]string{"2026-06-05 KITE-LAB -30 for 299"}, ""},
+		{"a deposit next to a sale that was paid out directly", []string{"2026-06-05|Deposit||299"}, []string{end, paid},
+			[]string{"2026-06-05 299", "2026-06-05 KITE-LAB -30 for 299", "2026-06-05 -299"}, ""},
+		{"two lines of the same amount", []string{"2026-06-05|Sale proceeds||299", "2026-06-07|Deposit||299"}, []string{end, kept},
+			[]string{"2026-06-05 299", "2026-06-07 299", "2026-06-05 KITE-LAB -30"}, "The money of a sale of 30 shares on 2026-06-05 fits more than one line of cash"},
+		{"one line and two sales of the same money", []string{"2026-06-05|Sale proceeds||299"},
+			[]string{"activity|2|2026-06-08|sale|-20|||Kite Lab", "activity|2|2026-12-31|closing|44|||Kite Lab", kept, "detail|3|2026-06-08|sale|20||W-2|Kite Lab|proceeds=300 fees=1"},
+			[]string{"2026-06-05 299", "2026-06-05 KITE-LAB -30", "2026-06-08 KITE-LAB -20"}, "fits more than one line of cash"},
+		{"a line with the number of another sale", []string{"2026-06-05|Sale proceeds||299|W-7"}, []string{end, kept},
+			[]string{"2026-06-05 299", "2026-06-05 KITE-LAB -30 for 299"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := &Extraction{Statement: &StatementMetadata{}}
+			for i, text := range tc.cash {
+				row, _, ok := told(t, "activity|1|"+text)
+				if ok {
+					t.Fatalf("%q is a line about shares", text)
+				}
+				row.Line = i + 1
+				ext.Rows = append(ext.Rows, row)
+			}
+			var lines []ShareLine
+			for _, text := range append(slices.Clone(table), tc.shares...) {
+				_, line, _ := told(t, text)
+				lines = append(lines, line)
+			}
+			ext.MergeShares(lines)
+			if got := booked(ext.Rows); !slices.Equal(got, tc.want) {
+				t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+			if (len(ext.Statement.Issues) > 0) != (tc.notice != "") {
+				t.Fatalf("issues = %+v, want %q", ext.Statement.Issues, tc.notice)
+			}
+			for _, i := range ext.Statement.Issues {
+				if !strings.Contains(i.Message, tc.notice) {
+					t.Errorf("issue %q, want %q", i.Message, tc.notice)
+				}
+			}
+		})
 	}
 }
 

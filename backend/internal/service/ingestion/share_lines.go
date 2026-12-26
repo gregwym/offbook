@@ -64,6 +64,16 @@ type ShareLine struct {
 // tell it. The first line is the one of the activity table, if there is one.
 type shareEvent struct{ lines []*ShareLine }
 
+// shareSale is a sale to book, with the money that its details print.
+type shareSale struct {
+	event        *shareEvent
+	shares       decimal.Decimal
+	day          time.Time
+	got, paidOut *decimal.Decimal
+	// proceeds and fees are the parts of got, when both are printed.
+	proceeds, fees *decimal.Decimal
+}
+
 // ShareTable is one activity table: what it prints at both ends and how its
 // lines move the shares in between.
 type ShareTable struct {
@@ -210,8 +220,8 @@ type shareMerge struct {
 	// standIn has the names that are used as symbols, because the statement
 	// prints no ticker for them.
 	standIn map[string]string
-	// taken are ordinary cash rows that are the money of a sale, by line. Those
-	// that are false stay in the statement's own words.
+	sales   []*shareSale
+	// taken are ordinary cash rows, by line, that a sale books with its shares.
 	taken map[int]bool
 }
 
@@ -231,10 +241,17 @@ func (ext *Extraction) MergeShares(lines []ShareLine) {
 		m.lines = append(m.lines, l)
 	}
 	for _, l := range m.lines {
+		if l.id != "" {
+			continue
+		}
+		named := map[string]bool{}
 		for _, word := range strings.Fields(l.Row.Description + " " + l.Row.SourceText) {
-			if id := eventID(word); l.id == "" && known[id] {
-				l.id = id
+			if id := eventID(word); known[id] {
+				named[id], l.id = true, id
 			}
+		}
+		if len(named) > 1 {
+			l.id = "" // it speaks of several events
 		}
 	}
 	slices.SortStableFunc(m.lines, func(a, b *ShareLine) int { return a.Row.Page - b.Row.Page })
@@ -244,6 +261,7 @@ func (ext *Extraction) MergeShares(lines []ShareLine) {
 	for _, e := range m.events {
 		m.book(e)
 	}
+	m.bookSales()
 	m.reportEnds()
 
 	slices.SortStableFunc(m.rows, func(a, b ParsedRow) int {
@@ -385,7 +403,9 @@ func (m *shareMerge) name() {
 	}
 	// A name that is written in another way still closes at the shares held.
 	for _, key := range left {
-		if shares, ok := closing[key]; ok {
+		shares, ok := closing[key]
+		alone := !slices.ContainsFunc(left, func(k string) bool { return k != key && closing[k].Equal(shares) })
+		if ok && alone {
 			find(key, func(p ParsedPosition) bool { return !used[p.Symbol] && p.Quantity.Equal(shares) })
 		}
 	}
@@ -542,72 +562,62 @@ func (m *shareMerge) pair() {
 			tell(l)
 		}
 	}
-	type match struct {
-		line  *ShareLine
-		event *shareEvent
-		apart int
-	}
 	// A payment can belong to a release, so the releases go first.
 	for _, step := range []struct {
 		release bool
 		table   string
 	}{{true, shareDetail}, {true, shareList}, {false, shareDetail}, {false, shareList}} {
 		var lines []*ShareLine
-		var matches []match
 		for _, l := range m.lines {
 			if l.table != step.table || (l.kind == "release") != step.release || l.kind == "opening" || l.kind == "closing" {
 				continue
 			}
-			lines = append(lines, l)
-			for _, e := range m.events {
-				apart := daysApart(l.Row.Date, e.lines[0].Row.Date)
-				if l.id != "" && l.id == e.id() {
-					apart = -1
-				}
-				if apart <= sameEventDays && same(l, e) {
-					matches = append(matches, match{l, e, apart})
-				}
+			if l.id != "" && releases[l.id] != nil && l.kind != "buy" {
+				tell(l)
+			} else {
+				lines = append(lines, l)
 			}
 		}
-		slices.SortStableFunc(matches, func(a, b match) int { return a.apart - b.apart })
-		for _, c := range matches {
-			if !c.line.told && !c.event.tells(c.line.table, c.line.kind) {
-				join(c.line, c.event)
+		// Only a line and an event that fit nothing else are the same for sure.
+		// A common number decides first, then the shares and the days.
+		var fits map[*ShareLine][]*shareEvent
+		for _, numbered := range []bool{true, false} {
+			fits = map[*ShareLine][]*shareEvent{}
+			lineOf := map[*shareEvent]int{}
+			for _, l := range lines {
+				for _, e := range m.events {
+					byID := l.id != "" && l.id == e.id()
+					if l.told || e.tells(l.table, l.kind) || numbered && !byID || !byID && daysApart(l.Row.Date, e.lines[0].Row.Date) > sameEventDays || !same(l, e) {
+						continue
+					}
+					fits[l] = append(fits[l], e)
+					lineOf[e]++
+				}
+			}
+			for _, l := range lines {
+				if len(fits[l]) == 1 && lineOf[fits[l][0]] == 1 {
+					join(l, fits[l][0])
+				}
 			}
 		}
 		for _, l := range lines {
+			if l.told {
+				continue
+			}
+			what := fmt.Sprintf("%s of %s shares on %s", map[string]string{"sell": "sale", "buy": "purchase", "release": "release", "transfer": "transfer"}[l.kind], amountOf(l.left()).Abs(), l.Row.Date.Format(time.DateOnly))
+			listed := m.checked(l.symbol)
 			switch {
-			case l.told:
-			case !step.release && releases[l.id] == nil && m.checked(l.symbol):
+			case len(fits[l]) > 0 && listed:
+				m.note("not_counted", l.Row.Page, "The details of a %s fit more than one line of the statement, so they were not used. The activity table was booked as it stands.", what)
+			case len(fits[l]) > 0:
+				m.note("unclear", l.Row.Page, "A %s can be the same as more than one other line, so it was booked on its own. Check that it is not there twice.", what)
+				tell(l)
+			case !step.release && listed:
 				// The activity table lists what moved. Only a release can be
 				// missing there, when nothing of it was kept.
-				m.note("not_counted", l.Row.Page, "A %s of %s shares on %s is not in the activity table, so it was not counted.",
-					map[string]string{"sell": "sale", "buy": "purchase", "transfer": "transfer"}[l.kind], amountOf(l.quantity).Abs(), l.Row.Date.Format(time.DateOnly))
+				m.note("not_counted", l.Row.Page, "A %s is not in the activity table, so it was not counted.", what)
 			default:
 				tell(l)
-			}
-		}
-	}
-	m.shareMoney()
-}
-
-// shareMoney gives a sale of the activity table the money that is printed with
-// the release of the same shares.
-func (m *shareMerge) shareMoney() {
-	for _, e := range m.events {
-		if e.lines[0].kind != "release" || !e.posted() {
-			continue
-		}
-		r := e.release()
-		if r.sold == nil || r.sold.IsZero() || r.proceeds == nil && r.paidOut == nil {
-			continue
-		}
-		for _, sale := range m.events {
-			base := sale.lines[0]
-			if base.kind == "sell" && len(sale.lines) == 1 && base.symbol == e.lines[0].symbol && base.quantity != nil && r.sold.Equal(base.quantity.Abs()) &&
-				daysApart(base.Row.Date, e.lines[0].Row.Date) <= sameEventDays {
-				sale.lines = append(sale.lines, &ShareLine{Row: e.lines[0].Row, table: shareDetail, kind: "sell", proceeds: r.proceeds, fees: r.fees, paidOut: r.paidOut})
-				break
 			}
 		}
 	}
@@ -619,6 +629,9 @@ func same(l *ShareLine, e *shareEvent) bool {
 	if l.symbol != base.symbol && l.symbol != "" && base.symbol != "" {
 		return false
 	}
+	if id := e.id(); l.id != "" && id != "" && l.id != id {
+		return false // two numbers are two events, whatever else is equal
+	}
 	if l.kind == "sell" && base.kind == "release" {
 		// All of a release can be sold at once, and the payment tells it again.
 		r := e.release()
@@ -627,14 +640,10 @@ func same(l *ShareLine, e *shareEvent) bool {
 	if l.kind != base.kind {
 		return false
 	}
-	id := e.id()
-	if l.id != "" && id != "" && l.id != id {
-		return false // two numbers are two events, whatever else is equal
-	}
 	if l.kind != "release" {
 		return l.quantity != nil && base.quantity != nil && l.quantity.Equal(*base.quantity)
 	}
-	if l.id != "" && id != "" {
+	if l.id != "" && l.id == e.id() {
 		return true
 	}
 	a, b := l.left(), base.left()
@@ -771,34 +780,100 @@ func (m *shareMerge) book(e *shareEvent) {
 // sell books a sale with the money that the statement prints for it. What was
 // paid out at once leaves the account again.
 func (m *shareMerge) sell(e *shareEvent, shares decimal.Decimal, facts ShareLine, day time.Time) {
-	got := facts.paidOut
-	if facts.proceeds != nil && (facts.fees != nil || got == nil) {
-		got = new(facts.proceeds.Sub(amountOf(facts.fees)))
+	s := &shareSale{event: e, shares: shares, day: day, got: facts.paidOut}
+	if facts.proceeds != nil && (facts.fees != nil || s.got == nil) {
+		s.got = new(facts.proceeds.Sub(amountOf(facts.fees)))
 	}
-	if got == nil || !got.IsPositive() {
-		m.add(e, "sell", shares, nil, day)
-		return
-	}
-	// The cash table can list the same money, as one line or before the fees.
-	if !m.take(*got, day, true) && facts.proceeds != nil && m.take(*facts.proceeds, day, true) {
-		m.take(amountOf(facts.fees).Neg(), day, true)
-	}
-	m.add(e, "sell", shares, got, day)
-	if facts.paidOut != nil && facts.paidOut.IsPositive() && !m.take(facts.paidOut.Neg(), day, false) {
-		m.add(e, "paid out", facts.paidOut.Neg(), nil, day)
-	}
-}
-
-// take finds the cash row of this amount near a day, for one sale only. booked
-// says that the sale books this money, so the row must not.
-func (m *shareMerge) take(amount decimal.Decimal, day time.Time, booked bool) bool {
-	for _, r := range m.ext.Rows {
-		if _, taken := m.taken[r.Line]; !taken && r.Valid() && !r.Report() && r.Symbol == "" && r.Amount.Equal(amount) && daysApart(r.Date, day) <= sameEventDays {
-			m.taken[r.Line] = booked
-			return true
+	if s.got == nil || !s.got.IsPositive() {
+		s.got = nil
+	} else {
+		if facts.paidOut != nil && facts.paidOut.IsPositive() {
+			s.paidOut = facts.paidOut
+		}
+		if facts.proceeds != nil && facts.fees != nil && !facts.fees.IsZero() {
+			s.proceeds, s.fees = facts.proceeds, new(facts.fees.Neg())
 		}
 	}
-	return false
+	m.sales = append(m.sales, s)
+}
+
+// bookSales books the sales with their money. A table of cash can list the same
+// money, as one line or before the fees. It is the same only when everything
+// that the sale prints is there, and no line of it fits anything else.
+func (m *shareMerge) bookSales() {
+	// near are the cash rows of this amount around a sale, by line.
+	near := func(s *shareSale, amount decimal.Decimal) []int {
+		var lines []int
+		for _, r := range m.ext.Rows {
+			id := eventID(r.Reference)
+			if r.Valid() && !r.Report() && r.Symbol == "" && r.Amount.Equal(amount) && daysApart(r.Date, s.day) <= sameEventDays &&
+				(id == "" || s.event.id() == "" || id == s.event.id()) {
+				lines = append(lines, r.Line)
+			}
+		}
+		return lines
+	}
+	// ways are the lines that a sale can stand in, for each way to print it. A
+	// way that misses a line is none.
+	ways := func(s *shareSale) (out [][][]int) {
+		if s.got == nil {
+			return nil
+		}
+		for _, amounts := range [][]*decimal.Decimal{{s.got}, {s.proceeds, s.fees}} {
+			var way [][]int
+			for _, a := range amounts {
+				if a != nil {
+					way = append(way, near(s, *a))
+				}
+			}
+			if s.paidOut != nil {
+				way = append(way, near(s, s.paidOut.Neg()))
+			}
+			if amounts[0] != nil && !slices.ContainsFunc(way, func(lines []int) bool { return len(lines) == 0 }) {
+				out = append(out, way)
+			}
+		}
+		return out
+	}
+	claims := map[int]int{}
+	found := make([][][][]int, len(m.sales))
+	for i, s := range m.sales {
+		found[i] = ways(s)
+		mine := map[int]bool{}
+		for _, way := range found[i] {
+			for _, lines := range way {
+				for _, line := range lines {
+					mine[line] = true
+				}
+			}
+		}
+		for line := range mine {
+			claims[line]++
+		}
+	}
+	for i, s := range m.sales {
+		if len(found[i]) == 0 {
+			m.add(s.event, "sell", s.shares, s.got, s.day)
+			if s.paidOut != nil {
+				m.add(s.event, "paid out", s.paidOut.Neg(), nil, s.day)
+			}
+			continue
+		}
+		way := found[i][0]
+		if len(found[i]) > 1 || slices.ContainsFunc(way, func(lines []int) bool { return len(lines) > 1 || claims[lines[0]] > 1 }) {
+			m.note("unclear", s.event.lines[0].Row.Page, "The money of a sale of %s shares on %s fits more than one line of cash, so the sale was booked without it. The lines of cash were booked as they stand.",
+				s.shares.Abs(), s.day.Format(time.DateOnly))
+			m.add(s.event, "sell", s.shares, nil, s.day)
+			continue
+		}
+		if s.paidOut != nil {
+			way = way[:len(way)-1] // stays in the statement's own words
+		}
+		for _, lines := range way {
+			m.taken[lines[0]] = true
+		}
+		m.add(s.event, "sell", s.shares, s.got, s.day)
+	}
 }
 
 func (m *shareMerge) add(e *shareEvent, kind string, amount decimal.Decimal, cash *decimal.Decimal, day time.Time) {

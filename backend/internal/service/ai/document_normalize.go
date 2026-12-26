@@ -30,28 +30,6 @@ func cashEnds(rows []extractedRow) bool {
 	return prints("opening") && prints("closing")
 }
 
-var transferRE = regexp.MustCompile(`(?i)\btransfer`)
-
-// insideTransfers are the lines, by index, where the table of a security hands
-// its cash to the table of cash. The money stays in the account. Both lines
-// have to call it a transfer: a fee and a deposit can have the same amount.
-func insideTransfers(rows []extractedRow) map[int]bool {
-	inside := map[int]bool{}
-	for i, out := range rows {
-		if !out.inCashTable() || !transferRE.MatchString(out.Description) || !ingestion.NamesSecurity(out.Security) || !strings.HasPrefix(strings.TrimSpace(out.Amount), "-") {
-			continue
-		}
-		for j, in := range rows {
-			if !inside[j] && in.inCashTable() && transferRE.MatchString(in.Description) && !ingestion.NamesSecurity(in.Security) && in.Date == out.Date &&
-				strings.TrimSpace(in.Amount) == strings.TrimPrefix(strings.TrimSpace(out.Amount), "-") {
-				inside[i], inside[j] = true, true
-				break
-			}
-		}
-	}
-	return inside
-}
-
 // buildExtraction converts model JSON into the neutral, deterministically
 // re-validated extraction. When local PDF facts or structured page metadata
 // are present it also runs source checks and lists what they noticed.
@@ -65,13 +43,9 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 	cashTable := slices.ContainsFunc(parsed.Rows, extractedRow.inCashTable)
-	inside := insideTransfers(parsed.Rows)
 	proved := cashEnds(parsed.Rows)
 	inTable := map[int]bool{} // by line
-	for i, r := range parsed.Rows {
-		if inside[i] {
-			continue
-		}
+	for _, r := range parsed.Rows {
 		row := ingestion.NewRow(len(ext.Rows)+1, r.Date, r.Amount, r.Description, r.Confidence)
 		row.Reference = r.Reference
 		row.Currency = r.Currency
