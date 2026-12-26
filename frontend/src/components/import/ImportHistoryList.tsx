@@ -109,6 +109,7 @@ export function ImportHistoryList({
                   <span className="text-xs text-sub"><TimeAgo when={job.updated_at} /></span>
                 </div>
                 <p className="mt-0.5 text-xs text-sub">{jobFailureMessage(job)}</p>
+                <button type="button" disabled={busy} onClick={() => onResume(job)} className="btn btn-sm mt-1">Try again</button>
               </li>
             ))}
           </ul>

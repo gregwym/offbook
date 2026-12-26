@@ -142,7 +142,7 @@ func extractionFailure(err error) (code, message, dispatch string) {
 	case errors.Is(err, ai.ErrRateLimited):
 		return "limited", "The provider asked us to slow down. Nothing was saved. Try again in a few minutes.", "received"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ai.ErrTimeout):
-		return "timeout", "No entries saved. The provider may have charged for this request. Do not click Send again unless you intend to make a new request.", "may_have_sent"
+		return "timeout", "No entries saved. The provider may have charged for this request.", "may_have_sent"
 	case errors.Is(err, context.Canceled):
 		return "interrupted", "The extraction was interrupted. No entries saved; the provider may have charged for this request.", "may_have_sent"
 	case errors.Is(err, ingestion.ErrIncompleteExtraction):

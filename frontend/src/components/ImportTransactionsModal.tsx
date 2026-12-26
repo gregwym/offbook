@@ -14,6 +14,7 @@ import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
 import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices'
+import { FileChooser } from './import/FileChooser'
 import { ImportHistoryList } from './import/ImportHistoryList'
 import { ImportOutcome } from './import/ImportOutcome'
 import { ImportProgress } from './import/ImportProgress'
@@ -25,10 +26,10 @@ import { SignCheck } from './import/SignCheck'
 import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
-import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, isUnreadLocally, jobFailureMessage, jobPhase } from './import/importFile'
+import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isPhoto, isUnread, isUnreadLocally, jobFailureMessage, jobPhase, sendErrMsg } from './import/importFile'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
-import { useOriginalDocument } from './import/useOriginalDocument'
+import { keptOriginal, useOriginalDocument } from './import/useOriginalDocument'
 
 type Props = {
   accounts: Account[]
@@ -51,7 +52,7 @@ type History = ImportActivity & { accountID: string; loadFailed: boolean }
 // about a preview inform the owner and never disable Import.
 export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, onClose, onImported, onUndone }: Props) {
   const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<File | null>(() => keptOriginal(initialJob))
   const [preview, setPreview] = useState<ImportResult | null>(initialJob?.preview ?? null)
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
@@ -82,13 +83,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const account = useMemo(() => accounts.find((a) => String(a.id) === accountID), [accounts, accountID])
   const mode: 'csv' | 'ai' = preview
     ? (preview.source === 'pdf' || preview.source === 'photo' ? 'ai' : 'csv')
-    : (file ? fileMode(file) : 'csv')
+    : file ? fileMode(file) : job ? 'ai' : 'csv'
   const original = useOriginalDocument(file, preview && mode === 'ai' ? job?.content_hash : undefined)
   const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
   const history = historyState?.accountID === accountID ? historyState : null
-  const unreadLocally = isUnreadLocally(job)
+  const failed = job?.status === 'failed'
+  const unreadLocally = !!file && isUnreadLocally(job)
   // The buttons stay in view while the top of a long form does not.
-  useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: 'center' }) }, [error])
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView?.({ block: 'center' }) }, [error, job])
   const refreshHistory = () => setHistoryVersion((v) => v + 1)
 
   const loadAISettings = useCallback(() => {
@@ -251,7 +253,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       if (code === 'AI_TARGET_CHANGED' || code === 'AI_IMPORT_UNAVAILABLE') await loadAISettings()
       setError(code === 'AI_TARGET_CHANGED'
         ? 'AI settings changed before sending. Nothing was sent; review the updated destination and click Send & preview again.'
-        : importErrMsg(err))
+        : await sendErrMsg(err, file))
     } finally {
       setBusy(false)
     }
@@ -282,7 +284,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         setError('This PDF is not an equity-plan Account Summary the local reader recognizes. Configure statement extraction to send it for AI reading.')
         return
       }
-      setError(importErrMsg(err))
+      setError(await sendErrMsg(err, file))
     } finally {
       setBusy(false)
     }
@@ -316,9 +318,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }, [pollingID, receiveJob])
 
   const resumeJob = (active: ImportJob) => {
-    clearMessages()
+    startOver(keptOriginal(active))
     if (active.account_id) setAccountID(String(active.account_id))
-    show(active, active.preview ?? null)
+    // A copy, so that the same failure opened twice comes into view twice.
+    show({ ...active }, active.preview ?? null)
+    if (active.status === 'failed') setError(jobFailureMessage(active))
   }
 
   const revise = async (next: ImportReview, choices = rowCategories): Promise<boolean> => {
@@ -434,6 +438,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       <div className="sheet-body space-y-4">
         {error && (
           <div ref={errorRef} role="alert" className={`note ${unreadLocally ? 'note-warn' : 'note-error'}`}>
+            {failed && !unreadLocally && (
+              <p className="mb-1 font-medium">
+                {file
+                  ? `“${file.name}” is still here. Read it again with the button below, or choose another file.`
+                  : `Choose “${job.file_name || 'the file'}” again to read it. Offbook does not keep the file.`}
+              </p>
+            )}
             {error}
             {error.toLowerCase().includes('administrator') && (
               <> <Link to="/settings/ai" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
@@ -469,14 +480,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               </p>
             }
           >
-            <input
-              type="file"
-              aria-describedby="import-file-hint"
-              disabled={!accountID || working}
-              accept=".csv,text/csv,application/pdf,image/png,image/jpeg,image/gif,image/webp"
-              className="block w-full cursor-pointer rounded-xl border border-dashed border-stroke bg-canvas px-4 py-5 text-sm text-body file:mr-3 file:rounded-md file:border-0 file:bg-tint file:px-3 file:py-2 file:font-semibold file:text-accent hover:border-accent disabled:cursor-default disabled:opacity-50 disabled:hover:border-stroke"
-              onChange={(e) => startOver(e.target.files?.[0] ?? null)}
-            />
+            <FileChooser file={file} disabled={!accountID || working} onChoose={startOver} />
           </Field>
         </>}
 

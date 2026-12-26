@@ -304,7 +304,7 @@ it('says why a statement failed until the owner dismisses it', async () => {
   expect(list).not.toHaveTextContent('older.pdf')
   fireEvent.click(within(list).getByRole('button', { name: 'Try again' }))
   const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getByRole('alert')).toHaveTextContent(/Offbook restarted/)
+  expect(dialog.getByRole('alert')).toHaveTextContent(/Choose “plan.pdf” again.*Offbook restarted/)
   fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
   await waitFor(() => expect(screen.queryByRole('list', { name: 'Statement imports' })).toBeNull())
