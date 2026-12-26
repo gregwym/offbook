@@ -95,3 +95,6 @@ func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, 
 	}
 	return result, err
 }
+
+// SetRemoveTimeout shortens the wait for /item/remove.
+func (c *SDKClient) SetRemoveTimeout(d time.Duration) { c.removeTimeout = d }

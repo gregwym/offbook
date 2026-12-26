@@ -46,6 +46,6 @@ Transactions are filed without a review, so nobody goes through them one by one 
 
 A new kind of suggestion needs a reason that can be counted, what it changes, and nothing else: the list, the dismissal and the undo are shared.
 
-Migration 95 adds `suggestion_reviews` and changes no data.
+Migration 96 adds `suggestion_reviews` and changes no data.
 
 See `internal/service/organize/improvements_test.go` and `acceptance/transactions/organize.spec.ts`.

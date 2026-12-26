@@ -1,6 +1,7 @@
-// todayISO is the date where the user is, as YYYY-MM-DD.
-export function todayISO(): string {
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+// localDay is the date of a moment where the user is, as YYYY-MM-DD.
+export function localDay(at: string | Date): string {
+  const date = new Date(at)
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
 }
+
+export const todayISO = (): string => localDay(new Date())

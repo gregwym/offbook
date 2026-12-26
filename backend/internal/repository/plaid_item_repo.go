@@ -29,6 +29,9 @@ type PlaidItemRepository interface {
 	// ClearCursor makes the next sync read the bank's whole history again.
 	ClearCursor(ctx context.Context, userID, id int64) error
 	SetInvestmentTransactionsEnabled(ctx context.Context, userID, id int64, enabled bool) error
+	// SetConsentExpiry stores the date Plaid reports now, or none. It leaves
+	// updated_at alone: ClearReauthorization reads that as a newer sync result.
+	SetConsentExpiry(ctx context.Context, userID, id int64, at *time.Time) error
 	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
 	// start of a sync ('syncing') and on failure ('error' with the message).
@@ -36,7 +39,14 @@ type PlaidItemRepository interface {
 	// MarkHoldingsSynced.
 	UpdateSyncStatus(ctx context.Context, userID, id int64, status string, syncError *string) error
 	ClearReauthorization(ctx context.Context, item *model.PlaidItem) error
-	SoftDelete(ctx context.Context, userID, id int64) error
+	// ListLeftAtPlaid returns connections the user disconnected here while
+	// Plaid still has them: their access token is still stored (#731).
+	ListLeftAtPlaid(ctx context.Context, userID int64) ([]model.PlaidItem, error)
+	// GetWithDisconnected also finds a connection that was disconnected here.
+	GetWithDisconnected(ctx context.Context, userID int64, plaidItemID string) (*model.PlaidItem, error)
+	// Disconnect soft-deletes a connection Plaid has removed and drops its
+	// access token. Doing it again changes nothing.
+	Disconnect(ctx context.Context, userID int64, plaidItemID string) error
 	// ListAllActive returns every non-deleted, status='active' plaid_item
 	// across all users, ordered by id. It exists for the scheduled background
 	// sync job (#363) — the one caller expected to iterate cross-user, the
@@ -111,6 +121,12 @@ func (r *plaidItemRepo) SetInvestmentTransactionsEnabled(ctx context.Context, us
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (r *plaidItemRepo) SetConsentExpiry(ctx context.Context, userID, id int64, at *time.Time) error {
+	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ? AND consent_expires_at IS DISTINCT FROM ?", userID, id, at).
+		UpdateColumn("consent_expires_at", at).Error
 }
 
 func (r *plaidItemRepo) FillInstitution(ctx context.Context, userID, id int64, institutionID, name *string) error {
@@ -250,15 +266,36 @@ func (r *plaidItemRepo) ReleaseSyncClaim(ctx context.Context, userID, id int64, 
 		Update("last_sync_status", previousStatus).Error
 }
 
-func (r *plaidItemRepo) SoftDelete(ctx context.Context, userID, id int64) error {
-	res := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
-		Delete(&model.PlaidItem{}, id)
-	if res.Error != nil {
-		return res.Error
+func (r *plaidItemRepo) ListLeftAtPlaid(ctx context.Context, userID int64) ([]model.PlaidItem, error) {
+	var items []model.PlaidItem
+	err := r.db.WithContext(ctx).Unscoped().
+		Where(`user_id = ? AND deleted_at IS NOT NULL AND octet_length(access_token_enc) > 0
+			AND NOT EXISTS (SELECT 1 FROM plaid_items live WHERE live.plaid_item_id = plaid_items.plaid_item_id AND live.deleted_at IS NULL)`, userID).
+		Order("id DESC").
+		Find(&items).Error
+	return items, err
+}
+
+func (r *plaidItemRepo) GetWithDisconnected(ctx context.Context, userID int64, plaidItemID string) (*model.PlaidItem, error) {
+	var item model.PlaidItem
+	err := r.db.WithContext(ctx).Unscoped().
+		Where("user_id = ? AND plaid_item_id = ?", userID, plaidItemID).
+		Order("deleted_at IS NOT NULL, octet_length(access_token_enc) = 0, id DESC").
+		Take(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
 	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	return &item, nil
+}
+
+func (r *plaidItemRepo) Disconnect(ctx context.Context, userID int64, plaidItemID string) error {
+	return r.db.WithContext(ctx).Unscoped().Model(&model.PlaidItem{}).
+		Where("user_id = ? AND plaid_item_id = ?", userID, plaidItemID).
+		Updates(map[string]any{
+			"access_token_enc": []byte{},
+			"deleted_at":       gorm.Expr("COALESCE(deleted_at, NOW())"),
+		}).Error
 }

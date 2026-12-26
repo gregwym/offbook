@@ -45,7 +45,7 @@ type currentFilter struct {
 
 func (src Sources) bankViews() []View {
 	return []View{
-		view("sync.connections", "Your bank connections and their sync status.", func(ctx context.Context, userID int64, _ none) (Result, error) {
+		view("sync.connections", "Your bank connections and their sync status. One with status disconnected no longer syncs here, but Plaid still has it.", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Plaid.ListItemsWithSyncErrors(ctx, userID))
 		}),
 		view("sync.errors", "Bank records a connection could not import.", src.syncErrors),

@@ -13,12 +13,15 @@ export type PlaidItem = {
   last_synced_at?: string | null
   holdings_notice?: string
   last_sync_error?: string | null
-  last_sync_status: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' | 'reauth_required'
+  // 'disconnected': no longer synced here, but Plaid still has it (#731).
+  last_sync_status: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' | 'reauth_required' | 'disconnected'
   unresolved_sync_errors?: number
   needs_relink_review?: boolean
   replaced?: boolean
   reauthorize_for?: Array<'transactions' | 'investments'>
   transactions_pending?: boolean
+  // When the owner has to authorize the bank again. Most banks give no date.
+  consent_expires_at?: string | null
   created_at: string
   updated_at: string
 }

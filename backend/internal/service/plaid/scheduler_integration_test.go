@@ -497,6 +497,10 @@ func (f *schedulerFakeClient) FetchHoldings(_ context.Context, accessToken strin
 	}
 	return res, nil
 }
+func (f *schedulerFakeClient) RemoveItem(context.Context, string) error {
+	return fmt.Errorf("not used in test")
+}
+
 func (f *schedulerFakeClient) ResetSandboxItemLogin(context.Context, string) error {
 	return fmt.Errorf("not used in test")
 }

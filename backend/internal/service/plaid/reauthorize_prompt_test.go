@@ -123,6 +123,10 @@ func (f *consentFakeClient) FetchItemProducts(context.Context, string) (plaidsvc
 	return f.products, nil
 }
 
+func (f *consentFakeClient) RemoveItem(context.Context, string) error {
+	return errors.New("unexpected RemoveItem call")
+}
+
 func (f *consentFakeClient) ResetSandboxItemLogin(context.Context, string) error {
 	return errors.New("not used in test")
 }
