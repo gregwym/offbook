@@ -1325,6 +1325,13 @@ func TestStatementVestingEvidence(t *testing.T) {
 		if len(eqSvcStatementEvidence(t, g, aid)) != 1 {
 			t.Fatal("first import wrote no statement evidence")
 		}
+		var receipt string
+		if err := g.Raw(`SELECT reconciliation::text FROM ingestion_jobs WHERE id = ?`, first.ID).Scan(&receipt).Error; err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(receipt, `"vesting"`) {
+			t.Errorf("import receipt format changed: %s", receipt)
+		}
 		eqSvcUndo(t, svc, uid, first.ID)
 		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
 			t.Fatalf("undo left evidence: %+v", got)
@@ -1345,6 +1352,34 @@ func TestStatementVestingEvidence(t *testing.T) {
 		if len(got) != 1 || got[0].VestedQuantity == nil || got[0].VestedQuantity.String() != "145" ||
 			got[0].UnvestedQuantity == nil || got[0].UnvestedQuantity.String() != "15" {
 			t.Errorf("reimport evidence = %+v", got)
+		}
+	})
+
+	t.Run("undo keeps evidence another standing import shares until the last goes", func(t *testing.T) {
+		svc, uid, aid, g, _ := newEquityImportSvc(t)
+		detail, _, _ := eqSvcDetail(t, g)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "shared-evidence"), false)
+		eqSvcCommit(t, svc, uid, first)
+		second := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "shared-evidence"), true)
+		if res := eqSvcCommit(t, svc, uid, second); res.InsertedCount != 0 {
+			t.Fatalf("duplicate import inserted %d, want 0", res.InsertedCount)
+		}
+		eqSvcUndo(t, svc, uid, second.ID)
+		got := eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 1 || got[0].UnvestedQuantity == nil || got[0].UnvestedQuantity.String() != "15" {
+			t.Fatalf("evidence after undoing the duplicate = %+v, want the first import's row", got)
+		}
+		owner, err := detail.OwnerDetail(ctx, uid, aid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (*owner.Positions)[0].UnvestedQuantity == nil || (*owner.Positions)[0].UnvestedQuantity.String() != "15" {
+			t.Errorf("holding after undoing the duplicate = %+v, want unvested 15", (*owner.Positions)[0])
+		}
+		eqSvcUndo(t, svc, uid, first.ID)
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Fatalf("evidence after undoing the last import = %+v, want none", got)
 		}
 	})
 
@@ -1379,6 +1414,47 @@ func TestStatementVestingEvidence(t *testing.T) {
 		}
 		if (*owner.Positions)[0].UnvestedQuantity == nil || (*owner.Positions)[0].UnvestedQuantity.String() != "15" {
 			t.Errorf("after undoing later unvested = %+v, want 15", (*owner.Positions)[0])
+		}
+	})
+
+	t.Run("same numbers on two periods keep both dates and undo only removes its own", func(t *testing.T) {
+		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+		laterPages := eqSvcWithVesting(eqSvcStatement(true), "15", false)
+		later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(laterPages, "same-later"), false)
+		if res := eqSvcCommit(t, svc, uid, later); res.InsertedCount != 6 {
+			t.Fatalf("later import inserted %d, want 6", res.InsertedCount)
+		}
+		earlierPages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
+		earlier := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(earlierPages, "same-earlier"), false)
+		eqSvcCommit(t, svc, uid, earlier)
+		got := eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 2 || !got[0].AsOf.Equal(time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC)) ||
+			!got[1].AsOf.Equal(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)) {
+			t.Fatalf("evidence after two periods with the same numbers = %+v, want both period ends", got)
+		}
+		for _, ev := range got {
+			if ev.VestedQuantity == nil || ev.VestedQuantity.String() != "145" ||
+				ev.UnvestedQuantity == nil || ev.UnvestedQuantity.String() != "15" {
+				t.Errorf("evidence = %+v, want the repeated split for each period", ev)
+			}
+		}
+		timeline, err := repository.LoadVestingTimeline(ctx, g, repository.Accounts(aid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		between := timeline.Split(decimal.NewFromInt(145), aid, acmeID, false, time.Date(2025, 10, 15, 0, 0, 0, 0, time.UTC), false)
+		if !between.Tracked || between.State != model.VestingComplete || between.CountedQuantity.String() != "145" ||
+			between.UnvestedQuantity.String() != "15" {
+			t.Errorf("split between the two periods = %+v, want the earlier statement applied", between)
+		}
+		eqSvcUndo(t, svc, uid, earlier.ID)
+		got = eqSvcStatementEvidence(t, g, aid)
+		if len(got) != 1 || !got[0].AsOf.Equal(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)) {
+			t.Fatalf("evidence after undoing the earlier period = %+v, want only the later period", got)
+		}
+		eqSvcUndo(t, svc, uid, later.ID)
+		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
+			t.Fatalf("evidence after undoing both periods = %+v, want none", got)
 		}
 	})
 

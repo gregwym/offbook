@@ -572,10 +572,6 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 		if err := repository.RecordHoldingVestingEvidence(ctx, s.db, row); err != nil {
 			return fmt.Errorf("record statement vesting for %s: %w", v.Symbol, err)
 		}
-		ref := VestingEvidenceRef{AssetID: assetID, AsOf: v.AsOf.UTC(), Source: model.VestingSourceStatement}
-		if !slices.Contains(res.receipt.Vesting, ref) {
-			res.receipt.Vesting = append(res.receipt.Vesting, ref)
-		}
 	}
 	if s.review.AbsentSold {
 		absent, err := s.absentHoldings(ctx, account, ext)

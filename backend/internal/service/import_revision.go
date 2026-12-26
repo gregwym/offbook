@@ -25,15 +25,6 @@ type ImportReceipt struct {
 	Covers  *StatementPeriod `json:"covers,omitempty"`
 	LeftOut []int64          `json:"left_out,omitempty"`
 	Kept    []int64          `json:"kept,omitempty"`
-	// Vesting lists the statement vesting evidence rows this import wrote, so
-	// undo can remove exactly them.
-	Vesting []VestingEvidenceRef `json:"vesting,omitempty"`
-}
-
-type VestingEvidenceRef struct {
-	AssetID int64     `json:"asset_id"`
-	AsOf    time.Time `json:"as_of"`
-	Source  string    `json:"source"`
 }
 
 type BookedEntry struct {

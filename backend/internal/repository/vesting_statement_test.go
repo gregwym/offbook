@@ -92,6 +92,25 @@ func TestApplyVestingStatementTotals(t *testing.T) {
 			t.Errorf("statement backfilled an earlier day: %+v", split)
 		}
 	})
+
+	t.Run("a newer complete plaid split stays complete through a later missing report", func(t *testing.T) {
+		complete := model.HoldingVestingEvidence{
+			ID: 2, AccountID: 1, AssetID: 2, AsOf: asOf.Add(24 * time.Hour), Source: "plaid",
+			Quantity: vestAt("50"), VestedQuantity: vestAt("40"), UnvestedQuantity: vestAt("10"), UnknownQuantity: vestAt("0"),
+			State: model.VestingComplete,
+		}
+		missing := model.HoldingVestingEvidence{
+			ID: 3, AccountID: 1, AssetID: 2, AsOf: asOf.Add(48 * time.Hour), Source: "plaid",
+			Quantity: vestAt("50"), VestedQuantity: vestAt("40"), UnknownQuantity: vestAt("10"),
+			State: model.VestingPartial, Reason: "Vesting details missing from this report",
+		}
+		split := ApplyVesting(decimal.RequireFromString("50"), false, []model.HoldingVestingEvidence{stmt, complete, missing}, asOf.Add(72*time.Hour))
+		if !split.Tracked || split.State != model.VestingComplete || split.Incomplete() ||
+			!split.CountedQuantity.Equal(decimal.RequireFromString("40")) ||
+			!split.UnvestedQuantity.Equal(decimal.RequireFromString("10")) || !split.UnknownQuantity.IsZero() {
+			t.Errorf("missing report degraded newer complete plaid split: %+v", split)
+		}
+	})
 }
 
 func TestVestingTimelineMappedUsesStatementEvidence(t *testing.T) {
@@ -127,6 +146,26 @@ func TestVestingTimelineMappedUsesStatementEvidence(t *testing.T) {
 	split = timeline.Split(decimal.RequireFromString("50"), 1, 2, false, asOf.Add(96*time.Hour), true)
 	if !split.CountedQuantity.Equal(decimal.RequireFromString("40")) || !split.UnvestedQuantity.Equal(decimal.RequireFromString("10")) {
 		t.Errorf("newer mapped plaid split lost: %+v", split)
+	}
+	// The mapped path keeps the newer complete bank split too when a later
+	// report for the same total omits the vesting fields.
+	missing := model.HoldingVestingEvidence{
+		AsOf: asOf.Add(48 * time.Hour), Source: "plaid", Quantity: vestAt("50"), VestedQuantity: vestAt("40"),
+		UnknownQuantity: vestAt("10"), State: model.VestingPartial, Reason: "Vesting details missing from this report",
+	}
+	complete := model.HoldingVestingEvidence{
+		AsOf: asOf.Add(24 * time.Hour), Source: "plaid", Quantity: vestAt("50"), VestedQuantity: vestAt("40"),
+		UnvestedQuantity: vestAt("10"), UnknownQuantity: vestAt("0"), State: model.VestingComplete,
+	}
+	timeline.Records[key] = []model.HoldingVestingEvidence{stmt, complete, missing}
+	timeline.sources[key] = []vestingSource{{
+		quantity: decimal.RequireFromString("50"), asOf: asOf.Add(48 * time.Hour),
+		records: []model.HoldingVestingEvidence{missing, complete},
+	}}
+	split = timeline.Split(decimal.RequireFromString("50"), 1, 2, false, asOf.Add(72*time.Hour), true)
+	if split.State != model.VestingComplete || split.Incomplete() || !split.CountedQuantity.Equal(decimal.RequireFromString("40")) ||
+		!split.UnvestedQuantity.Equal(decimal.RequireFromString("10")) || !split.UnknownQuantity.IsZero() {
+		t.Errorf("mapped split after missing plaid report = %+v", split)
 	}
 	// Moving the current report to another asset and back does not touch the
 	// statement evidence a closed day reads for the reported asset.

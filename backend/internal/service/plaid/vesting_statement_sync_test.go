@@ -1,0 +1,182 @@
+package plaid_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
+)
+
+func statementDecimal(s string) *decimal.Decimal {
+	d := decimal.RequireFromString(s)
+	return &d
+}
+
+func TestStatementVestingReportedHoldingsAggregatesSources(t *testing.T) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	uid := seedPlaidTestUser(t, db)
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	sec := []map[string]any{}
+	for lot := 1; lot <= 2; lot++ {
+		sec = append(sec, map[string]any{
+			"security_id": "agg-lot" + string(rune('0'+lot)), "ticker_symbol": "AGGSTMT", "name": "Synthetic aggregate lot",
+			"type": "equity", "iso_currency_code": "USD", "isin": "US0000000012", "cusip": "000000012",
+		})
+	}
+	holding := func(lot, qty int) map[string]any {
+		return map[string]any{
+			"account_id": "aggstmt-account", "security_id": "agg-lot" + string(rune('0'+lot)), "quantity": qty,
+			"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": qty * 10, "iso_currency_code": "USD",
+		}
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, "aggstmt", now, sec, []map[string]any{holding(1, 20), holding(2, 30)})
+	f.subtype = "stock plan"
+	if err := f.sync(now); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	accounts := repository.NewAccountRepository(db)
+	acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assetID int64
+	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'AGGSTMT' AND kind = 'equity'`).Scan(&assetID).Error; err != nil || assetID == 0 {
+		t.Fatalf("asset: %d %v", assetID, err)
+	}
+	asOf := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+	if err := db.Create(&model.HoldingVestingEvidence{
+		UserID: uid, AccountID: acct.ID, AssetID: assetID, AsOf: asOf, Source: model.VestingSourceStatement,
+		Quantity: statementDecimal("50"), VestedQuantity: statementDecimal("35"), UnvestedQuantity: statementDecimal("15"),
+		UnknownQuantity: statementDecimal("0"), State: model.VestingComplete,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	assets := repository.NewAssetRepository(db)
+	positions := repository.NewCurrentPositionRepository(db)
+	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+	detail := service.NewAccountService(db, accounts, assets, positions).WithValuation(val)
+	owner, err := detail.OwnerDetail(ctx, uid, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pos service.AccountPosition
+	for _, p := range *owner.Positions {
+		if p.AssetID == assetID {
+			pos = p
+		}
+	}
+	if pos.AssetID == 0 || pos.Quantity.String() != "50" || pos.VestedQuantity == nil || pos.VestedQuantity.String() != "35" ||
+		pos.UnvestedQuantity == nil || pos.UnvestedQuantity.String() != "15" || pos.VestingState != model.VestingComplete {
+		t.Errorf("position = %+v, want the statement split of the 50 reported units", pos)
+	}
+	targetCount := 0
+	members := 0
+	for _, source := range owner.HoldingSources {
+		if source.TargetID == nil || *source.TargetID != assetID || source.ActivityOnly {
+			continue
+		}
+		members++
+		if source.TargetVesting != nil {
+			targetCount++
+			tv := source.TargetVesting
+			if tv.VestingState != model.VestingComplete || tv.VestedQuantity == nil || tv.VestedQuantity.String() != "35" ||
+				tv.UnvestedQuantity == nil || tv.UnvestedQuantity.String() != "15" || tv.UnknownQuantity == nil || !tv.UnknownQuantity.IsZero() {
+				t.Errorf("target vesting = %+v", tv)
+			}
+		}
+		if source.VestingState == model.VestingUnknown || source.VestingState == model.VestingPartial {
+			t.Errorf("source still shows stale vesting: %+v", source)
+		}
+	}
+	if members != 2 {
+		t.Fatalf("reported source members = %d, want 2; sources=%+v", members, owner.HoldingSources)
+	}
+	if targetCount != 1 {
+		t.Errorf("target vesting present on %d sources, want once at the target level", targetCount)
+	}
+}
+
+func TestStatementVestingNewerCompletePlaidThenMissingFields(t *testing.T) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	uid := seedPlaidTestUser(t, db)
+	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
+	sec := []map[string]any{{
+		"security_id": "seqvest-sec", "ticker_symbol": "SEQVEST", "name": "Synthetic sequenced vesting", "type": "equity",
+		"iso_currency_code": "USD",
+	}}
+	holding := func(withFields bool) map[string]any {
+		h := map[string]any{
+			"account_id": "seqvest-account", "security_id": "seqvest-sec", "quantity": 50,
+			"institution_price": 10, "institution_price_as_of": "2026-05-09", "institution_value": 500, "iso_currency_code": "USD",
+		}
+		if withFields {
+			h["vested_quantity"] = 40
+			h["vested_value"] = 400
+		}
+		return h
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, "seqvest", now, sec, []map[string]any{holding(true)})
+	if err := f.sync(now); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	accounts := repository.NewAccountRepository(db)
+	acct, err := accounts.FindByPlaidAccountID(ctx, uid, f.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assetID int64
+	if err := db.Raw(`SELECT id FROM assets WHERE symbol = 'SEQVEST' AND kind = 'equity'`).Scan(&assetID).Error; err != nil || assetID == 0 {
+		t.Fatalf("asset: %d %v", assetID, err)
+	}
+	if err := db.Create(&model.HoldingVestingEvidence{
+		UserID: uid, AccountID: acct.ID, AssetID: assetID, AsOf: now.Add(-24 * time.Hour), Source: model.VestingSourceStatement,
+		Quantity: statementDecimal("50"), VestedQuantity: statementDecimal("35"), UnvestedQuantity: statementDecimal("15"),
+		UnknownQuantity: statementDecimal("0"), State: model.VestingComplete,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.setHoldings(holding(false))
+	if err := f.sync(now.Add(24 * time.Hour)); err != nil {
+		t.Fatalf("missing-fields sync: %v", err)
+	}
+	assets := repository.NewAssetRepository(db)
+	positions := repository.NewCurrentPositionRepository(db)
+	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
+	detail := service.NewAccountService(db, accounts, assets, positions).WithValuation(val)
+	owner, err := detail.OwnerDetail(ctx, uid, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.Balance.String() != "400" || !owner.BalanceComplete || owner.VestingPartial {
+		t.Errorf("balance after missing report = %s complete=%t partial=%t, want 400 complete", owner.Balance, owner.BalanceComplete, owner.VestingPartial)
+	}
+	var pos service.AccountPosition
+	for _, p := range *owner.Positions {
+		if p.AssetID == assetID {
+			pos = p
+		}
+	}
+	if pos.AssetID == 0 || pos.VestingState != model.VestingComplete || pos.VestedQuantity == nil || pos.VestedQuantity.String() != "40" ||
+		pos.UnvestedQuantity == nil || pos.UnvestedQuantity.String() != "10" ||
+		pos.UnknownVestingQuantity == nil || !pos.UnknownVestingQuantity.IsZero() {
+		t.Errorf("position after missing report = %+v, want newer complete Plaid split 40 vested and 10 unvested", pos)
+	}
+	var source *service.HoldingSource
+	for i := range owner.HoldingSources {
+		if owner.HoldingSources[i].TargetID != nil && *owner.HoldingSources[i].TargetID == assetID && !owner.HoldingSources[i].ActivityOnly {
+			source = &owner.HoldingSources[i]
+		}
+	}
+	if source == nil || source.VestingState != model.VestingComplete || source.VestedQuantity == nil || source.VestedQuantity.String() != "40" ||
+		source.UnvestedQuantity == nil || source.UnvestedQuantity.String() != "10" ||
+		source.UnknownQuantity == nil || !source.UnknownQuantity.IsZero() {
+		t.Errorf("reported holding after missing report = %+v, want the complete 40/10 split", source)
+	}
+}

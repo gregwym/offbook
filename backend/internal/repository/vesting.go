@@ -85,6 +85,44 @@ func latestCompletePlaidAfter(records []model.HoldingVestingEvidence, at time.Ti
 	return false
 }
 
+// latestCompletePlaid is the newest complete bank report learned at or before
+// an instant. Reports that omit the fields are not newer evidence.
+func latestCompletePlaid(records []model.HoldingVestingEvidence, at time.Time) *model.HoldingVestingEvidence {
+	var latest *model.HoldingVestingEvidence
+	for i := range records {
+		r := &records[i]
+		if r.Source == model.VestingSourceStatement || r.AsOf.After(at) || r.State != model.VestingComplete {
+			continue
+		}
+		if latest == nil || r.AsOf.After(latest.AsOf) || (r.AsOf.Equal(latest.AsOf) && r.ID > latest.ID) {
+			latest = r
+		}
+	}
+	return latest
+}
+
+func completePlaidSplit(total decimal.Decimal, r *model.HoldingVestingEvidence) (VestingSplit, bool) {
+	if r == nil || r.Quantity == nil || !r.Quantity.Equal(total) || r.VestedQuantity == nil {
+		return VestingSplit{}, false
+	}
+	vested := *r.VestedQuantity
+	if vested.IsNegative() || vested.GreaterThan(total) {
+		return VestingSplit{}, false
+	}
+	unvested := total.Sub(vested)
+	if r.UnvestedQuantity != nil {
+		unvested = *r.UnvestedQuantity
+		if unvested.IsNegative() || !vested.Add(unvested).Equal(total) {
+			return VestingSplit{}, false
+		}
+	}
+	zero := decimal.Zero
+	return VestingSplit{
+		CountedQuantity: vested, UnvestedQuantity: unvested, UnknownQuantity: zero,
+		State: model.VestingComplete, Reason: r.Reason, Tracked: true,
+	}, true
+}
+
 func withoutStatementRecords(records []model.HoldingVestingEvidence) []model.HoldingVestingEvidence {
 	out := make([]model.HoldingVestingEvidence, 0, len(records))
 	for _, r := range records {
@@ -149,11 +187,12 @@ func joinVestingReasons(a, b string) string {
 // evidence and never derives vesting from prices, totals or row order.
 func ApplyVesting(total decimal.Decimal, stockPlan bool, records []model.HoldingVestingEvidence, at time.Time) VestingSplit {
 	if stmt := latestStatementRecord(records, at); stmt != nil {
-		if !latestCompletePlaidAfter(records, at, stmt.AsOf) {
+		plaid := withoutStatementRecords(records)
+		if !latestCompletePlaidAfter(plaid, at, stmt.AsOf) {
 			if split, ok := applyStatementVesting(total, *stmt); ok {
 				return split
 			}
-			base := applyPlaidVesting(total, stockPlan, withoutStatementRecords(records), at)
+			base := applyPlaidVesting(total, stockPlan, plaid, at)
 			reason := statementMismatchReason(*stmt, total)
 			if base.Tracked {
 				base.Reason = joinVestingReasons(base.Reason, reason)
@@ -164,7 +203,13 @@ func ApplyVesting(total decimal.Decimal, stockPlan bool, records []model.Holding
 				State: model.VestingComplete, Reason: reason, Tracked: true,
 			}
 		}
-		return applyPlaidVesting(total, stockPlan, withoutStatementRecords(records), at)
+		// A complete bank report learned after the statement is newer evidence.
+		// A later bank report that omits the fields is not newer evidence, so it
+		// must not turn that complete report's unvested part into unknown units.
+		if split, ok := completePlaidSplit(total, latestCompletePlaid(plaid, at)); ok {
+			return split
+		}
+		return applyPlaidVesting(total, stockPlan, plaid, at)
 	}
 	return applyPlaidVesting(total, stockPlan, records, at)
 }
@@ -298,8 +343,16 @@ func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, 
 	var sum VestingSplit
 	partial := false
 	var reasons []string
+	stmt := latestStatementRecord(t.Records[key], at)
 	for _, source := range t.sources[key] {
 		split := ApplyVesting(source.quantity, stockPlan, source.records, source.asOf)
+		// On an account with a statement, a complete bank report newer than the
+		// statement keeps its split even when a later report omits the fields.
+		if stmt != nil && latestCompletePlaidAfter(source.records, source.asOf, stmt.AsOf) {
+			if kept, ok := completePlaidSplit(source.quantity, latestCompletePlaid(source.records, source.asOf)); ok {
+				split = kept
+			}
+		}
 		sum.CountedQuantity = sum.CountedQuantity.Add(split.CountedQuantity)
 		sum.UnvestedQuantity = sum.UnvestedQuantity.Add(split.UnvestedQuantity)
 		sum.UnknownQuantity = sum.UnknownQuantity.Add(split.UnknownQuantity)
@@ -323,7 +376,7 @@ func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, 
 	// Current holdings built from mapped reports only carry the bank's
 	// evidence by default. A statement kept on this account and asset is
 	// evidence for that total too, unless a complete bank report is newer.
-	if stmt := latestStatementRecord(t.Records[key], at); stmt != nil && !mappedPlaidCompleteAfter(t.sources[key], at, stmt.AsOf) {
+	if stmt != nil && !mappedPlaidCompleteAfter(t.sources[key], at, stmt.AsOf) {
 		if split, ok := applyStatementVesting(total, *stmt); ok {
 			return split
 		}
@@ -419,7 +472,12 @@ func LoadVestingTimeline(ctx context.Context, db *gorm.DB, accounts AccountSet) 
 func SourceVesting(current model.HoldingVestingEvidence, quantity, vested *decimal.Decimal, asOf *time.Time) []model.HoldingVestingEvidence {
 	records := []model.HoldingVestingEvidence{current}
 	if quantity != nil && vested != nil && asOf != nil {
-		records = append(records, model.HoldingVestingEvidence{AsOf: *asOf, Quantity: quantity, VestedQuantity: vested, State: model.VestingComplete})
+		unvested := quantity.Sub(*vested)
+		zero := decimal.Zero
+		records = append(records, model.HoldingVestingEvidence{
+			AsOf: *asOf, Quantity: quantity, VestedQuantity: vested, UnvestedQuantity: &unvested,
+			UnknownQuantity: &zero, State: model.VestingComplete,
+		})
 	}
 	return records
 }
@@ -436,7 +494,9 @@ func RecordHoldingVestingEvidence(ctx context.Context, tx *gorm.DB, e *model.Hol
 		latest := rows[0]
 		if latest.AsOf.Equal(e.AsOf) {
 			e.ID = latest.ID
-		} else if sameEvidence(latest, *e) {
+		} else if e.Source != model.VestingSourceStatement && sameEvidence(latest, *e) {
+			// A repeat bank sync with the same values adds nothing. Statement
+			// evidence is kept for every period end even when the numbers repeat.
 			return nil
 		}
 	}

@@ -36,6 +36,53 @@ type HoldingSource struct {
 	// Last confirmed split when this report lacks a complete state.
 	LastVestedQuantity *decimal.Decimal `json:"last_vested_quantity,omitempty"`
 	LastVestingAsOf    *time.Time       `json:"last_vesting_as_of,omitempty"`
+	// TargetVesting is the split of all current sources of the same asset when
+	// one statement explains their sum. It is shown once at the asset level.
+	TargetVesting *HoldingVestingSummary `json:"target_vesting,omitempty" gorm:"-"`
+}
+
+type HoldingVestingSummary struct {
+	VestedQuantity   *decimal.Decimal `json:"vested_quantity,omitempty"`
+	UnvestedQuantity *decimal.Decimal `json:"unvested_quantity,omitempty"`
+	UnknownQuantity  *decimal.Decimal `json:"unknown_vesting_quantity,omitempty"`
+	VestedValue      *decimal.Decimal `json:"vested_value,omitempty"`
+	VestingState     string           `json:"vesting_state,omitempty"`
+	VestingReason    string           `json:"vesting_reason,omitempty"`
+}
+
+func summaryFromSplit(split repository.VestingSplit) *HoldingVestingSummary {
+	vested, unvested, unknown := split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
+	return &HoldingVestingSummary{
+		VestedQuantity: &vested, UnvestedQuantity: &unvested, UnknownQuantity: &unknown,
+		VestingState: split.State, VestingReason: split.Reason,
+	}
+}
+
+func clearPartsVesting(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var parts []map[string]any
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return raw
+	}
+	changed := false
+	for _, part := range parts {
+		for _, key := range []string{"vested_quantity", "vested_value", "vesting_state", "vesting_reason"} {
+			if _, ok := part[key]; ok {
+				delete(part, key)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(parts)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // Only the owner web page exposes the breakdown and editing handles.
@@ -99,16 +146,60 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 			vested, unvested, unknown := split.CountedQuantity, split.UnvestedQuantity, split.UnknownQuantity
 			dst.VestedQuantity, dst.UnvestedQuantity, dst.UnknownQuantity = &vested, &unvested, &unknown
 			dst.LastVestedQuantity, dst.LastVestingAsOf = nil, nil
+			dst.Parts = clearPartsVesting(dst.Parts)
 		}
+		byTarget := map[int64][]*HoldingSource{}
+		targetOrder := []int64{}
 		for i := range rows {
 			row := &rows[i]
 			if row.Quantity == nil || row.TargetID == nil || !hasStatement(*row.TargetID) {
 				continue
 			}
+			if _, seen := byTarget[*row.TargetID]; !seen {
+				targetOrder = append(targetOrder, *row.TargetID)
+			}
+			byTarget[*row.TargetID] = append(byTarget[*row.TargetID], row)
+		}
+		for _, targetID := range targetOrder {
+			members := byTarget[targetID]
+			if len(members) > 1 {
+				needs := slices.ContainsFunc(members, func(row *HoldingSource) bool {
+					return row.VestingState == "" || row.VestingState == model.VestingUnknown || row.VestingState == model.VestingPartial
+				})
+				if !needs {
+					continue
+				}
+				total := decimal.Zero
+				complete := true
+				for _, row := range members {
+					if row.Quantity == nil {
+						complete = false
+						break
+					}
+					total = total.Add(*row.Quantity)
+				}
+				if !complete {
+					continue
+				}
+				split := timeline.Split(total, accountID, targetID, false, at, false)
+				if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
+					members[0].TargetVesting = summaryFromSplit(split)
+					for _, row := range members {
+						if row.VestingState == "" || row.VestingState == model.VestingUnknown || row.VestingState == model.VestingPartial {
+							row.VestingState, row.VestingReason = "", ""
+							row.VestedQuantity, row.UnvestedQuantity, row.UnknownQuantity = nil, nil, nil
+							row.LastVestedQuantity, row.LastVestingAsOf = nil, nil
+							row.Parts = clearPartsVesting(row.Parts)
+						}
+					}
+				}
+				continue
+			}
+			row := members[0]
 			if row.VestingState != "" && row.VestingState != model.VestingUnknown && row.VestingState != model.VestingPartial {
 				continue
 			}
-			split := timeline.Split(*row.Quantity, accountID, *row.TargetID, false, at, false)
+			split := timeline.Split(*row.Quantity, accountID, targetID, false, at, false)
 			if split.Tracked && split.State == model.VestingComplete && split.Reason == "" {
 				apply(row, split)
 			}

@@ -47,6 +47,14 @@ export type HoldingSource = {
   stock_plan?: boolean
   last_vested_quantity?: string
   last_vesting_as_of?: string
+  target_vesting?: {
+    vested_quantity?: string
+    unvested_quantity?: string
+    unknown_vesting_quantity?: string
+    vested_value?: string
+    vesting_state?: string
+    vesting_reason?: string
+  }
 }
 
 export type Account = {

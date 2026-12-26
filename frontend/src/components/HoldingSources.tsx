@@ -33,7 +33,8 @@ export function ReportedHoldings({ account, assetId, refreshAccount }: Props & {
     const reported = total(members)
     const ledger = members.find((s) => !s.activity_only)?.ledger ?? null
     const difference = reported !== null && ledger !== null && target !== null ? subDecimal(reported, ledger) : '0'
-    return { target, label, members, reported, ledger, difference }
+    const targetVesting = members.find((s) => s.target_vesting)?.target_vesting
+    return { target, label, members, reported, ledger, difference, targetVesting }
   })
   const shown = open && groups.find((g) => g.target === open.target)
   return (
@@ -64,7 +65,8 @@ export function ReportedHoldings({ account, assetId, refreshAccount }: Props & {
               {shown.ledger !== null && <DetailLine label="Ledger">{shown.ledger}</DetailLine>}
               {shown.difference !== '0' && <DetailLine label="Difference"><span className="text-warn">{shown.difference}</span></DetailLine>}
             </dl>
-            {shown.members.map((source) => <Source key={source.id} account={account} source={source} refreshAccount={refreshAccount} />)}
+            {shown.targetVesting && <VestingSummary vesting={shown.targetVesting} />}
+            {shown.members.map((source) => <Source key={source.id} account={account} source={source} refreshAccount={refreshAccount} hideVesting={!!shown.targetVesting} />)}
           </div>
         </ModalShell>
       )}
@@ -112,7 +114,7 @@ export function VestingSummary({ vesting, className = '' }: { vesting: Vesting; 
   )
 }
 
-function Source({ account, source, refreshAccount }: Props & { source: HoldingSource }) {
+function Source({ account, source, refreshAccount, hideVesting = false }: Props & { source: HoldingSource; hideVesting?: boolean }) {
   return (
     <section className="inset space-y-2">
       <div className="flex items-start justify-between gap-3">
@@ -124,14 +126,15 @@ function Source({ account, source, refreshAccount }: Props & { source: HoldingSo
       </div>
       <p>{source.activity_only ? `Ledger ${source.activity_units} · No current report` : source.quantity ?? 'Quantity unconfirmed'}</p>
       <p className="text-xs text-sub">{source.activity_only ? 'Last activity update' : 'Reported'} {new Date(source.as_of).toLocaleString()}</p>
-      <VestingSummary vesting={source} />
+      {!hideVesting && <VestingSummary vesting={source} />}
       {source.parts.length > 0 && (
         <ul className="list-inside list-disc text-[0.8125rem]">
           {source.parts.map((part, i) => {
-            const vesting = part.vested_quantity !== undefined
-              ? ` · vested ${part.vested_quantity}`
-              : part.vesting_state === 'unknown' ? ' · vesting unknown' : ''
-            return <li key={i} className="wrap-anywhere">{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}{vesting}{part.vesting_reason && ` · ${part.vesting_reason}`}</li>
+            const vesting = hideVesting ? ''
+              : part.vested_quantity !== undefined
+                ? ` · vested ${part.vested_quantity}`
+                : part.vesting_state === 'unknown' ? ' · vesting unknown' : ''
+            return <li key={i} className="wrap-anywhere">{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}{vesting}{!hideVesting && part.vesting_reason && ` · ${part.vesting_reason}`}</li>
           })}
         </ul>
       )}
