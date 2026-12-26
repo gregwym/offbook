@@ -8,7 +8,10 @@ import { ModalShell } from '../ModalShell'
 
 // PeriodPicker sets the days for the whole page. Its list says which days and
 // steps each choice stands for. `start` is the first day with data.
-export function PeriodPicker({ choice, period, start, onChange }: {
+export function PeriodPicker({ name = 'Analysis period', note, choice, period, start, onChange }: {
+  name?: string
+  // Says how the page uses the days that are picked by hand.
+  note?: string
   choice: PeriodChoice
   period: Period
   start?: string | null
@@ -22,11 +25,11 @@ export function PeriodPicker({ choice, period, start, onChange }: {
   }
   return (
     <>
-      <button type="button" onClick={() => setOpen('list')} aria-haspopup="dialog" aria-label={`Analysis period: ${current}`} className="btn">
-        <CalendarDays size={16} aria-hidden="true" /> {current} <ChevronDown size={14} className="text-sub" aria-hidden="true" />
+      <button type="button" onClick={() => setOpen('list')} aria-haspopup="dialog" aria-label={`${name}: ${current}`} className="btn">
+        <CalendarDays size={16} className="max-sm:hidden" aria-hidden="true" /> {current} <ChevronDown size={14} className="text-sub" aria-hidden="true" />
       </button>
       {open === 'list' && (
-        <ModalShell title="Analysis period" onClose={() => setOpen(null)} dismissable>
+        <ModalShell title={name} onClose={() => setOpen(null)} dismissable>
           <ul className="sheet-body divide-y divide-line">
             {PERIODS.map(({ key, label }) => {
               const custom = key === 'custom'
@@ -55,12 +58,12 @@ export function PeriodPicker({ choice, period, start, onChange }: {
           </ul>
         </ModalShell>
       )}
-      {open === 'custom' && <CustomDays period={period} onClose={() => setOpen(null)} onApply={(from, to) => apply({ key: 'custom', from, to })} />}
+      {open === 'custom' && <CustomDays note={note} period={period} onClose={() => setOpen(null)} onApply={(from, to) => apply({ key: 'custom', from, to })} />}
     </>
   )
 }
 
-function CustomDays({ period, onClose, onApply }: { period: Period; onClose: () => void; onApply: (from: string, to: string) => void }) {
+function CustomDays({ note, period, onClose, onApply }: { note?: string; period: Period; onClose: () => void; onApply: (from: string, to: string) => void }) {
   const [from, setFrom] = useState(period.from)
   const [to, setTo] = useState(dayBefore(period.to))
   const max = todayISO()
@@ -71,6 +74,7 @@ function CustomDays({ period, onClose, onApply }: { period: Period; onClose: () 
         <div className="sheet-body grid grid-cols-2 gap-3">
           <Field label="From"><input type="date" required max={max} value={from} onChange={(e) => setFrom(e.target.value)} className="input w-full" /></Field>
           <Field label="To"><input type="date" required max={max} value={to} onChange={(e) => setTo(e.target.value)} className="input w-full" /></Field>
+          {note && <p className="note col-span-2">{note}</p>}
           {wrong && <p role="alert" className="col-span-2 text-xs text-loss">{wrong}</p>}
         </div>
         <div className="sheet-foot">

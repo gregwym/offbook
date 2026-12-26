@@ -3,7 +3,7 @@ import { monthLabel, rangeLabel } from './month'
 // How far apart the figures over time are.
 export type Interval = 'day' | 'week' | 'month' | 'quarter'
 
-// PERIODS are the choices for the whole Insights page, in order.
+// PERIODS are the choices for a whole page, Insights or Investments, in order.
 export const PERIODS = [
   { key: 'month', label: 'This month' },
   { key: 'last-month', label: 'Last month' },
@@ -16,8 +16,10 @@ export const PERIODS = [
 ] as const
 export type PeriodKey = (typeof PERIODS)[number]['key']
 
+type PresetKey = Exclude<PeriodKey, 'custom'>
+
 // PeriodChoice is what the user picked. Custom days are both included.
-export type PeriodChoice = { key: Exclude<PeriodKey, 'custom'> } | { key: 'custom'; from: string; to: string }
+export type PeriodChoice = { key: PresetKey } | { key: 'custom'; from: string; to: string }
 
 // DateSpan is the days [from, to) as YYYY-MM-DD.
 export type DateSpan = { from: string; to: string }
@@ -102,20 +104,21 @@ function readable(from: string, to: string): Interval {
   return days <= 100 ? 'day' : days <= 190 ? 'week' : days <= 750 ? 'month' : 'quarter'
 }
 
-const isDay = (s: string | null): s is string => s != null && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(time(s)) && iso(time(s)) === s
+export const isDay = (s: string | null): s is string => s != null && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(time(s)) && iso(time(s)) === s
 
 // The choice is kept in the page address, so a reload and the way back keep it.
-export function readChoice(params: URLSearchParams): PeriodChoice {
-  const key = PERIODS.find((p) => p.key === params.get('period'))?.key ?? 'month'
+// `usual` is what a page starts with, and is not in the address.
+export function readChoice(params: URLSearchParams, usual: PresetKey = 'month'): PeriodChoice {
+  const key = PERIODS.find((p) => p.key === params.get('period'))?.key ?? usual
   if (key !== 'custom') return { key }
   const [from, to] = [params.get('from'), params.get('to')]
-  return isDay(from) && isDay(to) && from <= to ? { key, from, to } : { key: 'month' }
+  return isDay(from) && isDay(to) && from <= to ? { key, from, to } : { key: usual }
 }
 
-export function writeChoice(params: URLSearchParams, choice: PeriodChoice): URLSearchParams {
+export function writeChoice(params: URLSearchParams, choice: PeriodChoice, usual: PresetKey = 'month'): URLSearchParams {
   const next = new URLSearchParams(params)
   for (const name of ['period', 'from', 'to']) next.delete(name)
-  if (choice.key !== 'month') next.set('period', choice.key)
+  if (choice.key !== usual) next.set('period', choice.key)
   if (choice.key === 'custom') {
     next.set('from', choice.from)
     next.set('to', choice.to)

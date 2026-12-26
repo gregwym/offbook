@@ -1,5 +1,6 @@
 import {
   ChartPie,
+  ChartNoAxesCombined,
   ChevronDown,
   ChevronsUpDown,
   Ellipsis,
@@ -31,15 +32,13 @@ type NavItem = { to: string; label: string; icon: typeof LayoutDashboard }
 
 // Personal-scope routes — mutually exclusive with HOUSEHOLD_NAV per
 // .claude/rules/frontend.md (sidebar renders only the active scope's list).
-// v6 §07 names exactly six surfaces here. "Connect Bank" + "Import"
-// folded into /accounts/add; "Rules" lives within the Transactions flow
-// (create-from-row) rather than a top-level entry. "Investments" dissolved per
-// ADR-0013 — allocation lives on Insights, holdings on Accounts, trades
-// in Transactions (#268).
+// Investments compares accounts. Account management and trades stay in
+// Accounts and Transactions respectively.
 const PERSONAL_NAV: NavItem[] = [
   { to: '/insights',      label: 'Insights',      icon: LayoutDashboard },
   { to: '/accounts',      label: 'Accounts',      icon: Wallet },
   { to: '/transactions',  label: 'Transactions',  icon: ReceiptText },
+  { to: '/investments',   label: 'Investments',   icon: ChartNoAxesCombined },
   { to: '/budgets',       label: 'Budgets',       icon: ChartPie },
   { to: '/savings-goals', label: 'Goals',         icon: Target },
   { to: '/settings',      label: 'Settings',      icon: Settings },
@@ -49,6 +48,7 @@ const PERSONAL_NAV: NavItem[] = [
 // the user has an active membership AND has picked household scope.
 const HOUSEHOLD_NAV: NavItem[] = [
   { to: '/h/insights',  label: 'Insights',     icon: LayoutDashboard },
+  { to: '/h/investments', label: 'Investments', icon: ChartNoAxesCombined },
   { to: '/h/budgets',   label: 'Budgets',      icon: ChartPie },
   { to: '/h/goals',     label: 'Goals',        icon: Target },
   { to: '/h/members',   label: 'Members',      icon: UsersRound },
@@ -318,4 +318,4 @@ export function AppShell() {
   )
 }
 
-const DOCK = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[0.65625rem]'
+const DOCK = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[clamp(0.55rem,2.65vw,0.65625rem)]'

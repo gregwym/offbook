@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from 'recharts'
-import { moneyScale, moneyText, num } from '../../lib/money'
+import { moneyScale, moneyText, num, percentScale, percentText } from '../../lib/money'
 import { closingLabel, type Interval, stepTick } from '../../lib/period'
 import { AmountDisplay } from '../AmountDisplay'
 import { ChartBox, ChartTip } from './chart'
@@ -8,7 +8,15 @@ import { Reader } from './Reader'
 import { AXIS, GRID } from './style'
 import type { Reading } from './useReading'
 
-type Point = { date: string; total: string; complete: boolean }
+type Point = {
+  date: string
+  total: string
+  complete: boolean
+  // The dashed line under it, such as the money that was put in.
+  base?: string
+  // Stands under the value while the point is read.
+  detail?: string
+}
 
 const TOP = 10
 const RIGHT = 10
@@ -17,18 +25,22 @@ const AXIS_HEIGHT = 30
 
 // TrendChart draws one value over time. The line is straight between points:
 // a smooth curve would show values that never happened (#618).
-export function TrendChart({ points, step, label: name, currency, height, reading }: {
+export function TrendChart({ points, step, label: name, currency, percent = false, height, reading }: {
   points: Point[]
   step: Interval
   label: string
   currency?: string
+  // The totals are fractions, shown as a change in percent.
+  percent?: boolean
   height?: number
   reading: Reading
 }) {
   const fill = useId()
-  const data = points.map((p) => ({ ...p, value: num(p.total) }))
-  const values = data.map((p) => p.value)
-  const { ticks, label } = moneyScale(Math.min(...values), Math.max(...values), currency)
+  const data = points.map((p) => ({ ...p, value: num(p.total), under: p.base == null ? undefined : num(p.base) }))
+  const values = data.flatMap((p) => p.under == null ? [p.value] : [p.value, p.under])
+  const [min, max] = [Math.min(...values), Math.max(...values)]
+  const { ticks, label } = percent ? percentScale(min, max) : moneyScale(min, max, currency)
+  const text = (total: string) => percent ? percentText(total, 2, true) : moneyText(total, currency)
   const [low, high] = [ticks[0], ticks[ticks.length - 1]]
   const on = reading.at == null ? undefined : data[reading.at]
   const across = on ? (100 * reading.at!) / (data.length - 1) : 0
@@ -63,6 +75,10 @@ export function TrendChart({ points, step, label: name, currency, height, readin
                   ? <circle key={p.index} cx={p.cx} cy={p.cy} r={3} fill="var(--color-surface)" stroke="var(--color-warn)" strokeWidth={1.5} />
                   : <g key={p.index} />}
             />
+            {data.some((p) => p.under != null) && (
+              <Area isAnimationActive={false} type="linear" dataKey="under" stroke="var(--color-income)" strokeWidth={1.75} strokeDasharray="4 4" fill="none" activeDot={false} dot={false} />
+            )}
+            {percent && low < 0 && <ReferenceLine y={0} stroke="var(--color-stroke)" />}
             {on && <ReferenceLine x={on.date} stroke="var(--color-chart)" strokeOpacity={0.6} strokeDasharray="3 3" />}
             {on && <ReferenceDot x={on.date} y={on.value} r={5} fill="var(--color-chart)" stroke="var(--color-surface)" strokeWidth={2.5} />}
           </AreaChart>
@@ -72,7 +88,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
         reading={reading}
         count={data.length}
         label={name}
-        valueText={(at) => `${closingLabel(points[at].date, step)}: ${moneyText(points[at].total, currency)}${points[at].complete ? '' : ', partial'}`}
+        valueText={(at) => `${closingLabel(points[at].date, step)}: ${text(points[at].total)}${points[at].detail ? `, ${points[at].detail}` : ''}${points[at].complete ? '' : ', partial'}`}
         inset={{ top: TOP, right: RIGHT, bottom: AXIS_HEIGHT, left: AXIS_WIDTH }}
       >
         {on && (
@@ -81,7 +97,7 @@ export function TrendChart({ points, step, label: name, currency, height, readin
             // Shifted by its own share of the width, so it never leaves the chart.
             style={{ left: `${across}%`, transform: `translateX(-${across}%)` }}
           >
-            <ChartTip title={closingLabel(on.date, step)} value={<AmountDisplay amount={on.total} currency={currency} />} note={on.complete ? undefined : 'Partial value'} />
+            <ChartTip title={closingLabel(on.date, step)} value={percent ? text(on.total) : <AmountDisplay amount={on.total} currency={currency} />} detail={on.detail} note={on.complete ? undefined : 'Partial value'} />
           </div>
         )}
       </Reader>

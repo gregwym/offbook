@@ -76,7 +76,7 @@ request + ?scope → handler.Books → repository.Book → dashboard, budgets, g
 
 A `Book` names the accounts whose balances count and those whose transactions may be read, the reporting currency, and whose budgets and goals apply. A report takes a book and does not ask whose it is. A household's book holds only what its members share, so a report cannot show more than that ([ADR 0044](ADR/0044-one-book.md)).
 
-The Investments page has one report. It replays the entries of the investment and crypto accounts and splits the change in value into net deposits and gain ([ADR 0054](ADR/0054-portfolio-report.md)).
+The Investments page has one report. It replays the entries of the investment and crypto accounts and splits the change in value into net deposits and gain ([ADR 0055](ADR/0055-portfolio-report.md)).
 
 One instance has many users, and a user is in at most one household. Each account is private, shared as a balance, or shared with its transactions. Private is the default. Every row a user owns carries `user_id`.
 

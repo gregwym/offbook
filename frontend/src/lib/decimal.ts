@@ -29,6 +29,13 @@ export function addDecimal(a: string, b: string): string {
   return subDecimal(a, subDecimal('0', b))
 }
 
+// wholeDecimal rounds to the nearest whole number.
+export function wholeDecimal(a: string): string {
+  const v = toScaled(a)
+  const one = 10n ** BigInt(SCALE)
+  return ((v + (v < 0n ? -one : one) / 2n) / one).toString()
+}
+
 // absDecimal returns |a| as a plain decimal string.
 export function absDecimal(a: string): string {
   const t = (a ?? '').trim()

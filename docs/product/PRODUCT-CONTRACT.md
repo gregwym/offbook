@@ -50,6 +50,13 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 - A household has the same reports, budgets and goals as a person, over the accounts its members share. Leaving ends sharing at once. See [ADR 0044](../ADR/0044-one-book.md).
 - Use **synthetic data and Plaid Sandbox only** for development and QA.
 
+## Investments
+
+- Investments opens on a year across the book’s brokerages and crypto accounts. Choose an account or a shorter or longer period to compare the days they have in common. Accounts remains the place to manage or reconcile an account.
+- The starting value, net deposits and investment gain add up to the closing value. When a new price, an opening or an adjustment changes what can be counted, Net additions separates that change from money actually transferred. Returns link the daily changes after flows, without annualizing.
+- Holdings combine the same asset across accounts. The gain for the selected period is separate from the gain since purchase. When the cost is unknown, the latter stays unavailable. Partial totals identify missing prices. Income follows the asset paid, so a cash dividend can appear under cash.
+- In a household the shared total includes balance-only accounts. Their trades, holdings and returns stay private.
+
 ## Organizing transactions
 
 **Transactions → Organize transactions** settles everything nobody is sure about at once, across all dates and the owner's accounts. What the owner picked, by hand or by rule, is never asked again.
