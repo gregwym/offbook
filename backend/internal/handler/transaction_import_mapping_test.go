@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,13 +46,30 @@ const mappingLocalCSV = `Date,Description,Amount
 2026-12-02,Paycheck,2000.00
 `
 
+const mappingBalanceCSV = `When,What,Amount,Balance
+2026-12-01,Coffee,-5.00,1000.00
+2026-12-02,Salary,2000.00,3000.00
+2026-12-03,Rent,-1500.00,1500.00
+`
+
+const mappingAmbiguousDateCSV = `When,What,Amount
+03/04/2026,Coffee,-5.00
+05/06/2026,Salary,2000.00
+`
+
+const mappingBankWithIdentifiersCSV = `Account Number,Booked,Particulars,Money Paid,Money Got,Contact,Memo
+1234567890,25/12/2026,Coffee,6.40,,alice@example.com,Paid from acct 9876543210
+0987654321,03/01/2027,Salary,,2500.00,bob@example.com,Ref 555-123-4567
+`
+
 // mappingProvider is a synthetic OpenAI-compatible receiver. It records the
 // exact request bodies it gets and answers with one model text content.
 type mappingProvider struct {
-	mu      sync.Mutex
-	bodies  []string
-	status  int
-	content string
+	mu        sync.Mutex
+	bodies    []string
+	status    int
+	content   string
+	onRequest func()
 }
 
 func (p *mappingProvider) reply(content string) {
@@ -89,8 +107,11 @@ func (p *mappingProvider) server(t *testing.T) *httptest.Server {
 		raw, _ := io.ReadAll(r.Body)
 		p.mu.Lock()
 		p.bodies = append(p.bodies, string(raw))
-		status, content := p.status, p.content
+		status, content, onRequest := p.status, p.content, p.onRequest
 		p.mu.Unlock()
+		if onRequest != nil {
+			onRequest()
+		}
 		if status != 0 && status != http.StatusOK {
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"error":{"message":"synthetic failure"}}`))
@@ -263,7 +284,7 @@ func TestImportCSVMapping_BrokerageAIThenCommitWithoutSecondCall(t *testing.T) {
 	// One preview click with consent: the fake provider suggests the mapping
 	// and the normal preview appears directly.
 	preview := env.postCSVImport(t, "etrade-activity.csv", []byte(mappingBrokerageCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": version,
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 	})
 	if preview.Code != http.StatusOK {
 		t.Fatalf("preview status = %d body = %s", preview.Code, preview.Body.String())
@@ -377,7 +398,7 @@ func TestImportCSVMapping_BankSplitDayMonthPreviewCommitReplay(t *testing.T) {
 	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
 	preview := env.postCSVImport(t, "union-bank.csv", []byte(mappingBankSplitCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": version,
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 	})
 	if preview.Code != http.StatusOK {
 		t.Fatalf("preview status = %d body = %s", preview.Code, preview.Body.String())
@@ -449,7 +470,7 @@ func TestImportCSVMapping_FlipSignAppliedOnce(t *testing.T) {
 	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
 	preview := env.postCSVImport(t, "card.csv", []byte(mappingFlipCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": version,
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 	})
 	if preview.Code != http.StatusOK {
 		t.Fatalf("preview status = %d body = %s", preview.Code, preview.Body.String())
@@ -505,7 +526,7 @@ func TestImportCSVMapping_LocalSuccessNoAIAndCommitNoAI(t *testing.T) {
 	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
 	preview := env.postCSVImport(t, "known.csv", []byte(mappingLocalCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": version,
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 	})
 	if preview.Code != http.StatusOK {
 		t.Fatalf("preview status = %d body = %s", preview.Code, preview.Body.String())
@@ -528,7 +549,7 @@ func TestImportCSVMapping_LocalSuccessNoAIAndCommitNoAI(t *testing.T) {
 func TestImportCSVMapping_UnconfiguredAILeavesManualWithSamples(t *testing.T) {
 	env := newCSVMappingEnv(t, "checking")
 	rec := env.postCSVImport(t, "unknown.csv", []byte(mappingBankSplitCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": "whatever",
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": "whatever",
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
@@ -577,7 +598,7 @@ func TestImportCSVMapping_ProviderFailureFallsBackToManual(t *testing.T) {
 			_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
 			rec := env.postCSVImport(t, "unknown.csv", []byte(mappingBankSplitCSV), map[string]string{
-				"commit": "false", "ai_mapping": "true", "config_version": version,
+				"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 			})
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
@@ -613,7 +634,7 @@ func TestImportCSVMapping_StaleSettingsDoesNotSend(t *testing.T) {
 	_, _ = env.bindExtraction(t, srv.URL, "mock-mapping")
 
 	rec := env.postCSVImport(t, "unknown.csv", []byte(mappingBankSplitCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": "stale-version",
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": "stale-version",
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
@@ -641,7 +662,7 @@ func TestImportCSVMapping_PriceNotAcceptedAsAmountKeepsTrustedColumns(t *testing
 	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
 	rec := env.postCSVImport(t, "etrade.csv", []byte(mappingBrokerageCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "config_version": version,
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
@@ -671,6 +692,259 @@ func TestImportCSVMapping_PriceNotAcceptedAsAmountKeepsTrustedColumns(t *testing
 	m := decodeImportResult(t, manual)
 	if m.ErrorCount != 0 || rowByLine(t, m.Rows, 4).Cash == nil || *rowByLine(t, m.Rows, 4).Cash != "-81" {
 		t.Errorf("manual preview = %+v", m.Rows)
+	}
+	if provider.calls() != 1 {
+		t.Errorf("provider calls = %d, want 1", provider.calls())
+	}
+}
+
+func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testing.T) {
+	env := newCSVMappingEnv(t, "checking")
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{
+		"date": "Booked", "date_format": "DD/MM/YYYY", "description": "Particulars",
+		"amount": "", "debit": "Money Paid", "credit": "Money Got",
+		"activity": "", "symbol": "", "quantity": "", "balance": "", "flip_sign": false,
+	}))
+	srv := provider.server(t)
+	defer srv.Close()
+	connID, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+	checked := make(chan struct{}, 1)
+	provider.onRequest = func() {
+		var audit model.IngestionJob
+		if err := env.g.Where("user_id = ? AND source = ? AND extractor = ?", env.userID, "csv", "ai").First(&audit).Error; err != nil {
+			t.Errorf("consent audit missing before provider request: %v", err)
+			return
+		}
+		if audit.ConsentedAt == nil || audit.Status != "pending" || audit.DispatchState != "may_have_sent" ||
+			audit.TargetConnection == nil || *audit.TargetConnection != connID ||
+			audit.TargetConfigHash == nil || *audit.TargetConfigHash != version ||
+			audit.AccountID == nil || *audit.AccountID != env.accountID {
+			t.Errorf("consent audit before send = %+v", audit)
+			return
+		}
+		checked <- struct{}{}
+	}
+
+	rec := env.postCSVImport(t, "bank.csv", []byte(mappingBankWithIdentifiersCSV), map[string]string{
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-checked:
+	default:
+		t.Fatal("provider received a request without an audited consent row already stored")
+	}
+	if provider.calls() != 1 {
+		t.Fatalf("provider calls = %d, want 1", provider.calls())
+	}
+	sent := provider.allBodies()[0]
+	for _, leaked := range []string{
+		"1234567890", "0987654321", "alice@example.com", "bob@example.com",
+		"9876543210", "555-123-4567", "Account Number", "Contact",
+	} {
+		if strings.Contains(sent, leaked) {
+			t.Errorf("request leaked %q: %s", leaked, sent)
+		}
+	}
+	for _, want := range []string{"Booked", "Particulars", "Money Paid", "Money Got", "Coffee", "6.40", "25/12/2026", "Salary", "2500.00", "[redacted]"} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("request is missing %q: %s", want, sent)
+		}
+	}
+
+	got := decodeImportResult(t, rec)
+	if got.Mapping.Date != "Booked" || got.Mapping.DateFormat != "DD/MM/YYYY" ||
+		got.Mapping.Debit != "Money Paid" || got.Mapping.Credit != "Money Got" || got.Mapping.Description != "Particulars" {
+		t.Errorf("mapping = %+v", got.Mapping)
+	}
+	if len(got.Rows) != 2 || rowByLine(t, got.Rows, 2).Amount != "-6.4" || rowByLine(t, got.Rows, 3).Amount != "2500" {
+		t.Errorf("rows = %+v", got.Rows)
+	}
+	// The owner's own preview still shows the original local sample values.
+	if len(got.Samples) != 2 || got.Samples[0].Values[0] != "1234567890" || got.Samples[0].Values[5] != "alice@example.com" {
+		t.Errorf("preview samples = %+v", got.Samples)
+	}
+	var audit model.IngestionJob
+	if err := env.g.Where("user_id = ? AND source = ? AND extractor = ?", env.userID, "csv", "ai").First(&audit).Error; err != nil {
+		t.Fatalf("consent audit after answer: %v", err)
+	}
+	if audit.DispatchState != "received" || audit.ConsentedAt == nil || audit.Provider == nil || *audit.Provider != "openai" {
+		t.Errorf("consent audit after answer = %+v", audit)
+	}
+	history, err := env.svc.ListImportHistory(t.Context(), env.userID, env.accountID)
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(history) != 0 {
+		t.Errorf("column-help audit appeared in import history: %+v", history)
+	}
+}
+
+func TestImportCSVMapping_AccountNotVisibleSendsNothing(t *testing.T) {
+	env := newCSVMappingEnv(t, "checking")
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{
+		"date": "Booked", "date_format": "DD/MM/YYYY", "description": "Particulars",
+		"debit": "Money Paid", "credit": "Money Got",
+	}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+	if err := env.g.Model(&model.Account{}).Where("id = ?", env.accountID).Update("is_active", false).Error; err != nil {
+		t.Fatalf("hide account: %v", err)
+	}
+
+	rec := env.postCSVImport(t, "bank.csv", []byte(mappingBankSplitCSV), map[string]string{
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "ACCOUNT_NOT_FOUND" {
+		t.Fatalf("error body = %s (decode %v), want ACCOUNT_NOT_FOUND", rec.Body.String(), err)
+	}
+	if provider.calls() != 0 {
+		t.Errorf("provider called %d times for a hidden account", provider.calls())
+	}
+	var audits int64
+	if err := env.g.Model(&model.IngestionJob{}).Where("user_id = ?", env.userID).Count(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if audits != 0 {
+		t.Errorf("audit rows for a hidden account = %d, want 0", audits)
+	}
+}
+
+func TestImportCSVMapping_MissingConsentSendsNothing(t *testing.T) {
+	env := newCSVMappingEnv(t, "checking")
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{
+		"date": "Booked", "date_format": "DD/MM/YYYY", "description": "Particulars",
+		"debit": "Money Paid", "credit": "Money Got",
+	}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+	rec := env.postCSVImport(t, "bank.csv", []byte(mappingBankSplitCSV), map[string]string{
+		"commit": "false", "ai_mapping": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "IMPORT_CONSENT_REQUIRED" {
+		t.Fatalf("error body = %s (decode %v), want IMPORT_CONSENT_REQUIRED", rec.Body.String(), err)
+	}
+	if provider.calls() != 0 {
+		t.Errorf("provider called %d times without consent", provider.calls())
+	}
+	var audits int64
+	if err := env.g.Model(&model.IngestionJob{}).Where("user_id = ?", env.userID).Count(&audits).Error; err != nil {
+		t.Fatal(err)
+	}
+	if audits != 0 {
+		t.Errorf("audit rows without consent = %d, want 0", audits)
+	}
+}
+
+func TestImportCSVMapping_RunningBalanceIsNotAcceptedAsAmount(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reply map[string]any
+	}{
+		{"balance proposed as amount", map[string]any{
+			"date": "When", "date_format": "YYYY-MM-DD", "description": "What",
+			"amount": "Balance", "balance": "", "flip_sign": false,
+		}},
+		{"amount and balance swapped", map[string]any{
+			"date": "When", "date_format": "YYYY-MM-DD", "description": "What",
+			"amount": "Balance", "balance": "Amount", "flip_sign": false,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newCSVMappingEnv(t, "checking")
+			provider := &mappingProvider{}
+			provider.reply(mappingJSON(t, tc.reply))
+			srv := provider.server(t)
+			defer srv.Close()
+			_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+			rec := env.postCSVImport(t, "bank-balance.csv", []byte(mappingBalanceCSV), map[string]string{
+				"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
+			})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+			}
+			u := decodeUnmappable(t, rec)
+			if u.Code != "IMPORT_UNMAPPABLE" || u.AIStatus != "uncertain" ||
+				u.Mapping == nil || u.Mapping.Date != "When" || u.Mapping.Description != "What" ||
+				u.Mapping.Amount != "" || u.Mapping.Balance != "" || !slices.Contains(u.Missing, "amount") {
+				t.Fatalf("unmappable = %+v", u)
+			}
+			manual := env.postCSVImport(t, "bank-balance.csv", []byte(mappingBalanceCSV), map[string]string{
+				"commit": "false", "date_col": "When", "date_format": "YYYY-MM-DD",
+				"amount_col": "Amount", "description_col": "What",
+			})
+			if manual.Code != http.StatusOK {
+				t.Fatalf("manual status = %d body = %s", manual.Code, manual.Body.String())
+			}
+			m := decodeImportResult(t, manual)
+			if len(m.Rows) != 3 || m.ErrorCount != 0 {
+				t.Fatalf("manual rows = %+v", m.Rows)
+			}
+			if rowByLine(t, m.Rows, 2).Amount != "-5" || rowByLine(t, m.Rows, 3).Amount != "2000" || rowByLine(t, m.Rows, 4).Amount != "-1500" {
+				t.Errorf("manual amounts = %+v", m.Rows)
+			}
+			if provider.calls() != 1 {
+				t.Errorf("provider calls = %d, want 1", provider.calls())
+			}
+		})
+	}
+}
+
+func TestImportCSVMapping_AmbiguousDateOrderGoesManual(t *testing.T) {
+	env := newCSVMappingEnv(t, "checking")
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{
+		"date": "When", "date_format": "MM/DD/YYYY", "description": "What",
+		"amount": "Amount", "balance": "", "flip_sign": false,
+	}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+	rec := env.postCSVImport(t, "ambiguous.csv", []byte(mappingAmbiguousDateCSV), map[string]string{
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	u := decodeUnmappable(t, rec)
+	if u.Code != "IMPORT_UNMAPPABLE" || u.AIStatus != "uncertain" ||
+		u.Mapping == nil || u.Mapping.Date != "" || u.Mapping.DateFormat != "" ||
+		u.Mapping.Amount != "Amount" || u.Mapping.Description != "What" || !slices.Contains(u.Missing, "date") {
+		t.Fatalf("unmappable = %+v", u)
+	}
+	manual := env.postCSVImport(t, "ambiguous.csv", []byte(mappingAmbiguousDateCSV), map[string]string{
+		"commit": "false", "date_col": "When", "date_format": "MM/DD/YYYY",
+		"amount_col": "Amount", "description_col": "What",
+	})
+	if manual.Code != http.StatusOK {
+		t.Fatalf("manual status = %d body = %s", manual.Code, manual.Body.String())
+	}
+	m := decodeImportResult(t, manual)
+	if len(m.Rows) != 2 || rowByLine(t, m.Rows, 2).Date[:10] != "2026-03-04" || rowByLine(t, m.Rows, 3).Date[:10] != "2026-05-06" {
+		t.Errorf("manual rows = %+v", m.Rows)
 	}
 	if provider.calls() != 1 {
 		t.Errorf("provider calls = %d, want 1", provider.calls())

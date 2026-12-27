@@ -139,6 +139,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     onUndone?.()
   }
 
+  // A changed column choice invalidates an in-flight preview as well as any
+  // preview already shown, so an older response can never enable Import.
+  const changeColumns = (apply: () => void) => {
+    runSeq.current++
+    apply()
+    if (preview && mode === 'csv') setPreview(null)
+    if (busy === 'preview') setBusy(false)
+  }
+
   // show replaces the preview; choices made on an earlier one never carry over.
   const show = (nextJob: ImportJob | null, nextPreview: ImportResult | null) => {
     setJob(nextJob)
@@ -253,7 +262,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       }
       return false
     } finally {
-      setBusy(false)
+      if (seq === runSeq.current) setBusy(false)
     }
   }
 
@@ -507,7 +516,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             label="File"
             after={
               <p id="import-file-hint" className="mt-1 text-xs text-sub">
-                A CSV can list transactions or holdings and is read here. PDF and photos leave this app only after your explicit click below.
+                A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.
               </p>
             }
           >
@@ -535,15 +544,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             samples={samples}
             shape={amountShape}
             mapping={mapping}
-            onShape={(shape) => {
-              setAmountShape(shape)
-              // A changed choice needs a fresh preview before it can be saved.
-              if (preview && mode === 'csv') setPreview(null)
-            }}
-            onMapping={(next) => {
-              setMapping(next)
-              if (preview && mode === 'csv') setPreview(null)
-            }}
+            disabled={busy === 'commit' || busy === 'discard'}
+            onShape={(shape) => changeColumns(() => setAmountShape(shape))}
+            onMapping={(next) => changeColumns(() => setMapping(next))}
           />
         )}
         {duplicate && (

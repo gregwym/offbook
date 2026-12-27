@@ -75,7 +75,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     // Choosing a file sends nothing and offers the disclosure before any click.
     expect(seen).toHaveLength(0)
     const disclosure = await screen.findByRole('region', { name: /column help/i })
-    expect(disclosure).toHaveTextContent(/reads this CSV on this device first/i)
+    expect(disclosure).toHaveTextContent(/reads this CSV on the Offbook server first/i)
+    expect(disclosure).toHaveTextContent(/identifying values are removed before sending/i)
     expect(disclosure).toHaveTextContent(/column headings and first 2 data rows/i)
     expect(disclosure).toHaveTextContent(/OpenAI primary/)
     expect(disclosure).toHaveTextContent(/gpt-6-luna/)
@@ -85,7 +86,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(1))
-    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', config_version: 'v1' })
+    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', consent: 'true', config_version: 'v1' })
     // The mapped file shows the ordinary preview directly, with no mapper step.
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
@@ -107,6 +108,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
     await waitFor(() => expect(seen).toHaveLength(1))
     expect(seen[0].ai_mapping).toBeUndefined()
+    expect(seen[0].consent).toBeUndefined()
     expect(seen[0].config_version).toBeUndefined()
 
     const table = screen.getByRole('region', { name: 'First rows from your file' })
@@ -269,7 +271,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     const second = renderModal()
     pickFile(second.container)
     const notice = await screen.findByRole('region', { name: /column help/i })
-    expect(notice).toHaveTextContent(/on this device/i)
+    expect(notice).toHaveTextContent(/on the Offbook server/i)
     expect(notice).toHaveTextContent(/AI column help isn.t connected|without AI/i)
     expect(screen.queryByRole('button', { name: 'Map columns locally' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -301,6 +303,59 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', amount_col: 'Net Cash', description_col: 'Security Description' })
     expect(seen[1].ai_mapping).toBeUndefined()
     expect(seen[1].activity_col).toBeUndefined()
+  })
+
+  it('invalidates an in-flight preview when the amount column changes and saves only the new preview mapping', async () => {
+    const seen: Record<string, string>[] = []
+    let releaseOld: (() => void) | undefined
+    const oldPreview = new Promise<Response>((resolve) => {
+      releaseOld = () => resolve(HttpResponse.json({ data: previewData() }))
+    })
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (seen.length === 1) return HttpResponse.json(unmappableData(), { status: 400 })
+      if (fields.commit === 'true') return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 2 }) })
+      if (fields.amount_col === 'Net Cash') return oldPreview
+      if (fields.amount_col === 'Price') {
+        return HttpResponse.json({ data: previewData({ mapping: { ...brokerageMapping, amount: 'Price' } }) })
+      }
+      return HttpResponse.json({ data: previewData() })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: 'Trade Dt' } })
+    fireEvent.change(screen.getByLabelText('How dates are written (optional)'), { target: { value: 'MM/DD/YYYY' } })
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Security Description' } })
+
+    // Preview with Net Cash is delayed; the user changes Amount to Price while it runs.
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ commit: 'false', amount_col: 'Net Cash' })
+    expect(screen.getByRole('button', { name: 'Previewing…' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Price' } })
+    releaseOld!()
+
+    // The late Net Cash preview must not show or enable Import for the old choice.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled())
+    expect(screen.queryByText('2 new')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Import 2 new/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Amount')).toHaveValue('Price')
+
+    // A fresh preview uses Price, and Import sends that same mapping.
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(seen[2]).toMatchObject({ commit: 'false', amount_col: 'Price' })
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(4))
+    expect(seen[3]).toMatchObject({
+      commit: 'true', amount_col: 'Price', date_col: 'Trade Dt',
+      description_col: 'Security Description',
+    })
   })
 
   it('clears the old sample rows and chooser when another file is chosen', async () => {

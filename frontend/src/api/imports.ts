@@ -163,8 +163,8 @@ export async function importTransactions(
     mapping?: Partial<ColumnMapping>
     rowCategories?: ImportRowCategories
     // aiMapping is set only on the first preview click, which is the owner's
-    // consent to send the headings and first two rows to the AI target if
-    // local column detection fails. Commits and manual previews never set it.
+    // consent to send the headings and first two redacted rows to the AI target
+    // if local column detection fails. Commits and manual previews never set it.
     aiMapping?: boolean
     configVersion?: string
   } = {},
@@ -189,6 +189,7 @@ export async function importTransactions(
   if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
   if (opts.aiMapping) {
     form.append('ai_mapping', 'true')
+    form.append('consent', 'true')
     if (opts.configVersion) form.append('config_version', opts.configVersion)
   }
 

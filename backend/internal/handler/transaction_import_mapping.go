@@ -19,12 +19,17 @@ import (
 const csvMappingTimeout = 60 * time.Second
 
 // mapCSVWithAI asks the configured Statement extraction target for a column
-// mapping when local detection failed on a preview. Only the headings and the
-// first two data rows go out; the answer is checked against the original CSV
+// mapping when local detection failed on a preview. Before anything leaves
+// Offbook, the account must still be visible to its owner and the consent is
+// recorded in ingestion_jobs; the outbound request contains only the headings
+// and first two redacted rows. The answer is checked against the original CSV
 // by ingestion. Any problem leaves the manual mapper with its samples.
-func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, doc ingestion.Document, ue *ingestion.UnmappableError) (*ingestion.Extraction, error) {
+func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, userID, accountID int64, doc ingestion.Document, ue *ingestion.UnmappableError) (*ingestion.Extraction, error) {
 	if h.globalAI == nil || len(ue.Samples) == 0 || len(ue.Headers) == 0 {
 		return nil, ue
+	}
+	if err := h.svc.CheckImportAccount(c.Request.Context(), userID, accountID); err != nil {
+		return nil, err
 	}
 	version := strings.TrimSpace(c.PostForm("config_version"))
 	resolved, err := h.globalAI.ResolveVersion(c.Request.Context(), model.AIUseCaseStatementExtraction, version)
@@ -34,6 +39,18 @@ func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, doc ingestion.Document
 		} else {
 			ue.AIStatus = "unavailable"
 		}
+		return nil, ue
+	}
+	audit, err := h.svc.StartCSVMappingAudit(c.Request.Context(), userID, accountID, resolved.ConnectionID, resolved.Provider, version, sanitizeUploadName(doc.Filename))
+	if err != nil {
+		if errors.Is(err, service.ErrAccountNotFound) {
+			return nil, err
+		}
+		ue.AIStatus = "unavailable"
+		return nil, ue
+	}
+	if err := h.svc.MarkCSVMappingDispatched(c.Request.Context(), userID, audit.ID); err != nil {
+		ue.AIStatus = "unavailable"
 		return nil, ue
 	}
 	rows := make([][]string, 0, len(ue.Samples))
@@ -47,6 +64,8 @@ func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, doc ingestion.Document
 		ue.AIStatus = "unavailable"
 		return nil, ue
 	}
+	// The answer arrived; an audit update failure does not make it unusable.
+	_, _ = h.svc.MarkCSVMappingAnswered(c.Request.Context(), userID, audit.ID)
 	suggested, err := ingestion.ApplyMappingProposal(doc.Data, proposal)
 	if err != nil {
 		ue.AIStatus = "unavailable"

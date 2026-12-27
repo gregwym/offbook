@@ -105,11 +105,26 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 	commit := c.PostForm("commit") == "true"
 	ext, err := h.registry.For(doc.MIME).Extract(c.Request.Context(), doc)
 	if err != nil {
-		// Only the first preview click consents to column help; a commit or a
-		// request that already names columns never calls the AI.
+		// Only the first preview click with explicit consent asks for column
+		// help; a commit or a request that already names columns never calls AI.
 		var unmappable *ingestion.UnmappableError
 		if errors.As(err, &unmappable) && !commit && c.PostForm("ai_mapping") == "true" && !mapping.HasColumns() {
-			ext, err = h.mapCSVWithAI(c, doc, unmappable)
+			if c.PostForm("consent") != "true" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection",
+					"code":  "IMPORT_CONSENT_REQUIRED",
+				})
+				return
+			}
+			mapped, mapErr := h.mapCSVWithAI(c, auth.MustUserID(c.Request.Context()), id, doc, unmappable)
+			if mapErr != nil {
+				var still *ingestion.UnmappableError
+				if !errors.As(mapErr, &still) {
+					h.writeImportError(c, mapErr)
+					return
+				}
+			}
+			ext, err = mapped, mapErr
 		}
 		if err != nil {
 			h.writeImportParseError(c, err)

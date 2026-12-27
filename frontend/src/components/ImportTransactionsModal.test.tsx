@@ -29,7 +29,7 @@ describe('ImportTransactionsModal file field accessibility', () => {
     renderModal()
     const input = await screen.findByLabelText('File', { selector: 'input[type="file"]' })
     expect(input).toHaveAccessibleName('File')
-    expect(input).toHaveAccessibleDescription('A CSV can list transactions or holdings and is read here. PDF and photos leave this app only after your explicit click below.')
+    expect(input).toHaveAccessibleDescription('A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.')
     expect(screen.queryByLabelText(/A CSV can list/)).not.toBeInTheDocument()
   })
 })

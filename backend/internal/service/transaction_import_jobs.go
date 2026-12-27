@@ -195,6 +195,77 @@ func (s *TransactionService) StartStatementExtraction(
 	return v, true, err
 }
 
+// StartCSVMappingAudit records the owner's consent before a CSV's headings and
+// redacted sample rows go to the statement extraction target. It is an
+// audit-only ingestion_jobs row with status pending, so it never appears as an
+// import preview or history entry while consent, target version, connection
+// and dispatch state are stored in the same columns as AI statement imports.
+func (s *TransactionService) StartCSVMappingAudit(
+	ctx context.Context,
+	userID, accountID, connectionID int64,
+	provider, version, fileName string,
+) (*model.IngestionJob, error) {
+	if s.jobRepo == nil {
+		return nil, ErrImportStagingUnavailable
+	}
+	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	extractor := "ai"
+	job := &model.IngestionJob{
+		UserID: userID, Source: "csv", Extractor: &extractor, Provider: &provider,
+		ConsentedAt: &now, AccountID: &accountID, Status: "pending",
+		DispatchState: "not_sent", TargetConfigHash: &version, TargetConnection: &connectionID,
+	}
+	if fileName != "" {
+		job.FileName = &fileName
+	}
+	if err := s.jobRepo.Create(ctx, job); err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
+// MarkCSVMappingDispatched moves the consent row to may-have-sent immediately
+// before the provider request. The caller sends nothing unless this succeeds.
+func (s *TransactionService) MarkCSVMappingDispatched(ctx context.Context, userID, jobID int64) error {
+	if s.jobRepo == nil {
+		return ErrImportStagingUnavailable
+	}
+	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	if err != nil {
+		return err
+	}
+	if job.Status != "pending" || job.ConsentedAt == nil || job.DispatchState != "not_sent" {
+		return ErrImportJobNotPending
+	}
+	job.DispatchState = "may_have_sent"
+	job.UpdatedAt = time.Now().UTC()
+	return s.jobRepo.Update(ctx, job)
+}
+
+// MarkCSVMappingAnswered records that the provider answered the mapping
+// request. Transport failures stay may_have_sent.
+func (s *TransactionService) MarkCSVMappingAnswered(ctx context.Context, userID, jobID int64) (*model.IngestionJob, error) {
+	if s.jobRepo == nil {
+		return nil, ErrImportStagingUnavailable
+	}
+	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if job.Status != "pending" || job.DispatchState != "may_have_sent" {
+		return job, nil
+	}
+	job.DispatchState = "received"
+	job.UpdatedAt = time.Now().UTC()
+	if err := s.jobRepo.Update(ctx, job); err != nil {
+		return nil, err
+	}
+	return job, nil
+}
+
 func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int64) (*ImportJobView, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable

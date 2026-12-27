@@ -86,14 +86,16 @@ func csvMappingClient(p *service.ResolvedProvider) (*PatternCategorizer, error) 
 }
 
 // SuggestCSVMapping asks the resolved statement extraction target for a
-// column mapping using only the headings and the aligned sample rows. The
-// answer is parsed into a proposal and still has to pass ingestion's checks.
+// column mapping using only the headings and the aligned sample rows, with
+// identifier columns removed and long identifiers masked first. The answer is
+// parsed into a proposal and still has to pass ingestion's checks.
 func SuggestCSVMapping(ctx context.Context, p *service.ResolvedProvider, headers []string, rows [][]string) (ingestion.MappingProposal, error) {
 	var zero ingestion.MappingProposal
 	c, err := csvMappingClient(p)
 	if err != nil {
 		return zero, err
 	}
+	headers, rows = ingestion.RedactCSVSamples(headers, rows)
 	payload, err := json.Marshal(struct {
 		Headers []string   `json:"headers"`
 		Rows    [][]string `json:"rows"`

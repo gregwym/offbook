@@ -311,12 +311,20 @@ func (m ColumnMapping) HasColumns() bool {
 }
 
 func parseTable(t *statementTable, requested ColumnMapping) (*ParseResult, error) {
+	return parseTableWith(t, requested, true)
+}
+
+// parseTableWith parses with or without the usual header-name auto-detection
+// for the core date, amount and description columns. AI proposals are checked
+// with autoDetect=false so a rejected core column can never sneak in through
+// a familiar alias; supporting columns keep the existing common-name detection.
+func parseTableWith(t *statementTable, requested ColumnMapping, autoDetect bool) (*ParseResult, error) {
 	header, records := t.header, t.records
 	samples := t.samples()
 	if t.headless && !requested.HasColumns() {
 		requested = inferColumns(header, records, requested)
 	}
-	mapping, idx, err := resolveMapping(header, requested)
+	mapping, idx, err := resolveMapping(header, requested, autoDetect)
 	if err != nil {
 		var ue *UnmappableError
 		if errors.As(err, &ue) {
@@ -395,7 +403,7 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 		if first == nil {
 			first = fields
 		}
-		if _, _, err := resolveMapping(fields, ColumnMapping{}); err == nil {
+		if _, _, err := resolveMapping(fields, ColumnMapping{}, true); err == nil {
 			return fields, nil, nil
 		}
 
@@ -451,18 +459,21 @@ func (f fieldIndex) uses(i int) bool {
 	return slices.Contains([]int{f.date, f.amount, f.debit, f.credit, f.description, f.activity, f.symbol, f.kind, f.units, f.reference, f.currency}, i)
 }
 
-func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fieldIndex, error) {
+func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (ColumnMapping, fieldIndex, error) {
 	lower := make(map[string]int, len(header))
 	for i, h := range header {
 		lower[strings.ToLower(h)] = i
 	}
 
-	resolve := func(field, requestedName string) (string, int) {
+	resolve := func(field, requestedName string, allowAuto bool) (string, int) {
 		if requestedName != "" {
 			if i, ok := lower[strings.ToLower(strings.TrimSpace(requestedName))]; ok {
 				return header[i], i
 			}
 			return "", -1 // requested a header that doesn't exist
+		}
+		if !allowAuto {
+			return "", -1
 		}
 		for _, alias := range headerAliases[field] {
 			if i, ok := lower[alias]; ok {
@@ -505,7 +516,7 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 	idx.reference = column("transaction id", "transaction_id", "reference")
 	var missing []string
 
-	if name, i := resolve(FieldDate, requested.Date); i >= 0 {
+	if name, i := resolve(FieldDate, requested.Date, autoDetect); i >= 0 {
 		out.Date, idx.date = name, i
 	} else {
 		missing = append(missing, FieldDate)
@@ -514,11 +525,11 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 	// one Amount column, then fall back to an auto-detected Debit + Credit pair.
 	splitMode := requested.split()
 	if !splitMode {
-		if name, i := resolve(FieldAmount, requested.Amount); i >= 0 {
+		if name, i := resolve(FieldAmount, requested.Amount, autoDetect); i >= 0 {
 			out.Amount, idx.amount = name, i
-		} else if requested.Amount == "" {
-			_, di := resolve(FieldDebit, "")
-			_, ci := resolve(FieldCredit, "")
+		} else if requested.Amount == "" && autoDetect {
+			_, di := resolve(FieldDebit, "", true)
+			_, ci := resolve(FieldCredit, "", true)
 			splitMode = di >= 0 && ci >= 0
 		}
 		if !splitMode && idx.amount < 0 && idx.units < 0 {
@@ -528,8 +539,8 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 	if splitMode {
 		// In split mode an explicitly requested side must exist; an omitted side
 		// is auto-detected, and may be absent only if the other one resolved.
-		dn, di := resolve(FieldDebit, requested.Debit)
-		cn, ci := resolve(FieldCredit, requested.Credit)
+		dn, di := resolve(FieldDebit, requested.Debit, autoDetect)
+		cn, ci := resolve(FieldCredit, requested.Credit, autoDetect)
 		out.Debit, idx.debit = dn, di
 		out.Credit, idx.credit = cn, ci
 		if (requested.Debit != "" && di < 0) || (di < 0 && ci < 0) {
@@ -539,7 +550,7 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 			missing = append(missing, FieldCredit)
 		}
 	}
-	if name, i := resolve(FieldDescription, requested.Description); i >= 0 {
+	if name, i := resolve(FieldDescription, requested.Description, autoDetect); i >= 0 {
 		out.Description, idx.description = name, i
 	} else {
 		if idx.activity < 0 {
@@ -548,7 +559,9 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 			idx.description = idx.activity
 		}
 	}
-	if name, i := resolve(FieldBalance, requested.Balance); i >= 0 && !idx.uses(i) {
+	// Balance is supporting metadata: empty keeps the existing common-name
+	// detection even when validating an AI proposal's core columns strictly.
+	if name, i := resolve(FieldBalance, requested.Balance, true); i >= 0 && !idx.uses(i) {
 		out.Balance, idx.balance = name, i
 	} else if idx.balance = -1; requested.Balance != "" {
 		missing = append(missing, FieldBalance)
