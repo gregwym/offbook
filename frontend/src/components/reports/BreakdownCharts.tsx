@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { AmountDisplay } from '../AmountDisplay'
+import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { moneyScale, moneyText } from '../../lib/money'
 import { INTERVALS } from '../../lib/period'
@@ -19,40 +20,48 @@ const PLOT_HEIGHT = 228
 
 // BreakdownRankList is the ranked list shared by Rank, the side of Donut and
 // the card below Treemap and Trend. Net refunds stay in their signed row.
-export function BreakdownRankList({ rows, side, currency, selectedKey, onSelect }: {
+export function BreakdownRankList({ rows, side, currency, selectedKey, onSelect, onToggle, showLead }: {
   rows: BreakdownGroupRow[]
   side: 'income' | 'spending'
   currency: string
   selectedKey: string | null
   onSelect: (selection: BreakdownSelection) => void
+  onToggle?: (groupKey: string) => void
+  showLead?: boolean
 }) {
   const max = Math.max(1, ...rows.map((row) => Math.abs(row.value)))
   return (
     <ul aria-label={`${titleFor(side)} ranking`} className="mt-2">
       {rows.map((row) => {
         const active = selectedKey === row.selection.key
+        const heading = row.expandable === true
         return (
-          <li key={row.key} className="border-t border-line first:border-t-0">
-            <button
-              type="button"
-              aria-pressed={active}
-              aria-label={`${row.name} ${moneyText(row.amount, currency)} in ${side}`}
-              onClick={() => onSelect(row.selection)}
-              className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left text-[0.8125rem] ${
-                active ? 'bg-tint' : ''
-              }`}
-            >
-              <span className="dot shrink-0" style={{ background: row.color }} aria-hidden="true" />
-              <span className="min-w-0 flex-1 break-words text-body">{row.name}</span>
-              <span className="block h-2 w-[19%] shrink-0 overflow-hidden rounded-full bg-muted sm:w-[23%]" aria-hidden="true">
-                <span
-                  className="block h-full rounded-full"
-                  style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.abs(row.value) / max}%` }}
-                />
-              </span>
-              <span className="w-10 shrink-0 text-right text-xs text-sub">{row.share ?? ''}</span>
-              <AmountDisplay amount={row.amount} currency={currency} className="min-w-16 shrink-0 text-right font-medium text-ink" />
-            </button>
+          <li key={row.key} className={`border-t border-line first:border-t-0 ${row.depth === 1 ? 'pl-4' : ''}`}>
+            <div className="flex items-center gap-0.5">
+              {heading
+                ? <CategoryExpandButton expanded={row.expanded === true} name={row.name} onToggle={() => onToggle?.(row.groupKey)} />
+                : row.depth === 1 || showLead ? <CategoryExpandSpacer /> : null}
+              <button
+                type="button"
+                aria-pressed={active}
+                aria-label={`${row.name} ${moneyText(row.amount, currency)} in ${side}`}
+                onClick={() => onSelect(row.selection)}
+                className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left text-[0.8125rem] ${
+                  active ? 'bg-tint' : ''
+                }`}
+              >
+                <span className="dot shrink-0" style={{ background: row.color }} aria-hidden="true" />
+                <span className="min-w-0 flex-1 break-words text-body">{row.name}</span>
+                <span className="hidden h-2 w-[19%] shrink-0 overflow-hidden rounded-full bg-muted sm:block sm:w-[23%]" aria-hidden="true">
+                  <span
+                    className="block h-full rounded-full"
+                    style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.min(1, Math.abs(row.value) / max)}%` }}
+                  />
+                </span>
+                <span className="hidden w-10 shrink-0 text-right text-xs text-sub sm:block">{row.share ?? ''}</span>
+                <AmountDisplay amount={row.amount} currency={currency} className="min-w-16 shrink-0 text-right font-medium text-ink" />
+              </button>
+            </div>
           </li>
         )
       })}
@@ -62,13 +71,15 @@ export function BreakdownRankList({ rows, side, currency, selectedKey, onSelect 
 
 // BreakdownDonut draws only positive groups as ring slices. The ranking
 // beside it keeps net refunds separate and both share one selection.
-export function BreakdownDonut({ model, rows, side, currency, selectedKey, onSelect }: {
+export function BreakdownDonut({ model, rows, side, currency, selectedKey, onSelect, onToggle, showLead }: {
   model: DonutModel
   rows: BreakdownGroupRow[]
   side: 'income' | 'spending'
   currency: string
   selectedKey: string | null
   onSelect: (selection: BreakdownSelection) => void
+  onToggle?: (groupKey: string) => void
+  showLead?: boolean
 }) {
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   return (
@@ -137,7 +148,7 @@ export function BreakdownDonut({ model, rows, side, currency, selectedKey, onSel
         </svg>
       </div>
       <div className="min-w-0">
-        <BreakdownRankList rows={rows} side={side} currency={currency} selectedKey={selectedKey} onSelect={onSelect} />
+        <BreakdownRankList rows={rows} side={side} currency={currency} selectedKey={selectedKey} onSelect={onSelect} onToggle={onToggle} showLead={showLead} />
       </div>
     </div>
   )
@@ -218,15 +229,16 @@ export function BreakdownTrendChart({ trend, every, currency, selectedKey, onSel
   const k = PLOT_HEIGHT / (top - bottom || 1)
   const spacing = Math.max(1, Math.ceil(buckets.length / (wide ? 11 : 5)))
   const caption = `${intervalName} · Select a bar or date${partial ? ' · * partial' : ''}`
-  const activeGroupKey = selectedKey
-    ? groups.find((row) => selectedKey === row.selection.key || selectedKey.startsWith(`part:${side}:${row.groupKey}:`))?.groupKey
+  const chosenPart = selectedKey ? buckets.flatMap((bucket) => bucket.parts).find((part) => part.key === selectedKey) : undefined
+  const activeRowKey = selectedKey
+    ? chosenPart?.rowKey ?? groups.find((row) => selectedKey === row.selection.key)?.key
     : undefined
 
   return (
     <div className="mt-3">
       <div role="group" aria-label={`${sideName} legend`} className="flex flex-wrap gap-x-3 gap-y-1">
         {groups.map((row) => {
-          const active = activeGroupKey === row.groupKey
+          const active = activeRowKey === row.key
           return (
             <button
               key={row.key}
@@ -288,11 +300,8 @@ export function BreakdownTrendChart({ trend, every, currency, selectedKey, onSel
                             top={top}
                             k={k}
                             selected={selectedKey === part.key}
-                            groupSelected={selectedKey === `group:${side}:${part.groupKey}`}
-                            faded={selectedKey != null && (
-                              (selectedKey.startsWith('part:') && selectedKey !== part.key)
-                              || (selectedKey.startsWith('group:') && selectedKey !== `group:${side}:${part.groupKey}`)
-                            )}
+                            groupSelected={partGroupSelected(part, selectedKey, side)}
+                            faded={partFaded(part, selectedKey, side)}
                             currency={currency}
                             onSelect={onSelect}
                           />
@@ -306,11 +315,8 @@ export function BreakdownTrendChart({ trend, every, currency, selectedKey, onSel
                           top={top}
                           k={k}
                           selected={selectedKey === part.key}
-                          groupSelected={selectedKey === `group:${side}:${part.groupKey}`}
-                          faded={selectedKey != null && (
-                            (selectedKey.startsWith('part:') && selectedKey !== part.key)
-                            || (selectedKey.startsWith('group:') && selectedKey !== `group:${side}:${part.groupKey}`)
-                          )}
+                          groupSelected={partGroupSelected(part, selectedKey, side)}
+                          faded={partFaded(part, selectedKey, side)}
                           currency={currency}
                           onSelect={onSelect}
                         />
@@ -372,6 +378,19 @@ export function BreakdownTrendChart({ trend, every, currency, selectedKey, onSel
       )}
     </div>
   )
+}
+
+function partGroupSelected(part: BreakdownTrendPart, selectedKey: string | null, side: 'income' | 'spending'): boolean {
+  if (selectedKey == null) return false
+  if (selectedKey === part.rowSelectionKey) return true
+  return part.selection.parentKey != null && selectedKey === `group:${side}:${part.selection.parentKey}`
+}
+
+function partFaded(part: BreakdownTrendPart, selectedKey: string | null, side: 'income' | 'spending'): boolean {
+  if (selectedKey == null) return false
+  if (selectedKey.startsWith('part:')) return selectedKey !== part.key
+  if (selectedKey.startsWith('group:')) return !partGroupSelected(part, selectedKey, side)
+  return false
 }
 
 function BreakdownPartButton({ part, bucketLabel, top, k, selected, groupSelected, faded, currency, onSelect }: {

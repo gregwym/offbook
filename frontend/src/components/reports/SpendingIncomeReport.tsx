@@ -2,9 +2,10 @@ import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { ModalShell } from '../ModalShell'
+import { useExpandedCategories } from '../../hooks/useCategoryGroups'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { moneyText } from '../../lib/money'
-import { groupByLabel, TAB_CHARTS, type ReportBarLayout, type ReportChart, type ReportDetailQuery, type ReportViewFilters } from '../../lib/reports'
+import { groupByLabel, intersectCategoryIDs, TAB_CHARTS, type ReportBarLayout, type ReportChart, type ReportDetailQuery, type ReportViewFilters } from '../../lib/reports'
 import {
   areaFallback,
   breakdownGroups,
@@ -14,6 +15,7 @@ import {
   type BreakdownSelection,
   type BreakdownSide,
 } from '../../lib/reportsBreakdown'
+import type { CategoryCatalog } from '../../lib/categoryTree'
 import type { ReportOptions, ReportSummary } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 import { BreakdownDonut, BreakdownRankList, BreakdownTreemap, BreakdownTrendChart } from './BreakdownCharts'
@@ -25,11 +27,13 @@ const titleFor = (side: BreakdownSide): string => side === 'income' ? 'Income' :
 // Donut, Rank, Trend and Treemap charts read the current summary, keep one
 // selection between chart and ranking, and fall back to a signed Rank when
 // a missing rate or non-positive total makes area or shares misleading.
-export function SpendingIncomeReport({ scope, report, tab, options, chart, onChartChange, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
+export function SpendingIncomeReport({ scope, report, tab, options, catalog, viewKey, chart, onChartChange, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
   tab: BreakdownSide
   options: ReportOptions | null
+  catalog: CategoryCatalog
+  viewKey: string
   chart: ReportChart
   onChartChange: (chart: ReportChart) => void
   layout: ReportBarLayout
@@ -43,12 +47,13 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   const side = tab
   const title = titleFor(side)
   const currency = report.currency
-  const groups = breakdownGroups(report, side, options)
+  const { expanded, toggle } = useExpandedCategories(viewKey)
+  const groups = breakdownGroups(report, side, options, catalog, expanded)
   const fallback = areaFallback(report, side, chart)
   const plotChart: ReportChart = fallback ? 'rank' : chart
   const wide = useMinWidth(736)
   const narrow = !useMinWidth(590)
-  const trend = chart === 'trend' ? breakdownTrend(report, side, options, layout, wide) : null
+  const trend = chart === 'trend' ? breakdownTrend(report, side, options, layout, wide, catalog, expanded) : null
   const donut = plotChart === 'donut' ? donutModel(groups, title) : null
   const tiles = plotChart === 'treemap' ? treemapLayout(groups.rows, narrow) : []
   const periodBuckets = trend ? trend.buckets.filter((bucket) => bucket.hasData) : []
@@ -60,9 +65,11 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
 
   const choices = new Map<string, BreakdownSelection>()
   choices.set(groups.whole.key, groups.whole)
+  for (const row of groups.listRows) choices.set(row.selection.key, row.selection)
   for (const row of groups.rows) choices.set(row.selection.key, row.selection)
   if (trend) {
     for (const row of trend.groups) choices.set(row.selection.key, row.selection)
+    for (const row of trend.listRows) choices.set(row.selection.key, row.selection)
     for (const bucket of trend.buckets) {
       // Match the chart: empty periods are labels and zero parts are not drawn.
       if (bucket.hasData) choices.set(bucket.selection.key, bucket.selection)
@@ -85,7 +92,27 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
     groupBy: report.group_by,
     groupKey: detailSelection.groupKey,
     filter,
+    categoryIDs: detailSelection.categoryIDs ? intersectCategoryIDs(filter, detailSelection.categoryIDs) : undefined,
   } : null
+
+  // Collapsing a group that contains the selected child or direct row moves
+  // the selection to the parent group (same direction, and same period part
+  // for Trend); if that parent has no matching row/part the choice validation
+  // below clears it.
+  const toggleGroup = (groupKey: string) => {
+    if (expanded.has(groupKey)) {
+      const retarget = (key: string | null): string | null => {
+        const choice = key ? choices.get(key) : undefined
+        if (!choice || choice.parentKey !== groupKey) return key
+        return choice.kind === 'part' && choice.from != null
+          ? `part:${side}:${groupKey}:${choice.from}`
+          : `group:${side}:${groupKey}`
+      }
+      setSelectedKey((key) => retarget(key))
+      setDetailKey((key) => retarget(key))
+    }
+    toggle(groupKey)
+  }
   const headerMeta = personal
     ? `${title} · Personal`
     : `${title} · Shared accounts only`
@@ -155,21 +182,25 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
           {plotChart === 'donut' && donut && (
             <BreakdownDonut
               model={donut}
-              rows={groups.rows}
+              rows={groups.listRows}
               side={side}
               currency={currency}
               selectedKey={selected?.key ?? null}
               onSelect={(choice) => setSelectedKey(choice.key)}
+              onToggle={report.group_by === 'category' ? toggleGroup : undefined}
+              showLead={report.group_by === 'category'}
             />
           )}
           {plotChart === 'rank' && (
             <div className="mt-3">
               <BreakdownRankList
-                rows={groups.rows}
+                rows={groups.listRows}
                 side={side}
                 currency={currency}
                 selectedKey={selected?.key ?? null}
                 onSelect={(choice) => setSelectedKey(choice.key)}
+                onToggle={report.group_by === 'category' ? toggleGroup : undefined}
+                showLead={report.group_by === 'category'}
               />
             </div>
           )}
@@ -250,11 +281,13 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
         <section aria-label={`${title} by ${groupByLabel(report.group_by).toLowerCase()}`} className="card card-pad mt-4">
           <h2 className="card-title">{title} by {groupByLabel(report.group_by).toLowerCase()}</h2>
           <BreakdownRankList
-            rows={groups.rows}
+            rows={groups.listRows}
             side={side}
             currency={currency}
             selectedKey={selected?.key ?? null}
             onSelect={(choice) => setSelectedKey(choice.key)}
+            onToggle={report.group_by === 'category' ? toggleGroup : undefined}
+            showLead={report.group_by === 'category'}
           />
         </section>
       )}
