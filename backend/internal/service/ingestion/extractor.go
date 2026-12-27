@@ -45,6 +45,9 @@ type Document struct {
 	TargetVersion string
 	// Progress, when set, hears how many pages of the document were read.
 	Progress func(done, total int)
+	// BeforeSend, when set, runs ahead of every request about the document. An
+	// error ends the reading.
+	BeforeSend func(ctx context.Context) error
 	// Answered, when set, runs once the recipient answered for the whole
 	// document and before its answer is checked.
 	Answered func()

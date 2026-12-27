@@ -125,6 +125,9 @@ func (s *TransactionService) ImportDocumentWithChoices(
 	commit bool,
 	choices map[string]int64,
 ) (*ImportResult, error) {
+	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
+		return nil, err
+	}
 	scoped := *s
 	s = &scoped
 	hash := contentHash(doc.Data)
@@ -143,9 +146,6 @@ func (s *TransactionService) ImportDocumentWithChoices(
 		return res, nil
 	}
 
-	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
-		return nil, err
-	}
 	extractorKind := "deterministic"
 	source := ext.Source
 	if source == "" {
@@ -227,7 +227,7 @@ func (s *TransactionService) UndoImport(ctx context.Context, userID, jobID int64
 	if err != nil {
 		return nil, err
 	}
-	account, err := s.fetchOwnedAccount(ctx, userID, *job.AccountID)
+	account, err := s.accountWithHidden(ctx, userID, *job.AccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func (s *TransactionService) ListImportHistory(ctx context.Context, userID, acco
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	account, err := s.fetchOwnedAccount(ctx, userID, accountID)
+	account, err := s.shownAccount(ctx, userID, accountID)
 	if err != nil {
 		return nil, err
 	}

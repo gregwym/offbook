@@ -51,23 +51,23 @@ func (s *Service) Start(ctx context.Context, uid int64, everything bool) (*model
 	if err != nil {
 		return nil, err
 	}
-	pending := len(b.pending())
+	b.count(run)
 	if run.ID == 0 {
-		run.State, run.Total, run.Remaining = model.RunRunning, pending, pending
+		run.State = model.RunRunning
 		if err := s.runs.CreateRun(ctx, run); err != nil {
 			// A second click got there first.
-			if other, e := s.runs.OwnerRun(ctx, uid); e == nil && other != nil {
+			if other, e := s.Progress(ctx, uid); e == nil && other != nil {
 				return other, nil
 			}
 			return nil, err
 		}
 	} else if _, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunPaused, model.RunFailed, model.RunDone}, map[string]any{
-		"state": model.RunRunning, "total": pending, "remaining": pending, "failed": 0, "error_code": "",
+		"state": model.RunRunning, "total": run.Total, "remaining": run.Remaining, "failed": run.Failed, "error_code": "",
 	}); err != nil {
 		return nil, err
 	}
 	service.NotifyClassificationWork()
-	return s.runs.OwnerRun(ctx, uid)
+	return s.Progress(ctx, uid)
 }
 
 // everything is a run that asks about every transaction from now on.
@@ -77,9 +77,18 @@ func (s *Service) everything(uid int64) *model.ClassificationRun {
 	}
 }
 
-// Progress returns the owner's run, or nil.
+// Progress returns the owner's run and how far it is, or nil.
 func (s *Service) Progress(ctx context.Context, uid int64) (*model.ClassificationRun, error) {
-	return s.runs.OwnerRun(ctx, uid)
+	run, err := s.runs.OwnerRun(ctx, uid)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	b, err := s.load(ctx, uid, run, nil)
+	if err != nil {
+		return nil, err
+	}
+	b.count(run)
+	return run, nil
 }
 
 // Pause stops the owner's run after the request in flight.
@@ -91,7 +100,7 @@ func (s *Service) Pause(ctx context.Context, uid int64) (*model.ClassificationRu
 	if _, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, map[string]any{"state": model.RunPaused}); err != nil {
 		return nil, err
 	}
-	return s.runs.OwnerRun(ctx, uid)
+	return s.Progress(ctx, uid)
 }
 
 // Discard forgets the owner's run and its suggestions. Categories already
@@ -183,8 +192,8 @@ func (s *Service) finish(ctx context.Context, run *model.ClassificationRun, err 
 var errStopped = errors.New("run stopped")
 
 // askAll sends every open question of a run. The ledger is read again before
-// each request, so a category created or a transaction settled meanwhile
-// counts, and so does a changed AI connection. before runs ahead of every
+// each request, so a category created, a transaction settled or an
+// account hidden meanwhile counts, and so does a changed AI connection. before runs ahead of every
 // request, repeated ones included, and may stop the run.
 func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load func() (*book, error), before func() error) error {
 	size := max(s.Batch, 1)
@@ -197,7 +206,7 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 			return service.AnalysisSettings
 		}
 		pending := b.pending()
-		run.Remaining, run.Failed, run.Total = len(pending), b.failed(), max(run.Total, len(pending))
+		b.count(run)
 		progress := map[string]any{"remaining": run.Remaining, "failed": run.Failed, "total": run.Total}
 		if len(pending) == 0 {
 			_, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, progress)
@@ -206,6 +215,9 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 		// One request never needs more than the first account's questions.
 		next := pending[:min(len(pending), size)]
 		if err := s.prepare(ctx, b, next); err != nil {
+			if errors.Is(s.stillHidden(ctx, b.hidden), errHiddenChanged) {
+				continue
+			}
 			return err
 		}
 		next = b.batch(next, size)
@@ -240,7 +252,7 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 		if ok, err := s.runs.SaveAnswers(ctx, run.ID, answers); err != nil || !ok {
 			return errors.Join(err, errStopped)
 		}
-		if sent != nil {
+		if sent != nil && !errors.Is(sent, errHiddenChanged) {
 			return sent
 		}
 	}
@@ -279,14 +291,7 @@ func (s *Service) autoUser(ctx context.Context, uid int64, since time.Time) erro
 		return err
 	}
 	load := func() (*book, error) {
-		rows, err := s.runs.NewRows(ctx, uid, since)
-		if err != nil {
-			return nil, err
-		}
-		if rows == nil {
-			rows = []model.Transaction{}
-		}
-		b, err := s.load(ctx, uid, owner, rows)
+		b, err := s.load(ctx, uid, owner, &since)
 		if err != nil {
 			return nil, err
 		}
@@ -395,6 +400,9 @@ func (s *Service) review(ctx context.Context, run *model.ClassificationRun) erro
 		return err
 	}
 	raw, err := s.reviewCategories(ctx, b)
+	if errors.Is(err, errHiddenChanged) {
+		return s.review(ctx, run)
+	}
 	if err != nil || raw == nil {
 		return err
 	}
@@ -421,11 +429,15 @@ func (s *Service) reviewCategories(ctx context.Context, b *book) (json.RawMessag
 		return nil, err
 	}
 	var found []categorization.CategoryReviewSuggestion
-	if err := s.retry(ctx, func() (err error) {
+	if err := s.retry(ctx, b.hidden, func() (err error) {
 		found, err = reviewer.ReviewCategories(ctx, input)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	return json.Marshal(found)
+	out := make([]proposal, len(found))
+	for i, f := range found {
+		out[i] = proposal{f, b.hidden}
+	}
+	return json.Marshal(out)
 }

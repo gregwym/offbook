@@ -115,6 +115,13 @@ export type Account = {
   attention_amount?: string | null
 }
 
+// HiddenAccount is what GET /accounts?is_active=false says about an account
+// the owner put away: which one it is, and no amounts.
+export type HiddenAccount = Pick<Account, 'id' | 'name' | 'institution_slug' | 'account_type' | 'last_four' | 'plaid_item_id'> & {
+  // A bank connection still feeds it.
+  syncing: boolean
+}
+
 // The vesting fields split quantity. They are absent on ordinary holdings.
 export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & Vesting & {
   kind: AssetKind

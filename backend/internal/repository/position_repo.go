@@ -17,8 +17,8 @@ import (
 type PositionRepository interface {
 	GetByID(ctx context.Context, userID, id int64) (*model.Position, error)
 	ListByAccountID(ctx context.Context, userID, accountID int64) ([]model.Position, error)
-	ListByUserID(ctx context.Context, userID int64) ([]model.Position, error)
-	HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error)
+	ListIn(ctx context.Context, accounts AccountSet) ([]model.Position, error)
+	HeldAssets(ctx context.Context, accounts ...AccountSet) ([]HeldAsset, error)
 	// Upsert sets the position for (account_id, asset_id) to the provided
 	// quantity (replacement, not delta — caller owns delta math). Without a
 	// cost the saved one stays while the quantity does: once units came or
@@ -120,15 +120,15 @@ func (r *positionRepo) ListByAccountID(ctx context.Context, userID, accountID in
 	return rows, nil
 }
 
-func (r *positionRepo) ListByUserID(ctx context.Context, userID int64) ([]model.Position, error) {
+func (r *positionRepo) ListIn(ctx context.Context, accounts AccountSet) ([]model.Position, error) {
 	var rows []model.Position
 	if err := r.projectedPositions(ctx).
-		Where("p.user_id = ?", userID).
+		Where(accounts.where("p.user_id", "p.account_id")).
 		Order("p.account_id, p.id").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	if err := r.applyVesting(ctx, rows, AccountsOf(userID)); err != nil {
+	if err := r.applyVesting(ctx, rows, accounts); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -181,9 +181,14 @@ type HeldAsset struct {
 	Held          bool
 }
 
-// HeldAssets lists everything these people hold or ever held. A matched code
+// HeldAssets lists everything these accounts hold or ever held. A matched code
 // counts as the asset it belongs to.
-func (r *positionRepo) HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error) {
+func (r *positionRepo) HeldAssets(ctx context.Context, accounts ...AccountSet) ([]HeldAsset, error) {
+	in := r.db.Where("FALSE")
+	for _, set := range accounts {
+		where, arg := set.where("t.user_id", "t.account_id")
+		in = in.Or(where, arg)
+	}
 	var rows []HeldAsset
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT asset_id, bool_or(plaid_security) AS plaid_security, MIN(first) AS first, MAX(last) AS last, bool_or(held) AS held
@@ -193,7 +198,7 @@ func (r *positionRepo) HeldAssets(ctx context.Context, userIDs []int64) ([]HeldA
 				bool_or(t.source='plaid' AND t.kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=t.id AND s.current AND s.outcome='booked')) AS plaid_security`).
 			Joins(openingDaysJoin).
 			Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = t.account_id AND m.asset_id = t.asset_id").
-			Where("t.deleted_at IS NULL AND t.user_id IN ?", userIDs).Group("t.user_id, COALESCE(m.chosen_asset_id, t.asset_id)"),
+			Where("t.deleted_at IS NULL").Where(in).Group("t.user_id, COALESCE(m.chosen_asset_id, t.asset_id)"),
 	).Scan(&rows).Error
 	return rows, err
 }

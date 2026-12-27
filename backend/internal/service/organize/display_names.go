@@ -32,7 +32,7 @@ func (s *Service) nameCSV(ctx context.Context) error {
 		// optional and simply waits until the model is available.
 		return nil
 	}
-	groups, err := repository.DueCSVDisplayGroups(ctx, s.db, s.now(), max(s.Batch, 1)*4)
+	hidden, groups, err := s.dueNames(ctx)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,9 @@ func (s *Service) nameCSV(ctx context.Context) error {
 			for n < max(s.Batch, 1) && i+n < len(groups) && groups[i+n].UserID == groups[i].UserID {
 				n++
 			}
-			if err := s.nameCSVBatch(ctx, namer, groups[i:i+n]); err != nil {
+			if err := s.nameCSVBatch(ctx, namer, hidden, groups[i:i+n]); errors.Is(err, errHiddenChanged) {
+				break
+			} else if err != nil {
 				if errors.Is(err, errStopped) {
 					return nil
 				}
@@ -75,7 +77,7 @@ func (s *Service) nameCSV(ctx context.Context) error {
 			}
 			i += n
 		}
-		groups, err = repository.DueCSVDisplayGroups(ctx, s.db, s.now(), max(s.Batch, 1)*4)
+		hidden, groups, err = s.dueNames(ctx)
 		if err != nil {
 			return err
 		}
@@ -85,6 +87,16 @@ func (s *Service) nameCSV(ctx context.Context) error {
 	}
 }
 
+// dueNames lists what waits for a name, and the accounts hidden at the time.
+func (s *Service) dueNames(ctx context.Context) ([]int64, []repository.CSVDisplayGroup, error) {
+	hidden, err := s.runs.HiddenAccounts(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	groups, err := repository.DueCSVDisplayGroups(ctx, s.db, s.now(), max(s.Batch, 1)*4)
+	return hidden, groups, err
+}
+
 // maxNamesInUse is how many earlier names one request carries.
 const maxNamesInUse = 100
 
@@ -92,7 +104,7 @@ const maxNamesInUse = 100
 // asks the unanswered rows once more on their own; so do omissions and names
 // that no longer say who was paid.
 // What still has no answer gets a retry time and stays local in the meantime.
-func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, groups []repository.CSVDisplayGroup) error {
+func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, hidden []int64, groups []repository.CSVDisplayGroup) error {
 	inUse, err := repository.CSVNamesInUse(ctx, s.db, groups[0].UserID, maxNamesInUse)
 	if err != nil {
 		return err
@@ -106,7 +118,7 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 			}
 		}
 		var verdicts []categorization.NameVerdict
-		err := s.retry(ctx, func() error {
+		err := s.retry(ctx, hidden, func() error {
 			day := s.now().UTC().Truncate(24 * time.Hour)
 			used, err := s.runs.AutoCallsSince(ctx, day)
 			if err != nil {
@@ -122,8 +134,8 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 			return err
 		})
 		if err != nil && !errors.Is(err, service.AnalysisInvalid) {
-			if errors.Is(err, errStopped) {
-				return errStopped
+			if errors.Is(err, errStopped) || errors.Is(err, errHiddenChanged) {
+				return err
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()

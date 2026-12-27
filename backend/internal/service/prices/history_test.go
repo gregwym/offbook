@@ -173,3 +173,58 @@ func TestScheduler_BrokenAssetsDoNotBlockTheRest(t *testing.T) {
 		t.Errorf("asked %d times, want all 5; the last stock: %v", len(market.asked), err)
 	}
 }
+
+// A hidden account keeps getting prices, and the answer does not count them.
+func TestRefreshForUser_HiddenAccount(t *testing.T) {
+	g := openTestDB(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	user := seedUser(t, g)
+	shown, hidden := seedAccount(t, g, user), seedAccount(t, g, user)
+	both, alone, unpriced := seedEquityAsset(t, g, usd), seedEquityAsset(t, g, usd), testutil.LookupAssetID(t, g, "EUR", "fiat")
+	btc, eth := testutil.LookupAssetID(t, g, "BTC", "crypto"), testutil.LookupAssetID(t, g, "ETH", "crypto")
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", user).Delete(&model.Transaction{})
+		g.Where("asset_id IN ? OR source = 'fake'", []int64{both, alone}).Delete(&model.Price{})
+	})
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	trade := func(account, asset int64, on time.Time) {
+		t.Helper()
+		if err := g.Create(&model.Transaction{UserID: user, AccountID: account, AssetID: asset, Amount: decimal.NewFromInt(1),
+			TransactionDate: on, Kind: model.KindTradeLeg, Source: "manual"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	trade(shown.ID, both, now.AddDate(0, 0, -5))
+	trade(hidden.ID, both, now.AddDate(0, -6, 0))
+	trade(hidden.ID, alone, now.AddDate(0, 0, -5))
+	seedPosition(t, g, user, shown.ID, btc, "1")
+	for _, asset := range []int64{btc, eth, unpriced} {
+		seedPosition(t, g, user, hidden.ID, asset, "1")
+	}
+	if err := g.Exec("UPDATE accounts SET is_active = FALSE WHERE id = ?", hidden.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	market := &fakeMarket{broken: map[int64]bool{alone: true}}
+	quotes := &fakeProvider{price: decimal.NewFromInt(7), asOf: now}
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repository.NewPriceRepository(g), quotes).WithHistory(market)
+	svc.SetClock(func() time.Time { return now })
+	got, err := svc.RefreshForUser(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var days int64
+	first := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if err := g.Model(&model.Price{}).Where("asset_id = ? AND as_of >= ?", both, first).Count(&days).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Refreshed != 1 || got.Historical != days || days == 0 || got.HistoryIncomplete || len(got.Skipped) != 0 {
+		t.Errorf("answer %+v, want 1 price and %d days", got, days)
+	}
+	if len(quotes.requested) != 2 {
+		t.Errorf("asked for %d prices, want BTC and ETH once", len(quotes.requested))
+	}
+	if want := []string{"2026-11-01 2026-12-18", "2026-05-01 2026-12-18", "2026-11-01 2026-12-18"}; !slices.Equal(market.asked, want) {
+		t.Errorf("asked for %v, want %v", market.asked, want)
+	}
+}

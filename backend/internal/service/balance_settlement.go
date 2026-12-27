@@ -595,7 +595,7 @@ func Settled(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) (bool, err
 }
 
 func openBalanceBook(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) (*balanceBook, error) {
-	account, err := repository.NewAccountRepository(tx).GetByID(ctx, uid, aid)
+	account, err := repository.NewAccountRepository(tx).GetWithHidden(ctx, uid, aid)
 	if err != nil {
 		return nil, err
 	}

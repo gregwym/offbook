@@ -26,7 +26,7 @@ type Dialog = { kind: 'new' | 'runs' | 'reapply' } | { kind: 'edit' | 'delete'; 
 export function RulesPage() {
   const { rules, loaded, error, fetch, create, update, remove, move, apply, clearError } = useRulesStore()
   const { categories, fetch: fetchCategories } = useCategoriesStore()
-  const { accounts, fetch: fetchAccounts } = useAccountsStore()
+  const { accounts, hidden, fetch: fetchAccounts, fetchHidden } = useAccountsStore()
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const close = () => { setDialog(null); clearError() }
   const [busy, setBusy] = useState(false)
@@ -42,8 +42,9 @@ export function RulesPage() {
     void fetch()
     void fetchCategories()
     void fetchAccounts()
+    void fetchHidden()
     void loadRuns()
-  }, [fetch, fetchCategories, fetchAccounts, loadRuns])
+  }, [fetch, fetchCategories, fetchAccounts, fetchHidden, loadRuns])
 
   const categoryByID = useMemo(() => mapByID(categories), [categories])
   const accountByID = useMemo(() => mapByID(accounts), [accounts])
@@ -132,7 +133,7 @@ export function RulesPage() {
                       {r.match_type} · {r.category_id == null ? 'Category unchanged' : category?.name ?? `#${r.category_id}`}
                     </div>
                     <div className="text-xs text-sub *:block">
-                      {r.account_id && <span>Only in {accountByID.get(r.account_id)?.name ?? 'a deleted account'}</span>}
+                      {r.account_id && <span>Only in {accountByID.get(r.account_id)?.name ?? (hidden?.some((a) => a.id === r.account_id) ? 'a hidden account' : 'a deleted account')}</span>}
                       {(r.amount_min || r.amount_max) && (
                         <span><RuleAmountCondition min={r.amount_min} max={r.amount_max} currency={r.account_id ? accountByID.get(r.account_id)?.currency : undefined} /></span>
                       )}

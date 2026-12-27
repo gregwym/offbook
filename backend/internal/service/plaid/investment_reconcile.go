@@ -39,7 +39,7 @@ func priorHoldings(ctx context.Context, tx *gorm.DB, item *model.PlaidItem) ([]p
 			ORDER BY asset_id, as_of DESC, id DESC
 		) last ON last.source = 'plaid'
 		JOIN assets s ON s.id = last.asset_id
-		WHERE a.user_id = ? AND a.plaid_item_id = ? AND a.is_active AND a.deleted_at IS NULL
+		WHERE a.user_id = ? AND a.plaid_item_id = ? AND a.deleted_at IS NULL
 		  AND a.account_type IN ('investment','crypto')`, item.UserID, item.PlaidItemID).Scan(&previous).Error
 	return previous, err
 }
@@ -106,7 +106,7 @@ func projectEmptyPortfolio(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 		SELECT a.id, a.primary_quote_asset_id
 		FROM accounts a JOIN assets q ON q.id = a.primary_quote_asset_id
 		WHERE a.user_id = ? AND a.plaid_item_id = ? AND a.plaid_account_id = ?
-		  AND a.deleted_at IS NULL AND a.is_active AND a.account_type IN ('investment','crypto')
+		  AND a.deleted_at IS NULL AND a.account_type IN ('investment','crypto')
 		  AND q.kind = 'fiat' AND q.symbol = ?
 		  AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.account_id = a.id AND p.deleted_at IS NULL)
 		  AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = a.id AND t.deleted_at IS NULL)

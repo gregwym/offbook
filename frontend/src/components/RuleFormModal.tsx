@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
-import { listAccounts } from '../api/accounts'
+import { listAccounts, listHiddenAccounts } from '../api/accounts'
 import { previewDraftRule } from '../api/categorizationRules'
 import { listTransactionTags } from '../api/transactions'
 import { MAX_TAG_LENGTH, mergeTags } from '../lib/tags'
 import { describeManualPicks, describeRuleChanges } from '../lib/ruleChanges'
 import { useAuthStore } from '../store/authStore'
-import type { Account } from '../types/account'
+import type { Account, HiddenAccount } from '../types/account'
 import type { TagCount } from '../types/transaction'
 import type { Category } from '../types/category'
 import { CategoryPicker } from './CategoryPicker'
@@ -97,8 +97,9 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
   const [accountID, setAccountID] = useState<number | ''>(rule?.account_id ?? defaults?.account_id ?? '')
   const [accounts, setAccounts] = useState<Account[] | null>(null)
   const [accountsFailed, setAccountsFailed] = useState(false)
-  const loadAccounts = useCallback(() => listAccounts({ limit: 200 })
-    .then(({ items }) => { setAccounts(items); setAccountsFailed(false) })
+  const [hidden, setHidden] = useState<HiddenAccount[]>([])
+  const loadAccounts = useCallback(() => Promise.all([listAccounts({ limit: 200 }), listHiddenAccounts()])
+    .then(([{ items }, put]) => { setAccounts(items); setHidden(put); setAccountsFailed(false) })
     .catch(() => setAccountsFailed(true)), [])
   useEffect(() => { void loadAccounts() }, [loadAccounts])
   const [amountMinText, setAmountMinText] = useState(trimDecimal(rule?.amount_min))
@@ -309,7 +310,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
                 <option key={a.id} value={a.id}>{a.name}</option>
               ))}
               {accountID !== '' && !accounts?.some((a) => a.id === accountID) && (
-                <option value={accountID}>{accounts ? 'Deleted account' : 'The chosen account'}</option>
+                <option value={accountID}>{!accounts ? 'The chosen account' : hidden.some((a) => a.id === accountID) ? 'Hidden account' : 'Deleted account'}</option>
               )}
             </select>
           </Field>

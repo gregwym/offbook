@@ -37,7 +37,7 @@ export const handlers = [
 
   // Categories / accounts / assets
   http.get(`${API}/categories`, () => list(fx.categories)),
-  http.get(`${API}/accounts`, () => list(fx.accounts)),
+  http.get(`${API}/accounts`, ({ request }) => list(new URL(request.url).searchParams.get('is_active') === 'false' ? [] : fx.accounts)),
   http.get(`${API}/accounts/:id`, () => item(fx.account1)),
   http.get(`${API}/imports`, () => list([])),
   http.get(`${API}/accounts/:id/reconciliation`, () => item(fx.reconciliationReport)),

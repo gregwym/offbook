@@ -478,7 +478,7 @@ func WithdrawProviderEvidence(tx *gorm.DB, uid int64, accounts []int64, provider
 }
 
 func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]ActivityEvidence, error) {
-	if _, err := s.fetchOwnedAccount(ctx, uid, aid); err != nil {
+	if _, err := s.shownAccount(ctx, uid, aid); err != nil {
 		return nil, err
 	}
 	b, err := readBook(ctx, s.db, uid, aid, false)
@@ -535,7 +535,7 @@ type EvidenceChoice struct {
 
 func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64, in EvidenceChoice) error {
 	return s.inTx(ctx, func(ts *TransactionService) error {
-		a, err := ts.fetchOwnedAccount(ctx, uid, aid)
+		a, err := ts.accountWithHidden(ctx, uid, aid)
 		if err != nil {
 			return err
 		}

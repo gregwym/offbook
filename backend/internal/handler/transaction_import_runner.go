@@ -135,6 +135,8 @@ func localFileFailure(err error) (string, string) {
 
 func extractionFailure(err error) (code, message, dispatch string) {
 	switch {
+	case errors.Is(err, service.ErrImportAccountHidden):
+		return "account_hidden", "The account was hidden before this file was read completely, so the rest was not sent. Nothing was saved. Choose the file again.", "may_have_sent"
 	case errors.Is(err, ai.ErrUnauthorized):
 		return "unauthorized", "The selected connection rejected its saved key. Ask an administrator to update the connection in Settings. Nothing was saved.", "received"
 	case errors.Is(err, ai.ErrQuota):

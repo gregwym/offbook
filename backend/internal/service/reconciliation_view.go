@@ -619,7 +619,7 @@ func (s *ReconciliationService) AttentionSummaries(ctx context.Context, userID i
 	if len(diffs) == 0 {
 		return out, nil
 	}
-	vesting, err := loadReportedVesting(ctx, s.db, repository.AccountsOf(userID))
+	vesting, err := loadReportedVesting(ctx, s.db, repository.ShownAccounts(userID))
 	if err != nil {
 		return nil, err
 	}

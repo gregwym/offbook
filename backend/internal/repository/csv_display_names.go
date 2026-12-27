@@ -292,7 +292,7 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 }
 
 // DueCSVDisplayGroups returns unresolved template groups whose retry time
-// has passed, oldest first. A row with a local display name still waits for
+// has passed, oldest first, outside hidden accounts. A row with a local display name still waits for
 // the model until ai_name holds its answer.
 func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit int) ([]CSVDisplayGroup, error) {
 	if limit <= 0 {
@@ -311,6 +311,7 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		FROM csv_display_names d
 		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id
 		WHERE t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
+		  AND `+Shown("t.account_id")+`
 		  AND t.description IS NOT NULL AND btrim(t.description) <> ''
 		  AND (d.ai_name IS NULL OR btrim(d.ai_name) = '')
 		GROUP BY d.user_id, d.input_key
@@ -331,8 +332,8 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 // used first, so that the next request writes the same payee the same way.
 func CSVNamesInUse(ctx context.Context, db *gorm.DB, uid int64, limit int) ([]string, error) {
 	var names []string
-	err := db.WithContext(ctx).Raw(`SELECT ai_name FROM csv_display_names
-		WHERE user_id = ? AND btrim(ai_name) <> ''
+	err := db.WithContext(ctx).Raw(`SELECT ai_name FROM csv_display_names d JOIN transactions t ON t.id = d.transaction_id
+		WHERE d.user_id = ? AND btrim(ai_name) <> '' AND `+Shown("t.account_id")+`
 		GROUP BY ai_name ORDER BY count(*) DESC, ai_name LIMIT ?`, uid, limit).Scan(&names).Error
 	return names, err
 }

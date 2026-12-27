@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChartLine, Ellipsis, FileStack, Pencil, Scale, Upload, Wallet, type LucideIcon } from 'lucide-react'
+import { ChartLine, Ellipsis, EyeOff, FileStack, Pencil, Scale, Upload, Wallet, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useOriginState } from '../../lib/origin'
 import { accountReconciliationHref, canUpdateBalance, isBrokerage } from '../../lib/accountActions'
@@ -18,11 +18,12 @@ export type AccountAction = 'trade' | 'balance' | 'import' | 'sources' | 'edit'
 
 // AccountMenu offers what can be done with one account, on its row and on its
 // page. The page shows some of these as buttons and leaves them out here.
-export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect }: {
+export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect, onHide }: {
   account: Account
   shown?: AccountAction[]
   look?: string
   onSelect: (action: AccountAction) => void
+  onHide: () => void
 }) {
   const navigate = useNavigate()
   const state = useOriginState()
@@ -40,6 +41,7 @@ export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect }
         { key: 'reconcile', label: <Line icon={Scale} text="Reconciliation" />, onSelect: () => navigate(accountReconciliationHref(account.id), { state }) },
         ...(account.plaid_item_id ? [item('sources', FileStack, 'Sources')] : []),
         item('edit', Pencil, 'Edit account'),
+        { key: 'hide', label: <Line icon={EyeOff} text="Hide account" />, onSelect: onHide },
       ].filter((i) => !shown.some((s) => s === i.key))}
     />
   )

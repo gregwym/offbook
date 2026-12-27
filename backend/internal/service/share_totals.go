@@ -562,7 +562,7 @@ func (b accountBook) separate(ctx context.Context, tx *gorm.DB, uid, aid int64, 
 		if e == nil {
 			continue
 		}
-		a, err := accounts.GetByID(ctx, uid, aid)
+		a, err := accounts.GetWithHidden(ctx, uid, aid)
 		if err != nil {
 			return err
 		}

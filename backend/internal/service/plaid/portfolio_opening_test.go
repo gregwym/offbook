@@ -207,7 +207,7 @@ func assetID(t *testing.T, db *gorm.DB, symbol string) int64 {
 
 func quantitiesAt(t *testing.T, db *gorm.DB, userID int64, at time.Time) map[int64]string {
 	t.Helper()
-	positions, err := repository.NewDashboardRepository(db).HoldingsAt(t.Context(), repository.AccountsOf(userID), at)
+	positions, err := repository.NewDashboardRepository(db).HoldingsAt(t.Context(), repository.ShownAccounts(userID), at)
 	if err != nil {
 		t.Fatal(err)
 	}

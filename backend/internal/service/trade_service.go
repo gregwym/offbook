@@ -189,7 +189,7 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 // Delete removes both sides of the trade that contains the given entry.
 func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		leg, err := repository.NewTransactionRepository(tx).GetByID(ctx, userID, id)
+		leg, err := repository.NewTransactionRepository(tx).GetWithHidden(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) || err == nil && (leg.Kind != model.KindTradeLeg || leg.TransferPairID == nil) {
 			return ErrTradeNotFound
 		}
@@ -205,7 +205,7 @@ func deleteTrade(ctx context.Context, tx *gorm.DB, leg *model.Transaction) error
 	txns := repository.NewTransactionRepository(tx)
 	legs := []*model.Transaction{leg}
 	if leg.TransferPairID != nil {
-		other, err := txns.GetByID(ctx, leg.UserID, *leg.TransferPairID)
+		other, err := txns.GetWithHidden(ctx, leg.UserID, *leg.TransferPairID)
 		if err == nil {
 			legs = append(legs, other)
 		} else if !errors.Is(err, repository.ErrNotFound) {

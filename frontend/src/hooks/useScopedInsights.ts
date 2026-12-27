@@ -146,7 +146,7 @@ async function ownAccounts(): Promise<{ rows: InsightsAccountRow[]; disconnected
     needs_attention: a.needs_attention,
   }))
   // Not known counts as out of reach: better no forecast than a wrong one.
-  const disconnected = linked ? linked.items.some((it) => it.last_sync_status === 'reauth_required') : items.some((a) => a.plaid_item_id)
+  const disconnected = linked ? linked.items.some((it) => it.last_sync_status === 'reauth_required' && !it.all_hidden) : items.some((a) => a.plaid_item_id)
   return { rows, disconnected }
 }
 

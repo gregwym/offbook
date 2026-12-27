@@ -7,6 +7,7 @@ import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { AccountIcon } from '../components/accounts/AccountIcon'
 import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
+import { HiddenAccounts } from '../components/accounts/HiddenAccounts'
 import { Subtotals } from '../components/accounts/Totals'
 import { AttentionLink } from '../components/AttentionLink'
 import { DetailLink } from '../components/DetailLink'
@@ -41,7 +42,7 @@ type Changes = Map<number, string> | 'loading' | 'failed'
 // that moved lately. A connection shows only when something is wrong with it;
 // the account's own page has the rest (#1098).
 export function AccountsPage() {
-  const { accounts, loaded, error, fetch } = useAccountsStore()
+  const { accounts, hidden, loaded, error, fetch, fetchHidden, setHidden } = useAccountsStore()
   const [dialog, setDialog] = useState<{ action: AccountAction; account: Account } | null>(null)
   // A manual account just created on /accounts/add (#520): confirm it and
   // offer importing its transactions as the next step. Read once from router
@@ -55,17 +56,18 @@ export function AccountsPage() {
   }, [created, location.pathname, navigate])
   const createdAccount = justCreated && accounts.find((a) => a.id === justCreated.id)
 
-  useEffect(() => { void fetch() }, [fetch])
+  useEffect(() => { void fetch(); void fetchHidden() }, [fetch, fetchHidden])
 
   // Linked accounts name their institution through the Plaid item (#655).
   const hasLinked = accounts.some((a) => a.plaid_item_id)
+  const namesInstitutions = hasLinked || !!hidden?.some((a) => a.plaid_item_id)
   const [plaidNames, setPlaidNames] = useState<Map<string, string>>(() => new Map())
   useEffect(() => {
-    if (!hasLinked) return
+    if (!namesInstitutions) return
     listItems()
       .then(({ items }) => setPlaidNames(new Map(items.flatMap((it) => it.institution_name ? [[it.plaid_item_id, it.institution_name]] : []))))
       .catch(() => { /* the label falls back to "Linked bank" */ })
-  }, [hasLinked])
+  }, [namesInstitutions])
 
   const groups = useMemo(() => groupAccounts(accounts), [accounts])
   const summary = useMemo(() => summarizeAccounts(accounts), [accounts])
@@ -114,9 +116,9 @@ export function AccountsPage() {
         <div className="card empty">
           {!loaded ? 'Loading…' : (
             <>
-              <p className="font-semibold text-ink">No accounts yet.</p>
+              <p className="font-semibold text-ink">{hidden?.length ? 'All your accounts are hidden.' : 'No accounts yet.'}</p>
               <p className="mt-1">Connect a bank or add one manually.</p>
-              <Link to="/accounts/add" className="btn btn-primary mt-4"><Plus size={16} /> Add your first account</Link>
+              <Link to="/accounts/add" className="btn btn-primary mt-4"><Plus size={16} /> {hidden?.length ? 'Add account' : 'Add your first account'}</Link>
             </>
           )}
         </div>
@@ -171,6 +173,7 @@ export function AccountsPage() {
                         institution={institutionLabel(a, plaidNames)}
                         changes={changes}
                         onSelect={(action) => setDialog({ action, account: a })}
+                        onHide={() => void setHidden(a.id, true).catch(() => { /* shown above the list */ })}
                       />
                     ))}
                   </div>
@@ -180,6 +183,8 @@ export function AccountsPage() {
           </section>
         </div>
       )}
+
+      {hidden && hidden.length > 0 && <HiddenAccounts accounts={hidden} plaidNames={plaidNames} onShow={(a) => setHidden(a.id, false)} />}
 
       {dialog && (
         <AccountDialog
@@ -196,11 +201,12 @@ export function AccountsPage() {
   )
 }
 
-function AccountRow({ account: a, institution, changes, onSelect }: {
+function AccountRow({ account: a, institution, changes, onSelect, onHide }: {
   account: Account
   institution: string
   changes: Changes
   onSelect: (action: AccountAction) => void
+  onHide: () => void
 }) {
   const known = typeof changes === 'object'
   const change = known && a.balance_complete ? changes.get(a.id) : undefined
@@ -212,7 +218,7 @@ function AccountRow({ account: a, institution, changes, onSelect }: {
     <div role="row" className={`relative border-t border-line py-3 hover:bg-canvas ${ROW}`}>
       <div role="cell" className="flex min-w-0 items-center gap-3">
         <AccountIcon type={a.account_type} />
-        <div className={`min-w-0 ${a.is_active ? '' : 'opacity-60'}`}>
+        <div className="min-w-0">
           <DetailLink
             to={isBrokerage(a) ? accountHoldingsHref(a.id) : accountTransactionsHref(a.id)}
             className="wrap-anywhere font-semibold text-ink after:absolute after:inset-0"
@@ -228,7 +234,6 @@ function AccountRow({ account: a, institution, changes, onSelect }: {
         </div>
       </div>
       <div role="cell" className={`relative z-1 flex flex-wrap items-center gap-1.5 justify-self-start ${needsNotice(a) ? '@max-3xl:col-span-full @max-3xl:row-start-2 @max-3xl:ml-12 @max-3xl:mt-1.5' : '@max-3xl:hidden'}`}>
-        {!a.is_active && <span className="badge">Inactive</span>}
         {a.needs_attention && <AttentionLink account={a} />}
         {syncNeedsNotice(a) && <SyncStatusPill account={a} />}
       </div>
@@ -240,7 +245,7 @@ function AccountRow({ account: a, institution, changes, onSelect }: {
         <div className="text-xs font-normal @3xl:hidden">{moved}</div>
       </div>
       <div role="cell" className="relative z-1 flex justify-end @max-3xl:col-start-3 @max-3xl:row-start-1 @max-3xl:-my-1 @max-3xl:-mr-2.5 @max-3xl:w-10">
-        <AccountMenu account={a} onSelect={onSelect} />
+        <AccountMenu account={a} onSelect={onSelect} onHide={onHide} />
       </div>
     </div>
   )

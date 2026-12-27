@@ -36,7 +36,7 @@ test.describe('update manual account balance', () => {
     await expectInViewport(page, menu)
     // #657: Delete sits in the edit dialog, never beside the other actions.
     await menu.click()
-    await expect(page.getByRole('menuitem')).toHaveText(['Update balance', 'Import transactions', 'Reconciliation', 'Edit account'])
+    await expect(page.getByRole('menuitem')).toHaveText(['Update balance', 'Import transactions', 'Reconciliation', 'Edit account', 'Hide account'])
     for (const item of await page.getByRole('menuitem').all()) await expectInViewport(page, item)
     await page.keyboard.press('Escape')
     await testInfo.attach('accounts-list', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })

@@ -104,6 +104,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
   const [tags, setTags] = useState<TagCount[]>([])
   const [tagsFailed, setTagsFailed] = useState(false)
+  const [accountsRead, setAccountsRead] = useState(false)
   const refreshTags = useCallback(() => {
     void listTransactionTags()
       .then((read) => { setTags(read); setTagsFailed(false) })
@@ -111,7 +112,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
   }, [])
   const loadChoices = useCallback(() => {
     refreshTags()
-    if (!scopedAccount) void fetchAccounts()
+    if (!scopedAccount) void fetchAccounts().then(() => setAccountsRead(useAccountsStore.getState().error === null))
     void fetchCategories()
     void fetchRules()
   }, [fetchAccounts, fetchCategories, fetchRules, refreshTags, scopedAccount])
@@ -122,7 +123,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
     tagsFailed && 'your tags',
   ].filter((name) => typeof name === 'string')
 
-  const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, categories, remembered: filter, apply: setFilter })
+  const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, accountsRead, categories, remembered: filter, apply: setFilter })
   const { focusID } = filters
   const version = scope?.version ?? 0
   const [loadedVersion] = useState(version)

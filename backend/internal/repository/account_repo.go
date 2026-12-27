@@ -10,7 +10,8 @@ import (
 )
 
 // AccountFilter narrows the set of accounts returned by List.
-// Zero values mean "no filter on that dimension".
+// Zero values mean "no filter on that dimension", but for hidden accounts:
+// those are listed only when IsActive is false, and then alone.
 type AccountFilter struct {
 	InstitutionSlug string
 	AccountType     string
@@ -24,18 +25,23 @@ type AccountFilter struct {
 // Holder and full numbers are separate; see AccountIdentity.
 type AccountRepository interface {
 	Create(ctx context.Context, a *model.Account) error
+	// GetByID does not find a hidden account. GetWithHidden does, for what
+	// changes the ledger or the account itself.
 	GetByID(ctx context.Context, userID, id int64) (*model.Account, error)
+	GetWithHidden(ctx context.Context, userID, id int64) (*model.Account, error)
 	List(ctx context.Context, userID int64, f AccountFilter) ([]model.Account, int64, error)
 	Update(ctx context.Context, a *model.Account) error
 	SoftDelete(ctx context.Context, userID, id int64) error
 	// FindByPlaidAccountID looks up a non-deleted account by its Plaid
 	// account_id, scoped to userID. Returns ErrNotFound when no row exists.
-	// Used by the Plaid discovery flow to make sync re-runs idempotent.
+	// Used by the Plaid discovery flow to make sync re-runs idempotent, so it
+	// finds hidden accounts too.
 	FindByPlaidAccountID(ctx context.Context, userID int64, plaidAccountID string) (*model.Account, error)
 	// ListByPlaidItemID returns every non-deleted account belonging to a
 	// Plaid item, scoped to userID. Used by the sync path to reconcile each
 	// account's cash position after a transactions drain — including
-	// accounts that had no transactions in the current window.
+	// accounts that had no transactions in the current window, and hidden
+	// ones, which stay in sync.
 	ListByPlaidItemID(ctx context.Context, userID int64, plaidItemID string) ([]model.Account, error)
 }
 
@@ -56,10 +62,16 @@ func (r *accountRepo) Create(ctx context.Context, a *model.Account) error {
 }
 
 func (r *accountRepo) GetByID(ctx context.Context, userID, id int64) (*model.Account, error) {
+	return r.get(r.db.WithContext(ctx).Where("is_active"), userID, id)
+}
+
+func (r *accountRepo) GetWithHidden(ctx context.Context, userID, id int64) (*model.Account, error) {
+	return r.get(r.db.WithContext(ctx), userID, id)
+}
+
+func (r *accountRepo) get(q *gorm.DB, userID, id int64) (*model.Account, error) {
 	var a model.Account
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
-		First(&a, id).Error; err != nil {
+	if err := q.Where("user_id = ?", userID).First(&a, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -69,15 +81,13 @@ func (r *accountRepo) GetByID(ctx context.Context, userID, id int64) (*model.Acc
 }
 
 func (r *accountRepo) List(ctx context.Context, userID int64, f AccountFilter) ([]model.Account, int64, error) {
-	q := r.db.WithContext(ctx).Model(&model.Account{}).Where("user_id = ?", userID)
+	q := r.db.WithContext(ctx).Model(&model.Account{}).
+		Where("user_id = ? AND is_active = ?", userID, f.IsActive == nil || *f.IsActive)
 	if f.InstitutionSlug != "" {
 		q = q.Where("institution_slug = ?", f.InstitutionSlug)
 	}
 	if f.AccountType != "" {
 		q = q.Where("account_type = ?", f.AccountType)
-	}
-	if f.IsActive != nil {
-		q = q.Where("is_active = ?", *f.IsActive)
 	}
 
 	var total int64

@@ -135,7 +135,7 @@ func (s *CategorizationRuleService) PreviewDraft(ctx context.Context, userID int
 	rules := categorization.Compile(merged)
 
 	out := DraftPreview{Samples: []string{}}
-	rows, err := s.txRepo.ListForCategorizationScope(ctx, userID, repository.CategorizationScopeAll)
+	rows, err := s.txRepo.ListForCategorizationScope(ctx, repository.ShownAccounts(userID), repository.CategorizationScopeAll)
 	if err != nil {
 		return out, fmt.Errorf("scan transactions: %w", err)
 	}

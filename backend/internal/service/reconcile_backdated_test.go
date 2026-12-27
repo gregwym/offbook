@@ -269,7 +269,7 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 // its own user, so the user-wide fold is this one account's.
 func historyAt(t *testing.T, g *gorm.DB, userID, assetID int64, day time.Time) decimal.Decimal {
 	t.Helper()
-	positions, err := repository.NewDashboardRepository(g).HoldingsAt(context.Background(), repository.AccountsOf(userID), day)
+	positions, err := repository.NewDashboardRepository(g).HoldingsAt(context.Background(), repository.ShownAccounts(userID), day)
 	if err != nil {
 		t.Fatalf("holdings at %s: %v", day.Format("2006-01-02"), err)
 	}

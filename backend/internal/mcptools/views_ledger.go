@@ -19,7 +19,7 @@ type accountFilter struct {
 	mcpserver.Page
 	Type        string `json:"account_type,omitempty"`
 	Institution string `json:"institution_slug,omitempty"`
-	Active      *bool  `json:"is_active,omitempty"`
+	Active      *bool  `json:"is_active,omitempty" jsonschema:"false lists the hidden accounts instead, without amounts."`
 }
 
 type positionFilter struct {
@@ -77,9 +77,14 @@ func (src Sources) ledgerViews() []View {
 	return []View{
 		view("accounts", "Your accounts with balances, bank sync status and the last balance report. On a card, open_difference is what the bank reports less the ledger; it waits for this period's statement and is not an error.",
 			func(ctx context.Context, userID int64, in accountFilter) (Result, error) {
-				rows, total, err := src.Accounts.ListResponse(ctx, userID, repository.AccountFilter{
-					AccountType: in.Type, InstitutionSlug: in.Institution, IsActive: in.Active, Limit: in.Size(), Offset: in.Skip(),
-				})
+				f := repository.AccountFilter{
+					AccountType: in.Type, InstitutionSlug: in.Institution, Limit: in.Size(), Offset: in.Skip(),
+				}
+				if in.Active != nil && !*in.Active {
+					rows, total, err := src.Accounts.ListHidden(ctx, userID, f)
+					return Result{Data: rows, Total: &total}, err
+				}
+				rows, total, err := src.Accounts.ListResponse(ctx, userID, f)
 				return Result{Data: rows, Total: &total}, err
 			}),
 		view("account", "One account, with its holdings.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
@@ -105,15 +110,12 @@ func (src Sources) ledgerViews() []View {
 }
 
 func (src Sources) positions(ctx context.Context, userID int64, in positionFilter) (Result, error) {
-	var held []model.Position
-	var err error
-	if in.AccountID == 0 {
-		held, err = src.Positions.ListByUserID(ctx, userID)
-	} else {
-		held, err = src.Positions.ListByAccountID(ctx, userID, int64(in.AccountID))
-	}
+	held, err := src.Positions.ListIn(ctx, repository.ShownAccounts(userID))
 	if err != nil {
 		return Result{}, err
+	}
+	if in.AccountID != 0 {
+		held = slices.DeleteFunc(held, func(p model.Position) bool { return p.AccountID != int64(in.AccountID) })
 	}
 	user, err := src.Users.GetByID(ctx, userID)
 	if err != nil {
