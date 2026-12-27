@@ -3,12 +3,14 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,6 +57,36 @@ func TestReadStatement_ComparisonLeavesTimeToSave(t *testing.T) {
 	}
 	if len(ext.Rows) != 55 || !slices.ContainsFunc(ext.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Code == "repeats_unchecked" }) {
 		t.Errorf("%d rows with notices %q, want all 55 and that they were not compared", len(ext.Rows), notices(ext))
+	}
+}
+
+// The comparison is a request like any other: it is not sent, and the reading
+// ends, when the check before it fails.
+func TestReadStatement_ChecksBeforeTheComparison(t *testing.T) {
+	hidden := errors.New("the account was hidden")
+	for _, fails := range []bool{false, true} {
+		var asked, compared atomic.Int32
+		model := &planstatement.Model{Statement: planstatement.Scattered(), Comparer: func(string) string {
+			compared.Add(1)
+			return `{"repeats":[]}`
+		}}
+		srv := httptest.NewServer(model)
+		t.Cleanup(srv.Close)
+		doc := model.Statement.Document()
+		parts := int32(len(statementParts(doc)))
+		doc.BeforeSend = func(context.Context) error {
+			if asked.Add(1) > parts && fails {
+				return hidden
+			}
+			return nil
+		}
+		ext, err := NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "invented", nil, true).Extract(t.Context(), doc)
+		if asked.Load() != parts+1 {
+			t.Errorf("fails %t: %d checks, want one for each of %d parts and one more", fails, asked.Load(), parts)
+		}
+		if fails && (!errors.Is(err, hidden) || ext != nil || compared.Load() != 0) || !fails && (err != nil || compared.Load() != 1) {
+			t.Errorf("fails %t: err %v, %d comparisons sent", fails, err, compared.Load())
+		}
 	}
 }
 
