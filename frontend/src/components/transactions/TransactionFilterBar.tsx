@@ -29,8 +29,8 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
   const { chips, tag } = filters
   return (
     <div className="space-y-3 p-3.5 md:px-5 md:py-4">
-      <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div className="relative min-w-[11rem] flex-1">
           <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-soft" />
           <input
             type="search"
@@ -41,18 +41,20 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
             className="input w-full pl-9.5 placeholder:text-sm"
           />
         </div>
-        <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Filters${chips.length > 0 ? ` · ${chips.length}` : ''}`} className={`btn min-h-10.75 ${chips.length > 0 ? 'btn-tint' : ''}`}>
-          <SlidersHorizontal size={16} /><span className="max-sm:hidden">Filters</span>{chips.length > 0 && <span className="badge badge-accent">{chips.length}</span>}
-        </button>
-        {!scoped && (
-          <Link to="/rules" className="btn min-h-10.75" aria-label="Rules"><ListChecks size={16} /><span className="max-md:hidden">Rules</span></Link>
-        )}
-        {canSelect && (
-          <button type="button" onClick={onToggleSelecting} aria-pressed={selecting} className={`btn min-h-10.75 shrink-0 ${selecting ? 'btn-tint' : ''}`}>
-            {selecting ? <X size={16} aria-hidden="true" /> : <SquareCheckBig size={16} aria-hidden="true" />}
-            <span>{selecting ? 'Cancel' : 'Select'}</span>
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Filters${chips.length > 0 ? ` · ${chips.length}` : ''}`} className={`btn min-h-10.75 ${chips.length > 0 ? 'btn-tint' : ''}`}>
+            <SlidersHorizontal size={16} /><span className="max-sm:hidden">Filters</span>{chips.length > 0 && <span className="badge badge-accent">{chips.length}</span>}
           </button>
-        )}
+          {!scoped && (
+            <Link to="/rules" className="btn min-h-10.75" aria-label="Rules"><ListChecks size={16} /><span className="max-md:hidden">Rules</span></Link>
+          )}
+          {canSelect && (
+            <button type="button" onClick={onToggleSelecting} aria-pressed={selecting} className={`btn min-h-10.75 shrink-0 px-2.5 sm:px-3.5 ${selecting ? 'btn-tint' : ''}`}>
+              {selecting ? <X size={16} aria-hidden="true" /> : <SquareCheckBig size={16} aria-hidden="true" />}
+              <span>{selecting ? 'Cancel' : 'Select'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {chips.length > 0 && (

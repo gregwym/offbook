@@ -47,11 +47,14 @@ test('filing the only row on page 2 shows the remaining 50', async ({ page }, te
   await pager.getByRole('button', { name: 'Next' }).click()
   await expect(pager).toContainText('Page 2 / 2')
   const pick = page.getByRole('checkbox', { name: /^Select Paged Row \d+$/ })
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
   await expect(pick).toHaveCount(1)
   await pick.check()
   await chooseCategory(page.getByRole('region', { name: 'Bulk actions' }), 'Set category for selected', 'Shopping')
 
   await expect(page.getByText('50 transactions', { exact: true })).toBeVisible()
+  await expect(pick).toHaveCount(0)
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
   await expect(pick).toHaveCount(50)
   // 50 fit on one page: no pager (#702), and we are on that page.
   await expect(pager).toHaveCount(0)

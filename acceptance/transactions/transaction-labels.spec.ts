@@ -290,6 +290,16 @@ async function checkLabels(page: Page, widthName: string, theme: string) {
   // Browsing has no checkboxes and reserves no selection column; Select is offered.
   await expect(table.getByRole('checkbox')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible()
+  const search = page.getByPlaceholder('description or merchant')
+  const placeholderFits = await search.evaluate((el) => {
+    const input = el as HTMLInputElement
+    const ctx = document.createElement('canvas').getContext('2d')!
+    const hint = getComputedStyle(input, '::placeholder')
+    ctx.font = `${hint.fontSize} ${hint.fontFamily}`
+    const cs = getComputedStyle(input)
+    return ctx.measureText(input.placeholder).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) <= input.clientWidth
+  })
+  expect(placeholderFits, `${where}: search placeholder fits beside Select`).toBe(true)
   const firstRowBox = await boxOf(rowByLabel(page, 'QA Cafe Blue'))
   const merchantHeaderBox = await boxOf(table.getByText('Merchant · Date', { exact: true }))
   expect(merchantHeaderBox.x - firstRowBox.x, `${where}: no empty checkbox column before the merchant`).toBeLessThanOrEqual(24)
