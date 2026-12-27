@@ -18,15 +18,17 @@ type LoadedOptions =
 
 export type ReportOptionsHandle = ReportOptionsState & {
   retry: () => void
-  // refresh reloads the options without clearing the page's current data.
+  // refresh reloads the options without clearing the page's current data and
+  // returns the id of this refresh so a caller can wait for that request.
   // Callers that need verified options (the saved reports dialog) wait for
   // refreshing to end and refreshFailed to stay false before using them.
-  refresh: () => void
+  refresh: () => number
   refreshing: boolean
   refreshFailed: boolean
-  // revision rises each time a fresh options response is applied, initial or
-  // refreshed, so callers know when an edit's new values can be checked.
-  revision: number
+  // completedRefresh is the highest refresh id whose response was applied.
+  // Initial loads after a retry also satisfy refreshes that a key change
+  // abandoned. A failed or superseded refresh never advances it.
+  completedRefresh: number
 }
 
 export function useReportOptions(scope: Scope): ReportOptionsHandle {
@@ -34,10 +36,12 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
   const [attempt, setAttempt] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
-  const [revision, setRevision] = useState(0)
+  const [completedRefresh, setCompletedRefresh] = useState(0)
   const [refreshRequest, setRefreshRequest] = useState<{ id: number; key: string } | null>(null)
   // An older response must not overwrite a newer refresh of the same options.
   const requestSeq = useRef(0)
+  const refreshId = useRef(0)
+  const startedRefresh = useRef(0)
   const retry = useCallback(() => {
     setRefreshing(false)
     setRefreshFailed(false)
@@ -45,9 +49,11 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
   }, [])
   const key = `${scope}:${attempt}`
   const refresh = useCallback(() => {
+    const id = ++refreshId.current
     setRefreshing(true)
     setRefreshFailed(false)
-    setRefreshRequest((current) => ({ id: (current?.id ?? 0) + 1, key }))
+    setRefreshRequest({ id, key })
+    return id
   }, [key])
 
   useEffect(() => {
@@ -57,7 +63,7 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
       (data) => {
         if (cancelled || seq !== requestSeq.current) return
         setLoaded({ key, state: 'ready', data })
-        setRevision((n) => n + 1)
+        setCompletedRefresh((current) => Math.max(current, startedRefresh.current))
       },
       () => { if (!cancelled && seq === requestSeq.current) setLoaded({ key, state: 'error' }) },
     )
@@ -68,11 +74,12 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
     if (!refreshRequest || refreshRequest.key !== key) return
     let cancelled = false
     const seq = ++requestSeq.current
+    startedRefresh.current = refreshRequest.id
     getReportOptions(scope).then(
       (data) => {
         if (cancelled || seq !== requestSeq.current) return
         setLoaded({ key, state: 'ready', data })
-        setRevision((n) => n + 1)
+        setCompletedRefresh(refreshRequest.id)
         setRefreshing(false)
         setRefreshFailed(false)
       },
@@ -92,7 +99,7 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
     : loaded.state === 'ready'
       ? { state: 'ready', data: loaded.data }
       : { state: 'error' }
-  return { ...base, retry, refresh, refreshing, refreshFailed, revision }
+  return { ...base, retry, refresh, refreshing, refreshFailed, completedRefresh }
 }
 
 export type ReportSummaryState = {

@@ -103,10 +103,10 @@ function ReportsView({ scope, userId, params, setParams }: {
   // Bumped after a transaction is edited in a drill-down so the summary and
   // the open detail list reload with the ledger's new figures.
   const [version, setVersion] = useState(0)
-  // Options revision required before edited values (a newly used category or
-  // tag) are checked against fresh options. Until then the edit's choices
-  // stay in the address, chips and requests instead of being dropped as stale.
-  const [optionsAfterEdit, setOptionsAfterEdit] = useState<number | null>(null)
+  // Refresh id started after an edit. Edited values (a newly used category or
+  // tag) are checked against options once that refresh answers, not by an
+  // earlier refresh that may have been in flight while the edit saved.
+  const [optionsRefresh, setOptionsRefresh] = useState<number | null>(null)
   // Bumped when a saved view is opened so chart selections start fresh.
   const [viewEpoch, setViewEpoch] = useState(0)
 
@@ -140,7 +140,7 @@ function ReportsView({ scope, userId, params, setParams }: {
   const addressHasFilters = !recent && hasAddressView && filterCount(baseView.filters) > 0
   const pendingOptions = recentPending || (addressHasFilters && options == null)
   const resolved = !pendingOptions
-  const awaitingEditedOptions = optionsAfterEdit != null && optionsResult.revision < optionsAfterEdit
+  const awaitingEditedOptions = optionsRefresh != null && optionsResult.completedRefresh < optionsRefresh
   const view = options && !awaitingEditedOptions
     ? { ...baseView, filters: sanitizeFilters(baseView.filters, scope, options) }
     : baseView
@@ -283,7 +283,7 @@ function ReportsView({ scope, userId, params, setParams }: {
 
       {optionsResult.state === 'error' && <LoadFailed what="report filters" retry={optionsResult.retry} />}
       {awaitingEditedOptions && optionsResult.refreshFailed && (
-        <LoadFailed what="report filters" retry={optionsResult.refresh} />
+        <LoadFailed what="report filters" retry={() => setOptionsRefresh(optionsResult.refresh())} />
       )}
 
       {period && (
@@ -348,8 +348,7 @@ function ReportsView({ scope, userId, params, setParams }: {
           version={version}
           onChanged={() => {
             setVersion((n) => n + 1)
-            setOptionsAfterEdit(optionsResult.revision + 1)
-            optionsResult.refresh()
+            setOptionsRefresh(optionsResult.refresh())
           }}
           onFilterTag={(tag) => update((now) => writeReportFilters(now, { ...view.filters, tag }, scope))}
         />

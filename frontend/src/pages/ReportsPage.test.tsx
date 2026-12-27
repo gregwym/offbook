@@ -1884,6 +1884,94 @@ describe('ReportsPage transactions and corrections', () => {
     expect(h.patchCalls).toHaveLength(2)
   })
 
+  it('keeps a newly saved tag when the category options refresh returns during the tag save', async () => {
+    const h = editTagSetup()
+    let releaseCategoryOptions!: () => void
+    const categoryOptionsGate = new Promise<void>((resolve) => { releaseCategoryOptions = resolve })
+    let releaseTagOptions!: () => void
+    const tagOptionsGate = new Promise<void>((resolve) => { releaseTagOptions = resolve })
+    let releaseTagPatch!: () => void
+    const tagPatchGate = new Promise<void>((resolve) => { releaseTagPatch = resolve })
+    let tagPatchStarted = false
+    let categoryOptionsResolved = false
+    let optionCalls = 0
+    server.use(
+      http.patch('*/transactions/101', async ({ request }) => {
+        const body = await request.json() as { category_id?: number; tags?: string[] }
+        h.patchCalls.push({ id: 101, body })
+        if (body.category_id != null) h.state.moved = true
+        if (body.tags) {
+          tagPatchStarted = true
+          await tagPatchGate
+          h.state.tagged = body.tags.includes('newtag')
+        }
+        return item({ id: 101 })
+      }),
+      http.get('*/reports/options', async () => {
+        optionCalls++
+        if (optionCalls === 1) return item(h.optionsFor())
+        if (optionCalls === 2) {
+          await categoryOptionsGate
+          const options = h.optionsFor()
+          categoryOptionsResolved = true
+          return item(options)
+        }
+        if (optionCalls === 3) await tagOptionsGate
+        return item(h.optionsFor())
+      }),
+    )
+    const router = createMemoryRouter([
+      { element: <ReportsLayout />, children: [{ path: '/reports', element: <ReportsPage /> }] },
+    ], { initialEntries: ['/reports?tab=spending'] })
+    render(<RouterProvider router={router} />)
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const drawer = await openEditTagDrawer(report)
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Fresh Farm' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Dining' }))
+    await waitFor(() => expect(h.patchCalls).toHaveLength(1))
+    await waitFor(() => expect(optionCalls).toBe(2))
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Edit details for Fresh Farm' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Edit details' })
+    fireEvent.change(within(editDialog).getByLabelText('New tag'), { target: { value: 'newtag' } })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Add' }))
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(tagPatchStarted).toBe(true))
+
+    // The category refresh answers while the tag PATCH is still in flight.
+    await act(async () => { releaseCategoryOptions() })
+    await waitFor(() => expect(categoryOptionsResolved).toBe(true))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(screen.getByRole('dialog', { name: 'Edit details' })).toBeVisible()
+
+    // Now the tag save finishes and starts its own options refresh, which stays loading.
+    await act(async () => { releaseTagPatch() })
+    await waitFor(() => expect(h.patchCalls).toHaveLength(2))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit details' })).toBeNull())
+    await waitFor(() => expect(optionCalls).toBe(3))
+    const tagButton = await within(drawer).findByRole('button', { name: 'Show transactions tagged newtag' })
+    fireEvent.click(tagButton)
+
+    expect(await screen.findByText('Tag · newtag')).toBeVisible()
+    expect(router.state.location.search).toContain('tag=newtag')
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag'))
+    const filtered = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(filtered).getByRole('button', { name: 'Dining $240.00 in spending' })).toBeInTheDocument())
+    expect(filtered).not.toHaveTextContent('$560.00')
+    fireEvent.click(within(filtered).getByRole('button', { name: 'Dining $240.00 in spending' }))
+    fireEvent.click(within(within(filtered).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Dining' })
+    expect(detailDialog).toHaveTextContent('1 transaction')
+    expect(detailDialog).toHaveTextContent('$240.00')
+    expect(h.detailQueries.at(-1)?.get('tag')).toBe('newtag')
+
+    await act(async () => { releaseTagOptions() })
+    expect(screen.getByText('Tag · newtag')).toBeVisible()
+    expect(router.state.location.search).toContain('tag=newtag')
+    expect(h.patchCalls).toHaveLength(2)
+  })
+
   it('keeps a valid filter and new tag when the options refresh fails, retries, and clears to the full total', async () => {
     const h = editTagSetup()
     let optionCalls = 0
