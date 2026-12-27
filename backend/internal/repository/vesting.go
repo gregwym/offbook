@@ -28,6 +28,8 @@ type VestingTimeline struct {
 	// sources lists the current reports that map to a target asset, each with
 	// its own evidence.
 	sources map[VestingKey][]vestingSource
+	// entries are the openings and adjustments that a report wrote.
+	entries map[VestingKey][]entryFromReport
 }
 
 // vestingSource is a reported quantity with the evidence that covers it.
@@ -46,6 +48,11 @@ type VestingSplit struct {
 	State            string
 	Reason           string
 	Tracked          bool
+	// assumed marks a split without evidence for this very total: nothing was
+	// reported yet, only for another number of units, or without what is vested.
+	assumed bool
+	// mismatch says that the newest statement has another total.
+	mismatch string
 }
 
 // Incomplete reports whether some units have unknown vesting.
@@ -183,8 +190,8 @@ func joinVestingReasons(a, b string) string {
 }
 
 // ApplyVesting splits a reported total quantity at an instant using evidence
-// learned at or before that instant. It never backfills a past day from later
-// evidence and never derives vesting from prices, totals or row order.
+// learned at or before that instant. It never derives vesting from prices,
+// totals or row order. Units of the ledger go through VestingTimeline.Split.
 func ApplyVesting(total decimal.Decimal, stockPlan bool, records []model.HoldingVestingEvidence, at time.Time) VestingSplit {
 	if stmt := latestStatementRecord(records, at); stmt != nil {
 		plaid := withoutStatementRecords(records)
@@ -195,12 +202,12 @@ func ApplyVesting(total decimal.Decimal, stockPlan bool, records []model.Holding
 			base := applyPlaidVesting(total, stockPlan, plaid, at)
 			reason := statementMismatchReason(*stmt, total)
 			if base.Tracked {
-				base.Reason = joinVestingReasons(base.Reason, reason)
+				base.Reason, base.mismatch = joinVestingReasons(base.Reason, reason), reason
 				return base
 			}
 			return VestingSplit{
 				CountedQuantity: total, UnvestedQuantity: decimal.Zero, UnknownQuantity: decimal.Zero,
-				State: model.VestingComplete, Reason: reason, Tracked: true,
+				State: model.VestingComplete, Reason: reason, Tracked: true, assumed: true, mismatch: reason,
 			}
 		}
 		// A complete bank report learned after the statement is newer evidence.
@@ -233,10 +240,12 @@ func applyPlaidVesting(total decimal.Decimal, stockPlan bool, records []model.Ho
 		if total.IsZero() {
 			return VestingSplit{Tracked: true, State: model.VestingComplete}
 		}
+		split := OrdinaryVesting(total)
 		if stockPlan {
-			return unknownSplit(total, "No vesting report yet")
+			split = unknownSplit(total, "No vesting report yet")
 		}
-		return OrdinaryVesting(total)
+		split.assumed = true
+		return split
 	}
 	if total.IsZero() {
 		return VestingSplit{Tracked: true, State: model.VestingComplete}
@@ -274,11 +283,12 @@ func applyPlaidVesting(total decimal.Decimal, stockPlan bool, records []model.Ho
 		}
 		return VestingSplit{
 			CountedQuantity: vested, UnvestedQuantity: unvested, UnknownQuantity: unknown,
-			State: state, Reason: latest.Reason, Tracked: true,
+			State: state, Reason: latest.Reason, Tracked: true, assumed: state == model.VestingUnknown,
 		}
 	}
 	// Missing or changed in this report: keep only a previous complete report
 	// for this same total as a known vested part, and mark the rest unknown.
+	describes := latest.Quantity != nil && latest.Quantity.Equal(total)
 	for i := len(records) - 1; i >= 0; i-- {
 		r := &records[i]
 		if r.AsOf.After(latest.AsOf) || r.State != model.VestingComplete || r.Quantity == nil || !r.Quantity.Equal(total) || r.VestedQuantity == nil {
@@ -298,18 +308,20 @@ func applyPlaidVesting(total decimal.Decimal, stockPlan bool, records []model.Ho
 		}
 		return VestingSplit{
 			CountedQuantity: vested, UnknownQuantity: total.Sub(vested), State: state,
-			Reason: reason, Tracked: true,
+			Reason: reason, Tracked: true, assumed: !describes,
 		}
 	}
 	reason := latest.Reason
 	if reason == "" {
-		if latest.Quantity != nil && !latest.Quantity.Equal(total) {
+		if latest.Quantity != nil && !describes {
 			reason = "Quantity changed since the last vesting report"
 		} else {
 			reason = "Vesting details are unknown for this report"
 		}
 	}
-	return unknownSplit(total, reason)
+	split := unknownSplit(total, reason)
+	split.assumed = true
+	return split
 }
 
 func unknownSplit(total decimal.Decimal, reason string) VestingSplit {
@@ -335,10 +347,19 @@ func (t VestingTimeline) Tracked(accountID, assetID int64, mapped bool) bool {
 // sum of the current reports that map to the asset, so each is split by its own
 // evidence before they add up. Choosing a mapping today therefore never
 // changes a closed day.
+//
+// The bank's total has the awards in it, the ledger often has not, and before
+// the first report there is no evidence at all. Units of the ledger that no
+// evidence describes are owned, except for the awards still in the ledger. A
+// report that leaves out what is vested puts no other units in doubt either.
 func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, stockPlan bool, at time.Time, mapped bool) VestingSplit {
 	key := VestingKey{AccountID: accountID, AssetID: assetID}
 	if !mapped {
-		return ApplyVesting(total, stockPlan, t.Records[key], at)
+		split := ApplyVesting(total, stockPlan, t.Records[key], at)
+		if !split.assumed {
+			return split
+		}
+		return t.ownedInLedger(split, total, key, stockPlan, at)
 	}
 	var sum VestingSplit
 	partial := false
@@ -394,6 +415,64 @@ func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, 
 	return base
 }
 
+// ownedInLedger replaces an assumed split of ledger units.
+func (t VestingTimeline) ownedInLedger(assumed VestingSplit, total decimal.Decimal, key VestingKey, stockPlan bool, at time.Time) VestingSplit {
+	awards, unknown := t.AwardsInLedger(key.AccountID, key.AssetID, stockPlan, at)
+	awards = decimal.Max(decimal.Zero, decimal.Min(awards, total))
+	if awards.IsZero() && assumed.CountedQuantity.Equal(total) {
+		return assumed
+	}
+	split := VestingSplit{CountedQuantity: total.Sub(awards), State: model.VestingComplete, Reason: assumed.mismatch, Tracked: true}
+	if unknown == "" || awards.IsZero() {
+		split.UnvestedQuantity = awards
+		return split
+	}
+	split.UnknownQuantity, split.State, split.Reason = awards, model.VestingPartial, joinVestingReasons(unknown, assumed.mismatch)
+	if split.CountedQuantity.IsZero() {
+		split.State = model.VestingUnknown
+	}
+	return split
+}
+
+// AwardsInLedger is how many units that are not owned the ledger holds at an
+// instant, and why it is unknown whether they are, if it is. Only an opening or
+// adjustment from a report that includes awards puts them there: units that
+// were released, bought or sold are owned. Awards leave as they vest, so there
+// are never more of them than any report since then has shown. An opening is
+// part of every day of the ledger, also of those before its report.
+func (t VestingTimeline) AwardsInLedger(accountID, assetID int64, stockPlan bool, at time.Time) (held decimal.Decimal, unknown string) {
+	key := VestingKey{AccountID: accountID, AssetID: assetID}
+	records := t.Records[key]
+	vestThrough := func(until time.Time) {
+		for ; len(records) > 0 && !records[0].AsOf.After(until); records = records[1:] {
+			if r := records[0]; r.State == model.VestingComplete && r.Quantity != nil && r.VestedQuantity != nil {
+				held, unknown = decimal.Min(held, r.Quantity.Sub(*r.VestedQuantity)), ""
+			}
+		}
+	}
+	for _, e := range t.entries[key] {
+		if e.AsOf.After(at) {
+			if e.Kind != model.KindOpeningBalance {
+				continue
+			}
+			vestThrough(at)
+		} else {
+			vestThrough(e.AsOf)
+		}
+		split := ApplyVesting(e.Observed, stockPlan, t.Records[key], e.AsOf)
+		if split.assumed && e.Source != "plaid" {
+			split = OrdinaryVesting(e.Observed) // A statement lists its awards apart (ADR 0057).
+		}
+		held = decimal.Min(e.Observed.Sub(split.CountedQuantity), held.Add(decimal.Max(e.Amount, decimal.Zero)))
+		unknown = ""
+		if split.Incomplete() {
+			unknown = split.Reason
+		}
+	}
+	vestThrough(at)
+	return held, unknown
+}
+
 // mappedPlaidCompleteAfter reports whether bank reports newer than a statement
 // cover as much as the statement does. The statement covers the whole asset, so
 // every current source needs its own newer complete report.
@@ -403,11 +482,31 @@ func mappedPlaidCompleteAfter(sources []vestingSource, at time.Time, after time.
 	})
 }
 
+// entryFromReport is an opening or adjustment beside the report it came from.
+type entryFromReport struct {
+	AccountID, AssetID int64
+	Kind, Source       string // of the entry, and of the report
+	Amount, Observed   decimal.Decimal
+	AsOf               time.Time
+}
+
+// entriesFromReports lists the entries that a report put in the ledger of an
+// investment account, oldest report first.
+func entriesFromReports(ctx context.Context, db *gorm.DB, accounts AccountSet) ([]entryFromReport, error) {
+	condition, value := accounts.where("t.user_id", "t.account_id")
+	var out []entryFromReport
+	err := db.WithContext(ctx).Raw(`SELECT t.account_id, t.asset_id, t.kind, o.source, t.amount, o.observed_quantity AS observed, o.as_of
+ FROM transactions t JOIN account_balance_observations o ON o.id = t.caused_by_observation_id AND o.asset_id = t.asset_id
+ JOIN accounts a ON a.id = t.account_id AND a.account_type IN ('investment','crypto')
+ WHERE `+condition+` AND t.deleted_at IS NULL AND t.kind IN ('opening_balance','adjustment') ORDER BY o.as_of, t.id`, value).Scan(&out).Error
+	return out, err
+}
+
 // LoadVestingTimeline reads the vesting evidence of the accounts in the set.
 func LoadVestingTimeline(ctx context.Context, db *gorm.DB, accounts AccountSet) (VestingTimeline, error) {
 	out := VestingTimeline{
 		Records: map[VestingKey][]model.HoldingVestingEvidence{}, StockPlan: map[int64]bool{},
-		sources: map[VestingKey][]vestingSource{},
+		sources: map[VestingKey][]vestingSource{}, entries: map[VestingKey][]entryFromReport{},
 	}
 	if db == nil {
 		return out, nil
@@ -457,6 +556,14 @@ func LoadVestingTimeline(ctx context.Context, db *gorm.DB, accounts AccountSet) 
 		}
 		target := VestingKey{AccountID: link.AccountID, AssetID: *link.TargetID}
 		out.sources[target] = append(out.sources[target], source)
+	}
+	entries, err := entriesFromReports(ctx, db, accounts)
+	if err != nil {
+		return out, err
+	}
+	for _, e := range entries {
+		key := VestingKey{AccountID: e.AccountID, AssetID: e.AssetID}
+		out.entries[key] = append(out.entries[key], e)
 	}
 	return out, nil
 }
