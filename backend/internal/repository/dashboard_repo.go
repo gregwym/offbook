@@ -43,7 +43,7 @@ type CategorySpendItem struct {
 	Complete   bool
 	CategoryID *int64
 	Name       string // "Uncategorized" when CategoryID is nil
-	Color      string // empty string when not set
+	Color      string // explicit or default category hex; empty for Uncategorized
 	Amount     decimal.Decimal
 }
 

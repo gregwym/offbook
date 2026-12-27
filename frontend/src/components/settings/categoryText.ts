@@ -2,8 +2,8 @@ import type { Category, CategoryUsage } from '../../types/category'
 
 // CategoriesSection manages the instance-wide shared catalog. Every member
 // can read and select from it; only an instance administrator sees and can use
-// create, rename/move and merge/delete controls. The server enforces the same
-// permission on every write.
+// create, rename/move, restyle (icon and color) and merge/delete controls. The
+// server enforces the same permission on every write.
 export function categoryPath(c: Category, byID: Map<number, Category>): string {
   if (c.parent_id != null) {
     const p = byID.get(c.parent_id)

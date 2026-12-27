@@ -59,9 +59,11 @@ func (h *CategoryHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"data": cat})
 }
 
-// Rename handles PATCH /categories/:id: rename and/or move a shared category.
-// Body: {"name"?: string, "parent_id"?: number|null}. Omitted parent_id leaves
-// the hierarchy alone; null moves the category to the top level.
+// Rename handles PATCH /categories/:id: rename, move and/or restyle a shared
+// category. Body: {"name"?: string, "parent_id"?: number|null, "icon"?: string|null,
+// "color"?: string|null}. Omitted fields leave the category's current values
+// alone; null parent_id moves it to the top level; null or "" icon/color
+// clears the choice back to the default Tag / stable ID color.
 func (h *CategoryHandler) Rename(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -71,6 +73,8 @@ func (h *CategoryHandler) Rename(c *gin.Context) {
 	var req struct {
 		Name     *string         `json:"name"`
 		ParentID json.RawMessage `json:"parent_id"`
+		Icon     json.RawMessage `json:"icon"`
+		Color    json.RawMessage `json:"color"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
@@ -89,8 +93,30 @@ func (h *CategoryHandler) Rename(c *gin.Context) {
 			in.ParentID = &parentID
 		}
 	}
-	if in.Name == nil && !in.SetParent {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "provide name or parent_id", "code": "INVALID_REQUEST"})
+	if len(req.Icon) > 0 {
+		in.SetIcon = true
+		if raw := strings.TrimSpace(string(req.Icon)); raw != "null" {
+			var icon string
+			if err := json.Unmarshal(req.Icon, &icon); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "icon must be a built-in icon id or null", "code": "INVALID_ICON"})
+				return
+			}
+			in.Icon = &icon
+		}
+	}
+	if len(req.Color) > 0 {
+		in.SetColor = true
+		if raw := strings.TrimSpace(string(req.Color)); raw != "null" {
+			var color string
+			if err := json.Unmarshal(req.Color, &color); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "color must be a #RRGGBB hex color or null", "code": "INVALID_COLOR"})
+				return
+			}
+			in.Color = &color
+		}
+	}
+	if in.Name == nil && !in.SetParent && !in.SetIcon && !in.SetColor {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provide name, parent_id, icon or color", "code": "INVALID_REQUEST"})
 		return
 	}
 	cat, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
@@ -158,6 +184,10 @@ func writeCategoryError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CATEGORY_NAME_TAKEN"})
 	case errors.Is(err, service.ErrInvalidReplacement):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REPLACEMENT"})
+	case errors.Is(err, service.ErrInvalidCategoryIcon):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ICON"})
+	case errors.Is(err, service.ErrInvalidCategoryColor):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_COLOR"})
 	case errors.Is(err, service.ErrCategoryAdminRequired):
 		c.JSON(http.StatusForbidden, gin.H{"error": "Only an instance administrator can manage categories.", "code": "CATEGORY_ADMIN_REQUIRED"})
 	case errors.Is(err, service.ErrCategoryRoleProtected):

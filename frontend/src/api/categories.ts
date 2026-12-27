@@ -12,7 +12,9 @@ export async function createCategory(input: { name: string; parent_id?: number |
   return res.data.data
 }
 
-export async function updateCategory(id: number, input: { name?: string; parent_id?: number | null }): Promise<Category> {
+export type CategoryPatch = { name?: string; parent_id?: number | null; icon?: string | null; color?: string | null }
+
+export async function updateCategory(id: number, input: CategoryPatch): Promise<Category> {
   const res = await apiClient.patch<ApiItem<Category>>(`/categories/${id}`, input)
   return res.data.data
 }

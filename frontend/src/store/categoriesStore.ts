@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { createCategory, deleteCategory, listCategories, renameCategory, updateCategory } from '../api/categories'
+import { createCategory, deleteCategory, listCategories, renameCategory, updateCategory, type CategoryPatch } from '../api/categories'
 import type { Category, CategoryUsage } from '../types/category'
 
 type State = {
@@ -11,7 +11,7 @@ type State = {
   // create/update/rename write through the API and update the cached list, so
   // every category picker sees the shared catalog change without a reload.
   create: (input: { name: string; parent_id?: number | null }) => Promise<Category>
-  update: (id: number, input: { name?: string; parent_id?: number | null }) => Promise<Category>
+  update: (id: number, input: CategoryPatch) => Promise<Category>
   rename: (id: number, name: string) => Promise<Category>
   // remove deletes or merges a category (#575), then reloads the list:
   // subcategories may have moved under the replacement.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -24,7 +25,45 @@ var (
 	ErrCategoryRoleProtected = inputError("this category has an accounting role, so it can be renamed but not deleted or moved")
 	ErrCategoryNotFound      = inputError("category not found")
 	ErrInvalidReplacement    = inputError("pick another existing category, or Uncategorized")
+	ErrInvalidCategoryIcon   = inputError("icon must be one of the built-in category icons")
+	ErrInvalidCategoryColor  = inputError("color must be a #RRGGBB hex color")
 )
+
+// categoryIcons mirrors the local icon set rendered by the frontend. Only
+// these identifiers may be stored; rendering never trusts arbitrary names.
+var categoryIcons = map[string]struct{}{
+	"arrow-down-to-line": {}, "arrow-left-right": {}, "arrow-up-from-line": {},
+	"building": {}, "car": {}, "coins": {}, "dollar-sign": {}, "film": {},
+	"fuel": {}, "gift": {}, "graduation-cap": {}, "heart-pulse": {}, "home": {},
+	"percent": {}, "plane": {}, "receipt": {}, "repeat": {}, "scale": {},
+	"shield": {}, "shirt": {}, "shopping-bag": {}, "shopping-cart": {},
+	"sparkles": {}, "trending-up": {}, "utensils": {}, "zap": {},
+}
+
+var categoryColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func normalizeCategoryIcon(raw string) (string, error) {
+	icon := strings.TrimSpace(raw)
+	if icon == "" {
+		return "", nil
+	}
+	if _, ok := categoryIcons[icon]; !ok {
+		return "", ErrInvalidCategoryIcon
+	}
+	return icon, nil
+}
+
+func normalizeCategoryColor(raw string) (*string, error) {
+	color := strings.TrimSpace(raw)
+	if color == "" {
+		return nil, nil
+	}
+	if !categoryColorPattern.MatchString(color) {
+		return nil, ErrInvalidCategoryColor
+	}
+	color = strings.ToUpper(color)
+	return &color, nil
+}
 
 // CategoryService serves the single instance-wide shared category catalog.
 // Every authenticated user may read it and select its categories for their
@@ -48,11 +87,17 @@ type CreateCategoryInput struct {
 
 // UpdateCategoryInput patches a shared category. Name changes the display
 // label (slug stays stable); SetParent + ParentID moves it, with a nil
-// ParentID moving it to the top level.
+// ParentID moving it to the top level. SetIcon/SetColor change appearance:
+// a nil pointer (or empty string) clears it back to the default Tag icon or
+// stable ID-based color, while an unset flag leaves the stored value alone.
 type UpdateCategoryInput struct {
 	Name      *string
 	SetParent bool
 	ParentID  *int64
+	SetIcon   bool
+	Icon      *string
+	SetColor  bool
+	Color     *string
 }
 
 func (s *CategoryService) requireAdmin(ctx context.Context, userID int64) error {
@@ -114,7 +159,7 @@ func (s *CategoryService) Rename(ctx context.Context, actorID, id int64, name st
 	return s.Update(ctx, actorID, id, UpdateCategoryInput{Name: &name})
 }
 
-// Update renames and/or moves a shared category.
+// Update renames, moves and/or restyles a shared category.
 func (s *CategoryService) Update(ctx context.Context, actorID, id int64, in UpdateCategoryInput) (*model.Category, error) {
 	var c model.Category
 	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all CategoryCatalog) (err error) {
@@ -128,7 +173,40 @@ func (s *CategoryService) Update(ctx context.Context, actorID, id int64, in Upda
 		if c.Name, err = all.CheckUpdate(id, c.Name, c.ParentID); err != nil {
 			return err
 		}
-		return repo.Update(ctx, id, c.Name, c.ParentID)
+		change := repository.CategoryUpdate{Name: c.Name, ParentID: c.ParentID}
+		if in.SetIcon {
+			raw := ""
+			if in.Icon != nil {
+				raw = *in.Icon
+			}
+			icon, err := normalizeCategoryIcon(raw)
+			if err != nil {
+				return err
+			}
+			if icon == "" {
+				c.Icon = nil
+			} else {
+				c.Icon = &icon
+			}
+			change.SetIcon, change.Icon = true, c.Icon
+		}
+		if in.SetColor {
+			raw := ""
+			if in.Color != nil {
+				raw = *in.Color
+			}
+			color, err := normalizeCategoryColor(raw)
+			if err != nil {
+				return err
+			}
+			c.Color = color
+			change.SetColor, change.Color = true, color
+		}
+		if err := repo.Update(ctx, id, change); err != nil {
+			return err
+		}
+		model.FillCategoryDisplayColor(&c)
+		return nil
 	})
 	if err != nil {
 		return nil, err

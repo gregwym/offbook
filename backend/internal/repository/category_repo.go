@@ -24,9 +24,10 @@ type CategoryRepository interface {
 	// name) already uses this name, ignoring exceptID when non-zero.
 	NameTaken(ctx context.Context, parentID *int64, name string, exceptID int64) (bool, error)
 	Create(ctx context.Context, c *model.Category) error
-	// Update sets name, parent and updated_at atomically and invalidates
-	// cached global category suggestions that referenced the changed rows.
-	Update(ctx context.Context, id int64, name string, parentID *int64) error
+	// Update sets name, parent and updated_at atomically and, when the
+	// appearance flags are set, icon and/or color. Unset appearance fields
+	// are left untouched so older partial callers keep saved choices.
+	Update(ctx context.Context, id int64, in CategoryUpdate) error
 	// Usage counts one owner's references to a category. Internal calls use
 	// this so another user's ledger never leaks into per-user feature data.
 	Usage(ctx context.Context, userID, id int64) (CategoryUsage, error)
@@ -38,6 +39,18 @@ type CategoryRepository interface {
 	// across all owners and households, then soft-deletes from. Callers run it
 	// inside a db.Transaction; see CategoryService.Delete.
 	Reassign(ctx context.Context, from, to *model.Category) (CategoryUsage, error)
+}
+
+// CategoryUpdate is the persisted part of one category change. SetIcon and
+// SetColor distinguish "leave as is" from "clear": a nil Icon or Color with
+// its flag set stores NULL.
+type CategoryUpdate struct {
+	Name     string
+	ParentID *int64
+	SetIcon  bool
+	Icon     *string
+	SetColor bool
+	Color    *string
 }
 
 // CategoryUsage is what references a category: live transactions and split
@@ -73,6 +86,7 @@ func (r *categoryRepo) GetVisible(ctx context.Context, _ *int64, id int64) (*mod
 		}
 		return nil, err
 	}
+	model.FillCategoryDisplayColor(&c)
 	return &c, nil
 }
 
@@ -80,6 +94,9 @@ func (r *categoryRepo) List(ctx context.Context, _ int64) ([]model.Category, err
 	var out []model.Category
 	if err := r.db.WithContext(ctx).Order("name ASC, id ASC").Find(&out).Error; err != nil {
 		return nil, err
+	}
+	for i := range out {
+		model.FillCategoryDisplayColor(&out[i])
 	}
 	return out, nil
 }
@@ -105,13 +122,39 @@ func (r *categoryRepo) NameTaken(ctx context.Context, parentID *int64, name stri
 }
 
 func (r *categoryRepo) Create(ctx context.Context, c *model.Category) error {
-	return r.db.WithContext(ctx).Create(c).Error
+	db := r.db.WithContext(ctx)
+	if c.Color == nil || *c.Color == "" {
+		// Take the ID from the table's sequence first so the default color is
+		// stored by the INSERT itself. A second UPDATE would add another row
+		// change to an open undo receipt.
+		if err := db.Raw("SELECT nextval(pg_get_serial_sequence('categories', 'id'))").Scan(&c.ID).Error; err != nil {
+			return err
+		}
+		color := model.DefaultCategoryColor(c.ID)
+		c.Color = &color
+	}
+	return db.Create(c).Error
 }
 
-func (r *categoryRepo) Update(ctx context.Context, id int64, name string, parentID *int64) error {
+func (r *categoryRepo) Update(ctx context.Context, id int64, in CategoryUpdate) error {
+	updates := map[string]any{"name": in.Name, "parent_id": in.ParentID, "updated_at": gorm.Expr("now()")}
+	if in.SetIcon {
+		var icon any
+		if in.Icon != nil {
+			icon = *in.Icon
+		}
+		updates["icon"] = icon
+	}
+	if in.SetColor {
+		var color any
+		if in.Color != nil {
+			color = *in.Color
+		}
+		updates["color"] = color
+	}
 	res := r.db.WithContext(ctx).Model(&model.Category{}).
 		Where("id = ?", id).
-		Updates(map[string]any{"name": name, "parent_id": parentID, "updated_at": gorm.Expr("now()")})
+		Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}

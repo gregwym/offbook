@@ -1,22 +1,19 @@
-import {
-  ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Building, Car, Coins, DollarSign, Film, Fuel, Gift, GraduationCap, HeartPulse, House, Percent, Plane, Receipt,
-  Repeat, Scale, Shield, Shirt, ShoppingBag, ShoppingCart, Sparkles, Tag, TrendingUp, Utensils, Zap, type LucideIcon,
-} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import type { Category } from '../types/category'
+import { defaultCategoryColor, safeCategoryColor } from '../lib/categoryColor'
+import { CATEGORY_FALLBACK_ICON, CATEGORY_ICONS } from '../lib/categoryIcons'
 
-// The names the built-in categories are stored with.
-const ICONS: Record<string, LucideIcon> = {
-  'arrow-down-to-line': ArrowDownToLine, 'arrow-left-right': ArrowLeftRight, 'arrow-up-from-line': ArrowUpFromLine, building: Building, car: Car, coins: Coins, 'dollar-sign': DollarSign, film: Film, fuel: Fuel, gift: Gift,
-  'graduation-cap': GraduationCap, 'heart-pulse': HeartPulse, home: House, percent: Percent, plane: Plane, receipt: Receipt,
-  repeat: Repeat, scale: Scale, shield: Shield, shirt: Shirt, 'shopping-bag': ShoppingBag, 'shopping-cart': ShoppingCart, sparkles: Sparkles,
-  'trending-up': TrendingUp, utensils: Utensils, zap: Zap,
-}
-
-// CategoryIcon is a category's own icon and color. One the user made has
-// neither and shows a tag.
-export function CategoryIcon({ category, size = 34 }: { category?: Pick<Category, 'icon' | 'color'> | null; size?: number }) {
-  const Icon = ICONS[category?.icon ?? ''] ?? Tag
-  return <IconTile icon={Icon} color={category?.color || 'var(--color-soft)'} size={size} />
+// CategoryIcon is a category's own icon and color. A category without an icon
+// shows Tag; a missing color falls back to the same stable ID color the
+// server reads.
+export function CategoryIcon({ category, size = 34 }: {
+  category?: (Pick<Category, 'icon' | 'color'> & { id?: number }) | null
+  size?: number
+}) {
+  const Icon = CATEGORY_ICONS[category?.icon ?? ''] ?? CATEGORY_FALLBACK_ICON
+  const color = safeCategoryColor(category?.color)
+    ?? (category?.id != null ? defaultCategoryColor(category.id) : 'var(--color-soft)')
+  return <IconTile icon={Icon} color={color} size={size} />
 }
 
 export function IconTile({ icon: Icon, color, size = 34 }: { icon: LucideIcon; color: string; size?: number }) {
