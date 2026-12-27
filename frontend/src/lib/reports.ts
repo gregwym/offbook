@@ -373,22 +373,6 @@ export type ReportDetailQuery = {
   groupBy: ReportGroupBy
   groupKey?: string
   filter: ReportViewFilters
-  // A merged parent category is a union of its own and visible children's
-  // category IDs, never a single exact group_key. These IDs replace the
-  // filter's category choice; the other filters still apply.
-  categoryIDs?: number[]
-}
-
-// intersectCategoryIDs narrows a merged parent's members by the active
-// category filter. No category filter means the whole group; any category
-// constraint (including Uncategorized alone) means only matching members, and
-// an empty intersection stays empty instead of widening to every category.
-export function intersectCategoryIDs(filter: ReportViewFilters, categoryIDs: number[]): number[] {
-  if (filter.categories.length === 0) return categoryIDs
-  const active = new Set(filter.categories
-    .filter((key) => key.startsWith('category:') && key !== 'category:none')
-    .map((key) => Number(key.slice('category:'.length))))
-  return categoryIDs.filter((id) => active.has(id))
 }
 
 export function detailRequestParams(query: ReportDetailQuery, limit: number, offset: number): ReportDetailParams {
@@ -402,11 +386,6 @@ export function detailRequestParams(query: ReportDetailQuery, limit: number, off
     offset,
   }
   if (query.groupKey) params.group_key = query.groupKey
-  if (query.categoryIDs) {
-    delete params.uncategorized
-    // Category 0 does not exist, so an empty intersection returns no rows.
-    params.category_id = query.categoryIDs.length > 0 ? query.categoryIDs.join(',') : '0'
-  }
   return params
 }
 

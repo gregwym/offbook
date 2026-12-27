@@ -44,7 +44,6 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
   const baseKey = query
     ? JSON.stringify([
         scope, query.from, query.to, query.direction, query.groupBy, query.groupKey ?? '',
-        query.categoryIDs ?? null,
         query.filter.accounts, query.filter.categories, query.filter.merchant, query.filter.tag,
       ])
     : ''

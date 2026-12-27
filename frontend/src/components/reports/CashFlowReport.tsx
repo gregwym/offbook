@@ -1,12 +1,10 @@
 import { type ReactNode, useState } from 'react'
 import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
-import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { ModalShell } from '../ModalShell'
-import { useExpandedCategories } from '../../hooks/useCategoryGroups'
 import { moneyText, num } from '../../lib/money'
 import {
-  groupByLabel, intersectCategoryIDs, TAB_CHARTS, type ReportChart, type ReportDetailQuery, type ReportTab, type ReportViewFilters,
+  groupByLabel, TAB_CHARTS, type ReportChart, type ReportDetailQuery, type ReportTab, type ReportViewFilters,
 } from '../../lib/reports'
 import {
   cashFlowSankey,
@@ -16,7 +14,6 @@ import {
   reportPartial,
   type CashFlowSelection,
 } from '../../lib/reportsCashFlow'
-import type { CategoryCatalog } from '../../lib/categoryTree'
 import type { ReportOptions, ReportSummary } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 import { CashFlowSankeyChart, CashFlowTrendChart } from './CashFlowCharts'
@@ -26,12 +23,10 @@ import { ReportTransactions } from './ReportTransactions'
 // the book allows it, the Sankey and Trend charts with selection, and the
 // Income/Spending side lists. Personal selections open the matching
 // transactions; Household keeps shared summaries only.
-export function CashFlowReport({ scope, report, options, catalog, viewKey, chart, onChartChange, onExploreTab, hasFilters, onClearFilters, filter, version, onChanged, onFilterTag }: {
+export function CashFlowReport({ scope, report, options, chart, onChartChange, onExploreTab, hasFilters, onClearFilters, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
   options: ReportOptions | null
-  catalog: CategoryCatalog
-  viewKey: string
   chart: ReportChart
   onChartChange: (chart: ReportChart) => void
   onExploreTab: (tab: ReportTab) => void
@@ -46,11 +41,10 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
   const currency = report.currency
   const partial = reportPartial(report)
   const stats = cashFlowStats(report, personal, hasFilters)
-  const { expanded, toggle } = useExpandedCategories(viewKey)
-  const sankey = cashFlowSankey(report, options, catalog, expanded)
+  const sankey = cashFlowSankey(report, options)
   const trend = cashFlowTrend(report)
-  const incomeRows = cashFlowSideGroups(report, 'income', options, catalog, expanded)
-  const spendingRows = cashFlowSideGroups(report, 'spending', options, catalog, expanded)
+  const incomeRows = cashFlowSideGroups(report, 'income', options)
+  const spendingRows = cashFlowSideGroups(report, 'spending', options)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [detailKey, setDetailKey] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(false)
@@ -94,23 +88,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
     groupBy: report.group_by,
     groupKey: detailSelection.groupKey,
     filter,
-    categoryIDs: detailSelection.categoryIDs ? intersectCategoryIDs(filter, detailSelection.categoryIDs) : undefined,
   } : null
-
-  // Closing a group moves a selected child/direct row to the parent group in
-  // the same direction; validation below clears it when no parent choice exists.
-  const toggleGroup = (groupKey: string) => {
-    if (expanded.has(groupKey)) {
-      const retarget = (key: string | null): string | null => {
-        const choice = key ? choices.get(key) : undefined
-        if (!choice || choice.parentKey !== groupKey) return key
-        return `${choice.direction ?? 'spending'}:${groupKey}`
-      }
-      setSelectedKey((key) => retarget(key))
-      setDetailKey((key) => retarget(key))
-    }
-    toggle(groupKey)
-  }
   const periodBuckets = trend.buckets.filter((bucket) => bucket.hasData)
   const unfiled = report.groups.find((group) => group.key === 'category:none')
   const unfiledIncome = unfiled && num(unfiled.income) > 0 ? unfiled.income : null
@@ -280,34 +258,28 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
               ) : (
                 <ul className="mt-2">
                   {rows.map((row) => {
-                    const active = selected?.key === row.selection.key
-                    const grouped = report.group_by === 'category'
+                    const active = selected?.key === row.key
                     return (
-                      <li key={row.key} className={`border-t border-line first:border-t-0 ${row.depth === 1 ? 'pl-4' : ''}`}>
-                        <div className="flex min-w-0 items-center gap-0.5">
-                          {row.expandable
-                            ? <CategoryExpandButton expanded={row.expanded === true} name={row.name} onToggle={() => toggleGroup(row.groupKey)} />
-                            : row.depth === 1 || grouped ? <CategoryExpandSpacer /> : null}
-                          <button
-                            type="button"
-                            aria-pressed={active}
-                            aria-label={`${row.name} ${moneyText(row.amount, currency)} in ${title.toLowerCase()}`}
-                            onClick={() => setSelectedKey(row.selection.key)}
-                            className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left text-[0.8125rem] ${
-                              active ? 'bg-tint' : ''
-                            }`}
-                          >
-                            <span className="dot shrink-0" style={{ background: row.refund ? 'var(--color-loss)' : row.color }} aria-hidden="true" />
-                            <span className="min-w-0 flex-1 break-words text-body">{row.name}</span>
-                            <span className="hidden h-2 w-[23%] shrink-0 overflow-hidden rounded-full bg-muted sm:block" aria-hidden="true">
-                              <span
-                                className="block h-full rounded-full"
-                                style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.min(1, Math.abs(row.value) / max)}%` }}
-                              />
-                            </span>
-                            <AmountDisplay amount={row.amount} currency={currency} className="min-w-16 text-right font-medium text-ink" />
-                          </button>
-                        </div>
+                      <li key={row.key} className="border-t border-line first:border-t-0">
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          aria-label={`${row.name} ${moneyText(row.amount, currency)} in ${title.toLowerCase()}`}
+                          onClick={() => setSelectedKey(row.selection.key)}
+                          className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left text-[0.8125rem] ${
+                            active ? 'bg-tint' : ''
+                          }`}
+                        >
+                          <span className="dot shrink-0" style={{ background: row.refund ? 'var(--color-loss)' : row.color }} aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate text-body">{row.name}</span>
+                          <span className="hidden h-2 w-[23%] shrink-0 overflow-hidden rounded-full bg-muted sm:block" aria-hidden="true">
+                            <span
+                              className="block h-full rounded-full"
+                              style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.abs(row.value) / max}%` }}
+                            />
+                          </span>
+                          <AmountDisplay amount={row.amount} currency={currency} className="min-w-16 text-right font-medium text-ink" />
+                        </button>
                       </li>
                     )
                   })}
