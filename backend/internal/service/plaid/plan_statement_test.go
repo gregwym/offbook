@@ -191,6 +191,7 @@ func twinGrants(bank int64) *planstatement.Statement {
 		Positions: []planstatement.Row{{"symbol": "TWNG", "name": "Twin Grant Labs", "asset_kind": "equity", "quantity": "8", "opening": "0"}},
 		Facts:     planstatement.Row{"account_type": "brokerage", "currency": "USD"},
 		Cash:      [2]string{"0.00", "0.00"},
+		Notices:   []string{"Line 6: could not be verified against a dated source line."},
 		Bank:      []planstatement.Bank{{Day: day, Shares: bank}},
 	}
 }

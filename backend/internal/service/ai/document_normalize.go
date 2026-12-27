@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -175,26 +176,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 
-	for _, b := range meta.Balances {
-		switch strings.ToLower(strings.TrimSpace(b.Kind)) {
-		case "opening":
-			if meta.Summary.Opening == "" {
-				meta.Summary.Opening = b.Amount
-			}
-		case "closing":
-			if meta.Summary.Closing == "" {
-				meta.Summary.Closing = b.Amount
-			}
-		}
-	}
-	ext.Statement = meta
-
 	// On pages with readable text, match each row's date, amount and
 	// description to its own source line. Occupancy prevents one line from being
 	// reused for several rows while still allowing genuinely repeated same-day
-	// same-amount lines. A file can print one event in several places, so a row
-	// that has no such line is looked up in the whole file.
-	file := readSourceText(doc.PDF)
+	// same-amount lines.
 	for page := 1; page <= pageCount; page++ {
 		if doc.PDF == nil || page > len(doc.PDF.Pages) {
 			continue
@@ -207,14 +192,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		occupied := make([]bool, len(lines))
 		for i := range ext.Rows {
 			r := &ext.Rows[i]
-			if r.Page != page || !r.Valid() || r.Report() {
+			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
 				continue
 			}
-			if r.Symbol == "" {
-				checkRowAgainstLines(r, lines, occupied, file, &notes)
-			} else if missing := file.missingUnits(r); missing != "" {
-				notes.add(r, "source_mismatch", missing)
-			}
+			checkRowAgainstLines(r, lines, occupied, meta.AccountType, &notes)
 		}
 	}
 	meta.Issues = append(meta.Issues, notes.issues()...)
@@ -235,6 +216,19 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 
+	for _, b := range meta.Balances {
+		switch strings.ToLower(strings.TrimSpace(b.Kind)) {
+		case "opening":
+			if meta.Summary.Opening == "" {
+				meta.Summary.Opening = b.Amount
+			}
+		case "closing":
+			if meta.Summary.Closing == "" {
+				meta.Summary.Closing = b.Amount
+			}
+		}
+	}
+	ext.Statement = meta
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
@@ -471,7 +465,7 @@ func amountAgainstRow(token lineAmount, rowAmount decimal.Decimal) (strong, weak
 	return false, false, true
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, file sourceText, notes *rowNotes) {
+func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, notes *rowNotes) {
 	type candidate struct {
 		index   int
 		end     int
@@ -546,9 +540,6 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		candidates = append(candidates, candidate{index: i, end: end, score: score, weak: weak && !strong, context: ctx})
 	}
 	if len(candidates) == 0 {
-		if file.printsCash(r) {
-			return
-		}
 		// No single line holds both the row's date and amount. If the page has
 		// no parseable numeric dates at all, fall back to amount+description
 		// matching and keep the row explicitly unverified.
@@ -589,19 +580,19 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 					continue
 				}
 				occupied[i] = true
-				notes.add(r, "source_unverified", "not verified against a dated source line")
+				notes.add(r, "source_unverified", "could not be verified against a dated source line")
 				return
 			}
 		}
 		if anyOpposite {
-			notes.add(r, "source_mismatch", "the amount has another direction than its source line")
+			notes.add(r, "source_mismatch", "amount direction does not match the source line")
 			return
 		}
 		if anyAmountFound {
 			notes.add(r, "source_mismatch", "date, amount and description are not on the same source line")
 			return
 		}
-		notes.add(r, "source_mismatch", "the amount is not printed with its date and description")
+		notes.add(r, "source_mismatch", "amount was not found on a source line")
 		return
 	}
 	best := candidates[0]
@@ -611,17 +602,51 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		}
 	}
 	if best.score == 0 {
-		notes.add(r, "source_mismatch", "the description does not match its source line")
+		notes.add(r, "source_mismatch", "description does not match the source line")
 		return
 	}
 	occupied[best.index] = true
-	file.use(r, best.index)
 	for j := best.index + 1; j <= best.end && j < len(occupied); j++ {
 		occupied[j] = true
 	}
 	if best.weak || best.score == 1 {
-		notes.add(r, "source_unverified", "needs a source check")
+		notes.add(r, "source_unverified", "a source check is needed")
 	}
+}
+
+// rowNotes collects what was noticed about rows, one notice for each reason.
+type rowNotes []rowNote
+
+type rowNote struct {
+	code, reason string
+	lines, pages []int
+}
+
+func (n *rowNotes) add(r *ingestion.ParsedRow, code, reason string) {
+	i := slices.IndexFunc(*n, func(o rowNote) bool { return o.code == code && o.reason == reason })
+	if i < 0 {
+		i = len(*n)
+		*n = append(*n, rowNote{code: code, reason: reason})
+	}
+	note := &(*n)[i]
+	note.lines, note.pages = append(note.lines, r.Line), append(note.pages, r.Page)
+}
+
+func (n rowNotes) issues() []ingestion.StatementIssue {
+	var out []ingestion.StatementIssue
+	for _, note := range n {
+		slices.Sort(note.lines)
+		label, page := "Line", note.pages[0]
+		if len(note.lines) > 1 {
+			label = "Lines"
+		}
+		if slices.ContainsFunc(note.pages, func(p int) bool { return p != page }) {
+			page = 0
+		}
+		lines := strings.Trim(strings.ReplaceAll(fmt.Sprint(note.lines), " ", ", "), "[]")
+		out = append(out, ingestion.StatementIssue{Code: note.code, Message: label + " " + lines + ": " + note.reason + ".", Page: page})
+	}
+	return out
 }
 
 func sortPages(pages []ingestion.StatementPage) {

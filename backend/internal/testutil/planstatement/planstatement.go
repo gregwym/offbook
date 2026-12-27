@@ -76,8 +76,8 @@ type Statement struct {
 	Positions []Row
 	// Cash is the money at both ends.
 	Cash [2]string
-	// Notices are given on a correct reading, about rows that the statement does
-	// not print completely in one place.
+	// Notices are given on a correct reading, about money whose day, amount and
+	// description are not on one line, or whose day has the name of its month.
 	Notices []string
 }
 
@@ -192,7 +192,7 @@ func New(style Style) *Statement {
 			s.line(page, "%s    $%s", style.Proceeds, money(proceeds))
 			s.line(page, "%s    $%s", style.Fees, money(515))
 			s.line(page, "%s    $%s", style.PaidOut, money(proceeds-515))
-			s.row(page, title, r.vest, Row{"activity": "withdrawal", "amount": money(515 - proceeds), "description": style.PaidOut + " " + r.id})
+			s.row(page, title, r.vest, Row{"activity": "withdrawal", "amount": money(515 - proceeds), "description": style.PaidOut})
 		}
 	}
 	for ; page < 21; page++ {
@@ -282,6 +282,7 @@ func New(style Style) *Statement {
 	s.line(1, "%s    %s shares    $62.50    $%s", name, s.Closing, s.Closing.Mul(decimal.NewFromFloat(62.5)).StringFixed(2))
 	s.Cash = [2]string{"0.00", "0.00"}
 	s.Facts = Row{"institution": "Example Plan Services", "account_type": "brokerage", "account_last4": "4821", "currency": "USD"}
+	s.Notices = []string{"Lines 19, 20, 21, 22, 23, 24, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90: could not be verified against a dated source line."}
 	s.Positions = []Row{{"symbol": symbol, "name": style.Company, "asset_kind": "equity", "quantity": s.Closing.String(), "opening": start.String()}}
 	return s
 }

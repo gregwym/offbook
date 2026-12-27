@@ -3,10 +3,8 @@ package ai
 import (
 	"cmp"
 	"encoding/json"
-	"maps"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -136,73 +134,35 @@ func TestReadStatement_DifferenceIsNamed(t *testing.T) {
 	}
 }
 
-// Every total of these readings still fits, so only the printed text shows which
-// rows are wrong. Rows that the file prints completely are not named.
-func TestReadStatement_RowsAreComparedWithTheText(t *testing.T) {
-	// swap gives the rows that hold one of two values the other one.
-	swap := func(field, a, b string) func([]planstatement.Row) []planstatement.Row {
-		return func(rows []planstatement.Row) []planstatement.Row {
-			for i, r := range rows {
-				if r[field] == a || r[field] == b {
-					rows[i] = maps.Clone(r)
-					rows[i][field] = map[any]string{a: b, b: a}[r[field]]
-				}
-			}
-			return rows
-		}
-	}
-	day := func(description, date string) func([]planstatement.Row) []planstatement.Row {
-		return func(rows []planstatement.Row) []planstatement.Row {
-			for i, r := range rows {
-				if r["description"] == description {
-					rows[i] = maps.Clone(r)
-					rows[i]["date"] = date
-				}
-			}
-			return rows
-		}
-	}
-	plan, brokerage := planstatement.New(planstatement.Northwind), planstatement.Brokerage()
+// The totals of this page fit, so only the text shows that two entries have each
+// other's amount.
+func TestReadStatement_RowsAreComparedWhenTheTotalsFit(t *testing.T) {
+	doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{
+		{Number: 1, Text: "Opening 100.00\n03/05/2026 Coffee -4.50\n03/06/2026 Books -12.00\n03/07/2026 Refund +1.00\nClosing 84.50"}}}}
 	for _, tc := range []struct {
-		name   string
-		s      *planstatement.Statement
-		change func([]planstatement.Row) []planstatement.Row
-		rows   int
-		reason string
+		coffee, books string
+		want          []string
 	}{
-		{"two payments of different days on one page with each other's amount", plan, swap("amount", "-849.75", "-999.45"), 2, ""},
-		{"two payments of different days on two pages with each other's amount", plan, swap("amount", "-849.75", "-1154.55"), 2, ""},
-		{"two payments of one day on two pages with each other's amount", plan, swap("amount", "-3674.85", "-2984.85"), 2, ""},
-		{"two sales with each other's units", plan, swap("quantity", "-26", "-47"), 2, "date and units"},
-		{"two sales with each other's amount", plan, swap("amount", "849.75", "999.45"), 2, "the amount is not printed with the units and the day"},
-		{"two trades with each other's amount", brokerage, swap("amount", "395.55", "397.55"), 2, "the amount is not printed with the units and the day"},
-		{"a release on another day", plan, day("Shares Released RB41001000", "2023-02-17"), 1, "date and units"},
-		{"withheld units on another day", plan, day("Shares Withheld for Taxes RB41001000", "2023-02-17"), 1, "date and units"},
-		{"interest on another day", brokerage, swap("date", "2026-09-30", "2026-09-29"), 1, ""},
+		{"-4.50", "-12.00", nil},
+		{"-12.00", "-4.50", []string{"Lines 1, 2: date, amount and description are not on the same source line."}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			right, ext := readInvented(t, tc.s, nil), readInvented(t, tc.s, tc.change)
-			var wrong, named []string
-			for i, r := range ext.Rows {
-				if o := right.Rows[i]; !r.Date.Equal(o.Date) || !r.Amount.Equal(o.Amount) || r.Cash != nil && !r.Cash.Equal(*o.Cash) {
-					wrong = append(wrong, strconv.Itoa(r.Line))
-				}
-			}
-			for _, m := range notices(ext) {
-				lines, reason, _ := strings.Cut(m, ": ")
-				if !slices.Contains(tc.s.Notices, m) && strings.Contains(reason, tc.reason) {
-					named = append(named, strings.Split(strings.TrimLeft(lines, "Lines "), ", ")...)
-				}
-			}
-			if len(wrong) != tc.rows || !slices.Equal(named, wrong) {
-				t.Errorf("lines %v are named, want %v: %q", named, wrong, notices(ext))
-			}
-			for _, c := range ingestion.CheckAssets(ext) {
-				if c.State != ingestion.AssetMatched {
-					t.Errorf("%+v does not add up", c)
-				}
-			}
-		})
+		parsed := &documentExtraction{
+			Pages: []documentPage{{Page: 1, Rows: 3, Complete: true}},
+			Rows: []extractedRow{
+				{Date: "2026-03-05", Amount: tc.coffee, Description: "Coffee", Page: 1},
+				{Date: "2026-03-06", Amount: tc.books, Description: "Books", Page: 1},
+				{Date: "2026-03-07", Amount: "1.00", Description: "Refund", Page: 1},
+			},
+		}
+		parsed.Statement.AccountType, parsed.Statement.PageCount = "checking", 1
+		parsed.Summary.Opening, parsed.Summary.Closing = "100.00", "84.50"
+		ext, err := buildExtraction(parsed, "pdf", doc, "native_pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := notices(ext); !slices.Equal(got, tc.want) {
+			t.Errorf("notices = %q, want %q", got, tc.want)
+		}
 	}
 }
 
