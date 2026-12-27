@@ -120,6 +120,10 @@ func TestWithActivityEquityPlan(t *testing.T) {
 	if got := WithActivity(base("100.00"), "buy", "VTI", "fund", "10", "100.00", "Bad buy"); got.Valid() {
 		t.Errorf("buy with positive cash accepted: %+v", got)
 	}
+	// So is a sale without its money: only a statement read by AI can have one.
+	if got := WithActivity(base(""), "sell", "VTI", "fund", "-10", "", "Bad sale"); got.Valid() {
+		t.Errorf("sale without cash accepted: %+v", got)
+	}
 	if got := WithActivity(base("-5"), "reward", "BTT", "crypto", "-5", "", "Bad reward"); got.Valid() {
 		t.Errorf("negative reward accepted: %+v", got)
 	}
