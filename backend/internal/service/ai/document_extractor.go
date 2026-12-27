@@ -1,6 +1,11 @@
 package ai
 
-import "github.com/gregwym/offbook/backend/internal/service/ingestion"
+import (
+	"strconv"
+	"strings"
+
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+)
 
 // This file holds the wire shape the document extractors parse provider
 // responses into. The extractor *interface* is ingestion.Extractor (shared with
@@ -34,6 +39,16 @@ type extractedRow struct {
 	BalanceAfter  string   `json:"balance_after"`
 }
 
+// count is a number that a model may leave out. An empty text is no reason to
+// refuse the whole reading.
+type count int
+
+func (c *count) UnmarshalJSON(raw []byte) error {
+	n, _ := strconv.Atoi(strings.Trim(string(raw), `"`))
+	*c = count(n)
+	return nil
+}
+
 type documentStatement struct {
 	Institution        string   `json:"institution"`
 	AccountType        string   `json:"account_type"`
@@ -44,7 +59,7 @@ type documentStatement struct {
 	ClosingDate        string   `json:"closing_date"`
 	InstitutionAddress string   `json:"institution_address"`
 	HolderNames        []string `json:"holder_names"`
-	PageCount          int      `json:"page_count"`
+	PageCount          count    `json:"page_count"`
 }
 
 type documentPage struct {
@@ -61,8 +76,8 @@ type documentSummary struct {
 	Net         string `json:"net"`
 	Opening     string `json:"opening"`
 	Closing     string `json:"closing"`
-	DebitCount  int    `json:"debit_count"`
-	CreditCount int    `json:"credit_count"`
+	DebitCount  count  `json:"debit_count"`
+	CreditCount count  `json:"credit_count"`
 }
 
 type documentCreditCard struct {

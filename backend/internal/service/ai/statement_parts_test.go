@@ -86,7 +86,7 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := documentExtraction{}
 	if first == 1 {
-		answer.Statement = documentStatement{Institution: "Example Bank", Currency: "USD", PageCount: s.pages}
+		answer.Statement = documentStatement{Institution: "Example Bank", Currency: "USD", PageCount: count(s.pages)}
 		answer.Summary = documentSummary{Opening: "1000.00", Closing: s.closing}
 	}
 	from := first

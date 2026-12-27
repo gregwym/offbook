@@ -12,7 +12,7 @@ A stock plan statement tells one event in several places: a list of releases, a 
 
 **The AI decides what an event is.** Every request carries the whole file, also when a long statement is read in parts. General rules ask for each event once, for shares in, withheld and sold as rows of their own, and for a ticker on every row. No rule names an institution, a company or a layout.
 
-**Code checks what is true of every statement.** For each asset and for the cash, the opening plus all rows has to be the closing. The preview says which ones add up, which one differs and by how much, and which cannot be checked. Code never pairs, changes or drops a row. A difference does not stop the import.
+**Code checks what is true of every statement.** For each asset and for the cash, the opening plus all rows has to be the closing. The preview says which ones add up, which one differs and by how much, and which cannot be checked. Each row is also compared with the printed text, even when all totals fit: its date and figures have to stand together on its page or elsewhere in the file, else the preview names the row. Code never pairs, changes or drops a row. Neither notice stops the import.
 
 **One asset for each security.** A printed ticker is used as it is. A company name takes the ticker printed with the same statement's holding, then the account's own holding of that name. If none or several fit, the owner gives the ticker once. A symbol is never made up from a name. A line that was booked before keeps its asset.
 
@@ -23,10 +23,11 @@ A stock plan statement tells one event in several places: a list of releases, a 
 ## Known limits
 
 - The check cannot see a sale that is missing together with its money when that money left on the same day.
+- When a file prints only the gross amount of a trade, its text shows the date and the units; the net amount is checked with the cash.
 - A security that was sold out before the bank first reported it has no opening in the ledger, so the preview shows its sold units as a difference.
 - Offbook does not search for a selection of lines that happens to add up. When a bank splits one line into several movements, both count and the preview shows the difference.
 - When all lines of a day are matched, a further movement a day or two later is booked although it could be one of them.
 - A matched line waits for the owner again when a total arrives that could include it. A waiting bank record keeps waiting after an import is undone.
 - Choosing a file again opens its waiting preview. To have it read again, discard the preview first.
 
-See `TestReadStatement_*`, `TestCheckAssets`, `TestStatementMeetsTheBank`, `TestEquityStatement*`, `TestSyncItem_ShareTotal*`, `TestActivityEvidence_ShareChoiceCanChange` and `acceptance/transactions/equity-statement.spec.ts`.
+See `TestReadStatement_*`, `TestCheckAssets`, `TestRowsAreLookedUpInTheWholeFile`, `TestStatementMeetsTheBank`, `TestEquityStatement*`, `TestSyncItem_ShareTotal*`, `TestActivityEvidence_ShareChoiceCanChange` and `acceptance/transactions/equity-statement.spec.ts`.

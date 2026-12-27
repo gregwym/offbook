@@ -177,7 +177,7 @@ func twinGrants(bank int64) *planstatement.Statement {
 	return &planstatement.Statement{
 		Style: planstatement.Style{Company: "Twin Grant Labs"},
 		Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
-		Pages: [][]string{{"Released 10", "Withheld (2)", "Released 10", "Withheld (2)", "Sold (8)", "Paid out $80.00"}},
+		Pages: [][]string{{"Details of 10-Mar-2026", "Released 10", "Withheld (2)", "Released 10", "Withheld (2)", "Sold (8)", "Paid out $80.00"}},
 		Rows: map[int][]planstatement.Row{1: {
 			row("transfer", "10", "Released 10"), row("transfer", "-2", "Withheld (2)"),
 			row("transfer", "10", "Released 10"), row("transfer", "-2", "Withheld (2)"), row("sell", "-8", "Sold (8)"),

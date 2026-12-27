@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,7 +71,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	if doc.PDF != nil {
 		pageCount = len(doc.PDF.Pages)
 	} else if parsed.Statement.PageCount > 0 {
-		pageCount = parsed.Statement.PageCount
+		pageCount = int(parsed.Statement.PageCount)
 	} else if len(doc.PageImages) > 0 {
 		pageCount = len(doc.PageImages)
 	} else {
@@ -92,7 +91,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		Summary: ingestion.StatementSummary{
 			Debits: parsed.Summary.Debits, Credits: parsed.Summary.Credits, Net: parsed.Summary.Net,
 			Opening: parsed.Summary.Opening, Closing: parsed.Summary.Closing,
-			DebitCount: parsed.Summary.DebitCount, CreditCount: parsed.Summary.CreditCount,
+			DebitCount: int(parsed.Summary.DebitCount), CreditCount: int(parsed.Summary.CreditCount),
 		},
 		Balances:         parsed.Balances,
 		ExtractionMethod: method,
@@ -192,12 +191,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	// On pages with readable text, match each row's date, amount and
 	// description to its own source line. Occupancy prevents one line from being
 	// reused for several rows while still allowing genuinely repeated same-day
-	// same-amount lines. A brokerage prints one event in several places, so there
-	// the cash from its opening to its closing proves the lines instead.
-	proven := slices.ContainsFunc(ingestion.CheckAssets(ext), func(c ingestion.AssetCheck) bool {
-		return c.Asset == "" && c.State == ingestion.AssetMatched
-	})
-	for page := 1; page <= pageCount && !proven; page++ {
+	// same-amount lines. A file can print one event in several places, so a row
+	// that has no such line is looked up in the whole file.
+	file := readSourceText(doc.PDF)
+	for page := 1; page <= pageCount; page++ {
 		if doc.PDF == nil || page > len(doc.PDF.Pages) {
 			continue
 		}
@@ -209,10 +206,14 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		occupied := make([]bool, len(lines))
 		for i := range ext.Rows {
 			r := &ext.Rows[i]
-			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
+			if r.Page != page || !r.Valid() || r.Report() {
 				continue
 			}
-			checkRowAgainstLines(r, lines, occupied, meta.AccountType, addIssue)
+			if r.Symbol == "" {
+				checkRowAgainstLines(r, lines, occupied, file, addIssue)
+			} else if !file.printsUnits(r) {
+				addIssue("source_mismatch", fmt.Sprintf("Line %d: the file does not print its date and figures together.", r.Line), r.Page)
+			}
 		}
 	}
 
@@ -468,7 +469,7 @@ func amountAgainstRow(token lineAmount, rowAmount decimal.Decimal) (strong, weak
 	return false, false, true
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, addIssue func(code, message string, page int)) {
+func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, file sourceText, addIssue func(code, message string, page int)) {
 	type candidate struct {
 		index   int
 		end     int
@@ -543,6 +544,9 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		candidates = append(candidates, candidate{index: i, end: end, score: score, weak: weak && !strong, context: ctx})
 	}
 	if len(candidates) == 0 {
+		if file.printsCash(r) {
+			return
+		}
 		// No single line holds both the row's date and amount. If the page has
 		// no parseable numeric dates at all, fall back to amount+description
 		// matching and keep the row explicitly unverified.
@@ -614,6 +618,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		return
 	}
 	occupied[best.index] = true
+	file.use(r, best.index)
 	for j := best.index + 1; j <= best.end && j < len(occupied); j++ {
 		occupied[j] = true
 	}

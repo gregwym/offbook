@@ -112,12 +112,13 @@ func (s *Statement) row(page int, text string, day time.Time, r Row) {
 	s.Rows[page] = append(s.Rows[page], r)
 }
 
-// New makes the thirty pages: 27 releases, 11 sales and 10 purchases from 2023
+// New makes the thirty pages: 27 releases, 12 sales and 10 purchases from 2023
 // to 2026. The shares of the last three release days were all sold at once, so
-// the activity table does not show them.
+// the activity table does not show them. The money of the last sale is printed
+// with its details, and again in the table of cash, which shows only its payment.
 func New(style Style) *Statement {
 	symbol := cmp.Or(style.Ticker, style.Company)
-	s := &Statement{Style: style, Rows: map[int][]Row{}, Start: date(2023, 1, 1), End: date(2026, 12, 15), Releases: 27, Sales: 11, Purchases: 10}
+	s := &Statement{Style: style, Rows: map[int][]Row{}, Start: date(2023, 1, 1), End: date(2026, 12, 15), Releases: 27, Sales: 12, Purchases: 10}
 	var releases []release
 	for q := range 16 {
 		vest := date(2023+q/4, time.Month(2+3*(q%4)), 15)
@@ -201,17 +202,21 @@ func New(style Style) *Statement {
 		name    string
 		shares  int64
 		cents   int64
+		fee     int64
 		release *release
 	}
 	var moves []move
 	for i := range releases {
 		if r := &releases[i]; r.kept > 0 {
-			moves = append(moves, move{r.posted, fmt.Sprintf("%s (%s)", style.Release, r.id), r.kept, r.cents, r})
+			moves = append(moves, move{r.posted, fmt.Sprintf("%s (%s)", style.Release, r.id), r.kept, r.cents, 0, r})
 		}
 	}
 	var sales []move
 	for i := range s.Sales {
-		m := move{date(2023, 6, 20).AddDate(0, 0, 110*i), style.Sale, -int64(20 + 3*i), int64(4300 + 90*i), nil}
+		m := move{date(2023, 6, 20).AddDate(0, 0, 110*i), style.Sale, -int64(20 + 3*i), int64(4300 + 90*i), 1025, nil}
+		if i == s.Sales-1 {
+			m = move{date(2026, 10, 8), style.Sale, -5, 5980, 0, nil}
+		}
 		sales, moves = append(sales, m), append(moves, m)
 	}
 	slices.SortStableFunc(moves, func(a, b move) int { return a.day.Compare(b.day) })
@@ -227,7 +232,7 @@ func New(style Style) *Statement {
 		if m.release != nil {
 			s.release(page, text, *m.release)
 		} else {
-			s.row(page, text, m.day.AddDate(0, 0, -2), Row{"posted_date": iso(m.day), "activity": "sell", "symbol": symbol, "quantity": fmt.Sprint(m.shares), "amount": money(-m.shares*m.cents - 1025)})
+			s.row(page, text, m.day.AddDate(0, 0, -2), Row{"posted_date": iso(m.day), "activity": "sell", "symbol": symbol, "quantity": fmt.Sprint(m.shares), "amount": money(-m.shares*m.cents - m.fee)})
 		}
 	}
 	s.line(23, "%s    %s    %d", shown(s.End), style.Closing, held)
@@ -240,14 +245,18 @@ func New(style Style) *Statement {
 		title := s.line(page, "%s %d    Settled %s", style.WithdrawalTitle, 90210+i, shown(day))
 		s.line(page, "%s, %d shares sold at $%s", style.Company, -m.shares, money(m.cents))
 		s.line(page, "%s    $%s", style.Proceeds, money(proceeds))
-		s.line(page, "%s    $%s", style.Fees, money(1025))
-		s.line(page, "%s    $%s", style.PaidOut, money(proceeds-1025))
-		s.row(page, title, day, Row{"activity": "withdrawal", "amount": money(1025 - proceeds), "reference": fmt.Sprint(90210 + i), "description": style.PaidOut})
+		s.line(page, "%s    $%s", style.Fees, money(m.fee))
+		s.line(page, "%s    $%s", style.PaidOut, money(proceeds-m.fee))
+		if i == len(sales)-1 {
+			page = 30
+			s.line(page, "%s: Cash - USD", style.ActivityTitle)
+			s.line(page, "%s    %s    $0.00", shown(s.Start), style.Opening)
+			title = s.line(page, "%s    %s    $%s", shown(day), style.PaidOut, money(m.fee-proceeds))
+		}
+		s.row(page, title, day, Row{"activity": "withdrawal", "amount": money(m.fee - proceeds), "reference": fmt.Sprint(90210 + i), "description": style.PaidOut})
 	}
 
 	// The money of the account, and the shares of the purchase plan.
-	s.line(30, "%s: Cash - USD", style.ActivityTitle)
-	s.line(30, "%s    %s    $0.00", shown(s.Start), style.Opening)
 	s.line(30, "%s    %s    $0.00", shown(s.End), style.Closing)
 	plan := decimal.NewFromInt(35)
 	s.line(30, "%s: %s, purchase plan", style.ActivityTitle, style.Company)

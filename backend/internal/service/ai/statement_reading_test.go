@@ -3,6 +3,7 @@ package ai
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -16,7 +17,7 @@ import (
 // that the model answers.
 func readInvented(t *testing.T, s *planstatement.Statement, change func([]planstatement.Row) []planstatement.Row) *ingestion.Extraction {
 	t.Helper()
-	srv := httptest.NewServer(&planstatement.Model{Statement: s, Reader: func(first, last int) string {
+	return readInventedBy(t, s, func(first, last int) string {
 		if change == nil {
 			return s.Answer(first, last)
 		}
@@ -26,7 +27,12 @@ func readInvented(t *testing.T, s *planstatement.Statement, change func([]planst
 			changed.Rows[page] = change(slices.Clone(rows))
 		}
 		return changed.Answer(first, last)
-	}})
+	})
+}
+
+func readInventedBy(t *testing.T, s *planstatement.Statement, reader func(first, last int) string) *ingestion.Extraction {
+	t.Helper()
+	srv := httptest.NewServer(&planstatement.Model{Statement: s, Reader: reader})
 	t.Cleanup(srv.Close)
 	ext, err := NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "invented", nil, true).Extract(t.Context(), s.Document())
 	if err != nil {
@@ -42,8 +48,8 @@ func TestReadStatement_EveryAssetAddsUp(t *testing.T) {
 		rows  int
 		named string // the security that has no ticker
 	}{
-		{"a stock plan", planstatement.New(planstatement.Northwind), 98, ""},
-		{"a stock plan that prints only the name", planstatement.New(planstatement.Halden), 98, "Halden Marine Holdings plc"},
+		{"a stock plan", planstatement.New(planstatement.Northwind), 100, ""},
+		{"a stock plan that prints only the name", planstatement.New(planstatement.Halden), 100, "Halden Marine Holdings plc"},
 		{"a brokerage account", planstatement.Brokerage(), 41, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,9 +92,9 @@ func TestReadStatement_DifferenceIsNamed(t *testing.T) {
 		rows   int
 		want   string
 	}{
-		{"withheld units left out", without("Shares Withheld for Taxes RB41001000", ""), 97, "a difference of -25"},
+		{"withheld units left out", without("Shares Withheld for Taxes RB41001000", ""), 99, "a difference of -25"},
 		// The units of this release add up to nothing, but its money was paid out.
-		{"a release that was sold at once left out", without("RB41001777", ""), 95, "The balance goes from 0 to 0, a change of 0, but the rows add up to -3482.35."},
+		{"a release that was sold at once left out", without("RB41001777", ""), 97, "The balance goes from 0 to 0, a change of 0, but the rows add up to -3482.35: a difference of 3482.35."},
 		{"a release read twice", func(rows []planstatement.Row) []planstatement.Row {
 			for _, r := range rows {
 				if r["description"] == "Shares Released RB41001000" {
@@ -96,7 +102,16 @@ func TestReadStatement_DifferenceIsNamed(t *testing.T) {
 				}
 			}
 			return rows
-		}, 99, "a difference of -64"},
+		}, 101, "a difference of -64"},
+		// The details of the sale and the table of cash both print this payment.
+		{"a payment counted twice", func(rows []planstatement.Row) []planstatement.Row {
+			for _, r := range rows {
+				if r["amount"] == "-299.00" {
+					return append(rows, r)
+				}
+			}
+			return rows
+		}, 101, "The balance goes from 0 to 0, a change of 0, but the rows add up to -299: a difference of 299."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ext := readInvented(t, planstatement.New(planstatement.Northwind), tc.change)
@@ -107,6 +122,65 @@ func TestReadStatement_DifferenceIsNamed(t *testing.T) {
 				return i.Code == "unbalanced" && strings.Contains(i.Message, tc.want)
 			}) {
 				t.Errorf("issues = %+v, want %q", ext.Statement.Issues, tc.want)
+			}
+		})
+	}
+}
+
+// Every total of these readings still fits, so only the printed text shows that a
+// date or an amount is wrong.
+func TestReadStatement_RowsAreComparedWithTheText(t *testing.T) {
+	swap := func(field, a, b string) func([]planstatement.Row) []planstatement.Row {
+		return func(rows []planstatement.Row) []planstatement.Row {
+			for i, r := range rows {
+				if r[field] == a || r[field] == b {
+					rows[i] = maps.Clone(r)
+					rows[i][field] = map[any]string{a: b, b: a}[r[field]]
+				}
+			}
+			return rows
+		}
+	}
+	day := func(description, date string) func([]planstatement.Row) []planstatement.Row {
+		return func(rows []planstatement.Row) []planstatement.Row {
+			for i, r := range rows {
+				if r["description"] == description {
+					rows[i] = maps.Clone(r)
+					rows[i]["date"] = date
+				}
+			}
+			return rows
+		}
+	}
+	plan, brokerage := planstatement.New(planstatement.Northwind), planstatement.Brokerage()
+	for _, tc := range []struct {
+		name   string
+		s      *planstatement.Statement
+		change func([]planstatement.Row) []planstatement.Row
+		rows   int
+	}{
+		{"two payments on one page with each other's amount", plan, swap("amount", "-849.75", "-999.45"), 2},
+		{"two payments on two pages with each other's amount", plan, swap("amount", "-849.75", "-1154.55"), 2},
+		{"two trades with each other's amount", brokerage, swap("amount", "395.55", "397.55"), 2},
+		{"a release on another day", plan, day("Shares Released RB41001000", "2023-02-17"), 1},
+		{"withheld units on another day", plan, day("Shares Withheld for Taxes RB41001000", "2023-02-17"), 1},
+		{"interest on another day", brokerage, swap("date", "2026-09-30", "2026-09-29"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := readInvented(t, tc.s, tc.change)
+			lines := map[string]bool{}
+			for _, i := range ext.Statement.Issues {
+				if strings.HasPrefix(i.Code, "source_") {
+					lines[i.Message] = true
+				}
+			}
+			if len(lines) != tc.rows || ext.Statement == nil {
+				t.Errorf("notices = %+v, want %d rows", ext.Statement.Issues, tc.rows)
+			}
+			for _, c := range ingestion.CheckAssets(ext) {
+				if c.State != ingestion.AssetMatched {
+					t.Errorf("%+v does not add up", c)
+				}
 			}
 		})
 	}
@@ -180,5 +254,13 @@ func TestReadStatement_IncompletePageSaysWhatWasRead(t *testing.T) {
 		"rows":[{"date":"2026-03-10","amount":"-5","description":"Fee","page":1},{"date":"2026-03-11","amount":"-6","description":"Fee","page":1},{"date":"smudged","amount":"-7","description":"Fee","page":1}]}`)
 	if want := "Page 1 could not be read completely: 2 of its rows were read and 1 skipped."; !slices.ContainsFunc(ext.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Message == want }) {
 		t.Errorf("issues = %+v, want %q", ext.Statement.Issues, want)
+	}
+}
+
+// A part that does not cover the first page has no counts to give.
+func TestReadStatement_CountsCanBeEmpty(t *testing.T) {
+	ext := readAnswer(t, `{"statement":{"page_count":"2"},"summary":{"debit_count":"","credit_count":null},"pages":[{"page":1,"complete":true},{"page":2,"complete":true}]}`)
+	if ext.Statement.PageCount != 2 || ext.Statement.Summary.DebitCount != 0 || len(ext.Statement.Issues) != 0 {
+		t.Errorf("statement = %+v", ext.Statement)
 	}
 }

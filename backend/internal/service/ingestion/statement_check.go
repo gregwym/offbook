@@ -170,8 +170,12 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		opening, haveOpening = figure("opening balance", s.Opening)
 		closing, haveClosing = figure("closing balance", s.Closing)
 	}
-	if haveOpening && haveClosing && !same(m.Net, closing.Sub(opening)) {
-		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s.", opening, closing, closing.Sub(opening), m.Net)
+	if change := closing.Sub(opening); haveOpening && haveClosing && !same(m.Net, change) {
+		gap := change.Sub(m.Net)
+		if liability {
+			gap = decimal.Min(gap.Abs(), change.Add(m.Net).Abs()) // the balance can be printed as what is owed
+		}
+		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.", opening, closing, change, m.Net, gap)
 	}
 	if debits, ok := figure("total money out", s.Debits); ok && !debits.Abs().Equal(m.Debits) {
 		note(0, "Money out adds up to %s, but the statement lists %s.", m.Debits, debits.Abs())
