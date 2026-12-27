@@ -3,10 +3,12 @@
 // their catalog parent by ID and adds subtotals. It never reads the ledger and
 // never invents a group for a category the catalog does not know.
 import type { SpendByCategoryItem } from '../types/dashboard'
+import type { ReportGroup, ReportSummary } from '../types/reports'
 import { type CategoryChange, categoryChanges } from './cashFlow'
 import {
   type CategoryCatalog,
   type CategoryCatalogEntry,
+  categoryIDFromKey,
   categoryKey,
   parentOf,
 } from './categoryTree'
@@ -167,4 +169,63 @@ export function groupCategoryChanges(
     || num(b.amount) - num(a.amount)
     || a.name.localeCompare(b.name))
   return groups
+}
+
+// Reports category rows keep their server key ("category:<id>"), direction
+// amounts and completeness flags. The adapter only reads the ID back from the
+// key so both entries group by the same identity.
+export type ReportCategoryRow = ReportGroup & { category_id: number | null }
+
+export type ReportCategoryGroup = {
+  key: string
+  categoryID: number | null
+  name: string
+  color?: string
+  catalog?: CategoryCatalogEntry
+  direct: ReportCategoryRow | null
+  children: ReportCategoryRow[]
+  hasChildren: boolean
+  income: string
+  spending: string
+  incomeComplete: boolean
+  spendingComplete: boolean
+}
+
+// groupReportCategories folds a category-grouped Reports summary under its
+// catalog parents. Callers keep the old flat path for merchant/account
+// groupings, so this never transforms anything but category rows.
+export function groupReportCategories(
+  summary: Pick<ReportSummary, 'groups'>,
+  catalog: CategoryCatalog,
+): ReportCategoryGroup[] {
+  const rows: ReportCategoryRow[] = []
+  for (const group of summary.groups) {
+    const id = categoryIDFromKey(group.key)
+    if (id === undefined) continue
+    rows.push({ ...group, category_id: id })
+  }
+  return groupCategoryRows(catalog, rows).map((group): ReportCategoryGroup => {
+    const members = [...(group.direct ? [group.direct] : []), ...group.children]
+    return {
+      ...group,
+      income: members.reduce((sum, row) => addDecimal(sum, row.income), '0'),
+      spending: members.reduce((sum, row) => addDecimal(sum, row.spending), '0'),
+      incomeComplete: members.every((row) => row.income_complete),
+      spendingComplete: members.every((row) => row.spending_complete),
+    }
+  })
+}
+
+// reportGroupTarget is the merged parent's whole-group drill target (the
+// parent and its visible children). Single categories stay exact.
+export function reportGroupTarget(group: Pick<ReportCategoryGroup, 'categoryID' | 'children'>): SpendTarget {
+  return targetOf(group.categoryID, group.children)
+}
+
+// targetCategoryIDs lists the concrete category IDs behind a merged target,
+// parent first, for the Reports detail's multi-category filter.
+export function targetCategoryIDs(target: SpendTarget): number[] {
+  if (target.categoryID == null) return []
+  const ids = [target.categoryID, ...(target.subcategoryIDs ?? [])]
+  return [...new Set(ids)].sort((a, b) => a - b)
 }
