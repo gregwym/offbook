@@ -1,14 +1,25 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
+import { useExpandedCategories } from '../../hooks/useCategoryGroups'
+import {
+  type CategoryChangeGroup,
+  type SpendCategoryGroup,
+  type SpendTarget,
+  groupCategoryChanges,
+  groupSpendByCategory,
+} from '../../lib/categoryGroups'
+import { categoryDisplayColor } from '../../lib/categoryColor'
 import { addDecimal } from '../../lib/decimal'
-import { categoryChanges, totalFlow } from '../../lib/cashFlow'
+import { totalFlow } from '../../lib/cashFlow'
 import { num, share } from '../../lib/money'
 import type { PeriodChoice } from '../../lib/period'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardFoot, CardHeader } from '../CardHeader'
+import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { CategoryIcon } from '../CategoryIcon'
 import { Donut } from '../charts/Donut'
+import type { Part, Pick as SlicePick, Slice } from '../charts/SliceRows'
 import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
@@ -18,10 +29,12 @@ import { ReportsLink } from './ReportsLink'
 import { comparable, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView; tab: SpendingView; onTab: (tab: SpendingView) => void }
+type Rows = { data: InsightsData; view: PeriodView; viewKey: string }
 
-export function SpendingCard({ onOpen, ...props }: Props & { onOpen: () => void }) {
-  const { view, tab, onTab } = props
-  const count = view.report?.categories?.length ?? 0
+export function SpendingCard({ onOpen, viewKey, ...props }: Props & { onOpen: () => void; viewKey: string }) {
+  const { data, view, tab, onTab } = props
+  const report = view.report
+  const count = tab === 'categories' && report?.categories ? groupSpendByCategory(data.categories, report.categories).length : 0
   return (
     <section aria-label="Spending" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
       <CardHeader
@@ -30,7 +43,7 @@ export function SpendingCard({ onOpen, ...props }: Props & { onOpen: () => void 
       >
         <Segmented label="Spending view" value={tab} options={SPENDING_VIEWS} onChange={onTab} />
       </CardHeader>
-      <Body {...props} onMore={onOpen} />
+      <Body {...props} viewKey={viewKey} onMore={onOpen} />
       <CardFoot>
         <span>{view.period.label}</span>
         {tab === 'categories' && count > 0 && <span>{count} {count === 1 ? 'category' : 'categories'}</span>}
@@ -39,7 +52,7 @@ export function SpendingCard({ onOpen, ...props }: Props & { onOpen: () => void 
   )
 }
 
-export function SpendingDetail({ onClose, picker, choice, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void }) {
+export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void; viewKey: string }) {
   const { data, view, tab, onTab } = props
   const total = totalOf(view)
   const reportView = tab === 'merchants'
@@ -79,7 +92,7 @@ export function SpendingDetail({ onClose, picker, choice, ...props }: Props & { 
             {data.scope === 'personal' && <RowLink to={spendingHref({ start: view.period.from, end: view.period.to })} label={`${view.period.label} spending transactions`} />}
           </div>
         )}
-        <Body {...props} />
+        <Body {...props} viewKey={viewKey} />
       </div>
     </DetailSheet>
   )
@@ -92,7 +105,7 @@ function totalOf({ report }: PeriodView): string | null {
 }
 
 // The card shows the first few rows and onMore opens the rest.
-function Body({ data, view, tab, onMore }: Props & { onMore?: () => void }) {
+function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; onMore?: () => void }) {
   const brief = onMore != null
   const { report } = view
   if (!report) return <p className="empty" role="status">Loading…</p>
@@ -102,68 +115,230 @@ function Body({ data, view, tab, onMore }: Props & { onMore?: () => void }) {
     <>
       {(rows.some((r) => !r.complete) || (tab === 'categories' && report.flow?.some((s) => !s.complete))) && <PartialSpendingNote />}
       {tab === 'trend' ? (
-        <Changes data={data} view={view} brief={brief} />
+        <Changes data={data} view={view} viewKey={viewKey} brief={brief} />
       ) : rows.length === 0 ? (
         <p className="empty">No spending in these days.</p>
       ) : tab === 'merchants' ? (
         <Merchants data={data} view={view} brief={brief} />
       ) : onMore ? (
-        <CategoryDonut data={data} view={view} onMore={onMore} />
+        <CategoryDonut data={data} view={view} viewKey={viewKey} onMore={onMore} />
       ) : (
-        <Categories data={data} view={view} />
+        <Categories data={data} view={view} viewKey={viewKey} />
       )}
     </>
   )
 }
 
-type Rows = { data: InsightsData; view: PeriodView }
+// A category's icon uses its shared catalog entry, falling back to the color
+// the server returned for a category missing from the catalog.
+const iconCategory = (data: InsightsData, id: number | null, fallback?: string | null) => {
+  if (id == null) return null
+  const entry = data.categories.get(id)
+  if (entry) return entry.color || !fallback ? entry : { ...entry, color: fallback }
+  return { id, icon: null, color: fallback ?? null }
+}
+
+const colorOf = (data: InsightsData, id: number | null, fallback?: string | null) =>
+  categoryDisplayColor(id == null ? null : { id, color: data.categories.get(id)?.color ?? fallback }, fallback)
 
 // behind links the transactions a figure sums (#571); household spending has
-// no list to show.
-const behind = ({ data, view }: Rows, part: { categoryID?: number | null; merchant?: string }) =>
-  data.scope === 'personal' ? spendingHref({ start: view.period.from, end: view.period.to, ...part }) : undefined
+// no list to show. A parent reaches its whole group, a child or direct row
+// stays exact.
+const behind = ({ data, view }: Pick<Rows, 'data' | 'view'>, target: SpendTarget) =>
+  data.scope === 'personal'
+    ? spendingHref({ start: view.period.from, end: view.period.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs })
+    : undefined
 
-function CategoryDonut({ data, view, onMore }: Rows & { onMore: () => void }) {
+function CategoryDonut({ data, view, viewKey, onMore }: Rows & { onMore: () => void }) {
   const rows = view.report!.categories!
-  // The ring keeps six parts: the five largest, and the rest together.
-  const own = rows.length > 6 ? rows.slice(0, 5) : rows
-  const rest = rows.slice(own.length)
+  const groups = groupSpendByCategory(data.categories, rows)
+  // The ring keeps six parts: the five largest parent groups, and the rest
+  // together. Expanding a group adds rows to its list, never new ring parts.
+  const own = groups.length > 6 ? groups.slice(0, 5) : groups
+  const rest = groups.slice(own.length)
+  const slices: Slice[] = [
+    ...own.map((group) => ({
+      key: group.key,
+      name: group.name,
+      amount: group.amount,
+      color: colorOf(data, group.categoryID, group.direct?.color ?? group.color),
+      note: num(group.amount) < 0 ? <Refund /> : undefined,
+      to: behind({ data, view }, group.target),
+    })),
+    ...(rest.length ? [{
+      key: 'rest',
+      name: `${rest.length} others`,
+      amount: rest.reduce((sum, group) => addDecimal(sum, group.amount), '0'),
+      onOpen: onMore,
+    }] : []),
+  ]
   return (
     <Donut
       totalLabel="Total spent"
       total={totalOf(view) ?? '0'}
       currency={data.net_worth_currency}
-      slices={[
-        ...own.map((r) => ({ key: String(r.category_id), name: r.name, amount: r.amount, note: num(r.amount) < 0 && <Refund />, to: behind({ data, view }, { categoryID: r.category_id }) })),
-        ...(rest.length ? [{ key: 'rest', name: `${rest.length} others`, amount: rest.reduce((sum, r) => addDecimal(sum, r.amount), '0'), onOpen: onMore }] : []),
-      ]}
+      slices={slices}
+      renderList={(state) => <CategorySlices {...state} data={data} view={view} viewKey={viewKey} groups={own} />}
     />
+  )
+}
+
+// CategorySlices lists the ring's parts, with a disclosure beside each parent
+// that has visible children. Children appear indented in the list only; the
+// ring keeps the parent's share.
+function CategorySlices({ parts, sum, on, pick, data, view, viewKey, groups }: {
+  parts: Part[]
+  sum: number
+  on?: Part
+  pick: SlicePick
+  data: InsightsData
+  view: PeriodView
+  viewKey: string
+  groups: SpendCategoryGroup[]
+}) {
+  const { expanded, toggle } = useExpandedCategories(viewKey)
+  const byKey = new Map(groups.map((group) => [group.key, group]))
+  const linked = parts.some((part) => part.to || part.onOpen)
+  return (
+    <ul className="min-w-0">
+      {parts.map((part) => {
+        const group = byKey.get(part.key)
+        const open = group?.hasChildren === true && expanded.has(group.key)
+        const children = group && open ? spendComponents(data, group) : []
+        return (
+          <Fragment key={part.key}>
+            <li className="flex items-center gap-0.5">
+              {group?.hasChildren
+                ? <CategoryExpandButton expanded={open} name={group.name} onToggle={() => toggle(group.key)} />
+                : <CategoryExpandSpacer />}
+              <button
+                type="button"
+                aria-pressed={pick.pinned === part.key}
+                onClick={() => pick.toggle(part.key)}
+                onMouseEnter={() => pick.hover(part.key)}
+                onMouseLeave={() => pick.hover(null)}
+                className={`flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[0.8125rem] pointer-coarse:min-h-11 ${on === part ? 'bg-tint' : ''}`}
+              >
+                <span className="dot" style={{ background: part.color }} />
+                <span className="min-w-0 flex-1 truncate text-body">{part.name}</span>
+                <span className="text-right font-medium text-ink">
+                  <AmountDisplay amount={part.amount} currency={data.net_worth_currency} />
+                  {part.note}
+                </span>
+                <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(part.value, sum)}</span>
+              </button>
+              {part.to
+                ? <RowLink to={part.to} label={`${part.name} transactions`} />
+                : part.onOpen
+                  ? <RowLink onOpen={part.onOpen} label={part.name} />
+                  : linked && <span className="-mr-1.5 w-8.5 shrink-0" />}
+            </li>
+            {children.map((item) => (
+              <li key={item.key} className="flex min-h-9 items-center gap-0.5 pl-6 text-[0.8125rem]">
+                <CategoryExpandSpacer />
+                <span className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 py-1 pl-2 pointer-coarse:min-h-11">
+                  <span className="dot" style={{ background: item.color }} />
+                  <span className="min-w-0 flex-1 truncate text-body">{item.name}</span>
+                  <span className="text-right font-medium text-ink">
+                    <AmountDisplay amount={item.amount} currency={data.net_worth_currency} />
+                    {num(item.amount) < 0 && <Refund />}
+                  </span>
+                  <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">
+                    {num(item.amount) < 0 ? '' : share(num(item.amount), sum)}
+                  </span>
+                </span>
+                {behind({ data, view }, item.target) && (
+                  <RowLink to={behind({ data, view }, item.target)!} label={`${item.name} transactions`} />
+                )}
+                {linked && !behind({ data, view }, item.target) && <span className="-mr-1.5 w-8.5 shrink-0" />}
+              </li>
+            ))}
+          </Fragment>
+        )
+      })}
+    </ul>
   )
 }
 
 const Refund = () => <span className="block text-xs font-normal text-sub">net refund</span>
 
-function Categories({ data, view }: Rows) {
+type SpendComponent = {
+  key: string
+  name: string
+  amount: string
+  target: SpendTarget
+  color?: string
+  icon: ReturnType<typeof iconCategory>
+}
+
+// spendComponents are the visible parts inside one expanded parent: its
+// child categories and its own direct postings, largest amount first.
+function spendComponents(data: InsightsData, group: SpendCategoryGroup): SpendComponent[] {
+  const list: SpendComponent[] = [
+    ...group.children.map((row) => ({
+      key: `${group.key}:child:${row.category_id ?? 'none'}`,
+      name: row.name,
+      amount: row.amount,
+      target: { categoryID: row.category_id },
+      color: colorOf(data, row.category_id, row.color),
+      icon: iconCategory(data, row.category_id, row.color),
+    })),
+    ...(group.direct ? [{
+      key: `${group.key}:direct`,
+      name: `Directly in ${group.name}`,
+      amount: group.direct.amount,
+      target: { categoryID: group.categoryID },
+      color: colorOf(data, group.categoryID, group.direct.color ?? group.color),
+      icon: iconCategory(data, group.categoryID, group.direct.color ?? group.color),
+    }] : []),
+  ]
+  return list.sort((a, b) => num(b.amount) - num(a.amount) || a.name.localeCompare(b.name))
+}
+
+function Categories({ data, view, viewKey }: Rows) {
   const rows = view.report!.categories!
-  const spent = rows.reduce((sum, r) => sum + Math.max(num(r.amount), 0), 0)
-  const most = rows.reduce((max, r) => Math.max(max, num(r.amount)), 0)
+  const groups = groupSpendByCategory(data.categories, rows)
+  const { expanded, toggle } = useExpandedCategories(viewKey)
+  const spent = groups.reduce((sum, group) => sum + Math.max(num(group.amount), 0), 0)
+  const most = groups.reduce((max, group) => Math.max(max, num(group.amount)), 0)
   return (
     <ul>
-      {rows.map((r) => (
-        <BarRow
-          key={r.category_id ?? 'none'}
-          icon={<CategoryIcon category={r.category_id == null ? null : data.categories.get(r.category_id)} />}
-          name={r.name}
-          to={behind({ data, view }, { categoryID: r.category_id })}
-          fill={num(r.amount) / (most || 1)}
-          side={<><AmountDisplay amount={r.amount} currency={data.net_worth_currency} className="font-medium text-ink" />{num(r.amount) < 0 ? <Refund /> : <span className="ml-2 text-xs">{share(num(r.amount), spent)}</span>}</>}
-        />
-      ))}
+      {groups.map((group) => {
+        const open = group.hasChildren && expanded.has(group.key)
+        const children = open ? spendComponents(data, group) : []
+        return (
+          <Fragment key={group.key}>
+            <BarRow
+              lead={group.hasChildren
+                ? <CategoryExpandButton expanded={open} name={group.name} onToggle={() => toggle(group.key)} />
+                : <CategoryExpandSpacer />}
+              icon={<CategoryIcon category={iconCategory(data, group.categoryID, group.direct?.color ?? group.color)} />}
+              name={group.name}
+              to={behind({ data, view }, group.target)}
+              fill={num(group.amount) / (most || 1)}
+              color={colorOf(data, group.categoryID, group.direct?.color ?? group.color)}
+              side={<><AmountDisplay amount={group.amount} currency={data.net_worth_currency} className="font-medium text-ink" />{num(group.amount) < 0 ? <Refund /> : <span className="ml-2 text-xs">{share(num(group.amount), spent)}</span>}</>}
+            />
+            {children.map((item) => (
+              <BarRow
+                key={item.key}
+                indent
+                icon={<CategoryIcon category={item.icon} size={28} />}
+                name={item.name}
+                to={behind({ data, view }, item.target)}
+                fill={num(item.amount) / (most || 1)}
+                color={item.color}
+                side={<><AmountDisplay amount={item.amount} currency={data.net_worth_currency} className="font-medium text-ink" />{num(item.amount) < 0 ? <Refund /> : <span className="ml-2 text-xs">{share(num(item.amount), spent)}</span>}</>}
+              />
+            ))}
+          </Fragment>
+        )
+      })}
     </ul>
   )
 }
 
-function Merchants({ data, view, brief }: Rows & { brief: boolean }) {
+function Merchants({ data, view, brief }: Pick<Rows, 'data' | 'view'> & { brief: boolean }) {
   const merchants = view.report!.merchants!
   const rows = brief ? merchants.slice(0, 5) : merchants
   const most = num(rows[0]?.amount ?? '0')
@@ -174,7 +349,7 @@ function Merchants({ data, view, brief }: Rows & { brief: boolean }) {
           key={m.merchant}
           name={m.merchant}
           beside={`×${m.count}`}
-          to={behind({ data, view }, { merchant: m.merchant })}
+          to={merchantHref(data, view, m.merchant)}
           fill={num(m.amount) / (most || 1)}
           side={<AmountDisplay amount={m.amount} currency={data.net_worth_currency} className="font-medium text-ink" />}
         />
@@ -184,51 +359,154 @@ function Merchants({ data, view, brief }: Rows & { brief: boolean }) {
 }
 
 // BarRow is one part of the spending.
-function BarRow({ icon, name, beside, to, fill, side }: { icon?: ReactNode; name: string; beside?: string; to?: string; fill: number; side: ReactNode }) {
+function BarRow({ lead, icon, name, beside, to, fill, side, color, indent }: {
+  lead?: ReactNode
+  icon?: ReactNode
+  name: string
+  beside?: string
+  to?: string
+  fill: number
+  side: ReactNode
+  color?: string
+  indent?: boolean
+}) {
   return (
-    <li className="flex items-center gap-2.5 py-2 text-[0.8125rem]">
+    <li className={`flex items-center gap-2.5 py-2 text-[0.8125rem] ${indent ? 'pl-12' : ''}`}>
+      {lead}
       {icon}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="min-w-0 truncate text-body">
+          <span className="min-w-0 flex-1 break-words text-body">
             {name}
             {beside && <span className="ml-1.5 text-xs text-sub">{beside}</span>}
           </span>
           <span className="shrink-0 text-right text-sub">{side}</span>
         </div>
-        <div className="meter mt-1.5"><span style={{ width: `${Math.max(fill, 0) * 100}%` }} /></div>
+        <div className="meter mt-1.5"><span style={{ width: `${Math.min(1, Math.max(fill, 0)) * 100}%`, ...(color ? { background: color } : {}) }} /></div>
       </div>
       {to && <RowLink to={to} label={`${name} transactions`} />}
     </li>
   )
 }
 
-// Changes lists what each category did against the days before, the largest
-// move first.
-function Changes({ data, view, brief }: Rows & { brief: boolean }) {
+const merchantHref = (data: InsightsData, view: PeriodView, merchant: string) =>
+  data.scope === 'personal' ? spendingHref({ start: view.period.from, end: view.period.to, merchant }) : undefined
+
+// Changes lists what each top-level category did against the days before,
+// largest move first. Each period is aggregated by parent before comparing.
+function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
+  const { expanded, toggle } = useExpandedCategories(viewKey)
   const { previous } = view.period
+  const before = comparable(view, data)
   if (!previous) return <p className="empty">All time has no earlier days to compare with.</p>
   if (data.flows_from == null || data.flows_from > previous.from) return <p className="empty">No history to compare with for {previous.label}.</p>
-  const before = comparable(view, data)
   if (!before) return <PeriodFailed view={view} what="the comparison" />
-  const all = categoryChanges(view.report!.categories!, before.categories)
+  const all = view.report?.categories
+    ? groupCategoryChanges(data.categories ?? new Map(), view.report.categories, before.categories)
+    : []
   if (all.length === 0) return <p className="empty">No spending in either period.</p>
+  const visible = brief ? all.slice(0, 5) : all
   return (
     <>
       <ul aria-label={`Change from ${previous.label}`} className="mt-2 divide-y divide-line">
-        {(brief ? all.slice(0, 5) : all).map((c) => (
-          <li key={c.category_id ?? 'none'} className="flex min-h-11 items-center gap-2.5 py-2 text-[0.8125rem]">
-            <span className="min-w-0 flex-1 truncate text-body">{c.name}</span>
-            <span className="shrink-0 text-right">
-              <AmountDisplay amount={c.amount} currency={data.net_worth_currency} className="block font-medium text-ink" />
-              {c.change != null && <span className="text-xs text-sub"><AmountDisplay amount={c.change} currency={data.net_worth_currency} showPlus /> <Percent change={c.change} before={c.before} /></span>}
-            </span>
-            {data.scope === 'personal' && <RowLink to={behind({ data, view }, { categoryID: c.category_id })!} label={`${c.name} transactions`} />}
-          </li>
-        ))}
+        {visible.map((group) => {
+          const open = group.hasChildren && expanded.has(group.key)
+          const children = open ? changeComponents(data, group) : []
+          return (
+            <Fragment key={group.key}>
+              <ChangeRow
+                data={data}
+                name={group.name}
+                amount={group.amount}
+                before={group.before}
+                change={group.change}
+                icon={iconCategory(data, group.categoryID, group.direct?.color ?? group.color)}
+                expand={group.hasChildren ? { expanded: open, onToggle: () => toggle(group.key) } : undefined}
+                to={behind({ data, view }, group.target)}
+              />
+              {children.map((item) => (
+                <ChangeRow
+                  key={item.key}
+                  data={data}
+                  indent
+                  name={item.name}
+                  amount={item.amount}
+                  before={item.before}
+                  change={item.change}
+                  icon={item.icon}
+                  to={behind({ data, view }, item.target)}
+                />
+              ))}
+            </Fragment>
+          )
+        })}
       </ul>
       <p className="mt-3 text-xs text-sub">Compared with {previous.label}.</p>
     </>
+  )
+}
+
+type ChangeComponent = {
+  key: string
+  name: string
+  amount: string
+  before: string
+  change: string | null
+  target: SpendTarget
+  icon: ReturnType<typeof iconCategory>
+}
+
+function changeComponents(data: InsightsData, group: CategoryChangeGroup): ChangeComponent[] {
+  const list: ChangeComponent[] = [
+    ...group.children.map((row) => ({
+      key: `${group.key}:child:${row.category_id ?? 'none'}`,
+      name: row.name,
+      amount: row.amount,
+      before: row.before,
+      change: row.change,
+      target: { categoryID: row.category_id },
+      icon: iconCategory(data, row.category_id, row.color),
+    })),
+    ...(group.direct ? [{
+      key: `${group.key}:direct`,
+      name: `Directly in ${group.name}`,
+      amount: group.direct.amount,
+      before: group.direct.before,
+      change: group.direct.change,
+      target: { categoryID: group.categoryID },
+      icon: iconCategory(data, group.categoryID, group.direct.color ?? group.color),
+    }] : []),
+  ]
+  return list.sort((a, b) =>
+    Math.abs(num(b.change ?? '0')) - Math.abs(num(a.change ?? '0'))
+    || num(b.amount) - num(a.amount)
+    || a.name.localeCompare(b.name))
+}
+
+function ChangeRow({ data, name, amount, before, change, icon, to, expand, indent }: {
+  data: InsightsData
+  name: string
+  amount: string
+  before: string
+  change: string | null
+  icon: ReturnType<typeof iconCategory>
+  to?: string
+  expand?: { expanded: boolean; onToggle: () => void }
+  indent?: boolean
+}) {
+  return (
+    <li className={`flex min-h-11 items-center gap-2 py-2 text-[0.8125rem] ${indent ? 'pl-6' : ''}`}>
+      {expand
+        ? <CategoryExpandButton expanded={expand.expanded} name={name} onToggle={expand.onToggle} />
+        : <CategoryExpandSpacer />}
+      <CategoryIcon category={icon} size={24} />
+      <span className="min-w-0 flex-1 truncate text-body">{name}</span>
+      <span className="shrink-0 text-right">
+        <AmountDisplay amount={amount} currency={data.net_worth_currency} className="block font-medium text-ink" />
+        {change != null && <span className="text-xs text-sub"><AmountDisplay amount={change} currency={data.net_worth_currency} showPlus /> <Percent change={change} before={before} /></span>}
+      </span>
+      {to && <RowLink to={to} label={`${name} transactions`} />}
+    </li>
   )
 }
 

@@ -15,6 +15,7 @@ import { useRulesStore } from '../store/rulesStore'
 import { useScopeStore } from '../store/scopeStore'
 import { useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import { resetReportViewMemory } from '../lib/reportSavedViews'
+import { resetCategoryGroupsMemory } from '../store/categoryGroupsStore'
 import { SCOPE_PERSONAL } from '../types/scope'
 
 // renderPage mounts a page component the way AppShell would — inside a
@@ -64,6 +65,7 @@ export function resetStores() {
   useHouseholdStore.setState({ detail: null, error: null })
   useReconnectStore.setState({ waiting: [], expiring: [], closed: [] })
   resetReportViewMemory()
+  resetCategoryGroupsMemory()
 }
 
 // setHouseholdScope switches the shared scope store into household scope

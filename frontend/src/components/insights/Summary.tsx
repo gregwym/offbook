@@ -103,14 +103,21 @@ function Row({ icon: Icon, color, title, sub, to, onOpen }: { icon: LucideIcon; 
 // how much of the whole change it explains.
 export function CompareDetail({ data, view, categoryID, onClose }: { data: InsightsData; view: PeriodView; categoryID: number | null; onClose: () => void }) {
   const spending = spendingChange(view, data)
-  const category = spending?.categories.find((c) => c.category_id === categoryID)
+  // A top-level group explains its whole subtotal; a child opened from an
+  // older link stays exact. The link to either period follows the same scope.
+  const group = spending?.categories.find((c) => c.category_id === categoryID)
+  const member = group ? null : spending?.categories.flatMap((c) => c.children).find((c) => c.category_id === categoryID) ?? null
+  const category = group ?? member
   const { period } = view
   if (!spending || !category || !period.previous) return null
   const currency = data.net_worth_currency
   const most = Math.max(num(category.amount), num(category.before), 0)
+  const subcategoryIDs = group?.target.subcategoryIDs
   // A household has no list of transactions to show.
   const behind = (days: DateSpan, amount: string) =>
-    data.scope === 'personal' && num(amount) !== 0 ? spendingHref({ start: days.from, end: days.to, categoryID }) : undefined
+    data.scope === 'personal' && num(amount) !== 0
+      ? spendingHref({ start: days.from, end: days.to, categoryID, ...(subcategoryIDs?.length ? { subcategoryIDs } : {}) })
+      : undefined
   const bar = (days: DateSpan & { label: string }, amount: string, color: string) => {
     const to = behind(days, amount)
     return (
