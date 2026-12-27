@@ -54,9 +54,10 @@ export type NetWorthPoint = {
   // The same value split by asset kind (#374 drill-in); slices sum to total.
   by_kind?: { kind: string; value: string; complete: boolean }[]
   // What accounts already held when their history started, after the point
-  // before this one. It is no change in net worth. Accounts that share only
-  // their balance are one sum without a name. A holding that never had a price
-  // has no value, and a change over it is unknown.
+  // before this one. A change over a period that includes it can count those
+  // balances as newly added. Accounts that share only their balance are one
+  // sum without a name. A holding that never had a price has no value, which
+  // leaves its opening unknown but does not stop comparing complete totals.
   joined?: { account_id?: number; name?: string; date?: string; kind?: string; value?: string }[]
 }
 

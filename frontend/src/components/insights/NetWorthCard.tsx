@@ -4,8 +4,8 @@ import { DetailLink } from '../DetailLink'
 import type { ReactNode } from 'react'
 import { Clock3, TrendingDown, TrendingUp } from 'lucide-react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
-import { addDecimal, subDecimal } from '../../lib/decimal'
-import { num } from '../../lib/money'
+import { addDecimal, isZero, subDecimal } from '../../lib/decimal'
+import { num, percentText } from '../../lib/money'
 import { groupBy } from '../../lib/organize'
 import { closingLabel, INTERVALS } from '../../lib/period'
 import { dayBefore } from '../../lib/spendingLink'
@@ -41,24 +41,12 @@ const joinedIn = (points: NetWorthPoint[]): Joined => points.flatMap((p) => p.jo
 
 const sumOf = (joined: Joined) => joined.reduce((sum, j) => addDecimal(sum, j.value ?? '0'), '0')
 
-// changeOver is how far a value moved over these points. What an account
-// already held when its history started was there before, so it is no change.
-// Null when nobody knows what that was worth.
-function changeOver(points: NetWorthPoint[], kind?: string): string | null {
+// changeOver is how far the displayed value moved between the first and last
+// of these points. What an account already held when its history started is
+// inside the totals, so it is not subtracted.
+function changeOver(points: NetWorthPoint[], kind?: string): string {
   const valueOf = (p: NetWorthPoint) => kind ? p.by_kind?.find((k) => k.kind === kind)?.value ?? '0' : p.total
-  const all = joinedIn(points.slice(1))
-  // A shared opening has no asset breakdown. Only the total can be compared.
-  if (kind && all.some((j) => !j.kind)) return null
-  const joined = all.filter((j) => !kind || j.kind === kind)
-  if (joined.some((j) => j.value == null)) return null
-  return subDecimal(subDecimal(valueOf(points[points.length - 1]), valueOf(points[0])), sumOf(joined))
-}
-
-// namesOf says whose they are: an account, or how many.
-function namesOf(joined: Joined): string {
-  const named = new Map(joined.map((j) => [j.account_id, j.name]))
-  if (named.has(undefined)) return named.size === 1 ? 'shared accounts' : 'several accounts'
-  return named.size === 1 ? joined[0].name! : `${named.size} accounts`
+  return subDecimal(valueOf(points[points.length - 1]), valueOf(points[0]))
 }
 
 // headline is net worth now, or at the end of a period that is over. Null when
@@ -124,33 +112,27 @@ function OldestPrice({ data }: { data: InsightsData }) {
   )
 }
 
-// Change is how far net worth moved from the first point, the day before the
-// period, to the headline. It stays out when either end is a partial sum.
+// Change is the headline less the first point, the day before the period. It
+// stays out when either end is a partial sum. An account whose history starts
+// inside the period flags that the change may include newly counted balances.
 function Change(props: Props) {
   const { data } = props
   const points = pointsOf(props)
   const [first, second] = points
   const worth = headline(props)
   if (!first || !second || !worth || !first.complete || !worth.complete) return null
-  const change = changeOver(points)
+  const change = subDecimal(worth.total, first.total)
   const joined = joinedIn(points.slice(1))
-  if (change == null) {
-    const unknown = joined.filter((j) => j.value == null)
-    return <p className="mt-1.5 text-xs text-sub">Change unknown. Something in {namesOf(unknown)} never had a price.</p>
-  }
-  const from = num(first.total)
-  const pct = from > 0 ? (num(change) / from) * 100 : null
-  const up = !change.startsWith('-')
-  const Icon = up ? TrendingUp : TrendingDown
+  const fraction = isZero(first.total) ? null : num(change) / num(first.total)
+  const down = fraction != null && fraction < 0
+  const Icon = down ? TrendingDown : TrendingUp
   return (
     <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-sub">
-      {pct != null && <span className={`badge ${up ? 'badge-gain' : 'badge-loss'}`}><Icon size={13} /> {Math.abs(pct).toFixed(1)}%</span>}
+      {fraction != null && <span className={`badge ${down ? 'badge-loss' : 'badge-gain'}`}><Icon size={13} /> {percentText(fraction, 1, true)}</span>}
       <AmountDisplay amount={change} currency={data.net_worth_currency} signed showPlus className="font-semibold" />
       <span>since <DateDisplay value={first.date} /></span>
       {joined.length > 0 && (
-        <span className="basis-full text-xs">
-          Not counting <AmountDisplay amount={sumOf(joined)} currency={data.net_worth_currency} /> already in {namesOf(joined)} when added
-        </span>
+        <span className="basis-full text-xs text-warn">History is incomplete. This change may include balances added when an account's history began.</span>
       )}
     </p>
   )
@@ -240,7 +222,7 @@ function JoinedTable({ joined, currency }: { joined: Joined; currency?: string }
   if (joined.length === 0) return null
   const accounts = groupBy(joined, (j) => `${j.account_id ?? ''} ${j.date ?? ''}`)
   return (
-    <DetailTable caption="Already there when added, not counted as change" head={['Account', 'History starts', 'Value then']}>
+    <DetailTable caption="Accounts whose history starts in these days" head={['Account', 'History starts', 'Value then']}>
       {accounts.map(([key, rows]) => (
         <tr key={key} className="border-t border-line">
           <th scope="row" className="py-2 text-left font-normal text-body">{rows[0].name ?? 'Shared accounts'}</th>
