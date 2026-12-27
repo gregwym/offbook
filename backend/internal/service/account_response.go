@@ -23,6 +23,11 @@ type AccountResponse struct {
 	LastSyncedAt   *time.Time `json:"last_synced_at"`
 	LastSyncError  *string    `json:"last_sync_error"`
 	HoldingsNotice string     `json:"holdings_notice,omitempty"`
+	// SyncPaused and ReauthReminderDays mirror the underlying connection's
+	// preferences so every account it feeds makes the same reminder decision.
+	SyncPaused         bool       `json:"sync_paused"`
+	ReauthReminderDays int64      `json:"reauth_reminder_days"`
+	LastCompleteSyncAt *time.Time `json:"last_complete_sync_at"`
 
 	// Balance is the valuation-derived account value — Σ positions × prices
 	// in the account's primary quote asset, at response time. ADR-0013

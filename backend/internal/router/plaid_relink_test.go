@@ -82,6 +82,10 @@ func (b *relinkBank) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	b.ok(json.NewDecoder(r.Body).Decode(&in))
 	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Path == "/link/token/create" {
+		b.ok(json.NewEncoder(w).Encode(fields{"link_token": "link-fixture", "expiration": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "request_id": "fixture"}))
+		return
+	}
 	c := b.connections[in.AccessToken+in.PublicToken]
 	code := ""
 	if c.gone {

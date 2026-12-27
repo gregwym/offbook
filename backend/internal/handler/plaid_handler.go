@@ -34,6 +34,7 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.GET("/plaid/items", h.ListItems)
 	g.DELETE("/plaid/items/:item_id", h.DisconnectItem)
 	g.POST("/plaid/items/:item_id/sync", h.SyncItem)
+	g.PATCH("/plaid/items/:item_id/preferences", h.UpdateItemPreferences)
 	g.GET("/plaid/items/:item_id/relink", h.RelinkReview)
 	g.POST("/plaid/items/:item_id/relink", h.ConfirmRelink)
 	g.GET("/plaid/items/:item_id/errors", h.ListSyncErrors)
@@ -128,6 +129,31 @@ func (h *PlaidHandler) ExchangePublicToken(c *gin.Context) {
 			"status":      item.Status,
 		},
 	})
+}
+
+type updateItemPreferencesRequest struct {
+	SyncPaused         *bool  `json:"sync_paused"`
+	ReauthReminderDays *int64 `json:"reauth_reminder_days"`
+}
+
+// UpdateItemPreferences saves the owner's pause and reminder-delay choices
+// for one of their connections. Omitted fields stay unchanged.
+func (h *PlaidHandler) UpdateItemPreferences(c *gin.Context) {
+	var req updateItemPreferencesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid preferences request.", "code": "INVALID_REQUEST"})
+		return
+	}
+	userID := auth.MustUserID(c.Request.Context())
+	summary, err := h.svc.UpdateItemPreferences(c.Request.Context(), userID, c.Param("item_id"), plaidsvc.ItemPreferences{
+		SyncPaused:         req.SyncPaused,
+		ReauthReminderDays: req.ReauthReminderDays,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": summary})
 }
 
 func (h *PlaidHandler) SyncItem(c *gin.Context) {
@@ -273,6 +299,11 @@ func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, plaidsvc.ErrRelinkSelection):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_RELINK_REVIEW"})
+	case errors.Is(err, plaidsvc.ErrInvalidPreferences):
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": err.Error(),
+			"code":  "INVALID_REQUEST",
+		})
 	case errors.Is(err, plaidsvc.ErrNotConfigured):
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": "Plaid is not configured on this instance. Ask the admin to set PLAID_CLIENT_ID and PLAID_SECRET.",

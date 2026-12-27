@@ -122,7 +122,14 @@ func (*fakeRepo) ClearCursor(context.Context, int64, int64) error { return nil }
 func (r *fakeRepo) SetInvestmentTransactionsEnabled(context.Context, int64, int64, bool) error {
 	return nil
 }
-func (r *fakeRepo) SetConsentExpiry(context.Context, int64, int64, *time.Time) error  { return nil }
+func (r *fakeRepo) SetConsentExpiry(context.Context, int64, int64, *time.Time) error { return nil }
+func (r *fakeRepo) SetSyncPreferences(context.Context, int64, int64, *bool, *int64) error {
+	return nil
+}
+func (r *fakeRepo) ClaimReauthReminder(context.Context, int64, int64, int64, time.Time) (bool, error) {
+	return false, nil
+}
+func (r *fakeRepo) MarkSyncCompleted(context.Context, int64, int64, time.Time) error  { return nil }
 func (r *fakeRepo) MarkHoldingsSynced(context.Context, int64, int64, time.Time) error { return nil }
 func (r *fakeRepo) UpdateSyncStatus(context.Context, int64, int64, string, *string) error {
 	return nil

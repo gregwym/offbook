@@ -93,6 +93,15 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 			s.recordSyncFailure(context.WithoutCancel(ctx), accounts.investmentItem, investmentErr)
 		}
 	}
+	// Only a round that actually synced applicable data and finished all of
+	// it counts as a complete success for the reminder delay. A partial round
+	// that ends needing reauthorization leaves the old time in place.
+	attempted := accounts.syncsBankTransactions() || accounts.syncsHoldings() || legacyHoldings || len(accounts.investmentAccountIDs) > 0
+	if attempted && transactionsErr == nil && holdingsErr == nil && investmentErr == nil {
+		if err := s.itemRepo.MarkSyncCompleted(context.WithoutCancel(ctx), userID, accounts.itemID, s.nowUTC()); err != nil {
+			log.Printf("plaid sync: source=%s record_complete_sync=failed error=%s", source, syncErrorKind(err))
+		}
+	}
 	return transactionsErr, holdingsErr, investmentErr
 }
 
@@ -105,17 +114,19 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 		status = "reauth_required"
 	}
 	_ = s.itemRepo.UpdateSyncStatus(ctx, item.UserID, item.ID, status, &message)
+	if status == "reauth_required" {
+		// The alert follows the connection's pause and reminder delay. A
+		// delayed reminder is sent by a later scheduled pass.
+		s.notifyReauthReminderIfDue(ctx, item.UserID, item.ID)
+		return
+	}
 	// An alert leaves Offbook, so it carries only what Plaid reported. Other
 	// errors can quote the owner's records.
 	detail, ok := plaidErrorMessage(err)
 	if !ok {
 		detail = "Open the connection in Offbook to see what went wrong."
 	}
-	switch {
-	case item.LastSyncStatus == status:
-	case status == "reauth_required":
-		s.notify(ctx, "Bank connection needs a new sign-in: "+connectionName(item), detail)
-	case !s.continuingSyncError:
+	if item.LastSyncStatus != status && !s.continuingSyncError {
 		s.notify(ctx, "Bank sync failed: "+connectionName(item), detail)
 	}
 }

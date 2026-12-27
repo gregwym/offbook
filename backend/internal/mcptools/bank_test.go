@@ -208,3 +208,36 @@ func TestReadHistoryAgain(t *testing.T) {
 		t.Errorf("a refresh during a sync: %s", text)
 	}
 }
+
+// An explicitly requested MCP refresh or reread still runs on a paused
+// connection and leaves the pause and reminder delay in place.
+func TestSyncPreferencesPausedRefresh(t *testing.T) {
+	b := newBank(t)
+	b.product = "transactions"
+	user := b.user("paused")
+	t.Cleanup(func() {
+		b.db.Unscoped().Where("user_id = ?", user).Delete(&model.Transaction{})
+		b.db.Unscoped().Where("user_id = ?", user).Delete(&model.AccountBalanceObservation{})
+		b.db.Unscoped().Where("user_id = ?", user).Delete(&model.Position{})
+		b.db.Unscoped().Where("user_id = ?", user).Delete(&model.PlaidItem{})
+		b.db.Unscoped().Where("user_id = ?", user).Delete(&model.Account{})
+		b.db.Unscoped().Delete(&model.User{}, user)
+	})
+	c := b.connect(user)
+	card, item := b.connection(user, "paused-card", "credit_card")
+	b.ok(b.db.Model(&model.PlaidItem{}).Where("id = ?", item.ID).
+		UpdateColumns(map[string]any{"sync_paused": true, "reauth_reminder_days": 7}).Error)
+	b.history = func(string) string {
+		return `{"added":[],"modified":[],"removed":[],"has_more":false,"next_cursor":"cursor-done","request_id":"r"}`
+	}
+
+	contains(t, c.read("sync.connections", obj{}), `"sync_paused":true`, `"reauth_reminder_days":7`)
+	c.call("refresh", obj{"item_id": item.PlaidItemID})
+	c.call("refresh", obj{"account_id": card.ID})
+
+	var stored model.PlaidItem
+	b.ok(b.db.First(&stored, item.ID).Error)
+	if !stored.SyncPaused || stored.ReauthReminderDays != 7 {
+		t.Errorf("refresh changed preferences: paused=%v days=%d", stored.SyncPaused, stored.ReauthReminderDays)
+	}
+}

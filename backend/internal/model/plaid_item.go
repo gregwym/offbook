@@ -32,10 +32,24 @@ type PlaidItem struct {
 	// LastSyncStatus: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' |
 	// 'reauth_required'. The lifecycle is owned by service/plaid — handlers
 	// should not write this directly.
-	LastSyncStatus string         `gorm:"column:last_sync_status;not null;default:never" json:"last_sync_status"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
-	DeletedAt      gorm.DeletedAt `gorm:"index" json:"-"`
+	LastSyncStatus string `gorm:"column:last_sync_status;not null;default:never" json:"last_sync_status"`
+	// SyncPaused stops scheduled automatic sync and proactive authorization
+	// reminders for this connection. Manual actions still work.
+	SyncPaused bool `gorm:"column:sync_paused;not null;default:false" json:"sync_paused"`
+	// ReauthReminderDays is how many whole days after the last successful sync
+	// Offbook waits before reminding that this connection needs a new sign-in.
+	// Zero means as soon as it is needed (or at once if it never synced).
+	ReauthReminderDays int64 `gorm:"column:reauth_reminder_days;not null;default:0" json:"reauth_reminder_days"`
+	// LastCompleteSyncAt is when the connection last finished syncing all of
+	// its applicable data. A partial round that ends needing reauth does not
+	// advance it. The reminder delay counts from here.
+	LastCompleteSyncAt *time.Time `gorm:"column:last_complete_sync_at" json:"last_complete_sync_at,omitempty"`
+	// ReauthNotifiedAt records when this reauth episode's reminder was sent.
+	// Nil until sent; cleared when a sync succeeds again.
+	ReauthNotifiedAt *time.Time     `gorm:"column:reauth_notified_at" json:"-"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (PlaidItem) TableName() string { return "plaid_items" }
