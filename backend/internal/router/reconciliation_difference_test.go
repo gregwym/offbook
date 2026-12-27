@@ -13,7 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestReconciliationOwnerConfirmation(t *testing.T) {
@@ -35,7 +35,7 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 		}
 		return w
 	}
-	hash, err := auth.HashPassword("synthetic-owner-fixture")
+	hash, err := testutil.PasswordHash("synthetic-owner-fixture")
 	if err != nil {
 		t.Fatal(err)
 	}

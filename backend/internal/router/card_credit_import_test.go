@@ -19,7 +19,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -38,7 +37,7 @@ func newCardCreditHarness(t *testing.T) *cardCreditHarness {
 	db := openTestDB(t).Begin()
 	t.Cleanup(func() { db.Rollback() })
 	app := router.New(config.Config{SessionSecret: "synthetic-card-credit-session"}, db)
-	hash, err := auth.HashPassword("synthetic-card-credit-fixture")
+	hash, err := testutil.PasswordHash("synthetic-card-credit-fixture")
 	if err != nil {
 		t.Fatal(err)
 	}

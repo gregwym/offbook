@@ -16,7 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestTransactionList_AccountAssetScope(t *testing.T) {
@@ -37,7 +37,7 @@ func TestTransactionList_AccountAssetScope(t *testing.T) {
 	check(err)
 	coin, err := assets.EnsureBySymbolKind(ctx, token, model.AssetKindCrypto, "Sample token")
 	check(err)
-	hash, err := auth.HashPassword("synthetic-history-test-password")
+	hash, err := testutil.PasswordHash("synthetic-history-test-password")
 	check(err)
 	owner := model.User{Email: token + "@example.test", PasswordHash: hash, PrimaryCurrencyAssetID: cash.ID}
 	member := model.User{Email: token + "-member@example.test", PasswordHash: hash, PrimaryCurrencyAssetID: cash.ID}

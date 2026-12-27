@@ -23,7 +23,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -36,7 +35,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hash, err := auth.HashPassword("fixture-transfer-pass")
+	hash, err := testutil.PasswordHash("fixture-transfer-pass")
 	check(err)
 	now := time.Now().UTC()
 	prefix := fmt.Sprintf("transfer-%d", now.UnixNano())

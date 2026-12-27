@@ -18,7 +18,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 	"github.com/shopspring/decimal"
@@ -82,7 +81,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hash, err := auth.HashPassword("synthetic-owner-fixture")
+	hash, err := testutil.PasswordHash("synthetic-owner-fixture")
 	check(err)
 	u := model.User{Email: "probe897@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 	check(db.Create(&u).Error)

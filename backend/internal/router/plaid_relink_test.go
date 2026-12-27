@@ -17,7 +17,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -52,7 +51,7 @@ type relinkBank struct {
 func newRelinkBank(t *testing.T) *relinkBank {
 	t.Helper()
 	b := &relinkBank{T: t, db: openTestDB(t), connections: map[string]*connection{}}
-	hash, err := auth.HashPassword("synthetic-only-password")
+	hash, err := testutil.PasswordHash("synthetic-only-password")
 	b.ok(err)
 	b.user = model.User{Email: fmt.Sprintf("relink-%d@example.test", time.Now().UnixNano()), PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 	b.ok(b.db.Create(&b.user).Error)
