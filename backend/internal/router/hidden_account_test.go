@@ -75,6 +75,10 @@ var restReads = map[string]read{
 	"GET /dashboard/portfolio":          {asks: []string{"/dashboard/portfolio{year}"}, names: []string{"/dashboard/portfolio{year}&account_id={xportfolio}"}},
 	"GET /dashboard/portfolio/activity": {asks: []string{"/dashboard/portfolio/activity{year}"}, names: []string{"/dashboard/portfolio/activity{year}&account_id={xportfolio}"}},
 
+	"GET /reports/summary":      {asks: []string{"/reports/summary{year}", "/reports/summary{year}&group_by=merchant"}, names: []string{"/reports/summary{year}&account_id={xcard}"}},
+	"GET /reports/options":      {asks: []string{"/reports/options"}},
+	"GET /reports/transactions": {asks: []string{"/reports/transactions{year}&direction=spending"}, names: []string{"/reports/transactions{year}&direction=spending&account_id={xcard}"}},
+
 	"GET /budgets":                         {fixed: []string{"/budgets"}},
 	"GET /budgets/spend":                   {asks: []string{"/budgets/spend"}},
 	"GET /budgets/summary":                 {asks: []string{"/budgets/summary"}},

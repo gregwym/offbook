@@ -9,6 +9,8 @@ import (
 	"github.com/lib/pq"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // Groupings a report may aggregate its lines by.
@@ -16,6 +18,13 @@ const (
 	ReportByCategory = "category"
 	ReportByMerchant = "merchant"
 	ReportByAccount  = "account"
+)
+
+// Directions a report detail may read lines in.
+const (
+	ReportIncome   = "income"
+	ReportSpending = "spending"
+	ReportNet      = "net"
 )
 
 // ReportLineFilter narrows report lines by the dimensions people filter on.
@@ -70,6 +79,50 @@ type ReportDayRow struct {
 	Count int64
 }
 
+// ReportAccountOptionRow and ReportCategoryOptionRow are one selectable
+// account or category of a report.
+type ReportAccountOptionRow struct {
+	ID   int64
+	Name string
+}
+
+type ReportCategoryOptionRow struct {
+	ID    *int64
+	Name  string
+	Color string
+}
+
+// ReportOptionRows are the values a book's visible lines offer as filters.
+type ReportOptionRows struct {
+	Accounts   []ReportAccountOptionRow
+	Categories []ReportCategoryOptionRow
+	Merchants  []string
+	Tags       []string
+}
+
+// ReportSelection narrows a detail to the group picked in a summary or a
+// trend bucket part. Zero fields do not narrow.
+type ReportSelection struct {
+	CategoryID    *int64
+	Uncategorized bool
+	Merchant      *string
+	AccountID     *int64
+}
+
+// ReportTxnRow is one original transaction of a detail page, with the sum of
+// the matched lines' amounts in the selected direction.
+type ReportTxnRow struct {
+	TransactionID int64
+	Date          time.Time
+	Merchant      string
+	AccountID     int64
+	AccountName   string
+	Amount        decimal.Decimal
+	Categories    model.Tags
+	Refund        bool
+	Split         bool
+}
+
 // ReportMissingRow is one original currency of the lines left out of converted
 // totals because they had no exchange rate on their trade day.
 type ReportMissingRow struct {
@@ -86,6 +139,16 @@ func reportLines(db *gorm.DB, book Book) *gorm.DB {
 func reportRange(lines *gorm.DB, from, to time.Time, filter ReportLineFilter) *gorm.DB {
 	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", from, to)
 	return filter.apply(lines)
+}
+
+// reportVisibleLines are the lines a book reports on, without pricing them.
+// Options use it so they offer only values that appear in a visible income,
+// spending or refund line of the book's flow accounts.
+func reportVisibleLines(db *gorm.DB, book Book) *gorm.DB {
+	return book.Flows.lines(db.Table("spend_lines AS l").
+		Joins("JOIN transactions tx ON tx.id = l.id").
+		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer").
+		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant, tx.tags AS tags`))
 }
 
 // ReportDays aggregates the book's lines in [from, to) by day and by category,
@@ -171,6 +234,125 @@ func (r *DashboardRepository) ReportMissing(ctx context.Context, book Book, from
 			COUNT(DISTINCT t.id) AS count`).
 		Group("own.symbol").Order("own.symbol").Scan(&rows).Error
 	return rows, err
+}
+
+// ReportOptions lists the filter values the book's visible lines offer:
+// categories always, and withPersonal accounts, merchants and tags too.
+func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book, withPersonal bool) (*ReportOptionRows, error) {
+	db := r.db.WithContext(ctx)
+	out := &ReportOptionRows{}
+	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
+		Joins("LEFT JOIN categories c ON c.id = t.category_id").
+		Select("t.category_id AS id, COALESCE(c.name, 'Uncategorized') AS name, COALESCE(c.color, '') AS color").
+		Group("t.category_id, c.name, c.color").
+		Order("COALESCE(c.name, 'Uncategorized'), t.category_id NULLS LAST, t.category_id").
+		Scan(&out.Categories).Error; err != nil {
+		return nil, err
+	}
+	if !withPersonal {
+		return out, nil
+	}
+	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
+		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
+		Select("t.account_id AS id, COALESCE(a.name, 'Unknown') AS name").
+		Group("t.account_id, a.name").
+		Order("COALESCE(a.name, 'Unknown'), t.account_id").
+		Scan(&out.Accounts).Error; err != nil {
+		return nil, err
+	}
+	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
+		Distinct("t.merchant").Order("t.merchant").Pluck("t.merchant", &out.Merchants).Error; err != nil {
+		return nil, err
+	}
+	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
+		Joins("CROSS JOIN LATERAL unnest(t.tags) AS tag").
+		Distinct("tag").Order("tag").Pluck("tag", &out.Tags).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// reportTxnQuery builds the one predicate summary groups and detail pages
+// share for a direction, filter, group selection and priced lines. It returns
+// the query over the detail's per-line rows and the SQL amount expression of
+// the direction: Income keeps money in positive, Spending keeps money out
+// positive (a refund negative) and Net keeps the ledger sign.
+func (r *DashboardRepository) reportTxnQuery(db *gorm.DB, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (*gorm.DB, string, error) {
+	lines := reportRange(reportLines(db, book), from, to, filter)
+	q := db.Table("(?) AS t", lines).
+		Joins("LEFT JOIN categories c ON c.id = t.category_id").
+		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
+		Where("t.reported_amount IS NOT NULL")
+	if selection.Uncategorized {
+		q = q.Where("t.category_id IS NULL")
+	} else if selection.CategoryID != nil {
+		q = q.Where("t.category_id = ?", *selection.CategoryID)
+	}
+	if selection.Merchant != nil {
+		q = q.Where("t.merchant = ?", *selection.Merchant)
+	}
+	if selection.AccountID != nil {
+		q = q.Where("t.account_id = ?", *selection.AccountID)
+	}
+	var amountExpr string
+	switch direction {
+	case ReportIncome:
+		q = q.Where("(t.amount > 0 AND NOT t.is_refund)")
+		amountExpr = "t.reported_amount"
+	case ReportSpending:
+		q = q.Where("(t.amount < 0 OR t.is_refund)")
+		amountExpr = "-t.reported_amount"
+	case ReportNet:
+		q = q.Where("t.amount <> 0")
+		amountExpr = "t.reported_amount"
+	default:
+		return nil, "", fmt.Errorf("unknown report direction %q", direction)
+	}
+	return q, amountExpr, nil
+}
+
+// ReportTransactions returns one page of matched original transactions in
+// [from, to), newest first, with the count and amount sum of every page of
+// the same selection. Each transaction adds only its matched lines: another
+// split of the same original is not included. Unpriced lines are left out so
+// the summed amounts equal the converted value of the summary selection.
+func (r *DashboardRepository) ReportTransactions(ctx context.Context, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
+	db := r.db.WithContext(ctx)
+	base, amountExpr, err := r.reportTxnQuery(db, book, from, to, direction, filter, selection)
+	if err != nil {
+		return nil, 0, decimal.Zero, err
+	}
+	var totals struct {
+		Total  int64
+		Amount decimal.Decimal
+	}
+	if err := base.Session(&gorm.Session{}).
+		Select("COUNT(DISTINCT t.id) AS total, COALESCE(SUM(" + amountExpr + "), 0) AS amount").
+		Scan(&totals).Error; err != nil {
+		return nil, 0, decimal.Zero, err
+	}
+	if totals.Total == 0 || int64(offset) >= totals.Total {
+		return []ReportTxnRow{}, totals.Total, totals.Amount, nil
+	}
+	var rows []ReportTxnRow
+	err = base.Session(&gorm.Session{}).
+		Select(`t.id AS transaction_id, t.transaction_date AS date, t.merchant, t.account_id,
+			COALESCE(a.name, 'Unknown') AS account_name,
+			SUM(` + amountExpr + `) AS amount,
+			BOOL_AND(t.is_refund) AS refund,
+			(SELECT COUNT(*) FROM spend_lines sl WHERE sl.id = t.id) > 1 AS split,
+			ARRAY_AGG(DISTINCT COALESCE(c.name, 'Uncategorized')) AS categories`).
+		Group("t.id, t.transaction_date, t.merchant, t.account_id, a.name").
+		Order("t.transaction_date DESC, t.id DESC").
+		Limit(limit).Offset(offset).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, 0, decimal.Zero, err
+	}
+	for i := range rows {
+		rows[i].Date = rows[i].Date.UTC()
+	}
+	return rows, totals.Total, totals.Amount, nil
 }
 
 // ReportFlowsFrom is the first day of income or spending the Reports summary

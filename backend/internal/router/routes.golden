@@ -56,6 +56,9 @@ GET /api/v1/organize/suggestions
 GET /api/v1/plaid/items
 GET /api/v1/plaid/items/:item_id/errors
 GET /api/v1/plaid/items/:item_id/relink
+GET /api/v1/reports/options
+GET /api/v1/reports/summary
+GET /api/v1/reports/transactions
 GET /api/v1/savings-goals
 GET /api/v1/savings-goals/:id/contributions
 GET /api/v1/setup/status

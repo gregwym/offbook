@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,17 @@ const (
 	ReportByMerchant = repository.ReportByMerchant
 	ReportByAccount  = repository.ReportByAccount
 )
+
+// Directions a report detail reads: money in, money out or their net.
+const (
+	ReportIncome   = repository.ReportIncome
+	ReportSpending = repository.ReportSpending
+	ReportNet      = repository.ReportNet
+)
+
+// ErrSharedReportDetail refuses personal transaction detail on a household
+// book. A household sees category summaries only.
+var ErrSharedReportDetail = errors.New("household reports show summaries only")
 
 // ReportFilter narrows which lines a report reads. Values in one field are
 // alternatives; different fields all apply. Uncategorized includes lines with
@@ -314,4 +327,234 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		out.Trend = append(out.Trend, bucket)
 	}
 	return out, nil
+}
+
+// ReportAccountOption is an account a personal report can filter by.
+type ReportAccountOption struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// ReportCategoryOption is a category a report can filter by. Key matches the
+// category's group key in a report ("category:<id>" or "category:none");
+// Uncategorized marks the entry for lines with no category.
+type ReportCategoryOption struct {
+	ID            *int64 `json:"id,omitempty"`
+	Key           string `json:"key"`
+	Name          string `json:"name"`
+	Color         string `json:"color,omitempty"`
+	Uncategorized bool   `json:"uncategorized,omitempty"`
+}
+
+// ReportOptions are the values the book's visible lines offer as filters.
+// A shared household book carries categories only.
+type ReportOptions struct {
+	Currency   string                 `json:"currency"`
+	Accounts   []ReportAccountOption  `json:"accounts,omitempty"`
+	Categories []ReportCategoryOption `json:"categories"`
+	Merchants  []string               `json:"merchants,omitempty"`
+	Tags       []string               `json:"tags,omitempty"`
+}
+
+// ReportsOptions lists the selectable filter values of a book. They come
+// from the same visible lines as the summary: hidden accounts and rows,
+// transfers, uncounted categories and deleted rows offer nothing.
+func (s *DashboardService) ReportsOptions(ctx context.Context, book repository.Book) (*ReportOptions, error) {
+	currency, err := s.repo.Currency(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.repo.ReportOptions(ctx, book, !book.Shared)
+	if err != nil {
+		return nil, err
+	}
+	out := &ReportOptions{
+		Currency:   currency.Symbol,
+		Categories: make([]ReportCategoryOption, 0, len(rows.Categories)),
+	}
+	for _, c := range rows.Categories {
+		option := ReportCategoryOption{ID: c.ID, Key: "category:none", Name: c.Name, Color: c.Color}
+		if c.ID != nil {
+			option.Key = "category:" + strconv.FormatInt(*c.ID, 10)
+		} else {
+			option.Uncategorized = true
+		}
+		out.Categories = append(out.Categories, option)
+	}
+	if book.Shared {
+		return out, nil
+	}
+	out.Accounts = make([]ReportAccountOption, 0, len(rows.Accounts))
+	for _, a := range rows.Accounts {
+		out.Accounts = append(out.Accounts, ReportAccountOption{ID: a.ID, Name: a.Name})
+	}
+	out.Merchants = make([]string, 0, len(rows.Merchants))
+	out.Merchants = append(out.Merchants, rows.Merchants...)
+	out.Tags = make([]string, 0, len(rows.Tags))
+	out.Tags = append(out.Tags, rows.Tags...)
+	return out, nil
+}
+
+// ReportDetailQuery asks for one page of personal transactions behind a
+// report selection. Direction is income, spending or net; GroupBy is the
+// grouping the selection key came from; GroupKey is optional (the whole
+// selection when empty, or a group key such as "category:12",
+// "category:none", "merchant:Green Market" or "account:4").
+type ReportDetailQuery struct {
+	From, To      time.Time
+	Direction     string
+	GroupBy       string
+	Filter        ReportFilter
+	GroupKey      string
+	Limit, Offset int
+}
+
+// ReportTransaction is one original transaction of a detail page. Amount is
+// the sum of its matched lines in the selected direction: spending keeps
+// money out positive and a refund negative, income keeps money in positive,
+// net keeps the ledger sign. Categories names the matched lines' categories;
+// Split marks that the original is split into several lines (only the matched
+// lines count in Amount), Refund that all matched lines are refunds.
+type ReportTransaction struct {
+	TransactionID int64    `json:"transaction_id"`
+	Date          string   `json:"date"`
+	Merchant      string   `json:"merchant"`
+	AccountID     int64    `json:"account_id"`
+	AccountName   string   `json:"account_name"`
+	Amount        string   `json:"amount"`
+	Categories    []string `json:"categories"`
+	Refund        bool     `json:"refund"`
+	Split         bool     `json:"split"`
+}
+
+// ReportDetails is one page of matched personal transactions with the count
+// and amount sum of every page of the same selection. AmountTotal equals the
+// selected summary value whenever the selection is a group or trend bucket.
+type ReportDetails struct {
+	From        string              `json:"from"`
+	To          string              `json:"to"`
+	Direction   string              `json:"direction"`
+	GroupBy     string              `json:"group_by"`
+	Currency    string              `json:"currency"`
+	Data        []ReportTransaction `json:"data"`
+	Total       int64               `json:"total"`
+	Limit       int                 `json:"limit"`
+	Offset      int                 `json:"offset"`
+	AmountTotal string              `json:"amount_total"`
+}
+
+// ReportsTransactions returns a page of original transactions behind a report
+// selection of a personal book. It applies the same date range, filter,
+// direction and group selection as ReportsSummary, so the amounts over all
+// pages add up to the selected summary value. A shared household book has no
+// transaction detail.
+func (s *DashboardService) ReportsTransactions(ctx context.Context, book repository.Book, q ReportDetailQuery) (*ReportDetails, error) {
+	if book.Shared {
+		return nil, ErrSharedReportDetail
+	}
+	direction := strings.TrimSpace(q.Direction)
+	switch direction {
+	case ReportIncome, ReportSpending, ReportNet:
+	default:
+		return nil, NewInputError("direction must be income, spending or net")
+	}
+	groupBy := strings.TrimSpace(q.GroupBy)
+	if groupBy == "" {
+		groupBy = ReportByCategory
+	}
+	switch groupBy {
+	case ReportByCategory, ReportByMerchant, ReportByAccount:
+	default:
+		return nil, NewInputError("group_by must be category, merchant or account")
+	}
+	if q.Offset < 0 {
+		return nil, NewInputError("offset must be non-negative")
+	}
+	from, to := utcDay(q.From), utcDay(q.To)
+	if !from.Before(to) {
+		return nil, NewInputError("from must be before to")
+	}
+	selection, err := parseReportSelection(groupBy, strings.TrimSpace(q.GroupKey))
+	if err != nil {
+		return nil, err
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	currency, err := s.repo.Currency(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+	filter := repository.ReportLineFilter{
+		AccountIDs: q.Filter.AccountIDs, CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized,
+		Merchants: q.Filter.Merchants, Tags: q.Filter.Tags,
+	}
+	rows, total, amountTotal, err := s.repo.ReportTransactions(ctx, book, from, to, direction, filter, selection, limit, q.Offset)
+	if err != nil {
+		return nil, err
+	}
+	out := &ReportDetails{
+		From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Direction: direction, GroupBy: groupBy,
+		Currency: currency.Symbol, Data: make([]ReportTransaction, 0, len(rows)),
+		Total: total, Limit: limit, Offset: q.Offset, AmountTotal: amountTotal.String(),
+	}
+	for _, row := range rows {
+		categories := append([]string(nil), row.Categories...)
+		sort.Strings(categories)
+		out.Data = append(out.Data, ReportTransaction{
+			TransactionID: row.TransactionID, Date: row.Date.Format(time.DateOnly), Merchant: row.Merchant,
+			AccountID: row.AccountID, AccountName: row.AccountName, Amount: row.Amount.String(),
+			Categories: categories, Refund: row.Refund, Split: row.Split,
+		})
+	}
+	return out, nil
+}
+
+// parseReportSelection reads the group key of a summary or trend part back
+// into a detail selection. The key has to match the grouping it came from.
+func parseReportSelection(groupBy, key string) (repository.ReportSelection, error) {
+	if key == "" {
+		return repository.ReportSelection{}, nil
+	}
+	invalid := NewInputError("group_key does not match group_by")
+	switch groupBy {
+	case ReportByCategory:
+		if key == "category:none" {
+			return repository.ReportSelection{Uncategorized: true}, nil
+		}
+		id, ok := reportKeyID(key, "category:")
+		if !ok {
+			return repository.ReportSelection{}, invalid
+		}
+		return repository.ReportSelection{CategoryID: &id}, nil
+	case ReportByMerchant:
+		name, ok := strings.CutPrefix(key, "merchant:")
+		if !ok || name == "" {
+			return repository.ReportSelection{}, invalid
+		}
+		return repository.ReportSelection{Merchant: &name}, nil
+	case ReportByAccount:
+		id, ok := reportKeyID(key, "account:")
+		if !ok {
+			return repository.ReportSelection{}, invalid
+		}
+		return repository.ReportSelection{AccountID: &id}, nil
+	}
+	return repository.ReportSelection{}, invalid
+}
+
+func reportKeyID(key, prefix string) (int64, bool) {
+	raw, ok := strings.CutPrefix(key, prefix)
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
+		return 0, false
+	}
+	return id, true
 }
