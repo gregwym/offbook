@@ -769,6 +769,12 @@ func (s *AccountService) buildResponse(a *model.Account, items map[string]*model
 	}
 	status := item.LastSyncStatus
 	resp.LastSyncStatus = &status
+	resp.SyncPaused = item.SyncPaused
+	resp.ReauthReminderDays = item.ReauthReminderDays
+	if item.LastCompleteSyncAt != nil {
+		t := *item.LastCompleteSyncAt
+		resp.LastCompleteSyncAt = &t
+	}
 	if item.LastSyncedAt != nil {
 		t := *item.LastSyncedAt
 		resp.LastSyncedAt = &t

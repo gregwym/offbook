@@ -74,6 +74,7 @@ PATCH /api/v1/household
 PATCH /api/v1/household/members/:userID
 PATCH /api/v1/me/scope
 PATCH /api/v1/me/settings
+PATCH /api/v1/plaid/items/:item_id/preferences
 PATCH /api/v1/savings-goals/:id
 PATCH /api/v1/transactions/:id
 PATCH /api/v1/transactions/:id/acknowledge

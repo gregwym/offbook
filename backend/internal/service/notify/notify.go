@@ -189,6 +189,16 @@ type Throttled struct {
 	lastSent map[string]time.Time
 }
 
+// Forget clears the last send time recorded for subject, so the next Notify
+// with that subject is delivered without waiting for the window. Callers that
+// track distinct episodes of the same alert themselves use it before sending
+// a new episode.
+func (t *Throttled) Forget(subject string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.lastSent, subject)
+}
+
 // Notify delivers to Inner unless the same subject was already sent within
 // Window.
 func (t *Throttled) Notify(ctx context.Context, subject, detail string) {

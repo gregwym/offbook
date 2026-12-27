@@ -23,6 +23,7 @@ type HoldingsReconcileResult struct {
 	Holdings          int `json:"holdings"`
 	PositionsAdjusted int `json:"positions_adjusted"`
 	PricesObserved    int `json:"prices_observed"`
+	skipped           int
 	complete          map[string]completePortfolio
 	assetBySecurity   map[investmentSecurityKey]int64
 	deferred          *holdingsImport
@@ -516,6 +517,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	}
 	result.complete = complete
 	result.assetBySecurity = assetBySecurity
+	result.skipped = len(skipped)
 	if assetConflict {
 		return result, errInvestmentAssetConflict
 	}

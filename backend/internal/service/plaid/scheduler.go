@@ -76,6 +76,19 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 			}
 		}
 
+		// Paused connections make no Plaid requests. Connections awaiting a
+		// new sign-in are skipped for sync but their delayed reminder is
+		// checked here, without contacting Plaid.
+		if item.SyncPaused {
+			res.Skipped++
+			continue
+		}
+		if item.LastSyncStatus == "reauth_required" {
+			res.Skipped++
+			s.svc.notifyReauthReminderIfDue(ctx, item.UserID, item.ID)
+			continue
+		}
+
 		previousStatus, err := s.itemRepo.TryStartSync(ctx, item.UserID, item.ID)
 		if err != nil {
 			s.logf("plaid sync scheduler: error=try_start")
@@ -84,6 +97,8 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		}
 		if previousStatus == "" {
 			res.Skipped++
+			// It may have entered reauth_required after ListAllActive.
+			s.svc.notifyReauthReminderIfDue(ctx, item.UserID, item.ID)
 			continue
 		}
 

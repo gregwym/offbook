@@ -32,6 +32,17 @@ type PlaidItemRepository interface {
 	// SetConsentExpiry stores the date Plaid reports now, or none. It leaves
 	// updated_at alone: ClearReauthorization reads that as a newer sync result.
 	SetConsentExpiry(ctx context.Context, userID, id int64, at *time.Time) error
+	// SetSyncPreferences saves the supplied preferences and leaves the other
+	// one and updated_at untouched.
+	SetSyncPreferences(ctx context.Context, userID, id int64, paused *bool, reminderDays *int64) error
+	// ClaimReauthReminder records when the reminder for the current reauth
+	// episode is sent. It succeeds only when the item still needs
+	// reauthorization, is not paused, still has reminderDays, and has not been
+	// reminded yet.
+	ClaimReauthReminder(ctx context.Context, userID, id, reminderDays int64, at time.Time) (bool, error)
+	// RecordSyncRecovery ends the previous sign-in reminder. A nil completedAt
+	// preserves the last full sync time when only part of the data was saved.
+	RecordSyncRecovery(ctx context.Context, userID, id int64, completedAt *time.Time) error
 	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
 	// start of a sync ('syncing') and on failure ('error' with the message).
@@ -127,6 +138,58 @@ func (r *plaidItemRepo) SetConsentExpiry(ctx context.Context, userID, id int64, 
 	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
 		Where("user_id = ? AND id = ? AND consent_expires_at IS DISTINCT FROM ?", userID, id, at).
 		UpdateColumn("consent_expires_at", at).Error
+}
+
+func (r *plaidItemRepo) SetSyncPreferences(ctx context.Context, userID, id int64, paused *bool, reminderDays *int64) error {
+	updates := map[string]any{}
+	if paused != nil {
+		updates["sync_paused"] = *paused
+	}
+	if reminderDays != nil {
+		updates["reauth_reminder_days"] = *reminderDays
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	res := r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		UpdateColumns(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *plaidItemRepo) ClaimReauthReminder(ctx context.Context, userID, id, reminderDays int64, at time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where(`user_id = ? AND id = ? AND deleted_at IS NULL AND status = 'active'
+			AND last_sync_status = 'reauth_required' AND sync_paused = FALSE
+			AND reauth_reminder_days = ? AND reauth_notified_at IS NULL`, userID, id, reminderDays).
+		UpdateColumn("reauth_notified_at", at)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+func (r *plaidItemRepo) RecordSyncRecovery(ctx context.Context, userID, id int64, completedAt *time.Time) error {
+	updates := map[string]any{"reauth_notified_at": nil}
+	if completedAt != nil {
+		updates["last_complete_sync_at"] = *completedAt
+	}
+	res := r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		UpdateColumns(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *plaidItemRepo) FillInstitution(ctx context.Context, userID, id int64, institutionID, name *string) error {
@@ -227,8 +290,9 @@ func (r *plaidItemRepo) ClearReauthorization(ctx context.Context, item *model.Pl
 	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
 		Where("user_id = ? AND id = ? AND last_sync_status = 'reauth_required' AND updated_at = ?", item.UserID, item.ID, item.UpdatedAt).
 		Updates(map[string]any{
-			"last_sync_status": gorm.Expr("CASE WHEN last_synced_at IS NULL THEN 'never' ELSE 'ok' END"),
-			"last_sync_error":  nil,
+			"last_sync_status":   gorm.Expr("CASE WHEN last_synced_at IS NULL THEN 'never' ELSE 'ok' END"),
+			"last_sync_error":    nil,
+			"reauth_notified_at": nil,
 		}).Error
 }
 
@@ -251,6 +315,7 @@ func (r *plaidItemRepo) TryStartSync(ctx context.Context, userID, id int64) (str
 		WITH eligible AS (
 			SELECT id, last_sync_status FROM plaid_items
 			WHERE user_id = ? AND id = ? AND deleted_at IS NULL AND status = 'active'
+				AND sync_paused = FALSE
 				AND last_sync_status NOT IN ('syncing', 'reauth_required')
 			FOR UPDATE
 		)

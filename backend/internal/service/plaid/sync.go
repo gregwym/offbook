@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
 
@@ -62,6 +63,8 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	access := accounts.productAccess
 	var transactions SyncTransactionsResult
 	var holdings HoldingsReconcileResult
+	var investments SyncInvestmentTransactionsResult
+	var historyErr error
 	diagnostic := transactionSyncLog{
 		phase: "skipped", status: "unavailable",
 		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
@@ -81,19 +84,41 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
 	if len(accounts.investmentAccountIDs) > 0 && !isReauthRequired(transactionsErr) && !isReauthRequired(holdingsErr) {
-		result, err := s.syncInvestmentTransactions(ctx, accounts, holdings)
-		kind := syncErrorKind(err)
+		investments, historyErr = s.syncInvestmentTransactions(ctx, accounts, holdings)
+		kind := syncErrorKind(historyErr)
 		log.Printf("plaid investment sync: source=%s status=%s pairs=%d cash=%d security=%d cancelled=%d skipped=%d failed=%d",
-			source, kind, result.PairedInserted, result.CashInserted, result.SecurityInserted, result.Cancelled, result.Skipped, result.Failed)
+			source, kind, investments.PairedInserted, investments.CashInserted, investments.SecurityInserted, investments.Cancelled, investments.Skipped, investments.Failed)
 		if kind != "product_not_ready" {
-			investmentErr = err
+			investmentErr = historyErr
 		}
 		if investmentErr != nil && (isReauthRequired(investmentErr) ||
 			(transactionsErr == nil && holdingsErr == nil && transactions.Failed == 0)) {
 			s.recordSyncFailure(context.WithoutCancel(ctx), accounts.investmentItem, investmentErr)
 		}
 	}
+	// Wait for all products before clearing a previous sign-in reminder.
+	// A working login can still have rejected rows or pending history.
+	attempted := accounts.syncsBankTransactions() || accounts.syncsHoldings() || legacyHoldings || len(accounts.investmentAccountIDs) > 0
+	if attempted && transactionsErr == nil && holdingsErr == nil && investmentErr == nil {
+		var completedAt *time.Time
+		if syncCompleted(attempted, transactions, transactionsErr, holdings, holdingsErr, investments, historyErr) {
+			now := s.nowUTC()
+			completedAt = &now
+		}
+		if err := s.itemRepo.RecordSyncRecovery(context.WithoutCancel(ctx), userID, accounts.itemID, completedAt); err != nil {
+			log.Printf("plaid sync: source=%s record_sync_recovery=failed error=%s", source, syncErrorKind(err))
+		}
+	}
 	return transactionsErr, holdingsErr, investmentErr
+}
+
+// syncCompleted reports whether a sync round finished every attempted data
+// step without errors and without partially failing rows or skipped holdings.
+func syncCompleted(attempted bool, transactions SyncTransactionsResult, transactionsErr error, holdings HoldingsReconcileResult, holdingsErr error, investments SyncInvestmentTransactionsResult, investmentErr error) bool {
+	return attempted &&
+		transactionsErr == nil && transactions.Failed == 0 &&
+		holdingsErr == nil && holdings.skipped == 0 &&
+		investmentErr == nil && investments.Failed == 0 && investments.holdingsSkipped == 0
 }
 
 // recordSyncFailure shows a failure on the connection and alerts the owner
@@ -105,17 +130,19 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 		status = "reauth_required"
 	}
 	_ = s.itemRepo.UpdateSyncStatus(ctx, item.UserID, item.ID, status, &message)
+	if status == "reauth_required" {
+		// The alert follows the connection's pause and reminder delay. A
+		// delayed reminder is sent by a later scheduled pass.
+		s.notifyReauthReminderIfDue(ctx, item.UserID, item.ID)
+		return
+	}
 	// An alert leaves Offbook, so it carries only what Plaid reported. Other
 	// errors can quote the owner's records.
 	detail, ok := plaidErrorMessage(err)
 	if !ok {
 		detail = "Open the connection in Offbook to see what went wrong."
 	}
-	switch {
-	case item.LastSyncStatus == status:
-	case status == "reauth_required":
-		s.notify(ctx, "Bank connection needs a new sign-in: "+connectionName(item), detail)
-	case !s.continuingSyncError:
+	if item.LastSyncStatus != status && !s.continuingSyncError {
 		s.notify(ctx, "Bank sync failed: "+connectionName(item), detail)
 	}
 }
