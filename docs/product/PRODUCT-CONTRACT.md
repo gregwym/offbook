@@ -54,7 +54,7 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 
 **Hide account** in an account's menu takes it out of Offbook at once. Its bank keeps syncing, and everything that arrived meanwhile is there when the owner shows it again. Only the owner hides or shows an account. A sync or a new connection to the bank never does.
 
-- Everything else works as if the account did not exist, for past months too: net worth and all reports, transactions and search, tags and filters, budgets, Investments, reconciliation, Organize, import, reminders, the household, every MCP read, and whatever is sent to an AI. Reading one of its transactions by ID finds nothing. A new read that does not say how it treats hidden accounts fails a test.
+- Everything else works as if the account did not exist, for past months too: net worth and all reports, transactions and search, tags and filters, budgets, Investments, reconciliation, Organize, import, reminders, the household, every MCP read, and whatever is sent to an AI. What the AI suggested for the category list with the account shown waits until it is shown again. Reading one of its transactions by ID finds nothing. A new read that does not say how it treats hidden accounts fails a test.
 - A transfer to or from it stays a transfer on the side that is shown. It never becomes income or spending.
 - **Hidden accounts** at the bottom of Accounts lists them by name and institution without amounts, with **Show**. An old link to a hidden account says that it is hidden and offers the same. A page that was narrowed to it shows everything.
 - Linked institutions names the hidden accounts a bank feeds. When it feeds no others, its problems show only there.

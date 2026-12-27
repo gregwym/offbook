@@ -637,61 +637,151 @@ func TestHidingAnAccountStopsWaitingRequests(t *testing.T) {
 	}
 }
 
-// What a stopped run still had to ask follows what is shown now.
 // The progress of an analysis is that of the accounts that are shown, wherever
 // it is read.
 func TestHiddenAccountLeavesTheCountsOfARun(t *testing.T) {
-	w := newWorld(t)
-	w.svc.Batch = 1
-	second := w.newAccount("savings")
-	for _, name := range []string{"Aa", "Bb"} {
-		w.spend("First "+name, "-1")
-		w.spend("Second "+name, "-1", inAccount(second))
+	type count struct{ done, total, failed int }
+	answer := func(w *world, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+		return w.model.script(asked), nil
 	}
-	hide := func(hidden bool) {
-		w.ok(w.db.Exec("UPDATE accounts SET is_active = ? WHERE id = ?", !hidden, w.account).Error)
-	}
-	pause := func() *model.ClassificationRun {
-		run, err := w.svc.Pause(t.Context(), w.user)
+	pause := func(w *world) {
+		_, err := w.svc.Pause(w.Context(), w.user)
 		w.ok(err)
-		return run
 	}
-	check := func(when string, done, total int) {
-		t.Helper()
-		polled, err := w.svc.Progress(t.Context(), w.user)
-		w.ok(err)
-		for where, run := range map[string]*model.ClassificationRun{"page": w.view().Run, "poll": polled, "pause": pause()} {
-			if run.Total-run.Remaining != done || run.Total != total {
-				t.Errorf("%s, %s: %d of %d, want %d of %d", when, where, run.Total-run.Remaining, run.Total, done, total)
+	for name, tc := range map[string]struct {
+		// reply is what the model does about each account's merchant, in order.
+		reply func(w *world, call int, asked []categorization.Candidate) ([]categorization.Verdict, error)
+		state string
+		// before counts both accounts, after only the second.
+		before, after count
+	}{
+		"paused, both wait": {nil, model.RunPaused, count{0, 2, 0}, count{0, 1, 0}},
+		"paused, the hidden one is answered": {func(w *world, _ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+			pause(w)
+			return answer(w, asked)
+		}, model.RunPaused, count{1, 2, 0}, count{0, 1, 0}},
+		"failed, both wait": {func(*world, int, []categorization.Candidate) ([]categorization.Verdict, error) {
+			return nil, service.AnalysisQuota
+		}, model.RunFailed, count{0, 2, 0}, count{0, 1, 0}},
+		"failed, the hidden one is answered": {func(w *world, call int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+			if call > 1 {
+				return nil, service.AnalysisQuota
+			}
+			return answer(w, asked)
+		}, model.RunFailed, count{1, 2, 0}, count{0, 1, 0}},
+		"done, the hidden one was unreadable": {func(w *world, call int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+			if call == 1 {
+				return nil, service.AnalysisTruncated
+			}
+			return answer(w, asked)
+		}, model.RunDone, count{2, 2, 1}, count{1, 1, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.svc.Batch = 1
+			w.spend("First", "-1")
+			w.spend("Second", "-1", inAccount(w.newAccount("savings")))
+			check := func(when string, want count) {
+				t.Helper()
+				polled, err := w.svc.Progress(t.Context(), w.user)
+				w.ok(err)
+				for where, run := range map[string]*model.ClassificationRun{"page": w.view().Run, "poll": polled} {
+					if got := (count{run.Total - run.Remaining, run.Total, run.Failed}); got != want || run.State != tc.state {
+						t.Errorf("%s, %s: %s %+v, want %s %+v", when, where, run.State, got, tc.state, want)
+					}
+				}
+			}
+			if tc.reply == nil {
+				_, err := w.svc.Start(t.Context(), w.user, true)
+				w.ok(err)
+				pause(w)
+			} else {
+				w.model.hook = func(call int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+					return tc.reply(w, call, asked)
+				}
+				w.run(true)
+			}
+			check("both shown", tc.before)
+			w.hide(w.account, true)
+			check("one hidden", tc.after)
+			if tc.state == model.RunPaused {
+				if run, err := w.svc.Start(t.Context(), w.user, false); err != nil || run.Total != tc.after.total || run.Remaining != 1 {
+					t.Errorf("continued with %+v, %v", run, err)
+				}
+				pause(w)
+			}
+			w.hide(w.account, false)
+			check("shown again", tc.before)
+		})
+	}
+}
+
+// What the model said about the category list came from the accounts shown at
+// the time. It waits while one of them is hidden.
+func TestHiddenAccountLeavesTheCategorySuggestions(t *testing.T) {
+	setup := func(t *testing.T) (*world, int64) {
+		w := newWorld(t)
+		groceries, shopping := w.category("groceries"), w.category("shopping")
+		second := w.newAccount("savings")
+		w.spend("SECRETSHOP", "-1", filed(groceries, "manual"))
+		w.spend("Market", "-1", filed(groceries, "manual"), inAccount(second))
+		w.spend("Mall", "-1", filed(shopping, "manual"), inAccount(second))
+		w.model.reviewHook = func() error {
+			reason := "Both are shops"
+			if strings.Contains(upperJSON(t, w.model.seen), "SECRETSHOP") {
+				reason = "SECRETSHOP is a shop"
+			}
+			w.model.review = []categorization.CategoryReviewSuggestion{
+				{Action: "merge", CategorySlug: "groceries", TargetSlug: "shopping", Confidence: 0.9, Reason: reason},
+			}
+			return nil
+		}
+		// Someone else's hidden account says nothing about this owner.
+		stranger := model.Account{UserID: w.newUser(false), Name: "Synthetic", InstitutionSlug: "generic", AccountType: "checking", PrimaryQuoteAssetID: w.usd, IsActive: true}
+		w.ok(w.db.Create(&stranger).Error)
+		t.Cleanup(func() { w.db.Exec("DELETE FROM accounts WHERE id = ?", stranger.ID) })
+		return w, stranger.ID
+	}
+	gone := func(w *world, v Improvement) {
+		w.Helper()
+		if got := append(w.view().Suggestions, w.waiting()...); len(got) != 0 {
+			w.Errorf("hidden: %+v", got)
+		}
+		if _, err := w.svc.Accept(w.Context(), w.user, v.Key, v.Version); err == nil {
+			w.Error("accepted a suggestion that is not shown")
+		}
+	}
+
+	t.Run("of a run", func(t *testing.T) {
+		w, stranger := setup(t)
+		w.run(true)
+		v := w.only(w.view().Suggestions)
+		w.hide(stranger, true)
+		w.only(w.view().Suggestions)
+		w.hide(w.account, true)
+		gone(w, v)
+		w.hide(w.account, false)
+		w.only(w.view().Suggestions)
+		// Hidden before the analysis, the account has no part in it.
+		w.hide(w.account, true)
+		w.run(true)
+		for _, hidden := range []bool{true, false} {
+			w.hide(w.account, hidden)
+			if v := w.only(w.view().Suggestions); v.Reason != "Both are shops" {
+				t.Errorf("hidden %v: %q", hidden, v.Reason)
 			}
 		}
-	}
-
-	_, err := w.svc.Start(t.Context(), w.user, true)
-	w.ok(err)
-	pause()
-	check("paused at once", 0, 4)
-	hide(true)
-	check("paused at once and hidden", 0, 2)
-	hide(false)
-
-	// The first account and half of the second are answered.
-	w.model.hook = func(call int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
-		if call == 3 {
-			pause()
+	})
+	t.Run("of the weekly look", func(t *testing.T) {
+		w, _ := setup(t)
+		v := w.only(w.look())
+		w.hide(w.account, true)
+		gone(w, v)
+		// The next look asks again, without the hidden account.
+		if v := w.only(w.look()); v.Reason != "Both are shops" {
+			t.Errorf("asked again: %q", v.Reason)
 		}
-		return []categorization.Verdict{{Ref: asked[0].Ref, CategorySlug: "shopping", Confidence: 0.9}}, nil
-	}
-	w.run(false)
-	check("paused", 3, 4)
-	hide(true)
-	check("hidden", 1, 2)
-	if run, err := w.svc.Start(t.Context(), w.user, false); err != nil || run.Total != 2 || run.Remaining != 1 {
-		t.Errorf("continued with %+v, %v", run, err)
-	}
-	pause()
-	hide(false)
-	check("shown again", 3, 4)
+	})
 }
 
 // upperJSON is v as text in capitals, for a search that ignores case.

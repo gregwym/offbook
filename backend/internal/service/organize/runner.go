@@ -435,5 +435,9 @@ func (s *Service) reviewCategories(ctx context.Context, b *book) (json.RawMessag
 	}); err != nil {
 		return nil, err
 	}
-	return json.Marshal(found)
+	out := make([]proposal, len(found))
+	for i, f := range found {
+		out[i] = proposal{f, b.hidden}
+	}
+	return json.Marshal(out)
 }

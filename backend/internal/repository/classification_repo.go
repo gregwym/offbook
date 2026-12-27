@@ -73,6 +73,13 @@ func (r ClassificationRepository) HiddenAccounts(ctx context.Context) ([]int64, 
 	return ids, err
 }
 
+// HiddenAccountsOf lists the owner's accounts that are hidden now.
+func (r ClassificationRepository) HiddenAccountsOf(ctx context.Context, uid int64) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&model.Account{}).Where("NOT is_active AND user_id = ?", uid).Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
 // DeleteOwnerRun discards the owner's run together with its answers.
 func (r ClassificationRepository) DeleteOwnerRun(ctx context.Context, uid int64) error {
 	return r.db.WithContext(ctx).Where("user_id = ? AND trigger = ?", uid, model.ClassifyOwner).

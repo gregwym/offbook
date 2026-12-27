@@ -155,6 +155,11 @@ func (w *world) newAccount(kind string) int64 {
 	return a.ID
 }
 
+func (w *world) hide(account int64, hidden bool) {
+	w.Helper()
+	w.ok(w.db.Exec("UPDATE accounts SET is_active = ? WHERE id = ?", !hidden, account).Error)
+}
+
 type change func(*model.Transaction)
 
 func onDay(day int) change {

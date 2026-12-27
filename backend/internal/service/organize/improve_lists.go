@@ -44,7 +44,11 @@ func (s *Service) categoryImprovements(ctx context.Context, b *book, state model
 	if err != nil {
 		return nil, err
 	}
-	l := lists{b: b, use: use, everyone: everyone, others: others, now: s.now()}
+	hidden, err := s.runs.HiddenAccountsOf(ctx, b.uid)
+	if err != nil {
+		return nil, err
+	}
+	l := lists{b: b, use: use, everyone: everyone, others: others, hidden: hidden, now: s.now()}
 	run := proposed(b.run)
 	list := l.reviewed(run, s.Threshold, true)
 	list = append(list, l.sameName()...)
@@ -94,7 +98,9 @@ type lists struct {
 	// everyone counts the use of all members, who share the list, with hidden
 	// accounts: what a removal would really change. others leaves the owner out.
 	everyone, others map[int64]repository.CategoryUsage
-	now              time.Time
+	// hidden are the owner's hidden accounts.
+	hidden []int64
+	now    time.Time
 }
 
 // seen is how many transactions of a category the members see.
@@ -183,16 +189,16 @@ func (l lists) unused() []Improvement {
 // reviewed reads the model's suggestions against today's categories. asked
 // ones come from the owner's analysis. By itself Offbook only takes up
 // overlaps.
-func (l lists) reviewed(found []categorization.CategoryReviewSuggestion, threshold float64, asked bool) []Improvement {
+func (l lists) reviewed(found []proposal, threshold float64, asked bool) []Improvement {
 	seen := map[int64]bool{}
 	var out []Improvement
 	for _, f := range found {
 		c, ok := l.b.cats.byID[l.b.cats.bySlug[f.CategorySlug]]
 		if !ok || seen[c.ID] || f.Confidence < threshold || l.use[c.ID].CategoryUsage == (repository.CategoryUsage{}) ||
-			!asked && f.Action != mergeCategory || len(out) == maxReviewed {
+			!asked && f.Action != mergeCategory || len(out) == maxReviewed || l.hiddenSince(f) {
 			continue
 		}
-		v, ok := l.settle(c, f)
+		v, ok := l.settle(c, f.CategoryReviewSuggestion)
 		if !ok {
 			continue
 		}
@@ -200,6 +206,12 @@ func (l lists) reviewed(found []categorization.CategoryReviewSuggestion, thresho
 		out = append(out, v)
 	}
 	return out
+}
+
+// hiddenSince reports whether the model saw an account for f that is hidden
+// now.
+func (l lists) hiddenSince(f proposal) bool {
+	return slices.ContainsFunc(l.hidden, func(id int64) bool { return !slices.Contains(f.Hidden, id) })
 }
 
 // settle works out what accepting the model's suggestion changes. It reports
