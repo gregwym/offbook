@@ -9,6 +9,7 @@ import {
 } from '../api/accounts'
 import type { Account, CreateAccountInput, HiddenAccount, UpdateAccountInput } from '../types/account'
 import { errMsg } from '../lib/errors'
+import { useAuthStore } from './authStore'
 import { useReconnectStore } from './reconnectStore'
 
 type State = {
@@ -31,20 +32,20 @@ type State = {
   remove: (id: number) => Promise<void>
 }
 
+const nothing = { accounts: [], total: 0, loaded: false, loading: false, error: null, filter: {}, hidden: null }
+
+const signedIn = () => useAuthStore.getState().user?.id
+
 export const useAccountsStore = create<State>((set, get) => ({
-  accounts: [],
-  total: 0,
-  loaded: false,
-  loading: false,
-  error: null,
-  filter: {},
-  hidden: null,
+  ...nothing,
 
   fetchHidden: async () => {
+    const user = signedIn()
     try {
-      set({ hidden: await listHiddenAccounts() })
+      const hidden = await listHiddenAccounts()
+      if (user === signedIn()) set({ hidden })
     } catch (err) {
-      set({ error: errMsg(err) })
+      if (user === signedIn()) set({ error: errMsg(err) })
     }
   },
 
@@ -56,13 +57,14 @@ export const useAccountsStore = create<State>((set, get) => ({
   },
 
   fetch: async (f) => {
+    const user = signedIn()
     const filter = f ?? get().filter
     set({ loading: true, error: null, filter })
     try {
       const { items, total } = await listAccounts(filter)
-      set({ accounts: items, total, loaded: true, loading: false })
+      if (user === signedIn()) set({ accounts: items, total, loaded: true, loading: false })
     } catch (err) {
-      set({ loading: false, error: errMsg(err) })
+      if (user === signedIn()) set({ loading: false, error: errMsg(err) })
     }
   },
 
@@ -105,3 +107,8 @@ export const useAccountsStore = create<State>((set, get) => ({
     }
   },
 }))
+
+// The next user in this tab has accounts of their own.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id !== before.user?.id) useAccountsStore.setState(nothing)
+})

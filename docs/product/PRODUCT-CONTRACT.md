@@ -59,7 +59,8 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 - **Hidden accounts** at the bottom of Accounts lists them by name and institution without amounts, with **Show**. An old link to a hidden account says that it is hidden and offers the same. A page that was narrowed to it shows everything.
 - Linked institutions names the hidden accounts a bank feeds. When it feeds no others, its problems show only there.
 - A rule or goal linked to a hidden account keeps the link and says "Hidden account".
-- An import that waits for review comes back with the account.
+- An import that waits for review comes back with the account. A file that is being read when its account is hidden is read to the end and then waits too.
+- Hiding an account stops an AI request that was put together before and still waits to be sent. It is put together again without the account.
 - MCP `accounts` lists hidden ones only for `is_active: false`, and the change tool can hide and show. The history of changes and undo cover them.
 - Counts of what an action will really change include their transactions, for example before a category is deleted. A category or tag used only there is not called unused.
 

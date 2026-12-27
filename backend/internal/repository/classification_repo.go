@@ -66,6 +66,13 @@ func (r ClassificationRepository) UpdateRun(ctx context.Context, id int64, state
 	return res.RowsAffected == 1, res.Error
 }
 
+// HiddenAccounts lists the accounts that are hidden now, whoever owns them.
+func (r ClassificationRepository) HiddenAccounts(ctx context.Context) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&model.Account{}).Where("NOT is_active").Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
 // DeleteOwnerRun discards the owner's run together with its answers.
 func (r ClassificationRepository) DeleteOwnerRun(ctx context.Context, uid int64) error {
 	return r.db.WithContext(ctx).Where("user_id = ? AND trigger = ?", uid, model.ClassifyOwner).

@@ -2,6 +2,7 @@ package organize
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -543,4 +544,123 @@ func TestHiddenAccountIsNotClassified(t *testing.T) {
 	if row := w.read(inside.ID); value(row.CategoryID) != w.category("shopping") {
 		t.Errorf("after showing it: %+v", row)
 	}
+}
+
+// A request that waits to be repeated is put together again when an account
+// was hidden meanwhile, whatever it asks.
+func TestHidingAnAccountStopsWaitingRequests(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// first fails the first request.
+		first func(w *world, fail func() error)
+		// sent is the text of every request.
+		sent func(w *world) []any
+	}{
+		"questions": {
+			func(w *world, fail func() error) {
+				w.model.hook = func(_ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+					return w.model.script(asked), fail()
+				}
+			},
+			func(w *world) (out []any) {
+				for _, call := range w.model.calls {
+					out = append(out, call)
+				}
+				return out
+			},
+		},
+		"category review": {
+			func(w *world, fail func() error) {
+				w.model.reviewHook = func() error {
+					w.reviews = append(w.reviews, *w.model.seen)
+					return fail()
+				}
+			},
+			func(w *world) (out []any) {
+				for _, call := range w.reviews {
+					out = append(out, call)
+				}
+				return out
+			},
+		},
+		"names": {
+			func(w *world, fail func() error) {
+				w.model.nameHook = func(int, []categorization.NameCandidate) ([]categorization.NameVerdict, error) { return nil, fail() }
+			},
+			func(w *world) (out []any) {
+				for _, call := range w.model.nameCalls {
+					out = append(out, call)
+				}
+				return out
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			// The older account is asked about first.
+			hidden, shown := w.account, w.newAccount("savings")
+			for account, word := range map[int64]string{hidden: "SECRETSHOP", shown: "OPENSHOP"} {
+				w.spend(word, "-2", inAccount(account))
+				w.spend(word, "-2", inAccount(account), filed(w.category("groceries"), "manual"))
+				csvTx(w, word+" PURCHASE", "-3", inAccount(account))
+			}
+			waiting := false
+			tc.first(w, func() error {
+				if waiting {
+					return nil
+				}
+				waiting = true
+				return service.AnalysisTimeout
+			})
+			before := 0
+			w.svc.pause = func(context.Context, time.Duration) {
+				if waiting && before == 0 {
+					before = len(tc.sent(w))
+					w.ok(w.db.Exec("UPDATE accounts SET is_active = FALSE WHERE id = ?", hidden).Error)
+				}
+			}
+			run := w.run(true)
+			sent := tc.sent(w)
+			if before != 1 || len(sent) < 2 {
+				t.Fatalf("%d requests before hiding, %d in all", before, len(sent))
+			}
+			if first := upperJSON(t, sent[:1]); !strings.Contains(first, "SECRETSHOP") {
+				t.Errorf("the first request had nothing to hide: %s", first)
+			}
+			rest := upperJSON(t, sent[1:])
+			if strings.Contains(rest, "SECRETSHOP") || !strings.Contains(rest, "OPENSHOP") {
+				t.Errorf("sent after hiding: %s", rest)
+			}
+			if run.State != model.RunDone {
+				t.Errorf("run %+v", run)
+			}
+		})
+	}
+}
+
+// What a stopped run still had to ask follows what is shown now.
+func TestHiddenAccountLeavesTheCountsOfARun(t *testing.T) {
+	w := newWorld(t)
+	hidden := w.newAccount("savings")
+	w.spend("Inside", "-2", inAccount(hidden))
+	w.spend("Outside", "-3")
+	w.model.hook = func(int, []categorization.Candidate) ([]categorization.Verdict, error) {
+		return nil, service.AnalysisSettings
+	}
+	if run := w.run(true); run.State != model.RunFailed || run.Remaining != 2 {
+		t.Fatalf("run %+v", run)
+	}
+	w.ok(w.db.Exec("UPDATE accounts SET is_active = FALSE WHERE id = ?", hidden).Error)
+	if run := w.view().Run; run.Remaining != 1 {
+		t.Errorf("%d questions left, want 1", run.Remaining)
+	}
+}
+
+// upperJSON is v as text in capitals, for a search that ignores case.
+func upperJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ToUpper(string(b))
 }

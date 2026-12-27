@@ -255,7 +255,9 @@ func (s *Service) reviewFor(ctx context.Context, uid int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.askOverlaps(ctx, b, &state); err != nil {
+	if err := s.askOverlaps(ctx, b, &state); errors.Is(err, errHiddenChanged) {
+		return s.reviewFor(ctx, uid)
+	} else if err != nil {
 		// What the ledger itself shows does not need the model.
 		log.Printf("[job] improvements: overlapping categories: %v", err)
 	}

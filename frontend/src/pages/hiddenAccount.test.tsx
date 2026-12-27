@@ -7,6 +7,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, expect, it } from 'vitest'
 import { LinkedInstitutions } from '../components/LinkedInstitutions'
 import { ReconnectBanner } from '../components/ReconnectBanner'
+import { useAccountsStore } from '../store/accountsStore'
+import { useAuthStore } from '../store/authStore'
 import { useReconnectStore } from '../store/reconnectStore'
 import { account1, goal1, rule1 } from '../test/fixtures'
 import { server } from '../test/server'
@@ -192,4 +194,34 @@ it('speaks of a bank only in Settings when all its accounts are hidden', async (
   renderPage(<LinkedInstitutions />)
   expect(await screen.findByText('Hidden: Joint card, Old savings')).toBeVisible()
   expect(screen.getByText(/needs you to sign in again/)).toBeVisible()
+})
+
+it('keeps the accounts of the last user of the tab from the next one', async () => {
+  book(everyday, put)
+  const first = renderPage(<AccountsPage />)
+  expect(await screen.findByText('Hidden accounts (1)')).toBeVisible()
+  // One more read of the last user is under way when they sign out.
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => { answer = resolve })
+  let asked = 0
+  server.use(http.get('/api/v1/accounts', async ({ request }) => {
+    asked++
+    await held
+    const data = new URL(request.url).searchParams.get('is_active') === 'false' ? [put] : [everyday]
+    return HttpResponse.json({ data, total: 1 })
+  }))
+  const late = [useAccountsStore.getState().fetch(), useAccountsStore.getState().fetchHidden()]
+  await waitFor(() => expect(asked).toBe(2))
+  first.unmount()
+  useAuthStore.setState({ user: null })
+  useAuthStore.setState({ user: { id: 2, is_admin: false } })
+  answer()
+  await Promise.all(late)
+
+  server.use(http.get('/api/v1/accounts', () => new HttpResponse(null, { status: 500 })))
+  renderPage(<AccountsPage />)
+  expect(await screen.findByRole('button', { name: /try again|retry/i })).toBeVisible()
+  expect(screen.queryByText(/Hidden accounts/)).toBeNull()
+  expect(screen.queryByText('Joint card')).toBeNull()
+  expect(screen.queryByText('Everyday')).toBeNull()
 })

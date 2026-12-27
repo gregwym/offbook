@@ -163,6 +163,11 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 		Preferences: b.preferences, Rules: categorization.SystemPrompt(""), Run: run,
 	}
 	if b.target != nil {
+		if run != nil {
+			// The run counted these when it last asked, and an account may have
+			// been hidden since.
+			run.Remaining, run.Failed = out.Pending, b.failed()
+		}
 		out.Model = b.target.Provider + " / " + b.target.Model
 	}
 	budgets, err := s.budgets(ctx, b)

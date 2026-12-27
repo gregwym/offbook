@@ -183,8 +183,8 @@ func (s *Service) finish(ctx context.Context, run *model.ClassificationRun, err 
 var errStopped = errors.New("run stopped")
 
 // askAll sends every open question of a run. The ledger is read again before
-// each request, so a category created or a transaction settled meanwhile
-// counts, and so does a changed AI connection. before runs ahead of every
+// each request, so a category created, a transaction settled or an
+// account hidden meanwhile counts, and so does a changed AI connection. before runs ahead of every
 // request, repeated ones included, and may stop the run.
 func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load func() (*book, error), before func() error) error {
 	size := max(s.Batch, 1)
@@ -206,6 +206,9 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 		// One request never needs more than the first account's questions.
 		next := pending[:min(len(pending), size)]
 		if err := s.prepare(ctx, b, next); err != nil {
+			if errors.Is(s.stillHidden(ctx, b.hidden), errHiddenChanged) {
+				continue
+			}
 			return err
 		}
 		next = b.batch(next, size)
@@ -240,7 +243,7 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 		if ok, err := s.runs.SaveAnswers(ctx, run.ID, answers); err != nil || !ok {
 			return errors.Join(err, errStopped)
 		}
-		if sent != nil {
+		if sent != nil && !errors.Is(sent, errHiddenChanged) {
 			return sent
 		}
 	}
@@ -279,14 +282,7 @@ func (s *Service) autoUser(ctx context.Context, uid int64, since time.Time) erro
 		return err
 	}
 	load := func() (*book, error) {
-		rows, err := s.runs.NewRows(ctx, uid, since)
-		if err != nil {
-			return nil, err
-		}
-		if rows == nil {
-			rows = []model.Transaction{}
-		}
-		b, err := s.load(ctx, uid, owner, rows)
+		b, err := s.load(ctx, uid, owner, &since)
 		if err != nil {
 			return nil, err
 		}
@@ -395,6 +391,9 @@ func (s *Service) review(ctx context.Context, run *model.ClassificationRun) erro
 		return err
 	}
 	raw, err := s.reviewCategories(ctx, b)
+	if errors.Is(err, errHiddenChanged) {
+		return s.review(ctx, run)
+	}
 	if err != nil || raw == nil {
 		return err
 	}
@@ -421,7 +420,7 @@ func (s *Service) reviewCategories(ctx context.Context, b *book) (json.RawMessag
 		return nil, err
 	}
 	var found []categorization.CategoryReviewSuggestion
-	if err := s.retry(ctx, func() (err error) {
+	if err := s.retry(ctx, b.hidden, func() (err error) {
 		found, err = reviewer.ReviewCategories(ctx, input)
 		return err
 	}); err != nil {

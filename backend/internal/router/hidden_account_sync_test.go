@@ -56,6 +56,7 @@ func (b *relinkBank) everything() []string {
 // that are hidden. Once they are shown again the book must be the same as one
 // whose accounts were never hidden.
 func TestHiddenAccount_SyncsLikeAnyOther(t *testing.T) {
+	openTestDB(t) // skips here too when there is no database: the books below would be empty
 	hidden := []string{checking, broker, emptyBroker}
 	unnamed := func(c *connection) { c.accounts[0]["mask"] = nil }
 	for name, news := range map[string]func(b *relinkBank, c *connection){

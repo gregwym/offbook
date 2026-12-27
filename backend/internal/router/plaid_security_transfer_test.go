@@ -335,7 +335,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	}
 	held := func() (ids []int64) {
 		t.Helper()
-		assets, err := repository.NewPositionRepository(db).HeldAssets(t.Context(), []int64{user.ID})
+		assets, err := repository.NewPositionRepository(db).HeldAssets(t.Context(), repository.ShownAccounts(user.ID))
 		check(err)
 		for _, a := range assets {
 			ids = append(ids, a.AssetID)

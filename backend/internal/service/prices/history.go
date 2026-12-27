@@ -10,6 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
 const day = 24 * time.Hour
@@ -64,6 +65,10 @@ type asked struct {
 
 type span struct{ first, until time.Time }
 
+func (s span) covers(need span) bool {
+	return !need.first.Before(s.first) && !need.until.After(s.until)
+}
+
 // covers forgets the answers of the day before: a source may have published
 // since then a day it left out.
 func (d *asked) covers(today time.Time, asset int64, need span) bool {
@@ -73,7 +78,7 @@ func (d *asked) covers(today time.Time, asset int64, need span) bool {
 		d.today, d.assets = today, map[int64]span{}
 	}
 	got, ok := d.assets[asset]
-	return ok && !need.first.Before(got.first) && !need.until.After(got.until)
+	return ok && got.covers(need)
 }
 
 func (d *asked) add(today time.Time, asset int64, got span) {
@@ -89,13 +94,12 @@ func (d *asked) add(today time.Time, asset int64, got span) {
 // one request per stock and also brings any day a source left out before.
 // During the day it asks only when the ledger needs more, so an older trade
 // added later brings its own prices.
-func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[int64]model.Asset, usd int64, result *RefreshResult) error {
-	held, err := s.positions.HeldAssets(ctx, userIDs)
+func (s *Service) saveCloses(ctx context.Context, accounts []repository.AccountSet, assets map[int64]model.Asset, usd int64, round round, result *RefreshResult) error {
+	held, err := s.positions.HeldAssets(ctx, accounts...)
 	if err != nil {
 		return err
 	}
 	today := openDay(s.now())
-	refused := map[string]bool{}
 	for _, h := range held {
 		a := assets[h.AssetID]
 		if a.ID == usd || (a.QuoteCurrencyAssetID != nil && *a.QuoteCurrencyAssetID != usd) {
@@ -112,11 +116,12 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 			until = last
 		}
 		days := span{h.First.UTC(), until}
-		if s.asked.covers(today, a.ID, days) {
+		if got, ok := round.closes[a.ID]; ok && got.covers(days) || s.asked.covers(today, a.ID, days) {
 			continue
 		}
+		round.closes[a.ID] = days
 		for _, source := range s.histories {
-			if !source.Supports(a) || refused[source.Name()] {
+			if !source.Supports(a) || round.refused[source.Name()] {
 				continue
 			}
 			n, err := s.saveAssetCloses(ctx, source, a, usd, days)
@@ -130,7 +135,7 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 			}
 			if err != nil {
 				s.logf("prices: %s closes for %s: %v", source.Name(), a.Symbol, err)
-				refused[source.Name()] = errors.Is(err, ErrRefused)
+				round.refused[source.Name()] = errors.Is(err, ErrRefused)
 				result.HistoryIncomplete = true
 				continue
 			}

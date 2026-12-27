@@ -112,6 +112,8 @@ type book struct {
 	target *service.ResolvedProvider
 	run    *model.ClassificationRun
 	auto   bool
+	// hidden are the accounts that were hidden when it was read.
+	hidden []int64
 	// preferences are the owner's own classification rules.
 	preferences string
 
@@ -126,12 +128,15 @@ type book struct {
 	unsettled int
 }
 
-// load reads the ledger and groups it into questions. rows narrows it to new
-// transactions for an automatic run; nil loads everything the owner can
+// load reads the ledger and groups it into questions. added narrows it to
+// the transactions an automatic run may settle since then; nil loads everything the owner can
 // decide.
-func (s *Service) load(ctx context.Context, uid int64, run *model.ClassificationRun, rows []model.Transaction) (*book, error) {
-	b := &book{uid: uid, run: run, auto: rows != nil}
+func (s *Service) load(ctx context.Context, uid int64, run *model.ClassificationRun, added *time.Time) (*book, error) {
+	b := &book{uid: uid, run: run, auto: added != nil}
 	var err error
+	if b.hidden, err = s.runs.HiddenAccounts(ctx); err != nil {
+		return nil, err
+	}
 	if b.target, err = s.target(ctx); err != nil {
 		return nil, err
 	}
@@ -139,10 +144,14 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	if run != nil {
 		since = run.Since
 	}
-	if rows == nil {
-		if rows, err = s.runs.Rows(ctx, uid, since != nil); err != nil {
-			return nil, err
-		}
+	var rows []model.Transaction
+	if added != nil {
+		rows, err = s.runs.NewRows(ctx, uid, *added)
+	} else {
+		rows, err = s.runs.Rows(ctx, uid, since != nil)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if b.answers, err = s.runs.Answers(ctx, uid, since); err != nil {
 		return nil, err
