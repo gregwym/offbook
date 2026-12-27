@@ -56,7 +56,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		if row.Activity == "sell" && row.Cash == nil && row.Amount.IsNegative() && noMoney(r.Amount) {
 			// The units left the account, for example to cover tax, and the
 			// statement does not say for how much. That is all there is to book.
-			if row = ingestion.WithActivity(row, "transfer", symbol, r.AssetKind, r.Quantity, "", r.Description); row.Valid() {
+			if row = ingestion.WithActivity(row, "transfer", symbol, r.AssetKind, r.Quantity, "", r.Description); row.Valid() && !parsed.isLeftOut(i) {
 				notes.add(&row, "sold_without_money", "the statement prints units that were sold and no money for them, so only the units are booked")
 			}
 		}
@@ -66,6 +66,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		ext.Rows = append(ext.Rows, row)
 	}
 	dropSharedReferences(ext.Rows)
+	ext.Rows = slices.DeleteFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return parsed.isLeftOut(r.Line - 1) })
 	if bal, at, ok := ingestion.ParseClosingBalance(parsed.ClosingBalance, parsed.StatementDate); ok {
 		ext.ClosingBalance, ext.ClosingBalanceAt = &bal, &at
 	}

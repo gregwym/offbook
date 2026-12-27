@@ -91,7 +91,8 @@ func assetName(r ingestion.ParsedRow) string { return cmp.Or(r.Security, r.Symbo
 // confirmRepeats returns the rows to leave out, each with the row that stays, as
 // indexes into rows. The model decides what is one event. A row goes only when
 // the row that stays has exactly its asset, units and money and comes from
-// another place: one place that prints two like lines prints two events.
+// another page. One reader listed all rows of a page and saw them together, so
+// two like rows of one page are two events.
 func confirmRepeats(rows []ingestion.ParsedRow, named []repeatedRow) map[int]int {
 	out := map[int]int{}
 	places := map[int][]int{} // the rows that each staying row stands for
@@ -110,9 +111,7 @@ func confirmRepeats(rows []ingestion.ParsedRow, named []repeatedRow) map[int]int
 		if group == nil {
 			group = []int{stays}
 		}
-		if slices.ContainsFunc(group, func(i int) bool {
-			return rows[i].Page == rows[again].Page && rows[i].SourceText == rows[again].SourceText
-		}) {
+		if slices.ContainsFunc(group, func(i int) bool { return rows[i].Page == rows[again].Page }) {
 			continue
 		}
 		out[again], places[stays] = stays, append(group, again)
@@ -120,42 +119,35 @@ func confirmRepeats(rows []ingestion.ParsedRow, named []repeatedRow) map[int]int
 	return out
 }
 
+// sameFigures is false when a figure or a page is not known.
 func sameFigures(a, b ingestion.ParsedRow) bool {
-	if !a.Valid() || !b.Valid() || a.Report() || b.Report() || a.Symbol != b.Symbol || !a.Amount.Equal(b.Amount) {
+	if !a.Valid() || !b.Valid() || a.Page == 0 || b.Page == 0 || a.Report() || b.Report() || a.Symbol != b.Symbol || !a.Amount.Equal(b.Amount) {
 		return false
 	}
 	return a.Cash == nil && b.Cash == nil || a.Cash != nil && b.Cash != nil && a.Cash.Equal(*b.Cash)
 }
 
-// leaveOut removes the repeats, and takes them off the count of their page.
+// leaveOut marks the repeats, and takes them off the count of their page.
 func (d *documentExtraction) leaveOut(repeats map[int]int) {
-	rows := d.Rows[:0:0]
-	for i, r := range d.Rows {
-		if _, gone := repeats[i]; !gone {
-			rows = append(rows, r)
-			continue
-		}
+	d.leftOut = repeats
+	for i := range repeats {
 		for k := range d.Pages {
-			if d.Pages[k].Page == r.Page && d.Pages[k].Rows > 0 {
+			if d.Pages[k].Page == d.Rows[i].Page && d.Pages[k].Rows > 0 {
 				d.Pages[k].Rows--
 			}
 		}
 	}
-	d.Rows = rows
+}
+
+func (d *documentExtraction) isLeftOut(i int) bool {
+	_, gone := d.leftOut[i]
+	return gone
 }
 
 // repeatsNotice names each row that was left out, so that the owner can see when
 // the model took two events for one.
 func repeatsNotice(rows []ingestion.ParsedRow, repeats map[int]int) ingestion.StatementIssue {
 	var list []string
-	line := 0
-	lines := map[int]int{} // the numbers in the preview, without the repeats
-	for i := range rows {
-		if _, gone := repeats[i]; !gone {
-			line++
-			lines[i] = line
-		}
-	}
 	for i, r := range rows {
 		stays, gone := repeats[i]
 		if !gone {
@@ -165,7 +157,7 @@ func repeatsNotice(rows []ingestion.ParsedRow, repeats map[int]int) ingestion.St
 		if r.Symbol != "" {
 			figure += " " + assetName(r)
 		}
-		list = append(list, fmt.Sprintf("%s on %s, %s, page %d (line %d)", r.Description, r.Date.Format(time.DateOnly), figure, r.Page, lines[stays]))
+		list = append(list, fmt.Sprintf("%s on %s, %s, page %d (line %d)", r.Description, r.Date.Format(time.DateOnly), figure, r.Page, rows[stays].Line))
 	}
 	lead := "1 row repeats an event of another line and is left out: "
 	if len(list) > 1 {

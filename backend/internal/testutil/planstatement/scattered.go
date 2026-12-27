@@ -203,11 +203,11 @@ func Scattered() *Statement {
 	s.Positions = []Row{{"symbol": "Tessaly", "name": "Tessaly", "asset_kind": "equity", "quantity": fmt.Sprint(held), "opening": fmt.Sprint(opening)}}
 	s.Notices = []string{
 		"Lines 14, 16, 19, 21, 24, 26: the statement prints units that were sold and no money for them, so only the units are booked.",
-		"Lines 39, 40, 41, 42, 43, 44, 45, 46, 47, 48: could not be verified against a dated source line.",
+		"Lines 39, 40, 41, 42, 43, 44, 45, 46, 47, 54: could not be verified against a dated source line.",
 		"7 rows repeat an event of another line and are left out: Released AG-2237 on 2026-02-13, 48 Tessaly, page 17 (line 1); " +
 			"Withheld for tax AG-2237 on 2026-02-13, -19 Tessaly, page 17 (line 2); Sold AG-2237 on 2026-02-13, -29 Tessaly, page 17 (line 3); " +
 			"Released AG-2254 on 2026-02-13, 31 Tessaly, page 17 (line 4); Withheld for tax AG-2254 on 2026-02-13, -12 Tessaly, page 17 (line 5); " +
-			"Sold AG-2254 on 2026-02-13, -19 Tessaly, page 17 (line 6); Payment 70318 to your bank on 2026-09-01, -628.35, page 19 (line 48).",
+			"Sold AG-2254 on 2026-02-13, -19 Tessaly, page 17 (line 6); Payment 70318 to your bank on 2026-09-01, -628.35, page 19 (line 54).",
 	}
 	return s
 }

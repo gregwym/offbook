@@ -23,6 +23,7 @@ import (
 type planBook struct {
 	*shareBook
 	statement *planstatement.Statement
+	model     *planstatement.Model
 	extractor *ai.OpenAIExtractor
 	reported  []map[string]any
 	closing   map[int64]string // by asset
@@ -37,7 +38,8 @@ type planBook struct {
 func newPlanBook(t *testing.T, s *planstatement.Statement, bankFirst bool, tickers ...string) *planBook {
 	t.Helper()
 	b := &planBook{statement: s, now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC), closing: map[int64]string{}}
-	server := httptest.NewServer(&planstatement.Model{Statement: s})
+	b.model = &planstatement.Model{Statement: s}
+	server := httptest.NewServer(b.model)
 	t.Cleanup(server.Close)
 	b.extractor = ai.NewOpenAIExtractor(ai.OpenAIConfig{BaseURL: server.URL}, "invented", nil, true)
 	var securities, holdings []map[string]any
@@ -227,6 +229,61 @@ func TestSharesSoldForTaxAreNotSpending(t *testing.T) {
 	}
 	if sold.String() != "-94" {
 		t.Errorf("sold for tax = %s, want -94", sold)
+	}
+}
+
+// Lines keep their numbers whether or not the AI could compare them, so a file
+// that is read again finds what it already booked. Repeats that were not left
+// out are the only new lines, with a notice.
+func TestReadingAgainWithoutTheComparison(t *testing.T) {
+	const notCompared = "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."
+	failed := func(string) string { return "No answer." }
+	notices := func(p *service.ImportResult) (out []string) {
+		for _, i := range p.Statement.Issues {
+			out = append(out, i.Message)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second func(string) string
+		lines         int
+		added         []int
+	}{
+		{"compared first", nil, failed, 55, []int{48, 49, 50, 51, 52, 53, 55}},
+		{"compared later", failed, nil, 48, nil},
+		{"never compared", failed, failed, 55, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newPlanBook(t, planstatement.Scattered(), true, "TSGS")
+			b.model.Comparer = tc.first
+			view, err := b.read(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.save(view.ID, view.Preview)
+			b.model.Comparer = tc.second
+			again, err := b.read(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := again.Preview
+			var added []int
+			for _, r := range p.Rows {
+				if r.Status != service.ImportDuplicate {
+					added = append(added, r.Line)
+				}
+				if r.Status == service.ImportError {
+					t.Errorf("line %d: %s", r.Line, r.Error)
+				}
+			}
+			if len(p.Rows) != tc.lines || !slices.Equal(added, tc.added) {
+				t.Errorf("%d lines, not booked yet %v; want %d and %v", len(p.Rows), added, tc.lines, tc.added)
+			}
+			if got := notices(p); slices.Contains(got, notCompared) != (tc.second != nil) {
+				t.Errorf("notices = %q", got)
+			}
+		})
 	}
 }
 
