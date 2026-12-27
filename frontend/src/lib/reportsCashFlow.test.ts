@@ -222,4 +222,26 @@ describe('Cash Flow group colours and side lists', () => {
     ])
     expect(cashFlowSideGroups(report, 'income', null).map((row) => row.name)).toEqual(['Salary'])
   })
+
+  it('never labels direction groups or refunds with the mixed-direction group count', () => {
+    const report = summary({
+      count: 42,
+      groups: [
+        group('account:7', 'Checking', '8000', '-200', undefined, 42),
+        group('merchant:Green Market', 'Green Market', '100', '300', undefined, 7),
+        group('category:1', 'Groceries', '0', '400', '#6c9cf3', 40),
+      ],
+    })
+    for (const side of ['income', 'spending'] as const) {
+      for (const row of cashFlowSideGroups(report, side, null)) {
+        expect(row.selection.count).toBeUndefined()
+        expect('count' in row).toBe(false)
+      }
+    }
+    const sankey = cashFlowSankey(report, null)
+    for (const node of [...sankey.left, ...sankey.right]) {
+      if (node.selection.kind === 'net') expect(node.selection.count).toBe(42)
+      else expect(node.selection.count).toBeUndefined()
+    }
+  })
 })
