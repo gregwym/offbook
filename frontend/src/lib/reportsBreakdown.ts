@@ -3,7 +3,7 @@
 // module only orders groups, computes positive-group shares, lays out the
 // treemap and turns trend buckets into signed, stackable parts.
 import type { ReportChart, ReportBarLayout } from './reports'
-import type { ReportOptions, ReportSummary } from '../types/reports'
+import type { ReportGroup, ReportOptions, ReportSummary } from '../types/reports'
 import { addDecimal, absDecimal } from './decimal'
 import { num, share } from './money'
 import { reportGroupColor, trendLabel, trendTick } from './reportsCashFlow'
@@ -62,6 +62,35 @@ export const sideHasMissing = (summary: ReportSummary, side: BreakdownSide): boo
 
 const sideTitle = (side: BreakdownSide): string => side === 'income' ? 'Income' : 'Spending'
 
+function groupRow(group: ReportGroup, summary: ReportSummary, side: BreakdownSide, options: ReportOptions | null): BreakdownGroupRow {
+  const amount = side === 'income' ? group.income : group.spending
+  const value = num(amount)
+  const groupComplete = side === 'income' ? group.income_complete : group.spending_complete
+  const selectionKey = `group:${side}:${group.key}`
+  return {
+    key: `${side}:${group.key}`,
+    groupKey: group.key,
+    name: group.name,
+    amount,
+    magnitude: absDecimal(amount),
+    value,
+    color: reportGroupColor(group, summary.group_by, options),
+    count: group.count,
+    partial: !groupComplete,
+    refund: side === 'spending' && value < 0,
+    share: null,
+    selection: {
+      key: selectionKey,
+      name: group.name,
+      amount,
+      kind: 'group',
+      count: group.count,
+      partial: !groupComplete,
+      groupKey: group.key,
+    },
+  }
+}
+
 // breakdownGroups orders the side's groups from the largest signed amount to
 // the smallest, so net refunds fall to the bottom with their negative amount.
 // Shares divide by positive groups only and disappear when a rate is missing.
@@ -74,35 +103,11 @@ export function breakdownGroups(summary: ReportSummary, side: BreakdownSide, opt
   let negativeTotal = '0'
   const rows: BreakdownGroupRow[] = []
   for (const group of summary.groups) {
-    const amount = side === 'income' ? group.income : group.spending
-    const value = num(amount)
-    if (value === 0) continue
-    if (value > 0) positiveTotal = addDecimal(positiveTotal, amount)
-    else negativeTotal = addDecimal(negativeTotal, amount)
-    const groupComplete = side === 'income' ? group.income_complete : group.spending_complete
-    const selectionKey = `group:${side}:${group.key}`
-    rows.push({
-      key: `${side}:${group.key}`,
-      groupKey: group.key,
-      name: group.name,
-      amount,
-      magnitude: absDecimal(amount),
-      value,
-      color: reportGroupColor(group, summary.group_by, options),
-      count: group.count,
-      partial: !groupComplete,
-      refund: side === 'spending' && value < 0,
-      share: null,
-      selection: {
-        key: selectionKey,
-        name: group.name,
-        amount,
-        kind: 'group',
-        count: group.count,
-        partial: !groupComplete,
-        groupKey: group.key,
-      },
-    })
+    const row = groupRow(group, summary, side, options)
+    if (row.value === 0) continue
+    if (row.value > 0) positiveTotal = addDecimal(positiveTotal, row.amount)
+    else negativeTotal = addDecimal(negativeTotal, row.amount)
+    rows.push(row)
   }
   rows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
   if (sharesAllowed && num(positiveTotal) > 0) {
@@ -260,8 +265,10 @@ export type BreakdownTrend = {
   partial: boolean
 }
 
-// breakdownTrend turns each returned bucket into parts in the same group order
-// as the ranking. Stacked (or too-dense Grouped) parts stack positives up and
+// breakdownTrend turns each returned bucket into parts. Its groups come from
+// the amounts actually present in each period, so a category whose purchases
+// and refunds cancel over the whole range still appears in the periods where
+// it moved. Stacked (or too-dense Grouped) parts stack positives up and
 // refunds down from zero; Grouped bars otherwise stand side by side at zero.
 export function breakdownTrend(
   summary: ReportSummary,
@@ -271,8 +278,31 @@ export function breakdownTrend(
   wide: boolean,
 ): BreakdownTrend {
   const groups = breakdownGroups(summary, side, options)
-  const rows = groups.rows
   const rawBuckets = summary.trend ?? []
+  const groupTotals = new Map<string, string>()
+  for (const bucket of rawBuckets) {
+    for (const part of bucket.parts) {
+      const amount = side === 'income' ? part.income : part.spending
+      if (num(amount) === 0) continue
+      groupTotals.set(part.key, addDecimal(groupTotals.get(part.key) ?? '0', amount))
+    }
+  }
+  const ranked = new Map(groups.rows.map((row) => [row.groupKey, row]))
+  const fromSummary = new Map(summary.groups.map((group) => [group.key, group]))
+  const complete = sideComplete(summary, side)
+  const rows: BreakdownGroupRow[] = []
+  for (const key of groupTotals.keys()) {
+    const existing = ranked.get(key)
+    if (existing) {
+      rows.push(existing)
+      continue
+    }
+    const group: ReportGroup = fromSummary.get(key) ?? {
+      key, name: key, income: '0', spending: '0', income_complete: complete, spending_complete: complete,
+    }
+    rows.push(groupRow(group, summary, side, options))
+  }
+  rows.sort((a, b) => num(groupTotals.get(b.groupKey) ?? '0') - num(groupTotals.get(a.groupKey) ?? '0') || a.name.localeCompare(b.name))
   const compact = layout === 'grouped' && rawBuckets.length * Math.max(1, rows.length) > (wide ? 165 : 63)
   const stacked = layout === 'stacked' || compact
   const buckets = rawBuckets.map((bucket): BreakdownTrendBucket => {

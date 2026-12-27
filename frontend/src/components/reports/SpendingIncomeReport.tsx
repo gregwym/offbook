@@ -56,6 +56,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   choices.set(groups.whole.key, groups.whole)
   for (const row of groups.rows) choices.set(row.selection.key, row.selection)
   if (trend) {
+    for (const row of trend.groups) choices.set(row.selection.key, row.selection)
     for (const bucket of trend.buckets) {
       choices.set(bucket.selection.key, bucket.selection)
       for (const part of bucket.parts) choices.set(part.key, part.selection)
@@ -63,9 +64,8 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   }
   const selected = selectedKey ? choices.get(selectedKey) ?? null : null
   const shown = selected ?? groups.whole
-  const count = report.count
   const headerMeta = personal
-    ? `${title} · ${count ?? 0} ${count === 1 ? 'transaction' : 'transactions'}`
+    ? `${title} · Personal`
     : `${title} · Shared accounts only`
   const refundNotice = !fallback && (plotChart === 'donut' || plotChart === 'treemap') && groups.hasNegative
     ? `Positive groups ${moneyText(groups.positiveTotal, currency)} · Net refunds ${moneyText(groups.negativeTotal, currency)}. Shares use positive groups only.`
@@ -268,13 +268,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
 
 function breakdownSubtitle(selection: BreakdownSelection, personal: boolean, title: string): string {
   if (!personal) return 'Shared accounts only · Summary'
-  const parts: string[] = []
-  if (selection.partial) parts.push('Partial')
-  if (selection.kind === 'whole' || selection.kind === 'group') {
-    if (selection.count != null) parts.push(`${selection.count} ${selection.count === 1 ? 'transaction' : 'transactions'}`)
-    if (selection.kind === 'whole' && !selection.partial) parts.push('Tap to inspect')
-  } else {
-    parts.push(`${title} for this period`)
-  }
-  return parts.join(' · ') || 'Summary'
+  if (selection.kind === 'whole') return selection.partial ? 'Partial' : 'Tap to inspect'
+  if (selection.kind === 'group') return selection.partial ? 'Partial' : 'Summary'
+  return selection.partial ? `Partial · ${title} for this period` : `${title} for this period`
 }

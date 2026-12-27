@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { AmountDisplay } from '../AmountDisplay'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { moneyScale, moneyText } from '../../lib/money'
@@ -69,40 +70,64 @@ export function BreakdownDonut({ model, rows, side, currency, selectedKey, onSel
   selectedKey: string | null
   onSelect: (selection: BreakdownSelection) => void
 }) {
+  const [focusedKey, setFocusedKey] = useState<string | null>(null)
   return (
     <div className="mt-3 grid items-center gap-4 md:grid-cols-[minmax(0,42%)_minmax(0,1fr)]">
       <div role="group" aria-label={`${titleFor(side)} donut`} className="mx-auto w-full max-w-[230px] md:max-w-[310px]">
         <svg viewBox="0 0 300 300" className="block h-auto w-full">
           {model.slices.map(({ row, fraction, offset }) => {
             const selected = selectedKey === row.selection.key
+            const focused = focusedKey === row.key
             const dim = selectedKey != null && !selected
+            const dash = `${fraction * 100} ${100 - fraction * 100}`
             return (
-              <circle
-                key={row.key}
-                cx="150"
-                cy="150"
-                r="117"
-                pathLength="100"
-                fill="none"
-                stroke={row.color}
-                strokeWidth={selected ? 43 : 39}
-                strokeDasharray={`${fraction * 100} ${100 - fraction * 100}`}
-                strokeDashoffset={-offset * 100}
-                transform="rotate(-90 150 150)"
-                role="button"
-                tabIndex={0}
-                aria-label={`${row.name} ${moneyText(row.amount, currency)}`}
-                aria-pressed={selected}
-                onClick={() => onSelect(row.selection)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onSelect(row.selection)
-                  }
-                }}
-                className="cursor-pointer transition-opacity focus:outline-none focus-visible:opacity-100"
-                style={{ opacity: dim ? 0.35 : 1 }}
-              />
+              <g key={row.key}>
+                {focused && (
+                  <circle
+                    data-donut-focus-ring=""
+                    aria-hidden="true"
+                    cx="150"
+                    cy="150"
+                    r="117"
+                    pathLength="100"
+                    fill="none"
+                    stroke="var(--color-ink)"
+                    strokeWidth={selected ? 49 : 47}
+                    strokeDasharray={dash}
+                    strokeDashoffset={-offset * 100}
+                    transform="rotate(-90 150 150)"
+                    pointerEvents="none"
+                  />
+                )}
+                <circle
+                  cx="150"
+                  cy="150"
+                  r="117"
+                  pathLength="100"
+                  fill="none"
+                  stroke={row.color}
+                  strokeWidth={selected ? 43 : focused ? 41 : 39}
+                  strokeDasharray={dash}
+                  strokeDashoffset={-offset * 100}
+                  transform="rotate(-90 150 150)"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${row.name} ${moneyText(row.amount, currency)}`}
+                  aria-pressed={selected}
+                  data-focused={focused ? 'true' : undefined}
+                  onClick={() => onSelect(row.selection)}
+                  onFocus={() => setFocusedKey(row.key)}
+                  onBlur={() => setFocusedKey((key) => (key === row.key ? null : key))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      onSelect(row.selection)
+                    }
+                  }}
+                  className="cursor-pointer transition-opacity focus:outline-none"
+                  style={{ opacity: dim && !focused ? 0.35 : 1 }}
+                />
+              </g>
             )
           })}
           <text x="150" y="140" textAnchor="middle" fontSize="15" style={{ fill: 'var(--color-sub)' }}>{model.centerLabel}</text>

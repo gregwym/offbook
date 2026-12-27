@@ -166,6 +166,40 @@ describe('Spending and Income trends', () => {
     expect(trend.buckets[0].selection).toMatchObject({ name: 'January 2026', amount: '800', kind: 'bucket' })
   })
 
+  it('keeps a trend group whose purchases and refunds cancel across periods', () => {
+    const cancelled = summary({
+      from: '2026-01-01', to: '2026-03-01', every: 'month', spending: '1800',
+      groups: [
+        group('category:1', 'Groceries', '0', '1800', '#6c9cf3'),
+        group('category:2', 'Shopping', '0', '0', '#df79a1'),
+      ],
+      trend: [
+        month('2026-01-01', '2026-02-01', [
+          { key: 'category:1', income: '0', spending: '1000', income_complete: true, spending_complete: true },
+          { key: 'category:2', income: '0', spending: '300', income_complete: true, spending_complete: true },
+        ], '1300'),
+        month('2026-02-01', '2026-03-01', [
+          { key: 'category:1', income: '0', spending: '800', income_complete: true, spending_complete: true },
+          { key: 'category:2', income: '0', spending: '-300', income_complete: true, spending_complete: true },
+        ], '500'),
+      ],
+    })
+    const ranking = breakdownGroups(cancelled, 'spending', fx.reportOptions)
+    expect(ranking.rows.map((row) => row.name)).toEqual(['Groceries'])
+
+    const trend = breakdownTrend(cancelled, 'spending', fx.reportOptions, 'stacked', true)
+    expect(trend.groups.map((row) => [row.name, row.amount, row.color])).toEqual([
+      ['Groceries', '1800', '#6c9cf3'],
+      ['Shopping', '0', '#df79a1'],
+    ])
+    expect(trend.buckets.map((bucket) => bucket.parts.map((part) => [part.name, part.plot, part.offset]))).toEqual([
+      [['Groceries', 1000, 0], ['Shopping', 300, 1000]],
+      [['Groceries', 800, 0], ['Shopping', -300, 0]],
+    ])
+    expect(trend.buckets.map((bucket) => bucket.parts.reduce((sum, part) => sum + part.plot, 0)))
+      .toEqual([1300, 500])
+  })
+
   it('puts Grouped bars at zero when they fit and stacks with a dense notice when they do not', () => {
     const grouped = breakdownTrend(report, 'spending', fx.reportOptions, 'grouped', true)
     expect(grouped).toMatchObject({ layout: 'grouped', stacked: false, compact: false })
