@@ -29,6 +29,9 @@ const (
 	// minReplyTokens is the smallest limit tried when a model refuses more. It
 	// is the smallest one a statement was ever read with.
 	minReplyTokens = 2048
+	// savingTime is kept back from the time of the whole reading, so that the
+	// comparison of the rows cannot take what is needed to store them.
+	savingTime = time.Minute
 )
 
 // partRetryWaits is how long a part waits when the provider asks to slow down.
@@ -145,10 +148,17 @@ func statementParts(doc ingestion.Document) []statementPart {
 	return parts
 }
 
+// statementQuestion is what one request asks about a statement: to list a part
+// of it, or which of the listed rows are repeats.
+type statementQuestion struct {
+	text    string
+	repeats bool
+}
+
 // statementReader reads one statement in as many requests as its length needs.
 // ask sends one request to the one destination that the owner confirmed.
 type statementReader struct {
-	ask func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error)
+	ask func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error)
 	cap atomic.Int64
 
 	mu       sync.Mutex
@@ -159,8 +169,9 @@ type statementReader struct {
 
 // readStatement asks for every part, joins the answers and then checks the
 // joined statement once, so the printed totals still cover all of its lines.
+// When there were several answers, one more request compares their rows.
 func readStatement(ctx context.Context, doc ingestion.Document, effort, source, method string,
-	ask func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error),
+	ask func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error),
 ) (*ingestion.Extraction, error) {
 	parts := statementParts(doc)
 	r := &statementReader{ask: ask, progress: doc.Progress, before: doc.BeforeSend}
@@ -203,12 +214,13 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 	if doc.Answered != nil {
 		doc.Answered()
 	}
-	joined := answers[0][0]
+	joined, several := answers[0][0], false
 	for i, list := range answers {
 		for k, answer := range list {
 			if i+k == 0 {
 				continue
 			}
+			several = true
 			joined.Rows = append(joined.Rows, answer.Rows...)
 			joined.Pages = append(joined.Pages, answer.Pages...)
 		}
@@ -216,7 +228,32 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 	if len(joined.Rows) == 0 && len(joined.Positions) == 0 && strings.TrimSpace(joined.ClosingBalance) == "" {
 		return nil, ingestion.ErrEmptyExtraction
 	}
-	return buildExtraction(joined, source, doc, method)
+	ext, err := buildExtraction(joined, source, doc, method)
+	if err != nil || !several || len(ext.Rows) == 0 {
+		return ext, err
+	}
+	if end, ok := ctx.Deadline(); ok {
+		var stop context.CancelFunc
+		ctx, stop = context.WithDeadline(ctx, end.Add(-savingTime))
+		defer stop()
+	}
+	answer, err := r.request(ctx, statementQuestion{text: repeatsPrompt(ext, joined.Rows), repeats: true}, partRetryWaits)
+	if err != nil || answer.Repeats == nil {
+		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{Code: "repeats_unchecked",
+			Message: "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."})
+		return ext, nil
+	}
+	repeats := confirmRepeats(ext.Rows, answer.Repeats)
+	if len(repeats) == 0 {
+		return ext, nil
+	}
+	notice := repeatsNotice(ext.Rows, repeats)
+	joined.leaveOut(repeats)
+	if ext, err = buildExtraction(joined, source, doc, method); err != nil {
+		return nil, err
+	}
+	ext.Statement.Issues = append(ext.Statement.Issues, notice)
+	return ext, nil
 }
 
 // read returns the answers for one part in page order. A part that is cut off,
@@ -224,7 +261,11 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 // halves. A single page that is cut off fails the read. One that the model
 // still cannot read completely is named in the preview, as in a short statement.
 func (r *statementReader) read(ctx context.Context, part statementPart) ([]*documentExtraction, error) {
-	answer, err := r.request(ctx, part)
+	waits := partRetryWaits
+	if part.facts {
+		waits = nil
+	}
+	answer, err := r.request(ctx, statementQuestion{text: part.prompt()}, waits)
 	if part.first < part.last && (errors.Is(err, errCutOff) || err == nil && part.leftOpen(answer)) {
 		a, b := part.halves()
 		first, err := r.read(ctx, a)
@@ -244,8 +285,9 @@ func (r *statementReader) read(ctx context.Context, part statementPart) ([]*docu
 	return []*documentExtraction{answer}, nil
 }
 
-func (r *statementReader) request(ctx context.Context, part statementPart) (*documentExtraction, error) {
-	waits := partRetryWaits
+// request asks once, and again after each of waits while the provider asks to
+// slow down.
+func (r *statementReader) request(ctx context.Context, q statementQuestion, waits []time.Duration) (*documentExtraction, error) {
 	for {
 		if r.before != nil {
 			if err := r.before(ctx); err != nil {
@@ -253,11 +295,11 @@ func (r *statementReader) request(ctx context.Context, part statementPart) (*doc
 			}
 		}
 		limit := r.cap.Load()
-		answer, err := r.ask(ctx, part, int(limit))
+		answer, err := r.ask(ctx, q, int(limit))
 		switch {
 		case errors.Is(err, errCapRefused) && limit > minReplyTokens:
 			r.cap.CompareAndSwap(limit, max(limit/2, minReplyTokens))
-		case errors.Is(err, ErrRateLimited) && !part.facts && len(waits) > 0:
+		case errors.Is(err, ErrRateLimited) && len(waits) > 0:
 			select {
 			case <-time.After(waits[0]):
 			case <-ctx.Done():

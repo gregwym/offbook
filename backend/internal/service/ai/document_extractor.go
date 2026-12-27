@@ -103,6 +103,12 @@ type documentExtraction struct {
 	Positions      []extractedPosition `json:"positions"`
 	ClosingBalance string              `json:"closing_balance"`
 	StatementDate  string              `json:"statement_date"`
+	// Repeats answers the comparison of rows that were read in parts. It is nil
+	// when the answer says nothing about it.
+	Repeats []repeatedRow `json:"repeats"`
+	// leftOut are the rows, by index, that repeat another one. They keep their
+	// numbers, so that the numbers of the others do not depend on this answer.
+	leftOut map[int]int
 }
 
 // extractedPosition is one holding the model proposes from a brokerage

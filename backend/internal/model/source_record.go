@@ -90,3 +90,7 @@ const (
 // SourceTotal is the reason of a linked record whose entry was found by the
 // shares of a whole day: the record is part of a total, or is one.
 const SourceTotal = "day_total"
+
+// SourceRepeat is the reason of a skipped line that tells the event of another
+// line of its file.
+const SourceRepeat = "repeated_line"

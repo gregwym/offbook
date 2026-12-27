@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,14 +37,17 @@ func longStatement(pages, rows int) ingestion.Document {
 type partServer struct {
 	pages, rows, fits, max int
 	closing                string
-	busy                   int  // how many later parts are refused with 429 first
-	stray                  bool // also lists a row of the page before its part
-	skims                  bool // reads only a page asked for alone completely
-	unreadable             int  // the page that it never reads completely
+	busy                   int    // how many later parts are refused with 429 first
+	stray                  bool   // also lists a row of the page before its part
+	skims                  bool   // reads only a page asked for alone completely
+	unreadable             int    // the page that it never reads completely
+	repeats                string // the answer about the rows of all parts
 
 	mu     sync.Mutex
 	asked  []string
 	limits []int
+	// compared counts the requests about the rows of all parts.
+	compared int
 }
 
 var askedPages = regexp.MustCompile(`cover only pages? (\d+)(?: to (\d+))?`)
@@ -77,6 +81,11 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if first > 1 && s.busy > 0 {
 		s.busy--
 		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	if strings.Contains(prompt, `"repeats"`) {
+		s.compared++
+		writeOpenAIReply(w, "stop", cmp.Or(s.repeats, `{"repeats":[]}`))
 		return
 	}
 	s.asked = append(s.asked, fmt.Sprintf("%d-%d", first, last))
@@ -139,6 +148,9 @@ func TestLongStatementIsReadInParts(t *testing.T) {
 	if got := strings.Join(server.asked, " "); got != "1-2 3-4 5-6 7-8 9-9" {
 		t.Errorf("asked for pages %s", got)
 	}
+	if server.compared != 1 {
+		t.Errorf("the rows of all parts were compared %d times, want once", server.compared)
+	}
 	if len(ext.Rows) != 135 {
 		t.Fatalf("rows = %d, want every line once", len(ext.Rows))
 	}
@@ -164,7 +176,7 @@ func TestLongStatementIsReadInParts(t *testing.T) {
 func TestShortStatementIsOneRequest(t *testing.T) {
 	server := &partServer{pages: 3, rows: 10, fits: 1000, closing: "970.00"}
 	ext, err := readParts(t, server, longStatement(3, 10))
-	if err != nil || len(ext.Rows) != 30 || len(server.limits) != 1 || server.limits[0] != 32768 {
+	if err != nil || len(ext.Rows) != 30 || len(server.limits) != 1 || server.limits[0] != 32768 || server.compared != 0 {
 		t.Fatalf("limits = %v, err = %v", server.limits, err)
 	}
 }
@@ -221,7 +233,7 @@ func TestOutputLimitFollowsTheModel(t *testing.T) {
 	if _, err := readParts(t, server, longStatement(6, 20)); err != nil {
 		t.Fatal(err)
 	}
-	if want := []int{32768, 16384, 16384, 16384}; !slices.Equal(server.limits, want) {
+	if want := []int{32768, 16384, 16384, 16384, 16384}; !slices.Equal(server.limits, want) {
 		t.Errorf("limits = %v, want %v", server.limits, want)
 	}
 	// A small model reads what it could read before, and nothing is asked below.
@@ -249,12 +261,21 @@ func TestEveryPartSendsAllPages(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
 				text := string(raw)
-				m := askedPages.FindStringSubmatch(text)
-				page, _ := strconv.Atoi(m[1])
+				var body struct {
+					Format struct{ Properties map[string]any }
+				}
+				_ = json.Unmarshal(raw, &body)
+				var reply documentExtraction
+				if m := askedPages.FindStringSubmatch(text); m != nil {
+					page, _ := strconv.Atoi(m[1])
+					reply.Rows = []extractedRow{{Date: "2026-05-15", Amount: "-1.00", Description: "Shop", Page: page}}
+				} else if provider == "openai" || body.Format.Properties["repeats"] != nil { // a local model says only what the format has
+					reply.Repeats = []repeatedRow{}
+				}
 				mu.Lock()
 				defer mu.Unlock()
 				images = append(images, len(pageImage.FindAllString(text, -1)))
-				answer, _ := json.Marshal(documentExtraction{Rows: []extractedRow{{Date: "2026-05-15", Amount: "-1.00", Description: "Shop", Page: page}}})
+				answer, _ := json.Marshal(reply)
 				if provider == "openai" {
 					writeOpenAIReply(w, "stop", string(answer))
 					return
@@ -270,8 +291,11 @@ func TestEveryPartSendsAllPages(t *testing.T) {
 			if err != nil || len(ext.Rows) != 4 {
 				t.Fatalf("err = %v", err)
 			}
-			if !slices.Equal(images, []int{4, 4, 4, 4}) {
+			if !slices.Equal(images, []int{4, 4, 4, 4, 4}) {
 				t.Errorf("pages shown per request = %v, want the whole statement each time", images)
+			}
+			if slices.ContainsFunc(ext.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Code == "repeats_unchecked" }) {
+				t.Error("the rows of the parts were not compared")
 			}
 		})
 	}

@@ -1,6 +1,7 @@
 package plaid_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,11 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil/planstatement"
 )
 
@@ -21,6 +25,7 @@ import (
 type planBook struct {
 	*shareBook
 	statement *planstatement.Statement
+	model     *planstatement.Model
 	extractor *ai.OpenAIExtractor
 	reported  []map[string]any
 	closing   map[int64]string // by asset
@@ -35,7 +40,8 @@ type planBook struct {
 func newPlanBook(t *testing.T, s *planstatement.Statement, bankFirst bool, tickers ...string) *planBook {
 	t.Helper()
 	b := &planBook{statement: s, now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC), closing: map[int64]string{}}
-	server := httptest.NewServer(&planstatement.Model{Statement: s})
+	b.model = &planstatement.Model{Statement: s}
+	server := httptest.NewServer(b.model)
 	t.Cleanup(server.Close)
 	b.extractor = ai.NewOpenAIExtractor(ai.OpenAIConfig{BaseURL: server.URL}, "invented", nil, true)
 	var securities, holdings []map[string]any
@@ -51,7 +57,7 @@ func newPlanBook(t *testing.T, s *planstatement.Statement, bankFirst bool, ticke
 		if kind == "fund" {
 			kind = "mutual fund"
 		}
-		hold(fmt.Sprintf("st-%d", i), tickers[i], kind, p["name"].(string), p["quantity"].(string))
+		hold(fmt.Sprintf("st-%d", i), tickers[i], kind, cmp.Or(s.HeldAs, p["name"].(string)), p["quantity"].(string))
 	}
 	hold("st-cash", "USD", "cash", "US dollar", s.Cash[1])
 	for i, d := range s.Bank {
@@ -196,6 +202,173 @@ func twinGrants(bank int64) *planstatement.Statement {
 	}
 }
 
+// Shares that were sold for tax leave the account. Without their money they are
+// neither a trade nor income or spending, and need no category.
+func TestSharesSoldForTaxAreNotSpending(t *testing.T) {
+	b := newPlanBook(t, planstatement.Scattered(), false, "TSGS")
+	view, err := b.read(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.save(view.ID, view.Preview)
+	book, sold := repository.PersonalBook(b.uid), decimal.Zero
+	for _, day := range []time.Time{
+		time.Date(2025, 5, 15, 0, 0, 0, 0, time.UTC), time.Date(2025, 8, 15, 0, 0, 0, 0, time.UTC), time.Date(2025, 11, 14, 0, 0, 0, 0, time.UTC),
+	} {
+		var entries []model.Transaction
+		if err := b.db.Where("account_id = ? AND transaction_date = ? AND amount < 0", b.account.ID, day).Find(&entries).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			sold = sold.Add(entry.Amount)
+			if entry.TransferPairID != nil || entry.Unsettled() {
+				t.Errorf("%s: %+v, want units alone, with a category", day.Format(time.DateOnly), entry)
+			}
+		}
+		if flows, err := repository.NewDashboardRepository(b.db).CashFlowByDay(t.Context(), book, day, day.AddDate(0, 0, 1)); err != nil || len(flows) > 0 {
+			t.Errorf("%s: income and spending = %+v, err %v, want none", day.Format(time.DateOnly), flows, err)
+		}
+	}
+	if sold.String() != "-94" {
+		t.Errorf("sold for tax = %s, want -94", sold)
+	}
+}
+
+// Saving a statement also saves which lines repeat others. So the same file adds
+// nothing when it is read again and only one of the two readings could compare
+// the lines, also when a line that stays still waits for the owner. An undo takes
+// back all of it.
+func TestReadingAgainWithoutTheComparison(t *testing.T) {
+	const notCompared = "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."
+	failed := func(string) string { return "No answer." }
+	for _, tc := range []struct {
+		name          string
+		first, second func(string) string
+		booked, lines int
+		own           bool // the owner has an entry like a line that stays
+	}{
+		{"compared first", nil, failed, 48, 55, false},
+		{"compared first and one line waits", nil, failed, 48, 55, true},
+		{"compared later", failed, nil, 55, 48, false},
+		{"never compared", failed, failed, 55, 55, false},
+	} {
+		for _, bankFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, bank first %t", tc.name, bankFirst), func(t *testing.T) {
+				b := newPlanBook(t, planstatement.Scattered(), bankFirst, "TSGS")
+				if tc.own {
+					if err := b.db.Create(&model.Transaction{UserID: b.uid, AccountID: b.account.ID, AssetID: b.stock.ID, Amount: decimal.NewFromInt(-29), TransactionDate: time.Date(2026, 2, 13, 0, 0, 0, 0, time.UTC), Source: "manual", Kind: model.KindFlow}).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				settled := func(when string) {
+					t.Helper()
+					if !tc.own {
+						b.settled(when)
+					}
+				}
+				// ledger lists the entries without their IDs.
+				ledger := func() (out string) {
+					t.Helper()
+					if err := b.db.Raw(`SELECT string_agg(concat_ws(' ', transaction_date, kind, asset_id, amount, source), E'\n' ORDER BY transaction_date, kind, asset_id, amount, source)
+						FROM transactions WHERE account_id = ? AND deleted_at IS NULL`, b.account.ID).Scan(&out).Error; err != nil {
+						t.Fatal(err)
+					}
+					return out
+				}
+				repeats := func(when string, want int64) {
+					t.Helper()
+					var got int64
+					if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND outcome = 'skipped' AND reason = ? AND transaction_id IS NULL", b.account.ID, model.SourceRepeat).Count(&got).Error; err != nil || got != want {
+						t.Errorf("%s: %d repeats are kept, err %v, want %d", when, got, err, want)
+					}
+				}
+				read := func(again bool, compare func(string) string) *service.ImportJobView {
+					t.Helper()
+					b.model.Comparer = compare
+					view, err := b.read(again)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return view
+				}
+				kept := int64(0)
+				if tc.first == nil {
+					kept = 7
+				}
+
+				view := read(false, tc.first)
+				if len(view.Preview.Rows) != tc.booked {
+					t.Fatalf("%d lines, want %d", len(view.Preview.Rows), tc.booked)
+				}
+				b.save(view.ID, view.Preview)
+				repeats("saved", kept)
+				if !bankFirst {
+					b.f.setTransactions(b.reported...)
+					b.sync()
+				}
+				if tc.first == nil {
+					settled("saved")
+				}
+				saved, booked := b.state(), ledger()
+				// The owner has nothing to decide about a repeat, and finds it in
+				// the list of what is not booked.
+				choices, err := b.svc.Evidence(t.Context(), b.uid, b.account.ID)
+				if err != nil || slices.ContainsFunc(choices, func(e service.ActivityEvidence) bool { return e.Reason == model.SourceRepeat }) {
+					t.Errorf("a repeat asks for a choice, err %v", err)
+				}
+				unbooked, _, err := sources.New(b.db).List(t.Context(), b.uid, b.account.ID, sources.Filter{Unbooked: true, Limit: 100})
+				unbooked = slices.DeleteFunc(unbooked, func(r sources.Listed) bool { return r.Reason != model.SourceRepeat || r.Description == "" })
+				if err != nil || len(unbooked) != int(kept) {
+					t.Errorf("the source list has %d repeats, err %v, want %d", len(unbooked), err, kept)
+				}
+				history, err := b.svc.ListImportHistory(t.Context(), b.uid, b.account.ID)
+				if err != nil || len(history) != 1 || history[0].RowsTotal != tc.booked || history[0].RowsDuplicate != view.Preview.DuplicateCount {
+					t.Errorf("history = %+v, err %v", history, err)
+				}
+
+				again := read(true, tc.second)
+				if n := len(again.Preview.Rows); n != tc.lines || again.Preview.DuplicateCount != n {
+					t.Errorf("again: %d of %d lines are known, want %d", again.Preview.DuplicateCount, n, tc.lines)
+				}
+				for _, r := range again.Preview.Rows {
+					if r.Status != service.ImportDuplicate {
+						t.Errorf("again: line %d (%s) is %s: %s", r.Line, r.Description, r.Status, r.Error)
+					}
+				}
+				if shown := slices.ContainsFunc(again.Preview.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Message == notCompared }); shown != (tc.second != nil) {
+					t.Errorf("again: says that the lines were not compared: %t", shown)
+				}
+				if res := b.save(again.ID, again.Preview); res.InsertedCount > 0 {
+					t.Errorf("again: %d new entries", res.InsertedCount)
+				}
+				if got := b.state(); got != saved {
+					t.Errorf("again changed the ledger from\n%s\nto\n%s", saved, got)
+				}
+				if tc.first != nil {
+					return
+				}
+				settled("again")
+				b.sync()
+				settled("after another sync")
+
+				b.undo(again.ID)
+				b.undo(view.ID)
+				repeats("undone", 0)
+				third := read(true, nil)
+				if !tc.own {
+					b.asks(third.Preview)
+				}
+				b.save(third.ID, third.Preview)
+				repeats("saved after the undo", kept)
+				settled("saved after the undo")
+				if got := ledger(); got != booked {
+					t.Errorf("after the undo the ledger has\n%s\nnot\n%s", got, booked)
+				}
+			})
+		}
+	}
+}
+
 func TestStatementMeetsTheBank(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -204,6 +377,7 @@ func TestStatementMeetsTheBank(t *testing.T) {
 	}{
 		{"a stock plan", func() *planstatement.Statement { return planstatement.New(planstatement.Northwind) }, []string{"NWRB"}},
 		{"a stock plan that prints only the name", func() *planstatement.Statement { return planstatement.New(planstatement.Halden) }, []string{"HLDN"}},
+		{"a stock plan that prints events far apart", planstatement.Scattered, []string{"TSGS"}},
 		{"a brokerage account", planstatement.Brokerage, []string{"ALDG", "MPLX", "CDRW", "BRKN", "BIRC"}},
 		{"two grants alike, reported before tax", func() *planstatement.Statement { return twinGrants(20) }, []string{"TWNG"}},
 		{"two grants alike, reported after tax", func() *planstatement.Statement { return twinGrants(16) }, []string{"TWNG"}},

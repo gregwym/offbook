@@ -488,8 +488,8 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 	version := checksum(b.Rows)
 	out := make([]ActivityEvidence, 0, len(b.Links))
 	for _, e := range b.Links {
-		if e.Source == model.SourcePlaid && e.Outcome != model.SourceLinked && e.Outcome != model.SourceReview {
-			continue // booked, nothing to decide
+		if e.Reason == model.SourceRepeat || e.Source == model.SourcePlaid && e.Outcome != model.SourceLinked && e.Outcome != model.SourceReview {
+			continue // booked or a repeat, nothing to decide
 		}
 		e.describe(b, version)
 		out = append(out, e)
@@ -699,4 +699,34 @@ func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Acc
 func (e *ActivityEvidence) decide(db *gorm.DB, records ...int64) error {
 	return db.Model(&model.SourceRecord{}).Where("id IN ?", records).
 		Select("transaction_id", "cash_transaction_id", "outcome", "reason", "total_of").Updates(&e.SourceRecord).Error
+}
+
+// keepRepeats saves the rows that were left out as repeats, with the import and
+// next to the rows that stay. They have no entry and nothing counts them. They
+// let the same file read again find its lines.
+func (s *TransactionService) keepRepeats(ctx context.Context, b accountBook, ext *ingestion.Extraction, lines []importLine) error {
+	var records []ActivityEvidence
+	for _, row := range ext.Repeats {
+		i := slices.IndexFunc(lines, func(l importLine) bool { return l.row.Line == row.Of })
+		if i < 0 || lines[i].result.Status == ImportError {
+			continue // the row that stays is not saved either
+		}
+		stays, key := lines[i].evidence, checksum(s.documentHash, row.Line)
+		if stays.JobID == nil || b.link(stays.Source, key) != nil {
+			continue
+		}
+		read := row.ParsedRow
+		if read.Currency == "" && read.Symbol == "" && read.Cash == nil && ext.Statement != nil {
+			read.Currency = ext.Statement.Currency
+		}
+		records = append(records, ActivityEvidence{Original: row.ParsedRow, SourceRecord: model.SourceRecord{
+			UserID: stays.UserID, AccountID: stays.AccountID, Source: stays.Source, SourceKey: key, Digest: checksum(read), Current: true,
+			JobID: stays.JobID, Line: row.Line, AssetID: stays.AssetID, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly),
+			Outcome: model.SourceSkipped, Reason: model.SourceRepeat,
+		}})
+	}
+	if s.db == nil || len(records) == 0 {
+		return nil
+	}
+	return s.db.WithContext(ctx).Create(&records).Error
 }

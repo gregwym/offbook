@@ -10,6 +10,8 @@ let statement = null
 // A long statement: rows printed on each page, and how many one reply can list
 // before it is cut off. See syntheticLongPDF.
 let long = null
+// Which rows of a statement that was read in parts tell an event twice.
+let repeats = []
 let requests = []
 
 function sendJSON(res, status, body) {
@@ -50,9 +52,21 @@ function longReply(body) {
   return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(inner) } }] }
 }
 
+// partReply gives the rows of the pages that the request asks for.
+function partReply(body) {
+  const { first, last, facts } = askedPages(body, statement.statement.page_count)
+  const asked = ({ page }) => page >= first && page <= last
+  const inner = { ...(facts && statement), pages: statement.pages.filter(asked), rows: statement.rows.filter(asked) }
+  return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(inner) } }] }
+}
+
 function extractionReply(body) {
-  if (long) return longReply(body)
   const content = body?.messages?.[1]?.content
+  // The request that compares the rows of all parts.
+  if (JSON.stringify(content ?? '').includes('{\\"repeats\\"')) {
+    return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify({ repeats }) } }] }
+  }
+  if (long) return longReply(body)
   let pages = 1
   if (Array.isArray(content)) {
     for (const part of content) {
@@ -68,6 +82,7 @@ function extractionReply(body) {
     rows_count: index === 0 ? 1 : 0,
     complete: true,
   }))
+  if (statement?.statement.page_count > 1) return partReply(body)
   const inner = statement ?? {
     statement: {
       institution: 'Example Bank', account_type: 'checking', currency: 'USD', page_count: pages,
@@ -150,6 +165,7 @@ const server = http.createServer((req, res) => {
     delayMs = 0
     statement = null
     long = null
+    repeats = []
     sendJSON(res, 200, { ok: true })
     return
   }
@@ -162,6 +178,7 @@ const server = http.createServer((req, res) => {
         if (Number.isFinite(parsed.delay_ms) && parsed.delay_ms >= 0) delayMs = parsed.delay_ms
         if (parsed.statement) statement = parsed.statement
         if (parsed.long) long = parsed.long
+        if (parsed.repeats) repeats = parsed.repeats
         sendJSON(res, 200, { ok: true, delay_ms: delayMs })
       } catch {
         sendJSON(res, 400, { error: 'invalid json' })

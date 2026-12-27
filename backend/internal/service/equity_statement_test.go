@@ -311,12 +311,16 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 	}{
 		{"North Energy - NYSE", "North Energy Inc.", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
 		{"North Energy - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
-		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		// Every word that is printed starts the name of this one holding.
+		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
+		{"North Energy - NYSE", "North Hill Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		{"North Energy - NYSE", "North Energyworks Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 		{"North Energy (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
 		{"North Telecom (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Telecom", AssetStatus: service.AssetExisting, InAccount: true}},
-		// The company North is not the ticker NORTH either.
+		// The other holding is North Telecom. The one of the printed name goes first.
 		{"North - NYSE", "North Inc.", service.ImportAssetPreview{Source: "NORTH", Symbol: "NE", Name: "North", AssetStatus: service.AssetExisting, InAccount: true}},
-		{"North - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH", Symbol: "", Name: "North", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
+		{"North - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH", Symbol: "NORTH", Name: "North", AssetStatus: service.AssetExisting, InAccount: true}},
+		{"North - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH", Symbol: "", Name: "North", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 	} {
 		t.Run(tc.label+" held as "+tc.heldName, func(t *testing.T) {
 			svc, uid, aid, g, neID := newEquityImportSvc(t)

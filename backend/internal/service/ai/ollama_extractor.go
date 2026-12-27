@@ -139,20 +139,35 @@ func ollamaExtractSchema() map[string]any {
 	}
 }
 
+// ollamaRepeatsSchema is the answer about the rows of all parts.
+func ollamaRepeatsSchema() map[string]any {
+	integer := map[string]any{"type": "integer"}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{"repeats": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object", "properties": map[string]any{"row": integer, "same_as": integer}, "required": []string{"row", "same_as"},
+			},
+		}},
+		"required": []string{"repeats"},
+	}
+}
+
 func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
 	source, method := "photo", "photo"
 	if ingestion.MediaType(doc.MIME, "") == "application/pdf" {
 		source, method = "pdf", "page_images"
 	}
-	return readStatement(ctx, doc, e.effort, source, method, func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error) {
-		return e.ask(ctx, doc, part, maxTokens)
+	return readStatement(ctx, doc, e.effort, source, method, func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error) {
+		return e.ask(ctx, doc, q, maxTokens)
 	})
 }
 
-// ask sends the statement once, with the request for one part of it.
-func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, part statementPart, maxTokens int) (*documentExtraction, error) {
+// ask sends the statement once, with one request about it.
+func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, q statementQuestion, maxTokens int) (*documentExtraction, error) {
 	mt := ingestion.MediaType(doc.MIME, "")
-	user := part.prompt()
+	user := q.text
 	var images []string
 	switch mt {
 	case "application/pdf":
@@ -182,6 +197,10 @@ func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, part 
 	if e.effort != "" {
 		options["num_predict"] = maxTokens
 	}
+	format := ollamaExtractSchema()
+	if q.repeats {
+		format = ollamaRepeatsSchema()
+	}
 	reqBody := ollamaExtractRequest{
 		Model: e.model,
 		Messages: []ollamaExtractMessage{
@@ -189,7 +208,7 @@ func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, part 
 			{Role: "user", Content: user, Images: images},
 		},
 		Stream:  false,
-		Format:  ollamaExtractSchema(),
+		Format:  format,
 		Think:   newOllamaThinkValue(e.effort),
 		Options: options,
 	}

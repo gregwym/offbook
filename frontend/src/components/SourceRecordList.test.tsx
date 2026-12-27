@@ -48,6 +48,18 @@ describe('SourceRecordList', () => {
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })
 
+  it('says why a line that repeats another one is skipped', async () => {
+    server.use(http.get('/api/v1/accounts/5/source-records', () => HttpResponse.json({
+      data: [{
+        id: 83, source: 'ai', source_key: 'fixture-repeat', origin: 'plan.pdf', description: 'Sold AG-1', current: true, line: 9,
+        booked_date: '2026-05-11', outcome: 'skipped', reason: 'repeated_line',
+      } satisfies SourceRecord], total: 1,
+    })))
+    render(<SourceRecordList accountID={5} />)
+    expect(await screen.findByText('Another line of the same file tells the same event.')).toBeInTheDocument()
+    expect(screen.getByText('Skipped')).toBeInTheDocument()
+  })
+
   it('lists every source of a transaction and opens the exact original', async () => {
     const selected = {
       id: 81, source: 'plaid', source_key: 'fixture', origin: 'Example Bank', current: true, event: 'added', booked_date: '2026-05-11',

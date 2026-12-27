@@ -49,13 +49,17 @@ export function syntheticHybridPDF({ padBytes = 0 } = {}) {
 // syntheticLongPDF prints the same number of lines on every page, as the mock's
 // long mode answers them.
 export function syntheticLongPDF({ pages, rows }) {
+  return syntheticTextPDF(Array.from({ length: pages }, (_, i) => [`Example Bank Statement, page ${i + 1}`,
+    ...Array.from({ length: rows }, (_, n) => `05/${String(n + 1).padStart(2, '0')} Shop ${i + 1}-${n + 1} -1.25`)]))
+}
+
+// syntheticTextPDF prints each list of lines on a page of its own.
+export function syntheticTextPDF(pages) {
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>',
-    `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${pages} >>`,
+    `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${pages.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
-  for (let page = 1; page <= pages; page++) {
-    const lines = [`Example Bank Statement, page ${page}`]
-    for (let n = 1; n <= rows; n++) lines.push(`05/${String(n).padStart(2, '0')} Shop ${page}-${n} -1.25`)
-    const text = `BT /F1 11 Tf 72 730 Td ${lines.map((line) => `(${line}) Tj 0 -18 Td`).join(' ')} ET`
+  for (const lines of pages) {
+    const text = `BT /F1 11 Tf 72 730 Td ${lines.map((line) => `(${line.replace(/[\\()]/g, '\\$&')}) Tj 0 -18 Td`).join(' ')} ET`
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length + 2} 0 R >>`,
       `<< /Length ${text.length} >>\nstream\n${text}\nendstream`)
   }

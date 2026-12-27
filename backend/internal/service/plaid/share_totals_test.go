@@ -157,6 +157,7 @@ type shareBook struct {
 	stock        *model.Asset
 	transactions repository.TransactionRepository
 	svc          *service.TransactionService
+	repeats      bool // load gives each line another one that repeats it
 }
 
 func newShareBook(t *testing.T, now time.Time) *shareBook {
@@ -195,7 +196,7 @@ func newShareBookOf(t *testing.T, now time.Time, securities, holdings []map[stri
 	transactions := repository.NewTransactionRepository(db)
 	svc := service.NewTransactionService(transactions, accounts, repository.NewCategoryRepository(db)).
 		WithJobRepo(repository.NewIngestionJobRepository(db)).WithStatementPositions(db, assets)
-	return &shareBook{t, db, uid, f, acct, stock, transactions, svc}
+	return &shareBook{t, db, uid, f, acct, stock, transactions, svc, false}
 }
 
 // load imports a file with these releases, each so many days after 10 March.
@@ -210,6 +211,10 @@ func (b *shareBook) load(lines []int64, proven bool, days ...int) int64 {
 		day := 10
 		if len(days) > 0 {
 			day += days[i]
+		}
+		if b.repeats {
+			again := ingestion.ParsedRow{Line: i + 102, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1}
+			ext.Repeats = append(ext.Repeats, ingestion.RepeatedRow{ParsedRow: again, Of: i + 2})
 		}
 		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
 	}
@@ -742,6 +747,7 @@ func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newShareBook(t, now)
+			b.repeats = true // they count in no total and offer no choice
 			reported := []map[string]any{b.report("earlier", "2026-02-10", 5), b.report("t16", "2026-03-11", 16)}
 			bank := int64(16)
 			for _, shares := range append([]int{10}, tc.more...) {
@@ -761,6 +767,10 @@ func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
 				}
 				if got := b.moved(); !got.Equal(decimal.NewFromInt(want+5)) || open != asks {
 					t.Fatalf("%s: %s shares with %d questions, want %d with %d\n%s", when, got, open, want+5, asks, b.state())
+				}
+				var kept int64
+				if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND reason = ? AND transaction_id IS NULL", b.account.ID, model.SourceRepeat).Count(&kept).Error; err != nil || kept != 2 {
+					t.Fatalf("%s: %d of 2 repeats are kept, err %v\n%s", when, kept, err, b.state())
 				}
 			}
 			check("imported", bank, 0)
