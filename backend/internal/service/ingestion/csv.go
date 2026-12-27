@@ -50,6 +50,17 @@ type ColumnMapping struct {
 	Description string `json:"description"`
 	Balance     string `json:"balance,omitempty"`
 	FlipSign    bool   `json:"flip_sign,omitempty"`
+	// DateFormat names an explicit date order (for example DD/MM/YYYY) for
+	// files whose dates do not read as the default US order. Empty keeps the
+	// existing auto-detected layouts.
+	DateFormat string `json:"date_format,omitempty"`
+	// Activity, Symbol and Quantity optionally name the source columns for the
+	// existing security-activity rules. Empty auto-detects the common names;
+	// explicit names let an unfamiliar export (for example "Action") use the
+	// same rules unchanged.
+	Activity string `json:"activity,omitempty"`
+	Symbol   string `json:"symbol,omitempty"`
+	Quantity string `json:"quantity,omitempty"`
 }
 
 // split reports whether the mapping reads money from Debit/Credit columns.
@@ -81,6 +92,61 @@ var dateLayouts = []string{
 	"02-Jan-2006",
 	"Jan 2, 2006",
 	"January 2, 2006",
+}
+
+// dateFormatLayouts maps the date orders the importer can be told explicitly
+// (by a person or by the AI mapping proposal) to their Go time layouts.
+var dateFormatLayouts = map[string][]string{
+	"YYYY-MM-DD":   {"2006-01-02"},
+	"YYYY/MM/DD":   {"2006/01/02", "2006/1/2"},
+	"YYYYMMDD":     {"20060102"},
+	"MM/DD/YYYY":   {"01/02/2006", "1/2/2006"},
+	"DD/MM/YYYY":   {"02/01/2006", "2/1/2006"},
+	"MM/DD/YY":     {"01/02/06", "1/2/06"},
+	"DD/MM/YY":     {"02/01/06", "2/1/06"},
+	"MM-DD-YYYY":   {"01-02-2006", "1-2-2006"},
+	"DD-MM-YYYY":   {"02-01-2006", "2-1-2006"},
+	"DD.MM.YYYY":   {"02.01.2006", "2.1.2006"},
+	"DD MMM YYYY":  {"02 Jan 2006", "2 Jan 2006"},
+	"DD-MMM-YYYY":  {"02-Jan-2006", "2-Jan-2006"},
+	"MMM D, YYYY":  {"Jan 2, 2006"},
+	"MMMM D, YYYY": {"January 2, 2006"},
+}
+
+// canonicalDateFormat normalizes a named date order, or returns empty when it
+// is not one the parser knows.
+func canonicalDateFormat(format string) string {
+	key := strings.ToUpper(strings.Join(strings.Fields(strings.TrimSpace(format)), " "))
+	if _, ok := dateFormatLayouts[key]; ok {
+		return key
+	}
+	return ""
+}
+
+// parseDateLayout reads a date with an explicit named order; an empty order
+// keeps the default auto-detected layouts.
+func parseDateLayout(s, format string) (time.Time, error) {
+	layouts, ok := dateFormatLayouts[format]
+	if !ok {
+		return parseDate(s)
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, fmt.Errorf("empty")
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("no layout matched")
+}
+
+// SampleRow is one data record shown under its columns before a mapping is
+// chosen. Values stay in their original column positions, empty ones included.
+type SampleRow struct {
+	Line   int      `json:"line"`
+	Values []string `json:"values"`
 }
 
 // ParsedRow is one neutral, validated (or errored) statement line.
@@ -129,7 +195,10 @@ func (r ParsedRow) Valid() bool { return r.Err == "" }
 type ParseResult struct {
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
-	Rows    []ParsedRow   `json:"rows"`
+	// Samples are the first two data records aligned to Headers, kept for the
+	// manual column mapper so a preview can be checked against the file.
+	Samples []SampleRow `json:"samples,omitempty"`
+	Rows    []ParsedRow `json:"rows"`
 	// Closing is the last balance of the file, if it shows balances.
 	Closing *runningBalance `json:"-"`
 }
@@ -145,6 +214,12 @@ var (
 type UnmappableError struct {
 	Missing []string
 	Headers []string
+	// Samples are the first two data records aligned to Headers.
+	Samples []SampleRow
+	// Suggestion is the trusted part of an AI mapping proposal, when one was
+	// tried; AIStatus says how that attempt ended.
+	Suggestion *ColumnMapping
+	AIStatus   string
 }
 
 func (e *UnmappableError) Error() string {
@@ -157,6 +232,23 @@ func (e *UnmappableError) Error() string {
 // that fails date/amount parsing is returned with Err set rather than aborting
 // the whole file — partial files are common and the caller reports per-row.
 func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
+	t, err := readTable(r)
+	if err != nil {
+		return nil, err
+	}
+	return parseTable(t, requested)
+}
+
+// statementTable is the raw CSV before any column mapping: the header labels
+// and every non-empty data record after them.
+type statementTable struct {
+	header   []string
+	records  []csvRecord
+	headless bool
+}
+
+// readTable reads the statement table from r.
+func readTable(r io.Reader) (*statementTable, error) {
 	input := bufio.NewReader(r)
 	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
 		_, _ = input.Discard(3)
@@ -189,14 +281,58 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 		line, _ := cr.FieldPos(0)
 		records = append(records, csvRecord{line: line, fields: rec})
 	}
-	if headless && requested == (ColumnMapping{FlipSign: requested.FlipSign}) {
+	return &statementTable{header: header, records: records, headless: headless}, nil
+}
+
+// samples returns the first two data records in their original column
+// positions. Empty cells keep their place; malformed records are skipped.
+func (t *statementTable) samples() []SampleRow {
+	var out []SampleRow
+	for _, record := range t.records {
+		if len(out) == 2 {
+			break
+		}
+		if record.err != nil {
+			continue
+		}
+		values := make([]string, len(t.header))
+		for i := range values {
+			values[i] = field(record.fields, i)
+		}
+		out = append(out, SampleRow{Line: record.line, Values: values})
+	}
+	return out
+}
+
+// HasColumns reports whether the mapping names any source column.
+func (m ColumnMapping) HasColumns() bool {
+	return m.Date != "" || m.Amount != "" || m.Debit != "" || m.Credit != "" || m.Description != "" || m.Balance != "" ||
+		m.Activity != "" || m.Symbol != "" || m.Quantity != ""
+}
+
+func parseTable(t *statementTable, requested ColumnMapping) (*ParseResult, error) {
+	return parseTableWith(t, requested, true)
+}
+
+// parseTableWith parses with or without the usual header-name auto-detection
+// for the core date, amount and description columns. AI proposals are checked
+// with autoDetect=false so a rejected core column can never sneak in through
+// a familiar alias; supporting columns keep the existing common-name detection.
+func parseTableWith(t *statementTable, requested ColumnMapping, autoDetect bool) (*ParseResult, error) {
+	header, records := t.header, t.records
+	samples := t.samples()
+	if t.headless && !requested.HasColumns() {
 		requested = inferColumns(header, records, requested)
 	}
-	mapping, idx, err := resolveMapping(header, requested)
+	mapping, idx, err := resolveMapping(header, requested, autoDetect)
 	if err != nil {
+		var ue *UnmappableError
+		if errors.As(err, &ue) {
+			ue.Samples = samples
+		}
 		return nil, err
 	}
-	res := &ParseResult{Mapping: mapping, Headers: header}
+	res := &ParseResult{Mapping: mapping, Headers: header, Samples: samples}
 	for _, record := range records {
 		if record.err != nil {
 			res.Rows = append(res.Rows, ParsedRow{Line: record.line, Err: fmt.Sprintf("malformed row: %v", record.err)})
@@ -267,7 +403,7 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 		if first == nil {
 			first = fields
 		}
-		if _, _, err := resolveMapping(fields, ColumnMapping{}); err == nil {
+		if _, _, err := resolveMapping(fields, ColumnMapping{}, true); err == nil {
 			return fields, nil, nil
 		}
 
@@ -315,6 +451,7 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 type fieldIndex struct {
 	date, amount, debit, credit, description, balance  int
 	activity, symbol, kind, units, reference, currency int
+	dateFormat                                         string
 }
 
 // uses reports whether a column already has a meaning.
@@ -322,18 +459,21 @@ func (f fieldIndex) uses(i int) bool {
 	return slices.Contains([]int{f.date, f.amount, f.debit, f.credit, f.description, f.activity, f.symbol, f.kind, f.units, f.reference, f.currency}, i)
 }
 
-func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fieldIndex, error) {
+func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (ColumnMapping, fieldIndex, error) {
 	lower := make(map[string]int, len(header))
 	for i, h := range header {
 		lower[strings.ToLower(h)] = i
 	}
 
-	resolve := func(field, requestedName string) (string, int) {
+	resolve := func(field, requestedName string, allowAuto bool) (string, int) {
 		if requestedName != "" {
 			if i, ok := lower[strings.ToLower(strings.TrimSpace(requestedName))]; ok {
 				return header[i], i
 			}
 			return "", -1 // requested a header that doesn't exist
+		}
+		if !allowAuto {
+			return "", -1
 		}
 		for _, alias := range headerAliases[field] {
 			if i, ok := lower[alias]; ok {
@@ -343,8 +483,8 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 		return "", -1
 	}
 
-	out := ColumnMapping{FlipSign: requested.FlipSign}
-	idx := fieldIndex{amount: -1, debit: -1, credit: -1}
+	out := ColumnMapping{FlipSign: requested.FlipSign, DateFormat: canonicalDateFormat(requested.DateFormat)}
+	idx := fieldIndex{amount: -1, debit: -1, credit: -1, dateFormat: out.DateFormat}
 	column := func(names ...string) int {
 		for _, name := range names {
 			if i, ok := lower[name]; ok {
@@ -353,15 +493,30 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 		}
 		return -1
 	}
-	idx.activity = column("activity", "activity type", "record type", "type")
+	// An explicit column name wins; empty keeps the existing common-name detection.
+	pick := func(requestedName string, names ...string) (string, int) {
+		if requestedName != "" {
+			for i, h := range header {
+				if strings.EqualFold(strings.TrimSpace(h), strings.TrimSpace(requestedName)) {
+					return h, i
+				}
+			}
+			return "", -1
+		}
+		if i := column(names...); i >= 0 {
+			return header[i], i
+		}
+		return "", -1
+	}
+	out.Activity, idx.activity = pick(requested.Activity, "activity", "activity type", "record type", "type")
 	idx.kind = column("asset kind", "asset_kind")
-	idx.symbol = column("asset", "symbol", "ticker")
-	idx.units = column("quantity", "units", "shares")
+	out.Symbol, idx.symbol = pick(requested.Symbol, "asset", "symbol", "ticker")
+	out.Quantity, idx.units = pick(requested.Quantity, "quantity", "units", "shares")
 	idx.currency = column("currency", "currency code", "iso_currency_code")
 	idx.reference = column("transaction id", "transaction_id", "reference")
 	var missing []string
 
-	if name, i := resolve(FieldDate, requested.Date); i >= 0 {
+	if name, i := resolve(FieldDate, requested.Date, autoDetect); i >= 0 {
 		out.Date, idx.date = name, i
 	} else {
 		missing = append(missing, FieldDate)
@@ -370,11 +525,11 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 	// one Amount column, then fall back to an auto-detected Debit + Credit pair.
 	splitMode := requested.split()
 	if !splitMode {
-		if name, i := resolve(FieldAmount, requested.Amount); i >= 0 {
+		if name, i := resolve(FieldAmount, requested.Amount, autoDetect); i >= 0 {
 			out.Amount, idx.amount = name, i
-		} else if requested.Amount == "" {
-			_, di := resolve(FieldDebit, "")
-			_, ci := resolve(FieldCredit, "")
+		} else if requested.Amount == "" && autoDetect {
+			_, di := resolve(FieldDebit, "", true)
+			_, ci := resolve(FieldCredit, "", true)
 			splitMode = di >= 0 && ci >= 0
 		}
 		if !splitMode && idx.amount < 0 && idx.units < 0 {
@@ -384,8 +539,8 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 	if splitMode {
 		// In split mode an explicitly requested side must exist; an omitted side
 		// is auto-detected, and may be absent only if the other one resolved.
-		dn, di := resolve(FieldDebit, requested.Debit)
-		cn, ci := resolve(FieldCredit, requested.Credit)
+		dn, di := resolve(FieldDebit, requested.Debit, autoDetect)
+		cn, ci := resolve(FieldCredit, requested.Credit, autoDetect)
 		out.Debit, idx.debit = dn, di
 		out.Credit, idx.credit = cn, ci
 		if (requested.Debit != "" && di < 0) || (di < 0 && ci < 0) {
@@ -395,7 +550,7 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 			missing = append(missing, FieldCredit)
 		}
 	}
-	if name, i := resolve(FieldDescription, requested.Description); i >= 0 {
+	if name, i := resolve(FieldDescription, requested.Description, autoDetect); i >= 0 {
 		out.Description, idx.description = name, i
 	} else {
 		if idx.activity < 0 {
@@ -404,7 +559,9 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 			idx.description = idx.activity
 		}
 	}
-	if name, i := resolve(FieldBalance, requested.Balance); i >= 0 && !idx.uses(i) {
+	// Balance is supporting metadata: empty keeps the existing common-name
+	// detection even when validating an AI proposal's core columns strictly.
+	if name, i := resolve(FieldBalance, requested.Balance, true); i >= 0 && !idx.uses(i) {
 		out.Balance, idx.balance = name, i
 	} else if idx.balance = -1; requested.Balance != "" {
 		missing = append(missing, FieldBalance)
@@ -420,7 +577,7 @@ func parseRecord(line int, rec []string, idx fieldIndex) ParsedRow {
 	row := ParsedRow{Line: line}
 
 	dateStr := field(rec, idx.date)
-	d, err := parseDate(dateStr)
+	d, err := parseDateLayout(dateStr, idx.dateFormat)
 	if err != nil {
 		row.Err = fmt.Sprintf("unparseable date %q", dateStr)
 		return row

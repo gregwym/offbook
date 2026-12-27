@@ -101,6 +101,19 @@ export type ColumnMapping = {
   // The balance after each line, when the file shows one.
   balance?: string
   flip_sign?: boolean
+  // Explicit date order (for example DD/MM/YYYY) when the default order fails.
+  date_format?: string
+  // Optional security activity columns with unfamiliar headings.
+  activity?: string
+  symbol?: string
+  quantity?: string
+}
+
+// SampleRow is one data record shown under its column headings before the
+// owner maps the columns. Values stay aligned to the header positions.
+export type SampleRow = {
+  line: number
+  values: string[]
 }
 
 export type ImportRowStatus = 'new' | 'duplicate' | 'error' | 'review' | 'report'
@@ -281,6 +294,7 @@ export type ImportResult = {
   source: string
   mapping: ColumnMapping
   headers: string[]
+  samples?: SampleRow[]
   total_rows: number
   new_count: number
   duplicate_count: number

@@ -80,6 +80,7 @@ type ImportResult struct {
 	Source         string                  `json:"source"`
 	Mapping        ingestion.ColumnMapping `json:"mapping"`
 	Headers        []string                `json:"headers"`
+	Samples        []ingestion.SampleRow   `json:"samples,omitempty"`
 	TotalRows      int                     `json:"total_rows"`
 	NewCount       int                     `json:"new_count"`
 	DuplicateCount int                     `json:"duplicate_count"`
@@ -195,7 +196,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if source == "" {
 		source = "csv"
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false

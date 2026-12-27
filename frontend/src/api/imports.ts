@@ -7,19 +7,36 @@ import type {
   ImportActivity,
   ImportJob,
   ImportResult,
+  SampleRow,
 } from '../types/transaction'
 
 // ImportUnmappableError is thrown when the backend couldn't auto-detect the
-// required columns (code IMPORT_UNMAPPABLE). It carries the source headers and
-// the unmatched fields so the UI can render manual column pickers.
+// required columns (code IMPORT_UNMAPPABLE). It carries the source headers,
+// the unmatched fields and the first two aligned data records so the UI can
+// render manual column pickers beside the original values.
 export class ImportUnmappableError extends Error {
   headers: string[]
   missing: string[]
-  constructor(message: string, headers: string[], missing: string[]) {
+  samples: SampleRow[]
+  // mapping is the trusted part of an AI suggestion, when one was tried.
+  mapping?: Partial<ColumnMapping>
+  // aiStatus says how an automatic mapping attempt ended: uncertain, unavailable or target_changed.
+  aiStatus?: string
+  constructor(
+    message: string,
+    headers: string[],
+    missing: string[],
+    samples: SampleRow[] = [],
+    mapping?: Partial<ColumnMapping>,
+    aiStatus?: string,
+  ) {
     super(message)
     this.name = 'ImportUnmappableError'
     this.headers = headers
     this.missing = missing
+    this.samples = samples
+    this.mapping = mapping
+    this.aiStatus = aiStatus
   }
 }
 
@@ -145,6 +162,11 @@ export async function importTransactions(
     commit?: boolean
     mapping?: Partial<ColumnMapping>
     rowCategories?: ImportRowCategories
+    // aiMapping is set only on the first preview click, which is the owner's
+    // consent to send the headings and first two redacted rows to the AI target
+    // if local column detection fails. Commits and manual previews never set it.
+    aiMapping?: boolean
+    configVersion?: string
   } = {},
 ): Promise<ImportResult> {
   const form = new FormData()
@@ -160,7 +182,16 @@ export async function importTransactions(
   if (opts.mapping?.debit) form.append('debit_col', opts.mapping.debit)
   if (opts.mapping?.credit) form.append('credit_col', opts.mapping.credit)
   if (opts.mapping?.balance) form.append('balance_col', opts.mapping.balance)
+  if (opts.mapping?.date_format) form.append('date_format', opts.mapping.date_format)
+  if (opts.mapping?.activity) form.append('activity_col', opts.mapping.activity)
+  if (opts.mapping?.symbol) form.append('symbol_col', opts.mapping.symbol)
+  if (opts.mapping?.quantity) form.append('quantity_col', opts.mapping.quantity)
   if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
+  if (opts.aiMapping) {
+    form.append('ai_mapping', 'true')
+    form.append('consent', 'true')
+    if (opts.configVersion) form.append('config_version', opts.configVersion)
+  }
 
   try {
     const res = await apiClient.post<ApiItem<ImportResult>>(
@@ -172,10 +203,28 @@ export async function importTransactions(
     )
     return res.data.data
   } catch (err) {
-    const body = (err as { response?: { data?: { code?: string; headers?: string[]; missing?: string[]; error?: string } } })
-      ?.response?.data
+    const body = (err as {
+      response?: {
+        data?: {
+          code?: string
+          headers?: string[]
+          missing?: string[]
+          samples?: SampleRow[]
+          mapping?: Partial<ColumnMapping>
+          ai_status?: string
+          error?: string
+        }
+      }
+    })?.response?.data
     if (body?.code === 'IMPORT_UNMAPPABLE') {
-      throw new ImportUnmappableError(body.error ?? 'Could not detect columns', body.headers ?? [], body.missing ?? [])
+      throw new ImportUnmappableError(
+        body.error ?? 'Could not detect columns',
+        body.headers ?? [],
+        body.missing ?? [],
+        body.samples ?? [],
+        body.mapping,
+        body.ai_status,
+      )
     }
     throw err
   }

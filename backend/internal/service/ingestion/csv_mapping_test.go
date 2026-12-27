@@ -1,0 +1,539 @@
+package ingestion
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const brokerageActivity = `Activity for period
+
+Trade Dt,Action,Symbol,Quantity,Price,Security Description,Net Cash
+12/15/2026,Buy,ABC,2,40,"Buy Example, Inc.",-81.00
+12/17/2026,Sell,ABC,-1,44,Sell Example,43.00
+12/18/2026,Buy,ABC,1,41,Buy Third Example,-42.00
+`
+
+func boolPtr(v bool) *bool { return &v }
+
+// The manual mapping UI needs the first two data records under the headings,
+// aligned by original column, without the statement preamble or a third row.
+func TestParse_UnmappableProvidesTwoAlignedSampleRows(t *testing.T) {
+	_, err := Parse(strings.NewReader(brokerageActivity), ColumnMapping{})
+	var ue *UnmappableError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UnmappableError", err)
+	}
+	wantHeaders := []string{"Trade Dt", "Action", "Symbol", "Quantity", "Price", "Security Description", "Net Cash"}
+	if !slices.Equal(ue.Headers, wantHeaders) {
+		t.Fatalf("headers = %v, want %v", ue.Headers, wantHeaders)
+	}
+	if len(ue.Samples) != 2 {
+		t.Fatalf("samples = %+v, want 2 rows", ue.Samples)
+	}
+	if ue.Samples[0].Line != 4 || ue.Samples[1].Line != 5 {
+		t.Errorf("sample lines = %d,%d, want 4,5", ue.Samples[0].Line, ue.Samples[1].Line)
+	}
+	wantFirst := []string{"12/15/2026", "Buy", "ABC", "2", "40", "Buy Example, Inc.", "-81.00"}
+	if !slices.Equal(ue.Samples[0].Values, wantFirst) {
+		t.Errorf("sample 1 = %v, want %v", ue.Samples[0].Values, wantFirst)
+	}
+	wantSecond := []string{"12/17/2026", "Sell", "ABC", "-1", "44", "Sell Example", "43.00"}
+	if !slices.Equal(ue.Samples[1].Values, wantSecond) {
+		t.Errorf("sample 2 = %v, want %v", ue.Samples[1].Values, wantSecond)
+	}
+}
+
+func TestParse_UnmappableSamplesKeepQuotedCommasNewlinesAndEmptyCells(t *testing.T) {
+	file := "When,Memo,Out,In\n2026-12-01,\"Coffee, tea\",4.50,\n2026-12-02,\"Line one\nLine two\",,20\n"
+	_, err := Parse(strings.NewReader(file), ColumnMapping{})
+	var ue *UnmappableError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UnmappableError", err)
+	}
+	if len(ue.Samples) != 2 {
+		t.Fatalf("samples = %+v", ue.Samples)
+	}
+	first, second := ue.Samples[0].Values, ue.Samples[1].Values
+	if len(first) != 4 || len(second) != 4 {
+		t.Fatalf("column counts shifted: %v / %v", first, second)
+	}
+	if first[1] != "Coffee, tea" || first[2] != "4.50" || first[3] != "" {
+		t.Errorf("first row = %q", first)
+	}
+	if second[1] != "Line one\nLine two" || second[2] != "" || second[3] != "20" {
+		t.Errorf("second row = %q", second)
+	}
+}
+
+func TestParse_UnmappableSamplesNumberedHeadlessColumnsKeepFirstRow(t *testing.T) {
+	file := "2026-12-01,-4.50,Coffee\n2026-12-02,20,Refund\n2026-12-03,-2,Tea\n"
+	_, err := Parse(strings.NewReader(file), ColumnMapping{})
+	var ue *UnmappableError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UnmappableError", err)
+	}
+	if !slices.Equal(ue.Headers, []string{"Column 1", "Column 2", "Column 3"}) {
+		t.Fatalf("headers = %v", ue.Headers)
+	}
+	if len(ue.Samples) != 2 || ue.Samples[0].Line != 1 || ue.Samples[0].Values[0] != "2026-12-01" || ue.Samples[0].Values[2] != "Coffee" || ue.Samples[1].Values[1] != "20" {
+		t.Fatalf("samples = %+v", ue.Samples)
+	}
+}
+
+func TestParse_UnmappableSamplesOneRowShowsOne(t *testing.T) {
+	_, err := Parse(strings.NewReader("Trade Dt,Action,Symbol,Net Cash\n12/15/2026,Buy,ABC,-81.00\n"), ColumnMapping{})
+	var ue *UnmappableError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UnmappableError", err)
+	}
+	if len(ue.Samples) != 1 || ue.Samples[0].Values[2] != "ABC" {
+		t.Fatalf("samples = %+v", ue.Samples)
+	}
+}
+
+func TestParse_ExplicitDateFormat(t *testing.T) {
+	file := "Booked,Particulars,Money Paid,Money Got\n25/12/2026,Coffee,6.40,\n03/01/2027,Salary,,2500.00\n"
+	res, err := Parse(strings.NewReader(file), ColumnMapping{
+		Date: "Booked", DateFormat: "DD/MM/YYYY", Debit: "Money Paid", Credit: "Money Got", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if res.Mapping.DateFormat != "DD/MM/YYYY" {
+		t.Errorf("date format = %q, want DD/MM/YYYY", res.Mapping.DateFormat)
+	}
+	if got := res.Rows[0].Date.Format("2006-01-02"); got != "2026-12-25" {
+		t.Errorf("row 1 date = %s, want 2026-12-25", got)
+	}
+	if got := res.Rows[1].Date.Format("2006-01-02"); got != "2027-01-03" {
+		t.Errorf("row 2 date = %s, want 2027-01-03", got)
+	}
+	if res.Rows[0].Amount.String() != "-6.4" || res.Rows[1].Amount.String() != "2500" {
+		t.Errorf("amounts = %s, %s", res.Rows[0].Amount, res.Rows[1].Amount)
+	}
+}
+
+func TestApplyMappingProposal_BrokerageActivity(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Amount: "Net Cash", Description: "Security Description", Activity: "Action",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result == nil {
+		t.Fatalf("result = nil, missing = %v, mapping = %+v", s.Missing, s.Mapping)
+	}
+	if s.Mapping.Date != "Trade Dt" || s.Mapping.DateFormat != "MM/DD/YYYY" || s.Mapping.Amount != "Net Cash" ||
+		s.Mapping.Description != "Security Description" || s.Mapping.Activity != "Action" ||
+		s.Mapping.Symbol != "Symbol" || s.Mapping.Quantity != "Quantity" {
+		t.Errorf("mapping = %+v", s.Mapping)
+	}
+	rows := s.Result.Rows
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3", len(rows))
+	}
+	buy, sell := rows[0], rows[1]
+	if !buy.Valid() || buy.Line != 4 || buy.Date.Format("2006-01-02") != "2026-12-15" || buy.Activity != "buy" || buy.Symbol != "ABC" ||
+		buy.Amount.String() != "2" || buy.Cash == nil || buy.Cash.String() != "-81" || buy.Description != "Buy Example, Inc." {
+		t.Errorf("buy row = %+v", buy)
+	}
+	if !sell.Valid() || sell.Line != 5 || sell.Date.Format("2006-01-02") != "2026-12-17" || sell.Activity != "sell" || sell.Symbol != "ABC" ||
+		sell.Amount.String() != "-1" || sell.Cash == nil || sell.Cash.String() != "43" {
+		t.Errorf("sell row = %+v", sell)
+	}
+}
+
+func TestApplyMappingProposal_BankSplitWithDayMonthDates(t *testing.T) {
+	file := "Booked,Particulars,Money Paid,Money Got\n25/12/2026,Coffee,6.40,\n03/01/2027,Salary,,2500.00\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "Booked", DateFormat: "DD/MM/YYYY", Debit: "Money Paid", Credit: "Money Got", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result == nil {
+		t.Fatalf("result = nil, missing = %v", s.Missing)
+	}
+	if s.Mapping.Debit != "Money Paid" || s.Mapping.Credit != "Money Got" || s.Mapping.Amount != "" || s.Mapping.DateFormat != "DD/MM/YYYY" {
+		t.Errorf("mapping = %+v", s.Mapping)
+	}
+	rows := s.Result.Rows
+	if len(rows) != 2 || rows[0].Date.Format("2006-01-02") != "2026-12-25" || rows[1].Date.Format("2006-01-02") != "2027-01-03" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	if rows[0].Amount.String() != "-6.4" || rows[1].Amount.String() != "2500" {
+		t.Errorf("amounts = %s, %s", rows[0].Amount, rows[1].Amount)
+	}
+}
+
+func TestApplyMappingProposal_SignFlippedOnce(t *testing.T) {
+	file := "When,What,Charged\n2026-12-01,Coffee,12.50\n2026-12-02,Refund,-40.00\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "When", DateFormat: "YYYY-MM-DD", Amount: "Charged", Description: "What", FlipSign: boolPtr(true),
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result == nil {
+		t.Fatalf("result = nil, missing = %v", s.Missing)
+	}
+	if !s.Mapping.FlipSign {
+		t.Errorf("flip sign not kept: %+v", s.Mapping)
+	}
+	if got := s.Result.Rows[0].Amount.String(); got != "-12.5" {
+		t.Errorf("first amount = %s, want -12.5 (flipped once)", got)
+	}
+	if got := s.Result.Rows[1].Amount.String(); got != "40" {
+		t.Errorf("second amount = %s, want 40 (flipped once)", got)
+	}
+}
+
+func TestApplyMappingProposal_RejectsPriceAsAmount(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Amount: "Price", Description: "Security Description", Activity: "Action",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil {
+		t.Fatalf("Price was accepted as Amount: %+v", s.Result.Rows)
+	}
+	if !slices.Contains(s.Missing, FieldAmount) {
+		t.Errorf("missing = %v, want amount", s.Missing)
+	}
+	if s.Mapping.Date != "Trade Dt" || s.Mapping.DateFormat != "MM/DD/YYYY" || s.Mapping.Description != "Security Description" {
+		t.Errorf("trusted fields lost: %+v", s.Mapping)
+	}
+	if s.Mapping.Amount != "" {
+		t.Errorf("amount = %q, want empty", s.Mapping.Amount)
+	}
+	if len(s.Samples) != 2 {
+		t.Errorf("samples = %+v, want 2", s.Samples)
+	}
+}
+
+func TestApplyMappingProposal_KeepsTrustedPartWhenUncertain(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Description: "Security Description",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || !slices.Contains(s.Missing, FieldAmount) {
+		t.Fatalf("result=%v missing=%v, want missing amount", s.Result, s.Missing)
+	}
+	if s.Mapping.Date != "Trade Dt" || s.Mapping.Description != "Security Description" || s.Mapping.Amount != "" {
+		t.Errorf("mapping = %+v", s.Mapping)
+	}
+}
+
+func TestApplyMappingProposal_IgnoresColumnsNotInFile(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Not A Column", DateFormat: "MM/DD/YYYY", Amount: "Net Cash", Description: "Security Description",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || !slices.Contains(s.Missing, FieldDate) {
+		t.Fatalf("result=%v missing=%v, want missing date", s.Result, s.Missing)
+	}
+	if s.Mapping.Date != "" || s.Mapping.Amount != "Net Cash" {
+		t.Errorf("mapping = %+v", s.Mapping)
+	}
+}
+
+func TestApplyMappingProposal_DateFormatMustFitValues(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Trade Dt", DateFormat: "DD/MM/YYYY", Amount: "Net Cash", Description: "Security Description",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || !slices.Contains(s.Missing, FieldDate) {
+		t.Fatalf("result=%v missing=%v, want missing date", s.Result, s.Missing)
+	}
+	if s.Mapping.Date != "" || s.Mapping.DateFormat != "" || s.Mapping.Amount != "Net Cash" {
+		t.Errorf("mapping = %+v", s.Mapping)
+	}
+}
+
+func TestApplyMappingProposal_RequiresNamedDateFormat(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Trade Dt", Amount: "Net Cash", Description: "Security Description", Activity: "Action",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || s.Mapping.Date != "" || s.Mapping.DateFormat != "" || !slices.Contains(s.Missing, FieldDate) {
+		t.Fatalf("date without a clear format was accepted: result=%v mapping=%+v missing=%v", s.Result, s.Mapping, s.Missing)
+	}
+	if s.Mapping.Amount != "Net Cash" {
+		t.Errorf("trusted amount lost: %+v", s.Mapping)
+	}
+}
+
+func TestApplyMappingProposal_RejectsUnknownDateFormat(t *testing.T) {
+	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
+		Date: "Trade Dt", DateFormat: "YYYY-DD-MM", Amount: "Net Cash", Description: "Security Description",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || s.Mapping.Date != "" {
+		t.Fatalf("unknown format accepted: result=%v mapping=%+v", s.Result, s.Mapping)
+	}
+	if !slices.Contains(s.Missing, FieldDate) {
+		t.Errorf("missing = %v, want date", s.Missing)
+	}
+}
+
+func TestApplyMappingProposal_SplitWithEmptyBothSidesDropsSplit(t *testing.T) {
+	file := "Booked,Particulars,Out,In\n25/12/2026,Coffee,6.40,\n26/12/2026,Nothing,,\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "Booked", DateFormat: "DD/MM/YYYY", Debit: "Out", Credit: "In", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil {
+		t.Fatalf("result = %+v, want manual amount", s.Result)
+	}
+	if s.Mapping.Debit != "" || s.Mapping.Credit != "" || !slices.Contains(s.Missing, FieldAmount) {
+		t.Errorf("mapping = %+v missing = %v", s.Mapping, s.Missing)
+	}
+	if s.Mapping.Date != "Booked" || s.Mapping.Description != "Particulars" {
+		t.Errorf("trusted fields lost: %+v", s.Mapping)
+	}
+}
+
+func TestRedactCSVSamplesDropsIdentifiersAndKeepsMappingValues(t *testing.T) {
+	headers := []string{"Account Number", "Booked", "Particulars", "Money Paid", "Money Got", "Contact", "Memo", "Account Balance"}
+	rows := [][]string{
+		{"1234567890", "25/12/2026", "Coffee", "6.40", "", "alice@example.com", "Paid from acct 9876543210 ref AB12", "1000.00"},
+		{"0987654321", "03/01/2027", "Salary", "", "2500.00", "bob@example.com", "Call 555-123-4567", "3500.00"},
+	}
+	outHeaders, outRows := RedactCSVSamples(headers, rows)
+	if slices.Contains(outHeaders, "Account Number") || slices.Contains(outHeaders, "Contact") {
+		t.Fatalf("identifier columns were kept: %v", outHeaders)
+	}
+	if !slices.Equal(outHeaders, []string{"Booked", "Particulars", "Money Paid", "Money Got", "Memo", "Account Balance"}) {
+		t.Fatalf("headers = %v", outHeaders)
+	}
+	flat := strings.Join(outHeaders, ",")
+	for _, row := range outRows {
+		flat += "|" + strings.Join(row, ",")
+	}
+	for _, leaked := range []string{"1234567890", "0987654321", "alice@example.com", "bob@example.com", "9876543210", "555-123-4567"} {
+		if strings.Contains(flat, leaked) {
+			t.Errorf("redacted samples leaked %q: %s", leaked, flat)
+		}
+	}
+	for _, want := range []string{"25/12/2026", "03/01/2027", "Coffee", "6.40", "2500.00", "1000.00", "[redacted]"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("redacted samples lost %q: %s", want, flat)
+		}
+	}
+	if len(outRows) != 2 || len(outRows[0]) != len(outHeaders) || len(outRows[1]) != len(outHeaders) {
+		t.Fatalf("rows lost alignment: headers=%v rows=%v", outHeaders, outRows)
+	}
+	// The owner's local rows are untouched by redaction.
+	if rows[0][0] != "1234567890" || rows[0][5] != "alice@example.com" {
+		t.Errorf("original samples were mutated: %v", rows)
+	}
+}
+
+func TestRedactCSVSamples_TrailingPeriodDoesNotIdentifyMoney(t *testing.T) {
+	_, rows := RedactCSVSamples([]string{"Memo", "Flow", "When"}, [][]string{{"9876543210.", "12345678.90", "2026-12-15"}})
+	if !slices.Equal(rows[0], []string{"[redacted].", "12345678.90", "2026-12-15"}) {
+		t.Fatalf("redacted samples = %v", rows)
+	}
+}
+
+func TestApplyMappingProposal_RejectsRunningBalanceAsAmount(t *testing.T) {
+	file := "When,What,Amount,Balance\n2026-12-01,Coffee,-5.00,1000.00\n2026-12-02,Salary,2000.00,3000.00\n2026-12-03,Rent,-1500.00,1500.00\n"
+	for _, proposal := range []MappingProposal{
+		{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Balance"},
+		{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Balance", Balance: "Amount"},
+	} {
+		s, err := ApplyMappingProposal([]byte(file), proposal)
+		if err != nil {
+			t.Fatalf("ApplyMappingProposal: %v", err)
+		}
+		if s.Result != nil {
+			t.Fatalf("running balance accepted as Amount: %+v", s.Result.Rows)
+		}
+		if !slices.Contains(s.Missing, FieldAmount) {
+			t.Errorf("missing = %v, want amount", s.Missing)
+		}
+		if s.Mapping.Date != "When" || s.Mapping.Description != "What" || s.Mapping.Amount != "" || s.Mapping.Balance != "" {
+			t.Errorf("mapping = %+v", s.Mapping)
+		}
+	}
+
+	// The real amount reconciles with the running balance and is accepted.
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Amount", Balance: "Balance",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result == nil || s.Mapping.Amount != "Amount" || s.Mapping.Balance != "Balance" {
+		t.Fatalf("reconciled amount/balance rejected: mapping=%+v missing=%v", s.Mapping, s.Missing)
+	}
+	if len(s.Result.Rows) != 3 || s.Result.Rows[0].Amount.String() != "-5" || s.Result.Rows[1].Amount.String() != "2000" || s.Result.Rows[2].Amount.String() != "-1500" {
+		t.Errorf("rows = %+v", s.Result.Rows)
+	}
+
+	// A single row named as a balance is refused too: its heading alone proves
+	// the column holds balances, not transaction amounts.
+	oneRow := "When,What,Balance\n2026-12-01,Coffee,1000.00\n"
+	got, err := ApplyMappingProposal([]byte(oneRow), MappingProposal{
+		Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Balance",
+	})
+	if err != nil || got.Result != nil || got.Mapping.Amount != "" || !slices.Contains(got.Missing, FieldAmount) {
+		t.Fatalf("single-row balance accepted as amount: result=%v mapping=%+v missing=%v err=%v", got.Result, got.Mapping, got.Missing, err)
+	}
+}
+
+func TestApplyMappingProposal_RejectsAmbiguousDateOrder(t *testing.T) {
+	file := "When,What,Amount\n03/04/2026,Coffee,-5.00\n05/06/2026,Salary,2000.00\n"
+	for _, format := range []string{"MM/DD/YYYY", "DD/MM/YYYY"} {
+		s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+			Date: "When", DateFormat: format, Description: "What", Amount: "Amount",
+		})
+		if err != nil {
+			t.Fatalf("ApplyMappingProposal: %v", err)
+		}
+		if s.Result != nil {
+			t.Fatalf("%s accepted on dates that read both ways: %+v", format, s.Result.Rows)
+		}
+		if s.Mapping.Date != "" || s.Mapping.DateFormat != "" || !slices.Contains(s.Missing, FieldDate) {
+			t.Errorf("ambiguous date kept: mapping=%+v missing=%v", s.Mapping, s.Missing)
+		}
+		if s.Mapping.Amount != "Amount" || s.Mapping.Description != "What" {
+			t.Errorf("trusted columns lost: %+v", s.Mapping)
+		}
+	}
+	// One row with a day above 12 proves the order.
+	clear := "When,What,Amount\n25/12/2026,Coffee,-5.00\n03/01/2027,Salary,2000.00\n"
+	s, err := ApplyMappingProposal([]byte(clear), MappingProposal{
+		Date: "When", DateFormat: "DD/MM/YYYY", Description: "What", Amount: "Amount",
+	})
+	if err != nil || s.Result == nil || s.Mapping.DateFormat != "DD/MM/YYYY" {
+		t.Fatalf("clear day/month order rejected: result=%v mapping=%+v err=%v", s.Result, s.Mapping, err)
+	}
+}
+
+func TestApplyMappingProposal_ManualMappingStillWorksWithoutSuggestion(t *testing.T) {
+	// The baseline repro: mapping only the three needed columns parses both
+	// securities rows and keeps their signs and cash amounts.
+	res, err := Parse(strings.NewReader(brokerageActivity), ColumnMapping{
+		Date: "Trade Dt", Amount: "Net Cash", Description: "Security Description",
+	})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(res.Rows) != 3 || !res.Rows[0].Valid() || !res.Rows[1].Valid() {
+		t.Fatalf("rows = %+v", res.Rows)
+	}
+	if res.Rows[0].Activity != "buy" || res.Rows[0].Cash == nil || res.Rows[0].Cash.String() != "-81" {
+		t.Errorf("buy = %+v", res.Rows[0])
+	}
+	if res.Rows[1].Activity != "sell" || res.Rows[1].Cash == nil || res.Rows[1].Cash.String() != "43" {
+		t.Errorf("sell = %+v", res.Rows[1])
+	}
+}
+
+func TestApplyMappingProposal_SellOnly(t *testing.T) {
+	const file = "Trade Dt,Action,Symbol,Quantity,Price,Security Description,Net Cash\n12/17/2026,Sell,ABC,-2,40,Sell Example,79.00\n"
+	p := MappingProposal{Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Description: "Security Description", Activity: "Action", Symbol: "Symbol", Quantity: "Quantity"}
+	for _, name := range []string{"amount", "credit", "net"} {
+		t.Run(name, func(t *testing.T) {
+			proposal := p
+			switch name {
+			case "amount":
+				proposal.Amount = "Price"
+			case "credit":
+				proposal.Credit = "Price"
+			case "net":
+				proposal.Amount = "Net Cash"
+			}
+			s, err := ApplyMappingProposal([]byte(file), proposal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "net" {
+				if s.Result == nil || len(s.Result.Rows) != 1 || s.Result.Rows[0].Cash == nil || s.Result.Rows[0].Cash.String() != "79" || s.Result.Rows[0].Amount.String() != "-2" {
+					t.Fatalf("wrong sale: %+v", s)
+				}
+				return
+			}
+			if s.Result != nil || !slices.Equal(s.Missing, []string{FieldAmount}) || s.Mapping.Quantity != p.Quantity || s.Mapping.Activity != p.Activity || s.Mapping.Symbol != p.Symbol {
+				t.Fatalf("expected only cash to need mapping: %+v", s)
+			}
+		})
+	}
+}
+
+func TestApplyMappingProposal_BalanceOrder(t *testing.T) {
+	lines := []string{"2026-12-01,Coffee,-5,1000", "2026-12-02,Salary,2000,3000", "2026-12-03,Rent,-1500,1500"}
+	for _, name := range []string{"oldest first", "newest first"} {
+		t.Run(name, func(t *testing.T) {
+			rows := slices.Clone(lines)
+			if name == "newest first" {
+				slices.Reverse(rows)
+			}
+			file := []byte("When,What,Flow,Ledger Total\n" + strings.Join(rows, "\n") + "\n")
+			p := MappingProposal{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Ledger Total"}
+			s, err := ApplyMappingProposal(file, p)
+			if err != nil || s.Result != nil || !slices.Equal(s.Missing, []string{FieldAmount}) || s.Mapping.Date != p.Date || s.Mapping.Description != p.Description {
+				t.Errorf("expected only amount to need mapping: %+v, %v", s, err)
+			}
+			p.Amount, p.Balance = "Flow", "Ledger Total"
+			s, err = ApplyMappingProposal(file, p)
+			if err != nil || s.Result == nil || s.Mapping.Amount != p.Amount || s.Mapping.Balance != p.Balance {
+				t.Errorf("reconciled flow rejected: %+v, %v", s, err)
+			}
+			p.FlipSign = boolPtr(true)
+			s, err = ApplyMappingProposal(file, p)
+			if err != nil || s.Result != nil || s.Mapping.Amount != "" {
+				t.Errorf("wrong sign accepted: %+v, %v", s, err)
+			}
+		})
+	}
+}
+
+func TestApplyMappingProposal_FlowDifferenceMatchesOlderBalance(t *testing.T) {
+	const older = "2026-12-01,Refund,10,20\n"
+	const newer = "2026-12-02,Deposit,30,50\n"
+	for _, tc := range []struct{ name, rows, firstAmount string }{
+		{"oldest first", older + newer, "10"},
+		{"newest first", newer + older, "30"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := []byte("When,What,Flow,Ledger Total\n" + tc.rows)
+			p := MappingProposal{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Flow", Balance: "Ledger Total"}
+			s, err := ApplyMappingProposal(file, p)
+			if err != nil || s.Result == nil || s.Mapping.Amount != p.Amount || s.Mapping.Balance != p.Balance ||
+				len(s.Result.Rows) != 2 || s.Result.Rows[0].Amount.String() != tc.firstAmount {
+				t.Fatalf("expected the two cash flows in file order, got %+v, %v", s, err)
+			}
+		})
+	}
+}
+
+func TestApplyMappingProposal_NewestFirstSplit(t *testing.T) {
+	const file = "When,What,Out,In,Ledger Total\n2026-12-03,Rent,1500,,1500\n2026-12-02,Salary,,2000,3000\n2026-12-01,Coffee,5,,1000\n"
+	p := MappingProposal{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Credit: "Ledger Total"}
+	s, err := ApplyMappingProposal([]byte(file), p)
+	if err != nil || s.Result != nil || s.Mapping.Credit != "" || !slices.Equal(s.Missing, []string{FieldAmount}) {
+		t.Fatalf("balance accepted as credit: %+v, %v", s, err)
+	}
+	p.Debit, p.Credit, p.Balance = "Out", "In", "Ledger Total"
+	s, err = ApplyMappingProposal([]byte(file), p)
+	if err != nil || s.Result == nil || s.Mapping.Balance != p.Balance || s.Result.Rows[0].Amount.String() != "-1500" {
+		t.Fatalf("reconciled split rejected: %+v, %v", s, err)
+	}
+}

@@ -26,7 +26,9 @@ Open your Offbook address in the phone's browser, then add it to the home screen
 
 ## Import bank and credit card transactions
 
-In **Accounts**, open **Import** for the account on the statement. Choose a CSV and preview it. Match the date, description and signed amount, or choose separate debit and credit columns. Check a purchase and a refund against the original file before saving.
+In **Accounts**, open **Import** for the account on the statement. Choose a CSV. **Preview** first tries to match the columns on the Offbook server. If that fails and the screen lists an AI provider, Preview lets Offbook send that provider the column headings and up to two sample rows with identifying fields removed. Choose **Map columns locally** to skip AI.
+
+If a column is unclear, compare the first two rows next to the headings. Match the date, description and signed amount, or choose separate debit and credit columns. For a trade, use the cash that changed hands after fees. Check the dates and signs in the preview and use **Edit columns** to correct a match before saving.
 
 Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
 

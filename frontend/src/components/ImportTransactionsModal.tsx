@@ -7,12 +7,13 @@ import { listCategories } from '../api/categories'
 import { isBrokerage } from '../lib/accountActions'
 import { isLiabilityType, type Account } from '../types/account'
 import type { GlobalAISettings } from '../types/aiSettings'
-import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport } from '../types/transaction'
+import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow } from '../types/transaction'
 import type { PickerCategory } from './CategoryPicker'
 import { ImportDecisions } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
+import { CsvColumnHelp } from './import/CsvColumnHelp'
 import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices'
 import { FileChooser } from './import/FileChooser'
 import { ImportHistoryList } from './import/ImportHistoryList'
@@ -75,9 +76,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const historyRef = useRef<HTMLDivElement | null>(null)
   const errorRef = useRef<HTMLDivElement | null>(null)
   const [headers, setHeaders] = useState<string[] | null>(null)
+  const [samples, setSamples] = useState<SampleRow[]>([])
   const [mapping, setMapping] = useState<Partial<ColumnMapping>>({})
   const [amountShape, setAmountShape] = useState<AmountShape>('single')
   const [flipSign, setFlipSign] = useState(false)
+  // runSeq invalidates a preview response when the file, account or dialog
+  // changed while it was in flight, so old samples or rows cannot land on a
+  // new selection.
+  const runSeq = useRef(0)
+  useEffect(() => () => { runSeq.current++ }, [])
 
   const account = useMemo(() => accounts.find((a) => String(a.id) === accountID), [accounts, accountID])
   const mode: 'csv' | 'ai' = preview
@@ -132,6 +139,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     onUndone?.()
   }
 
+  // A changed column choice invalidates an in-flight preview as well as any
+  // preview already shown, so an older response can never enable Import.
+  const changeColumns = (apply: () => void) => {
+    runSeq.current++
+    apply()
+    if (preview && mode === 'csv') setPreview(null)
+    if (busy === 'preview') setBusy(false)
+  }
+
   // show replaces the preview; choices made on an earlier one never carry over.
   const show = (nextJob: ImportJob | null, nextPreview: ImportResult | null) => {
     setJob(nextJob)
@@ -145,11 +161,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setDuplicate(null)
   }
   const startOver = (f: File | null) => {
+    runSeq.current++
     setFile(f)
     setAgain(false)
     show(null, null)
     clearMessages()
     setHeaders(null)
+    setSamples([])
     setMapping({})
     setAmountShape('single')
     setFlipSign(false)
@@ -168,14 +186,18 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }
 
   const requestMapping = (): Partial<ColumnMapping> | undefined => {
-    if (!headers) return flipSign ? { flip_sign: true } : undefined
-    const base = { date: mapping.date, description: mapping.description, balance: mapping.balance, flip_sign: flipSign }
+    const base = {
+      date: mapping.date, description: mapping.description, balance: mapping.balance,
+      date_format: mapping.date_format, activity: mapping.activity, symbol: mapping.symbol, quantity: mapping.quantity,
+      flip_sign: flipSign,
+    }
+    if (!headers) return flipSign ? { ...base, flip_sign: true } : undefined
     return amountShape === 'single'
       ? { ...base, amount: mapping.amount }
       : { ...base, debit: mapping.debit, credit: mapping.credit }
   }
 
-  const runCSV = async (commit: boolean, override?: Partial<ColumnMapping>): Promise<boolean> => {
+  const runCSV = async (commit: boolean, override?: Partial<ColumnMapping>, opts?: { localOnly?: boolean }): Promise<boolean> => {
     if (!file) return false
     const mapped = !!mapping.date && !!mapping.description &&
       (amountShape === 'single' ? !!mapping.amount : !!mapping.debit || !!mapping.credit)
@@ -183,6 +205,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       setError('Map the date, amount and description columns first.')
       return false
     }
+    // Only the first Preview click consents to AI column help; a local-only
+    // preview, a manual preview, a sign flip and every save stay off AI.
+    const askAI = !commit && !override && !opts?.localOnly && !headers && !preview &&
+      !!extractionTarget && !!aiSettings
+    const seq = ++runSeq.current
     setError(null)
     setBusy(commit ? 'commit' : 'preview')
     try {
@@ -191,26 +218,70 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         review: commit && preview?.version ? { ...review, version: preview.version } : undefined,
         mapping: commit ? preview?.mapping : override ?? requestMapping(),
         rowCategories: commit ? rowCategories : undefined,
+        aiMapping: askAI,
+        configVersion: askAI ? aiSettings?.version : undefined,
       })
+      if (seq !== runSeq.current) return false
       if (commit) {
         finish(result)
         return true
       }
       show(null, result)
-      setHeaders(null)
+      setSamples(result.samples ?? [])
+      setFlipSign(!!result.mapping?.flip_sign)
       return true
     } catch (err) {
+      if (seq !== runSeq.current) return false
       if (err instanceof ImportUnmappableError) {
         show(null, null)
         setHeaders(err.headers)
-        setError("Couldn't auto-detect columns — map them below.")
+        setSamples(err.samples)
+        if (err.mapping) {
+          const next = err.mapping
+          setMapping({
+            date: next.date ?? '', amount: next.amount ?? '',
+            debit: next.debit || undefined, credit: next.credit || undefined,
+            description: next.description ?? '', balance: next.balance || undefined,
+            date_format: next.date_format || undefined,
+            activity: next.activity || undefined, symbol: next.symbol || undefined, quantity: next.quantity || undefined,
+          })
+          setAmountShape(next.debit || next.credit ? 'split' : 'single')
+          setFlipSign(!!next.flip_sign)
+        } else if (!headers) {
+          setMapping({})
+          setAmountShape('single')
+          setFlipSign(false)
+        }
+        setError(err.aiStatus === 'uncertain'
+          ? "AI wasn't sure about every column. Check the first two rows and choose the remaining columns below."
+          : err.aiStatus === 'unavailable' || err.aiStatus === 'target_changed'
+            ? "AI column help isn't available right now. Choose the columns below using the first two rows."
+            : "Couldn't auto-detect columns — map them below.")
       } else {
         setError(csvErrMsg(err))
       }
       return false
     } finally {
-      setBusy(false)
+      if (seq === runSeq.current) setBusy(false)
     }
+  }
+
+  // editMapping opens the column chooser on the preview the owner is looking
+  // at, with the first rows still visible to compare against.
+  const editMapping = (result: ImportResult) => {
+    if (!result.headers?.length) return
+    setHeaders(result.headers)
+    setSamples(result.samples ?? [])
+    setMapping({
+      date: result.mapping.date ?? '', amount: result.mapping.amount ?? '',
+      debit: result.mapping.debit || undefined, credit: result.mapping.credit || undefined,
+      description: result.mapping.description ?? '', balance: result.mapping.balance || undefined,
+      date_format: result.mapping.date_format || undefined,
+      activity: result.mapping.activity || undefined, symbol: result.mapping.symbol || undefined,
+      quantity: result.mapping.quantity || undefined,
+    })
+    setAmountShape(result.mapping.debit || result.mapping.credit ? 'split' : 'single')
+    setFlipSign(!!result.mapping.flip_sign)
   }
 
   const receiveJob = useCallback((next: ImportJob) => {
@@ -368,7 +439,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const uploading = busy === 'extract'
   const phase = uploading ? (uploaded ? 'reading' : 'uploading') : job?.status === 'processing' ? jobPhase(job) : null
   const working = busy !== false || job?.status === 'processing'
-  const requestClose = () => { if (!uploading) onClose() }
+  const requestClose = () => {
+    if (uploading) return
+    runSeq.current++
+    onClose()
+  }
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
@@ -441,7 +516,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             label="File"
             after={
               <p id="import-file-hint" className="mt-1 text-xs text-sub">
-                A CSV can list transactions or holdings and is read here. PDF and photos leave this app only after your explicit click below.
+                A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.
               </p>
             }
           >
@@ -449,6 +524,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           </Field>
         </>}
 
+        {mode === 'csv' && !preview && file && !duplicate && !headers && (
+          <CsvColumnHelp target={extractionTarget} settings={aiSettings} loading={aiSettingsLoading} />
+        )}
         {mode === 'ai' && !preview && file && !duplicate && (
           <SendDestination
             file={file}
@@ -460,7 +538,17 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             onLeave={requestClose}
           />
         )}
-        {headers && <ColumnMapper headers={headers} shape={amountShape} mapping={mapping} onShape={setAmountShape} onMapping={setMapping} />}
+        {headers && (
+          <ColumnMapper
+            headers={headers}
+            samples={samples}
+            shape={amountShape}
+            mapping={mapping}
+            disabled={busy === 'commit' || busy === 'discard'}
+            onShape={(shape) => changeColumns(() => setAmountShape(shape))}
+            onMapping={(next) => changeColumns(() => setMapping(next))}
+          />
+        )}
         {duplicate && (
           <AlreadyImported
             prior={duplicate.prior}
@@ -472,6 +560,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
         {preview && <>
           {preview.duplicate_of && <MatchesEarlierImport prior={preview.duplicate_of} />}
+          {mode === 'csv' && !headers && (preview.headers?.length ?? 0) > 0 && (preview.samples?.length ?? 0) > 0 && (
+            <div className="flex justify-end">
+              <button type="button" onClick={() => editMapping(preview)} disabled={working} className="btn">Edit columns</button>
+            </div>
+          )}
           {mode === 'csv' && !holdingsFile && (
             <SignCheck
               result={preview}
@@ -545,6 +638,16 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               {preview || job?.status === 'processing' ? 'Close' : 'Cancel'}
             </button>
             {mode === 'csv' ? <>
+              {!preview && !headers && extractionTarget && (
+                <button
+                  type="button"
+                  onClick={() => void runCSV(false, undefined, { localOnly: true })}
+                  disabled={working || !file}
+                  className="btn"
+                >
+                  Map columns locally
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void runCSV(false)}

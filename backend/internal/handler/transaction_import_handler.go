@@ -83,26 +83,54 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		return
 	}
 
-	doc := ingestion.Document{
-		Filename: fileHeader.Filename,
-		MIME:     fileHeader.Header.Get("Content-Type"),
-		Data:     data,
-		CSVMapping: ingestion.ColumnMapping{
-			Date:        c.PostForm("date_col"),
-			Amount:      c.PostForm("amount_col"),
-			Debit:       c.PostForm("debit_col"),
-			Credit:      c.PostForm("credit_col"),
-			Description: c.PostForm("description_col"),
-			Balance:     c.PostForm("balance_col"),
-			FlipSign:    c.PostForm("flip_sign") == "true",
-		},
+	mapping := ingestion.ColumnMapping{
+		Date:        c.PostForm("date_col"),
+		Amount:      c.PostForm("amount_col"),
+		Debit:       c.PostForm("debit_col"),
+		Credit:      c.PostForm("credit_col"),
+		Description: c.PostForm("description_col"),
+		Balance:     c.PostForm("balance_col"),
+		FlipSign:    c.PostForm("flip_sign") == "true",
+		DateFormat:  c.PostForm("date_format"),
+		Activity:    c.PostForm("activity_col"),
+		Symbol:      c.PostForm("symbol_col"),
+		Quantity:    c.PostForm("quantity_col"),
 	}
-	ext, err := h.registry.For(doc.MIME).Extract(c.Request.Context(), doc)
-	if err != nil {
-		h.writeImportParseError(c, err)
-		return
+	doc := ingestion.Document{
+		Filename:   fileHeader.Filename,
+		MIME:       fileHeader.Header.Get("Content-Type"),
+		Data:       data,
+		CSVMapping: mapping,
 	}
 	commit := c.PostForm("commit") == "true"
+	ext, err := h.registry.For(doc.MIME).Extract(c.Request.Context(), doc)
+	if err != nil {
+		// Only the first preview click with explicit consent asks for column
+		// help; a commit or a request that already names columns never calls AI.
+		var unmappable *ingestion.UnmappableError
+		if errors.As(err, &unmappable) && !commit && c.PostForm("ai_mapping") == "true" && !mapping.HasColumns() {
+			if c.PostForm("consent") != "true" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection",
+					"code":  "IMPORT_CONSENT_REQUIRED",
+				})
+				return
+			}
+			mapped, mapErr := h.mapCSVWithAI(c, auth.MustUserID(c.Request.Context()), id, doc, unmappable)
+			if mapErr != nil {
+				var still *ingestion.UnmappableError
+				if !errors.As(mapErr, &still) {
+					h.writeImportError(c, mapErr)
+					return
+				}
+			}
+			ext, err = mapped, mapErr
+		}
+		if err != nil {
+			h.writeImportParseError(c, err)
+			return
+		}
+	}
 	var review service.ImportReview
 	if raw := c.PostForm("review"); raw != "" && json.Unmarshal([]byte(raw), &review) != nil {
 		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
@@ -413,12 +441,20 @@ func (h *TransactionHandler) writeImportParseError(c *gin.Context, err error) {
 	var unmappable *ingestion.UnmappableError
 	switch {
 	case errors.As(err, &unmappable):
-		c.JSON(http.StatusBadRequest, gin.H{
+		body := gin.H{
 			"error":   unmappable.Error(),
 			"code":    "IMPORT_UNMAPPABLE",
 			"headers": unmappable.Headers,
 			"missing": unmappable.Missing,
-		})
+			"samples": unmappable.Samples,
+		}
+		if unmappable.Suggestion != nil {
+			body["mapping"] = unmappable.Suggestion
+		}
+		if unmappable.AIStatus != "" {
+			body["ai_status"] = unmappable.AIStatus
+		}
+		c.JSON(http.StatusBadRequest, body)
 	case errors.Is(err, ingestion.ErrEmptyFile), errors.Is(err, ingestion.ErrNoDataRows):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_EMPTY"})
 	case errors.Is(err, ingestion.ErrSeveralAccounts):

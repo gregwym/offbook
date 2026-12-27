@@ -1,0 +1,120 @@
+package ingestion
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const redactedSample = "[redacted]"
+
+var sampleEmailRE = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+var sampleIdentifierRE = regexp.MustCompile(`[0-9]([ -]?[0-9]){7,}`)
+
+// RedactCSVSamples prepares the column headings and first sample rows for an
+// AI column-mapping request. Columns that hold account/card identifiers,
+// contact details or credentials are left out entirely; emails and long
+// numeric identifiers elsewhere are masked. Dates and money values stay so the
+// model can read date order, sign and column meaning. The input is not changed.
+func RedactCSVSamples(headers []string, rows [][]string) ([]string, [][]string) {
+	keep := make([]int, 0, len(headers))
+	outHeaders := make([]string, 0, len(headers))
+	for i, h := range headers {
+		if sensitiveSampleHeader(h) {
+			continue
+		}
+		keep = append(keep, i)
+		outHeaders = append(outHeaders, h)
+	}
+	outRows := make([][]string, 0, len(rows))
+	for _, row := range rows {
+		out := make([]string, len(outHeaders))
+		for pos, col := range keep {
+			if col >= len(row) {
+				continue
+			}
+			out[pos] = redactSampleValue(row[col])
+		}
+		outRows = append(outRows, out)
+	}
+	return outHeaders, outRows
+}
+
+func normalizeSampleHeader(header string) string {
+	// Split camelCase headings such as AccountNumber into words first.
+	var spaced strings.Builder
+	prevWord := false
+	for _, r := range strings.TrimSpace(header) {
+		if unicode.IsUpper(r) && prevWord {
+			spaced.WriteByte(' ')
+		}
+		spaced.WriteRune(r)
+		prevWord = unicode.IsLower(r) || unicode.IsDigit(r)
+	}
+	h := strings.ToLower(spaced.String())
+	h = strings.NewReplacer("_", " ", "-", " ", "/", " ", ".", " ", "#", " number ", "№", " number ").Replace(h)
+	return strings.Join(strings.Fields(h), " ")
+}
+
+func containsHeaderWord(header, word string) bool {
+	return strings.Contains(" "+header+" ", " "+word+" ")
+}
+
+func sensitiveSampleHeader(header string) bool {
+	h := normalizeSampleHeader(header)
+	// Only known balance headings can override an account word. A money
+	// word anywhere in an identifier heading says nothing about its values.
+	if slices.Contains(headerAliases[FieldBalance], h) {
+		return false
+	}
+	for _, word := range []string{
+		"account", "acct", "card", "cardholder", "iban", "bic", "swift", "routing", "transit",
+		"sort code", "sortcode", "bsb", "ifsc", "ssn", "social security",
+		"tax id", "tin", "ein", "passport", "driver", "license", "licence",
+		"password", "passwd", "passcode", "pin", "cvv", "cvc", "security code",
+		"secret", "token", "api key", "email", "e mail", "phone", "telephone",
+		"mobile", "cell", "contact", "address", "street", "city", "state", "zip", "postal",
+		"holder", "beneficiary", "customer id", "customer number", "customer name",
+		"member id", "member number", "user id", "client id", "birth",
+	} {
+		if containsHeaderWord(h, word) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeDateValue(s string) bool {
+	if _, err := parseDate(s); err == nil {
+		return true
+	}
+	for _, layouts := range dateFormatLayouts {
+		for _, layout := range layouts {
+			if _, err := time.Parse(layout, s); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func looksLikeFormattedMoney(s string) bool {
+	if _, err := parseAmount(s); err != nil {
+		return false
+	}
+	return strings.ContainsAny(strings.TrimSuffix(s, "."), ".,$€£()")
+}
+
+func redactSampleValue(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || looksLikeDateValue(trimmed) {
+		return value
+	}
+	if looksLikeFormattedMoney(trimmed) {
+		return value
+	}
+	out := sampleEmailRE.ReplaceAllString(value, redactedSample)
+	return sampleIdentifierRE.ReplaceAllString(out, redactedSample)
+}
