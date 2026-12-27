@@ -1,10 +1,11 @@
-import type { ReportSummaryParams } from '../api/reports'
+import type { ReportDetailParams, ReportSummaryParams } from '../api/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 import type {
   ReportCategoryOption,
   ReportEvery,
   ReportGroupBy,
   ReportOptions,
+  ReportDirection,
 } from '../types/reports'
 import { INTERVALS, type Interval, type Period } from './period'
 
@@ -338,21 +339,53 @@ export function buildReportQuery(period: Period, view: ReportViewState, scope: S
   }
 }
 
+type ReportFilterParams = Pick<ReportSummaryParams, 'account_id' | 'category_id' | 'uncategorized' | 'merchant' | 'tag'>
+
+export function reportFilterParams(filter: ReportViewFilters): ReportFilterParams {
+  const params: ReportFilterParams = {}
+  if (filter.accounts.length > 0) params.account_id = filter.accounts.join(',')
+  const categoryIDs = filter.categories
+    .filter((key) => key.startsWith('category:') && key !== 'category:none')
+    .map((key) => key.slice('category:'.length))
+  if (categoryIDs.length > 0) params.category_id = categoryIDs.join(',')
+  if (filter.categories.includes('category:none')) params.uncategorized = 'true'
+  if (filter.merchant) params.merchant = filter.merchant
+  if (filter.tag) params.tag = filter.tag
+  return params
+}
+
 export function summaryRequestParams(query: ReportSummaryQuery): ReportSummaryParams {
-  const params: ReportSummaryParams = {
+  return {
     from: query.from,
     to: query.to,
     interval: query.interval,
     group_by: query.groupBy,
+    ...reportFilterParams(query.filter),
   }
-  if (query.filter.accounts.length > 0) params.account_id = query.filter.accounts.join(',')
-  const categoryIDs = query.filter.categories
-    .filter((key) => key.startsWith('category:') && key !== 'category:none')
-    .map((key) => key.slice('category:'.length))
-  if (categoryIDs.length > 0) params.category_id = categoryIDs.join(',')
-  if (query.filter.categories.includes('category:none')) params.uncategorized = 'true'
-  if (query.filter.merchant) params.merchant = query.filter.merchant
-  if (query.filter.tag) params.tag = query.filter.tag
+}
+
+// ReportDetailQuery is the one predicate behind a personal drill-down: the
+// summary's filters and grouping plus the selected direction, group and dates.
+export type ReportDetailQuery = {
+  from: string
+  to: string
+  direction: ReportDirection
+  groupBy: ReportGroupBy
+  groupKey?: string
+  filter: ReportViewFilters
+}
+
+export function detailRequestParams(query: ReportDetailQuery, limit: number, offset: number): ReportDetailParams {
+  const params: ReportDetailParams = {
+    from: query.from,
+    to: query.to,
+    direction: query.direction,
+    group_by: query.groupBy,
+    ...reportFilterParams(query.filter),
+    limit,
+    offset,
+  }
+  if (query.groupKey) params.group_key = query.groupKey
   return params
 }
 

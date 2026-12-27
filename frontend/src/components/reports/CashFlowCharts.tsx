@@ -176,7 +176,7 @@ export function CashFlowTrendChart({ trend, every, selectedKey, onSelect, curren
                     key={bucket.key}
                     className={`relative flex h-full min-w-0 flex-1 justify-center gap-[2px] ${bucketSelected ? 'bg-tint/50' : ''}`}
                     onClick={(event) => {
-                      if (event.target === event.currentTarget) onSelect(bucket.selection)
+                      if (bucket.hasData && event.target === event.currentTarget) onSelect(bucket.selection)
                     }}
                   >
                     {dense ? (

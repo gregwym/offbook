@@ -79,6 +79,21 @@ export const handlers = [
       group_by: query.get('group_by') ?? fx.reportSummary.group_by,
     })
   }),
+  http.get(`${API}/reports/transactions`, ({ request }) => {
+    const query = new URL(request.url).searchParams
+    return HttpResponse.json({
+      from: query.get('from') ?? fx.reportSummary.from,
+      to: query.get('to') ?? fx.reportSummary.to,
+      direction: query.get('direction') ?? 'spending',
+      group_by: query.get('group_by') ?? fx.reportSummary.group_by,
+      currency: 'USD',
+      data: [],
+      total: 0,
+      limit: Number(query.get('limit') ?? 50),
+      offset: Number(query.get('offset') ?? 0),
+      amount_total: '0',
+    })
+  }),
   http.get(`${API}/dashboard/accounts`, () => list(fx.accountBalances)),
   http.get(`${API}/dashboard/account-changes`, () => list(fx.accountChanges)),
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),

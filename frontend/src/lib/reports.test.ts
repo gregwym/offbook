@@ -4,6 +4,7 @@ import { periodOf } from './period'
 import {
   buildReportQuery,
   clearReportFilters,
+  detailRequestParams,
   EMPTY_REPORT_FILTERS,
   filterChips,
   filterCount,
@@ -181,6 +182,39 @@ describe('Reports filters and query', () => {
     expect(intervalNotice('day', 'week')).toBe('Showing weekly to keep the full range.')
     expect(intervalNotice('month', 'quarter')).toBe('Showing quarterly to keep the full range.')
     expect(intervalNotice('day', 'total')).toBe('Showing the whole-range total because quarterly steps would be too many.')
+  })
+
+  it('builds detail parameters with the same filters, group key and page', () => {
+    const query = {
+      from: '2026-12-01',
+      to: '2026-12-28',
+      direction: 'spending' as const,
+      groupBy: 'category' as const,
+      groupKey: 'category:none',
+      filter: {
+        accounts: [1, 2],
+        categories: ['category:1', 'category:none'],
+        merchant: 'Green Market',
+        tag: 'trip',
+      },
+    }
+    expect(detailRequestParams(query, 25, 50)).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-28',
+      direction: 'spending',
+      group_by: 'category',
+      group_key: 'category:none',
+      account_id: '1,2',
+      category_id: '1',
+      uncategorized: 'true',
+      merchant: 'Green Market',
+      tag: 'trip',
+      limit: 25,
+      offset: 50,
+    })
+    const whole = detailRequestParams({ ...query, groupKey: undefined, filter: EMPTY_REPORT_FILTERS }, 25, 0)
+    expect(whole).not.toHaveProperty('group_key')
+    expect(whole).not.toHaveProperty('account_id')
   })
 })
 

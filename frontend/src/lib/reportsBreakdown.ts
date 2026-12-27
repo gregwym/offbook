@@ -18,6 +18,9 @@ export type BreakdownSelection = {
   count?: number
   partial?: boolean
   groupKey?: string
+  direction?: BreakdownSide
+  from?: string
+  to?: string
 }
 
 export type BreakdownGroupRow = {
@@ -87,6 +90,7 @@ function groupRow(group: ReportGroup, summary: ReportSummary, side: BreakdownSid
       count: group.count,
       partial: !groupComplete,
       groupKey: group.key,
+      direction: side,
     },
   }
 }
@@ -144,6 +148,7 @@ export function breakdownGroups(summary: ReportSummary, side: BreakdownSide, opt
     kind: 'whole',
     count: summary.count,
     partial,
+    direction: side,
   }
   return {
     side,
@@ -359,6 +364,9 @@ export function breakdownTrend(
           kind: 'part',
           partial: item.partial,
           groupKey: item.row.groupKey,
+          direction: side,
+          from: bucket.from,
+          to: bucket.to,
         },
       }
     })
@@ -378,6 +386,9 @@ export function breakdownTrend(
         amount: bucketAmount,
         kind: 'bucket',
         partial: !bucketComplete,
+        direction: side,
+        from: bucket.from,
+        to: bucket.to,
       },
       parts,
     }

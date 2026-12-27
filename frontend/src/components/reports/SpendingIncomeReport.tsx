@@ -1,10 +1,10 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { ChartColumnIncreasing, ChevronDown, Info, X } from 'lucide-react'
+import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { ModalShell } from '../ModalShell'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { moneyText } from '../../lib/money'
-import { groupByLabel, TAB_CHARTS, type ReportBarLayout, type ReportChart } from '../../lib/reports'
+import { groupByLabel, TAB_CHARTS, type ReportBarLayout, type ReportChart, type ReportDetailQuery, type ReportViewFilters } from '../../lib/reports'
 import {
   areaFallback,
   breakdownGroups,
@@ -17,6 +17,7 @@ import {
 import type { ReportOptions, ReportSummary } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 import { BreakdownDonut, BreakdownRankList, BreakdownTreemap, BreakdownTrendChart } from './BreakdownCharts'
+import { ReportTransactions } from './ReportTransactions'
 
 const titleFor = (side: BreakdownSide): string => side === 'income' ? 'Income' : 'Spending'
 
@@ -24,7 +25,7 @@ const titleFor = (side: BreakdownSide): string => side === 'income' ? 'Income' :
 // Donut, Rank, Trend and Treemap charts read the current summary, keep one
 // selection between chart and ranking, and fall back to a signed Rank when
 // a missing rate or non-positive total makes area or shares misleading.
-export function SpendingIncomeReport({ scope, report, tab, options, chart, onChartChange, layout, onLayoutChange }: {
+export function SpendingIncomeReport({ scope, report, tab, options, chart, onChartChange, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
   tab: BreakdownSide
@@ -33,6 +34,10 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   onChartChange: (chart: ReportChart) => void
   layout: ReportBarLayout
   onLayoutChange: (layout: ReportBarLayout) => void
+  filter: ReportViewFilters
+  version: number
+  onChanged: () => void
+  onFilterTag: (tag: string) => void
 }) {
   const personal = scope !== SCOPE_HOUSEHOLD
   const side = tab
@@ -49,6 +54,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   const periodBuckets = trend ? trend.buckets.filter((bucket) => bucket.hasData) : []
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [detailKey, setDetailKey] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
 
@@ -58,12 +64,28 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   if (trend) {
     for (const row of trend.groups) choices.set(row.selection.key, row.selection)
     for (const bucket of trend.buckets) {
-      choices.set(bucket.selection.key, bucket.selection)
-      for (const part of bucket.parts) choices.set(part.key, part.selection)
+      // Match the chart: empty periods are labels and zero parts are not drawn.
+      if (bucket.hasData) choices.set(bucket.selection.key, bucket.selection)
+      for (const part of bucket.parts) {
+        if (part.plot !== 0) choices.set(part.key, part.selection)
+      }
     }
   }
   const selected = selectedKey ? choices.get(selectedKey) ?? null : null
+  const detailSelection = detailKey ? choices.get(detailKey) ?? null : null
+  // After an edit the selected group or trend part can leave the report.
+  // Adjust the stored keys during render so a stale choice never comes back.
+  if (selectedKey != null && !choices.has(selectedKey)) setSelectedKey(null)
+  if (detailKey != null && !choices.has(detailKey)) setDetailKey(null)
   const shown = selected ?? groups.whole
+  const detailQuery: ReportDetailQuery | null = detailSelection ? {
+    from: detailSelection.from ?? report.from,
+    to: detailSelection.to ?? report.to,
+    direction: detailSelection.direction ?? side,
+    groupBy: report.group_by,
+    groupKey: detailSelection.groupKey,
+    filter,
+  } : null
   const headerMeta = personal
     ? `${title} · Personal`
     : `${title} · Shared accounts only`
@@ -111,6 +133,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
                   onClick={() => {
                     if (active) return
                     setSelectedKey(null)
+                    setDetailKey(null)
                     setListOpen(false)
                     onChartChange(option.value)
                   }}
@@ -198,6 +221,15 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
               </div>
               <div className="mt-0.5 text-xs text-sub">{subtitle}</div>
             </div>
+            {personal && (
+              <button
+                type="button"
+                onClick={() => setDetailKey(shown.key)}
+                className="link inline-flex min-h-10 shrink-0 items-center gap-1 px-1.5 text-xs font-medium"
+              >
+                Transactions <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
             {selected && (
               <button type="button" aria-label="Clear selection" className="icon-btn shrink-0" onClick={() => setSelectedKey(null)}>
                 <X size={16} aria-hidden="true" />
@@ -261,6 +293,20 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
             <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Only accounts set to Balance + transactions contribute.'}</p>
           </div>
         </ModalShell>
+      )}
+
+      {personal && detailSelection && detailQuery && (
+        <ReportTransactions
+          scope={scope}
+          report={report}
+          query={detailQuery}
+          version={version}
+          name={detailSelection.name}
+          amount={detailSelection.amount}
+          onClose={() => setDetailKey(null)}
+          onChanged={onChanged}
+          onFilterTag={onFilterTag}
+        />
       )}
     </div>
   )

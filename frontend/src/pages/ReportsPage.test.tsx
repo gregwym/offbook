@@ -5,6 +5,8 @@ import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import type { ReportGroup, ReportGroupBy, ReportOptions, ReportSummary, ReportTrendBucket } from '../types/reports'
+import type { Category } from '../types/category'
+import type { Transaction, TransactionSplit } from '../types/transaction'
 import { ReportsPage } from './ReportsPage'
 
 // Every test runs on Dec 27, 2026.
@@ -759,6 +761,7 @@ describe('ReportsPage Cash Flow', () => {
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared net · +$6,835.00')
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
     expect(screen.getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
+    expect(screen.queryByRole('button', { name: 'Transactions' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Groceries $465.00' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Groceries · $465.00')
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
@@ -948,7 +951,7 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(details).toHaveTextContent('Spending · $4,404.00')
     expect(details).toHaveTextContent('Tap to inspect')
     expect(details).not.toHaveTextContent(/transaction/)
-    expect(report).not.toHaveTextContent(/\btransactions?\b/i)
+    expect(report).not.toHaveTextContent(/\d+\s+transactions?/i)
 
     fireEvent.click(arc)
     expect(details).toHaveTextContent('Groceries · $4,774.00')
@@ -1326,7 +1329,7 @@ describe('ReportsPage Spending and Income charts', () => {
     fireEvent.click(within(report).getByRole('button', { name: 'Checking $500.00 in spending' }))
     expect(details).toHaveTextContent('Checking · $500.00')
     expect(details).not.toHaveTextContent(/transaction/)
-    expect(report).not.toHaveTextContent(/\btransactions?\b/i)
+    expect(report).not.toHaveTextContent(/\d+\s+transactions?/i)
 
     fireEvent.click(screen.getByRole('tab', { name: 'Income' }))
     const income = await screen.findByRole('region', { name: 'Income report' })
@@ -1352,6 +1355,7 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(details).toHaveTextContent('Spending · $4,665.00')
     expect(details).toHaveTextContent('Shared accounts only · Summary')
     expect(details).not.toHaveTextContent(/transaction/)
+    expect(within(spendingReport).queryByRole('button', { name: 'Transactions' })).toBeNull()
     expect(screen.getByText('By category')).toBeVisible()
     fireEvent.click(within(spendingReport).getByRole('button', { name: 'Groceries $465.00 in spending' }))
     expect(details).toHaveTextContent('Groceries · $465.00')
@@ -1364,5 +1368,609 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(incomeReport).toHaveTextContent('$11,500.00')
     expect(within(incomeReport).getByRole('button', { name: 'Salary $10,000.00 in income' })).toBeVisible()
     expect(within(incomeReport).getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
+    expect(within(incomeReport).queryByRole('button', { name: 'Transactions' })).toBeNull()
+  })
+})
+
+describe('ReportsPage transactions and corrections', () => {
+  const reportCategories: Category[] = [
+    { ...fx.categories[0], id: 1, name: 'Groceries', slug: 'groceries', color: '#6c9cf3' },
+    { ...fx.categories[0], id: 2, name: 'Dining', slug: 'dining', color: '#ffac5b' },
+    { ...fx.categories[0], id: 3, name: 'Salary', slug: 'salary', color: '#20b59b' },
+    { ...fx.categories[0], id: 5, name: 'Shopping', slug: 'shopping', color: '#df79a1' },
+  ]
+  const tx = (over: Partial<Transaction> & Pick<Transaction, 'id' | 'transaction_date' | 'merchant_name' | 'amount'>): Transaction => ({
+    user_id: 1, account_id: 1, asset_id: 1, category_id: 1, kind: 'flow', source: 'manual',
+    created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z', ...over,
+  })
+  const row = (id: number, merchant: string, date: string, amount: string, extra: Record<string, unknown> = {}) => ({
+    transaction_id: id, date, merchant, account_id: 1, account_name: 'Checking', amount,
+    categories: ['Groceries'], refund: false, split: false, ...extra,
+  })
+  const detail = (query: URLSearchParams, over: Record<string, unknown> = {}) => ({
+    from: query.get('from')!, to: query.get('to')!, direction: query.get('direction')!,
+    group_by: query.get('group_by')!, currency: 'USD', data: [], total: 0,
+    limit: Number(query.get('limit') ?? 50), offset: Number(query.get('offset') ?? 0), amount_total: '0', ...over,
+  })
+  const groceriesSummary = (query: URLSearchParams, over: Partial<ReportSummary> = {}) => rangeSummary({
+    from: query.get('from')!, to: query.get('to')!, income: '8600', spending: '5320', net: '3280', count: 8,
+    groups: [
+      reportGroup('category:1', 'Groceries', '0', '960', '#6c9cf3', 3),
+      reportGroup('category:2', 'Dining', '0', '560', '#ffac5b', 2),
+    ],
+    ...over,
+  })
+
+  it('opens matching Groceries transactions with the selected filters and returns to the same selection', async () => {
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => groceriesSummary(query))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json(detail(query, {
+        total: 3, amount_total: '960',
+        data: [
+          row(101, 'Fresh Farm', '2026-12-21', '400'),
+          row(102, 'Fresh Farm', '2026-12-12', '240'),
+          row(103, 'Green Market', '2026-12-06', '320', { split: true }),
+        ],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending&tag=trip')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    const details = within(report).getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Groceries · $960.00')
+    expect(details.className).toContain('max-md:fixed')
+    const transactions = within(details).getByRole('button', { name: 'Transactions' })
+    expect(transactions.className).toContain('min-h-10')
+    fireEvent.click(transactions)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(dialog).toHaveTextContent('Personal · Dec 1 – Dec 27, 2026 · 3 transactions')
+    expect(dialog).toHaveTextContent('Spending amounts · Refunds subtract')
+    expect(within(dialog).getByText('Spending · USD')).toBeVisible()
+    expect(within(dialog).getByText('$960.00')).toBeVisible()
+    const green = await within(dialog).findByRole('button', { name: /Green Market.*\$320\.00/ })
+    expect(green).toHaveTextContent('Dec 6')
+    expect(green).toHaveTextContent('Checking')
+    expect(green).toHaveTextContent('Groceries · Split')
+    expect(within(dialog).getByRole('button', { name: /Fresh Farm.*\$400\.00/ })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: /Fresh Farm.*\$240\.00/ })).toBeVisible()
+    expect(detailQueries).toHaveLength(1)
+    const query = detailQueries[0]
+    expect(query.get('from')).toBe('2026-12-01')
+    expect(query.get('to')).toBe('2026-12-28')
+    expect(query.get('direction')).toBe('spending')
+    expect(query.get('group_by')).toBe('category')
+    expect(query.get('group_key')).toBe('category:1')
+    expect(query.get('tag')).toBe('trip')
+    expect(query.get('limit')).toBe('25')
+    expect(query.get('offset')).toBe('0')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+    expect(details).toHaveTextContent('Groceries · $960.00')
+    expect(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+  })
+
+  it('moves a split line from Groceries to Dining, recalculates and keeps filters, scroll and selection', async () => {
+    let moved = false
+    const queries = reportServer((query) => groceriesSummary(query, {
+      count: moved ? 7 : 8,
+      groups: [
+        reportGroup('category:1', 'Groceries', '0', moved ? '640' : '960', '#6c9cf3', moved ? 2 : 3),
+        reportGroup('category:2', 'Dining', '0', moved ? '880' : '560', '#ffac5b', moved ? 3 : 2),
+      ],
+    }))
+    let savedSplits: { category_id: number | null; amount: string }[] = []
+    const greenSplits: TransactionSplit[] = [
+      { id: 1, transaction_id: 103, category_id: 1, amount: '-320' },
+      { id: 2, transaction_id: 103, category_id: 5, amount: '-80' },
+    ]
+    const green = tx({
+      id: 103, transaction_date: '2026-12-06', merchant_name: 'Green Market', amount: '-400',
+      category_id: 1, splits: greenSplits,
+    })
+    const detailQueries: URLSearchParams[] = []
+    server.use(
+      http.get('*/categories', () => HttpResponse.json({ data: reportCategories, total: reportCategories.length })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        detailQueries.push(query)
+        return HttpResponse.json(moved
+          ? detail(query, {
+              total: 2, amount_total: '640',
+              data: [row(101, 'Fresh Farm', '2026-12-21', '400'), row(102, 'Fresh Farm', '2026-12-12', '240')],
+            })
+          : detail(query, {
+              total: 3, amount_total: '960',
+              data: [
+                row(101, 'Fresh Farm', '2026-12-21', '400'),
+                row(102, 'Fresh Farm', '2026-12-12', '240'),
+                row(103, 'Green Market', '2026-12-06', '320', { split: true }),
+              ],
+            }))
+      }),
+      http.get('*/transactions', ({ request }) => {
+        const id = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: id === '103' ? [{ ...green, splits: greenSplits }] : [], total: id === '103' ? 1 : 0 })
+      }),
+      http.put('*/transactions/103/splits', async ({ request }) => {
+        const body = await request.json() as { splits: { category_id: number | null; amount: string }[] }
+        savedSplits = body.splits
+        for (const line of body.splits) {
+          const target = greenSplits.find((part) => part.amount === line.amount)
+          if (target) target.category_id = line.category_id
+        }
+        moved = true
+        return item({ ...green, splits: greenSplits })
+      }),
+    )
+    renderPage(<ReportsPage />, '/?tab=spending&tag=trip')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    detailDialog.scrollTop = 96
+    fireEvent.click(await within(detailDialog).findByRole('button', { name: /Green Market/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction Green Market' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Edit split for Green Market' }))
+    const splitDialog = await screen.findByRole('dialog', { name: 'Split Green Market' })
+    fireEvent.click(within(splitDialog).getByRole('button', { name: 'Category for part 1' }))
+    fireEvent.click(within(splitDialog).getByRole('option', { name: 'Dining' }))
+    fireEvent.click(within(splitDialog).getByRole('button', { name: 'Save split' }))
+
+    await waitFor(() => expect(savedSplits).toEqual([
+      { category_id: 2, amount: '-320' },
+      { category_id: 5, amount: '-80' },
+    ]))
+    await waitFor(() => expect(within(report).getByRole('button', { name: 'Groceries $640.00 in spending' })).toBeInTheDocument())
+    expect(within(report).getByRole('button', { name: 'Dining $880.00 in spending' })).toBeVisible()
+    expect(report).toHaveTextContent('$5,320.00')
+    await waitFor(() => expect(within(detailDialog).queryByRole('button', { name: /Green Market/ })).toBeNull())
+    expect(within(detailDialog).getByText('Personal · Dec 1 – Dec 27, 2026 · 2 transactions')).toBeVisible()
+    expect(within(detailDialog).getByText('$640.00')).toBeVisible()
+    expect(detailDialog.scrollTop).toBe(96)
+    await waitFor(() => expect(within(drawer).getByText('Dining')).toBeVisible())
+    expect(within(drawer).getByText('Shopping')).toBeVisible()
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Transaction Green Market' })).toBeNull())
+    expect(detailDialog.scrollTop).toBe(96)
+    expect(within(detailDialog).getByText('$640.00')).toBeVisible()
+
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Back to report' }))
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $640.00')
+    expect(within(report).getByRole('button', { name: 'Groceries $640.00 in spending' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(queries.summary.at(-1)?.get('tag')).toBe('trip')
+    expect(detailQueries.at(-1)?.get('tag')).toBe('trip')
+  })
+
+  it('changes an unsplit row category in the drawer and recalculates the report', async () => {
+    let moved = false
+    reportServer((query) => groceriesSummary(query, {
+      groups: [
+        reportGroup('category:1', 'Groceries', '0', moved ? '720' : '960', '#6c9cf3', moved ? 2 : 3),
+        reportGroup('category:2', 'Dining', '0', moved ? '800' : '560', '#ffac5b', moved ? 3 : 2),
+      ],
+    }))
+    const fresh: Transaction = tx({ id: 102, transaction_date: '2026-12-12', merchant_name: 'Fresh Farm', amount: '-240', category_id: 1 })
+    let patched: unknown = null
+    server.use(
+      http.get('*/categories', () => HttpResponse.json({ data: reportCategories, total: reportCategories.length })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        return HttpResponse.json(moved
+          ? detail(query, {
+              total: 2, amount_total: '720',
+              data: [
+                row(101, 'Fresh Farm', '2026-12-21', '400'),
+                row(103, 'Green Market', '2026-12-06', '320', { split: true }),
+              ],
+            })
+          : detail(query, {
+              total: 3, amount_total: '960',
+              data: [
+                row(101, 'Fresh Farm', '2026-12-21', '400'),
+                row(102, 'Fresh Farm', '2026-12-12', '240'),
+                row(103, 'Green Market', '2026-12-06', '320', { split: true }),
+              ],
+            }))
+      }),
+      http.get('*/transactions', ({ request }) => {
+        const id = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: id === '102' ? [{ ...fresh, category_id: moved ? 2 : 1 }] : [], total: id === '102' ? 1 : 0 })
+      }),
+      http.patch('*/transactions/102', async ({ request }) => {
+        patched = await request.json()
+        moved = true
+        return item({ ...fresh, category_id: 2, categorization_method: 'manual' })
+      }),
+    )
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    fireEvent.click(await within(detailDialog).findByRole('button', { name: /Fresh Farm.*\$240\.00/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction Fresh Farm' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Fresh Farm' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Dining' }))
+
+    await waitFor(() => expect(patched).toEqual({ category_id: 2 }))
+    await waitFor(() => expect(within(report).getByRole('button', { name: 'Groceries $720.00 in spending' })).toBeInTheDocument())
+    expect(within(report).getByRole('button', { name: 'Dining $800.00 in spending' })).toBeVisible()
+    expect(report).toHaveTextContent('$5,320.00')
+    await waitFor(() => expect(within(detailDialog).queryByRole('button', { name: /Fresh Farm.*\$240\.00/ })).toBeNull())
+    expect(within(detailDialog).getByText('$720.00')).toBeVisible()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Back to report' }))
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $720.00')
+    expect(within(report).getByRole('button', { name: 'Groceries $720.00 in spending' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('keeps a Shopping refund selection amount equal to its signed spending detail total', async () => {
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, income: '5000', spending: '4404', net: '596', count: 8,
+      groups: [
+        reportGroup('category:1', 'Salary', '5000', '0'),
+        reportGroup('category:2', 'Groceries', '0', '4774', '#6c9cf3'),
+        reportGroup('category:3', 'Shopping', '0', '-370', '#df79a1'),
+      ],
+    }))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json(detail(query, {
+        total: 3, amount_total: '-370',
+        data: [
+          row(401, 'Stone Goods', '2026-09-20', '-750', { categories: ['Shopping'], refund: true }),
+          row(402, 'Stone Goods', '2026-09-10', '300', { categories: ['Shopping'] }),
+          row(403, 'Green Market', '2026-09-05', '80', { categories: ['Shopping'] }),
+        ],
+      }))
+    }))
+    renderPage(<ReportsPage />)
+    const refundNode = await screen.findByRole('button', { name: 'Shopping refunds $370.00' })
+    fireEvent.click(refundNode)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Shopping refunds · −$370.00')
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Shopping refunds' })
+    expect(within(dialog).getByRole('button', { name: /Stone Goods.*Refund.*−\$750\.00/ })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: /Stone Goods.*\$300\.00/ })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: /Green Market.*\$80\.00/ })).toBeVisible()
+    expect(within(dialog).getByText('Spending · USD')).toBeVisible()
+    // -750 + 300 + 80 = -370, the same signed amount shown in the selection bar.
+    expect(within(dialog).getByText('−$370.00')).toBeVisible()
+    expect(dialog).toHaveTextContent('3 transactions')
+    expect(detailQueries).toHaveLength(1)
+    expect(detailQueries[0].get('direction')).toBe('spending')
+    expect(detailQueries[0].get('group_key')).toBe('category:3')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+    expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shopping refunds · −$370.00')
+  })
+
+  it('keeps expanded pages and scroll position after correcting a row from page two', async () => {
+    let moved = false
+    reportServer((query) => groceriesSummary(query, {
+      groups: [
+        reportGroup('category:1', 'Groceries', '0', moved ? '920' : '960', '#6c9cf3', moved ? 29 : 30),
+        reportGroup('category:2', 'Dining', '0', moved ? '600' : '560', '#ffac5b'),
+      ],
+    }))
+    const pageRows = (offset: number) => {
+      const ids = Array.from({ length: 30 }, (_, index) => index + 1).filter((id) => !(moved && id === 26))
+      return ids.slice(offset, offset + 25).map((id) => row(
+        500 + id,
+        `Synthetic Row ${String(id).padStart(2, '0')}`,
+        `2026-12-${String(27 - id).padStart(2, '0')}`,
+        '32',
+        { ...(id === 26 && moved ? { categories: ['Dining'] } : {}) },
+      ))
+    }
+    const detailQueries: URLSearchParams[] = []
+    const fresh: Transaction = tx({ id: 526, transaction_date: '2026-12-01', merchant_name: 'Synthetic Row 26', amount: '-32', category_id: 1 })
+    server.use(
+      http.get('*/categories', () => HttpResponse.json({ data: reportCategories, total: reportCategories.length })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        detailQueries.push(query)
+        const offset = Number(query.get('offset') ?? 0)
+        return HttpResponse.json(detail(query, {
+          total: moved ? 29 : 30, amount_total: moved ? '920' : '960', offset,
+          data: pageRows(offset),
+        }))
+      }),
+      http.get('*/transactions', ({ request }) => {
+        const id = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: id === '526' ? [{ ...fresh, category_id: moved ? 2 : 1 }] : [], total: id === '526' ? 1 : 0 })
+      }),
+      http.patch('*/transactions/526', async ({ request }) => {
+        expect(await request.json()).toEqual({ category_id: 2 })
+        moved = true
+        return item({ ...fresh, category_id: 2, categorization_method: 'manual' })
+      }),
+    )
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(await within(detailDialog).findByRole('button', { name: /Synthetic Row 01.*\$32\.00/ })).toBeVisible()
+    expect(within(detailDialog).queryByRole('button', { name: /Synthetic Row 26/ })).toBeNull()
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Load more' }))
+    const pageTwoRow = await within(detailDialog).findByRole('button', { name: /Synthetic Row 26.*\$32\.00/ })
+    expect(detailDialog).toHaveTextContent('Personal · Dec 1 – Dec 27, 2026 · 30 transactions')
+    expect(detailQueries.map((query) => query.get('offset'))).toEqual(['0', '25'])
+
+    detailDialog.scrollTop = 240
+    fireEvent.scroll(detailDialog)
+    fireEvent.click(pageTwoRow)
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction Synthetic Row 26' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Synthetic Row 26' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Dining' }))
+
+    await waitFor(() => expect(moved).toBe(true))
+    await waitFor(() => expect(within(report).getByRole('button', { name: 'Groceries $920.00 in spending' })).toBeInTheDocument())
+    await waitFor(() => expect(detailDialog).toHaveTextContent('29 transactions'))
+    // Refreshing kept both expanded pages instead of falling back to the first 25 rows.
+    expect(detailQueries.slice(2).map((query) => query.get('offset'))).toEqual(['0', '25'])
+    expect(within(detailDialog).queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(within(detailDialog).queryByRole('button', { name: /Synthetic Row 26/ })).toBeNull()
+    expect(within(detailDialog).getByRole('button', { name: /Synthetic Row 30.*\$32\.00/ })).toBeVisible()
+    expect(within(detailDialog).getByText('$920.00')).toBeVisible()
+    expect(detailDialog.scrollTop).toBe(240)
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Transaction Synthetic Row 26' })).toBeNull())
+    expect(detailDialog.scrollTop).toBe(240)
+    expect(detailDialog).toHaveTextContent('29 transactions')
+  })
+
+  it('clears a Cash Flow trend month and closes its detail when the month no longer has amounts', async () => {
+    const transfer: Category = { ...fx.categories[0], id: 9, name: 'Transfer', slug: 'transfer', color: '#8395ac' }
+    const detailQueries: URLSearchParams[] = []
+    let moved = false
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'month',
+      income: '0', spending: moved ? '200' : '700', net: moved ? '-200' : '-700', count: moved ? 1 : 2,
+      groups: moved
+        ? [reportGroup('category:2', 'Dining', '0', '200', '#ffac5b')]
+        : [reportGroup('category:1', 'Groceries', '0', '500', '#6c9cf3'), reportGroup('category:2', 'Dining', '0', '200', '#ffac5b')],
+      trend: yearTrend((month) => month === 1 ? ['0', moved ? '0' : '500'] : month === 2 ? ['0', '200'] : ['0', '0']),
+    }))
+    const fresh: Transaction = tx({ id: 301, transaction_date: '2026-01-15', merchant_name: 'Fresh Farm', amount: '-500', category_id: 1 })
+    server.use(
+      http.get('*/categories', () => HttpResponse.json({ data: [...reportCategories, transfer], total: reportCategories.length + 1 })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        detailQueries.push(query)
+        return HttpResponse.json(moved
+          ? detail(query, { total: 0, amount_total: '0', data: [] })
+          : detail(query, {
+              total: 1, amount_total: '-500',
+              data: [row(301, 'Fresh Farm', '2026-01-15', '-500', { categories: ['Groceries'] })],
+            }))
+      }),
+      http.get('*/transactions', ({ request }) => {
+        const id = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: id === '301' ? [{ ...fresh, category_id: moved ? 9 : 1 }] : [], total: id === '301' ? 1 : 0 })
+      }),
+      http.patch('*/transactions/301', async ({ request }) => {
+        expect(await request.json()).toEqual({ category_id: 9 })
+        moved = true
+        return item({ ...fresh, category_id: 9, categorization_method: 'manual' })
+      }),
+    )
+    renderPage(<ReportsPage />, '/?period=1y&tab=cash-flow&cashflow_chart=trend')
+    await screen.findByLabelText('Report totals')
+    const january = screen.getByRole('button', { name: 'January 2026' })
+    fireEvent.click(january)
+    fireEvent.click(within(screen.getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'January 2026' })
+    fireEvent.click(await within(detailDialog).findByRole('button', { name: /Fresh Farm.*−\$500\.00/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction Fresh Farm' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Fresh Farm' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Transfer' }))
+
+    await waitFor(() => expect(moved).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'January 2026' })).toBeNull())
+    expect(screen.queryByRole('dialog', { name: 'Transaction Fresh Farm' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'January 2026' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'February 2026' })).toBeVisible()
+    const details = screen.getByLabelText('Selection details')
+    expect(details).not.toHaveTextContent('January 2026')
+    expect(details).toHaveTextContent('Net · −$200.00')
+    expect(within(details).queryByRole('button', { name: 'Clear selection' })).toBeNull()
+    expect(detailQueries.at(-1)?.get('from')).toBe('2026-01-01')
+  })
+
+  it('loads further pages of a selection and keeps the server amount total', async () => {
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => groceriesSummary(query))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      const offset = Number(query.get('offset'))
+      return HttpResponse.json(detail(query, {
+        total: 3, amount_total: '960', offset,
+        data: offset === 0
+          ? [row(101, 'Fresh Farm', '2026-12-21', '400'), row(102, 'Fresh Farm', '2026-12-12', '240')]
+          : [row(103, 'Green Market', '2026-12-06', '320', { split: true })],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending&merchant=Green+Market')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(await within(dialog).findByRole('button', { name: /Fresh Farm.*\$400\.00/ })).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: /Green Market/ })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Load more' }))
+    expect(await within(dialog).findByRole('button', { name: /Green Market.*\$320\.00/ })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: /Fresh Farm.*\$400\.00/ })).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(within(dialog).getByText('$960.00')).toBeVisible()
+    expect(detailQueries.map((query) => query.get('offset'))).toEqual(['0', '2'])
+    expect(detailQueries.every((query) => query.get('merchant') === 'Green Market' && query.get('group_key') === 'category:1')).toBe(true)
+  })
+
+  it('retries a failed detail load and never shows the previous selection while another loads', async () => {
+    let groceryCalls = 0
+    let releaseDining!: () => void
+    const diningGate = new Promise<void>((resolve) => { releaseDining = resolve })
+    reportServer((query) => groceriesSummary(query))
+    server.use(http.get('*/reports/transactions', async ({ request }) => {
+      const query = new URL(request.url).searchParams
+      if (query.get('group_key') === 'category:1') {
+        groceryCalls++
+        if (groceryCalls === 1) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
+        return HttpResponse.json(detail(query, {
+          total: 1, amount_total: '960', data: [row(101, 'Fresh Farm', '2026-12-21', '400')],
+        }))
+      }
+      await diningGate
+      return HttpResponse.json(detail(query, {
+        total: 1, amount_total: '560', data: [row(201, 'Nori House', '2026-12-18', '560', { categories: ['Dining'] })],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Couldn’t load these transactions.')
+    expect(within(dialog).queryByRole('button', { name: /Fresh Farm/ })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    expect(await within(dialog).findByRole('button', { name: /Fresh Farm.*\$400\.00/ })).toBeVisible()
+    expect(groceryCalls).toBe(2)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(within(report).getByRole('button', { name: 'Dining $560.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    dialog = await screen.findByRole('dialog', { name: 'Dining' })
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Loading…')
+    expect(within(dialog).queryByRole('button', { name: /Fresh Farm/ })).toBeNull()
+    releaseDining()
+    expect(await within(dialog).findByRole('button', { name: /Nori House.*\$560\.00/ })).toBeVisible()
+  })
+
+  it('drops a selection that leaves the report after an edit and closes its detail list', async () => {
+    let moved = false
+    reportServer((query) => groceriesSummary(query, {
+      income: '0', spending: '240', net: '-240', count: 1,
+      groups: [moved
+        ? reportGroup('category:2', 'Dining', '0', '240', '#ffac5b', 1)
+        : reportGroup('category:1', 'Groceries', '0', '240', '#6c9cf3', 1)],
+    }))
+    const fresh: Transaction = tx({ id: 102, transaction_date: '2026-12-12', merchant_name: 'Fresh Farm', amount: '-240', category_id: 1 })
+    server.use(
+      http.get('*/categories', () => HttpResponse.json({ data: reportCategories, total: reportCategories.length })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        return HttpResponse.json(moved
+          ? detail(query, { total: 0, amount_total: '0', data: [] })
+          : detail(query, { total: 1, amount_total: '240', data: [row(102, 'Fresh Farm', '2026-12-12', '240')] }))
+      }),
+      http.get('*/transactions', ({ request }) => {
+        const id = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: id === '102' ? [{ ...fresh, category_id: moved ? 2 : 1 }] : [], total: id === '102' ? 1 : 0 })
+      }),
+      http.patch('*/transactions/102', () => {
+        moved = true
+        return item({ ...fresh, category_id: 2, categorization_method: 'manual' })
+      }),
+    )
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $240.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    fireEvent.click(await within(detailDialog).findByRole('button', { name: /Fresh Farm.*\$240\.00/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction Fresh Farm' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Fresh Farm' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Dining' }))
+
+    await waitFor(() => expect(within(report).getByRole('button', { name: 'Dining $240.00 in spending' })).toBeInTheDocument())
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Spending · $240.00')
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Tap to inspect')
+    expect(within(report).queryByRole('button', { name: /Groceries/ })).toBeNull()
+  })
+
+  it('closes an open drill-down on book switch without asking the Household for details', async () => {
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => {
+      if (query.get('scope') === 'household') {
+        return rangeSummary({
+          from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'category',
+          count: undefined, missing: undefined, income: '0', spending: '465', net: '-465',
+          history_from: '2026-12-01', flows_from: '2026-12-01',
+          groups: [reportGroup('category:1', 'Shared Unique', '0', '465', '#6c9cf3')],
+        })
+      }
+      return groceriesSummary(query)
+    })
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json(detail(query, { total: 1, amount_total: '960', data: [row(101, 'Fresh Farm', '2026-12-21', '400')] }))
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(await within(dialog).findByRole('button', { name: /Fresh Farm.*\$400\.00/ })).toBeVisible()
+
+    act(() => setHouseholdScope(1))
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Fresh Farm/ })).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Income by category' })).toBeInTheDocument()
+    expect(detailQueries).toHaveLength(1)
+    expect(detailQueries[0].get('scope')).toBeNull()
+  })
+
+  it('uses the selected Cash Flow period or side as the detail dates and direction', async () => {
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'month',
+      income: '12000', spending: '6000', net: '6000',
+      groups: [reportGroup('category:1', 'Groceries', '0', '6000', '#6c9cf3', 6)],
+      trend: yearTrend(),
+    }))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json(detail(query))
+    }))
+    renderPage(<ReportsPage />, '/?period=1y&tab=cash-flow&cashflow_chart=trend')
+    await screen.findByLabelText('Report totals')
+    fireEvent.click(screen.getByRole('button', { name: 'January 2026' }))
+    fireEvent.click(within(screen.getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'January 2026' })
+    await waitFor(() => expect(detailQueries).toHaveLength(1))
+    expect(detailQueries[0].get('direction')).toBe('net')
+    expect(detailQueries[0].get('from')).toBe('2026-01-01')
+    expect(detailQueries[0].get('to')).toBe('2026-02-01')
+    expect(detailQueries[0].get('group_key')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Spending January 2026 $500.00' }))
+    fireEvent.click(within(screen.getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    await screen.findByRole('dialog', { name: 'Spending · January 2026' })
+    await waitFor(() => expect(detailQueries).toHaveLength(2))
+    expect(detailQueries[1].get('direction')).toBe('spending')
+    expect(detailQueries[1].get('from')).toBe('2026-01-01')
+    expect(detailQueries[1].get('to')).toBe('2026-02-01')
+    expect(detailQueries[1].get('group_key')).toBeNull()
   })
 })
