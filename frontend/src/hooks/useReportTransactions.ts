@@ -4,7 +4,7 @@
 // same selection (after an edit or Retry) keeps the rows on screen and reloads
 // every page the user had already expanded, so closing the drawer returns to
 // the same scroll position and range.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getReportTransactions } from '../api/reports'
 import { detailRequestParams, type ReportDetailQuery } from '../lib/reports'
 import type { ReportDetails, ReportTransaction } from '../types/reports'
@@ -14,11 +14,12 @@ export const REPORT_DETAIL_PAGE_SIZE = 25
 
 type Loaded = {
   baseKey: string
+  requestKey: string
   details: ReportDetails
   rows: ReportTransaction[]
 }
 
-type More = { key: string; loading: boolean; error: boolean }
+type More = { baseKey: string; query: ReportDetailQuery; error: boolean }
 
 export type ReportTransactionsState = {
   details: ReportDetails | null
@@ -35,11 +36,10 @@ export type ReportTransactionsState = {
 }
 
 export function useReportTransactions(scope: Scope, query: ReportDetailQuery | null, version = 0): ReportTransactionsState {
-  const [loaded, setLoadedState] = useState<Loaded | null>(null)
-  const loadedRef = useRef<Loaded | null>(null)
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [failedKey, setFailedKey] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const [more, setMore] = useState<More>({ key: '', loading: false, error: false })
+  const [more, setMore] = useState<More | null>(null)
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
   const baseKey = query
     ? JSON.stringify([
@@ -48,19 +48,18 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
       ])
     : ''
   const requestKey = baseKey ? `${baseKey}:${version}:${attempt}` : ''
-  const currentToken = useRef(requestKey)
-
-  useEffect(() => {
-    currentToken.current = requestKey
-  }, [requestKey])
+  const current = loaded?.baseKey === baseKey ? loaded : null
+  const details = current?.details ?? null
+  const rows = current?.rows ?? []
+  const error = requestKey !== '' && failedKey === requestKey
+  const hasMore = !error && details != null && rows.length < details.total
 
   useEffect(() => {
     if (!query || !requestKey) return
     let cancelled = false
-    const previous = loadedRef.current
     // A refresh of the same selection re-reads the pages already expanded;
     // a new selection starts from the first page and never shows old rows.
-    const keepCount = previous && previous.baseKey === baseKey ? previous.rows.length : 0
+    const keepCount = rows.length
     const load = async () => {
       let page = await getReportTransactions(scope, detailRequestParams(query, REPORT_DETAIL_PAGE_SIZE, 0))
       if (cancelled) return
@@ -74,9 +73,8 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
         page = next
       }
       if (cancelled) return
-      const nextLoaded: Loaded = { baseKey, details, rows }
-      loadedRef.current = nextLoaded
-      setLoadedState(nextLoaded)
+      setLoaded({ baseKey, requestKey, details, rows })
+      setMore((pending) => pending?.baseKey === baseKey && !pending.error && rows.length < details.total ? pending : null)
     }
     load().catch(() => {
       if (!cancelled) setFailedKey(requestKey)
@@ -86,37 +84,35 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey])
 
-  const current = loaded && loaded.baseKey === baseKey ? loaded : null
-  const details = current?.details ?? null
-  const rows = current?.rows ?? []
-  const error = requestKey !== '' && failedKey === requestKey
-  const moreNow = more.key === requestKey ? more : { key: requestKey, loading: false, error: false }
-
-  const loadMore = useCallback(() => {
-    if (!query || !details || !requestKey || moreNow.loading) return
-    const offset = rows.length
-    if (offset >= details.total) return
-    const askingKey = requestKey
-    setMore({ key: askingKey, loading: true, error: false })
-    getReportTransactions(scope, detailRequestParams(query, REPORT_DETAIL_PAGE_SIZE, offset)).then(
+  // A click during a refresh queues one page. Only the refreshed rows can
+  // supply its offset, and starting another refresh cancels an older append.
+  const ready = current?.requestKey === requestKey ? current : null
+  const pending = more?.baseKey === baseKey ? more : null
+  useEffect(() => {
+    if (!ready || !pending || pending.error) return
+    let cancelled = false
+    const params = detailRequestParams(pending.query, REPORT_DETAIL_PAGE_SIZE, ready.rows.length)
+    getReportTransactions(scope, params).then(
       (page) => {
-        setMore((previous) => previous.key === askingKey ? { ...previous, loading: false } : previous)
-        if (currentToken.current !== askingKey) return
-        const previous = loadedRef.current
-        if (!previous || previous.baseKey !== baseKey) return
-        const nextLoaded: Loaded = {
-          baseKey,
-          rows: [...previous.rows, ...page.data],
-          details: { ...previous.details, total: page.total, amount_total: page.amount_total },
-        }
-        loadedRef.current = nextLoaded
-        setLoadedState(nextLoaded)
+        if (cancelled) return
+        setLoaded({
+          ...ready,
+          rows: [...ready.rows, ...page.data],
+          details: { ...ready.details, total: page.total, amount_total: page.amount_total },
+        })
+        setMore(null)
       },
       () => {
-        setMore((previous) => previous.key === askingKey ? { ...previous, loading: false, error: true } : previous)
+        if (!cancelled) setMore({ ...pending, error: true })
       },
     )
-  }, [query, details, requestKey, rows.length, moreNow.loading, scope, baseKey])
+    return () => { cancelled = true }
+  }, [ready, pending, scope])
+
+  const loadingMore = pending != null && !pending.error
+  const loadMore = () => {
+    if (query && hasMore && !loadingMore) setMore({ baseKey, query, error: false })
+  }
 
   return {
     details,
@@ -124,10 +120,10 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
     total: details?.total ?? 0,
     amountTotal: details?.amount_total ?? null,
     loading: query != null && !error && details == null,
-    loadingMore: moreNow.loading,
-    moreError: moreNow.error,
+    loadingMore,
+    moreError: hasMore && pending?.error === true,
     error,
-    hasMore: details != null && rows.length < details.total,
+    hasMore,
     retry,
     loadMore,
   }
