@@ -154,6 +154,7 @@ type statementReader struct {
 	mu       sync.Mutex
 	done     int
 	progress func(done, total int)
+	before   func(ctx context.Context) error
 }
 
 // readStatement asks for every part, joins the answers and then checks the
@@ -162,7 +163,7 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 	ask func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error),
 ) (*ingestion.Extraction, error) {
 	parts := statementParts(doc)
-	r := &statementReader{ask: ask, progress: doc.Progress}
+	r := &statementReader{ask: ask, progress: doc.Progress, before: doc.BeforeSend}
 	r.cap.Store(int64(replyTokens(effort)))
 	r.finished(parts[0], 0)
 
@@ -246,6 +247,11 @@ func (r *statementReader) read(ctx context.Context, part statementPart) ([]*docu
 func (r *statementReader) request(ctx context.Context, part statementPart) (*documentExtraction, error) {
 	waits := partRetryWaits
 	for {
+		if r.before != nil {
+			if err := r.before(ctx); err != nil {
+				return nil, err
+			}
+		}
 		limit := r.cap.Load()
 		answer, err := r.ask(ctx, part, int(limit))
 		switch {

@@ -20,6 +20,7 @@ var (
 	ErrImportJobNotFound        = errors.New("import job not found")
 	ErrImportJobNotPending      = errors.New("import job is not awaiting commit")
 	ErrImportJobDiscarded       = errors.New("this preview was discarded")
+	ErrImportAccountHidden      = errors.New("the account was hidden while its file was read")
 )
 
 // CommitJob applies the rows staged by an extraction. It re-validates and

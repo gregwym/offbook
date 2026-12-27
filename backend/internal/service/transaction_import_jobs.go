@@ -352,6 +352,13 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 			log.Printf("import: store the check of job %d: %v", jobID, err)
 		}
 	}
+	doc.BeforeSend = func(ctx context.Context) error {
+		_, err := s.shownAccount(ctx, userID, *job.AccountID)
+		if errors.Is(err, ErrAccountNotFound) {
+			return ErrImportAccountHidden
+		}
+		return err
+	}
 	ext, err := extractor.Extract(ctx, doc)
 	if err != nil {
 		return nil, err
