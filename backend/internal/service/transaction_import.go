@@ -479,13 +479,22 @@ replan:
 			}
 			continue
 		}
-		opening, anchor, protected := b.opening(l.asset)
-		rr.Early = opening != nil && beforeDay(row.Date, anchor)
-		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
-		rr.Early = rr.Early || sameDay
-		if rr.Early && len(rr.Candidates) == 0 && whole[l.asset] != nil {
-			rr.Status = ImportNew // the opening of the period leaves it out
-			continue
+		opening, _, protected := b.opening(l.asset)
+		sides := []int64{l.asset}
+		if row.Cash != nil {
+			sides = append(sides, a.PrimaryQuoteAssetID)
+		}
+		sameDay := false
+		for _, asset := range sides {
+			side, anchor, _ := b.opening(asset)
+			if side == nil || beforeDay(anchor, row.Date) {
+				continue
+			}
+			rr.Early = true
+			// The opening of a period leaves its first day out.
+			if !beforeDay(row.Date, anchor) && (whole[asset] == nil || len(rr.Candidates) > 0) {
+				sameDay = true
+			}
 		}
 		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
@@ -494,7 +503,6 @@ replan:
 		}
 		if sameDay && !slices.Contains(opt.Excluded, row.Line) {
 			rr.Status, rr.Error = ImportReviewRow, "Same-day coverage is unknown"
-			rr.Early = true
 			continue
 		}
 		rr.Status = ImportNew

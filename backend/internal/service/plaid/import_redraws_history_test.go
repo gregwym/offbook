@@ -76,6 +76,28 @@ func (b redrawBook) undo(job int64) {
 	}
 }
 
+// answerSeparately says of each line that waits that it is an entry of its own.
+func (b redrawBook) answerSeparately() {
+	b.t.Helper()
+	rows, err := b.svc.Evidence(b.t.Context(), b.uid, b.account.ID)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	answered := false
+	for _, e := range rows {
+		if e.Source == model.SourcePlaid || e.Outcome != model.SourceReview {
+			continue
+		}
+		answered = true
+		if err := b.svc.ChooseEvidence(b.t.Context(), b.uid, b.account.ID, service.EvidenceChoice{ID: e.ID, Match: -1, Version: e.Version}); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	if !answered {
+		b.t.Fatal("no line waits for the owner")
+	}
+}
+
 // opening is the day and the amount of the opening of an asset.
 func (b redrawBook) opening(asset int64) string {
 	b.t.Helper()
@@ -267,22 +289,7 @@ func TestImport_SharesAndAnswersFollowTheSameRule(t *testing.T) {
 	if n := b.entries(); n != before+2 {
 		t.Errorf("the ledger has %d entries, want %d: the purchase is there already", n, before+2)
 	}
-	answered := false
-	rows, err := b.svc.Evidence(t.Context(), b.uid, b.account.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range rows {
-		if e.Source != model.SourcePlaid && e.Outcome == model.SourceReview {
-			answered = true
-			if err := b.svc.ChooseEvidence(t.Context(), b.uid, b.account.ID, service.EvidenceChoice{ID: e.ID, Match: -1, Version: e.Version}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if !answered {
-		t.Fatal("no purchase waits for the owner")
-	}
+	b.answerSeparately()
 	b.want("with another purchase", "2026-02-01 650")
 	shares("with another purchase", "2026-02-01 6")
 	b.undo(*res.JobID)
@@ -325,4 +332,49 @@ func TestImport_BankActivityTheOwnerAnswersFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	shares("after the bank took it back", "84")
+}
+
+// The import with the waiting purchase came first, but the other one moved the
+// opening first. Its own day is still the one to go back to.
+func TestImport_UndoFindsTheDayAnOpeningHad(t *testing.T) {
+	b := newRedrawBook(t, 100)
+	first := b.bring("purchase", service.ImportReview{}, purchase(2, may2026(3, 10), 30, 300))
+	second := b.bring("deposit", service.ImportReview{}, deposit(2, may2026(1, 5), 40))
+	b.want("after the deposit", "2026-01-05 610")
+	b.answerSeparately()
+	b.want("with another purchase", "2026-01-05 910")
+	b.undo(*second.JobID)
+	b.want("after undoing the deposit", "2026-02-01 950")
+	b.undo(*first.JobID)
+	b.want("after undoing both", "2026-02-01 650")
+}
+
+// A purchase of something new has no opening of its own, but its cash does.
+func TestImport_BothSidesOfATradeAreCheckedAgainstTheReportDay(t *testing.T) {
+	b := newRedrawBook(t, 60)
+	fresh := &model.Asset{Symbol: "STKFRESH", Kind: model.AssetKindEquity}
+	if err := b.db.Create(fresh).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := b.db.Unscoped().Delete(fresh).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	rows := []ingestion.ParsedRow{purchase(2, may2026(5, 9), 5, 25), purchase(3, may2026(5, 10), 5, 25), purchase(4, may2026(5, 11), 5, 25)}
+	for i := range rows {
+		rows[i].Symbol = fresh.Symbol
+	}
+	look, err := b.svc.ImportDocument(t.Context(), b.uid, b.account.ID, ingestion.Document{Filename: "new.csv", Data: []byte("new")}, &ingestion.Extraction{Source: "csv", Rows: rows}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []service.ImportRowStatus{service.ImportNew, service.ImportReviewRow, service.ImportNew} {
+		if got := look.Rows[i]; got.Status != want {
+			t.Errorf("a purchase on %s is %s, want %s", got.Date.Format(time.DateOnly), got.Status, want)
+		}
+	}
+	if len(look.Changes) != 1 || !look.Changes[0].After.Equal(decimal.NewFromInt(675)) {
+		t.Errorf("the openings change as %+v, want the cash to become 675", look.Changes)
+	}
 }

@@ -111,16 +111,18 @@ func (b accountBook) opening(asset int64) (*model.Transaction, time.Time, bool) 
 	return opening, anchor, confirmed
 }
 
-// openedOn is the day an opening had before any import moved it.
+// openedOn is the day an opening had before any import moved it. Imports only
+// move it back, so that is the latest day of all.
 func (b accountBook) openedOn(o model.Transaction) time.Time {
+	day := o.TransactionDate
 	for _, receipt := range b.Receipts {
 		for _, c := range receipt.Changes {
-			if c.ID == o.ID {
-				return c.Day
+			if c.ID == o.ID && c.Day.After(day) {
+				day = c.Day
 			}
 		}
 	}
-	return o.TransactionDate
+	return day
 }
 
 func (b accountBook) byAsset(asset int64) []model.Transaction {

@@ -61,9 +61,9 @@ A bank can report trades and leave out deposits. The opening then holds every de
 
 The amount of an automatic opening is what its first report leaves unexplained. So it speaks for every day before that report, whatever date the opening carries. Each imported entry from before the report's local day comes out of it, on either leg of a trade. The present balance does not move, and each past day follows the entries. This is the rule that late bank activity follows for an opening without activity of its own. It holds for every investment and crypto account and every asset. A bank, card or loan account derives its opening from its statements ([ADR 0051](0051-statements-settle-balances.md)) and needs none of this.
 
-- An entry on the day of the report still asks, because the report can be from before or after it. A later entry changes the balance.
+- An entry on the day of the report still asks, because the report can be from before or after it. For a trade that holds when the opening of either side was reported that day. A later entry changes the balance.
 - An opening that the owner confirmed, or that a statement proves, keeps its amount.
-- A record that waited for the owner and turns out to be an entry of its own follows the same rule, from a file or from the bank.
+- A record that waited for the owner and turns out to be an entry of its own follows the same rule, from a file or from the bank. On the day of the report that answer adds it to the balance.
 - Undoing an import puts the amounts back and gives the opening the day it had before any import, or that of the earliest entry that remains.
 - An asset whose report left nothing unexplained has no opening. An entry that is imported for it shows as a difference.
 
