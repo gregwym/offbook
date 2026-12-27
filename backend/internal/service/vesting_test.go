@@ -286,8 +286,8 @@ func TestOwnedUnitsOfPastDays(t *testing.T) {
 		{
 			name: "a report that does not say what is vested", opening: "90", opens: on(4, 10), reported: "100",
 			entries: []entry{{on(4, 20), "10"}},
-			want:    map[string]string{"2026-04-10": "0", "2026-04-25": "100", "2026-05-06": "100", "2026-05-08": "0"},
-			partial: []string{"2026-04-10", "2026-04-25", "2026-05-06", "2026-05-08"},
+			want:    map[string]string{"2026-04-10": "0", "2026-04-25": "100", "2026-05-06": "100", "2026-05-07": "100", "2026-05-14": "100"},
+			partial: []string{"2026-04-10", "2026-04-25", "2026-05-06", "2026-05-07", "2026-05-14"},
 		},
 		{
 			name: "an ordinary account", opening: "90", opens: on(4, 10), reported: "100", ordinary: true,

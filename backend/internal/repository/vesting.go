@@ -49,7 +49,7 @@ type VestingSplit struct {
 	Reason           string
 	Tracked          bool
 	// assumed marks a split without evidence for this very total: nothing was
-	// reported yet, or for another number of units.
+	// reported yet, only for another number of units, or without what is vested.
 	assumed bool
 	// mismatch says that the newest statement has another total.
 	mismatch string
@@ -283,7 +283,7 @@ func applyPlaidVesting(total decimal.Decimal, stockPlan bool, records []model.Ho
 		}
 		return VestingSplit{
 			CountedQuantity: vested, UnvestedQuantity: unvested, UnknownQuantity: unknown,
-			State: state, Reason: latest.Reason, Tracked: true,
+			State: state, Reason: latest.Reason, Tracked: true, assumed: state == model.VestingUnknown,
 		}
 	}
 	// Missing or changed in this report: keep only a previous complete report
@@ -320,7 +320,7 @@ func applyPlaidVesting(total decimal.Decimal, stockPlan bool, records []model.Ho
 		}
 	}
 	split := unknownSplit(total, reason)
-	split.assumed = !describes
+	split.assumed = true
 	return split
 }
 
@@ -350,7 +350,8 @@ func (t VestingTimeline) Tracked(accountID, assetID int64, mapped bool) bool {
 //
 // The bank's total has the awards in it, the ledger often has not, and before
 // the first report there is no evidence at all. Units of the ledger that no
-// evidence describes are owned, except for the awards still in the ledger.
+// evidence describes are owned, except for the awards still in the ledger. A
+// report that leaves out what is vested puts no other units in doubt either.
 func (t VestingTimeline) Split(total decimal.Decimal, accountID, assetID int64, stockPlan bool, at time.Time, mapped bool) VestingSplit {
 	key := VestingKey{AccountID: accountID, AssetID: assetID}
 	if !mapped {
