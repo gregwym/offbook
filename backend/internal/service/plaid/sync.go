@@ -62,6 +62,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	access := accounts.productAccess
 	var transactions SyncTransactionsResult
 	var holdings HoldingsReconcileResult
+	var investments SyncInvestmentTransactionsResult
 	diagnostic := transactionSyncLog{
 		phase: "skipped", status: "unavailable",
 		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
@@ -81,10 +82,11 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
 	if len(accounts.investmentAccountIDs) > 0 && !isReauthRequired(transactionsErr) && !isReauthRequired(holdingsErr) {
-		result, err := s.syncInvestmentTransactions(ctx, accounts, holdings)
+		var err error
+		investments, err = s.syncInvestmentTransactions(ctx, accounts, holdings)
 		kind := syncErrorKind(err)
 		log.Printf("plaid investment sync: source=%s status=%s pairs=%d cash=%d security=%d cancelled=%d skipped=%d failed=%d",
-			source, kind, result.PairedInserted, result.CashInserted, result.SecurityInserted, result.Cancelled, result.Skipped, result.Failed)
+			source, kind, investments.PairedInserted, investments.CashInserted, investments.SecurityInserted, investments.Cancelled, investments.Skipped, investments.Failed)
 		if kind != "product_not_ready" {
 			investmentErr = err
 		}
@@ -94,15 +96,24 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		}
 	}
 	// Only a round that actually synced applicable data and finished all of
-	// it counts as a complete success for the reminder delay. A partial round
-	// that ends needing reauthorization leaves the old time in place.
+	// it without failed rows or skipped holdings counts as a complete success
+	// for the reminder delay. A partial round leaves the old time in place.
 	attempted := accounts.syncsBankTransactions() || accounts.syncsHoldings() || legacyHoldings || len(accounts.investmentAccountIDs) > 0
-	if attempted && transactionsErr == nil && holdingsErr == nil && investmentErr == nil {
+	if syncCompleted(attempted, transactions, transactionsErr, holdings, holdingsErr, investments, investmentErr) {
 		if err := s.itemRepo.MarkSyncCompleted(context.WithoutCancel(ctx), userID, accounts.itemID, s.nowUTC()); err != nil {
 			log.Printf("plaid sync: source=%s record_complete_sync=failed error=%s", source, syncErrorKind(err))
 		}
 	}
 	return transactionsErr, holdingsErr, investmentErr
+}
+
+// syncCompleted reports whether a sync round finished every attempted data
+// step without errors and without partially failing rows or skipped holdings.
+func syncCompleted(attempted bool, transactions SyncTransactionsResult, transactionsErr error, holdings HoldingsReconcileResult, holdingsErr error, investments SyncInvestmentTransactionsResult, investmentErr error) bool {
+	return attempted &&
+		transactionsErr == nil && transactions.Failed == 0 &&
+		holdingsErr == nil && holdings.skipped == 0 &&
+		investmentErr == nil && investments.Failed == 0 && investments.holdingsSkipped == 0
 }
 
 // recordSyncFailure shows a failure on the connection and alerts the owner

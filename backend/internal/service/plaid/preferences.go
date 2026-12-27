@@ -98,5 +98,18 @@ func (s *Service) notifyReauthReminderIfDue(ctx context.Context, userID, itemID 
 	if item.LastSyncError != nil && strings.TrimSpace(*item.LastSyncError) != "" {
 		detail = *item.LastSyncError
 	}
-	s.notify(ctx, "Bank connection needs a new sign-in: "+connectionName(item), detail)
+	subject := "Bank connection needs a new sign-in: " + connectionName(item)
+	// The persisted claim already dedupes each disconnection. Clear the
+	// notifier's subject throttle so a new disconnection inside its window is
+	// delivered too.
+	if forgetter, ok := s.notifier.(interface{ Forget(string) }); ok {
+		forgetNotificationThrottle(forgetter, subject)
+	}
+	s.notify(ctx, subject, detail)
+}
+
+// forgetNotificationThrottle never lets a broken notifier affect the sync.
+func forgetNotificationThrottle(forgetter interface{ Forget(string) }, subject string) {
+	defer func() { _ = recover() }()
+	forgetter.Forget(subject)
 }

@@ -15,9 +15,11 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -953,5 +955,192 @@ func TestReauthReminder_NoOpPassDoesNotCountAsComplete(t *testing.T) {
 	scheduler.RunOnce(context.Background())
 	if got := len(alerts.snapshot()); got != 1 {
 		t.Fatalf("never-completed connection sent %d reminders, want 1 immediate", got)
+	}
+}
+
+// A round whose bank transactions partially imported (one row failed, one
+// booked) finished status ok_with_errors with a nil error, but it was not a
+// complete success. When the next round asks for a new sign-in, the reminder
+// still counts from the old full success and is due now.
+func TestReauthReminder_PartialBankImportDoesNotDelayReminder(t *testing.T) {
+	var phase atomic.Int32 // 0 = partial import, 1 = needs re-login
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/accounts/get":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"accounts": []map[string]any{{
+					"account_id": keyedAccountID("token-partial"), "name": "Partial Checking", "type": "depository",
+					"subtype": "checking", "mask": "0000", "balances": map[string]any{"current": 100, "iso_currency_code": "USD"},
+				}},
+				"item":       map[string]any{"item_id": "item-partial", "institution_name": "Fixture Bank"},
+				"request_id": "req-accounts-partial",
+			})
+		case "/identity/get", "/institutions/get_by_id":
+			http.Error(w, "not supported", http.StatusBadRequest)
+		case "/transactions/sync":
+			if phase.Load() == 0 {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"added": []map[string]any{
+						{"transaction_id": "partial-good", "account_id": keyedAccountID("token-partial"), "amount": 7.5,
+							"iso_currency_code": "USD", "name": "Good Row", "date": "2026-12-20", "pending": false},
+						{"transaction_id": "partial-bad", "account_id": "pacct-missing-account", "amount": 3,
+							"iso_currency_code": "USD", "name": "Bad Row", "date": "2026-12-20", "pending": false},
+					},
+					"modified": []any{}, "removed": []any{}, "next_cursor": "partial-cursor", "has_more": false,
+					"transactions_update_status": "HISTORICAL_UPDATE_COMPLETE", "request_id": "req-partial",
+				})
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error_type": "ITEM_ERROR", "error_code": "ITEM_LOGIN_REQUIRED",
+				"error_message":   "the login details of this item have changed",
+				"display_message": "Please reconnect your account.", "request_id": "req-partial-reauth",
+			})
+		default:
+			t.Errorf("unexpected Plaid call: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	env := newPrefsEnv(t, srv)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	oldComplete := now.Add(-8 * 24 * time.Hour)
+	item := env.seedConnection(t, "item-partial", "token-partial", nil)
+	t.Cleanup(func() {
+		env.g.Unscoped().Where("user_id = ?", env.userID).Delete(&model.PlaidSyncError{})
+		env.g.Unscoped().Where("user_id = ?", env.userID).Delete(&model.SourceRecord{})
+	})
+	env.updateColumns(t, item.ID, map[string]any{
+		"last_sync_status": "ok", "last_synced_at": oldComplete, "last_complete_sync_at": oldComplete,
+		"reauth_reminder_days": 7,
+	})
+	env.svc.SetClock(func() time.Time { return now })
+	var alerts recordingNotifier
+	env.svc.WithNotifier(&alerts)
+
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err != nil {
+		t.Fatalf("partial bank import returned error %v, want nil with ok_with_errors", err)
+	}
+	got := env.reload(t, item.ID)
+	if got.LastSyncStatus != "ok_with_errors" {
+		t.Fatalf("after partial import status = %q, want ok_with_errors", got.LastSyncStatus)
+	}
+	if got.LastSyncedAt == nil || !got.LastSyncedAt.After(oldComplete) {
+		t.Errorf("last_synced_at = %v, want existing cursor advance after %v", got.LastSyncedAt, oldComplete)
+	}
+	if got.LastCompleteSyncAt == nil || !got.LastCompleteSyncAt.Equal(oldComplete) {
+		t.Fatalf("partial import moved last_complete_sync_at to %v, want unchanged %v", got.LastCompleteSyncAt, oldComplete)
+	}
+	if len(alerts.snapshot()) != 0 || got.ReauthNotifiedAt != nil {
+		t.Fatalf("partial import alerted: alerts=%d notified=%v", len(alerts.snapshot()), got.ReauthNotifiedAt)
+	}
+
+	// Next round the bank asks for a new sign-in. The old complete success is
+	// 8 days ago, past the 7-day delay, so the reminder is due at once.
+	phase.Store(1)
+	now = now.Add(time.Hour)
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err == nil {
+		t.Fatal("expected the next round to need reauthorization")
+	}
+	got = env.reload(t, item.ID)
+	if got.LastSyncStatus != "reauth_required" {
+		t.Fatalf("after reauth failure status = %q, want reauth_required", got.LastSyncStatus)
+	}
+	sent := alerts.snapshot()
+	if len(sent) != 1 || !strings.HasPrefix(sent[0].subject, "Bank connection needs a new sign-in: ") {
+		t.Fatalf("alerts = %+v, want the due sign-in reminder once (old complete %v)", sent, oldComplete)
+	}
+	if got.ReauthNotifiedAt == nil {
+		t.Error("due reminder after partial import was not recorded")
+	}
+
+	// A manual retry on the same disconnection stays silent.
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err == nil {
+		t.Fatal("expected the manual retry to need reauthorization again")
+	}
+	if got := len(alerts.snapshot()); got != 1 {
+		t.Fatalf("manual retry repeated the reminder: %d alerts", got)
+	}
+}
+
+// With the real throttled notifier, a new disconnection inside the default
+// 6-hour window still delivers its own reminder under the same subject.
+func TestReauthReminder_ThrottledNotifierAlertsEachDisconnection(t *testing.T) {
+	var mu sync.Mutex
+	var subjects []string
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Subject string `json:"subject"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		mu.Lock()
+		subjects = append(subjects, payload.Subject)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(receiver.Close)
+	throttled := notify.Build(config.Config{NotifyWebhookURL: receiver.URL, NotifyThrottleMinutes: 360}, func(string, ...any) {})
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(subjects)
+	}
+
+	srv, bank := newPrefsServer(t, "token-throttled")
+	env := newPrefsEnv(t, srv)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	env.svc.SetClock(func() time.Time { return now })
+	item := env.seedConnection(t, "item-throttled", "token-throttled", nil)
+	env.svc.WithNotifier(throttled)
+
+	// First disconnection with default delay 0 sends immediately.
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err == nil {
+		t.Fatal("expected the first sync to need reauthorization")
+	}
+	if got := count(); got != 1 {
+		t.Fatalf("first disconnection delivered %d webhook alerts, want 1", got)
+	}
+
+	// Reconnect successfully and clear the old reminder.
+	bank.setReauth("token-throttled", false)
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err != nil {
+		t.Fatalf("sync after reauthorization: %v", err)
+	}
+	recovered := env.reload(t, item.ID)
+	if recovered.LastSyncStatus != "ok" || recovered.ReauthNotifiedAt != nil {
+		t.Fatalf("after recovery: status=%q notified=%v", recovered.LastSyncStatus, recovered.ReauthNotifiedAt)
+	}
+
+	// A new disconnection moments later (well inside the 6-hour window) is a
+	// new episode and must be delivered with the original subject shape.
+	now = now.Add(time.Minute)
+	bank.setReauth("token-throttled", true)
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err == nil {
+		t.Fatal("expected the next sync to need reauthorization again")
+	}
+	if got := count(); got != 2 {
+		t.Fatalf("second disconnection inside throttle window delivered %d alerts total, want 2", got)
+	}
+	wantSubject := "Bank connection needs a new sign-in: Fixture Bank (connection " + strconv.FormatInt(item.ID, 10) + ")"
+	mu.Lock()
+	gotSubjects := append([]string(nil), subjects...)
+	mu.Unlock()
+	for i, subject := range gotSubjects {
+		if subject != wantSubject {
+			t.Errorf("alert %d subject = %q, want %q", i+1, subject, wantSubject)
+		}
+	}
+
+	// A retry on the same second disconnection still does not repeat it.
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err == nil {
+		t.Fatal("expected the retry to need reauthorization")
+	}
+	if got := count(); got != 2 {
+		t.Fatalf("retry on the same disconnection delivered %d alerts total, want 2", got)
 	}
 }

@@ -196,6 +196,40 @@ func TestThrottled_SuppressesRepeatWithinWindow(t *testing.T) {
 	}
 }
 
+// TestThrottled_ForgetAllowsSameSubjectImmediately proves Forget clears the
+// remembered send time for a subject so a caller with its own episode dedup
+// can deliver a new alert within the window, while repeat calls stay
+// throttled again afterwards.
+func TestThrottled_ForgetAllowsSameSubjectImmediately(t *testing.T) {
+	var calls []string
+	rec := recordingNotifier{name: "inner", calls: &calls}
+
+	clock := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	th := &Throttled{
+		Inner:  rec,
+		Window: time.Hour,
+		now:    func() time.Time { return clock },
+	}
+
+	th.Notify(context.Background(), "bank needs sign-in: connection 1", "first episode")
+	th.Notify(context.Background(), "bank needs sign-in: connection 1", "dup inside window")
+	if len(calls) != 1 {
+		t.Fatalf("after throttled repeat: calls = %v, want 1", calls)
+	}
+
+	th.Forget("bank needs sign-in: connection 1")
+	th.Notify(context.Background(), "bank needs sign-in: connection 1", "second episode")
+	if len(calls) != 2 {
+		t.Fatalf("after Forget and new episode: calls = %v, want 2", calls)
+	}
+
+	clock = clock.Add(time.Minute)
+	th.Notify(context.Background(), "bank needs sign-in: connection 1", "dup of second episode")
+	if len(calls) != 2 {
+		t.Fatalf("repeat after new episode: calls = %v, want still 2", calls)
+	}
+}
+
 // TestThrottled_DefaultWindowWhenUnset proves Window<=0 falls back to the 6h
 // default rather than throttling with a zero window (which would effectively
 // disable throttling).

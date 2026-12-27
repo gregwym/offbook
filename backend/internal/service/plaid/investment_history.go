@@ -26,6 +26,9 @@ type SyncInvestmentTransactionsResult struct {
 	Skipped          int `json:"skipped"`
 	Failed           int `json:"failed"`
 	assetConflict    bool
+	// holdingsSkipped carries the holdings plan's skipped positions when that
+	// plan was applied inside this step.
+	holdingsSkipped int
 }
 
 func investmentHistoryStart(linked time.Time) time.Time {
@@ -137,6 +140,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if result.PairedInserted+result.CashInserted+result.SecurityInserted+result.Cancelled > 0 {
 		service.NotifyClassificationWork()
 	}
+	result.holdingsSkipped = holdings.skipped
 	if result.assetConflict || errors.Is(holdingsErr, errInvestmentAssetConflict) {
 		return result, errInvestmentAssetConflict
 	}
