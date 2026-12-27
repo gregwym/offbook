@@ -1245,6 +1245,30 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $2,000.00')
   })
 
+  it('keeps Trend available when the only filtered category is fully refunded in a later month', async () => {
+    const shopping = { id: 4, key: 'category:4', name: 'Shopping' }
+    const queries = reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'month',
+      income: '0', spending: '0', net: '0', count: 2,
+      groups: [{ ...reportGroup(shopping.key, shopping.name, '0', '0', undefined, 2), ...shopping }],
+      trend: ['300', '-300'].map((spending, index) => ({
+        ...monthBucket(index + 1, '0', spending),
+        parts: [{ key: shopping.key, income: '0', spending, income_complete: true, spending_complete: true }],
+      })),
+    }))
+    server.use(http.get('*/reports/options', () => item({ ...fx.reportOptions, categories: [shopping] })))
+    renderPage(<ReportsPage />, '/?period=custom&from=2026-01-01&to=2026-02-28&tab=spending&category_id=4&spending_chart=trend')
+    const chart = await screen.findByRole('group', { name: 'Spending over time' })
+    expect(queries.summary[0].getAll('category_id')).toEqual(['4'])
+    expect(within(chart).getByRole('button', { name: 'Shopping January 2026 $300.00' })).toBeVisible()
+    fireEvent.click(within(chart).getByRole('button', { name: 'Shopping February 2026 −$300.00' }))
+    expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shopping · February 2026 · −$300.00')
+    fireEvent.click(screen.getByRole('button', { name: 'Rank' }))
+    expect(screen.getByRole('button', { name: 'Shopping $0.00 in spending' })).toBeVisible()
+    fireEvent.click(screen.getByRole('tab', { name: 'Income' }))
+    expect(await screen.findByRole('heading', { name: 'No matching income' })).toBeVisible()
+  })
+
   it('shows Trend groups whose purchases and refunds cancel across periods and selects them from the legend', async () => {
     reportServer((query) => rangeSummary({
       from: query.get('from')!, to: query.get('to')!, every: 'month',

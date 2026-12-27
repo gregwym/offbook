@@ -91,6 +91,18 @@ function groupRow(group: ReportGroup, summary: ReportSummary, side: BreakdownSid
   }
 }
 
+function trendGroupTotals(summary: ReportSummary, side: BreakdownSide) {
+  const totals = new Map<string, string>()
+  for (const bucket of summary.trend) {
+    for (const part of bucket.parts) {
+      const amount = part[side]
+      if (num(amount) === 0) continue
+      totals.set(part.key, addDecimal(totals.get(part.key) ?? '0', amount))
+    }
+  }
+  return totals
+}
+
 // breakdownGroups orders the side's groups from the largest signed amount to
 // the smallest, so net refunds fall to the bottom with their negative amount.
 // Shares divide by positive groups only and disappear when a rate is missing.
@@ -108,6 +120,14 @@ export function breakdownGroups(summary: ReportSummary, side: BreakdownSide, opt
     if (row.value > 0) positiveTotal = addDecimal(positiveTotal, row.amount)
     else negativeTotal = addDecimal(negativeTotal, row.amount)
     rows.push(row)
+  }
+  // If every group nets to zero, keep the active groups in signed Rank
+  // so the tab still offers Trend and its individual periods.
+  if (rows.length === 0) {
+    const active = trendGroupTotals(summary, side)
+    for (const group of summary.groups) {
+      if (active.has(group.key)) rows.push(groupRow(group, summary, side, options))
+    }
   }
   rows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
   if (sharesAllowed && num(positiveTotal) > 0) {
@@ -279,14 +299,7 @@ export function breakdownTrend(
 ): BreakdownTrend {
   const groups = breakdownGroups(summary, side, options)
   const rawBuckets = summary.trend ?? []
-  const groupTotals = new Map<string, string>()
-  for (const bucket of rawBuckets) {
-    for (const part of bucket.parts) {
-      const amount = side === 'income' ? part.income : part.spending
-      if (num(amount) === 0) continue
-      groupTotals.set(part.key, addDecimal(groupTotals.get(part.key) ?? '0', amount))
-    }
-  }
+  const groupTotals = trendGroupTotals(summary, side)
   const ranked = new Map(groups.rows.map((row) => [row.groupKey, row]))
   const fromSummary = new Map(summary.groups.map((group) => [group.key, group]))
   const complete = sideComplete(summary, side)
