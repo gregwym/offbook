@@ -298,3 +298,64 @@ func TestHouseholdReports_MissingRateIsPartialWithoutCurrencyDetail(t *testing.T
 		}
 	}
 }
+
+func TestHouseholdReports_HistoryFollowsSharingOnOneConnection(t *testing.T) {
+	a := newApp(t)
+	db := a.db
+	owner, reader := seedUser(t, db, "history-owner"), seedUser(t, db, "history-reader")
+	a.family(t, owner, reader)
+	shared := seedAccount(t, db, owner, "Shared portfolio")
+	other := seedAccount(t, db, owner, "Other portfolio")
+	for _, acct := range []*model.Account{shared, other} {
+		if err := db.Model(acct).Updates(map[string]any{
+			"account_type": "investment", "plaid_item_id": fmt.Sprintf("history-%d", owner),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.share(t, shared, model.VisibilityBalanceAndTxns)
+	usd := testutil.LookupUSDAssetID(t, db)
+	early := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	later := early.AddDate(0, 1, 0)
+	report := &model.AccountBalanceObservation{
+		UserID: owner, AccountID: shared.ID, AssetID: usd, Source: "plaid", AsOf: later, ObservedQuantity: decimal.NewFromInt(100),
+	}
+	create(t, db, report)
+	t.Cleanup(func() { db.Delete(report) })
+	opening := &model.Transaction{
+		UserID: owner, AccountID: shared.ID, AssetID: usd, TransactionDate: later, Amount: report.ObservedQuantity,
+		Kind: model.KindOpeningBalance, Source: "system", CausedByObservationID: &report.ID,
+	}
+	activity := &model.Transaction{
+		UserID: owner, AccountID: other.ID, AssetID: usd, TransactionDate: early, Amount: decimal.NewFromInt(10),
+		Kind: model.KindFlow, Source: "plaid",
+	}
+	for _, tx := range []*model.Transaction{opening, activity} {
+		create(t, db, tx)
+		t.Cleanup(func() { db.Unscoped().Delete(tx) })
+	}
+
+	q := service.ReportQuery{From: early, To: later.AddDate(0, 1, 0), Every: service.EveryMonth}
+	for _, step := range []struct {
+		visibility string
+		want       time.Time
+	}{
+		{model.VisibilityPrivate, later},
+		{model.VisibilityBalanceAndTxns, early},
+		{model.VisibilityBalanceOnly, later},
+	} {
+		t.Run(step.visibility, func(t *testing.T) {
+			a.share(t, other, step.visibility)
+			sum, err := a.reports.ReportsSummary(t.Context(), householdBook(t, a, reader), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sum.HistoryFrom == nil {
+				t.Fatal("missing history_from for the shared opening")
+			}
+			if want := step.want.Format(time.DateOnly); *sum.HistoryFrom != want {
+				t.Errorf("history_from = %s, want %s", *sum.HistoryFrom, want)
+			}
+		})
+	}
+}

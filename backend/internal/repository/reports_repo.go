@@ -189,14 +189,15 @@ func (r *DashboardRepository) ReportFlowsFrom(ctx context.Context, book Book) (*
 }
 
 // ReportHistoryFrom is the first day of the book's ledger that Reports may
-// show, or nil when there is none. It reads only the book's flow accounts and
-// leaves hidden rows out, also when they were the earliest of a connection.
+// show, or nil when there is none. An opening can only move back to another
+// visible entry, already in this minimum. Looking up the whole connection
+// would let accounts outside the book determine the date.
 func (r *DashboardRepository) ReportHistoryFrom(ctx context.Context, book Book) (*time.Time, error) {
 	condition, value := book.Flows.where("t.user_id", "t.account_id")
 	var date sql.NullTime
 	err := r.db.WithContext(ctx).Raw(
-		`SELECT MIN(`+ledgerDaySQL+`) FROM transactions t `+openingDaysJoinSQL(" AND t.hidden_at IS NULL")+
-			` WHERE t.deleted_at IS NULL AND t.hidden_at IS NULL AND `+condition, value).Row().Scan(&date)
+		`SELECT MIN(t.transaction_date) FROM transactions t
+		 WHERE t.deleted_at IS NULL AND t.hidden_at IS NULL AND `+condition, value).Row().Scan(&date)
 	if err != nil || !date.Valid {
 		return nil, err
 	}

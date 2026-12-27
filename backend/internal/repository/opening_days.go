@@ -21,11 +21,7 @@ import (
 // only accounts like it say so. A holding that is first reported
 // later without any trade did arrive later, and keeps its day, as does an
 // opening the owner set.
-// openingDaysSQL builds the day each opening counts from. extraHistory is an
-// optional condition (starting with AND) on the transactions that make up a
-// connection's history.
-func openingDaysSQL(extraHistory string) string {
-	return `SELECT o.id, LEAST(o.transaction_date, CASE WHEN a.is_active THEN history.shown_day ELSE history.day END) AS counts_from
+const openingDaysSQL = `SELECT o.id, LEAST(o.transaction_date, CASE WHEN a.is_active THEN history.shown_day ELSE history.day END) AS counts_from
  FROM transactions o
  JOIN accounts a ON a.id=o.account_id AND a.account_type IN ('investment','crypto')
  JOIN account_balance_observations report ON report.id=o.caused_by_observation_id AND report.source='plaid'
@@ -34,26 +30,21 @@ func openingDaysSQL(extraHistory string) string {
  JOIN (SELECT ` + connectionSQL + ` AS connection, MIN(t.transaction_date) AS day,
    MIN(t.transaction_date) FILTER (WHERE a.is_active) AS shown_day
    FROM transactions t JOIN accounts a ON a.id=t.account_id
-   WHERE t.deleted_at IS NULL` + extraHistory + ` AND t.source='plaid' AND a.account_type IN ('investment','crypto')
+   WHERE t.deleted_at IS NULL AND t.source='plaid' AND a.account_type IN ('investment','crypto')
    GROUP BY 1) history ON history.connection=` + connectionSQL + `
  WHERE o.deleted_at IS NULL AND o.kind='opening_balance' AND o.source='system' AND o.acknowledged_at IS NULL
    AND NOT (report.report_kind='holding' AND report.as_of >= connected.as_of + INTERVAL '1 day')`
-}
 
 // connectionSQL tells the connections of accounts `a` apart. An account that is
 // no longer linked stands alone.
 const connectionSQL = `COALESCE(a.plaid_item_id, 'account ' || a.id)`
 
 // ledgerDaySQL is the day a row `t` counts from in the history of its account,
-// with openingDaysJoin or openingDaysJoinSQL.
-const ledgerDaySQL = `COALESCE(began.counts_from, t.transaction_date)`
-
-// openingDaysJoin is the opening-day join for the ledger as a whole.
-var openingDaysJoin = openingDaysJoinSQL("")
-
-func openingDaysJoinSQL(extraHistory string) string {
-	return `LEFT JOIN (` + openingDaysSQL(extraHistory) + `) began ON began.id = t.id`
-}
+// with openingDaysJoin.
+const (
+	openingDaysJoin = `LEFT JOIN (` + openingDaysSQL + `) began ON began.id = t.id`
+	ledgerDaySQL    = `COALESCE(began.counts_from, t.transaction_date)`
+)
 
 // Opening is what an account already held of one asset on the first day the
 // ledger knows about.
