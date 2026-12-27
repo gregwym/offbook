@@ -87,7 +87,11 @@ test('the days, the row and a closed notice survive the way back, and the househ
   await card.getByRole('button', { name: 'Spending details' }).click()
   await expect(sheet.getByRole('listitem')).toHaveCount(1)
   await expect(sheet.getByRole('listitem')).toContainText('$41.00')
-  await expect(sheet.getByRole('link')).toHaveCount(0)
+  // The only link is the Reports entry; no row opens a member's transactions.
+  await expect(sheet.getByRole('link')).toHaveCount(1)
+  await expect(sheet.getByRole('link', { name: 'Reports' })).toHaveAttribute(
+    'href', '/h/reports?period=6m&tab=spending&group_by=category&book=household',
+  )
   await expect(page.locator('body')).not.toContainText('Context own')
   await expect(notice).toHaveCount(0)
 })
