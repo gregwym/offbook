@@ -87,6 +87,9 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 		if len(options.Categories) != 3 || options.Currency != "USD" {
 			t.Errorf("shared options = %+v, want three shared categories", options)
 		}
+		if options.HistoryFrom == nil || *options.HistoryFrom != "2026-12-01" || options.FlowsFrom == nil || *options.FlowsFrom != "2026-12-01" {
+			t.Errorf("shared options coverage = %v / %v, want 2026-12-01", options.HistoryFrom, options.FlowsFrom)
+		}
 		keys := map[string]bool{}
 		for _, c := range options.Categories {
 			keys[c.Key] = true

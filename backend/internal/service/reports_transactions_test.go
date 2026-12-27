@@ -620,6 +620,9 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 	if options.Currency != "USD" {
 		t.Errorf("currency = %q, want USD", options.Currency)
 	}
+	if options.HistoryFrom == nil || *options.HistoryFrom != "2026-05-06" || options.FlowsFrom == nil || *options.FlowsFrom != "2026-05-06" {
+		t.Errorf("personal coverage = %v / %v, want 2026-05-06", options.HistoryFrom, options.FlowsFrom)
+	}
 	var accountIDs []int64
 	for _, a := range options.Accounts {
 		accountIDs = append(accountIDs, a.ID)
@@ -691,10 +694,10 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(empty.Categories) != 0 || len(empty.Accounts) != 0 || len(empty.Merchants) != 0 || len(empty.Tags) != 0 {
+	if len(empty.Categories) != 0 || len(empty.Accounts) != 0 || len(empty.Merchants) != 0 || len(empty.Tags) != 0 || empty.HistoryFrom != nil || empty.FlowsFrom != nil {
 		t.Errorf("empty options = %+v", empty)
 	}
-	// A shared book carries categories only.
+	// A shared book carries categories and shared coverage only.
 	shared := repository.Book{CurrencyOf: userID, Flows: repository.Accounts(checkingID, second.ID), Shared: true}
 	sharedOptions, err := dash.ReportsOptions(ctx, shared)
 	if err != nil {
@@ -705,5 +708,18 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 	}
 	if len(sharedOptions.Categories) != 4 {
 		t.Errorf("shared category options = %+v, want the 4 visible categories", sharedOptions.Categories)
+	}
+	if sharedOptions.HistoryFrom == nil || *sharedOptions.HistoryFrom != "2026-05-06" || sharedOptions.FlowsFrom == nil || *sharedOptions.FlowsFrom != "2026-05-06" {
+		t.Errorf("shared coverage = %v / %v, want 2026-05-06", sharedOptions.HistoryFrom, sharedOptions.FlowsFrom)
+	}
+	// Shared coverage follows the shared accounts only: another user's rows
+	// and hidden rows cannot move it.
+	onlySharedBook := repository.Book{CurrencyOf: userID, Flows: repository.Accounts(checkingID), Shared: true}
+	onlyShared, err := dash.ReportsOptions(ctx, onlySharedBook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onlyShared.HistoryFrom == nil || *onlyShared.HistoryFrom != "2026-05-06" || onlyShared.FlowsFrom == nil || *onlyShared.FlowsFrom != "2026-05-06" {
+		t.Errorf("single shared account coverage = %v / %v, want 2026-05-06", onlyShared.HistoryFrom, onlyShared.FlowsFrom)
 	}
 }

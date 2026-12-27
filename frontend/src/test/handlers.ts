@@ -63,6 +63,22 @@ export const handlers = [
   http.get(`${API}/changes/runs`, () => HttpResponse.json({ data: [], total: 0 })),
 
   // Reports; the household's are the same routes with ?scope=household
+  http.get(`${API}/reports/options`, ({ request }) => {
+    const scope = new URL(request.url).searchParams.get('scope')
+    return item(scope === 'household'
+      ? { ...fx.reportOptions, accounts: undefined, merchants: undefined, tags: undefined }
+      : fx.reportOptions)
+  }),
+  http.get(`${API}/reports/summary`, ({ request }) => {
+    const query = new URL(request.url).searchParams
+    return item({
+      ...fx.reportSummary,
+      from: query.get('from') ?? fx.reportSummary.from,
+      to: query.get('to') ?? fx.reportSummary.to,
+      every: query.get('interval') ?? fx.reportSummary.every,
+      group_by: query.get('group_by') ?? fx.reportSummary.group_by,
+    })
+  }),
   http.get(`${API}/dashboard/accounts`, () => list(fx.accountBalances)),
   http.get(`${API}/dashboard/account-changes`, () => list(fx.accountChanges)),
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),
