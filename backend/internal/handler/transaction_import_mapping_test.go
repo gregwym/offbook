@@ -58,8 +58,8 @@ const mappingAmbiguousDateCSV = `When,What,Amount
 `
 
 const mappingBankWithIdentifiersCSV = `Account Number,Booked,Particulars,Money Paid,Money Got,Contact,Memo,Credit Card Number,Debit Card Number
-1234567890,25/12/2026,Coffee,6.40,,alice@example.com,Paid from acct 9876543210,4111111111111111,5555555555554444
-0987654321,03/01/2027,Salary,,2500.00,bob@example.com,Ref 555-123-4567,4111111111111111,5555555555554444
+1234567890,25/12/2026,Coffee,6.40,,alice@example.com,Paid from acct 9876543210.,4111111111111111,5555555555554444
+0987654321,03/01/2027,Salary,,2500.00,bob@example.com,"Acct:8765432109, Ref 555-123-4567",4111111111111111,5555555555554444
 `
 
 // mappingProvider is a synthetic OpenAI-compatible receiver. It records the
@@ -744,7 +744,7 @@ func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testi
 	sent := provider.allBodies()[0]
 	for _, leaked := range []string{
 		"1234567890", "0987654321", "alice@example.com", "bob@example.com",
-		"9876543210", "555-123-4567", "Account Number", "Contact",
+		"9876543210", "8765432109", "555-123-4567", "Account Number", "Contact",
 		"Credit Card Number", "Debit Card Number", "4111111111111111", "5555555555554444",
 	} {
 		if strings.Contains(sent, leaked) {
@@ -766,7 +766,8 @@ func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testi
 		t.Errorf("rows = %+v", got.Rows)
 	}
 	// The owner's own preview still shows the original local sample values.
-	if len(got.Samples) != 2 || got.Samples[0].Values[0] != "1234567890" || got.Samples[0].Values[5] != "alice@example.com" {
+	if len(got.Samples) != 2 || got.Samples[0].Values[0] != "1234567890" || got.Samples[0].Values[5] != "alice@example.com" ||
+		got.Samples[0].Values[6] != "Paid from acct 9876543210." || got.Samples[1].Values[6] != "Acct:8765432109, Ref 555-123-4567" {
 		t.Errorf("preview samples = %+v", got.Samples)
 	}
 	var audit model.IngestionJob

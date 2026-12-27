@@ -117,6 +117,12 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	proposesSplit := strings.TrimSpace(p.Debit) != "" || strings.TrimSpace(p.Credit) != ""
 	proposedBalance := find(p.Balance)
 	balanceAvailable := proposedBalance >= 0 && !used[proposedBalance]
+	order := 0
+	if i := find(accepted.Date); i >= 0 {
+		first, _ := parseDateLayout(field(records[0].fields, i), accepted.DateFormat)
+		last, _ := parseDateLayout(field(records[len(records)-1].fields, i), accepted.DateFormat)
+		order = first.Compare(last)
+	}
 	cashColumn := func(i int) bool {
 		if i < 0 || used[i] || i == proposedBalance {
 			return false
@@ -124,7 +130,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		// A positive unit price passes the sign check on a sell-only statement.
 		h := normalizeSampleHeader(header[i])
 		return !containsHeaderWord(h, "price") && !slices.Contains(holdingUnits, h) &&
-			!isBalanceHeader(header[i]) && !looksLikeRunningBalance(records, i, header, used)
+			!isBalanceHeader(header[i]) && !looksLikeRunningBalance(records, i, header, used, order)
 	}
 	reconciles := func(values []decimal.Decimal, flip bool) bool {
 		if !balanceAvailable {
@@ -133,12 +139,6 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		balances, ok := decimalColumn(records, proposedBalance)
 		if !ok {
 			return false
-		}
-		order := 0
-		if i := find(accepted.Date); i >= 0 {
-			first, _ := parseDateLayout(field(records[0].fields, i), accepted.DateFormat)
-			last, _ := parseDateLayout(field(records[len(records)-1].fields, i), accepted.DateFormat)
-			order = first.Compare(last)
 		}
 		return runningBalanceMatches(balances, values, order, func(delta, amount decimal.Decimal) bool {
 			if flip {
@@ -291,7 +291,7 @@ func signedSplitColumn(records []csvRecord, debitCol, creditCol int) ([]decimal.
 // looksLikeRunningBalance reports whether col's consecutive differences match
 // another numeric column or a separate money-out/money-in pair row by row.
 // Such a column is a running balance, never the Amount of a transaction.
-func looksLikeRunningBalance(records []csvRecord, col int, header []string, used map[int]bool) bool {
+func looksLikeRunningBalance(records []csvRecord, col int, header []string, used map[int]bool, order int) bool {
 	values, ok := decimalColumn(records, col)
 	if !ok || len(values) < 2 {
 		return false
@@ -301,7 +301,7 @@ func looksLikeRunningBalance(records []csvRecord, col int, header []string, used
 	}
 	matches := func(candidate []decimal.Decimal) bool {
 		// Before mapping, the source may give unsigned amounts.
-		return runningBalanceMatches(values, candidate, 0, func(delta, amount decimal.Decimal) bool {
+		return runningBalanceMatches(values, candidate, order, func(delta, amount decimal.Decimal) bool {
 			return delta.Abs().Equal(amount.Abs())
 		})
 	}

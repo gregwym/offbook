@@ -344,6 +344,13 @@ func TestRedactCSVSamplesDropsIdentifiersAndKeepsMappingValues(t *testing.T) {
 	}
 }
 
+func TestRedactCSVSamples_TrailingPeriodDoesNotIdentifyMoney(t *testing.T) {
+	_, rows := RedactCSVSamples([]string{"Memo", "Flow", "When"}, [][]string{{"9876543210.", "12345678.90", "2026-12-15"}})
+	if !slices.Equal(rows[0], []string{"[redacted].", "12345678.90", "2026-12-15"}) {
+		t.Fatalf("redacted samples = %v", rows)
+	}
+}
+
 func TestApplyMappingProposal_RejectsRunningBalanceAsAmount(t *testing.T) {
 	file := "When,What,Amount,Balance\n2026-12-01,Coffee,-5.00,1000.00\n2026-12-02,Salary,2000.00,3000.00\n2026-12-03,Rent,-1500.00,1500.00\n"
 	for _, proposal := range []MappingProposal{
@@ -493,6 +500,25 @@ func TestApplyMappingProposal_BalanceOrder(t *testing.T) {
 			s, err = ApplyMappingProposal(file, p)
 			if err != nil || s.Result != nil || s.Mapping.Amount != "" {
 				t.Errorf("wrong sign accepted: %+v, %v", s, err)
+			}
+		})
+	}
+}
+
+func TestApplyMappingProposal_FlowDifferenceMatchesOlderBalance(t *testing.T) {
+	const older = "2026-12-01,Refund,10,20\n"
+	const newer = "2026-12-02,Deposit,30,50\n"
+	for _, tc := range []struct{ name, rows, firstAmount string }{
+		{"oldest first", older + newer, "10"},
+		{"newest first", newer + older, "30"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := []byte("When,What,Flow,Ledger Total\n" + tc.rows)
+			p := MappingProposal{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Flow", Balance: "Ledger Total"}
+			s, err := ApplyMappingProposal(file, p)
+			if err != nil || s.Result == nil || s.Mapping.Amount != p.Amount || s.Mapping.Balance != p.Balance ||
+				len(s.Result.Rows) != 2 || s.Result.Rows[0].Amount.String() != tc.firstAmount {
+				t.Fatalf("expected the two cash flows in file order, got %+v, %v", s, err)
 			}
 		})
 	}

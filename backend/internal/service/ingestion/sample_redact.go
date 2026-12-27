@@ -11,6 +11,7 @@ import (
 const redactedSample = "[redacted]"
 
 var sampleEmailRE = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+var sampleIdentifierRE = regexp.MustCompile(`[0-9]([ -]?[0-9]){7,}`)
 
 // RedactCSVSamples prepares the column headings and first sample rows for an
 // AI column-mapping request. Columns that hold account/card identifiers,
@@ -103,7 +104,7 @@ func looksLikeFormattedMoney(s string) bool {
 	if _, err := parseAmount(s); err != nil {
 		return false
 	}
-	return strings.ContainsAny(s, ".,$€£()")
+	return strings.ContainsAny(strings.TrimSuffix(s, "."), ".,$€£()")
 }
 
 func redactSampleValue(value string) string {
@@ -115,51 +116,5 @@ func redactSampleValue(value string) string {
 		return value
 	}
 	out := sampleEmailRE.ReplaceAllString(value, redactedSample)
-	return redactLongDigitRuns(out)
-}
-
-func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
-
-func redactLongDigitRuns(s string) string {
-	var b strings.Builder
-	i := 0
-	for i < len(s) {
-		if !isASCIIDigit(s[i]) {
-			b.WriteByte(s[i])
-			i++
-			continue
-		}
-		start := i
-		digits := 1
-		i++
-		for i < len(s) {
-			if isASCIIDigit(s[i]) {
-				digits++
-				i++
-				continue
-			}
-			if (s[i] == ' ' || s[i] == '-') && i+1 < len(s) && isASCIIDigit(s[i+1]) {
-				i++
-				continue
-			}
-			break
-		}
-		token := s[start:i]
-		next := byte(0)
-		if i < len(s) {
-			next = s[i]
-		}
-		prev := byte(0)
-		if start > 0 {
-			prev = s[start-1]
-		}
-		punctuated := next == '.' || next == ',' || next == '/' || next == ':' ||
-			prev == '.' || prev == ',' || prev == '/' || prev == ':'
-		if digits >= 8 && !punctuated && !looksLikeDateValue(strings.TrimSpace(token)) {
-			b.WriteString(redactedSample)
-		} else {
-			b.WriteString(token)
-		}
-	}
-	return b.String()
+	return sampleIdentifierRE.ReplaceAllString(out, redactedSample)
 }
