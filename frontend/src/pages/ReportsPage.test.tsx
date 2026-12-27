@@ -1002,7 +1002,7 @@ describe('ReportsPage Spending and Income charts', () => {
       ],
       missing: [{ currency: 'EUR', income: '0', spending: '68', count: 1 }],
     }))
-    renderPage(<ReportsPage />, '/?tab=spending')
+    const first = renderPage(<ReportsPage />, '/?tab=spending')
     const report = await screen.findByRole('region', { name: 'Spending report' })
     expect(screen.getByText('Partial')).toBeVisible()
     expect(screen.getByText('No exchange rate for 1 transaction.')).toBeVisible()
@@ -1018,6 +1018,14 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(details).not.toHaveTextContent('Tap to inspect')
     expect(within(report).queryByText(/%/)).toBeNull()
     expect(within(report).getByRole('button', { name: 'Groceries $3,000.00 in spending' })).toBeVisible()
+    first.unmount()
+
+    renderPage(<ReportsPage />, '/?tab=spending&spending_chart=treemap')
+    const treemapReport = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(treemapReport).getByText('Shares need all exchange rates. Showing signed amounts instead.')).toBeVisible()
+    expect(within(treemapReport).queryByRole('group', { name: 'Spending treemap' })).toBeNull()
+    expect(within(treemapReport).queryByText(/%/)).toBeNull()
+    expect(within(treemapReport).getByRole('button', { name: 'Groceries $3,000.00 in spending' })).toBeVisible()
   })
 
   it('remembers Donut, Rank, Trend and Treemap independently for Spending and Income', async () => {
