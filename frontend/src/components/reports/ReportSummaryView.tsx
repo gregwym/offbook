@@ -2,9 +2,10 @@ import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { PartialBadge } from '../PartialBadge'
 import { num } from '../../lib/money'
-import { breakdownRows, groupByLabel, type ReportTab } from '../../lib/reports'
-import type { ReportSummary } from '../../types/reports'
+import { breakdownRows, groupByLabel, type ReportChart, type ReportTab } from '../../lib/reports'
+import type { ReportOptions, ReportSummary } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
+import { CashFlowReport } from './CashFlowReport'
 
 const TAB_TITLE: Record<ReportTab, string> = { 'cash-flow': 'Cash flow', spending: 'Spending', income: 'Income' }
 const TAB_EMPTY: Record<ReportTab, string> = { 'cash-flow': 'transactions', spending: 'spending', income: 'income' }
@@ -13,12 +14,16 @@ const TAB_EMPTY: Record<ReportTab, string> = { 'cash-flow': 'transactions', spen
 // status, the group breakdown for the current tab, coverage and the distinct
 // empty states. Charts and drill-down build on this same summary in later
 // batches.
-export function ReportSummaryView({ scope, report, tab, hasFilters, onClearFilters }: {
+export function ReportSummaryView({ scope, report, tab, options, chart, hasFilters, onClearFilters, onChartChange, onExploreTab }: {
   scope: Scope
   report: ReportSummary
   tab: ReportTab
+  options: ReportOptions | null
+  chart: ReportChart
   hasFilters: boolean
   onClearFilters: () => void
+  onChartChange: (chart: ReportChart) => void
+  onExploreTab: (tab: ReportTab) => void
 }) {
   const personal = scope !== SCOPE_HOUSEHOLD
   const missing = report.missing ?? []
@@ -93,6 +98,20 @@ export function ReportSummaryView({ scope, report, tab, hasFilters, onClearFilte
           <CoverageNotes report={report} />
           {hasFilters && <button type="button" className="btn mt-4" onClick={onClearFilters}>Clear filters</button>}
         </section>
+      ) : cashFlow ? (
+        <>
+          <CashFlowReport
+            scope={scope}
+            report={report}
+            options={options}
+            chart={chart}
+            onChartChange={onChartChange}
+            onExploreTab={onExploreTab}
+            hasFilters={hasFilters}
+            onClearFilters={onClearFilters}
+          />
+          <CoverageNotes report={report} />
+        </>
       ) : (
         <>
           <dl aria-label="Report totals" className="mt-4 grid grid-cols-3 gap-3 border-b border-line pb-4">

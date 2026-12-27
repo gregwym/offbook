@@ -15,6 +15,7 @@ import {
   scopedReportParams,
   summaryRequestParams,
   withReportScope,
+  writeReportChart,
   writeReportFilters,
   writeReportGroupBy,
   writeReportInterval,
@@ -23,9 +24,10 @@ import {
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL } from '../types/scope'
 
 describe('Reports view in the address', () => {
-  it('round-trips tab, grouping, interval and filters', () => {
+  it('round-trips tab, chart, grouping, interval and filters', () => {
     let params = new URLSearchParams('period=1y')
     params = writeReportTab(params, 'spending')
+    params = writeReportChart(params, 'rank', 'spending')
     params = writeReportGroupBy(params, 'merchant')
     params = writeReportInterval(params, 'week')
     params = writeReportFilters(params, {
@@ -37,6 +39,7 @@ describe('Reports view in the address', () => {
     const view = readReportView(params, SCOPE_PERSONAL)
     expect(view).toEqual({
       tab: 'spending',
+      chart: 'rank',
       groupBy: 'merchant',
       interval: 'week',
       filters: { accounts: [1, 2], categories: ['category:1', 'category:none'], merchant: 'Nori House', tag: 'trip' },
@@ -49,13 +52,24 @@ describe('Reports view in the address', () => {
   })
 
   it('falls back to safe defaults for unknown values and keeps a trailing merchant space', () => {
-    const view = readReportView(new URLSearchParams('tab=nope&group_by=tag&interval=hour&merchant=Space+Shop+'), SCOPE_PERSONAL)
+    const view = readReportView(new URLSearchParams('tab=nope&chart=donut&group_by=tag&interval=hour&merchant=Space+Shop+'), SCOPE_PERSONAL)
     expect(view).toEqual({
       tab: 'cash-flow',
+      chart: 'sankey',
       groupBy: 'category',
       interval: 'auto',
       filters: { accounts: [], categories: [], merchant: 'Space Shop ', tag: '' },
     })
+    expect(readReportView(new URLSearchParams('chart=trend'), SCOPE_PERSONAL).chart).toBe('trend')
+    expect(readReportView(new URLSearchParams('chart=trend'), SCOPE_HOUSEHOLD).chart).toBe('trend')
+    // A chart belongs to its tab: switching tabs drops the old one.
+    let params = writeReportChart(new URLSearchParams(''), 'trend', 'cash-flow')
+    expect(params.get('chart')).toBe('trend')
+    params = writeReportTab(params, 'spending')
+    expect(params.get('chart')).toBeNull()
+    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('donut')
+    expect(writeReportChart(new URLSearchParams('chart=trend'), 'donut', 'spending').get('chart')).toBeNull()
+    expect(writeReportChart(new URLSearchParams(''), 'sankey', 'cash-flow').get('chart')).toBeNull()
   })
 
   it('household ignores personal grouping and filters and sends categories only', () => {

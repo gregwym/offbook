@@ -1,0 +1,314 @@
+import { type ReactNode, useState } from 'react'
+import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
+import { AmountDisplay } from '../AmountDisplay'
+import { ModalShell } from '../ModalShell'
+import { moneyText, num } from '../../lib/money'
+import { groupByLabel, TAB_CHARTS, type ReportChart, type ReportTab } from '../../lib/reports'
+import {
+  cashFlowSankey,
+  cashFlowSideGroups,
+  cashFlowStats,
+  cashFlowTrend,
+  reportPartial,
+  type CashFlowSelection,
+} from '../../lib/reportsCashFlow'
+import type { ReportOptions, ReportSummary } from '../../types/reports'
+import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
+import { CashFlowSankeyChart, CashFlowTrendChart } from './CashFlowCharts'
+
+// CashFlowReport is the Cash Flow tab of Reports: totals, Savings rate when
+// the book allows it, the Sankey and Trend charts with selection, and the
+// Income/Spending side lists. Nothing here opens transactions or writes data;
+// drill-down builds on the same selection in a later batch.
+export function CashFlowReport({ scope, report, options, chart, onChartChange, onExploreTab, hasFilters, onClearFilters }: {
+  scope: Scope
+  report: ReportSummary
+  options: ReportOptions | null
+  chart: ReportChart
+  onChartChange: (chart: ReportChart) => void
+  onExploreTab: (tab: ReportTab) => void
+  hasFilters: boolean
+  onClearFilters: () => void
+}) {
+  const personal = scope !== SCOPE_HOUSEHOLD
+  const currency = report.currency
+  const partial = reportPartial(report)
+  const stats = cashFlowStats(report, personal, hasFilters)
+  const sankey = cashFlowSankey(report, options)
+  const trend = cashFlowTrend(report)
+  const incomeRows = cashFlowSideGroups(report, 'income', options)
+  const spendingRows = cashFlowSideGroups(report, 'spending', options)
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [listOpen, setListOpen] = useState(false)
+  const [methodOpen, setMethodOpen] = useState(false)
+
+  const whole: CashFlowSelection = {
+    key: 'whole',
+    name: personal ? 'Net' : 'Shared net',
+    amount: report.net,
+    showPlus: true,
+    kind: 'whole',
+    count: report.count,
+    partial,
+  }
+  const choices = new Map<string, CashFlowSelection>()
+  for (const node of [...sankey.left, ...sankey.right]) choices.set(node.key, node.selection)
+  for (const bucket of trend.buckets) {
+    choices.set(bucket.selection.key, bucket.selection)
+    for (const part of bucket.parts) choices.set(part.key, part.selection)
+  }
+  for (const row of [...incomeRows, ...spendingRows]) choices.set(row.key, row.selection)
+  const selected = selectedKey ? choices.get(selectedKey) ?? null : null
+  const shown = selected ?? whole
+  const periodBuckets = trend.buckets.filter((bucket) => bucket.hasData)
+  const unfiled = report.groups.find((group) => group.key === 'category:none')
+  const unfiledIncome = unfiled && num(unfiled.income) > 0 ? unfiled.income : null
+  const netClass = num(report.net) < 0 ? 'text-loss' : num(report.net) > 0 ? 'text-gain' : ''
+  const showSavings = stats.savingsRate != null
+  const subtitle = selectionSubtitle(shown, personal)
+
+  return (
+    <div className={selected ? 'max-md:pb-24' : ''}>
+      {personal && hasFilters && (
+        <p className="note mt-3">
+          Filtered cash flow · Savings rate needs the full book.{' '}
+          <button type="button" className="link text-xs" onClick={onClearFilters}>Clear filters</button>
+        </p>
+      )}
+      {personal && unfiledIncome && (
+        <p className="note mt-3">
+          Income includes <AmountDisplay amount={unfiledIncome} currency={currency} /> in uncategorized deposits. A transfer could overstate your savings.
+        </p>
+      )}
+
+      <section
+        aria-label="Cash flow report"
+        className="card mt-4"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && selected) {
+            event.stopPropagation()
+            setSelectedKey(null)
+          }
+        }}
+      >
+        <dl
+          aria-label="Report totals"
+          className={`grid divide-x divide-line border-b border-line px-4 py-4 md:px-6 md:py-5 ${
+            showSavings ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          <Stat label={stats.incomeLabel} color="var(--color-income)">
+            <AmountDisplay amount={stats.income} currency={currency} />
+          </Stat>
+          <Stat label={stats.spendingLabel} color="var(--color-chart)">
+            <AmountDisplay amount={stats.spending} currency={currency} />
+          </Stat>
+          <Stat label={stats.netLabel} className={netClass}>
+            <AmountDisplay amount={stats.net} currency={currency} showPlus />
+          </Stat>
+          {showSavings && (
+            <Stat label="Savings rate" className={netClass}>{stats.savingsRate}</Stat>
+          )}
+        </dl>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 md:px-6 md:pt-5">
+          <div role="group" aria-label="Cash flow chart" className="inline-flex items-center gap-0.5 rounded-xl bg-muted p-1">
+            {TAB_CHARTS['cash-flow'].map((option) => {
+              const active = chart === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    if (active) return
+                    setSelectedKey(null)
+                    setListOpen(false)
+                    onChartChange(option.value)
+                  }}
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    active ? 'bg-surface text-accent shadow-card' : 'text-sub hover:text-ink'
+                  }`}
+                >
+                  {option.value === 'trend' && <ChartColumnIncreasing size={14} aria-hidden="true" />}
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+          {personal && chart === 'trend' ? (
+            <span className="text-xs text-sub">Income vs. spending</span>
+          ) : null}
+        </div>
+
+        <div className="px-4 pb-3 pt-2 md:px-6 md:pb-4">
+          {chart === 'trend' ? (
+            <>
+              <CashFlowTrendChart
+                trend={trend}
+                every={report.every}
+                selectedKey={selected?.key ?? null}
+                onSelect={(choice) => setSelectedKey(choice.key)}
+                currency={currency}
+              />
+              {periodBuckets.length > 0 && (
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  onClick={() => setListOpen(true)}
+                  className="mt-2 flex min-h-10 w-full items-center justify-between gap-2 rounded-lg py-2 text-left text-xs font-medium text-accent"
+                >
+                  Choose a period from the list <ChevronDown size={15} aria-hidden="true" />
+                </button>
+              )}
+            </>
+          ) : (
+            <CashFlowSankeyChart
+              sankey={sankey}
+              selectedKey={selected?.key ?? null}
+              onSelect={(choice) => setSelectedKey(choice.key)}
+              currency={currency}
+            />
+          )}
+
+          <div
+            aria-label="Selection details"
+            aria-live="polite"
+            className={`mt-2 flex min-h-14 items-center gap-2 rounded-xl bg-muted px-3.5 py-3 ${
+              selected
+                ? 'max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-md:z-30 max-md:rounded-none max-md:bg-tint max-md:px-4 max-md:shadow-float'
+                : ''
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[0.8125rem] md:text-sm">
+                <b className="font-semibold text-ink">{shown.name}</b> · <AmountDisplay amount={shown.amount} currency={currency} showPlus={shown.showPlus} />
+              </div>
+              <div className="mt-0.5 text-xs text-sub">{subtitle}</div>
+            </div>
+            {selected && (
+              <button type="button" aria-label="Clear selection" className="icon-btn shrink-0" onClick={() => setSelectedKey(null)}>
+                <X size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-xs text-sub md:px-6">
+          <span>{currency} · {personal ? 'Transfers & trades excluded' : 'Shared transactions only'}</span>
+          <button type="button" className="link inline-flex items-center gap-1 text-xs" onClick={() => setMethodOpen(true)}>
+            <Info size={14} aria-hidden="true" /> How it adds up
+          </button>
+        </div>
+      </section>
+
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
+        {(['income', 'spending'] as const).map((side) => {
+          const title = side === 'income' ? 'Income' : 'Spending'
+          const rows = side === 'income' ? incomeRows : spendingRows
+          const max = Math.max(1, ...rows.map((row) => Math.abs(row.value)))
+          return (
+            <section key={side} aria-label={`${title} by ${groupByLabel(report.group_by).toLowerCase()}`} className="card card-pad">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="card-title">{title}</h2>
+                <button type="button" className="link inline-flex items-center gap-1 text-xs" onClick={() => onExploreTab(side)}>
+                  Explore <ChevronRight size={14} aria-hidden="true" />
+                </button>
+              </div>
+              {rows.length === 0 ? (
+                <p className="mt-3 text-sm text-sub">No matching amounts.</p>
+              ) : (
+                <ul className="mt-2">
+                  {rows.map((row) => {
+                    const active = selected?.key === row.key
+                    return (
+                      <li key={row.key} className="border-t border-line first:border-t-0">
+                        <button
+                          type="button"
+                          aria-pressed={active}
+                          aria-label={`${row.name} ${moneyText(row.amount, currency)} in ${title.toLowerCase()}`}
+                          onClick={() => setSelectedKey(row.selection.key)}
+                          className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left text-[0.8125rem] ${
+                            active ? 'bg-tint' : ''
+                          }`}
+                        >
+                          <span className="dot shrink-0" style={{ background: row.refund ? 'var(--color-loss)' : row.color }} aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate text-body">{row.name}</span>
+                          <span className="hidden h-2 w-[23%] shrink-0 overflow-hidden rounded-full bg-muted sm:block" aria-hidden="true">
+                            <span
+                              className="block h-full rounded-full"
+                              style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.abs(row.value) / max}%` }}
+                            />
+                          </span>
+                          <AmountDisplay amount={row.amount} currency={currency} className="min-w-16 text-right font-medium text-ink" />
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          )
+        })}
+      </div>
+
+      {listOpen && (
+        <ModalShell look="dialog" title="Choose a period" sub="Only periods with amounts · Cash Flow" onClose={() => setListOpen(false)} dismissable>
+          <ul className="sheet-body divide-y divide-line">
+            {periodBuckets.map((bucket) => (
+              <li key={bucket.key}>
+                <button
+                  type="button"
+                  className="flex min-h-12 w-full items-center justify-between gap-3 py-3 text-left text-sm"
+                  onClick={() => {
+                    setSelectedKey(bucket.selection.key)
+                    setListOpen(false)
+                  }}
+                >
+                  <span className="min-w-0 flex-1 text-body">{bucket.label}</span>
+                  <AmountDisplay amount={bucket.net} currency={currency} showPlus />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </ModalShell>
+      )}
+
+      {methodOpen && (
+        <ModalShell look="dialog" title="How it adds up" onClose={() => setMethodOpen(false)} dismissable>
+          <div className="sheet-body space-y-3 text-sm text-body">
+            <p><b className="font-semibold text-ink">Income</b> includes dividends. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
+            <p><b className="font-semibold text-ink">Spending</b> is purchases less refunds in the selected dates. A split contributes only its matching parts.</p>
+            <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
+            <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>
+            <p><b className="font-semibold text-ink">{currency}</b> uses the book’s exchange rate as of each transaction date. Missing rates are flagged.</p>
+            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Only accounts set to Balance + transactions contribute.'}</p>
+          </div>
+        </ModalShell>
+      )}
+    </div>
+  )
+}
+
+function Stat({ label, color, className = '', children }: { label: string; color?: string; className?: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 px-2 first:pl-0 md:px-5">
+      <dt className="flex items-center gap-1.5 text-[11px] text-sub md:text-xs">
+        {color && <span className="dot shrink-0" style={{ background: color }} aria-hidden="true" />}
+        {label}
+      </dt>
+      <dd className={`mt-0.5 text-lg font-semibold tracking-[-0.035em] text-ink md:text-2xl ${className}`}>{children}</dd>
+    </div>
+  )
+}
+
+function selectionSubtitle(selection: CashFlowSelection, personal: boolean): string {
+  if (!personal) return 'Shared accounts only · Summary'
+  const parts: string[] = []
+  if (selection.partial) parts.push('Partial')
+  if (selection.count != null) parts.push(`${selection.count} ${selection.count === 1 ? 'transaction' : 'transactions'}`)
+  if (selection.kind === 'whole' && !selection.partial) parts.push('Tap to inspect')
+  if (selection.kind === 'part' && selection.series) parts.push(`${selection.series === 'income' ? 'Income' : 'Spending'} for this period`)
+  if (selection.kind === 'bucket') parts.push('Net for this period')
+  return parts.join(' · ') || (selection.kind === 'whole' ? 'Tap to inspect' : 'Summary')
+}

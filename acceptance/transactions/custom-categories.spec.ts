@@ -61,7 +61,13 @@ test.describe('custom categories', () => {
 
     // The new category is in the Transactions picker straight away.
     await page.goto('/transactions')
+    // Both rows also match before the debounced search clears the selection.
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname === '/api/v1/transactions' && url.searchParams.get('search') === 'Catcafe'
+    })
     await page.getByLabel('Search').fill('Catcafe')
+    expect((await filtered).ok()).toBe(true)
     await expect(page.getByText('Catcafe Latte').filter({ visible: true }).first()).toBeVisible()
     await page.getByRole('button', { name: 'Select', exact: true }).click()
     await page.getByLabel('Select all transactions on this page').check()
