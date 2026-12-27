@@ -41,8 +41,13 @@ export async function expectReachable(locator) {
 // content (#561). A page-level scrollWidth check alone missed #470, #511,
 // #512 and #554, where a table or modal wrapper hid the overflow. Intentional
 // single-line ellipsis truncation and sr-only 1px boxes are not offenders.
+// It measures the page at rest: a sheet that still slides in holds an open
+// picker by its own corner instead of the screen's, so the picker sticks out.
 export async function clippedBoxes(page) {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
+    await Promise.allSettled(document.getAnimations()
+      .filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)
+      .map((a) => a.finished))
     const out = []
     const root = document.documentElement
     if (root.scrollWidth > root.clientWidth + 1) out.push(`page: scrollWidth ${root.scrollWidth} > ${root.clientWidth}`)
