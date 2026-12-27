@@ -47,10 +47,10 @@ test('pauses one connection and puts off the other until its delay has passed', 
   await expect(paused.getByText(/Your bank needs you to sign in again/)).toBeVisible()
 
   // One press pauses, from the keyboard.
-  await page.getByRole('button', { name: `Pause auto-sync ${PAUSE}` }).press('Enter')
+  await page.getByRole('button', { name: `Pause auto-sync for ${PAUSE}` }).press('Enter')
   await expect(paused.getByText('Paused', { exact: true })).toBeVisible()
   await expect(paused.getByText(/Last successful sync/)).toBeVisible()
-  await expect(page.getByRole('button', { name: `Resume auto-sync ${PAUSE}` })).toBeVisible()
+  await expect(page.getByRole('button', { name: `Resume auto-sync for ${PAUSE}` })).toBeVisible()
   await expect(delayed.getByText('Paused', { exact: true })).toHaveCount(0)
 
   // A failed save is not shown as done, and the same button tries again.
@@ -126,8 +126,8 @@ test('pauses one connection and puts off the other until its delay has passed', 
 
   // Resume keeps the other choice and brings the paused bank's reminder back.
   await page.goto('/settings/institutions')
-  await page.getByRole('button', { name: `Resume auto-sync ${PAUSE}` }).press('Space')
-  await expect(page.getByRole('button', { name: `Pause auto-sync ${PAUSE}` })).toBeVisible()
+  await page.getByRole('button', { name: `Resume auto-sync for ${PAUSE}` }).press('Space')
+  await expect(page.getByRole('button', { name: `Pause auto-sync for ${PAUSE}` })).toBeVisible()
   await expect(paused.getByText(/Your bank needs you to sign in again/)).toBeVisible()
   await expect(days).toHaveValue('7')
   await page.goto('/insights')

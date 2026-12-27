@@ -51,7 +51,7 @@ export function ConnectionPreferences({ item, label, onSave }: {
 
   return (
     <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 md:pl-13">
-      <button type="button" onClick={() => void save({ sync_paused: !paused })} disabled={saving} className="btn btn-sm" aria-label={`${paused ? 'Resume' : 'Pause'} auto-sync ${label}`}>
+      <button type="button" onClick={() => void save({ sync_paused: !paused })} disabled={saving} className="btn btn-sm" aria-label={`${paused ? 'Resume' : 'Pause'} auto-sync for ${label}`}>
         {paused ? <Play size={14} /> : <Pause size={14} />}
         {paused ? 'Resume' : 'Pause auto-sync'}
       </button>

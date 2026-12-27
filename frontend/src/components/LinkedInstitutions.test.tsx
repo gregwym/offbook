@@ -61,7 +61,7 @@ describe('LinkedInstitutions sync preferences', () => {
   it('pauses one connection in one click, keeps the last successful sync, and resumes', async () => {
     serve(item(1, 'Example Bank', { last_sync_status: 'reauth_required' }), item(2, 'Other Bank'))
     await show()
-    fireEvent.click(row('Example Bank').getByRole('button', { name: 'Pause auto-sync Example Bank' }))
+    fireEvent.click(row('Example Bank').getByRole('button', { name: 'Pause auto-sync for Example Bank' }))
     expect(await row('Example Bank').findByText('Paused')).toBeVisible()
     expect(writes).toEqual([{ id: 'item-1', body: { sync_paused: true } }])
     expect(row('Example Bank').getByText(/Last successful sync/)).toBeVisible()
@@ -70,7 +70,7 @@ describe('LinkedInstitutions sync preferences', () => {
     expect(row('Example Bank').getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
     expect(row('Other Bank').queryByText('Paused')).toBeNull()
 
-    fireEvent.click(row('Example Bank').getByRole('button', { name: 'Resume auto-sync Example Bank' }))
+    fireEvent.click(row('Example Bank').getByRole('button', { name: 'Resume auto-sync for Example Bank' }))
     await waitFor(() => expect(row('Example Bank').queryByText('Paused')).toBeNull())
     expect(writes[1]).toEqual({ id: 'item-1', body: { sync_paused: false } })
     expect(row('Example Bank').getByText(/Your bank needs you to sign in again/)).toBeVisible()
@@ -144,7 +144,7 @@ describe('LinkedInstitutions sync preferences', () => {
     )
     fireEvent.click(row('Example Bank').getByRole('button', { name: 'Sync Example Bank' }))
     await waitFor(() => expect(reads).toBe(1))
-    fireEvent.click(row('Example Bank').getByRole('button', { name: 'Pause auto-sync Example Bank' }))
+    fireEvent.click(row('Example Bank').getByRole('button', { name: 'Pause auto-sync for Example Bank' }))
     expect(await row('Example Bank').findByText('Paused')).toBeVisible()
     release()
     await waitFor(() => expect(row('Example Bank').getByRole('button', { name: 'Sync Example Bank' })).toBeEnabled())
