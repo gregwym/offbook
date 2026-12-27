@@ -119,6 +119,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	budgetHandler := handler.NewBudgetHandler(budgetSvc, books)
 	savingsGoalHandler := handler.NewSavingsGoalHandler(savingsGoalSvc, books)
 	dashboardHandler := handler.NewDashboardHandler(dashboardSvc, books)
+	reportsHandler := handler.NewReportsHandler(dashboardSvc, books)
 
 	plaidSourceSvc := plaidsvc.NewSourceService(gormDB)
 
@@ -183,6 +184,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		ruleHandler.Register(secured)
 		handler.NewOrganizeHandler(organizeSvc).Register(secured)
 		dashboardHandler.Register(secured)
+		reportsHandler.Register(secured)
 		priceHandler.Register(secured)
 		budgetHandler.Register(secured)
 		savingsGoalHandler.Register(secured)

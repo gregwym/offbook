@@ -55,6 +55,7 @@ func newApp(t *testing.T) *app {
 	a.api = a.router.Group("/api/v1")
 	books := handler.NewBooks(a.households.Book)
 	handler.NewDashboardHandler(a.reports, books).Register(a.api)
+	handler.NewReportsHandler(a.reports, books).Register(a.api)
 	handler.NewBudgetHandler(a.budgets, books).Register(a.api)
 	handler.NewSavingsGoalHandler(a.goals, books).Register(a.api)
 	handler.NewHouseholdHandler(a.households).Register(a.api)

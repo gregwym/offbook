@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -737,9 +738,13 @@ func TestReportsSummary_Validation(t *testing.T) {
 	bad := []service.ReportQuery{
 		{From: from, To: to, Every: ""},
 		{From: from, To: to, Every: "year"},
+		{From: from, To: to, Every: service.EveryTotal},
 		{From: from, To: to, Every: service.EveryMonth, GroupBy: "tag"},
 		{From: to, To: from, Every: service.EveryMonth},
 		{From: from, To: from, Every: service.EveryDay},
+		{From: time.Time{}, To: to, Every: service.EveryMonth},
+		{From: from, To: time.Time{}, Every: service.EveryMonth},
+		{From: time.Time{}, To: time.Time{}, Every: service.EveryDay},
 	}
 	for _, q := range bad {
 		_, err := dash.ReportsSummary(ctx, book, q)
@@ -830,6 +835,189 @@ func TestReportsSummary_ThreeYearsByDayKeepsRangeAndGranularity(t *testing.T) {
 		t.Errorf("Insights CashFlow accepted %d day buckets, want its existing cap kept", days)
 	} else if _, ok := errors.AsType[*service.InputError](err); !ok {
 		t.Errorf("Insights CashFlow err = %v, want InputError", err)
+	}
+}
+
+// TestReportsSummary_MissingDatesAreRejected checks that a missing day never
+// stands for the year 1, before any bucket or query work.
+func TestReportsSummary_MissingDatesAreRejected(t *testing.T) {
+	dash, userID, _, _ := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	to := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	from := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, q := range []service.ReportQuery{
+		{From: time.Time{}, To: to, Every: service.EveryQuarter},
+		{From: from, To: time.Time{}, Every: service.EveryQuarter},
+		{From: time.Time{}, To: time.Time{}, Every: service.EveryQuarter},
+		{From: time.Time{}, To: to, Every: service.EveryDay},
+	} {
+		if _, err := dash.ReportsSummary(ctx, book, q); err == nil {
+			t.Errorf("query %+v: accepted, want InputError", q)
+		} else if _, ok := errors.AsType[*service.InputError](err); !ok {
+			t.Errorf("query %+v: err = %v, want InputError", q, err)
+		}
+	}
+}
+
+// TestReportsSummary_CustomLongRangeDayFallsBackToWeek reproduces Custom
+// 2015-01-01 to 2026-12-31 chosen by Day: the response succeeds, keeps the
+// full range, reports the actual weekly interval, has no gap or overlap, and
+// matches a direct weekly query for totals, groups and trend. Shortening the
+// range lets Day be honored again.
+func TestReportsSummary_CustomLongRangeDayFallsBackToWeek(t *testing.T) {
+	dash, userID, checkingID, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	groceries := reportCategory(t, g, "Long Groceries", "long-groceries", "#6599ed")
+	salary := reportIncomeCategory(t, g, "Long Salary", "long-salary", "#20b59b")
+	from, to := time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	seed := func(date time.Time, category *int64, merchant, amount string) {
+		reportTxn(t, g, &model.Transaction{UserID: userID, AccountID: checkingID, CategoryID: category,
+			MerchantName: &merchant, Amount: decimal.RequireFromString(amount), TransactionDate: date})
+	}
+	seed(time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC), &salary.ID, "First Payroll", "2500")
+	seed(time.Date(2020, 6, 14, 0, 0, 0, 0, time.UTC), &groceries.ID, "Mid Market", "-150")
+	seed(time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), &groceries.ID, "New Year Shop", "-400")
+
+	sum, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryDay})
+	if err != nil {
+		t.Fatalf("Custom 2015..2026 by day: %v", err)
+	}
+	if sum.From != "2015-01-01" || sum.To != "2027-01-01" || sum.Every != service.EveryWeek {
+		t.Fatalf("Custom long range header = %s..%s every %s, want full range every week", sum.From, sum.To, sum.Every)
+	}
+	wantAmount(t, "long income", sum.Income, "2500")
+	wantAmount(t, "long spending", sum.Spending, "550")
+	wantAmount(t, "long net", sum.Net, "1950")
+	if sum.Count != 3 || len(sum.Groups) != 2 {
+		t.Errorf("long summary count %d groups %+v", sum.Count, sum.Groups)
+	}
+	if len(sum.Trend) == 0 || len(sum.Trend) > 4000 {
+		t.Fatalf("long trend has %d buckets, want 1..4000", len(sum.Trend))
+	}
+	if b := sum.Trend[0]; b.From != "2015-01-01" || b.To != "2015-01-04" {
+		t.Errorf("first week bucket = %s..%s, want the partial week 2015-01-01..2015-01-04", b.From, b.To)
+	}
+	if b := sum.Trend[len(sum.Trend)-1]; b.From != "2026-12-27" || b.To != "2027-01-01" {
+		t.Errorf("last week bucket = %s..%s, want the partial week 2026-12-27..2027-01-01", b.From, b.To)
+	}
+	trendIncome, trendSpending := decimal.Zero, decimal.Zero
+	for i, b := range sum.Trend {
+		if i > 0 && b.From != sum.Trend[i-1].To {
+			t.Errorf("week buckets %d and %d are not contiguous: %s then %s..%s", i-1, i, sum.Trend[i-1].To, b.From, b.To)
+		}
+		partIncome, partSpending := decimal.Zero, decimal.Zero
+		for _, p := range b.Parts {
+			partIncome = partIncome.Add(decimal.RequireFromString(p.Income))
+			partSpending = partSpending.Add(decimal.RequireFromString(p.Spending))
+		}
+		if !partIncome.Equal(decimal.RequireFromString(b.Income)) || !partSpending.Equal(decimal.RequireFromString(b.Spending)) {
+			t.Errorf("bucket %s..%s parts do not add up: %+v", b.From, b.To, b.Parts)
+		}
+		trendIncome = trendIncome.Add(decimal.RequireFromString(b.Income))
+		trendSpending = trendSpending.Add(decimal.RequireFromString(b.Spending))
+	}
+	wantAmount(t, "trend income sum", trendIncome.String(), sum.Income)
+	wantAmount(t, "trend spending sum", trendSpending.String(), sum.Spending)
+
+	direct, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryWeek})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sum, direct) {
+		t.Errorf("day fallback differs from direct weekly query:\nfallback %+v\ndirect   %+v", sum, direct)
+	}
+
+	// A filter keeps working with the coarser interval and full range.
+	filter := service.ReportFilter{CategoryIDs: []int64{groceries.ID}}
+	filtered, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryDay, Filter: filter})
+	if err != nil {
+		t.Fatalf("filtered Custom long range by day: %v", err)
+	}
+	if filtered.From != "2015-01-01" || filtered.To != "2027-01-01" || filtered.Every != service.EveryWeek || len(filtered.Groups) != 1 {
+		t.Errorf("filtered long range header = %s..%s every %s groups %+v", filtered.From, filtered.To, filtered.Every, filtered.Groups)
+	}
+	wantAmount(t, "filtered long income", filtered.Income, "0")
+	wantAmount(t, "filtered long spending", filtered.Spending, "550")
+	filteredWeek, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryWeek, Filter: filter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(filtered, filteredWeek) {
+		t.Errorf("filtered day fallback differs from filtered direct weekly query:\nfallback %+v\ndirect   %+v", filtered, filteredWeek)
+	}
+
+	shortFrom, shortTo := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	short, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: shortFrom, To: shortTo, Every: service.EveryDay})
+	if err != nil {
+		t.Fatalf("short range by day: %v", err)
+	}
+	if short.Every != service.EveryDay || short.From != "2026-10-01" || short.To != "2027-01-01" || len(short.Trend) != 92 {
+		t.Errorf("short range header = %s..%s every %s with %d buckets, want 92 day buckets", short.From, short.To, short.Every, len(short.Trend))
+	}
+}
+
+// TestReportsSummary_ExtremeRangeBecomesWholeRangeTotal checks that even a
+// range too long for quarterly buckets stays bounded, keeps its totals and
+// groups, and marks the single trend bucket as the whole range. A 27-year
+// range chosen by Day still picks weekly (the finest coarser interval that
+// fits), and All time at quarterly stays quarterly.
+func TestReportsSummary_ExtremeRangeBecomesWholeRangeTotal(t *testing.T) {
+	dash, userID, checkingID, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	groceries := reportCategory(t, g, "Extreme Groceries", "extreme-groceries", "#6599ed")
+	salary := reportIncomeCategory(t, g, "Extreme Salary", "extreme-salary", "#20b59b")
+	seed := func(date time.Time, category *int64, merchant, amount string) {
+		reportTxn(t, g, &model.Transaction{UserID: userID, AccountID: checkingID, CategoryID: category,
+			MerchantName: &merchant, Amount: decimal.RequireFromString(amount), TransactionDate: date})
+	}
+	from, to := time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(3000, 1, 1, 0, 0, 0, 0, time.UTC)
+	seed(time.Date(1000, 1, 1, 0, 0, 0, 0, time.UTC), &salary.ID, "Ancient Payroll", "300")
+	seed(time.Date(2999, 12, 31, 0, 0, 0, 0, time.UTC), &groceries.ID, "Future Shop", "-120")
+
+	for _, every := range []string{service.EveryDay, service.EveryWeek, service.EveryMonth, service.EveryQuarter} {
+		sum, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: every})
+		if err != nil {
+			t.Fatalf("extreme range by %s: %v", every, err)
+		}
+		if sum.From != "1000-01-01" || sum.To != "3000-01-01" || sum.Every != service.EveryTotal {
+			t.Errorf("%s extreme header = %s..%s every %s, want full range every %s", every, sum.From, sum.To, sum.Every, service.EveryTotal)
+		}
+		wantAmount(t, every+" extreme income", sum.Income, "300")
+		wantAmount(t, every+" extreme spending", sum.Spending, "120")
+		wantAmount(t, every+" extreme net", sum.Net, "180")
+		if sum.Count != 2 || len(sum.Groups) != 2 || len(sum.Trend) != 1 {
+			t.Fatalf("%s extreme summary count %d groups %d trend %d, want 2, 2 and one whole-range bucket", every, sum.Count, len(sum.Groups), len(sum.Trend))
+		}
+		b := sum.Trend[0]
+		if b.From != "1000-01-01" || b.To != "3000-01-01" {
+			t.Errorf("%s whole-range bucket = %s..%s, want 1000-01-01..3000-01-01", every, b.From, b.To)
+		}
+		wantAmount(t, every+" bucket income", b.Income, "300")
+		wantAmount(t, every+" bucket spending", b.Spending, "120")
+		wantAmount(t, every+" bucket net", b.Net, "180")
+		if len(b.Parts) != 2 {
+			t.Errorf("%s whole-range bucket parts = %+v, want both groups", every, b.Parts)
+		}
+	}
+
+	// 27 years by day: weekly is the finest coarser interval under 4000 points.
+	longFrom, longTo := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	auto, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: longFrom, To: longTo, Every: service.EveryDay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auto.From != "2000-01-01" || auto.To != "2026-12-28" || auto.Every != service.EveryWeek || len(auto.Trend) == 0 || len(auto.Trend) > 4000 {
+		t.Errorf("27 years by day header = %s..%s every %s buckets %d, want >=1 <=4000 weekly buckets", auto.From, auto.To, auto.Every, len(auto.Trend))
+	}
+	allTime, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: longFrom, To: longTo, Every: service.EveryQuarter})
+	if err != nil {
+		t.Fatalf("All time quarterly: %v", err)
+	}
+	if allTime.From != "2000-01-01" || allTime.To != "2026-12-28" || allTime.Every != service.EveryQuarter || len(allTime.Trend) == 0 {
+		t.Errorf("All time quarterly header = %s..%s every %s buckets %d", allTime.From, allTime.To, allTime.Every, len(allTime.Trend))
 	}
 }
 
