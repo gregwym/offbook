@@ -96,7 +96,9 @@ jobs:
         run: go vet ./...
       - name: go test
         # Each integration package clones the migrated database in TestMain.
-        run: go test -race -p 4 ./...
+        # Blowfish hashes the passwords of the tests. It shares no memory, and
+        # with race checks inside one hash takes seconds instead of 0.3 s.
+        run: go test -race '-gcflags=golang.org/x/crypto/blowfish=-race=false' -p 4 ./...
 
   migration-roundtrip:
     name: Migration round-trip (up→down→up)
