@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -170,4 +171,34 @@ func (r *DashboardRepository) ReportMissing(ctx context.Context, book Book, from
 			COUNT(DISTINCT t.id) AS count`).
 		Group("own.symbol").Order("own.symbol").Scan(&rows).Error
 	return rows, err
+}
+
+// ReportFlowsFrom is the first day of income or spending the Reports summary
+// reads, or nil when the book has none. It uses the same lines and exclusions
+// as the summary: transfer-only, hidden, non-flow and zero rows do not start
+// the coverage.
+func (r *DashboardRepository) ReportFlowsFrom(ctx context.Context, book Book) (*time.Time, error) {
+	db := r.db.WithContext(ctx)
+	lines := spendLines(db, book).Where("l.amount <> 0")
+	var date sql.NullTime
+	err := db.Table("(?) AS t", lines).Select("MIN(t.transaction_date)").Row().Scan(&date)
+	if err != nil || !date.Valid {
+		return nil, err
+	}
+	return new(date.Time.UTC()), nil
+}
+
+// ReportHistoryFrom is the first day of the book's ledger that Reports may
+// show, or nil when there is none. It reads only the book's flow accounts and
+// leaves hidden rows out, also when they were the earliest of a connection.
+func (r *DashboardRepository) ReportHistoryFrom(ctx context.Context, book Book) (*time.Time, error) {
+	condition, value := book.Flows.where("t.user_id", "t.account_id")
+	var date sql.NullTime
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT MIN(`+ledgerDaySQL+`) FROM transactions t `+openingDaysJoinSQL(" AND t.hidden_at IS NULL")+
+			` WHERE t.deleted_at IS NULL AND t.hidden_at IS NULL AND `+condition, value).Row().Scan(&date)
+	if err != nil || !date.Valid {
+		return nil, err
+	}
+	return new(date.Time.UTC()), nil
 }

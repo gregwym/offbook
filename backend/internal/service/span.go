@@ -42,7 +42,15 @@ type step struct{ from, to time.Time }
 // utcDay is the start of the day that holds t. Reports count days in UTC.
 func utcDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
 
-func (p Span) steps() ([]step, error) {
+func (p Span) steps() ([]step, error) { return p.bucketSteps(maxSteps) }
+
+// allSteps is steps without the maxSteps cap, for a report that keeps the
+// days and interval the person chose however many buckets that makes.
+func (p Span) allSteps() ([]step, error) { return p.bucketSteps(0) }
+
+// bucketSteps splits the span in steps of Every. A positive limit rejects a
+// span that makes more steps than that; zero keeps every step.
+func (p Span) bucketSteps(limit int) ([]step, error) {
 	from, to := utcDay(p.From), utcDay(p.To)
 	if !from.Before(to) {
 		return nil, NewInputError("from must be before to")
@@ -65,7 +73,7 @@ func (p Span) steps() ([]step, error) {
 		if next.After(to) {
 			next = to
 		}
-		if len(out) == maxSteps {
+		if limit > 0 && len(out) == limit {
 			return nil, NewInputError("too many steps for these days: choose a longer interval")
 		}
 		out = append(out, step{from: at, to: next})

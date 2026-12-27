@@ -110,7 +110,9 @@ type ReportSummary struct {
 	// HistoryFrom is the day of the first ledger entry of the book and
 	// FlowsFrom that of its first income or spending, both nil when there is
 	// none. Like Insights, they read only accounts that share their
-	// transactions, so a balance-only household has neither.
+	// transactions, so a balance-only household has neither. Unlike Insights,
+	// HistoryFrom leaves hidden rows out and FlowsFrom follows the summary's
+	// line rules: transfer-only, hidden, non-flow and zero rows do not start it.
 	HistoryFrom *string             `json:"history_from"`
 	FlowsFrom   *string             `json:"flows_from"`
 	Count       int64               `json:"count,omitempty"`
@@ -151,7 +153,9 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 
 	from, to := utcDay(q.From), utcDay(q.To)
 	span := Span{From: from, To: to, Every: every}
-	steps, err := span.steps()
+	// Reports keeps the days and interval the person chose even when that
+	// makes more buckets than the Insights charts allow (e.g. 3Y by day).
+	steps, err := span.allSteps()
 	if err != nil {
 		return nil, err
 	}
@@ -253,11 +257,11 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		IncomeComplete: totalIncomeOk, SpendingComplete: totalSpendingOk, Complete: totalIncomeOk && totalSpendingOk,
 		Groups: make([]ReportGroup, 0, len(groupOrder)), Trend: make([]ReportTrendBucket, 0, len(buckets)),
 	}
-	history, err := s.repo.EarliestEntryDate(ctx, book)
+	history, err := s.repo.ReportHistoryFrom(ctx, book)
 	if err != nil {
 		return nil, err
 	}
-	flows, err := s.repo.EarliestFlowDate(ctx, book)
+	flows, err := s.repo.ReportFlowsFrom(ctx, book)
 	if err != nil {
 		return nil, err
 	}

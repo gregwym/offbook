@@ -100,6 +100,11 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	seedSharedTxn(t, db, balanceOnly, secret, "SECRET savings shop", day(10), "-111")
 	seedSharedTxn(t, db, private, secret, "SECRET private shop", day(10), "-222")
 	seedSharedTxn(t, db, outside, secret, "SECRET outside shop", day(10), "-333")
+	// A hidden shared row before December must not start the coverage dates.
+	hiddenEarly := seedSharedTxn(t, db, checking, food, "Hidden early", time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), "-999")
+	if err := db.Model(&model.Transaction{}).Where("id = ?", hiddenEarly.ID).Update("hidden_at", time.Now().UTC()).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	q := service.ReportQuery{From: from, To: to, Every: service.EveryMonth}

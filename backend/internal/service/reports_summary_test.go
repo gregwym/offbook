@@ -759,3 +759,149 @@ func TestReportsSummary_Validation(t *testing.T) {
 		t.Errorf("empty summary = %+v", ok)
 	}
 }
+
+// TestReportsSummary_ThreeYearsByDayKeepsRangeAndGranularity is the
+// regression for a 3Y range switched by hand to Day: more buckets than the
+// Insights cap must still return the whole summary in the chosen steps.
+func TestReportsSummary_ThreeYearsByDayKeepsRangeAndGranularity(t *testing.T) {
+	dash, userID, checkingID, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	groceries := reportCategory(t, g, "Three Year Groceries", "three-year-groceries", "#6599ed")
+	transfer := categorySlugID(t, g, "transfer")
+	seed := func(date time.Time, category *int64, merchant, amount string) {
+		reportTxn(t, g, &model.Transaction{UserID: userID, AccountID: checkingID, CategoryID: category,
+			MerchantName: &merchant, Amount: decimal.RequireFromString(amount), TransactionDate: date})
+	}
+	seed(time.Date(2024, 3, 10, 0, 0, 0, 0, time.UTC), &groceries.ID, "Early shop", "-100")
+	seed(time.Date(2025, 6, 15, 0, 0, 0, 0, time.UTC), nil, "Bank credit", "250")
+	seed(time.Date(2025, 6, 16, 0, 0, 0, 0, time.UTC), &transfer, "Savings", "-500")
+	seed(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), &groceries.ID, "Late shop", "-50")
+
+	// The days of 3Y in December 2026: 2024-01-01 up to 2026-12-28 (exclusive).
+	from, to := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	days := int(to.Sub(from) / (24 * time.Hour))
+	if days <= 500 {
+		t.Fatalf("fixture bug: 3Y has %d days, want more than the Insights cap of 500", days)
+	}
+	sum, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryDay})
+	if err != nil {
+		t.Fatalf("3Y by day: %v", err)
+	}
+	if sum.From != "2024-01-01" || sum.To != "2026-12-28" || sum.Every != "day" || len(sum.Trend) != days {
+		t.Errorf("3Y by day header = %s..%s every %s with %d buckets, want %d day buckets", sum.From, sum.To, sum.Every, len(sum.Trend), days)
+	}
+	wantAmount(t, "3Y income", sum.Income, "250")
+	wantAmount(t, "3Y spending", sum.Spending, "150")
+	wantAmount(t, "3Y net", sum.Net, "100")
+	if !sum.Complete || sum.Count != 3 {
+		t.Errorf("3Y complete = %v count = %d, want true and 3 priced transactions", sum.Complete, sum.Count)
+	}
+	if got := sum.Trend[0]; got.From != "2024-01-01" || got.To != "2024-01-02" {
+		t.Errorf("first day bucket = %s..%s", got.From, got.To)
+	}
+	if got := sum.Trend[len(sum.Trend)-1]; got.From != "2026-12-27" || got.To != "2026-12-28" {
+		t.Errorf("last day bucket = %s..%s", got.From, got.To)
+	}
+	byDay := map[string]service.ReportTrendBucket{}
+	for _, b := range sum.Trend {
+		byDay[b.From] = b
+	}
+	if b, ok := byDay["2024-03-10"]; !ok {
+		t.Errorf("no bucket for 2024-03-10")
+	} else {
+		wantAmount(t, "2024-03-10 spending", b.Spending, "100")
+	}
+	if b, ok := byDay["2025-06-15"]; !ok {
+		t.Errorf("no bucket for 2025-06-15")
+	} else {
+		wantAmount(t, "2025-06-15 income", b.Income, "250")
+	}
+	if b, ok := byDay["2025-06-16"]; !ok || b.Income != "0" || b.Spending != "0" {
+		t.Errorf("transfer-only day bucket = %+v (found %v), want zero", b, ok)
+	}
+	if b, ok := byDay["2026-12-20"]; !ok {
+		t.Errorf("no bucket for 2026-12-20")
+	} else {
+		wantAmount(t, "2026-12-20 spending", b.Spending, "50")
+	}
+	// Insights keeps its own chart cap; only Reports lifts it.
+	if _, err := dash.CashFlow(ctx, book, service.Span{From: from, To: to, Every: service.EveryDay}); err == nil {
+		t.Errorf("Insights CashFlow accepted %d day buckets, want its existing cap kept", days)
+	} else if _, ok := errors.AsType[*service.InputError](err); !ok {
+		t.Errorf("Insights CashFlow err = %v, want InputError", err)
+	}
+}
+
+// TestReportsSummary_CoverageFollowsReportRules checks that flows_from starts
+// at the first visible income or spending line of the summary (not a transfer
+// or zero row) and history_from at the first visible ledger entry, while
+// Insights keeps its earlier raw dates.
+func TestReportsSummary_CoverageFollowsReportRules(t *testing.T) {
+	dash, userID, checkingID, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	groceries := reportCategory(t, g, "Coverage Groceries", "coverage-groceries", "#6599ed")
+	transfer := categorySlugID(t, g, "transfer")
+	on := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	seed := func(date time.Time, category *int64, merchant, amount string) *model.Transaction {
+		return reportTxn(t, g, &model.Transaction{UserID: userID, AccountID: checkingID, CategoryID: category,
+			MerchantName: &merchant, Amount: decimal.RequireFromString(amount), TransactionDate: date})
+	}
+	now := time.Now().UTC()
+	hiddenEarly := seed(on(2025, time.December, 20), &groceries.ID, "Hidden early", "-10")
+	if err := g.Model(&model.Transaction{}).Where("id = ?", hiddenEarly.ID).Update("hidden_at", now).Error; err != nil {
+		t.Fatal(err)
+	}
+	seed(on(2026, time.January, 5), &groceries.ID, "Zero row", "0")
+	seed(on(2026, time.January, 15), &transfer, "Savings move", "-500")
+	firstSpend := seed(on(2026, time.February, 5), &groceries.ID, "First shop", "-40")
+	seed(on(2026, time.February, 10), nil, "First income", "100")
+
+	q := service.ReportQuery{From: on(2026, time.January, 1), To: on(2026, time.March, 1), Every: service.EveryMonth}
+	sum, err := dash.ReportsSummary(ctx, book, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.FlowsFrom == nil || *sum.FlowsFrom != "2026-02-05" {
+		t.Errorf("flows_from = %v, want 2026-02-05 (not hidden Dec, zero Jan 5 or transfer Jan 15)", sum.FlowsFrom)
+	}
+	if sum.HistoryFrom == nil || *sum.HistoryFrom != "2026-01-05" {
+		t.Errorf("history_from = %v, want 2026-01-05 (hidden Dec excluded, visible zero ledger row kept)", sum.HistoryFrom)
+	}
+	wantAmount(t, "income", sum.Income, "100")
+	wantAmount(t, "spending", sum.Spending, "40")
+	wantAmount(t, "net", sum.Net, "60")
+
+	// Hiding the first visible spending row moves flows_from to the next one;
+	// the ledger still starts at the visible zero row.
+	if err := g.Model(&model.Transaction{}).Where("id = ?", firstSpend.ID).Update("hidden_at", now).Error; err != nil {
+		t.Fatal(err)
+	}
+	hiddenFirst, err := dash.ReportsSummary(ctx, book, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hiddenFirst.FlowsFrom == nil || *hiddenFirst.FlowsFrom != "2026-02-10" {
+		t.Errorf("flows_from after hiding first spend = %v, want 2026-02-10", hiddenFirst.FlowsFrom)
+	}
+	if hiddenFirst.HistoryFrom == nil || *hiddenFirst.HistoryFrom != "2026-01-05" {
+		t.Errorf("history_from after hiding first spend = %v, want 2026-01-05", hiddenFirst.HistoryFrom)
+	}
+	if err := g.Model(&model.Transaction{}).Where("id = ?", firstSpend.ID).Update("hidden_at", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Insights is untouched: the hidden December flow still starts both dates.
+	dash.SetClock(func() time.Time { return on(2026, time.February, 15).Add(12 * time.Hour) })
+	insights, err := dash.Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insights.FlowsFrom == nil || *insights.FlowsFrom != "2025-12-20" {
+		t.Errorf("Insights flows_from = %v, want its existing 2025-12-20", insights.FlowsFrom)
+	}
+	if insights.HistoryFrom == nil || *insights.HistoryFrom != "2025-12-20" {
+		t.Errorf("Insights history_from = %v, want its existing 2025-12-20", insights.HistoryFrom)
+	}
+}
