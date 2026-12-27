@@ -167,11 +167,6 @@ type statementReader struct {
 	before   func(ctx context.Context) error
 }
 
-// mayNotSend is the error of a check that ran before a request.
-type mayNotSend struct{ error }
-
-func (e mayNotSend) Unwrap() error { return e.error }
-
 // readStatement asks for every part, joins the answers and then checks the
 // joined statement once, so the printed totals still cover all of its lines.
 // When there were several answers, one more request compares their rows.
@@ -243,9 +238,6 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 		defer stop()
 	}
 	answer, err := r.request(ctx, statementQuestion{text: repeatsPrompt(ext, joined.Rows), repeats: true}, partRetryWaits)
-	if errors.As(err, new(mayNotSend)) && ctx.Err() == nil {
-		return nil, err // unlike a failed comparison, this ends the reading
-	}
 	if err != nil || answer.Repeats == nil {
 		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{Code: "repeats_unchecked",
 			Message: "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."})
@@ -299,7 +291,7 @@ func (r *statementReader) request(ctx context.Context, q statementQuestion, wait
 	for {
 		if r.before != nil {
 			if err := r.before(ctx); err != nil {
-				return nil, mayNotSend{err}
+				return nil, err
 			}
 		}
 		limit := r.cap.Load()
