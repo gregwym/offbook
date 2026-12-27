@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +28,8 @@ func TestPrintedDays(t *testing.T) {
 	}
 }
 
-// Rows are numbered from 1. The notices are those of rows whose date and figures
-// are not printed.
+// Rows are numbered from 1. The notices name those whose parts are not printed
+// together.
 func TestRowsAreLookedUpInTheWholeFile(t *testing.T) {
 	coffee := extractedRow{Date: "2026-03-05", Amount: "-4.50", Description: "Coffee", Page: 1}
 	books := extractedRow{Date: "2026-03-06", Amount: "-12.00", Description: "Books", Page: 1}
@@ -38,30 +37,48 @@ func TestRowsAreLookedUpInTheWholeFile(t *testing.T) {
 		change(&r)
 		return r
 	}
+	deposit := extractedRow{Date: "2026-03-05", Amount: "50.00", Description: "Deposit", Page: 1}
+	refund := extractedRow{Date: "2026-03-05", Amount: "20.00", Description: "Refund", Page: 1}
 	buy := extractedRow{Date: "2026-03-05", Activity: "buy", Symbol: "ACME", AssetKind: "equity", Quantity: "10", Amount: "-51.00", Description: "Buy ACME", Page: 1}
 	for _, tc := range []struct {
 		name  string
 		pages []string
 		rows  []extractedRow
-		want  []string
+		want  string // the lines of the notices
 	}{
-		{"named months", []string{"5 Mar Coffee 4.50\n6 Mar Books 12.00"}, []extractedRow{coffee, books}, nil},
+		{"named months", []string{"5 Mar Coffee 4.50\n6 Mar Books 12.00"}, []extractedRow{coffee, books}, ""},
 		{"the text of another line", []string{"5 Mar Coffee 4.50\n6 Mar Books 12.00"}, []extractedRow{
-			with(coffee, func(r *extractedRow) { r.Description = "Books" }), with(books, func(r *extractedRow) { r.Description = "Coffee" })}, []string{"Line 1", "Line 2"}},
+			with(coffee, func(r *extractedRow) { r.Description = "Books" }), with(books, func(r *extractedRow) { r.Description = "Coffee" })}, "Lines 1, 2"},
 		{"the amount of another line", []string{"5 Mar Card payment 4.50\n6 Mar Card payment 12.00"}, []extractedRow{
-			with(coffee, func(r *extractedRow) { r.Amount, r.Description = "-12.00", "Card payment" }), with(books, func(r *extractedRow) { r.Amount, r.Description = "-4.50", "Card payment" })}, []string{"Line 1", "Line 2"}},
-		{"one line read twice", []string{"5 Mar Coffee 4.50"}, []extractedRow{coffee, coffee}, []string{"Line 2"}},
-		{"days above their lines", []string{"03/05/2026\nCoffee 4.50\n03/06/2026\nBooks 12.00"}, []extractedRow{coffee, books}, nil},
+			with(coffee, func(r *extractedRow) { r.Amount, r.Description = "-12.00", "Card payment" }), with(books, func(r *extractedRow) { r.Amount, r.Description = "-4.50", "Card payment" })}, "Lines 1, 2"},
+		{"one line read twice", []string{"5 Mar Coffee 4.50"}, []extractedRow{coffee, coffee}, "Line 2"},
+		{"days above their lines", []string{"03/05/2026\nCoffee 4.50\n03/06/2026\nBooks 12.00"}, []extractedRow{coffee, books}, ""},
 		{"two like lines below one day", []string{"03/05/2026\nCoffee 4.50\nCoffee 12.00"}, []extractedRow{
-			coffee, with(coffee, func(r *extractedRow) { r.Amount = "-12.00" })}, nil},
+			coffee, with(coffee, func(r *extractedRow) { r.Amount = "-12.00" })}, ""},
 		{"a line below another day", []string{"03/05/2026\nCoffee 4.50\n03/06/2026\nBooks 12.00"}, []extractedRow{
-			with(coffee, func(r *extractedRow) { r.Date = "2026-03-06" }), with(books, func(r *extractedRow) { r.Date = "2026-03-05" })}, []string{"Line 1", "Line 2"}},
-		{"printed on another page", []string{"Summary", "5 Mar 2026 Coffee 4.50"}, []extractedRow{coffee}, nil},
-		{"the other direction", []string{"5 Mar Coffee +4.50"}, []extractedRow{coffee}, []string{"Line 1"}},
-		{"a trade with its gross amount and fee", []string{"5 Mar Bought ACME 10 at 5.00 50.00 fee 1.00"}, []extractedRow{buy}, nil},
-		{"the money of a trade on the day it settled", []string{"5 Mar Bought ACME 10 at 5.00", "Settled 9 Mar ACME 10 net 51.00"}, []extractedRow{buy}, nil},
-		{"the money of another trade", []string{"5 Mar Bought ACME 10 at 5.00 50.00\n5 Jun Bought ACME 10 at 5.10 51.00"}, []extractedRow{buy}, []string{"Line 1"}},
-		{"units that are not printed", []string{"5 Mar Bought ACME 11 at 5.00 55.00"}, []extractedRow{buy}, []string{"Line 1"}},
+			with(coffee, func(r *extractedRow) { r.Date = "2026-03-06" }), with(books, func(r *extractedRow) { r.Date = "2026-03-05" })}, "Lines 1, 2"},
+		{"printed on another page", []string{"Summary", "5 Mar 2026 Coffee 4.50"}, []extractedRow{coffee}, ""},
+		{"two entries of one day on another page", []string{"Summary", "5 Mar 2026 Deposit 50.00\n5 Mar 2026 Refund 20.00"}, []extractedRow{deposit, refund}, ""},
+		{"two entries of one day on another page with each other's amount", []string{"Summary", "5 Mar 2026 Deposit 50.00\n5 Mar 2026 Refund 20.00"}, []extractedRow{
+			with(deposit, func(r *extractedRow) { r.Amount = "20.00" }), with(refund, func(r *extractedRow) { r.Amount = "50.00" })}, "Lines 1, 2"},
+		{"the other direction", []string{"5 Mar Coffee +4.50"}, []extractedRow{coffee}, "Line 1"},
+		{"a trade with its gross amount and fee", []string{"5 Mar Bought ACME 10 at 5.00 50.00 fee 1.00"}, []extractedRow{buy}, "Line 1"},
+		{"two trades printed with their gross amounts only, with each other's net", []string{"5 Mar Bought ACME 10 at 5.00 50.00 fee 1.00\n5 Mar Bought ACME 8 at 5.00 40.00 fee 1.00"}, []extractedRow{
+			with(buy, func(r *extractedRow) { r.Amount = "-41.00" }), with(buy, func(r *extractedRow) { r.Quantity = "8" })}, "Lines 1, 2"},
+		{"trades below their days", []string{"Order\n5 Mar\nACME 10\nNet 51.00\nOrder\n5 Mar\nACME 8\nNet 41.00"}, []extractedRow{
+			buy, with(buy, func(r *extractedRow) { r.Quantity, r.Amount = "8", "-41.00" })}, ""},
+		{"trades below their days with each other's net", []string{"Order\n5 Mar\nACME 10\nNet 51.00\nOrder\n5 Mar\nACME 8\nNet 41.00"}, []extractedRow{
+			with(buy, func(r *extractedRow) { r.Amount = "-41.00" }), with(buy, func(r *extractedRow) { r.Quantity = "8" })}, "Lines 1, 2"},
+		{"trades below their numbers", []string{"Order T5511\n5 Mar\nACME 10\nNet 51.00\nOrder T5512\n5 Mar\nACME 10\nNet 41.00"}, []extractedRow{
+			with(buy, func(r *extractedRow) { r.Reference = "T5511" }), with(buy, func(r *extractedRow) { r.Reference, r.Amount = "T5512", "-41.00" })}, ""},
+		{"trades below their numbers with each other's net", []string{"Order T5511\n5 Mar\nACME 10\nNet 51.00\nOrder T5512\n5 Mar\nACME 10\nNet 41.00"}, []extractedRow{
+			with(buy, func(r *extractedRow) { r.Reference, r.Amount = "T5511", "-41.00" }), with(buy, func(r *extractedRow) { r.Reference = "T5512" })}, "Lines 1, 2"},
+		{"the money of a trade on the day it settled", []string{"5 Mar Bought ACME 10 at 5.00", "Settled 9 Mar ACME 10 net 51.00"}, []extractedRow{
+			with(buy, func(r *extractedRow) { r.PostedDate = "2026-03-09" })}, ""},
+		{"trades of like units some days apart with each other's net", []string{"5 Mar Bought ACME 10 net 51.00\n9 Mar Bought ACME 10 net 41.00"}, []extractedRow{
+			with(buy, func(r *extractedRow) { r.Amount = "-41.00" }), with(buy, func(r *extractedRow) { r.Date = "2026-03-09" })}, "Lines 1, 2"},
+		{"the money of another trade", []string{"5 Mar Bought ACME 10 at 5.00 50.00\n5 Jun Bought ACME 10 at 5.10 51.00"}, []extractedRow{buy}, "Line 1"},
+		{"units that are not printed", []string{"5 Mar Bought ACME 11 at 5.00 55.00"}, []extractedRow{buy}, "Line 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{}}
@@ -78,11 +95,11 @@ func TestRowsAreLookedUpInTheWholeFile(t *testing.T) {
 			var got []string
 			for _, i := range ext.Statement.Issues {
 				if strings.HasPrefix(i.Code, "source_") {
-					got = append(got, i.Message[:len("Line 1")])
+					got = append(got, strings.Split(i.Message, ":")[0])
 				}
 			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("notices for %v, want %v: %+v", got, tc.want, ext.Statement.Issues)
+			if strings.Join(got, "; ") != tc.want {
+				t.Errorf("notices for %q, want %q: %+v", got, tc.want, ext.Statement.Issues)
 			}
 		})
 	}

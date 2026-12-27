@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -77,13 +78,10 @@ func printedDays(line string) []time.Time {
 	return out
 }
 
-// within reports whether a line has a day at most some days from the wanted one.
-func (l printedLine) within(days int, day time.Time) bool {
+// on reports whether a line has the wanted day.
+func (l printedLine) on(day time.Time) bool {
 	return slices.ContainsFunc(l.days, func(d time.Time) bool {
-		if d.Year() == 0 {
-			d = d.AddDate(day.Year(), 0, 0)
-		}
-		return d.Sub(day).Abs() <= time.Duration(days)*24*time.Hour
+		return d.Month() == day.Month() && d.Day() == day.Day() && (d.Year() == 0 || d.Year() == day.Year())
 	})
 }
 
@@ -99,9 +97,9 @@ func (l printedLine) figure(want decimal.Decimal, unused bool) int {
 }
 
 // around is what is printed with line i. A line with a day stands for itself,
-// with the text that continues it. A line without one belongs to the block above
-// it. Above its first day, that block ends where a label comes again.
-func around(lines []printedLine, i int) []printedLine {
+// with the text that continues it. A line without one belongs to the day above
+// it, and to the lines that head that day.
+func around(lines []printedLine, i int) place {
 	from, to := i, i+1
 	if len(lines[i].days) > 0 {
 		for to < len(lines) && len(lines[to].days) == 0 {
@@ -109,52 +107,89 @@ func around(lines []printedLine, i int) []printedLine {
 		}
 		return lines[from:to]
 	}
-	dated := map[string]bool{}
-	for ; from > 0; from-- {
-		above := lines[from-1]
-		if len(dated) > 0 && above.label == lines[i].label || dated[above.label] {
-			break
-		}
-		if len(above.days) > 0 {
-			dated[above.label] = true
-		}
+	for from > 0 && len(lines[from].days) == 0 {
+		from--
+	}
+	labelled := func(label string) func(printedLine) bool {
+		return func(l printedLine) bool { return l.label == label }
+	}
+	// The same lines come for each day of a page. Those that head a day also stand
+	// above the first one, and not below the last one.
+	first := slices.IndexFunc(lines, labelled(lines[from].label))
+	last := len(lines) - 1
+	for lines[last].label != lines[from].label {
+		last--
+	}
+	for from > 0 && slices.ContainsFunc(lines[:first], labelled(lines[from-1].label)) && !slices.ContainsFunc(lines[last+1:], labelled(lines[from-1].label)) {
+		from--
 	}
 	return lines[from:to]
 }
 
-// find looks for a figure whose surroundings pass a test, on the page of the row
+// place finds a figure whose surroundings pass a test, on the page of the row
 // first and then in the rest of the file.
-func (s sourceText) find(r *ingestion.ParsedRow, want decimal.Decimal, unused bool, test func(near []printedLine, own bool) bool) (*printedLine, int) {
+func (s sourceText) place(r *ingestion.ParsedRow, want decimal.Decimal, unused bool, test func(place) bool) (place, *bool) {
 	pages := []int{r.Page - 1}
 	for p := range s {
 		if p != r.Page-1 {
 			pages = append(pages, p)
 		}
 	}
-	for n, p := range pages {
+	for _, p := range pages {
 		for i := range s[p] {
-			if at := s[p][i].figure(want, unused); at >= 0 && test(around(s[p], i), n == 0) {
-				return &s[p][i], at
+			if at := s[p][i].figure(want, unused); at >= 0 {
+				if near := around(s[p], i); test(near) {
+					return near, &s[p][i].used[at]
+				}
 			}
 		}
 	}
-	return nil, -1
+	return nil, nil
 }
 
-// printsCash reports whether the file prints the amount of a cash row with its
-// day. On the page of the row, something of its description has to stand there
-// too. One printed amount is the source of one row.
-func (s sourceText) printsCash(r *ingestion.ParsedRow) bool {
-	words := descriptionTokens(r.Description, r.MemoLines)
-	line, at := s.find(r, r.Amount, true, func(near []printedLine, own bool) bool {
-		return withDay(near, r.Date, 0) && (!own || len(words) == 0 || slices.ContainsFunc(near, func(l printedLine) bool {
-			return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(l.text, w) })
-		}))
-	})
-	if line != nil {
-		line.used[at] = true
+// place is what a file prints together.
+type place []printedLine
+
+func (p place) dated(day time.Time) bool {
+	return slices.ContainsFunc(p, func(l printedLine) bool { return l.on(day) })
+}
+
+func (p place) prints(figure decimal.Decimal) bool {
+	return slices.ContainsFunc(p, func(l printedLine) bool { return l.figure(figure, false) >= 0 })
+}
+
+func (p place) names(word string) bool {
+	return slices.ContainsFunc(p, func(l printedLine) bool { return strings.Contains(l.text, word) })
+}
+
+// numbers are the references that a row gives and the file prints somewhere.
+// Five characters are more than a year or the end of an account number.
+func (s sourceText) numbers(r *ingestion.ParsedRow) []string {
+	var out []string
+	for _, word := range descriptionTokens(r.Reference+" "+r.Description, r.MemoLines) {
+		if len(word) >= 5 && strings.ContainsAny(word, "0123456789") && slices.ContainsFunc(s, func(page []printedLine) bool { return place(page).names(word) }) {
+			out = append(out, word)
+		}
 	}
-	return line != nil
+	return out
+}
+
+func (p place) namesAll(words []string) bool {
+	return !slices.ContainsFunc(words, func(w string) bool { return !p.names(w) })
+}
+
+// printsCash reports whether the file prints the amount of a cash row together
+// with its day, a word of its description and the reference it gives. One printed
+// amount is the source of one row.
+func (s sourceText) printsCash(r *ingestion.ParsedRow) bool {
+	words, numbers := descriptionTokens(r.Description, r.MemoLines), s.numbers(r)
+	_, used := s.place(r, r.Amount, true, func(p place) bool {
+		return p.dated(r.Date) && p.namesAll(numbers) && (len(words) == 0 || slices.ContainsFunc(words, p.names))
+	})
+	if used != nil {
+		*used = true
+	}
+	return used != nil
 }
 
 // use marks the amount of a row on a line of its own page as its source.
@@ -164,29 +199,69 @@ func (s sourceText) use(r *ingestion.ParsedRow, line int) {
 	}
 }
 
-// printsUnits reports whether the file prints the units of a row with its day.
-// The money of a trade can stand with that day, or with the units on the day it
-// was settled. When it is printed nowhere, it is what a gross amount left after fees.
-func (s sourceText) printsUnits(r *ingestion.ParsedRow) bool {
-	day := func(near []printedLine, _ bool) bool { return withDay(near, r.Date, 0) }
-	found := func(want decimal.Decimal, test func([]printedLine, bool) bool) bool {
-		line, _ := s.find(r, want, false, test)
-		return line != nil
+// missingUnits says what the file does not print of a row with units. The units
+// have to stand with the day, and the money of a trade with the units. That can
+// be another place, with the day on which the row says it was posted. The
+// reference belongs to the money, or to the day of a row without money.
+func (s sourceText) missingUnits(r *ingestion.ParsedRow) string {
+	numbers := s.numbers(r)
+	find := func(want decimal.Decimal, test func(place) bool) bool {
+		at, _ := s.place(r, want, false, test)
+		return at != nil
+	}
+	complete := func(p place) bool { return p.dated(r.Date) }
+	if !find(r.Amount, complete) {
+		return "date and units are not printed together"
 	}
 	if r.Cash != nil && !r.Cash.IsZero() {
-		if found(*r.Cash, day) {
-			return true
+		if !find(*r.Cash, func(place) bool { return true }) {
+			return "the amount is not printed in the file"
 		}
-		units := func(near []printedLine, _ bool) bool {
-			return withDay(near, r.Date, 7) && slices.ContainsFunc(near, func(l printedLine) bool { return l.figure(r.Amount, false) >= 0 })
+		complete = func(p place) bool {
+			return p.prints(*r.Cash) && p.prints(r.Amount) && (p.dated(r.Date) || !r.PostedDate.IsZero() && p.dated(r.PostedDate))
 		}
-		if found(*r.Cash, func([]printedLine, bool) bool { return true }) && !found(*r.Cash, units) {
-			return false
+		if !find(*r.Cash, complete) && !find(r.Amount, complete) {
+			return "the amount is not printed with the units and the day"
 		}
 	}
-	return found(r.Amount, day)
+	named := func(p place) bool { return complete(p) && p.namesAll(numbers) }
+	if !find(r.Amount, named) && (r.Cash == nil || !find(*r.Cash, named)) {
+		return "the reference is not printed with the units"
+	}
+	return ""
 }
 
-func withDay(near []printedLine, day time.Time, within int) bool {
-	return slices.ContainsFunc(near, func(l printedLine) bool { return l.within(within, day) })
+// rowNotes collects what was noticed about rows, one notice for each reason.
+type rowNotes []rowNote
+
+type rowNote struct {
+	code, reason string
+	lines, pages []int
+}
+
+func (n *rowNotes) add(r *ingestion.ParsedRow, code, reason string) {
+	i := slices.IndexFunc(*n, func(o rowNote) bool { return o.code == code && o.reason == reason })
+	if i < 0 {
+		i = len(*n)
+		*n = append(*n, rowNote{code: code, reason: reason})
+	}
+	note := &(*n)[i]
+	note.lines, note.pages = append(note.lines, r.Line), append(note.pages, r.Page)
+}
+
+func (n rowNotes) issues() []ingestion.StatementIssue {
+	var out []ingestion.StatementIssue
+	for _, note := range n {
+		slices.Sort(note.lines)
+		label, page := "Line", note.pages[0]
+		if len(note.lines) > 1 {
+			label = "Lines"
+		}
+		if slices.ContainsFunc(note.pages, func(p int) bool { return p != page }) {
+			page = 0
+		}
+		lines := strings.Trim(strings.ReplaceAll(fmt.Sprint(note.lines), " ", ", "), "[]")
+		out = append(out, ingestion.StatementIssue{Code: note.code, Message: label + " " + lines + ": " + note.reason + ".", Page: page})
+	}
+	return out
 }

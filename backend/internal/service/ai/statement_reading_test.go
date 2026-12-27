@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,6 +42,14 @@ func readInventedBy(t *testing.T, s *planstatement.Statement, reader func(first,
 	return ext
 }
 
+func notices(ext *ingestion.Extraction) []string {
+	var out []string
+	for _, i := range ext.Statement.Issues {
+		out = append(out, i.Message)
+	}
+	return out
+}
+
 func TestReadStatement_EveryAssetAddsUp(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -54,8 +63,8 @@ func TestReadStatement_EveryAssetAddsUp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ext := readInvented(t, tc.s, nil)
-			if len(ext.Rows) != tc.rows || len(ext.Statement.Issues) != 0 {
-				t.Errorf("%d rows with issues %+v, want %d and none", len(ext.Rows), ext.Statement.Issues, tc.rows)
+			if got := notices(ext); len(ext.Rows) != tc.rows || !slices.Equal(got, tc.s.Notices) {
+				t.Errorf("%d rows with notices %q, want %d with %q", len(ext.Rows), got, tc.rows, tc.s.Notices)
 			}
 			for _, r := range ext.Rows {
 				if !r.Valid() || r.Security != "" && r.Security != tc.named || r.Symbol != "" && tc.named != "" && r.Security == "" {
@@ -78,11 +87,11 @@ func TestReadStatement_EveryAssetAddsUp(t *testing.T) {
 // A row that was missed, read twice or read wrongly shows as a difference of
 // its asset. The rows stay as they were read.
 func TestReadStatement_DifferenceIsNamed(t *testing.T) {
-	without := func(text, activity string) func([]planstatement.Row) []planstatement.Row {
+	without := func(text string) func([]planstatement.Row) []planstatement.Row {
 		return func(rows []planstatement.Row) []planstatement.Row {
 			return slices.DeleteFunc(rows, func(r planstatement.Row) bool {
 				description, _ := r["description"].(string)
-				return strings.Contains(description, text) && (activity == "" || r["activity"] == activity)
+				return strings.Contains(description, text) && r["activity"] != "withdrawal"
 			})
 		}
 	}
@@ -92,9 +101,9 @@ func TestReadStatement_DifferenceIsNamed(t *testing.T) {
 		rows   int
 		want   string
 	}{
-		{"withheld units left out", without("Shares Withheld for Taxes RB41001000", ""), 99, "a difference of -25"},
+		{"withheld units left out", without("Shares Withheld for Taxes RB41001000"), 99, "a difference of -25"},
 		// The units of this release add up to nothing, but its money was paid out.
-		{"a release that was sold at once left out", without("RB41001777", ""), 97, "The balance goes from 0 to 0, a change of 0, but the rows add up to -3482.35: a difference of 3482.35."},
+		{"a release that was sold at once left out", without("RB41001777"), 97, "The balance goes from 0 to 0, a change of 0, but the rows add up to -3482.35: a difference of 3482.35."},
 		{"a release read twice", func(rows []planstatement.Row) []planstatement.Row {
 			for _, r := range rows {
 				if r["description"] == "Shares Released RB41001000" {
@@ -127,9 +136,10 @@ func TestReadStatement_DifferenceIsNamed(t *testing.T) {
 	}
 }
 
-// Every total of these readings still fits, so only the printed text shows that a
-// date or an amount is wrong.
+// Every total of these readings still fits, so only the printed text shows which
+// rows are wrong. Rows that the file prints completely are not named.
 func TestReadStatement_RowsAreComparedWithTheText(t *testing.T) {
+	// swap gives the rows that hold one of two values the other one.
 	swap := func(field, a, b string) func([]planstatement.Row) []planstatement.Row {
 		return func(rows []planstatement.Row) []planstatement.Row {
 			for i, r := range rows {
@@ -158,24 +168,34 @@ func TestReadStatement_RowsAreComparedWithTheText(t *testing.T) {
 		s      *planstatement.Statement
 		change func([]planstatement.Row) []planstatement.Row
 		rows   int
+		reason string
 	}{
-		{"two payments on one page with each other's amount", plan, swap("amount", "-849.75", "-999.45"), 2},
-		{"two payments on two pages with each other's amount", plan, swap("amount", "-849.75", "-1154.55"), 2},
-		{"two trades with each other's amount", brokerage, swap("amount", "395.55", "397.55"), 2},
-		{"a release on another day", plan, day("Shares Released RB41001000", "2023-02-17"), 1},
-		{"withheld units on another day", plan, day("Shares Withheld for Taxes RB41001000", "2023-02-17"), 1},
-		{"interest on another day", brokerage, swap("date", "2026-09-30", "2026-09-29"), 1},
+		{"two payments of different days on one page with each other's amount", plan, swap("amount", "-849.75", "-999.45"), 2, ""},
+		{"two payments of different days on two pages with each other's amount", plan, swap("amount", "-849.75", "-1154.55"), 2, ""},
+		{"two payments of one day on two pages with each other's amount", plan, swap("amount", "-3674.85", "-2984.85"), 2, ""},
+		{"two sales with each other's units", plan, swap("quantity", "-26", "-47"), 2, "date and units"},
+		{"two sales with each other's amount", plan, swap("amount", "849.75", "999.45"), 2, "the amount is not printed with the units and the day"},
+		{"two trades with each other's amount", brokerage, swap("amount", "395.55", "397.55"), 2, "the amount is not printed with the units and the day"},
+		{"a release on another day", plan, day("Shares Released RB41001000", "2023-02-17"), 1, "date and units"},
+		{"withheld units on another day", plan, day("Shares Withheld for Taxes RB41001000", "2023-02-17"), 1, "date and units"},
+		{"interest on another day", brokerage, swap("date", "2026-09-30", "2026-09-29"), 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ext := readInvented(t, tc.s, tc.change)
-			lines := map[string]bool{}
-			for _, i := range ext.Statement.Issues {
-				if strings.HasPrefix(i.Code, "source_") {
-					lines[i.Message] = true
+			right, ext := readInvented(t, tc.s, nil), readInvented(t, tc.s, tc.change)
+			var wrong, named []string
+			for i, r := range ext.Rows {
+				if o := right.Rows[i]; !r.Date.Equal(o.Date) || !r.Amount.Equal(o.Amount) || r.Cash != nil && !r.Cash.Equal(*o.Cash) {
+					wrong = append(wrong, strconv.Itoa(r.Line))
 				}
 			}
-			if len(lines) != tc.rows || ext.Statement == nil {
-				t.Errorf("notices = %+v, want %d rows", ext.Statement.Issues, tc.rows)
+			for _, m := range notices(ext) {
+				lines, reason, _ := strings.Cut(m, ": ")
+				if !slices.Contains(tc.s.Notices, m) && strings.Contains(reason, tc.reason) {
+					named = append(named, strings.Split(strings.TrimLeft(lines, "Lines "), ", ")...)
+				}
+			}
+			if len(wrong) != tc.rows || !slices.Equal(named, wrong) {
+				t.Errorf("lines %v are named, want %v: %q", named, wrong, notices(ext))
 			}
 			for _, c := range ingestion.CheckAssets(ext) {
 				if c.State != ingestion.AssetMatched {

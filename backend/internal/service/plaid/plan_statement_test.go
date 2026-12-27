@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,8 +123,12 @@ func (b *planBook) asks(p *service.ImportResult) {
 			b.t.Errorf("holding %s %s: error %q, effect %+v, changes %+v", h.Symbol, h.Quantity, h.Error, h.Effect, p.Changes)
 		}
 	}
-	if len(p.Statement.Issues) > 0 {
-		b.t.Errorf("issues = %+v", p.Statement.Issues)
+	var notices []string
+	for _, i := range p.Statement.Issues {
+		notices = append(notices, i.Message)
+	}
+	if !slices.Equal(notices, b.statement.Notices) {
+		b.t.Errorf("notices = %q, want %q", notices, b.statement.Notices)
 	}
 }
 

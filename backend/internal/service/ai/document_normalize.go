@@ -164,13 +164,14 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	sortPages(meta.Pages)
 
 	// Every row needs a source page.
+	var notes rowNotes
 	for i := range ext.Rows {
 		r := &ext.Rows[i]
 		if r.Page == 0 && pageCount == 1 {
 			r.Page = 1
 		}
 		if r.Page < 1 || r.Page > pageCount {
-			addIssue("missing_source_page", fmt.Sprintf("Line %d has no valid source page.", r.Line), r.Page)
+			notes.add(r, "missing_source_page", "no valid source page")
 		}
 	}
 
@@ -210,12 +211,13 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 				continue
 			}
 			if r.Symbol == "" {
-				checkRowAgainstLines(r, lines, occupied, file, addIssue)
-			} else if !file.printsUnits(r) {
-				addIssue("source_mismatch", fmt.Sprintf("Line %d: the file does not print its date and figures together.", r.Line), r.Page)
+				checkRowAgainstLines(r, lines, occupied, file, &notes)
+			} else if missing := file.missingUnits(r); missing != "" {
+				notes.add(r, "source_mismatch", missing)
 			}
 		}
 	}
+	meta.Issues = append(meta.Issues, notes.issues()...)
 
 	// Verify the row count each page declares against what was actually
 	// extracted for that page.
@@ -469,7 +471,7 @@ func amountAgainstRow(token lineAmount, rowAmount decimal.Decimal) (strong, weak
 	return false, false, true
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, file sourceText, addIssue func(code, message string, page int)) {
+func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, file sourceText, notes *rowNotes) {
 	type candidate struct {
 		index   int
 		end     int
@@ -587,23 +589,19 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 					continue
 				}
 				occupied[i] = true
-				addIssue("source_unverified",
-					fmt.Sprintf("Line %d could not be verified against a dated source line on page %d.", r.Line, r.Page), r.Page)
+				notes.add(r, "source_unverified", "not verified against a dated source line")
 				return
 			}
 		}
 		if anyOpposite {
-			addIssue("source_mismatch",
-				fmt.Sprintf("Line %d amount direction does not match the source line on page %d.", r.Line, r.Page), r.Page)
+			notes.add(r, "source_mismatch", "the amount has another direction than its source line")
 			return
 		}
 		if anyAmountFound {
-			addIssue("source_mismatch",
-				fmt.Sprintf("Line %d date, amount and description are not on the same source line on page %d.", r.Line, r.Page), r.Page)
+			notes.add(r, "source_mismatch", "date, amount and description are not on the same source line")
 			return
 		}
-		addIssue("source_mismatch",
-			fmt.Sprintf("Line %d amount was not found on a source line on page %d.", r.Line, r.Page), r.Page)
+		notes.add(r, "source_mismatch", "the amount is not printed with its date and description")
 		return
 	}
 	best := candidates[0]
@@ -613,8 +611,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		}
 	}
 	if best.score == 0 {
-		addIssue("source_mismatch",
-			fmt.Sprintf("Line %d description does not match its source line on page %d.", r.Line, r.Page), r.Page)
+		notes.add(r, "source_mismatch", "the description does not match its source line")
 		return
 	}
 	occupied[best.index] = true
@@ -623,8 +620,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		occupied[j] = true
 	}
 	if best.weak || best.score == 1 {
-		addIssue("source_unverified",
-			fmt.Sprintf("Line %d needs a source check on page %d.", r.Line, r.Page), r.Page)
+		notes.add(r, "source_unverified", "needs a source check")
 	}
 }
 

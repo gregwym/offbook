@@ -132,5 +132,7 @@ func Brokerage() *Statement {
 	s.line(last+2, "T-56001    %s    Buys 4 %s at $%s    Pending", shown(s.End), alder.symbol, money(8130))
 	s.line(last+2, "%s", strings.Repeat("This page has terms of the account. ", 6))
 	s.Facts = Row{"institution": "Fernhill Securities", "account_type": "brokerage", "account_last4": "7730", "currency": "USD"}
+	// The income page gives these gross dividends by ticker only.
+	s.Notices = []string{"Lines 5, 31: the amount is not printed with its date and description."}
 	return s
 }

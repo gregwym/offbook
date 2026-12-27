@@ -76,6 +76,9 @@ type Statement struct {
 	Positions []Row
 	// Cash is the money at both ends.
 	Cash [2]string
+	// Notices are given on a correct reading, about rows that the statement does
+	// not print completely in one place.
+	Notices []string
 }
 
 type release struct {
@@ -189,7 +192,7 @@ func New(style Style) *Statement {
 			s.line(page, "%s    $%s", style.Proceeds, money(proceeds))
 			s.line(page, "%s    $%s", style.Fees, money(515))
 			s.line(page, "%s    $%s", style.PaidOut, money(proceeds-515))
-			s.row(page, title, r.vest, Row{"activity": "withdrawal", "amount": money(515 - proceeds), "description": style.PaidOut})
+			s.row(page, title, r.vest, Row{"activity": "withdrawal", "amount": money(515 - proceeds), "description": style.PaidOut + " " + r.id})
 		}
 	}
 	for ; page < 21; page++ {
