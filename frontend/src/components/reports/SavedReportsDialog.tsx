@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { ChevronRight, X } from 'lucide-react'
+import { LoadFailed } from '../LoadFailed'
 import { ModalShell } from '../ModalShell'
 import type { PeriodChoice } from '../../lib/period'
 import type { ReportViewState } from '../../lib/reports'
@@ -29,10 +30,14 @@ const INITIAL_NOTE = 'Settings only · Saved in this browser.'
 // SavedReportsDialog lists this browser's saved views for one user and book.
 // It saves, opens, renames, updates and removes settings only; every amount
 // is recomputed by the page after a view is opened.
-export function SavedReportsDialog({ userId, scope, options, choice, view, onApply, onClose }: {
+export function SavedReportsDialog({ userId, scope, options, optionsFailed = false, onRetryOptions, choice, view, onApply, onClose }: {
   userId: number
   scope: Scope
+  // Current options verified by the page when this dialog opened. Null means
+  // they are still loading or failed, so no saved view may be shown yet.
   options: ReportOptions | null
+  optionsFailed?: boolean
+  onRetryOptions?: () => void
   choice: PeriodChoice
   view: ReportViewState
   onApply: (choice: PeriodChoice, view: ReportViewState) => void
@@ -45,9 +50,12 @@ export function SavedReportsDialog({ userId, scope, options, choice, view, onApp
   const nameRef = useRef<HTMLInputElement>(null)
   const bookName = scope === SCOPE_HOUSEHOLD ? 'Household' : 'Personal'
 
+  // Every write starts from the latest stored list so a save, rename or
+  // remove here never overwrites another tab's saved view.
   const store = (viewName: string) => {
     const report: SavedReport = { name: viewName, query: reportQueryFromState(choice, view, scope) }
-    const next = [report, ...saved.filter((item) => item.name !== viewName)]
+    const latest = readSavedReports(userId, scope)
+    const next = [report, ...latest.filter((item) => item.name !== viewName)]
     const ok = writeSavedReports(userId, scope, next)
     setSaved(next)
     setNote(ok ? SAVED_NOTE : SESSION_NOTE)
@@ -70,12 +78,18 @@ export function SavedReportsDialog({ userId, scope, options, choice, view, onApp
 
   const confirmRename = () => {
     if (!ask || ask.kind !== 'rename') return
+    const target = saved[ask.index]
     const trimmed = ask.value.trim()
-    if (!trimmed || saved.some((item, index) => index !== ask.index && item.name === trimmed)) {
+    const latest = readSavedReports(userId, scope)
+    if (
+      !target
+      || !trimmed
+      || latest.some((item) => item.name === trimmed && item.name !== target.name)
+    ) {
       setAsk({ ...ask, error: 'Choose a unique name.' })
       return
     }
-    const next = saved.map((item, index) => index === ask.index ? { ...item, name: trimmed } : item)
+    const next = latest.map((item) => item.name === target.name ? { ...item, name: trimmed } : item)
     const ok = writeSavedReports(userId, scope, next)
     setSaved(next)
     setNote(ok ? SAVED_NOTE : SESSION_NOTE)
@@ -84,7 +98,9 @@ export function SavedReportsDialog({ userId, scope, options, choice, view, onApp
 
   const confirmRemove = () => {
     if (!ask || ask.kind !== 'remove') return
-    const next = saved.filter((_, index) => index !== ask.index)
+    const target = saved[ask.index]
+    if (!target) return
+    const next = readSavedReports(userId, scope).filter((item) => item.name !== target.name)
     const ok = writeSavedReports(userId, scope, next)
     setSaved(next)
     setNote(ok ? SAVED_NOTE : SESSION_NOTE)
@@ -170,7 +186,9 @@ export function SavedReportsDialog({ userId, scope, options, choice, view, onApp
   return (
     <ModalShell title="Saved reports" sub={`${bookName} · ${note}`} onClose={onClose} dismissable>
       <div className="sheet-body space-y-4">
-        {options == null ? (
+        {optionsFailed ? (
+          <LoadFailed what="report filters" retry={onRetryOptions ?? (() => {})} />
+        ) : options == null ? (
           <p role="status" className="empty">Loading…</p>
         ) : saved.length > 0 ? (
           <ul aria-label="Saved reports" className="divide-y divide-line">

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { Bookmark, SlidersHorizontal, X } from 'lucide-react'
 import { useBook } from '../hooks/useBook'
 import { useReportOptions, useReportSummary } from '../hooks/useReportsData'
@@ -86,6 +86,19 @@ function ReportsView({ scope, userId, params, setParams }: {
 }) {
   const optionsResult = useReportOptions(scope)
   const options = optionsResult.state === 'ready' ? optionsResult.data : null
+  const location = useLocation()
+  const locationState = location.state && typeof location.state === 'object'
+    ? location.state as Record<string, unknown>
+    : null
+  const viewKey = `${scope}:${userId ?? 'anonymous'}`
+  // A marked history entry already resolved its view, even when its address
+  // is bare (the default This month view). Only a fresh navigation to a bare
+  // address restores the recent view.
+  const hasResolved = locationState?.reportsViewKey === viewKey
+  const resolvedState = useMemo(
+    () => ({ ...(locationState ?? {}), reportsViewKey: viewKey }),
+    [locationState, viewKey],
+  )
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
   // Bumped after a transaction is edited in a drill-down so the summary and
@@ -97,7 +110,9 @@ function ReportsView({ scope, userId, params, setParams }: {
   const scoped = scopedReportParams(params, scope)
   const addressParams = scoped.stale ? new URLSearchParams() : scoped.params
   const hasAddressView = !scoped.stale && hasReportViewParams(scoped.params)
-  const recentRaw = !hasAddressView && userId != null ? readRecentReportQuery(userId, scope) : null
+  const recentRaw = !hasAddressView && !hasResolved && userId != null
+    ? readRecentReportQuery(userId, scope)
+    : null
   const recent = recentRaw ? reportStateFromQuery(recentRaw, scope) : null
   const recentHasFilters = recent ? filterCount(recent.view.filters) > 0 : false
   const recentPending = recent != null && recentHasFilters && options == null
@@ -143,24 +158,31 @@ function ReportsView({ scope, userId, params, setParams }: {
         reportQueryFromState(readChoice(parsed), readReportView(parsed, scope), scope),
       )
     }
-    setParams(next, { replace: true })
+    setParams(next, { replace: true, state: resolvedState })
   }
+  // Controls edit the view that is currently on screen, including a recent
+  // view still waiting for its options before it is written to the address.
+  const currentParams = reportViewParams(choice, view, scope)
   const update = (change: (now: URLSearchParams) => URLSearchParams) =>
-    commitParams(withReportScope(change(scopedReportParams(params, scope).params), scope))
+    commitParams(withReportScope(change(currentParams), scope))
 
   const canonicalQuery = reportQueryFromState(choice, view, scope)
   const filtersChanged = hasAddressView && options != null && !filtersEqual(view.filters, baseView.filters)
   const shouldSyncUrl = resolved && (scoped.stale || (!hasAddressView && recent != null) || filtersChanged)
+  const shouldMarkResolved = resolved && !hasResolved
   const desiredUrl = withReportScope(new URLSearchParams(canonicalQuery), scope).toString()
   const currentUrl = params.toString()
 
   // A restored recent view replaces a bare address so a reload or Back keeps
   // it. A stale address from the other book is replaced with this book's view.
-  // Filters refused by the current options are removed from the address.
+  // Filters refused by the current options are removed from the address. Every
+  // resolved entry is marked so Back can return to a default view later.
   useEffect(() => {
-    if (!shouldSyncUrl || currentUrl === desiredUrl) return
-    setParams(new URLSearchParams(desiredUrl), { replace: true })
-  }, [shouldSyncUrl, currentUrl, desiredUrl, setParams])
+    if (!resolved) return
+    if (!shouldSyncUrl && !shouldMarkResolved) return
+    const nextUrl = shouldSyncUrl ? desiredUrl : currentUrl
+    setParams(new URLSearchParams(nextUrl), { replace: true, state: resolvedState })
+  }, [resolved, shouldSyncUrl, shouldMarkResolved, currentUrl, desiredUrl, setParams, resolvedState])
 
   // Remember the last valid view of this user and book for returning from
   // navigation. An invalid recent view clears itself instead of coming back.
@@ -195,7 +217,10 @@ function ReportsView({ scope, userId, params, setParams }: {
             type="button"
             className="btn"
             aria-label="Saved reports"
-            onClick={() => setSavedOpen(true)}
+            onClick={() => {
+              optionsResult.refresh()
+              setSavedOpen(true)
+            }}
           >
             <Bookmark size={16} aria-hidden="true" />
             <span className="max-sm:hidden">Saved reports</span>
@@ -334,7 +359,13 @@ function ReportsView({ scope, userId, params, setParams }: {
         <SavedReportsDialog
           userId={userId}
           scope={scope}
-          options={options}
+          options={
+            optionsResult.state === 'ready' && !optionsResult.refreshing && !optionsResult.refreshFailed
+              ? optionsResult.data
+              : null
+          }
+          optionsFailed={optionsResult.refreshFailed}
+          onRetryOptions={optionsResult.refresh}
           choice={choice}
           view={view}
           onApply={(nextChoice, nextView) => {

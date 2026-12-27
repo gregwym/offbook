@@ -1,7 +1,7 @@
 // useReportsData loads the Reports options and the summary of the chosen
 // view. Every load is keyed by the scope and the full query, so a late answer
 // or the previous book's figures are never shown under the new choice.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getReportOptions, getReportSummary } from '../api/reports'
 import { type ReportSummaryQuery, summaryRequestParams } from '../lib/reports'
 import type { ReportOptions, ReportSummary } from '../types/reports'
@@ -16,25 +16,72 @@ type LoadedOptions =
   | { key: string; state: 'ready'; data: ReportOptions }
   | { key: string; state: 'error' }
 
-export function useReportOptions(scope: Scope): ReportOptionsState & { retry: () => void } {
+export type ReportOptionsHandle = ReportOptionsState & {
+  retry: () => void
+  // refresh reloads the options without clearing the page's current data.
+  // Callers that need verified options (the saved reports dialog) wait for
+  // refreshing to end and refreshFailed to stay false before using them.
+  refresh: () => void
+  refreshing: boolean
+  refreshFailed: boolean
+}
+
+export function useReportOptions(scope: Scope): ReportOptionsHandle {
   const [loaded, setLoaded] = useState<LoadedOptions | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const retry = useCallback(() => setAttempt((n) => n + 1), [])
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const [refreshRequest, setRefreshRequest] = useState<{ id: number; key: string } | null>(null)
+  // An older response must not overwrite a newer refresh of the same options.
+  const requestSeq = useRef(0)
+  const retry = useCallback(() => {
+    setRefreshing(false)
+    setRefreshFailed(false)
+    setAttempt((n) => n + 1)
+  }, [])
   const key = `${scope}:${attempt}`
+  const refresh = useCallback(() => {
+    setRefreshing(true)
+    setRefreshFailed(false)
+    setRefreshRequest((current) => ({ id: (current?.id ?? 0) + 1, key }))
+  }, [key])
 
   useEffect(() => {
     let cancelled = false
+    const seq = ++requestSeq.current
     getReportOptions(scope).then(
-      (data) => { if (!cancelled) setLoaded({ key, state: 'ready', data }) },
-      () => { if (!cancelled) setLoaded({ key, state: 'error' }) },
+      (data) => { if (!cancelled && seq === requestSeq.current) setLoaded({ key, state: 'ready', data }) },
+      () => { if (!cancelled && seq === requestSeq.current) setLoaded({ key, state: 'error' }) },
     )
     return () => { cancelled = true }
   }, [scope, key])
 
-  if (!loaded || loaded.key !== key) return { state: 'loading', retry }
-  return loaded.state === 'ready'
-    ? { state: 'ready', data: loaded.data, retry }
-    : { state: 'error', retry }
+  useEffect(() => {
+    if (!refreshRequest || refreshRequest.key !== key) return
+    let cancelled = false
+    const seq = ++requestSeq.current
+    getReportOptions(scope).then(
+      (data) => {
+        if (cancelled || seq !== requestSeq.current) return
+        setLoaded({ key, state: 'ready', data })
+        setRefreshing(false)
+        setRefreshFailed(false)
+      },
+      () => {
+        if (cancelled || seq !== requestSeq.current) return
+        setRefreshing(false)
+        setRefreshFailed(true)
+      },
+    )
+    return () => { cancelled = true }
+  }, [scope, key, refreshRequest])
+
+  const base: ReportOptionsState = !loaded || loaded.key !== key
+    ? { state: 'loading' }
+    : loaded.state === 'ready'
+      ? { state: 'ready', data: loaded.data }
+      : { state: 'error' }
+  return { ...base, retry, refresh, refreshing, refreshFailed }
 }
 
 export type ReportSummaryState = {
