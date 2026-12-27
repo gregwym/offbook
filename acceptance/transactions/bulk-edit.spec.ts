@@ -36,6 +36,7 @@ test.describe('transaction bulk edit', () => {
     for (const d of shop) await expect(txRow(page, d)).toBeVisible()
 
     // Select the filtered page and set one category.
+    await page.getByRole('button', { name: 'Select', exact: true }).click()
     await page.getByLabel('Select all transactions on this page').check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
     await expect(bar).toContainText('3 selected')
@@ -58,6 +59,7 @@ test.describe('transaction bulk edit', () => {
     expect(rows.map((t) => t.category_id ?? null)).toEqual([null, null, null])
 
     // Hide two of them, then unhide.
+    await page.getByRole('button', { name: 'Select', exact: true }).click()
     await page.getByLabel('Select Corner Shop 1').check()
     await page.getByLabel('Select Corner Shop 2').check()
     await bar.getByRole('button', { name: /^hide$/i }).click()
@@ -67,6 +69,7 @@ test.describe('transaction bulk edit', () => {
     await expect(page.locator('span:visible', { hasText: /^Hidden$/ })).toHaveCount(2)
     await page.screenshot({ path: testInfo.outputPath('bulk-hidden.png') })
 
+    await page.getByRole('button', { name: 'Select', exact: true }).click()
     await page.getByLabel('Select Corner Shop 1').check()
     await page.getByLabel('Select Corner Shop 2').check()
     await expect(bar.getByRole('button', { name: /^hide$/i })).toHaveCount(0)

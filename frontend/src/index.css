@@ -463,6 +463,17 @@
     color: var(--color-loss);
   }
 
+  /* A row's category color: a thin strip at its far left edge. Rows without
+     one category color keep this neutral stroke. */
+  .category-strip {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 3px;
+    background: var(--color-stroke);
+    pointer-events: none;
+  }
+
   /* What an action did, over the page. Clear of the navigation on a phone. */
   .toast {
     position: fixed;

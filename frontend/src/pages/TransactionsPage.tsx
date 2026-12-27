@@ -123,12 +123,19 @@ function TransactionList({ scope }: { scope?: Scope }) {
     tagsFailed && 'your tags',
   ].filter((name) => typeof name === 'string')
 
-  const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, accountsRead, categories, remembered: filter, apply: setFilter })
+  const [selecting, setSelecting] = useState(false)
+  const actions = useTransactionActions(store, () => setSelecting(false))
+  const { selected, select } = actions
+  const onFilterChange = useCallback((next: Parameters<typeof setFilter>[0]) => {
+    setSelecting(false)
+    select([])
+    setFilter(next)
+  }, [select, setFilter])
+  const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, accountsRead, categories, remembered: filter, apply: onFilterChange })
   const { focusID } = filters
   const version = scope?.version ?? 0
   const [loadedVersion] = useState(version)
   useEffect(() => { if (version > loadedVersion) void fetch() }, [version, loadedVersion, fetch])
-  const actions = useTransactionActions(store)
   // The drawer that is open under any dialog: a transaction, a trade, or one
   // side of that trade.
   const [tx, showTransaction] = useState<number>()
@@ -177,6 +184,24 @@ function TransactionList({ scope }: { scope?: Scope }) {
     : undefined
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const showAccount = !scope && !filters.accountID
+  const canSelect = selectable.length > 0
+  const showSelecting = selecting && canSelect
+  // A row that left the screen cannot stay selected for a bulk edit.
+  useEffect(() => {
+    if (!selecting) return
+    const visible = new Set(selectable.map((t) => t.id))
+    const kept = [...selected].filter((id) => visible.has(id))
+    if (kept.length !== selected.size) select(kept)
+  }, [selecting, selectable, selected, select])
+  const toggleSelecting = () => {
+    select([])
+    setSelecting((active) => !active)
+  }
+  const changePage = (next: number) => {
+    setSelecting(false)
+    select([])
+    setPage(next)
+  }
 
   const find = (id?: number) => id === undefined ? undefined
     : transactions.find((t) => t.id === id) ?? [...partners.values()].find((t) => t.id === id)
@@ -213,6 +238,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
           trade={trade}
           account={account}
           showAccount={showAccount}
+          selecting={showSelecting}
           assetByID={assetByID}
           categoryByID={categoryByID}
           onOpen={() => setOpen({ trade: t.id })}
@@ -225,6 +251,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         tx={t}
         account={account}
         showAccount={showAccount}
+        selecting={showSelecting}
         asset={assetByID.get(t.asset_id)}
         {...categoryEdits(t)}
         selected={actions.selected.has(t.id)}
@@ -295,8 +322,18 @@ function TransactionList({ scope }: { scope?: Scope }) {
       )}
 
       <section aria-label="Transaction list" className="card">
-        <TransactionFilterBar filters={filters} scoped={scope !== undefined} total={total} accounts={accounts} categories={categories} tags={tags} />
-        {selectedRows.length > 0 && (
+        <TransactionFilterBar
+          filters={filters}
+          scoped={scope !== undefined}
+          total={total}
+          accounts={accounts}
+          categories={categories}
+          tags={tags}
+          canSelect={canSelect}
+          selecting={showSelecting}
+          onToggleSelecting={toggleSelecting}
+        />
+        {showSelecting && selectedRows.length > 0 && (
           <BulkActionsBar
             rows={selectedRows}
             actions={actions}
@@ -308,8 +345,9 @@ function TransactionList({ scope }: { scope?: Scope }) {
         {transactions.length > 0 ? (
           <TransactionTable
             showAccount={showAccount}
+            selecting={showSelecting}
             allSelected={allSelected}
-            onSelectAll={selectable.length > 0 ? () => actions.select(allSelected ? [] : selectable.map((t) => t.id)) : undefined}
+            onSelectAll={showSelecting && canSelect ? () => actions.select(allSelected ? [] : selectable.map((t) => t.id)) : undefined}
           >
             {transactions.map(renderRow)}
           </TransactionTable>
@@ -322,12 +360,12 @@ function TransactionList({ scope }: { scope?: Scope }) {
               total={total}
               scope={scope && (scope.assetId === undefined ? 'account' : 'asset')}
               hasAccounts={accounts.length > 0}
-              onShowPage={() => setPage(Math.min(page, pages - 1))}
+              onShowPage={() => changePage(Math.min(page, pages - 1))}
             />
           </div>
         )}
         {(pages > 1 || page > 0) && (
-          <div className="border-t border-line px-3.5 py-3 md:px-5"><Pagination page={page} pages={pages} onPage={setPage} loading={loading} /></div>
+          <div className="border-t border-line px-3.5 py-3 md:px-5"><Pagination page={page} pages={pages} onPage={changePage} loading={loading} /></div>
         )}
       </section>
 

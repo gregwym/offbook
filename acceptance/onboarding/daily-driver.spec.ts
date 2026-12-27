@@ -74,9 +74,11 @@ test.describe('daily driver journey', () => {
     // 3. Every imported row still needs a category, and Organize says so.
     await page.goto('/transactions')
     await expect(page.getByRole('button', { name: 'Organize transactions · 4' })).toBeVisible()
+    await page.getByRole('button', { name: 'Select', exact: true }).click()
     for (const d of [PAYROLL, SUPERSTORE, FUEL, GROCER]) {
       await expect(page.getByLabel(`Select ${d}`)).toBeVisible()
     }
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
     // Categorize three rows with the row picker.
     await categorize(page, FUEL, 'Gas')
