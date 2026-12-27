@@ -145,7 +145,10 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
         value: -row.value,
         color: row.color,
         selection: {
-          key, name, amount: row.magnitude, kind: 'refund' as const, count: row.count, partial: row.partial,
+          // The node width and label use the magnitude, while the selection
+          // and its drill-down use the signed spending amount (a net refund
+          // is negative) so the selection bar and detail total agree.
+          key, name, amount: row.amount, kind: 'refund' as const, count: row.count, partial: row.partial,
           direction: 'spending' as const, groupKey: row.groupKey,
         },
       }

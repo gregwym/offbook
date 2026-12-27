@@ -132,8 +132,11 @@ describe('Cash Flow Sankey', () => {
     expect(sankey.left.map((node) => [node.name, node.amount])).toEqual([
       ['Salary', '5000'], ['Shopping refunds', '370'],
     ])
+    // The node label keeps its positive width amount, but the selection
+    // carries the signed spending value so the selection bar, the detail
+    // footer and the summed rows all show -370.
     expect(sankey.left[1].selection).toMatchObject({
-      name: 'Shopping refunds', amount: '370', kind: 'refund', direction: 'spending', groupKey: 'category:3',
+      name: 'Shopping refunds', amount: '-370', kind: 'refund', direction: 'spending', groupKey: 'category:3',
     })
     expect(sankey.right.map((node) => [node.name, node.amount])).toEqual([
       ['Groceries', '4774'], ['Net left', '596'],

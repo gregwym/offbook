@@ -64,8 +64,11 @@ export function SpendingIncomeReport({ scope, report, tab, options, chart, onCha
   if (trend) {
     for (const row of trend.groups) choices.set(row.selection.key, row.selection)
     for (const bucket of trend.buckets) {
-      choices.set(bucket.selection.key, bucket.selection)
-      for (const part of bucket.parts) choices.set(part.key, part.selection)
+      // Match the chart: empty periods are labels and zero parts are not drawn.
+      if (bucket.hasData) choices.set(bucket.selection.key, bucket.selection)
+      for (const part of bucket.parts) {
+        if (part.plot !== 0) choices.set(part.key, part.selection)
+      }
     }
   }
   const selected = selectedKey ? choices.get(selectedKey) ?? null : null

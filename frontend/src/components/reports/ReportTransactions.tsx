@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
@@ -74,6 +74,30 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [tags, setTags] = useState<TagCount[]>([])
   const [adding, setAdding] = useState<{ name: string; apply: (category: Category) => void } | null>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const scrollPanel = useRef<HTMLElement | null>(null)
+  const scrollPosition = useRef(0)
+
+  // ModalShell scrolls its panel, not the page. Remember where the list was
+  // before a refresh replaces rows, and put the panel back after the reload.
+  useEffect(() => {
+    const panel = bodyRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null
+    scrollPanel.current = panel
+    if (!panel) return
+    const onScroll = () => { scrollPosition.current = panel.scrollTop }
+    panel.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      panel.removeEventListener('scroll', onScroll)
+      if (scrollPanel.current === panel) scrollPanel.current = null
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const panel = scrollPanel.current
+    if (panel && scrollPosition.current > 0 && panel.scrollTop !== scrollPosition.current) {
+      panel.scrollTop = scrollPosition.current
+    }
+  }, [rows, details])
 
   useEffect(() => {
     void fetchAccounts()
@@ -162,7 +186,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
     <>
       <ModalShell look="drawer" size="lg" title={name} sub={sub} onClose={onClose} dismissable>
         <p className="border-b border-line px-4 py-2.5 text-xs text-sub md:px-6">{help}</p>
-        <div className="sheet-body">
+        <div className="sheet-body" ref={bodyRef}>
           {error ? (
             <LoadFailed what="these transactions" retry={retry} />
           ) : loading ? (

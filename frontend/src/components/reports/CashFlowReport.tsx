@@ -66,8 +66,12 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
   choices.set(whole.key, whole)
   for (const node of [...sankey.left, ...sankey.right]) choices.set(node.key, node.selection)
   for (const bucket of trend.buckets) {
-    choices.set(bucket.selection.key, bucket.selection)
-    for (const part of bucket.parts) choices.set(part.key, part.selection)
+    // Only periods and parts the Trend chart can select are valid choices:
+    // an empty month is a plain label and a zero part is not drawn.
+    if (bucket.hasData) choices.set(bucket.selection.key, bucket.selection)
+    for (const part of bucket.parts) {
+      if (part.plot !== 0) choices.set(part.key, part.selection)
+    }
   }
   for (const row of [...incomeRows, ...spendingRows]) choices.set(row.key, row.selection)
   const selected = selectedKey ? choices.get(selectedKey) ?? null : null
