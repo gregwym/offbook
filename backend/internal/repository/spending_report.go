@@ -23,7 +23,7 @@ const chosenAssetJoin = `LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id =
 func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
 		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
-            l.amount * `+reportRateSQL+` AS reported_amount`).
+            l.amount * `+reportRateSQL+` AS reported_amount, tx.tags AS tags`).
 		Joins("JOIN transactions tx ON tx.id = l.id").
 		Joins(chosenAssetJoin).
 		Joins("CROSS JOIN (?) AS quote", reportingCurrency).
