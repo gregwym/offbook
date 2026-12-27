@@ -3,6 +3,7 @@ import type { InsightsData } from '../../hooks/useScopedInsights'
 import { addDecimal } from '../../lib/decimal'
 import { categoryChanges, totalFlow } from '../../lib/cashFlow'
 import { num, share } from '../../lib/money'
+import type { PeriodChoice } from '../../lib/period'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardFoot, CardHeader } from '../CardHeader'
@@ -13,6 +14,7 @@ import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
 import { DetailSheet } from './DetailSheet'
 import { PeriodFailed } from './PeriodFailed'
+import { ReportsLink } from './ReportsLink'
 import { comparable, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView; tab: SpendingView; onTab: (tab: SpendingView) => void }
@@ -37,9 +39,14 @@ export function SpendingCard({ onOpen, ...props }: Props & { onOpen: () => void 
   )
 }
 
-export function SpendingDetail({ onClose, picker, ...props }: Props & { picker: ReactNode; onClose: () => void }) {
+export function SpendingDetail({ onClose, picker, choice, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void }) {
   const { data, view, tab, onTab } = props
   const total = totalOf(view)
+  const reportView = tab === 'merchants'
+    ? { groupBy: 'merchant' as const, chart: 'rank' as const }
+    : tab === 'trend'
+      ? { groupBy: 'category' as const, chart: 'trend' as const }
+      : { groupBy: 'category' as const, chart: 'donut' as const }
   return (
     <DetailSheet
       title="Spending"
@@ -47,8 +54,17 @@ export function SpendingDetail({ onClose, picker, ...props }: Props & { picker: 
       onClose={onClose}
       size="lg"
       headerExtra={
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          {picker}
+        <div className="mt-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {picker}
+            <ReportsLink
+              scope={data.scope}
+              choice={choice}
+              tab="spending"
+              groupBy={reportView.groupBy}
+              chart={reportView.chart}
+            />
+          </div>
           <Segmented label="Spending view" value={tab} options={SPENDING_VIEWS} onChange={onTab} />
         </div>
       }

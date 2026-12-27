@@ -16,6 +16,7 @@ const HOUSEHOLD_TO_PERSONAL: Record<string, string> = {
   '/h/dashboard': '/insights',
   '/h/budgets': '/budgets',
   '/h/goals': '/savings-goals',
+  '/h/reports': '/reports',
   '/h/members': '/insights',
   '/h/settings': '/settings',
   '/h/ai': '/settings',
@@ -33,6 +34,7 @@ const PERSONAL_TO_HOUSEHOLD: Record<string, string> = {
   '/insights': '/h/insights',
   '/budgets': '/h/budgets',
   '/savings-goals': '/h/goals',
+  '/reports': '/h/reports',
   '/settings': '/h/settings',
 }
 

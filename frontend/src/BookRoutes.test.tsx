@@ -93,6 +93,7 @@ function Probe() {
   return (
     <>
       <div data-testid="path">{location.pathname}</div>
+      <div data-testid="search">{location.search}</div>
       <button type="button" onClick={() => navigate(-1)}>History back</button>
       <button type="button" onClick={() => navigate(1)}>History forward</button>
     </>
@@ -123,6 +124,10 @@ function resetForRouteTest() {
 
 function path() {
   return screen.getByTestId('path').textContent
+}
+
+function search() {
+  return screen.getByTestId('search').textContent
 }
 
 function sidebarNav(): HTMLElement {
@@ -182,7 +187,7 @@ describe('book routes', () => {
   // The routes load their pages lazily; a cold import can outlast findBy.
   beforeAll(() => Promise.all([
     import('./pages/AccountsPage'), import('./pages/BudgetsPage'), import('./pages/HouseholdMembersPage'), import('./pages/HouseholdSettingsPage'),
-    import('./pages/InsightsPage'), import('./pages/RulesPage'), import('./pages/SavingsGoalsPage'), import('./pages/SettingsPage'),
+    import('./pages/InsightsPage'), import('./pages/ReportsPage'), import('./pages/RulesPage'), import('./pages/SavingsGoalsPage'), import('./pages/SettingsPage'),
   ]), 30_000)
 
   it('HouseholdDeepLinks: opens and refreshes /h/budgets in the household book without personal requests', async () => {
@@ -315,6 +320,122 @@ describe('book routes', () => {
     expect(navLink('Goals')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-accent')
     expect(screen.getByRole('button', { name: 'More' })).not.toHaveClass('text-sub')
+  })
+
+  it('Reports entries: desktop after Investments or Goals, phone under More with the four quick links kept', async () => {
+    installBookHandlers({ active: 'personal' })
+    const personal = renderAt('/reports')
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expect(path()).toBe('/reports')
+    const personalLabels = within(sidebarNav()).getAllByRole('link').map((link) => link.getAttribute('title'))
+    expect(personalLabels).toEqual(['Insights', 'Accounts', 'Transactions', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings'])
+    expect(navLink('Reports')).toHaveAttribute('href', '/reports')
+    expect(navLink('Reports')).toHaveAttribute('aria-current', 'page')
+    expect(requested('GET', '/reports/options')).toBe(true)
+    expect(requested('GET', '/reports/summary')).toBe(true)
+    const personalDock = document.querySelector('nav.fixed[aria-label="Main"]') as HTMLElement
+    expect(within(personalDock).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['Insights', 'Accounts', 'Transactions', 'Investments'])
+    expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-accent')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(within(screen.getByRole('menu', { name: 'More pages' })).getByRole('menuitem', { name: /Reports/ })).toBeInTheDocument()
+    personal.unmount()
+
+    requests = []
+    resetForRouteTest()
+    installBookHandlers({ active: 'personal' })
+    const household = renderAt('/h/reports')
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expect(path()).toBe('/h/reports')
+    const householdLabels = within(sidebarNav()).getAllByRole('link').map((link) => link.getAttribute('title'))
+    expect(householdLabels).toEqual(['Insights', 'Investments', 'Budgets', 'Goals', 'Reports', 'Members', 'Settings'])
+    expect(navLink('Reports')).toHaveAttribute('href', '/h/reports')
+    expect(navLink('Reports')).toHaveAttribute('aria-current', 'page')
+    expect(requested('GET', '/reports/options?scope=household')).toBe(true)
+    expect(requested('GET', '/reports/summary?scope=household')).toBe(true)
+    expect(requested('GET', '/reports/options')).toBe(false)
+    const householdDock = document.querySelector('nav.fixed[aria-label="Main"]') as HTMLElement
+    expect(within(householdDock).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['Insights', 'Investments', 'Budgets', 'Goals'])
+    expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-accent')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    expect(within(screen.getByRole('menu', { name: 'More pages' })).getByRole('menuitem', { name: /Reports/ })).toBeInTheDocument()
+    household.unmount()
+  })
+
+  it('Reports entries: navigation keeps the last filters and a book switch pairs the Reports page', async () => {
+    installBookHandlers({ active: 'personal' })
+    const first = renderAt('/reports?period=1y&tab=spending&category_id=1')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    fireEvent.click(navLink('Insights'))
+    await waitFor(() => expect(path()).toBe('/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    fireEvent.click(navLink('Reports'))
+    await waitFor(() => expect(path()).toBe('/reports'))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    await waitFor(() => expect(search()).toContain('category_id=1'))
+    first.unmount()
+
+    requests = []
+    resetForRouteTest()
+    installBookHandlers({ active: 'personal' })
+    const second = renderAt('/reports?period=1y&tab=spending&category_id=1')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    const personalOptionsBefore = requests.filter((r) => r === `GET ${API}/reports/options`).length
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/reports'))
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expectHouseholdNav('/h/reports', 'Reports')
+    expect(requested('GET', '/reports/options?scope=household')).toBe(true)
+    expect(requests.filter((r) => r === `GET ${API}/reports/options`).length).toBe(personalOptionsBefore)
+    expect(search()).not.toContain('category_id=1')
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/reports'))
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expectPersonalNav('/reports', 'Reports')
+    second.unmount()
+  })
+
+  it('Reports entries: Insights Cash flow and Spending details open Reports with the same book, dates, grouping and view', async () => {
+    installBookHandlers({ active: 'personal' })
+    const first = renderAt('/insights?period=1y&detail=spending&spending=merchants')
+    const detail = await screen.findByRole('dialog', { name: 'Spending' })
+    expect(within(detail).getByRole('link', { name: 'Reports' })).toHaveAttribute(
+      'href', '/reports?period=1y&tab=spending&group_by=merchant&spending_chart=rank',
+    )
+    fireEvent.click(within(detail).getByRole('link', { name: 'Reports' }))
+    await waitFor(() => expect(path()).toBe('/reports'))
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByLabelText('Group by')).toHaveValue('merchant')
+    expect(within(screen.getByRole('group', { name: 'Spending chart' })).getByRole('button', { name: 'Rank' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }))
+    await waitFor(() => expect(path()).toBe('/insights'))
+    expect(await screen.findByRole('dialog', { name: 'Spending' })).toBeInTheDocument()
+    first.unmount()
+
+    requests = []
+    resetForRouteTest()
+    installBookHandlers({ active: 'personal' })
+    const second = renderAt('/h/insights?period=6m&detail=cash-flow')
+    const householdDetail = await screen.findByRole('dialog', { name: 'Cash flow' })
+    expect(within(householdDetail).getByRole('link', { name: 'Reports' })).toHaveAttribute(
+      'href', '/h/reports?period=6m&tab=cash-flow&group_by=category&book=household',
+    )
+    fireEvent.click(within(householdDetail).getByRole('link', { name: 'Reports' }))
+    await waitFor(() => expect(path()).toBe('/h/reports'))
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Cash Flow' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Report period: 6M' })).toBeVisible()
+    await waitFor(() => expect(requested('GET', '/reports/options?scope=household')).toBe(true))
+    expect(requested('GET', '/reports/options')).toBe(false)
+    expect(requested('GET', '/dashboard/summary')).toBe(false)
+    second.unmount()
   })
 
   it('PersonalDeepLinks: an address nothing answers to opens Insights', async () => {

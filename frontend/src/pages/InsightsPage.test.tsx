@@ -684,7 +684,12 @@ describe('InsightsPage time period', () => {
     expect(await card('Spending')).toHaveTextContent('Dining$310.40')
     expect(screen.queryByRole('link', { name: /transactions$/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cash flow details' }))
-    expect(within(await screen.findByRole('dialog')).queryAllByRole('link')).toHaveLength(0)
+    const detail = await screen.findByRole('dialog')
+    // Household still has no links into member rows; only the Reports entry.
+    expect(within(detail).queryAllByRole('link')).toHaveLength(1)
+    expect(within(detail).getByRole('link', { name: 'Reports' })).toHaveAttribute(
+      'href', '/h/reports?period=last-month&tab=cash-flow&group_by=category&book=household',
+    )
   })
 })
 
@@ -964,6 +969,24 @@ describe('InsightsPage spending drill-down links', () => {
     const band = await card('Spending')
     await within(band).findByText('Groceries')
     expect(within(band).queryAllByRole('link')).toHaveLength(0)
+  })
+
+  it('opens Reports from Cash flow and Spending details with dates, grouping and the selected view', async () => {
+    renderPage(<InsightsPage />, '/?period=custom&from=2026-09-05&to=2026-09-20&detail=spending&spending=trend')
+    const spending = await screen.findByRole('dialog', { name: 'Spending' })
+    expect(within(spending).getByRole('link', { name: 'Reports' })).toHaveAttribute(
+      'href',
+      '/reports?period=custom&from=2026-09-05&to=2026-09-20&tab=spending&group_by=category&spending_chart=trend',
+    )
+    fireEvent.click(within(spending).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cash flow details' }))
+    const cash = await screen.findByRole('dialog', { name: 'Cash flow' })
+    expect(within(cash).getByRole('link', { name: 'Reports' })).toHaveAttribute(
+      'href',
+      '/reports?period=custom&from=2026-09-05&to=2026-09-20&tab=cash-flow&group_by=category',
+    )
   })
 })
 

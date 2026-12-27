@@ -718,6 +718,24 @@ describe('ReportsPage Cash Flow', () => {
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Income$7,788.00')
   })
 
+  it('warns when Cash Flow income includes uncategorized deposits', async () => {
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!,
+      income: '3404', spending: '0', net: '3404', count: 2,
+      groups: [
+        reportGroup('category:3', 'Salary', '2554', '0', '#20b59b'),
+        reportGroup('category:none', 'Uncategorized', '850', '0', '#8395ac'),
+      ],
+    }))
+    renderPage(<ReportsPage />, '/?period=custom&from=2026-07-01&to=2026-07-31')
+    await screen.findByRole('region', { name: 'Cash flow report' })
+    const note = await screen.findByText((_, element) =>
+      element?.tagName === 'P' && (element.textContent ?? '').includes('uncategorized deposits'))
+    expect(note).toHaveTextContent(
+      'Income includes $850.00 in uncategorized deposits. A transfer could overstate your savings.',
+    )
+  })
+
   it('keeps a net refund on the left and lists its negative amount on Spending', async () => {
     reportServer((query) => rangeSummary({
       from: query.get('from')!, to: query.get('to')!, income: '5000', spending: '4404', net: '596', count: 8,

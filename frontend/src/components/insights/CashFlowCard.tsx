@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { flowPeriods, totalFlow } from '../../lib/cashFlow'
 import { num } from '../../lib/money'
-import { INTERVALS } from '../../lib/period'
+import { INTERVALS, type PeriodChoice } from '../../lib/period'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
@@ -15,6 +15,7 @@ import { DetailSheet } from './DetailSheet'
 import { DetailTable } from './DetailTable'
 import { FlowTotals } from './FlowTotals'
 import { PeriodFailed } from './PeriodFailed'
+import { ReportsLink } from './ReportsLink'
 import { comparable, type PeriodView, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView }
@@ -63,7 +64,7 @@ function Flow({ height, ...props }: Props & { height?: number }) {
   )
 }
 
-export function CashFlowDetail({ picker, onClose, ...props }: Props & { picker: ReactNode; onClose: () => void }) {
+export function CashFlowDetail({ picker, choice, onClose, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void }) {
   const { data, view } = props
   const personal = data.scope === 'personal'
   const currency = data.net_worth_currency
@@ -71,7 +72,18 @@ export function CashFlowDetail({ picker, onClose, ...props }: Props & { picker: 
   // Most days of a month have no income or spending, so only the others are listed.
   const rows = stepsOf(props).filter((p) => !daily || !p.complete || num(p.inflow) !== 0 || num(p.outflow) !== 0).reverse()
   return (
-    <DetailSheet title="Cash flow" sub={view.period.label} headerExtra={<div className="mt-3">{picker}</div>} onClose={onClose} size="lg">
+    <DetailSheet
+      title="Cash flow"
+      sub={view.period.label}
+      headerExtra={
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {picker}
+          <ReportsLink scope={data.scope} choice={choice} tab="cash-flow" groupBy="category" />
+        </div>
+      }
+      onClose={onClose}
+      size="lg"
+    >
       <div className={`sheet-body ${whileLoading(view)}`} aria-busy={view.loading}>
         <Flow key={view.period.label} {...props} height={230} />
         {rows.length > 0 && (

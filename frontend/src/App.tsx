@@ -21,6 +21,7 @@ import { SignupPage } from './pages/SignupPage'
 // Suspense + chunk splits stay symmetric across pages.
 const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage').then((m) => ({ default: m.InvestmentsPage })))
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })))
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })))
 const AccountActivityPage = lazy(() => import('./pages/AccountActivityPage').then((m) => ({ default: m.AccountActivityPage })))
 const AccountsAddPage = lazy(() => import('./pages/AccountsAddPage').then((m) => ({ default: m.AccountsAddPage })))
@@ -86,6 +87,7 @@ export default function App() {
           <Route path="/budgets" element={<LazyRoute><BudgetsPage /></LazyRoute>} />
           <Route path="/savings-goals" element={<LazyRoute><SavingsGoalsPage /></LazyRoute>} />
           <Route path="/investments" element={<LazyRoute><InvestmentsPage /></LazyRoute>} />
+          <Route path="/reports" element={<LazyRoute><ReportsPage /></LazyRoute>} />
           {/* /ai is deferred in v6 — AI provider config lives in Settings.
               Redirect bookmarks to Settings rather than 404. */}
           <Route path="/ai" element={<Navigate to="/settings/ai" replace />} />
@@ -95,6 +97,7 @@ export default function App() {
               scope swaps the data source, not the component (v6 IA). */}
           <Route path="/h/investments" element={<LazyRoute><InvestmentsPage /></LazyRoute>} />
           <Route path="/h/insights"  element={<LazyRoute><InsightsPage /></LazyRoute>} />
+          <Route path="/h/reports"   element={<LazyRoute><ReportsPage /></LazyRoute>} />
           <Route path="/h/dashboard" element={<Navigate to="/h/insights" replace />} />
           <Route path="/h/budgets"   element={<LazyRoute><BudgetsPage /></LazyRoute>} />
           <Route path="/h/goals"     element={<LazyRoute><SavingsGoalsPage /></LazyRoute>} />
