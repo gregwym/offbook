@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -60,9 +61,8 @@ type Extraction struct {
 	// an internal type — the API surface is ImportResult, not this.
 	Rows []ParsedRow `json:"rows"`
 	// Repeats are rows that tell the event of another one. They count for
-	// nothing. Saving keeps them behind the entry of the row they repeat, so
-	// that the same file read again finds them.
-	Repeats []ParsedRow   `json:"repeats,omitempty"`
+	// nothing. Saving keeps them, so that the same file read again finds them.
+	Repeats []RepeatedRow `json:"repeats,omitempty"`
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
 	// DocTotals are statement totals an extractor detected (e.g. a closing
@@ -90,6 +90,21 @@ type Extraction struct {
 	// Statement carries non-ledger metadata and source checks for the preview
 	// (#960). It never writes account profile fields.
 	Statement *StatementMetadata `json:"statement,omitempty"`
+}
+
+// Lines are all rows that were read, the repeats last.
+func (e *Extraction) Lines() []ParsedRow {
+	out := slices.Clone(e.Rows)
+	for _, r := range e.Repeats {
+		out = append(out, r.ParsedRow)
+	}
+	return out
+}
+
+// RepeatedRow tells the event of the row with the line Of.
+type RepeatedRow struct {
+	ParsedRow
+	Of int `json:"of"`
 }
 
 // ParsedVesting is one security's statement-reported vesting split at the

@@ -177,11 +177,8 @@ func lockBook(db *gorm.DB, uid int64) error {
 type accountBook struct {
 	Rows []model.Transaction
 	// Aside are entries that a statement left out.
-	Aside []model.Transaction
-	Links []ActivityEvidence
-	// Repeats are lines of a file that another line of it stands for. They only
-	// tell the file read again what it is, and are no evidence of their own.
-	Repeats   []ActivityEvidence
+	Aside     []model.Transaction
+	Links     []ActivityEvidence
 	Reports   []model.AccountBalanceObservation
 	Receipts  []ImportReceipt
 	Decisions []*model.CardResolution
@@ -221,12 +218,6 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 	if err := scope().Omit("first_seen_at", "last_seen_at", "replay_seen_at").Where("current").Order("id").Find(&b.Links).Error; err != nil {
 		return b, err
 	}
-	b.Links = slices.DeleteFunc(b.Links, func(e ActivityEvidence) bool {
-		if e.Reason == model.SourceRepeat {
-			b.Repeats = append(b.Repeats, e)
-		}
-		return e.Reason == model.SourceRepeat
-	})
 	var jobs []model.IngestionJob
 	if err := scope().Select("id,reconciliation,undone_at").Where("reconciliation IS NOT NULL").Order("id").Find(&jobs).Error; err != nil {
 		return b, err
@@ -282,11 +273,10 @@ func (b accountBook) row(id int64) *model.Transaction {
 }
 
 func (b accountBook) link(source, key string) *ActivityEvidence {
-	for _, records := range [][]ActivityEvidence{b.Links, b.Repeats} {
-		for i := range records {
-			if e := &records[i]; e.Source == source && e.SourceKey == key {
-				return e
-			}
+	for i := range b.Links {
+		e := &b.Links[i]
+		if e.Source == source && e.SourceKey == key {
+			return e
 		}
 	}
 	return nil
@@ -498,8 +488,8 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 	version := checksum(b.Rows)
 	out := make([]ActivityEvidence, 0, len(b.Links))
 	for _, e := range b.Links {
-		if e.Source == model.SourcePlaid && e.Outcome != model.SourceLinked && e.Outcome != model.SourceReview {
-			continue // booked, nothing to decide
+		if e.Reason == model.SourceRepeat || e.Source == model.SourcePlaid && e.Outcome != model.SourceLinked && e.Outcome != model.SourceReview {
+			continue // booked or a repeat, nothing to decide
 		}
 		e.describe(b, version)
 		out = append(out, e)
@@ -706,45 +696,33 @@ func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Acc
 }
 
 // decide saves what became of e, for it and for the records decided with it.
-// The lines that repeat them go to the same entry.
 func (e *ActivityEvidence) decide(db *gorm.DB, records ...int64) error {
-	if err := db.Model(&model.SourceRecord{}).Where("id IN ?", records).
-		Select("transaction_id", "cash_transaction_id", "outcome", "reason", "total_of").Updates(&e.SourceRecord).Error; err != nil {
-		return err
-	}
-	return db.Model(&model.SourceRecord{}).Where("current AND reason = ?", model.SourceRepeat).
-		Where(`EXISTS (SELECT FROM source_records s WHERE s.id IN ? AND s.user_id = source_records.user_id AND s.account_id = source_records.account_id
-			AND s.source = source_records.source AND s.job_id = source_records.job_id AND s.line = (source_records.original::jsonb->>'repeat_of')::int)`, records).
-		Select("transaction_id", "cash_transaction_id").Updates(&e.SourceRecord).Error
+	return db.Model(&model.SourceRecord{}).Where("id IN ?", records).
+		Select("transaction_id", "cash_transaction_id", "outcome", "reason", "total_of").Updates(&e.SourceRecord).Error
 }
 
-// keepRepeats saves the rows that were left out as repeats, each behind the
-// entry of the row that stays and with its import. A row that has no entry
-// keeps none.
+// keepRepeats saves the rows that were left out as repeats, with the import and
+// next to the rows that stay. They have no entry and nothing counts them. They
+// let the same file read again find its lines.
 func (s *TransactionService) keepRepeats(ctx context.Context, b accountBook, ext *ingestion.Extraction, lines []importLine) error {
 	var records []ActivityEvidence
 	for _, row := range ext.Repeats {
-		i := slices.IndexFunc(lines, func(l importLine) bool { return l.row.Line == row.RepeatOf })
+		i := slices.IndexFunc(lines, func(l importLine) bool { return l.row.Line == row.Of })
 		if i < 0 || lines[i].result.Status == ImportError {
+			continue // the row that stays is not saved either
+		}
+		stays, key := lines[i].evidence, checksum(s.documentHash, row.Line)
+		if stays.JobID == nil || b.link(stays.Source, key) != nil {
 			continue
 		}
-		stays := lines[i].evidence.SourceRecord
-		if lines[i].repeat {
-			stays = b.link(stays.Source, stays.SourceKey).SourceRecord
-		}
-		key := checksum(s.documentHash, row.Line)
-		if stays.TransactionID == nil || stays.JobID == nil || b.link(stays.Source, key) != nil {
-			continue
-		}
-		read := row
-		read.RepeatOf = 0 // the digest is that of the row itself
+		read := row.ParsedRow
 		if read.Currency == "" && read.Symbol == "" && read.Cash == nil && ext.Statement != nil {
 			read.Currency = ext.Statement.Currency
 		}
-		records = append(records, ActivityEvidence{Original: row, SourceRecord: model.SourceRecord{
+		records = append(records, ActivityEvidence{Original: row.ParsedRow, SourceRecord: model.SourceRecord{
 			UserID: stays.UserID, AccountID: stays.AccountID, Source: stays.Source, SourceKey: key, Digest: checksum(read), Current: true,
 			JobID: stays.JobID, Line: row.Line, AssetID: stays.AssetID, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly),
-			Outcome: model.SourceLinked, Reason: model.SourceRepeat, TransactionID: stays.TransactionID, CashTransactionID: stays.CashTransactionID,
+			Outcome: model.SourceSkipped, Reason: model.SourceRepeat,
 		}})
 	}
 	if s.db == nil || len(records) == 0 {

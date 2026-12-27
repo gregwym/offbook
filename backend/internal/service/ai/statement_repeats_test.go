@@ -66,11 +66,8 @@ func TestReadStatement_ComparisonChangesNoRow(t *testing.T) {
 	if len(compared.Repeats) != 7 || len(alone.Repeats) != 0 {
 		t.Fatalf("%d and %d repeats, want 7 and none", len(compared.Repeats), len(alone.Repeats))
 	}
-	rows := slices.Concat(compared.Rows, compared.Repeats)
+	rows := compared.Lines()
 	slices.SortFunc(rows, func(a, b ingestion.ParsedRow) int { return a.Line - b.Line })
-	for i := range rows {
-		rows[i].RepeatOf = 0
-	}
 	got, _ := json.Marshal(rows)
 	want, _ := json.Marshal(alone.Rows)
 	if string(got) != string(want) {

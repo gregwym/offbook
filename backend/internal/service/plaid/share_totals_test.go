@@ -213,8 +213,8 @@ func (b *shareBook) load(lines []int64, proven bool, days ...int) int64 {
 			day += days[i]
 		}
 		if b.repeats {
-			again := ingestion.ParsedRow{Line: i + 102, RepeatOf: i + 2, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1}
-			ext.Repeats = append(ext.Repeats, again)
+			again := ingestion.ParsedRow{Line: i + 102, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1}
+			ext.Repeats = append(ext.Repeats, ingestion.RepeatedRow{ParsedRow: again, Of: i + 2})
 		}
 		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
 	}
@@ -747,7 +747,7 @@ func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newShareBook(t, now)
-			b.repeats = true // each goes where its line goes
+			b.repeats = true // they count in no total and offer no choice
 			reported := []map[string]any{b.report("earlier", "2026-02-10", 5), b.report("t16", "2026-03-11", 16)}
 			bank := int64(16)
 			for _, shares := range append([]int{10}, tc.more...) {
@@ -768,10 +768,9 @@ func TestActivityEvidence_ChangedLineLeavesItsTotal(t *testing.T) {
 				if got := b.moved(); !got.Equal(decimal.NewFromInt(want+5)) || open != asks {
 					t.Fatalf("%s: %s shares with %d questions, want %d with %d\n%s", when, got, open, want+5, asks, b.state())
 				}
-				var along int64
-				if err := b.db.Raw(`SELECT COUNT(*) FROM source_records r JOIN source_records s ON s.job_id=r.job_id AND s.line=r.line-100
-					WHERE r.account_id=? AND r.current AND r.reason='repeated_line' AND r.transaction_id IS NOT DISTINCT FROM s.transaction_id`, b.account.ID).Scan(&along).Error; err != nil || along != 2 {
-					t.Fatalf("%s: %d of 2 repeats have the entry of their line, err %v\n%s", when, along, err, b.state())
+				var kept int64
+				if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND reason = ? AND transaction_id IS NULL", b.account.ID, model.SourceRepeat).Count(&kept).Error; err != nil || kept != 2 {
+					t.Fatalf("%s: %d of 2 repeats are kept, err %v\n%s", when, kept, err, b.state())
 				}
 			}
 			check("imported", bank, 0)

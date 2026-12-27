@@ -14,6 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
@@ -235,7 +236,8 @@ func TestSharesSoldForTaxAreNotSpending(t *testing.T) {
 
 // Saving a statement also saves which lines repeat others. So the same file adds
 // nothing when it is read again and only one of the two readings could compare
-// the lines, and an undo takes back all of it.
+// the lines, also when a line that stays still waits for the owner. An undo takes
+// back all of it.
 func TestReadingAgainWithoutTheComparison(t *testing.T) {
 	const notCompared = "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."
 	failed := func(string) string { return "No answer." }
@@ -243,14 +245,27 @@ func TestReadingAgainWithoutTheComparison(t *testing.T) {
 		name          string
 		first, second func(string) string
 		booked, lines int
+		own           bool // the owner has an entry like a line that stays
 	}{
-		{"compared first", nil, failed, 48, 55},
-		{"compared later", failed, nil, 55, 48},
-		{"never compared", failed, failed, 55, 55},
+		{"compared first", nil, failed, 48, 55, false},
+		{"compared first and one line waits", nil, failed, 48, 55, true},
+		{"compared later", failed, nil, 55, 48, false},
+		{"never compared", failed, failed, 55, 55, false},
 	} {
 		for _, bankFirst := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, bank first %t", tc.name, bankFirst), func(t *testing.T) {
 				b := newPlanBook(t, planstatement.Scattered(), bankFirst, "TSGS")
+				if tc.own {
+					if err := b.db.Create(&model.Transaction{UserID: b.uid, AccountID: b.account.ID, AssetID: b.stock.ID, Amount: decimal.NewFromInt(-29), TransactionDate: time.Date(2026, 2, 13, 0, 0, 0, 0, time.UTC), Source: "manual", Kind: model.KindFlow}).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				settled := func(when string) {
+					t.Helper()
+					if !tc.own {
+						b.settled(when)
+					}
+				}
 				// ledger lists the entries without their IDs.
 				ledger := func() (out string) {
 					t.Helper()
@@ -263,7 +278,7 @@ func TestReadingAgainWithoutTheComparison(t *testing.T) {
 				repeats := func(when string, want int64) {
 					t.Helper()
 					var got int64
-					if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND outcome = 'linked' AND reason = ? AND transaction_id IS NOT NULL", b.account.ID, model.SourceRepeat).Count(&got).Error; err != nil || got != want {
+					if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND outcome = 'skipped' AND reason = ? AND transaction_id IS NULL", b.account.ID, model.SourceRepeat).Count(&got).Error; err != nil || got != want {
 						t.Errorf("%s: %d repeats are kept, err %v, want %d", when, got, err, want)
 					}
 				}
@@ -292,18 +307,32 @@ func TestReadingAgainWithoutTheComparison(t *testing.T) {
 					b.sync()
 				}
 				if tc.first == nil {
-					b.settled("saved")
+					settled("saved")
 				}
 				saved, booked := b.state(), ledger()
+				// The owner has nothing to decide about a repeat, and finds it in
+				// the list of what is not booked.
+				choices, err := b.svc.Evidence(t.Context(), b.uid, b.account.ID)
+				if err != nil || slices.ContainsFunc(choices, func(e service.ActivityEvidence) bool { return e.Reason == model.SourceRepeat }) {
+					t.Errorf("a repeat asks for a choice, err %v", err)
+				}
+				unbooked, _, err := sources.New(b.db).List(t.Context(), b.uid, b.account.ID, sources.Filter{Unbooked: true, Limit: 100})
+				unbooked = slices.DeleteFunc(unbooked, func(r sources.Listed) bool { return r.Reason != model.SourceRepeat || r.Description == "" })
+				if err != nil || len(unbooked) != int(kept) {
+					t.Errorf("the source list has %d repeats, err %v, want %d", len(unbooked), err, kept)
+				}
+				history, err := b.svc.ListImportHistory(t.Context(), b.uid, b.account.ID)
+				if err != nil || len(history) != 1 || history[0].RowsTotal != tc.booked || history[0].RowsDuplicate != view.Preview.DuplicateCount {
+					t.Errorf("history = %+v, err %v", history, err)
+				}
 
 				again := read(true, tc.second)
 				if n := len(again.Preview.Rows); n != tc.lines || again.Preview.DuplicateCount != n {
 					t.Errorf("again: %d of %d lines are known, want %d", again.Preview.DuplicateCount, n, tc.lines)
 				}
 				for _, r := range again.Preview.Rows {
-					// Without a comparison some lines can still wait for an answer.
-					if r.Status != service.ImportDuplicate || r.Match == 0 && tc.first == nil {
-						t.Errorf("again: line %d (%s) is %s of %d: %s", r.Line, r.Description, r.Status, r.Match, r.Error)
+					if r.Status != service.ImportDuplicate {
+						t.Errorf("again: line %d (%s) is %s: %s", r.Line, r.Description, r.Status, r.Error)
 					}
 				}
 				if shown := slices.ContainsFunc(again.Preview.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Message == notCompared }); shown != (tc.second != nil) {
@@ -318,18 +347,20 @@ func TestReadingAgainWithoutTheComparison(t *testing.T) {
 				if tc.first != nil {
 					return
 				}
-				b.settled("again")
+				settled("again")
 				b.sync()
-				b.settled("after another sync")
+				settled("after another sync")
 
 				b.undo(again.ID)
 				b.undo(view.ID)
 				repeats("undone", 0)
 				third := read(true, nil)
-				b.asks(third.Preview)
+				if !tc.own {
+					b.asks(third.Preview)
+				}
 				b.save(third.ID, third.Preview)
 				repeats("saved after the undo", kept)
-				b.settled("saved after the undo")
+				settled("saved after the undo")
 				if got := ledger(); got != booked {
 					t.Errorf("after the undo the ledger has\n%s\nnot\n%s", got, booked)
 				}

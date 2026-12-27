@@ -70,8 +70,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	ext.Rows = nil
 	for i, row := range rows {
 		if stays, gone := parsed.leftOut[i]; gone {
-			row.RepeatOf = rows[stays].Line
-			ext.Repeats = append(ext.Repeats, row)
+			ext.Repeats = append(ext.Repeats, ingestion.RepeatedRow{ParsedRow: row, Of: rows[stays].Line})
 		} else {
 			ext.Rows = append(ext.Rows, row)
 		}
