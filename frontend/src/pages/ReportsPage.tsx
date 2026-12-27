@@ -25,6 +25,7 @@ import {
   requestedInterval,
   scopedReportParams,
   withReportScope,
+  writeReportChart,
   writeReportFilters,
   writeReportGroupBy,
   writeReportInterval,
@@ -163,19 +164,23 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
             </select>
           </label>
           {personal ? (
-            <label className="flex items-center gap-2 text-xs text-sub">
-              Group by
-              <select
-                aria-label="Group by"
-                className="input input-sm"
-                value={view.groupBy}
-                onChange={(event) => update((now) => writeReportGroupBy(now, event.target.value as ReportGroupBy))}
-              >
-                {GROUP_BY_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </label>
+            // Cash Flow Trend is always Income vs. spending; grouping belongs
+            // to the Sankey and the side lists around it.
+            view.tab !== 'cash-flow' || view.chart !== 'trend' ? (
+              <label className="flex items-center gap-2 text-xs text-sub">
+                Group by
+                <select
+                  aria-label="Group by"
+                  className="input input-sm"
+                  value={view.groupBy}
+                  onChange={(event) => update((now) => writeReportGroupBy(now, event.target.value as ReportGroupBy))}
+                >
+                  {GROUP_BY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null
           ) : (
             <span className="text-xs text-sub">By {groupByLabel('category').toLowerCase()}</span>
           )}
@@ -193,8 +198,12 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
           scope={scope}
           report={summary.report}
           tab={view.tab}
+          options={options}
+          chart={view.chart}
           hasFilters={count > 0}
           onClearFilters={() => update(clearReportFilters)}
+          onChartChange={(next) => update((now) => writeReportChart(now, next, view.tab))}
+          onExploreTab={(next) => update((now) => writeReportTab(now, next))}
         />
       )}
 

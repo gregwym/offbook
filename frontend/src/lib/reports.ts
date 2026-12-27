@@ -20,6 +20,36 @@ export const REPORT_TABS = [
 ] as const
 export type ReportTab = (typeof REPORT_TABS)[number]['value']
 
+export type ReportChart = 'sankey' | 'trend' | 'donut' | 'rank' | 'treemap'
+
+// Each tab offers its own charts, with the first one as its default. The
+// Cash Flow Trends share a name with the Spending and Income ones but belong
+// to their own tab.
+export const TAB_CHARTS: Record<ReportTab, readonly { value: ReportChart; label: string }[]> = {
+  'cash-flow': [
+    { value: 'sankey', label: 'Sankey' },
+    { value: 'trend', label: 'Trend' },
+  ],
+  spending: [
+    { value: 'donut', label: 'Donut' },
+    { value: 'rank', label: 'Rank' },
+    { value: 'trend', label: 'Trend' },
+    { value: 'treemap', label: 'Treemap' },
+  ],
+  income: [
+    { value: 'donut', label: 'Donut' },
+    { value: 'rank', label: 'Rank' },
+    { value: 'trend', label: 'Trend' },
+    { value: 'treemap', label: 'Treemap' },
+  ],
+}
+
+export const DEFAULT_CHART: Record<ReportTab, ReportChart> = {
+  'cash-flow': 'sankey',
+  spending: 'donut',
+  income: 'donut',
+}
+
 export const GROUP_BY_OPTIONS: readonly { value: ReportGroupBy; label: string }[] = [
   { value: 'category', label: 'Category' },
   { value: 'merchant', label: 'Merchant' },
@@ -52,6 +82,7 @@ export const EMPTY_REPORT_FILTERS: ReportViewFilters = { accounts: [], categorie
 
 export type ReportViewState = {
   tab: ReportTab
+  chart: ReportChart
   groupBy: ReportGroupBy
   interval: RequestedInterval
   filters: ReportViewFilters
@@ -134,8 +165,11 @@ export function readReportView(params: URLSearchParams, scope: Scope): ReportVie
     ? 'category'
     : rawGroup
   const rawInterval = params.get('interval')
+  const rawChart = params.get('chart')
+  const chart = TAB_CHARTS[tab].find((option) => option.value === rawChart)?.value ?? DEFAULT_CHART[tab]
   return {
     tab,
+    chart,
     groupBy,
     interval: isRequestedInterval(rawInterval) ? rawInterval : 'auto',
     filters: parseFilters(params, scope),
@@ -146,6 +180,15 @@ export function writeReportTab(params: URLSearchParams, tab: ReportTab): URLSear
   const next = new URLSearchParams(params)
   if (tab === 'cash-flow') next.delete('tab')
   else next.set('tab', tab)
+  // A chart belongs to its tab, so the new tab starts with its own default.
+  next.delete('chart')
+  return next
+}
+
+export function writeReportChart(params: URLSearchParams, chart: ReportChart, tab: ReportTab): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (!TAB_CHARTS[tab].some((option) => option.value === chart) || chart === DEFAULT_CHART[tab]) next.delete('chart')
+  else next.set('chart', chart)
   return next
 }
 
