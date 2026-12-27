@@ -3,6 +3,7 @@ package household_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -186,6 +187,60 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 		a.get(t, partner, "/reports/summary?"+rangeQ, &own)
 		wantDecimal(t, "partner personal spending", own.Spending, "3413") // 3080 + 111 + 222
 		wantDecimal(t, "partner personal income", own.Income, "8300")
+	})
+
+	t.Run("long range day coarsens to week keeping full dates and totals", func(t *testing.T) {
+		for _, scope := range []string{"", "&scope=household"} {
+			var fallback service.ReportSummary
+			body := a.get(t, owner, "/reports/summary?from=2015-01-01&to=2027-01-01&interval=day"+scope, &fallback)
+			if fallback.From != "2015-01-01" || fallback.To != "2027-01-01" || fallback.Every != service.EveryWeek {
+				t.Fatalf("scope %q long range header = %s..%s every %s, want full range every week", scope, fallback.From, fallback.To, fallback.Every)
+			}
+			if len(fallback.Trend) == 0 || len(fallback.Trend) > 4000 {
+				t.Fatalf("scope %q long trend has %d buckets", scope, len(fallback.Trend))
+			}
+			if fallback.Trend[0].From != "2015-01-01" || fallback.Trend[len(fallback.Trend)-1].To != "2027-01-01" {
+				t.Errorf("scope %q long trend covers %s..%s, want full 2015-01-01..2027-01-01", scope, fallback.Trend[0].From, fallback.Trend[len(fallback.Trend)-1].To)
+			}
+			if scope == "&scope=household" {
+				wantDecimal(t, "shared long income", fallback.Income, "11500")
+				wantDecimal(t, "shared long spending", fallback.Spending, "3545")
+				wantDecimal(t, "shared long net", fallback.Net, "7955")
+				if fallback.Count != 0 || len(fallback.Missing) != 0 || len(fallback.Groups) != 3 {
+					t.Errorf("shared long summary = %+v", fallback)
+				}
+				for _, forbidden := range []string{"SECRET", "Town Market", "Partner"} {
+					if strings.Contains(body, forbidden) {
+						t.Errorf("shared long summary leaks %q: %s", forbidden, body)
+					}
+				}
+			} else {
+				wantDecimal(t, "personal long income", fallback.Income, "3200")
+				wantDecimal(t, "personal long spending", fallback.Spending, "465")
+				wantDecimal(t, "personal long net", fallback.Net, "2735")
+			}
+			var direct service.ReportSummary
+			a.get(t, owner, "/reports/summary?from=2015-01-01&to=2027-01-01&interval=week"+scope, &direct)
+			if fallback.Every != direct.Every || fallback.From != direct.From || fallback.To != direct.To ||
+				fallback.Income != direct.Income || fallback.Spending != direct.Spending || len(fallback.Trend) != len(direct.Trend) {
+				t.Errorf("scope %q fallback = %+v, direct weekly = %+v", scope, fallback, direct)
+			}
+			for i := range fallback.Trend {
+				if !reflect.DeepEqual(fallback.Trend[i], direct.Trend[i]) {
+					t.Errorf("scope %q bucket %d fallback %+v differs from direct weekly %+v", scope, i, fallback.Trend[i], direct.Trend[i])
+					break
+				}
+			}
+		}
+		// A household category filter stays applied with the coarser interval
+		// and the full chosen range.
+		var filtered service.ReportSummary
+		a.get(t, owner, "/reports/summary?from=2015-01-01&to=2027-01-01&interval=day&scope=household&category_id="+decimalString(food.ID), &filtered)
+		if filtered.From != "2015-01-01" || filtered.To != "2027-01-01" || filtered.Every != service.EveryWeek || len(filtered.Groups) != 1 {
+			t.Errorf("filtered shared long range = %s..%s every %s groups %+v", filtered.From, filtered.To, filtered.Every, filtered.Groups)
+		}
+		wantDecimal(t, "filtered shared long income", filtered.Income, "0")
+		wantDecimal(t, "filtered shared long spending", filtered.Spending, "465")
 	})
 
 	t.Run("lowering a share updates the next response", func(t *testing.T) {

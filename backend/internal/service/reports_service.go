@@ -44,7 +44,9 @@ type ReportFilter struct {
 }
 
 // ReportQuery asks for the summary of one book over the days [From, To) in
-// steps of Every (day, week, month or quarter).
+// steps of Every (day, week, month or quarter). ReportsSummary may use a
+// coarser interval or a single whole-range bucket when the range is too wide
+// for Every; the summary's Every reports the interval actually used.
 type ReportQuery struct {
 	From, To time.Time
 	Every    string
@@ -107,7 +109,10 @@ type ReportMissing struct {
 // ReportSummary is the read-only Reports aggregate of one book: totals,
 // groups and trend buckets of the same lines, plus what was left out for a
 // missing exchange rate. A household (shared) summary carries no transaction
-// count, missing-rate currency detail or non-category grouping.
+// count, missing-rate currency detail or non-category grouping. Every is the
+// interval Trend actually used: day, week, month or quarter, or total when
+// even quarterly steps exceeded the bucket budget and Trend is one whole-range
+// bucket covering the full From..To.
 type ReportSummary struct {
 	From             string `json:"from"`
 	To               string `json:"to"`
@@ -172,10 +177,11 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		return nil, NewInputError("from must be before to")
 	}
 	span := Span{From: from, To: to, Every: every}
-	// Reports keeps the days and interval the person chose even when that
-	// makes more buckets than the Insights charts allow (e.g. 3Y by day),
-	// within maxReportSteps so a forged wide span cannot exhaust memory.
-	steps, err := span.reportSteps()
+	// Reports keeps the days and interval the person chose when it fits the
+	// budget (e.g. 3Y by day), falls back to the finest coarser interval that
+	// covers the full range, and keeps totals and groups in one whole-range
+	// bucket when even quarterly steps do not fit.
+	steps, actualEvery, err := span.reportSteps()
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +277,7 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 	}
 
 	out := &ReportSummary{
-		From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Every: every, GroupBy: groupBy,
+		From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Every: actualEvery, GroupBy: groupBy,
 		Currency: currency.Symbol,
 		Income:   totalIncome.String(), Spending: totalSpending.String(), Net: totalIncome.Sub(totalSpending).String(),
 		IncomeComplete: totalIncomeOk, SpendingComplete: totalSpendingOk, Complete: totalIncomeOk && totalSpendingOk,

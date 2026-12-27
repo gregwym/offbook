@@ -34,7 +34,7 @@ func TestReports_InvalidRequestsAreRejected(t *testing.T) {
 		{"summary ends first", "/reports/summary?from=2026-06-01&to=2026-05-01&interval=month", "INVALID_REQUEST"},
 		{"summary missing interval", "/reports/summary?from=2026-05-01&to=2026-06-01", "INVALID_REQUEST"},
 		{"summary bad interval", "/reports/summary?from=2026-05-01&to=2026-06-01&interval=hour", "INVALID_REQUEST"},
-		{"summary oversized day span", "/reports/summary?from=2000-01-01&to=2035-01-01&interval=day", "INVALID_REQUEST"},
+		{"summary total interval is output only", "/reports/summary?from=2026-05-01&to=2026-06-01&interval=total", "INVALID_REQUEST"},
 		{"summary bad group", "/reports/summary?" + span + "&group_by=tag", "INVALID_REQUEST"},
 		{"summary bad account id", "/reports/summary?" + span + "&account_id=all", "INVALID_REQUEST"},
 		{"summary zero account id", "/reports/summary?" + span + "&account_id=0", "INVALID_REQUEST"},
