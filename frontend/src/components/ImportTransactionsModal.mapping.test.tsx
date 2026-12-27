@@ -1,0 +1,317 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { MemoryRouter } from 'react-router-dom'
+import { server } from '../test/server'
+import * as fx from '../test/fixtures'
+import { ImportTransactionsModal } from './ImportTransactionsModal'
+
+const API = '/api/v1'
+
+const brokerageHeaders = ['Trade Dt', 'Action', 'Symbol', 'Quantity', 'Price', 'Security Description', 'Net Cash']
+const brokerageSamples = [
+  { line: 4, values: ['12/15/2026', 'Buy', 'ABC', '2', '40', 'Buy Example, Inc.', '-81.00'] },
+  { line: 5, values: ['12/17/2026', 'Sell', 'ABC', '-1', '44', 'Sell Example', '43.00'] },
+]
+const brokerageMapping = {
+  date: 'Trade Dt', date_format: 'MM/DD/YYYY', amount: 'Net Cash', debit: '', credit: '',
+  description: 'Security Description', activity: 'Action', symbol: 'Symbol', quantity: 'Quantity', balance: '',
+}
+
+function previewData(overrides: Record<string, unknown> = {}) {
+  return {
+    committed: false, source: 'csv', version: 'preview-v1',
+    mapping: brokerageMapping,
+    headers: brokerageHeaders,
+    samples: brokerageSamples,
+    total_rows: 2, new_count: 2, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+    rows: [
+      { line: 4, date: '2026-12-15T00:00:00Z', amount: '-81', cash: '-81', description: 'Buy Example, Inc.', symbol: 'ABC', activity: 'buy', status: 'new', confidence: 1, needs_review: false },
+      { line: 5, date: '2026-12-17T00:00:00Z', amount: '43', cash: '43', description: 'Sell Example', symbol: 'ABC', activity: 'sell', status: 'new', confidence: 1, needs_review: false },
+    ],
+    ...overrides,
+  }
+}
+
+function unmappableData(overrides: Record<string, unknown> = {}) {
+  return {
+    error: 'could not auto-detect columns', code: 'IMPORT_UNMAPPABLE',
+    headers: brokerageHeaders, missing: ['date', 'amount', 'description'],
+    samples: brokerageSamples,
+    ...overrides,
+  }
+}
+
+async function formFields(request: Request): Promise<Record<string, string>> {
+  const form = await request.formData()
+  const out: Record<string, string> = {}
+  form.forEach((v, k) => { if (k !== 'file') out[k] = String(v) })
+  return out
+}
+
+function renderModal() {
+  return render(
+    <MemoryRouter>
+      <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} />
+    </MemoryRouter>,
+  )
+}
+
+function pickFile(container: HTMLElement, body = 'Trade Dt,Action\n', name = 'etrade.csv') {
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File([body], name, { type: 'text/csv' })] },
+  })
+}
+
+describe('CSV column mapping with AI help and sample rows (#1175)', () => {
+  it('discloses the AI fallback before Preview, sends nothing on file choice, and opens the normal preview after one click', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      seen.push(await formFields(request))
+      return HttpResponse.json({ data: previewData() })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    // Choosing a file sends nothing and offers the disclosure before any click.
+    expect(seen).toHaveLength(0)
+    const disclosure = await screen.findByRole('region', { name: /column help/i })
+    expect(disclosure).toHaveTextContent(/reads this CSV on this device first/i)
+    expect(disclosure).toHaveTextContent(/column headings and first 2 data rows/i)
+    expect(disclosure).toHaveTextContent(/OpenAI primary/)
+    expect(disclosure).toHaveTextContent(/gpt-6-luna/)
+    expect(disclosure).toHaveTextContent(/api\.openai\.com/)
+    expect(disclosure).toHaveTextContent(/Clicking Preview is your consent for this file/i)
+    expect(disclosure).toHaveTextContent(/Nothing is posted to your ledger/i)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', config_version: 'v1' })
+    // The mapped file shows the ordinary preview directly, with no mapper step.
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+    expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'First rows from your file' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a local-only path that never sends ai_mapping and shows two aligned sample rows for manual mapping', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (seen.length === 1) return HttpResponse.json(unmappableData(), { status: 400 })
+      if (fields.commit === 'true') return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 2 }) })
+      return HttpResponse.json({ data: previewData() })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
+    await waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0].ai_mapping).toBeUndefined()
+    expect(seen[0].config_version).toBeUndefined()
+
+    const table = screen.getByRole('region', { name: 'First rows from your file' })
+    expect(table).toHaveClass('overflow-x-auto')
+    const columnHeaders = within(table).getAllByRole('columnheader').map((h) => h.textContent)
+    expect(columnHeaders).toEqual(['Column', 'Row 1', 'Row 2'])
+    const tradeDt = within(table).getByRole('rowheader', { name: 'Trade Dt' }).closest('tr')!
+    expect(within(tradeDt).getByText('12/15/2026')).toBeVisible()
+    expect(within(tradeDt).getByText('12/17/2026')).toBeVisible()
+    const description = within(table).getByRole('rowheader', { name: 'Security Description' }).closest('tr')!
+    expect(within(description).getByText('Buy Example, Inc.')).toBeVisible()
+    expect(within(description).getByText('Sell Example')).toBeVisible()
+    const netCash = within(table).getByRole('rowheader', { name: 'Net Cash' }).closest('tr')!
+    expect(within(netCash).getByText('-81.00')).toBeVisible()
+    expect(within(netCash).getByText('43.00')).toBeVisible()
+
+    // Choosing columns keeps the sample rows in view for comparison.
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: 'Trade Dt' } })
+    fireEvent.change(screen.getByLabelText('How dates are written (optional)'), { target: { value: 'MM/DD/YYYY' } })
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Security Description' } })
+    fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: 'Action' } })
+    fireEvent.change(screen.getByLabelText('Symbol (optional)'), { target: { value: 'Symbol' } })
+    fireEvent.change(screen.getByLabelText('Quantity (optional)'), { target: { value: 'Quantity' } })
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(within(table).getByText('Buy Example, Inc.')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({
+      commit: 'false', date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash',
+      description_col: 'Security Description', activity_col: 'Action', symbol_col: 'Symbol', quantity_col: 'Quantity',
+    })
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+    // The mapper and samples stay available to change a choice and preview again.
+    expect(screen.getByText('Map your columns')).toBeVisible()
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(seen[2]).toMatchObject({
+      commit: 'true', date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash',
+      description_col: 'Security Description', activity_col: 'Action', symbol_col: 'Symbol', quantity_col: 'Quantity',
+    })
+    expect(seen[2].ai_mapping).toBeUndefined()
+  })
+
+  it('shows one numbered row when there is one record, and keeps quoted commas, newlines, empty cells and long text intact', async () => {
+    const longText = 'Coffee, tea and a very long description that stays visible in full for the person mapping this file'
+    const oneRow = [{ line: 1, values: ['2026-12-01', '-4.50', 'Coffee'] }]
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData({
+      headers: ['Column 1', 'Column 2', 'Column 3'], samples: oneRow,
+    }), { status: 400 })))
+    const { container, unmount } = renderModal()
+    pickFile(container)
+    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    await screen.findByText('Match the numbered columns from left to right in your file, then preview the first transaction.')
+    let table = screen.getByRole('region', { name: 'First rows from your file' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Column', 'Row 1'])
+    expect(within(table).queryByRole('columnheader', { name: 'Row 2' })).not.toBeInTheDocument()
+    expect(within(table).getByRole('rowheader', { name: 'Column 1' }).closest('tr')).toHaveTextContent('2026-12-01')
+    unmount()
+
+    const quotedSamples = [
+      { line: 4, values: ['2026-12-01', `Line one\n${longText}`, '4.50', ''] },
+      { line: 5, values: ['2026-12-02', '', '', '20.00'] },
+    ]
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData({
+      headers: ['When', 'Memo', 'Out', 'In'], samples: quotedSamples,
+    }), { status: 400 })))
+    const second = renderModal()
+    pickFile(second.container, 'When,Memo,Out,In\n', 'bank.csv')
+    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    table = await screen.findByRole('region', { name: 'First rows from your file' })
+    const memo = within(table).getByRole('rowheader', { name: 'Memo' }).closest('tr')!
+    expect(within(memo).getByText(new RegExp('Line one'))).toHaveTextContent(longText)
+    const out = within(table).getByRole('rowheader', { name: 'Out' }).closest('tr')!
+    const outCells = within(out).getAllByRole('cell')
+    expect(outCells[0].textContent).toBe('4.50')
+    expect(outCells[1].textContent).toBe('')
+    const inRow = within(table).getByRole('rowheader', { name: 'In' }).closest('tr')!
+    const inCells = within(inRow).getAllByRole('cell')
+    expect(inCells[0].textContent).toBe('')
+    expect(inCells[1].textContent).toBe('20.00')
+  })
+
+  it('prefills only the trusted part of an uncertain AI suggestion and asks for the rest', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (seen.length === 1) {
+        return HttpResponse.json(unmappableData({
+          missing: ['amount'], ai_status: 'uncertain',
+          mapping: {
+            date: 'Trade Dt', date_format: 'MM/DD/YYYY', description: 'Security Description',
+            activity: 'Action', symbol: 'Symbol', quantity: 'Quantity', amount: '', debit: '', credit: '', balance: '',
+          },
+        }), { status: 400 })
+      }
+      return HttpResponse.json({ data: previewData() })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/wasn.t sure about every column|choose the remaining columns/i)
+    expect(screen.getByLabelText('Date')).toHaveValue('Trade Dt')
+    expect(screen.getByLabelText('How dates are written (optional)')).toHaveValue('MM/DD/YYYY')
+    expect(screen.getByLabelText('Description')).toHaveValue('Security Description')
+    expect(screen.getByLabelText('Activity (optional)')).toHaveValue('Action')
+    expect(screen.getByLabelText('Symbol (optional)')).toHaveValue('Symbol')
+    expect(screen.getByLabelText('Quantity (optional)')).toHaveValue('Quantity')
+    expect(screen.getByLabelText('Amount')).toHaveValue('')
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash', activity_col: 'Action' })
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+  })
+
+  it('falls back to the manual mapper with samples when AI is unavailable or not configured', async () => {
+    let calls = 0
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      calls++
+      const fields = await formFields(request)
+      expect(fields.ai_mapping).toBe('true')
+      return HttpResponse.json(unmappableData({ ai_status: 'unavailable' }), { status: 400 })
+    }))
+    const { container, unmount } = renderModal()
+    pickFile(container)
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/AI column help isn.t available right now/i)
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(calls).toBe(1)
+    unmount()
+
+    // No extraction target: Preview stays local and still gives sample rows on failure.
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({
+        data: {
+          ...fx.globalAISettings,
+          use_cases: fx.globalAISettings.use_cases.map((u) => u.key === 'statement_extraction' ? { ...u, enabled: false } : u),
+        },
+      })),
+      http.post(`${API}/imports`, async ({ request }) => {
+        const fields = await formFields(request)
+        expect(fields.ai_mapping).toBeUndefined()
+        expect(fields.config_version).toBeUndefined()
+        return HttpResponse.json(unmappableData(), { status: 400 })
+      }),
+    )
+    const second = renderModal()
+    pickFile(second.container)
+    const notice = await screen.findByRole('region', { name: /column help/i })
+    expect(notice).toHaveTextContent(/on this device/i)
+    expect(notice).toHaveTextContent(/AI column help isn.t connected|without AI/i)
+    expect(screen.queryByRole('button', { name: 'Map columns locally' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+  })
+
+  it('lets the user edit columns after an AI-mapped preview and re-preview without AI', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      seen.push(await formFields(request))
+      return HttpResponse.json({ data: previewData() })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
+    expect(screen.getByText('Map your columns')).toBeInTheDocument()
+    expect(screen.getByLabelText('Date')).toHaveValue('Trade Dt')
+    expect(screen.getByLabelText('How dates are written (optional)')).toHaveValue('MM/DD/YYYY')
+    expect(screen.getByLabelText('Amount')).toHaveValue('Net Cash')
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+
+    fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', amount_col: 'Net Cash', description_col: 'Security Description' })
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(seen[1].activity_col).toBeUndefined()
+  })
+
+  it('clears the old sample rows and chooser when another file is chosen', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData(), { status: 400 })))
+    const { container } = renderModal()
+    pickFile(container)
+    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    expect(await screen.findByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    pickFile(container, 'When,What,How much\n', 'other.csv')
+    expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'First rows from your file' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})

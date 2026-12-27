@@ -68,6 +68,9 @@ type Extraction struct {
 	Repeats []RepeatedRow `json:"repeats,omitempty"`
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
+	// Samples are the first two data records aligned to the headers, for the
+	// manual column mapper.
+	Samples []SampleRow `json:"samples,omitempty"`
 	// DocTotals are statement totals an extractor detected (e.g. a closing
 	// balance or "total debits") used to reconcile the row sum (ADR-0019 §3).
 	// Empty for CSV, which carries no document-level total. decimal strings.
@@ -234,16 +237,22 @@ func (CSVExtractor) Extract(_ context.Context, doc Document) (*Extraction, error
 	if err != nil {
 		return nil, err
 	}
+	return res.Extraction(), nil
+}
+
+// Extraction wraps a parsed CSV result as the neutral extractor output.
+func (res *ParseResult) Extraction() *Extraction {
 	ext := &Extraction{
 		Source:  "csv",
 		Rows:    res.Rows,
 		Mapping: res.Mapping,
 		Headers: res.Headers,
+		Samples: res.Samples,
 	}
 	if b := res.Closing; b != nil {
 		ext.ClosingBalance, ext.ClosingBalanceAt, ext.ClosingBalanceUnsigned = &b.closing, &b.at, b.unsigned
 	}
-	return ext, nil
+	return ext
 }
 
 // Registry routes a Document to the Extractor that handles its MIME type. The
