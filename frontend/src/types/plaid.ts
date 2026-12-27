@@ -22,6 +22,10 @@ export type PlaidItem = {
   transactions_pending?: boolean
   // When the owner has to authorize the bank again. Most banks give no date.
   consent_expires_at?: string | null
+  // The owner's choices for this connection, and when it last synced in full.
+  sync_paused?: boolean
+  reauth_reminder_days?: number
+  last_complete_sync_at?: string | null
   // Names of the hidden accounts it feeds. When it feeds no other, only
   // Settings speaks of it.
   hidden_accounts?: string[]

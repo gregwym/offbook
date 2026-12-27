@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { assetTransactionsHref } from '../lib/accountActions'
 import { num, priceDigits } from '../lib/money'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
+import { syncQuiet } from '../lib/syncReminder'
 import { splitVesting, type Award } from '../lib/vesting'
 import type { Account, AccountPosition } from '../types/account'
 import { ASSET_KINDS, assetKindLabel } from '../types/asset'
@@ -37,7 +38,7 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
           )}
         </div>
         {account.holdings_pending && !account.holdings_notice ? (
-          <p className="empty border-t border-line text-warn">
+          <p className={`empty border-t border-line ${syncQuiet(account) ? '' : 'text-warn'}`}>
             Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
           </p>
         ) : positions.length === 0 ? (

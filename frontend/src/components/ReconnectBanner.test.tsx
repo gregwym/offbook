@@ -155,4 +155,63 @@ describe('ReconnectBanner', () => {
     server.use(http.get(`${API}/plaid/items`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })))
     expect(await show()).toBeEmptyDOMElement()
   })
+
+  // #1174: the connection's own pause and delay decide whether to ask.
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+  const delayed = (it: PlaidItem, days: number, synced: number): PlaidItem =>
+    ({ ...it, reauth_reminder_days: days, last_complete_sync_at: ago(synced) })
+
+  it('leaves out a paused connection and one whose delay has not passed, and keeps the rest', async () => {
+    const paused = { ...item(1, 'Chase', 'reauth_required'), sync_paused: true }
+    const waiting = delayed(item(2, 'Ally', 'reauth_required'), 7, 6)
+    serveItems(paused, waiting)
+    const page = await show()
+    expect(page).toBeEmptyDOMElement()
+    serveItems(paused, delayed(item(2, 'Ally', 'reauth_required'), 7, 8))
+    await act(() => useReconnectStore.getState().load())
+    expect(screen.getByRole('status')).toHaveTextContent(/^Ally · Last sync /)
+  })
+
+  it('does not let an early or expired access notice pass a pause or a delay', async () => {
+    serveItems(
+      { ...until(item(1, 'Chase', 'ok'), 3), sync_paused: true },
+      { ...until(item(2, 'Ally', 'ok'), -1), sync_paused: true },
+      delayed(until(item(3, 'Citi', 'reauth_required'), 3), 30, 1),
+      delayed(until(item(4, 'USAA', 'ok'), -1), 30, 1),
+    )
+    expect(await show()).toBeEmptyDOMElement()
+  })
+
+  it('stays closed through a pause or a longer delay of the same stop', async () => {
+    const stopped = delayed(item(1, 'Chase', 'reauth_required'), 0, 8)
+    serveItems(stopped)
+    const page = await show()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    for (const next of [{ ...stopped, sync_paused: true }, { ...stopped, reauth_reminder_days: 30 }, stopped]) {
+      serveItems(next)
+      await act(() => useReconnectStore.getState().load())
+      expect(page).toBeEmptyDOMElement()
+    }
+  })
+
+  it('keeps the newest read when an older one answers last', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let reads = 0
+    server.use(http.get(`${API}/plaid/items`, async () => {
+      if (reads++ === 0) {
+        await held
+        return HttpResponse.json({ data: [item(1, 'Chase', 'reauth_required')], total: 1 })
+      }
+      return HttpResponse.json({ data: [{ ...item(1, 'Chase', 'reauth_required'), sync_paused: true }], total: 1 })
+    }))
+    const page = renderPage(<ReconnectBanner />, '/insights').container
+    await act(async () => {
+      const older = useReconnectStore.getState().load()
+      await useReconnectStore.getState().load()
+      release()
+      await older
+    })
+    expect(page).toBeEmptyDOMElement()
+  })
 })

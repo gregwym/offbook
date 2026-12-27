@@ -1185,3 +1185,50 @@ func TestReauthReminder_ThrottledNotifierAlertsEachDisconnection(t *testing.T) {
 		t.Fatalf("retry on the same disconnection delivered %d alerts total, want 2", got)
 	}
 }
+
+// Days set before a pause stay. A manual sync during the pause moves the start
+// of the delay, so after resume it counts from that sync, and the other
+// connection keeps its own.
+func TestReauthReminder_ResumeCountsFromManualSyncWhilePaused(t *testing.T) {
+	srv, bank := newPrefsServer(t)
+	env := newPrefsEnv(t, srv)
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	env.svc.SetClock(func() time.Time { return now })
+	old := now.Add(-30 * 24 * time.Hour)
+	paused := env.seedConnection(t, "item-resume", "token-resume", map[string]any{
+		"sync_paused": true, "reauth_reminder_days": 7, "last_synced_at": old, "last_complete_sync_at": old,
+	})
+	other := env.seedConnection(t, "item-resume-other", "token-resume-other", map[string]any{
+		"sync_paused": true, "reauth_reminder_days": 3, "last_synced_at": old, "last_complete_sync_at": old,
+	})
+	var alerts recordingNotifier
+	env.svc.WithNotifier(&alerts)
+
+	if err := env.svc.SyncItem(context.Background(), env.userID, paused.PlaidItemID); err != nil {
+		t.Fatalf("manual sync while paused: %v", err)
+	}
+	synced := env.reload(t, paused.ID)
+	if !synced.SyncPaused || synced.LastCompleteSyncAt == nil || !synced.LastCompleteSyncAt.Equal(now) {
+		t.Fatalf("after manual sync: paused=%v complete=%v", synced.SyncPaused, synced.LastCompleteSyncAt)
+	}
+	if kept := env.reload(t, other.ID); !kept.LastCompleteSyncAt.Equal(old) || kept.ReauthReminderDays != 3 || !kept.SyncPaused {
+		t.Fatalf("the other connection changed: %+v", kept)
+	}
+
+	resume := false
+	if _, err := env.svc.UpdateItemPreferences(context.Background(), env.userID, paused.PlaidItemID, plaidsvc.ItemPreferences{SyncPaused: &resume}); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	bank.setReauth("token-resume", true)
+	scheduler := plaidsvc.NewSyncScheduler(env.svc, env.items, env.accounts).WithPause(0)
+	now = now.Add(6 * 24 * time.Hour)
+	scheduler.RunOnce(context.Background())
+	if got := len(alerts.snapshot()); got != 0 {
+		t.Fatalf("reminded %d times within 7 days of the manual sync", got)
+	}
+	now = now.Add(24*time.Hour + time.Second)
+	scheduler.RunOnce(context.Background())
+	if got := len(alerts.snapshot()); got != 1 {
+		t.Fatalf("after 7 days got %d alerts, want 1", got)
+	}
+}

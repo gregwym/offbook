@@ -43,5 +43,6 @@ function bankNote(it: PlaidItem): ReactNode {
   const consent = consentOf(it)
   if (consent?.state === 'expired') return <>Access expired <DateDisplay value={consent.day} /></>
   if (it.last_sync_status !== 'reauth_required' && consent) return <>Access expires <DateDisplay value={consent.day} /></>
-  return it.last_synced_at ? <>Last sync <DateDisplay value={localDay(it.last_synced_at)} /></> : 'Not updating'
+  const synced = it.last_complete_sync_at ?? it.last_synced_at
+  return synced ? <>Last sync <DateDisplay value={localDay(synced)} /></> : 'Not updating'
 }

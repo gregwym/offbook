@@ -6,7 +6,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { account1 } from '../test/fixtures'
-import type { SyncStatus } from '../types/account'
+import { syncNeedsNotice } from '../lib/syncAge'
+import type { Account, SyncStatus } from '../types/account'
 import { SyncStatusPill } from './SyncStatusPill'
 
 const NOW = Date.parse('2026-07-10T00:00:00Z')
@@ -89,5 +90,52 @@ describe('SyncStatusPill', () => {
     expect(screen.queryByText('2 rows failed to import')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button'))
     expect(screen.getByText('2 rows failed to import')).toBeInTheDocument()
+  })
+
+  // #1174: a paused or put-off connection is neither urgent nor up to date.
+  const connection = (status: SyncStatus, over: Partial<Account>) => ({ ...withStatus(status, '2026-07-09T23:00:00Z'), last_complete_sync_at: '2026-07-02T00:00:00Z', ...over })
+  const showPill = (account: Account) => render(<MemoryRouter><SyncStatusPill account={account} now={now} /></MemoryRouter>)
+
+  it.each<SyncStatus>(['ok', 'never', 'reauth_required'])('says a paused %s connection is paused, with no warning', (status) => {
+    showPill(connection(status, { sync_paused: true, last_synced_at: '2026-07-01T00:00:00Z' }))
+    const pill = screen.getByRole('link', { name: 'Paused' })
+    expect(pill).toHaveAttribute('href', '/settings/institutions')
+    expect(pill).not.toHaveClass('badge-warn')
+    expect(screen.getByText(/Last successful sync/)).toBeInTheDocument()
+    expect(screen.queryByText(/stale|Needs reauthorization|Synced/)).toBeNull()
+  })
+
+  it.each<SyncStatus>(['error', 'ok_with_errors'])('still says what else is wrong with a paused %s connection', (status) => {
+    showPill(connection(status, { sync_paused: true, last_synced_at: '2026-07-01T00:00:00Z' }))
+    expect(screen.getByText('Paused')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: status === 'error' ? 'Sync failed' : /errors/ })).toBeInTheDocument()
+    expect(screen.queryByText('stale')).toBeNull()
+  })
+
+  it('waits the whole delay before asking for a new sign-in', () => {
+    // Exactly seven times 24 hours is not past the delay yet.
+    showPill(connection('reauth_required', { reauth_reminder_days: 7, last_complete_sync_at: '2026-07-03T00:00:00Z' }))
+    expect(screen.getByRole('link', { name: 'Not updating' })).not.toHaveClass('badge-warn')
+    expect(screen.getByText(/Reminder after/)).toBeInTheDocument()
+    expect(screen.queryByText(/Needs reauthorization/)).toBeNull()
+  })
+
+  it.each<[string, Partial<Account>]>([
+    ['the delay has passed', { reauth_reminder_days: 7, last_complete_sync_at: '2026-07-02T23:59:00Z' }],
+    ['the delay is 0', { reauth_reminder_days: 0 }],
+    ['nothing has synced in full', { reauth_reminder_days: 30, last_complete_sync_at: null }],
+  ])('asks for a new sign-in when %s', (_, over) => {
+    showPill(connection('reauth_required', over))
+    expect(screen.getByRole('link', { name: 'Needs reauthorization' })).toHaveClass('badge-warn')
+  })
+
+  it('gives a delay too long for a date in days', () => {
+    showPill(connection('reauth_required', { reauth_reminder_days: 9_000_000_000_000 }))
+    expect(screen.getByText(/Reminder after 9000000000000 days/)).toBeInTheDocument()
+  })
+
+  it('gives a paused connection a place in its account row', () => {
+    expect(syncNeedsNotice(connection('ok', { sync_paused: true }), NOW)).toBe(true)
+    expect(syncNeedsNotice(connection('ok', {}), NOW)).toBe(false)
   })
 })

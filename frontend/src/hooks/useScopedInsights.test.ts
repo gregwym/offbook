@@ -49,6 +49,24 @@ describe('useScopedInsights (personal scope)', () => {
     }
   })
 
+  // #1174: putting off or pausing a reminder does not bring the data back.
+  it.each([
+    ['paused', { sync_paused: true }],
+    ['put off', { reauth_reminder_days: 30, last_complete_sync_at: new Date().toISOString() }],
+  ])('still counts a stopped bank whose reminder is %s as out of reach', async (_, over) => {
+    server.use(
+      http.get(`${API}/accounts`, () => HttpResponse.json({ data: [{ ...fx.account1, plaid_item_id: 'item-1' }], total: 1 })),
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({
+        data: [{ id: 1, user_id: 1, plaid_item_id: 'item-1', status: 'active', last_sync_status: 'reauth_required', created_at: '', updated_at: '', ...over }],
+        total: 1,
+      })),
+    )
+    const { result } = renderHook(() => useScopedInsights())
+    await settled(result)
+    if (result.current.state !== 'ready') throw new Error('unreachable')
+    expect(result.current.data.bank_disconnected).toBe(true)
+  })
+
   it('drops the recurring band instead of failing the whole page when recurring errors (#368)', async () => {
     server.use(http.get(`${API}/dashboard/recurring`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
     const { result } = renderHook(() => useScopedInsights())
