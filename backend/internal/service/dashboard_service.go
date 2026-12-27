@@ -103,7 +103,8 @@ type NetWorthPoint struct {
 	Complete bool        `json:"complete"`
 	ByKind   []KindValue `json:"by_kind"`
 	// Joined is what the ledger starts to know about after the point before.
-	// It was there already, so it is no change in net worth.
+	// A change over days that include it counts balances that were there
+	// already as newly counted ones, so reports flag partial history.
 	Joined []JoinedValue `json:"joined,omitempty"`
 }
 
@@ -116,8 +117,8 @@ type JoinedValue struct {
 	Name      string `json:"name,omitempty"`
 	Date      string `json:"date,omitempty"`
 	Kind      string `json:"kind,omitempty"`
-	// Value is left out for a holding that never had a price. A change over
-	// that day is then unknown.
+	// Value is left out for a holding that never had a price. Its opening is
+	// unknown then, but complete totals on both sides can still be compared.
 	Value string `json:"value,omitempty"`
 }
 

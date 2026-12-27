@@ -161,6 +161,229 @@ describe('InsightsPage net-worth history start', () => {
   })
 })
 
+describe('InsightsPage net-worth change', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  it('subtracts the displayed endpoints when two accounts bring in 300 across several items', async () => {
+    server.use(
+      read('net-worth', () => [
+        { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+        {
+          date: '2026-09-30', total: '1100', complete: true,
+          by_kind: [{ kind: 'fiat', value: '850', complete: true }, { kind: 'fund', value: '250', complete: true }],
+          joined: [
+            { account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'fund', value: '200' },
+            { account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'fiat', value: '40' },
+            { account_id: 6, name: 'Savings', date: '2026-09-20', kind: 'fiat', value: '60' },
+          ],
+        },
+      ]),
+    )
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/History is incomplete/)).toHaveTextContent("This change may include balances added when an account's history began.")
+    expect(net).toHaveTextContent('+$100.00')
+    expect(net).toHaveTextContent('+10.0%')
+    expect(net).not.toHaveTextContent('−$200.00')
+    expect(net).not.toHaveTextContent(/Not counting|not counted/i)
+
+    const details = await open('Net worth details')
+    expect(within(details).getByText(/History is incomplete/)).toBeInTheDocument()
+    const byClass = within(details).getByRole('table', { name: 'By asset class' })
+    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent('−$150.00')
+    expect(within(byClass).getByRole('row', { name: /^Funds/ })).toHaveTextContent('+$250.00')
+    const periods = within(details).getByRole('table', { name: 'Day by day' })
+    expect(within(periods).getByRole('row', { name: /Sep 30/ })).toHaveTextContent('+$100.00')
+    const joined = within(details).getByRole('table', { name: /history starts in these days/i })
+    expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16$240.00')
+    expect(within(joined).getByRole('row', { name: /^Savings/ })).toHaveTextContent('SavingsSep 20$60.00')
+    expect(details).not.toHaveTextContent(/Not counting|not counted/i)
+  })
+
+  it.each([
+    ['zero opening gain', '0', '500', '+$500.00', null],
+    ['zero opening loss', '0', '-500', '−$500.00', null],
+    ['gain', '1000', '1100', '+$100.00', '+10.0%'],
+    ['loss', '1000', '900', '−$100.00', '−10.0%'],
+    ['negative opening gain', '-1000', '-500', '+$500.00', '−50.0%'],
+    ['negative opening loss', '-1000', '-1500', '−$500.00', '+50.0%'],
+  ])('%s keeps each true sign and hides the percentage only from a zero opening', async (_, from, to, change, pct) => {
+    const kinds = (value: string) => [{ kind: 'fiat', value, complete: true }]
+    server.use(
+      read('net-worth', () => [
+        { date: '2026-08-31', total: from, complete: true, by_kind: kinds(from) },
+        { date: '2026-09-30', total: to, complete: true, by_kind: kinds(to) },
+      ]),
+    )
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/since/)).toBeInTheDocument()
+    expect(net).toHaveTextContent(change)
+    if (pct) expect(net).toHaveTextContent(pct)
+    else expect(net).not.toHaveTextContent('%')
+    expect(net).not.toHaveTextContent(/History is incomplete/)
+  })
+
+  it('keeps hiding the change when an endpoint is partial, but still flags incomplete history', async () => {
+    server.use(
+      read('net-worth', () => [
+        { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+        {
+          date: '2026-09-30', total: '1100', complete: false, by_kind: [{ kind: 'fiat', value: '1100', complete: false }],
+          joined: [{ account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'fiat', value: '100' }],
+        },
+      ]),
+    )
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    await waitFor(() => expect(net).toHaveTextContent('$1,100.00'))
+    expect(await within(net).findByText(/History is incomplete/)).toHaveTextContent("This change may include balances added when an account's history began.")
+    expect(net).not.toHaveTextContent('since')
+    expect(net).not.toHaveTextContent('+$100.00')
+    expect(net).not.toHaveTextContent('%')
+
+    const details = await open('Net worth details')
+    const headerNotice = within(details).getByText(/History is incomplete/)
+    expect(headerNotice).toHaveTextContent("This change may include balances added when an account's history began.")
+    const headerChange = headerNotice.closest('p') as HTMLElement
+    expect(headerChange).not.toHaveTextContent('since')
+    expect(headerChange).not.toHaveTextContent('+$100.00')
+    expect(headerChange).not.toHaveTextContent('%')
+    const joined = within(details).getByRole('table', { name: /history starts in these days/i })
+    expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16$100.00')
+  })
+
+  it('computes the visible household change without naming accounts', async () => {
+    setHouseholdScope(1)
+    server.use(
+      http.get('*/dashboard/net-worth', () => json([
+        { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+        {
+          date: '2026-09-30', total: '1300', complete: true,
+          by_kind: [{ kind: 'fiat', value: '1000', complete: true }, { kind: 'equity', value: '300', complete: true }],
+          joined: [{ value: '300' }],
+        },
+      ])),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '1300' })),
+      http.get('*/dashboard/allocation', () => json([{ kind: 'fiat', value: '1000', complete: true }, { kind: 'equity', value: '300', complete: true }])),
+    )
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/History is incomplete/)).toBeInTheDocument()
+    expect(net).toHaveTextContent('+$300.00')
+    expect(net).toHaveTextContent('+30.0%')
+    expect(net).not.toHaveTextContent(/Brokerage|Savings/)
+
+    const details = await open('Net worth details')
+    expect(within(details).getByText(/History is incomplete/)).toBeInTheDocument()
+    const byClass = within(details).getByRole('table', { name: 'By asset class' })
+    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent('$0.00')
+    expect(within(byClass).getByRole('row', { name: /^Stocks/ })).toHaveTextContent('+$300.00')
+    const joined = within(details).getByRole('table', { name: /history starts in these days/i })
+    expect(within(joined).getByRole('row', { name: /^Shared accounts/ })).toHaveTextContent('Shared accounts$300.00')
+    expect(joined).not.toHaveTextContent(/Brokerage|Savings|Sep 16|Aug/)
+  })
+
+  it('drops the warning when another range does not cross the start', async () => {
+    const sept = [
+      { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+      {
+        date: '2026-09-30', total: '1100', complete: true, by_kind: [{ kind: 'fiat', value: '1100', complete: true }],
+        joined: [{ account_id: 6, name: 'Savings', date: '2026-09-20', kind: 'fiat', value: '100' }],
+      },
+    ]
+    const oct = [
+      { date: '2026-09-30', total: '1100', complete: true, by_kind: [{ kind: 'fiat', value: '1100', complete: true }] },
+      { date: '2026-10-29', total: '1200', complete: true, by_kind: [{ kind: 'fiat', value: '1200', complete: true }] },
+    ]
+    server.use(
+      read('net-worth', (q) => (q.get('from') === '2026-09-01' ? sept : oct)),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '1300' })),
+      http.get('*/dashboard/allocation', () => json([{ kind: 'fiat', value: '1300', complete: true }])),
+    )
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/History is incomplete/)).toBeInTheDocument()
+    expect(net).toHaveTextContent('+$100.00')
+    pick('This month')
+    await waitFor(() => expect(within(net).queryByText(/History is incomplete/)).toBeNull())
+    expect(net).toHaveTextContent('+$200.00')
+    expect(net).toHaveTextContent('+18.2%')
+    expect(net).not.toHaveTextContent(/Not counting|not counted/i)
+    const details = await open('Net worth details')
+    expect(within(details).queryByRole('table', { name: /history starts in these days/i })).toBeNull()
+  })
+
+  it('recomputes after history is backfilled and flags a different range crossing a start', async () => {
+    let refreshed = false
+    const before = [
+      { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+      {
+        date: '2026-09-30', total: '1100', complete: true,
+        by_kind: [{ kind: 'fiat', value: '800', complete: true }, { kind: 'equity', value: '300', complete: true }],
+        joined: [{ account_id: 5, name: 'Brokerage', date: '2026-09-16', kind: 'equity', value: '300' }],
+      },
+    ]
+    const backfilled = [
+      {
+        date: '2026-08-31', total: '1300', complete: true,
+        by_kind: [{ kind: 'fiat', value: '1000', complete: true }, { kind: 'equity', value: '300', complete: true }],
+      },
+      {
+        date: '2026-09-30', total: '1100', complete: true,
+        by_kind: [{ kind: 'fiat', value: '800', complete: true }, { kind: 'equity', value: '300', complete: true }],
+      },
+    ]
+    const earlier = [
+      {
+        date: '2026-07-30', total: '1200', complete: true,
+        by_kind: [{ kind: 'fiat', value: '1000', complete: true }, { kind: 'equity', value: '200', complete: true }],
+      },
+      {
+        date: '2026-09-30', total: '1100', complete: true,
+        by_kind: [{ kind: 'fiat', value: '850', complete: true }, { kind: 'equity', value: '250', complete: true }],
+        joined: [{ account_id: 7, name: 'Savings', date: '2026-08-10', kind: 'fiat', value: '50' }],
+      },
+    ]
+    server.use(
+      read('net-worth', (q) => (q.get('from') === '2026-07-30' ? earlier : refreshed ? backfilled : before)),
+      http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '1100' })),
+      http.get('*/dashboard/allocation', () => json([{ kind: 'fiat', value: '850', complete: true }, { kind: 'equity', value: '250', complete: true }])),
+      http.post('*/prices/refresh', () => {
+        refreshed = true
+        return HttpResponse.json({ data: { refreshed: 0, historical: 1, history_incomplete: false, skipped: [] } })
+      }),
+    )
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const net = await card('Net worth')
+    expect(await within(net).findByText(/History is incomplete/)).toBeInTheDocument()
+    expect(net).toHaveTextContent('+$100.00')
+    expect(net).toHaveTextContent('+10.0%')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
+    await waitFor(() => expect(net).toHaveTextContent('−$200.00'))
+    expect(within(net).queryByText(/History is incomplete/)).toBeNull()
+    expect(net).toHaveTextContent('$1,100.00')
+    expect(net).toHaveTextContent('−15.4%')
+    const after = await open('Net worth details')
+    const byClassAfter = within(after).getByRole('table', { name: 'By asset class' })
+    expect(within(byClassAfter).getByRole('row', { name: /^Cash/ })).toHaveTextContent('−$200.00')
+    expect(within(byClassAfter).getByRole('row', { name: /^Stocks/ })).toHaveTextContent('$0.00')
+    expect(within(after).queryByRole('table', { name: /history starts in these days/i })).toBeNull()
+    fireEvent.click(within(after).getByRole('button', { name: 'Close' }))
+
+    pick('3M')
+    expect(await within(net).findByText(/History is incomplete/)).toBeInTheDocument()
+    expect(net).toHaveTextContent('−$100.00')
+    expect(net).toHaveTextContent('−8.3%')
+    const details = await open('Net worth details')
+    const joined = within(details).getByRole('table', { name: /history starts in these days/i })
+    expect(within(joined).getByRole('row', { name: /^Savings/ })).toHaveTextContent('SavingsAug 10$50.00')
+  })
+})
+
 describe('InsightsPage first run', () => {
   beforeEach(() => {
     resetStores()
@@ -336,7 +559,7 @@ describe('InsightsPage time period', () => {
     expect(within(details).getByRole('table', { name: 'By asset class' })).toHaveTextContent('+$500.00')
   })
 
-  it('does not call it a rise when an account joins with what it already held', async () => {
+  it('shows the change between the displayed values and flags accounts that joined mid-period', async () => {
     const kinds = (cash: string, fund: string) => [{ kind: 'fiat', value: cash, complete: true }, { kind: 'fund', value: fund, complete: true }]
     server.use(
       http.get('*/dashboard/net-worth', () => json([
@@ -355,19 +578,26 @@ describe('InsightsPage time period', () => {
     )
     renderPage(<InsightsPage />, '/?period=1y')
     const net = await card('Net worth')
-    expect(await within(net).findByText(/when added/)).toHaveTextContent('Not counting $5,050.00 already in several accounts when added')
-    expect(net).toHaveTextContent('+$100.00')
+    expect(await within(net).findByText(/History is incomplete/)).toHaveTextContent("This change may include balances added when an account's history began.")
+    expect(net).toHaveTextContent('+$5,150.00')
+    expect(net).toHaveTextContent('+515.0%')
+    expect(net).not.toHaveTextContent(/Not counting|not counted/i)
 
     const details = await open('Net worth details')
+    expect(within(details).getByText(/History is incomplete/)).toBeInTheDocument()
     const byClass = within(details).getByRole('table', { name: 'By asset class' })
-    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent('Unknown')
-    expect(within(byClass).getByRole('row', { name: /^Funds/ })).toHaveTextContent('Unknown')
-    const joined = within(details).getByRole('table', { name: /not counted as change/ })
+    expect(within(byClass).getByRole('row', { name: /^Cash/ })).toHaveTextContent('+$50.00')
+    expect(within(byClass).getByRole('row', { name: /^Funds/ })).toHaveTextContent('+$5,100.00')
+    const periods = within(details).getByRole('table', { name: 'Month by month' })
+    expect(within(periods).getByRole('row', { name: /^September 2026/ })).toHaveTextContent('+$5,100.00')
+    expect(within(periods).getByRole('row', { name: /Oct 30/ })).toHaveTextContent('+$50.00')
+    const joined = within(details).getByRole('table', { name: /history starts in these days/i })
     expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16$5,030.00')
     expect(within(joined).getByRole('row', { name: /^Shared accounts/ })).toHaveTextContent('Shared accounts$20.00')
+    expect(details).not.toHaveTextContent(/Not counting|not counted/i)
   })
 
-  it('shows no change over a holding that never had a price', async () => {
+  it('subtracts complete endpoints when a joined holding never had a price, keeping the no-price note', async () => {
     const kinds = (cash: string) => [{ kind: 'fiat', value: cash, percentage: 100, complete: true }]
     server.use(
       http.get('*/dashboard/net-worth', () => json([
@@ -379,9 +609,11 @@ describe('InsightsPage time period', () => {
     )
     renderPage(<InsightsPage />, '/?period=1y')
     const net = await card('Net worth')
-    expect(await within(net).findByText(/Change unknown/)).toHaveTextContent('Something in Brokerage never had a price')
-    expect(net).not.toHaveTextContent('+$900.00')
-    const joined = within(await open('Net worth details')).getByRole('table', { name: /not counted as change/ })
+    expect(await within(net).findByText(/History is incomplete/)).toBeInTheDocument()
+    expect(net).toHaveTextContent('+$900.00')
+    expect(net).toHaveTextContent('+90.0%')
+    expect(net).not.toHaveTextContent(/Change unknown|Not counting|not counted/i)
+    const joined = within(await open('Net worth details')).getByRole('table', { name: /history starts in these days/i })
     expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16No price')
   })
 

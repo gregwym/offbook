@@ -255,6 +255,12 @@ func TestEveryView(t *testing.T) {
 		if view["about"] == "" {
 			t.Errorf("%s is not described", name)
 		}
+		if name == "reports.net_worth" {
+			about := view["about"].(string)
+			if strings.Contains(about, "no change in net worth") || !strings.Contains(about, "newly counted") {
+				t.Errorf("reports.net_worth about still suggests subtracting joined: %s", about)
+			}
+		}
 		if found[name] != "" {
 			t.Errorf("two views are called %s", name)
 		}
