@@ -638,21 +638,60 @@ func TestHidingAnAccountStopsWaitingRequests(t *testing.T) {
 }
 
 // What a stopped run still had to ask follows what is shown now.
+// The progress of an analysis is that of the accounts that are shown, wherever
+// it is read.
 func TestHiddenAccountLeavesTheCountsOfARun(t *testing.T) {
 	w := newWorld(t)
-	hidden := w.newAccount("savings")
-	w.spend("Inside", "-2", inAccount(hidden))
-	w.spend("Outside", "-3")
-	w.model.hook = func(int, []categorization.Candidate) ([]categorization.Verdict, error) {
-		return nil, service.AnalysisSettings
+	w.svc.Batch = 1
+	second := w.newAccount("savings")
+	for _, name := range []string{"Aa", "Bb"} {
+		w.spend("First "+name, "-1")
+		w.spend("Second "+name, "-1", inAccount(second))
 	}
-	if run := w.run(true); run.State != model.RunFailed || run.Remaining != 2 {
-		t.Fatalf("run %+v", run)
+	hide := func(hidden bool) {
+		w.ok(w.db.Exec("UPDATE accounts SET is_active = ? WHERE id = ?", !hidden, w.account).Error)
 	}
-	w.ok(w.db.Exec("UPDATE accounts SET is_active = FALSE WHERE id = ?", hidden).Error)
-	if run := w.view().Run; run.Remaining != 1 {
-		t.Errorf("%d questions left, want 1", run.Remaining)
+	pause := func() *model.ClassificationRun {
+		run, err := w.svc.Pause(t.Context(), w.user)
+		w.ok(err)
+		return run
 	}
+	check := func(when string, done, total int) {
+		t.Helper()
+		polled, err := w.svc.Progress(t.Context(), w.user)
+		w.ok(err)
+		for where, run := range map[string]*model.ClassificationRun{"page": w.view().Run, "poll": polled, "pause": pause()} {
+			if run.Total-run.Remaining != done || run.Total != total {
+				t.Errorf("%s, %s: %d of %d, want %d of %d", when, where, run.Total-run.Remaining, run.Total, done, total)
+			}
+		}
+	}
+
+	_, err := w.svc.Start(t.Context(), w.user, true)
+	w.ok(err)
+	pause()
+	check("paused at once", 0, 4)
+	hide(true)
+	check("paused at once and hidden", 0, 2)
+	hide(false)
+
+	// The first account and half of the second are answered.
+	w.model.hook = func(call int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+		if call == 3 {
+			pause()
+		}
+		return []categorization.Verdict{{Ref: asked[0].Ref, CategorySlug: "shopping", Confidence: 0.9}}, nil
+	}
+	w.run(false)
+	check("paused", 3, 4)
+	hide(true)
+	check("hidden", 1, 2)
+	if run, err := w.svc.Start(t.Context(), w.user, false); err != nil || run.Total != 2 || run.Remaining != 1 {
+		t.Errorf("continued with %+v, %v", run, err)
+	}
+	pause()
+	hide(false)
+	check("shown again", 3, 4)
 }
 
 // upperJSON is v as text in capitals, for a search that ignores case.

@@ -51,23 +51,23 @@ func (s *Service) Start(ctx context.Context, uid int64, everything bool) (*model
 	if err != nil {
 		return nil, err
 	}
-	pending := len(b.pending())
+	b.count(run)
 	if run.ID == 0 {
-		run.State, run.Total, run.Remaining = model.RunRunning, pending, pending
+		run.State = model.RunRunning
 		if err := s.runs.CreateRun(ctx, run); err != nil {
 			// A second click got there first.
-			if other, e := s.runs.OwnerRun(ctx, uid); e == nil && other != nil {
+			if other, e := s.Progress(ctx, uid); e == nil && other != nil {
 				return other, nil
 			}
 			return nil, err
 		}
 	} else if _, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunPaused, model.RunFailed, model.RunDone}, map[string]any{
-		"state": model.RunRunning, "total": pending, "remaining": pending, "failed": 0, "error_code": "",
+		"state": model.RunRunning, "total": run.Total, "remaining": run.Remaining, "failed": run.Failed, "error_code": "",
 	}); err != nil {
 		return nil, err
 	}
 	service.NotifyClassificationWork()
-	return s.runs.OwnerRun(ctx, uid)
+	return s.Progress(ctx, uid)
 }
 
 // everything is a run that asks about every transaction from now on.
@@ -77,9 +77,18 @@ func (s *Service) everything(uid int64) *model.ClassificationRun {
 	}
 }
 
-// Progress returns the owner's run, or nil.
+// Progress returns the owner's run and how far it is, or nil.
 func (s *Service) Progress(ctx context.Context, uid int64) (*model.ClassificationRun, error) {
-	return s.runs.OwnerRun(ctx, uid)
+	run, err := s.runs.OwnerRun(ctx, uid)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	b, err := s.load(ctx, uid, run, nil)
+	if err != nil {
+		return nil, err
+	}
+	b.count(run)
+	return run, nil
 }
 
 // Pause stops the owner's run after the request in flight.
@@ -91,7 +100,7 @@ func (s *Service) Pause(ctx context.Context, uid int64) (*model.ClassificationRu
 	if _, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, map[string]any{"state": model.RunPaused}); err != nil {
 		return nil, err
 	}
-	return s.runs.OwnerRun(ctx, uid)
+	return s.Progress(ctx, uid)
 }
 
 // Discard forgets the owner's run and its suggestions. Categories already
@@ -197,7 +206,7 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 			return service.AnalysisSettings
 		}
 		pending := b.pending()
-		run.Remaining, run.Failed, run.Total = len(pending), b.failed(), max(run.Total, len(pending))
+		b.count(run)
 		progress := map[string]any{"remaining": run.Remaining, "failed": run.Failed, "total": run.Total}
 		if len(pending) == 0 {
 			_, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, progress)

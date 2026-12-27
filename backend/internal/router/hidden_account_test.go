@@ -86,7 +86,7 @@ var restReads = map[string]read{
 
 	"GET /organize":             {asks: []string{"/organize"}},
 	"GET /organize/suggestions": {asks: []string{"/organize/suggestions"}},
-	"GET /organize/run":         {fixed: []string{"/organize/run"}},
+	"GET /organize/run":         {asks: []string{"/organize/run"}},
 
 	"GET /imports":     {fixed: []string{"/imports?account_id={checking}"}, names: []string{"/imports?account_id={xcard}"}},
 	"GET /imports/:id": {fixed: []string{"/imports/{job}"}, names: []string{"/imports/{xjob}"}},
@@ -296,6 +296,7 @@ func newShelf(t *testing.T) *shelf {
 	s.flow(checking, "Pet shop", "-23", 2, "pets")
 	put(s, "", model.SuggestionReview{UserID: s.owner.ID, Offered: []string{"merge_tag:trips", fmt.Sprintf("merge:%d:%d", s.id("animals"), s.id("pets"))},
 		Dismissed: map[string]int{}, Overlaps: json.RawMessage("[]")})
+	put(s, "", model.ClassificationRun{UserID: s.owner.ID, Trigger: model.ClassifyOwner, State: model.RunPaused, Total: 9, Remaining: 4, Failed: 2})
 	put(s, "thread", model.AIThread{UserID: s.owner.ID, Title: new("Saved")})
 	put(s, "", model.CategorizationRule{UserID: s.owner.ID, Pattern: "corner", MatchType: "contains", CategoryID: new(s.id("food")), IsActive: true})
 	return s

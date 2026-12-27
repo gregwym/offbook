@@ -49,15 +49,28 @@ func (b *book) pending() []*ask {
 	return out
 }
 
-// failed counts the questions whose answer could not be read.
-func (b *book) failed() int {
+// count sets how far a run is: the questions of the ledger as it reads now
+// that the run answered or that still wait. The numbers saved with a run are
+// from its last request, and accounts may have been hidden or shown since.
+func (b *book) count(run *model.ClassificationRun) {
+	run.Total, run.Remaining, run.Failed = 0, 0, 0
 	seen := map[string]bool{}
 	for _, g := range b.groups {
-		if g.ask && b.answers[g.question].Unusable {
-			seen[g.question] = true
+		if !g.ask || seen[g.question] {
+			continue
+		}
+		seen[g.question] = true
+		answer, answered := b.answers[g.question]
+		if !answered {
+			run.Remaining++
+		}
+		if answer.Unusable {
+			run.Failed++
+		}
+		if !answered || answer.RunID == run.ID {
+			run.Total++
 		}
 	}
-	return len(seen)
 }
 
 // prepare fills in what the model gets to see: short sanitized names, the
