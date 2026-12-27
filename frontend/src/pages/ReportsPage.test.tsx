@@ -308,18 +308,19 @@ describe('ReportsPage filters and grouping', () => {
   it('keeps the same shared filters when switching tabs', async () => {
     const queries = reportServer()
     renderPage(<ReportsPage />, '/?category_id=1&merchant=Nori+House&tab=spending')
-    const spendingTable = await screen.findByRole('table', { name: 'Spending by category' })
+    const spendingReport = await screen.findByRole('region', { name: 'Spending report' })
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(screen.getByText('Merchant · Nori House')).toBeVisible()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
-    expect(within(spendingTable).queryByRole('row', { name: /Salary/ })).toBeNull()
+    expect(within(spendingReport).getByRole('button', { name: 'Groceries $2,000.00 in spending' })).toBeVisible()
+    expect(within(spendingReport).queryByText('Salary')).toBeNull()
     expect(queries.summary[0].get('category_id')).toBe('1')
     expect(queries.summary[0].get('merchant')).toBe('Nori House')
 
     fireEvent.click(screen.getByRole('tab', { name: 'Income' }))
     expect(screen.getByRole('tab', { name: 'Income' })).toHaveAttribute('aria-selected', 'true')
-    const incomeTable = await screen.findByRole('table', { name: 'Income by category' })
-    expect(within(incomeTable).getByRole('row', { name: /Salary/ })).toBeVisible()
+    const incomeReport = await screen.findByRole('region', { name: 'Income report' })
+    expect(within(incomeReport).getByRole('button', { name: 'Salary $5,000.00 in income' })).toBeVisible()
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(screen.getByText('Merchant · Nori House')).toBeVisible()
 
@@ -335,7 +336,8 @@ describe('ReportsPage filters and grouping', () => {
   it('restores the view and filters from the address', async () => {
     const queries = reportServer()
     renderPage(<ReportsPage />, '/?period=3y&tab=income&group_by=account&interval=quarter&category_id=1&uncategorized=true&account_id=2&merchant=Nori+House&tag=trip')
-    await screen.findByRole('table', { name: 'Income by account' })
+    const incomeReport = await screen.findByRole('region', { name: 'Income report' })
+    expect(within(incomeReport).getByRole('button', { name: 'Salary $5,000.00 in income' })).toBeVisible()
     const query = queries.summary[0]
     expect(query.get('from')).toBe('2024-01-01')
     expect(query.get('to')).toBe('2026-12-28')
@@ -374,8 +376,8 @@ describe('ReportsPage book switch', () => {
       })
     })
     renderPage(<ReportsPage />, '/?period=1y&tab=spending&group_by=merchant&interval=day&category_id=1&merchant=Nori+House&account_id=1&tag=trip')
-    expect(await screen.findByRole('table', { name: 'Spending by merchant' })).toBeInTheDocument()
-    expect(screen.getByText('Personal Unique')).toBeVisible()
+    const personalReport = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(personalReport).getByRole('button', { name: 'Personal Unique $1,500.00 in spending' })).toBeVisible()
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(queries.summary[0].get('account_id')).toBe('1')
     expect(queries.summary[0].get('merchant')).toBe('Nori House')
@@ -427,7 +429,7 @@ describe('ReportsPage book switch', () => {
       count: undefined, missing: undefined, history_from: '2026-12-01', flows_from: '2026-12-01',
     }))
     renderPage(<ReportsPage />, '/?book=household&tab=spending&category_id=1')
-    expect(await screen.findByRole('table', { name: 'Spending by category' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     const query = queries.summary[0]
     expect(query.get('scope')).toBe('household')
     expect(query.get('category_id')).toBe('1')
@@ -455,7 +457,7 @@ describe('ReportsPage empty and partial states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(queries.summary).toHaveLength(2))
     expect(queries.summary[1].get('merchant')).toBeNull()
-    expect(await screen.findByRole('table', { name: 'Spending by category' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'No matching spending' })).toBeNull()
   })
 
@@ -524,7 +526,7 @@ describe('ReportsPage empty and partial states', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(queries.summary).toHaveLength(2))
     expect(queries.summary[1].get('category_id')).toBeNull()
-    expect(await screen.findByRole('table', { name: 'Spending by category' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     unmount()
 
     reportServer((query) => rangeSummary({
@@ -541,10 +543,10 @@ describe('ReportsPage empty and partial states', () => {
   it('shows shares for complete totals and hides them plus lists original currency when a rate is missing', async () => {
     reportServer()
     const { unmount } = renderPage(<ReportsPage />, '/?tab=spending')
-    const completeTable = await screen.findByRole('table', { name: 'Spending by category' })
-    expect(within(completeTable).getByRole('columnheader', { name: 'Share' })).toBeVisible()
-    expect(within(completeTable).getByRole('row', { name: /Groceries/ })).toHaveTextContent('67%')
-    expect(within(completeTable).getByRole('row', { name: /Dining/ })).toHaveTextContent('33%')
+    const completeReport = await screen.findByRole('region', { name: 'Spending report' })
+    const ranking = within(completeReport).getByRole('list', { name: 'Spending ranking' })
+    expect(within(ranking).getByRole('button', { name: 'Groceries $2,000.00 in spending' })).toHaveTextContent('67%')
+    expect(within(ranking).getByRole('button', { name: 'Dining $1,000.00 in spending' })).toHaveTextContent('33%')
     unmount()
 
     reportServer((query) => rangeSummary({
@@ -552,16 +554,17 @@ describe('ReportsPage empty and partial states', () => {
       missing: [{ currency: 'EUR', income: '0', spending: '68', count: 1 }],
     }))
     renderPage(<ReportsPage />, '/?tab=spending')
-    const table = await screen.findByRole('table', { name: 'Spending by category' })
+    const partialReport = await screen.findByRole('region', { name: 'Spending report' })
     expect(screen.getByText('Partial')).toBeVisible()
     expect(screen.getByText('No exchange rate for 1 transaction.')).toBeVisible()
     const excluded = screen.getByLabelText('Excluded original amounts')
     expect(excluded).toHaveTextContent('EUR')
     expect(excluded).toHaveTextContent('€68.00')
-    expect(within(table).queryByRole('columnheader', { name: 'Share' })).toBeNull()
-    expect(within(table).queryByText(/%/)).toBeNull()
+    expect(within(partialReport).getByText('Shares need all exchange rates. Showing signed amounts instead.')).toBeVisible()
+    expect(within(partialReport).queryByText(/%/)).toBeNull()
+    expect(within(partialReport).getByRole('list', { name: 'Spending ranking' })).toBeVisible()
     expect(screen.queryByText(/%/)).toBeNull()
-    expect(screen.getByLabelText('Report totals')).toHaveTextContent('$5,000.00')
+    expect(partialReport).toHaveTextContent('$3,000.00')
   })
 
   it('marks a shared summary partial without exposing original currency', async () => {
@@ -901,8 +904,335 @@ describe('ReportsPage Cash Flow', () => {
     const income = screen.getByRole('region', { name: 'Income by category' })
     fireEvent.click(within(income).getByRole('button', { name: /Explore/ }))
     expect(screen.getByRole('tab', { name: 'Income' })).toHaveAttribute('aria-selected', 'true')
-    expect(await screen.findByRole('table', { name: 'Income by category' })).toBeInTheDocument()
+    const incomeReport = await screen.findByRole('region', { name: 'Income report' })
+    expect(within(incomeReport).getByRole('button', { name: 'Salary $5,000.00 in income' })).toBeVisible()
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(queries.summary).toHaveLength(1)
+  })
+})
+
+describe('ReportsPage Spending and Income charts', () => {
+  it('shows the September net-refund sample with positive-group Donut shares and a separate refund row', async () => {
+    const queries = reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!,
+      income: '8000', spending: '4404', net: '3596', count: 8,
+      groups: [
+        reportGroup('category:1', 'Salary', '8000', '0', '#20b59b', 2),
+        reportGroup('category:2', 'Groceries', '0', '4774', '#6c9cf3', 5),
+        reportGroup('category:3', 'Shopping', '0', '-370', '#df79a1', 2),
+      ],
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(report).getByText('Spending · 8 transactions')).toBeVisible()
+    expect(report).toHaveTextContent('$4,404.00')
+    expect(await screen.findByText('Positive groups $4,774.00 · Net refunds −$370.00. Shares use positive groups only.')).toBeVisible()
+
+    const toggle = within(report).getByRole('group', { name: 'Spending chart' })
+    expect(within(toggle).getByRole('button', { name: 'Donut' })).toHaveAttribute('aria-pressed', 'true')
+    const donut = within(report).getByRole('group', { name: 'Spending donut' })
+    expect(within(donut).getByText('Positive groups')).toBeVisible()
+    expect(within(donut).getByText('$4,774.00')).toBeVisible()
+    const arc = within(donut).getByRole('button', { name: 'Groceries $4,774.00' })
+    expect(arc).toHaveAttribute('aria-pressed', 'false')
+    expect(arc).toHaveAttribute('stroke', '#6c9cf3')
+    expect(arc).toHaveAttribute('tabindex', '0')
+    expect(within(donut).queryByRole('button', { name: 'Shopping −$370.00' })).toBeNull()
+
+    const ranking = within(report).getByRole('list', { name: 'Spending ranking' })
+    const groceriesRow = within(ranking).getByRole('button', { name: 'Groceries $4,774.00 in spending' })
+    const shoppingRow = within(ranking).getByRole('button', { name: 'Shopping −$370.00 in spending' })
+    expect(groceriesRow).toHaveTextContent('100%')
+    expect(shoppingRow).not.toHaveTextContent('%')
+    const details = within(report).getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Spending · $4,404.00')
+    expect(details).toHaveTextContent('8 transactions · Tap to inspect')
+
+    fireEvent.click(arc)
+    expect(details).toHaveTextContent('Groceries · $4,774.00')
+    expect(details).toHaveTextContent('5 transactions')
+    expect(arc).toHaveAttribute('aria-pressed', 'true')
+    expect(groceriesRow).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(shoppingRow)
+    expect(details).toHaveTextContent('Shopping · −$370.00')
+    expect(details).toHaveTextContent('2 transactions')
+    expect(shoppingRow).toHaveAttribute('aria-pressed', 'true')
+    expect(arc).toHaveAttribute('aria-pressed', 'false')
+    expect(queries.summary).toHaveLength(1)
+
+    fireEvent.keyDown(report, { key: 'Escape' })
+    expect(details).toHaveTextContent('Spending · $4,404.00')
+    fireEvent.keyDown(arc, { key: 'Enter' })
+    expect(details).toHaveTextContent('Groceries · $4,774.00')
+  })
+
+  it('uses a signed Rank when net spending is not positive', async () => {
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!,
+      income: '0', spending: '-370', net: '370', count: 2,
+      groups: [reportGroup('category:3', 'Shopping', '0', '-370', '#df79a1', 2)],
+    }))
+    const first = renderPage(<ReportsPage />, '/?tab=spending&category_id=1')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(report).getByText('Refunds leave zero or negative amounts. Showing signed amounts instead.')).toBeVisible()
+    expect(within(report).queryByRole('group', { name: 'Spending donut' })).toBeNull()
+    const row = within(report).getByRole('button', { name: 'Shopping −$370.00 in spending' })
+    expect(row).toBeVisible()
+    expect(row).not.toHaveTextContent('%')
+    expect(report).toHaveTextContent('−$370.00')
+    first.unmount()
+
+    renderPage(<ReportsPage />, '/?tab=spending&category_id=1&spending_chart=treemap')
+    const treemapReport = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(treemapReport).getByRole('group', { name: 'Spending chart' }).querySelector('button[aria-pressed="true"]')).toHaveTextContent('Treemap')
+    expect(within(treemapReport).getByText('Refunds leave zero or negative amounts. Showing signed amounts instead.')).toBeVisible()
+    expect(within(treemapReport).queryByRole('group', { name: 'Spending treemap' })).toBeNull()
+    expect(within(treemapReport).getByRole('button', { name: 'Shopping −$370.00 in spending' })).toBeVisible()
+  })
+
+  it('hides shares and falls back for missing exchange rates while showing original currency', async () => {
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!,
+      income: '7000', spending: '5018', net: '1982', count: 7,
+      complete: false, spending_complete: false,
+      groups: [
+        reportGroup('category:1', 'Salary', '7000', '0', '#20b59b', 1),
+        reportGroup('category:2', 'Groceries', '0', '3000', '#6c9cf3', 3),
+        reportGroup('category:3', 'Dining', '0', '2018', '#ffac5b', 3),
+      ],
+      missing: [{ currency: 'EUR', income: '0', spending: '68', count: 1 }],
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    expect(screen.getByText('Partial')).toBeVisible()
+    expect(screen.getByText('No exchange rate for 1 transaction.')).toBeVisible()
+    const excluded = screen.getByLabelText('Excluded original amounts')
+    expect(excluded).toHaveTextContent('EUR')
+    expect(excluded).toHaveTextContent('€68.00')
+    expect(report).toHaveTextContent('$5,018.00')
+    expect(within(report).getByText('Shares need all exchange rates. Showing signed amounts instead.')).toBeVisible()
+    expect(within(report).queryByRole('group', { name: 'Spending donut' })).toBeNull()
+    const details = within(report).getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Spending · $5,018.00')
+    expect(details).toHaveTextContent('Partial · 7 transactions')
+    expect(details).not.toHaveTextContent('Tap to inspect')
+    expect(within(report).queryByText(/%/)).toBeNull()
+    expect(within(report).getByRole('button', { name: 'Groceries $3,000.00 in spending' })).toBeVisible()
+  })
+
+  it('remembers Donut, Rank, Trend and Treemap independently for Spending and Income', async () => {
+    const queries = reportServer()
+    renderPage(<ReportsPage />, '/?tab=spending')
+    let report = await screen.findByRole('region', { name: 'Spending report' })
+    let toggle = within(report).getByRole('group', { name: 'Spending chart' })
+    expect(within(toggle).getByRole('button', { name: 'Donut' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(toggle).getByRole('button', { name: 'Rank' }))
+    expect(within(toggle).getByRole('button', { name: 'Rank' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(report).getByRole('list', { name: 'Spending ranking' })).toBeVisible()
+    fireEvent.click(within(toggle).getByRole('button', { name: 'Treemap' }))
+    expect(within(report).getByRole('group', { name: 'Spending treemap' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Income' }))
+    report = await screen.findByRole('region', { name: 'Income report' })
+    toggle = within(report).getByRole('group', { name: 'Income chart' })
+    expect(within(toggle).getByRole('button', { name: 'Donut' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(toggle).getByRole('button', { name: 'Trend' }))
+    expect(within(toggle).getByRole('button', { name: 'Trend' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(report).getByRole('group', { name: 'Income over time' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Spending' }))
+    report = await screen.findByRole('region', { name: 'Spending report' })
+    toggle = within(report).getByRole('group', { name: 'Spending chart' })
+    expect(within(toggle).getByRole('button', { name: 'Treemap' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(report).getByRole('group', { name: 'Spending treemap' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Income' }))
+    report = await screen.findByRole('region', { name: 'Income report' })
+    toggle = within(report).getByRole('group', { name: 'Income chart' })
+    expect(within(toggle).getByRole('button', { name: 'Trend' })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Cash Flow' }))
+    expect(await screen.findByRole('group', { name: 'Cash flow chart' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Sankey' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Spending' }))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: 'Spending chart' })).getByRole('button', { name: 'Treemap' })).toHaveAttribute('aria-pressed', 'true')
+    expect(queries.summary).toHaveLength(1)
+  })
+
+  it('switches Stacked and Grouped in Trend and selects groups, bars and periods', async () => {
+    const queries = reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'month', income: '0', spending: '3000', net: '-3000', count: 5,
+      groups: [
+        reportGroup('category:1', 'Groceries', '0', '2000', '#6c9cf3', 3),
+        reportGroup('category:2', 'Dining', '0', '1000', '#ffac5b', 2),
+      ],
+      trend: [
+        {
+          from: '2026-01-01', to: '2026-02-01', income: '0', spending: '1800', net: '-1800',
+          income_complete: true, spending_complete: true,
+          parts: [
+            { key: 'category:1', income: '0', spending: '1200', income_complete: true, spending_complete: true },
+            { key: 'category:2', income: '0', spending: '600', income_complete: true, spending_complete: true },
+          ],
+        },
+        {
+          from: '2026-02-01', to: '2026-03-01', income: '0', spending: '1200', net: '-1200',
+          income_complete: true, spending_complete: true,
+          parts: [
+            { key: 'category:1', income: '0', spending: '800', income_complete: true, spending_complete: true },
+            { key: 'category:2', income: '0', spending: '400', income_complete: true, spending_complete: true },
+          ],
+        },
+      ],
+    }))
+    renderPage(<ReportsPage />, '/?period=custom&from=2026-01-01&to=2026-02-28&tab=spending&spending_chart=trend')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const toggle = within(report).getByRole('group', { name: 'Spending chart' })
+    expect(within(toggle).getByRole('button', { name: 'Trend' })).toHaveAttribute('aria-pressed', 'true')
+    const chart = within(report).getByRole('group', { name: 'Spending over time' })
+    expect(chart).toHaveAttribute('data-layout', 'stacked')
+    expect(within(report).getByLabelText('Bar layout')).toHaveValue('Stacked')
+    expect(within(report).getByText('Monthly · Select a bar or date')).toBeVisible()
+
+    const legend = within(report).getByRole('group', { name: 'Spending legend' })
+    const legendGroceries = within(legend).getByRole('button', { name: 'Groceries $2,000.00' })
+    fireEvent.click(legendGroceries)
+    expect(legendGroceries).toHaveAttribute('aria-pressed', 'true')
+    const details = within(report).getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Groceries · $2,000.00')
+    expect(details).toHaveTextContent('3 transactions')
+    const below = screen.getByRole('region', { name: 'Spending by category' })
+    expect(within(below).getByRole('button', { name: 'Groceries $2,000.00 in spending' })).toHaveAttribute('aria-pressed', 'true')
+    const segment = within(chart).getByRole('button', { name: 'Groceries January 2026 $1,200.00' })
+    expect(segment.className).toContain('outline-accent')
+    expect(segment.className).not.toContain('opacity-35')
+    expect(within(chart).getByRole('button', { name: 'Dining January 2026 $600.00' }).className).toContain('opacity-35')
+    fireEvent.click(segment)
+    expect(segment).toHaveAttribute('aria-pressed', 'true')
+    expect(details).toHaveTextContent('Groceries · January 2026 · $1,200.00')
+    expect(details).toHaveTextContent('Spending for this period')
+
+    const january = within(report).getByRole('button', { name: 'January 2026' })
+    fireEvent.click(january)
+    expect(details).toHaveTextContent('January 2026 · $1,800.00')
+    expect(details).toHaveTextContent('Spending for this period')
+
+    fireEvent.click(within(report).getByRole('button', { name: 'Choose a period from the list' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Choose a period' })
+    expect(within(dialog).getByText('Only periods with amounts · Spending')).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: /February 2026/ }))
+    expect(screen.queryByRole('dialog', { name: 'Choose a period' })).toBeNull()
+    expect(details).toHaveTextContent('February 2026 · $1,200.00')
+    expect(within(report).getByRole('button', { name: 'February 2026' })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.change(within(report).getByLabelText('Bar layout'), { target: { value: 'Grouped' } })
+    expect(chart).toHaveAttribute('data-layout', 'grouped')
+    expect(within(report).getByLabelText('Bar layout')).toHaveValue('Grouped')
+    expect(within(report).queryByText(/Too many groups/)).toBeNull()
+    expect(queries.summary).toHaveLength(1)
+  })
+
+  it('stacks Grouped Trend with a notice when there are too many bars to fit', async () => {
+    const categories = Array.from({ length: 14 }, (_, index) =>
+      reportGroup(`category:${index + 1}`, `Category ${index + 1}`, '0', '10'))
+    const months: ReportTrendBucket[] = Array.from({ length: 12 }, (_, index) => {
+      const mm = String(index + 1).padStart(2, '0')
+      const to = index === 11 ? '2026-12-28' : `2026-${String(index + 2).padStart(2, '0')}-01`
+      return {
+        from: `2026-${mm}-01`, to, income: '0', spending: '140', net: '-140',
+        income_complete: true, spending_complete: true,
+        parts: categories.map((category) => ({
+          key: category.key, income: '0', spending: '10', income_complete: true, spending_complete: true,
+        })),
+      }
+    })
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'month',
+      income: '0', spending: '1680', net: '-1680', count: 12, groups: categories, trend: months,
+    }))
+    renderPage(<ReportsPage />, '/?period=1y&tab=spending&spending_chart=trend')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const chart = within(report).getByRole('group', { name: 'Spending over time' })
+    expect(chart).toHaveAttribute('data-layout', 'stacked')
+    expect(within(report).queryByText(/Too many groups/)).toBeNull()
+    fireEvent.change(within(report).getByLabelText('Bar layout'), { target: { value: 'Grouped' } })
+    expect(within(report).getByLabelText('Bar layout')).toHaveValue('Grouped')
+    expect(chart).toHaveAttribute('data-layout', 'stacked')
+    expect(within(report).getByText('Too many groups to fit side by side. Showing stacks. Choose a longer interval or fewer categories.')).toBeVisible()
+  })
+
+  it('selects the same group from Treemap and its ranking, leaving net refunds out of the tiles', async () => {
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!,
+      income: '8000', spending: '2630', net: '5370', count: 9,
+      groups: [
+        reportGroup('category:1', 'Salary', '8000', '0', '#20b59b', 2),
+        reportGroup('category:2', 'Groceries', '0', '2000', '#6c9cf3', 3),
+        reportGroup('category:3', 'Dining', '0', '1000', '#ffac5b', 2),
+        reportGroup('category:4', 'Shopping', '0', '-370', '#df79a1', 2),
+      ],
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending&spending_chart=treemap')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    expect(screen.getByText('Positive groups $3,000.00 · Net refunds −$370.00. Shares use positive groups only.')).toBeVisible()
+    const treemap = within(report).getByRole('group', { name: 'Spending treemap' })
+    const groceriesTile = within(treemap).getByRole('button', { name: 'Groceries $2,000.00' })
+    const diningTile = within(treemap).getByRole('button', { name: 'Dining $1,000.00' })
+    expect(within(treemap).queryByRole('button', { name: /Shopping/ })).toBeNull()
+
+    const below = screen.getByRole('region', { name: 'Spending by category' })
+    const groceriesRow = within(below).getByRole('button', { name: 'Groceries $2,000.00 in spending' })
+    const diningRow = within(below).getByRole('button', { name: 'Dining $1,000.00 in spending' })
+    const shoppingRow = within(below).getByRole('button', { name: 'Shopping −$370.00 in spending' })
+    expect(groceriesRow).toHaveTextContent('67%')
+    expect(diningRow).toHaveTextContent('33%')
+    expect(shoppingRow).not.toHaveTextContent('%')
+
+    fireEvent.click(groceriesTile)
+    expect(groceriesTile).toHaveAttribute('aria-pressed', 'true')
+    expect(diningTile).toHaveAttribute('aria-pressed', 'false')
+    expect(groceriesRow).toHaveAttribute('aria-pressed', 'true')
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $2,000.00')
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('3 transactions')
+
+    fireEvent.click(shoppingRow)
+    expect(shoppingRow).toHaveAttribute('aria-pressed', 'true')
+    expect(groceriesTile).toHaveAttribute('aria-pressed', 'false')
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Shopping · −$370.00')
+    fireEvent.keyDown(below, { key: 'Escape' })
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Spending · $2,630.00')
+  })
+
+  it('keeps Household Spending and Income to shared summary without transaction counts', async () => {
+    setHouseholdScope(1)
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'category', count: undefined, missing: undefined,
+      income: '11500', spending: '4665', net: '6835', history_from: '2026-12-01', flows_from: '2026-12-01',
+      groups: [
+        reportGroup('category:1', 'Salary', '10000', '0', '#20b59b'),
+        reportGroup('category:2', 'Groceries', '0', '465', '#6c9cf3'),
+      ],
+    }))
+    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    const spendingReport = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(spendingReport).getByText('Spending · Shared accounts only')).toBeVisible()
+    expect(spendingReport).toHaveTextContent('$4,665.00')
+    const details = within(spendingReport).getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Spending · $4,665.00')
+    expect(details).toHaveTextContent('Shared accounts only · Summary')
+    expect(details).not.toHaveTextContent(/transaction/)
+    expect(screen.getByText('By category')).toBeVisible()
+    fireEvent.click(within(spendingReport).getByRole('button', { name: 'Groceries $465.00 in spending' }))
+    expect(details).toHaveTextContent('Groceries · $465.00')
+    expect(details).toHaveTextContent('Shared accounts only · Summary')
+    expect(details).not.toHaveTextContent(/transaction/)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Income' }))
+    const incomeReport = await screen.findByRole('region', { name: 'Income report' })
+    expect(within(incomeReport).getByText('Income · Shared accounts only')).toBeVisible()
+    expect(incomeReport).toHaveTextContent('$11,500.00')
+    expect(within(incomeReport).getByRole('button', { name: 'Salary $10,000.00 in income' })).toBeVisible()
+    expect(within(incomeReport).getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
   })
 })
