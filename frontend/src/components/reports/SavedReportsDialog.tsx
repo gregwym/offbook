@@ -50,11 +50,14 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
   const nameRef = useRef<HTMLInputElement>(null)
   const bookName = scope === SCOPE_HOUSEHOLD ? 'Household' : 'Personal'
 
-  // Every write starts from the latest stored list so a save, rename or
-  // remove here never overwrites another tab's saved view.
-  const store = (viewName: string) => {
-    const report: SavedReport = { name: viewName, query: reportQueryFromState(choice, view, scope) }
+  const store = (viewName: string, confirmed = false) => {
     const latest = readSavedReports(userId, scope)
+    if (!confirmed && latest.some((item) => item.name === viewName)) {
+      setSaved(latest)
+      setAsk({ kind: 'update', name: viewName })
+      return
+    }
+    const report: SavedReport = { name: viewName, query: reportQueryFromState(choice, view, scope) }
     const next = [report, ...latest.filter((item) => item.name !== viewName)]
     const ok = writeSavedReports(userId, scope, next)
     setSaved(next)
@@ -67,10 +70,6 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
     const trimmed = name.trim()
     if (!trimmed) {
       nameRef.current?.focus()
-      return
-    }
-    if (saved.some((item) => item.name === trimmed)) {
-      setAsk({ kind: 'update', name: trimmed })
       return
     }
     store(trimmed)
@@ -127,7 +126,7 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
         </div>
         <div className="sheet-foot">
           <button type="button" className="btn" onClick={() => setAsk(null)}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={() => store(ask.name)}>Update</button>
+          <button type="button" className="btn btn-primary" onClick={() => store(ask.name, true)}>Update</button>
         </div>
       </ModalShell>
     )

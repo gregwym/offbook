@@ -2530,6 +2530,52 @@ describe('ReportsPage saved views and restore', () => {
     expect(queries.summary.at(-1)?.get('category_id')).toBeNull()
   })
 
+  it('asks before replacing a default name saved in another tab and keeps it on cancel', async () => {
+    reportServer()
+    renderPage(<ReportsPage />, '/?tab=spending&category_id=2')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    const original = { name: 'Spending · This month', query: 'tab=spending&category_id=1' }
+    expect(within(dialog).getByLabelText('Name this view')).toHaveValue(original.name)
+    window.localStorage.setItem('offbook.reports.saved.1.personal', JSON.stringify([original]))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    const confirm = screen.getByRole('dialog', { name: 'Update saved report?' })
+    expect(readSavedReports(1, 'personal')).toEqual([original])
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(readSavedReports(1, 'personal')).toEqual([original])
+    const list = screen.getByRole('dialog', { name: 'Saved reports' })
+    expect(await within(list).findByRole('button', { name: /Groceries/ })).toBeVisible()
+  })
+
+  it('lets the page retry when a failed saved reports refresh supersedes the first options request', async () => {
+    const queries = reportServer()
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    let calls = 0
+    server.use(http.get('*/reports/options', async () => {
+      const call = ++calls
+      if (call === 1) await pending
+      if (call === 2) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
+      return item(fx.reportOptions)
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending&category_id=1')
+    await waitFor(() => expect(calls).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Couldn’t load report filters.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    release()
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load report filters.')
+    expect(screen.queryByText('Loading…')).toBeNull()
+    expect(queries.summary).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeVisible()
+    expect(calls).toBe(3)
+    expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
+  })
+
   it('keeps saved views written by another tab when saving, renaming and removing', async () => {
     reportServer()
     const key = 'offbook.reports.saved.1.personal'

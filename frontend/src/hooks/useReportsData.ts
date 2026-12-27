@@ -69,6 +69,8 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
       },
       () => {
         if (cancelled || seq !== requestSeq.current) return
+        // Refresh superseded the initial request. Without usable options the page needs Retry too.
+        setLoaded((current) => current?.key === key ? current : { key, state: 'error' })
         setRefreshing(false)
         setRefreshFailed(true)
       },
