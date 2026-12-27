@@ -20,6 +20,7 @@ import type {
 import type { HouseholdDetail } from '../types/household'
 import type { PlaidItem } from '../types/plaid'
 import type { ReconciliationReport } from '../types/reconciliation'
+import type { ReportOptions, ReportSummary } from '../types/reports'
 import type { SavingsGoal } from '../types/savingsGoal'
 import type { Transaction } from '../types/transaction'
 
@@ -298,6 +299,48 @@ export const accountBalances: AccountBalance[] = [
     visibility: 'balance_and_txns',
   },
 ]
+
+// /reports/options and /reports/summary: synthetic December report.
+export const reportOptions: ReportOptions = {
+  currency: 'USD',
+  history_from: '2024-01-15',
+  flows_from: '2024-01-15',
+  accounts: [{ id: 1, name: 'Checking' }, { id: 2, name: 'Savings' }],
+  categories: [
+    { id: 1, key: 'category:1', name: 'Groceries', color: '#6c9cf3' },
+    { id: 2, key: 'category:2', name: 'Dining', color: '#ffac5b' },
+    { id: 3, key: 'category:3', name: 'Salary', color: '#20b59b' },
+    { key: 'category:none', name: 'Uncategorized' },
+  ],
+  merchants: ['Green Market', 'Nori House'],
+  tags: ['trip', 'weekend'],
+}
+
+export const reportSummary: ReportSummary = {
+  from: '2026-12-01',
+  to: '2026-12-28',
+  every: 'day',
+  group_by: 'category',
+  currency: 'USD',
+  income: '5000',
+  spending: '3000',
+  net: '2000',
+  income_complete: true,
+  spending_complete: true,
+  complete: true,
+  history_from: '2024-01-15',
+  flows_from: '2024-01-15',
+  count: 4,
+  groups: [
+    { key: 'category:1', id: 1, name: 'Groceries', color: '#6c9cf3', income: '0', spending: '2000', income_complete: true, spending_complete: true, count: 2 },
+    { key: 'category:2', id: 2, name: 'Dining', color: '#ffac5b', income: '0', spending: '1000', income_complete: true, spending_complete: true, count: 1 },
+    { key: 'category:3', id: 3, name: 'Salary', color: '#20b59b', income: '5000', spending: '0', income_complete: true, spending_complete: true, count: 1 },
+  ],
+  trend: [
+    { from: '2026-12-01', to: '2026-12-28', income: '5000', spending: '3000', net: '2000', income_complete: true, spending_complete: true, parts: [] },
+  ],
+  missing: [],
+}
 
 export const reconciliationReport: ReconciliationReport = {
   account_id: 1,

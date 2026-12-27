@@ -359,14 +359,21 @@ type ReportCategoryOption struct {
 	Uncategorized bool   `json:"uncategorized,omitempty"`
 }
 
-// ReportOptions are the values the book's visible lines offer as filters.
-// A shared household book carries categories only.
+// ReportOptions are the values the book's visible lines offer as filters,
+// plus the coverage dates of its report lines. A shared household book
+// carries categories and coverage only.
 type ReportOptions struct {
-	Currency   string                 `json:"currency"`
-	Accounts   []ReportAccountOption  `json:"accounts,omitempty"`
-	Categories []ReportCategoryOption `json:"categories"`
-	Merchants  []string               `json:"merchants,omitempty"`
-	Tags       []string               `json:"tags,omitempty"`
+	Currency string `json:"currency"`
+	// HistoryFrom is the first day of the book's visible ledger and FlowsFrom
+	// that of its first income or spending, in the summary's rules; nil when
+	// the book has none. They let a client build All time before its first
+	// summary query.
+	HistoryFrom *string                `json:"history_from"`
+	FlowsFrom   *string                `json:"flows_from"`
+	Accounts    []ReportAccountOption  `json:"accounts,omitempty"`
+	Categories  []ReportCategoryOption `json:"categories"`
+	Merchants   []string               `json:"merchants,omitempty"`
+	Tags        []string               `json:"tags,omitempty"`
 }
 
 // ReportsOptions lists the selectable filter values of a book. They come
@@ -381,9 +388,19 @@ func (s *DashboardService) ReportsOptions(ctx context.Context, book repository.B
 	if err != nil {
 		return nil, err
 	}
+	history, err := s.repo.ReportHistoryFrom(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+	flows, err := s.repo.ReportFlowsFrom(ctx, book)
+	if err != nil {
+		return nil, err
+	}
 	out := &ReportOptions{
-		Currency:   currency.Symbol,
-		Categories: make([]ReportCategoryOption, 0, len(rows.Categories)),
+		Currency:    currency.Symbol,
+		HistoryFrom: dateOrNil(history),
+		FlowsFrom:   dateOrNil(flows),
+		Categories:  make([]ReportCategoryOption, 0, len(rows.Categories)),
 	}
 	for _, c := range rows.Categories {
 		option := ReportCategoryOption{ID: c.ID, Key: "category:none", Name: c.Name, Color: c.Color}

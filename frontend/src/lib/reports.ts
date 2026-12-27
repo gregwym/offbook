@@ -1,0 +1,326 @@
+import type { ReportSummaryParams } from '../api/reports'
+import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
+import type {
+  ReportCategoryOption,
+  ReportEvery,
+  ReportGroupBy,
+  ReportOptions,
+  ReportSummary,
+} from '../types/reports'
+import { subDecimal } from './decimal'
+import { num, share } from './money'
+import { INTERVALS, type Interval, type Period } from './period'
+
+// The three ways to read the same report. Filters and grouping are shared
+// between them.
+export const REPORT_TABS = [
+  { value: 'cash-flow', label: 'Cash Flow' },
+  { value: 'spending', label: 'Spending' },
+  { value: 'income', label: 'Income' },
+] as const
+export type ReportTab = (typeof REPORT_TABS)[number]['value']
+
+export const GROUP_BY_OPTIONS: readonly { value: ReportGroupBy; label: string }[] = [
+  { value: 'category', label: 'Category' },
+  { value: 'merchant', label: 'Merchant' },
+  { value: 'account', label: 'Account' },
+]
+
+// Auto asks for the interval period.ts picks for the chosen days. A manual
+// choice is kept as the user's preference; the server reports the interval it
+// actually used in summary.every.
+export const REQUESTED_INTERVALS = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'day', label: 'Day' },
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'quarter', label: 'Quarter' },
+] as const
+export type RequestedInterval = (typeof REQUESTED_INTERVALS)[number]['value']
+
+// ReportViewFilters keeps the selected options in the form the options API
+// uses: category keys are "category:<id>" or "category:none".
+export type ReportViewFilters = {
+  accounts: number[]
+  categories: string[]
+  merchant: string
+  tag: string
+}
+export type FilterKey = keyof ReportViewFilters
+
+export const EMPTY_REPORT_FILTERS: ReportViewFilters = { accounts: [], categories: [], merchant: '', tag: '' }
+
+export type ReportViewState = {
+  tab: ReportTab
+  groupBy: ReportGroupBy
+  interval: RequestedInterval
+  filters: ReportViewFilters
+}
+
+export type ReportSummaryQuery = {
+  from: string
+  to: string
+  interval: Interval
+  groupBy: ReportGroupBy
+  filter: ReportViewFilters
+}
+
+const FILTER_PARAMS = ['account_id', 'category_id', 'uncategorized', 'merchant', 'tag'] as const
+
+const isInterval = (value: string | null): value is Interval =>
+  value === 'day' || value === 'week' || value === 'month' || value === 'quarter'
+
+export const isRequestedInterval = (value: string | null): value is RequestedInterval =>
+  value === 'auto' || isInterval(value)
+
+const idsOf = (values: string[]): number[] => {
+  const out: number[] = []
+  for (const raw of values) {
+    for (const part of raw.split(',')) {
+      const n = Number(part.trim())
+      if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n)
+    }
+  }
+  return out
+}
+
+function parseFilters(params: URLSearchParams, scope: Scope): ReportViewFilters {
+  const ids = idsOf(params.getAll('category_id'))
+  const categories = [
+    ...ids.map((id) => `category:${id}`),
+    ...(params.get('uncategorized') === 'true' || params.get('uncategorized') === '1' ? ['category:none'] : []),
+  ]
+  const uniqueCategories = [...new Set(categories)]
+  if (scope === SCOPE_HOUSEHOLD) {
+    // A shared book filters by category only; stale personal parameters from
+    // another book or an old address never reach its requests.
+    return { accounts: [], categories: uniqueCategories, merchant: '', tag: '' }
+  }
+  return {
+    accounts: idsOf(params.getAll('account_id')),
+    categories: uniqueCategories,
+    merchant: params.get('merchant') ?? '',
+    tag: params.get('tag') ?? '',
+  }
+}
+
+// scopedReportParams keeps a view address from leaking into the other book.
+// Household addresses carry book=household so a stale personal address is
+// ignored on switch; a personal address carrying book=household is stale too.
+// The Reports view then starts from defaults and clears the address.
+export function scopedReportParams(params: URLSearchParams, scope: Scope): { params: URLSearchParams; stale: boolean } {
+  const book = params.get('book')
+  if (scope === SCOPE_HOUSEHOLD) {
+    if (book !== 'household') return { params: new URLSearchParams(), stale: params.toString() !== '' }
+    return { params: new URLSearchParams(params), stale: false }
+  }
+  if (book === 'household') return { params: new URLSearchParams(), stale: true }
+  return { params: new URLSearchParams(params), stale: false }
+}
+
+// withReportScope tags a household address so it can be restored on reload
+// without being mistaken for a personal address in the other book.
+export function withReportScope(params: URLSearchParams, scope: Scope): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (scope === SCOPE_HOUSEHOLD) next.set('book', 'household')
+  else next.delete('book')
+  return next
+}
+
+export function readReportView(params: URLSearchParams, scope: Scope): ReportViewState {
+  const tab = REPORT_TABS.find((t) => t.value === params.get('tab'))?.value ?? 'cash-flow'
+  const rawGroup = params.get('group_by')
+  const groupBy: ReportGroupBy = scope === SCOPE_HOUSEHOLD || (rawGroup !== 'merchant' && rawGroup !== 'account')
+    ? 'category'
+    : rawGroup
+  const rawInterval = params.get('interval')
+  return {
+    tab,
+    groupBy,
+    interval: isRequestedInterval(rawInterval) ? rawInterval : 'auto',
+    filters: parseFilters(params, scope),
+  }
+}
+
+export function writeReportTab(params: URLSearchParams, tab: ReportTab): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (tab === 'cash-flow') next.delete('tab')
+  else next.set('tab', tab)
+  return next
+}
+
+export function writeReportGroupBy(params: URLSearchParams, groupBy: ReportGroupBy): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (groupBy === 'category') next.delete('group_by')
+  else next.set('group_by', groupBy)
+  return next
+}
+
+export function writeReportInterval(params: URLSearchParams, interval: RequestedInterval): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (interval === 'auto') next.delete('interval')
+  else next.set('interval', interval)
+  return next
+}
+
+export function writeReportFilters(params: URLSearchParams, filters: ReportViewFilters, scope: Scope): URLSearchParams {
+  const next = new URLSearchParams(params)
+  for (const name of FILTER_PARAMS) next.delete(name)
+  const categoryIDs = filters.categories
+    .filter((key) => key.startsWith('category:') && key !== 'category:none')
+    .map((key) => key.slice('category:'.length))
+  if (scope !== SCOPE_HOUSEHOLD && filters.accounts.length > 0) next.set('account_id', filters.accounts.join(','))
+  if (categoryIDs.length > 0) next.set('category_id', categoryIDs.join(','))
+  if (filters.categories.includes('category:none')) next.set('uncategorized', 'true')
+  if (scope !== SCOPE_HOUSEHOLD && filters.merchant) next.set('merchant', filters.merchant)
+  if (scope !== SCOPE_HOUSEHOLD && filters.tag) next.set('tag', filters.tag)
+  return next
+}
+
+export function clearReportFilters(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params)
+  for (const name of FILTER_PARAMS) next.delete(name)
+  return next
+}
+
+export function removeReportFilter(params: URLSearchParams, key: FilterKey, scope: Scope): URLSearchParams {
+  const filters = parseFilters(params, scope)
+  if (key === 'accounts') filters.accounts = []
+  else if (key === 'categories') filters.categories = []
+  else if (key === 'merchant') filters.merchant = ''
+  else filters.tag = ''
+  return writeReportFilters(params, filters, scope)
+}
+
+export function filterCount(filters: ReportViewFilters): number {
+  return [
+    filters.accounts.length > 0,
+    filters.categories.length > 0,
+    filters.merchant !== '',
+    filters.tag !== '',
+  ].filter(Boolean).length
+}
+
+export function accountLabel(options: ReportOptions | null, id: number): string {
+  return options?.accounts?.find((account) => account.id === id)?.name ?? `Account #${id}`
+}
+
+export function categoryLabel(options: ReportOptions | null, key: string): string {
+  const option: ReportCategoryOption | undefined = options?.categories.find((category) => category.key === key)
+  if (option) return option.name
+  if (key === 'category:none') return 'Uncategorized'
+  return key.startsWith('category:') ? `Category #${key.slice('category:'.length)}` : key
+}
+
+export type FilterChip = { key: FilterKey; label: string; text: string }
+
+export function filterChips(filters: ReportViewFilters, options: ReportOptions | null, scope: Scope): FilterChip[] {
+  const chips: FilterChip[] = []
+  if (scope !== SCOPE_HOUSEHOLD && filters.accounts.length > 0) {
+    const names = filters.accounts.map((id) => accountLabel(options, id))
+    chips.push({ key: 'accounts', label: 'Account', text: `Account · ${names.join(', ')}` })
+  }
+  if (filters.categories.length > 0) {
+    const names = filters.categories.map((key) => categoryLabel(options, key))
+    chips.push({ key: 'categories', label: 'Category', text: `Category · ${names.join(', ')}` })
+  }
+  if (scope !== SCOPE_HOUSEHOLD && filters.merchant) {
+    chips.push({ key: 'merchant', label: 'Merchant', text: `Merchant · ${filters.merchant}` })
+  }
+  if (scope !== SCOPE_HOUSEHOLD && filters.tag) {
+    chips.push({ key: 'tag', label: 'Tag', text: `Tag · ${filters.tag}` })
+  }
+  return chips
+}
+
+// requestedInterval is what the client asked the server for: the manual
+// preference if any, else the interval period.ts picks for the days.
+export const requestedInterval = (period: Period, view: ReportViewState): Interval =>
+  view.interval === 'auto' ? period.interval : view.interval
+
+export function buildReportQuery(period: Period, view: ReportViewState, scope: Scope): ReportSummaryQuery {
+  const filter = scope === SCOPE_HOUSEHOLD
+    ? { accounts: [], categories: view.filters.categories, merchant: '', tag: '' }
+    : view.filters
+  return {
+    from: period.from,
+    to: period.to,
+    interval: requestedInterval(period, view),
+    groupBy: scope === SCOPE_HOUSEHOLD ? 'category' : view.groupBy,
+    filter,
+  }
+}
+
+export function summaryRequestParams(query: ReportSummaryQuery): ReportSummaryParams {
+  const params: ReportSummaryParams = {
+    from: query.from,
+    to: query.to,
+    interval: query.interval,
+    group_by: query.groupBy,
+  }
+  if (query.filter.accounts.length > 0) params.account_id = query.filter.accounts.join(',')
+  const categoryIDs = query.filter.categories
+    .filter((key) => key.startsWith('category:') && key !== 'category:none')
+    .map((key) => key.slice('category:'.length))
+  if (categoryIDs.length > 0) params.category_id = categoryIDs.join(',')
+  if (query.filter.categories.includes('category:none')) params.uncategorized = 'true'
+  if (query.filter.merchant) params.merchant = query.filter.merchant
+  if (query.filter.tag) params.tag = query.filter.tag
+  return params
+}
+
+// intervalNotice explains when the response had to use a coarser interval
+// than requested (or one whole-range bucket when even quarterly does not
+// fit), so the page never silently shows different steps than it asked for.
+export function intervalNotice(requested: Interval, actual: ReportEvery): string | null {
+  if (requested === actual) return null
+  if (actual === 'total') return 'Showing the whole-range total because quarterly steps would be too many.'
+  return `Showing ${INTERVALS[actual].name.toLowerCase()} to keep the full range.`
+}
+
+export type BreakdownRow = {
+  key: string
+  name: string
+  color?: string
+  amount: string
+  income: string
+  spending: string
+  net: string
+  share: string | null
+}
+
+// breakdownRows orders groups for the current tab. Shares are only shown for
+// positive groups of complete, fully priced totals; a missing exchange rate
+// hides them.
+export function breakdownRows(summary: ReportSummary, tab: ReportTab): BreakdownRow[] {
+  const groups = tab === 'cash-flow'
+    ? summary.groups
+    : summary.groups.filter((group) => num(tab === 'income' ? group.income : group.spending) !== 0)
+  const rows: BreakdownRow[] = groups.map((group) => ({
+    key: group.key,
+    name: group.name,
+    color: group.color || undefined,
+    amount: tab === 'income' ? group.income : group.spending,
+    income: group.income,
+    spending: group.spending,
+    net: subDecimal(group.income, group.spending),
+    share: null,
+  }))
+  rows.sort((a, b) => tab === 'cash-flow'
+    ? Math.abs(num(b.net)) - Math.abs(num(a.net)) || a.name.localeCompare(b.name)
+    : num(b.amount) - num(a.amount) || a.name.localeCompare(b.name))
+  const complete = summary.complete && !(summary.missing?.length)
+  if (tab !== 'cash-flow' && complete) {
+    const positive = rows.reduce((sum, row) => sum + Math.max(num(row.amount), 0), 0)
+    if (positive > 0) {
+      for (const row of rows) {
+        row.share = num(row.amount) > 0 ? share(num(row.amount), positive) : null
+      }
+    }
+  }
+  return rows
+}
+
+export function groupByLabel(groupBy: ReportGroupBy): string {
+  return GROUP_BY_OPTIONS.find((option) => option.value === groupBy)?.label ?? 'Category'
+}
