@@ -260,7 +260,7 @@ func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]boo
 		}
 		v := OpeningChange{Revision: revision(o), AssetID: o.AssetID}
 		_, anchor, protected := b.opening(o.AssetID)
-		v.Start, v.Anchor = anchor, anchor
+		v.Start, v.Anchor = b.openedOn(o), anchor
 		changed := false
 		for _, t := range b.Rows {
 			if entries[t.ID].OpeningID != o.ID {

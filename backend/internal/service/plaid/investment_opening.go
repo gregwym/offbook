@@ -247,7 +247,7 @@ func reverseInvestmentOpeningAbsorption(ctx context.Context, tx *gorm.DB, userID
 		Pluck("transaction_date", &remaining).Error; err != nil {
 		return err
 	}
-	date := reportLocalDay(report.AsOf)
+	date := service.ReportDay(report.AsOf)
 	for _, day := range remaining {
 		if day.Before(date) {
 			date = day
@@ -350,7 +350,7 @@ func loadInvestmentOpeningState(
 	}
 	state := &investmentOpeningState{
 		report: report, opening: opening, noActivity: noActivity,
-		localReportDay: reportLocalDay(report.AsOf).UTC().Format(time.DateOnly), reports: reportRows, balanced: true,
+		localReportDay: service.ReportDay(report.AsOf).UTC().Format(time.DateOnly), reports: reportRows, balanced: true,
 	}
 	if noActivity {
 		balanced, err := investmentOpeningBalanced(ctx, tx, userID, accountID, assetID, opening, report, freshIDs)

@@ -72,6 +72,9 @@ func revision(t model.Transaction) Revision {
 	return Revision{ID: t.ID, Day: t.TransactionDate, Before: t.Amount, After: t.Amount}
 }
 
+// opening returns the opening of an asset, the day its amount speaks for, and
+// whether the owner or a statement settled it. An entry before that day is part
+// of the amount already.
 func (b accountBook) opening(asset int64) (*model.Transaction, time.Time, bool) {
 	var opening *model.Transaction
 	for i := range b.Rows {
@@ -87,7 +90,17 @@ func (b accountBook) opening(asset int64) (*model.Transaction, time.Time, bool) 
 	if opening == nil {
 		return nil, time.Time{}, false
 	}
+	confirmed := b.Protected[asset] || opening.Source != "system" || opening.ImportJobID != nil || opening.AcknowledgedAt != nil || opening.CausedByObservationID == nil
 	anchor := opening.TransactionDate
+	if !confirmed {
+		// Its date is that of the first known entry. The amount is what the
+		// report leaves unexplained, so it speaks for every day before the report.
+		for _, r := range b.Reports {
+			if day := ReportDay(r.AsOf); r.ID == *opening.CausedByObservationID && day.After(anchor) {
+				anchor = day
+			}
+		}
+	}
 	for _, receipt := range b.Receipts {
 		for _, t := range receipt.Booked {
 			if t.OpeningID == opening.ID && b.row(t.ID) != nil && t.Anchor.After(anchor) {
@@ -95,7 +108,19 @@ func (b accountBook) opening(asset int64) (*model.Transaction, time.Time, bool) 
 			}
 		}
 	}
-	return opening, anchor, b.Protected[asset] || opening.Source != "system" || opening.ImportJobID != nil || opening.AcknowledgedAt != nil || opening.CausedByObservationID == nil
+	return opening, anchor, confirmed
+}
+
+// openedOn is the day an opening had before any import moved it.
+func (b accountBook) openedOn(o model.Transaction) time.Time {
+	for _, receipt := range b.Receipts {
+		for _, c := range receipt.Changes {
+			if c.ID == o.ID {
+				return c.Day
+			}
+		}
+	}
+	return o.TransactionDate
 }
 
 func (b accountBook) byAsset(asset int64) []model.Transaction {

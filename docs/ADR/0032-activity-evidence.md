@@ -12,7 +12,7 @@ One payment can appear in a manual entry, a Plaid update and several documents. 
 
 Keep the existing ledger. Identify an occurrence within its account by the native provider identity or a document digest and line. Keep source versions, original extracted fields, the current link and retired choices. Use a digest scoped to the owner and account to find a shared transaction ID. Conflicting details stay unposted. A known identity can replay. Show likely overlaps to the owner. Independent occurrences within a document need separate matches. Unresolved evidence can stay unposted. Keep the provider archive for ordinary feed entries. Preserve the existing consent and staging step for document extraction.
 
-The existing preview compares signed units per account and asset. An explicitly dated report supplies evidence. A position, total or valuation alone creates no movement. Earlier entries extracted from an automatic opening reduce that opening by their signed net and move the start back. An entry the owner marks as missing changes later balances. Do not infer complete history from the earliest visible date.
+The existing preview compares signed units per account and asset. An explicitly dated report supplies evidence. A position, total or valuation alone creates no movement. Entries from before the report behind an automatic opening come out of that opening: it goes down by their signed net, and starts no later than the first of them ([below](#importing-activity-the-bank-does-not-give-2026-12-27)). An entry the owner marks as missing changes later balances. Do not infer complete history from the earliest visible date.
 
 For a confirmed opening require dated evidence, or a verified complete posted interval and dated close. Apply original closing-day exclusions and compare each affected close in order. Only revise an adjustment the owner identifies as related when its original purpose and previous close can be reproduced. Its replacement equals the report less the proposed ledger without that adjustment. Allow only a reduction toward zero. A reversal of sign or an increased adjustment leaves the group unresolved. Zero retains the row and original receipt. Leave ambiguous groups for review. Keep independent corrections and show residual differences.
 
@@ -54,3 +54,17 @@ Withdrawing absorbed investment activity reverses exactly that row's signed cont
 The owner's match was read only by the current valuation. Past months and income still looked for a price of the old symbol, which no market lists, and stayed incomplete. The match in `activity_asset_choices` now applies wherever a ledger entry or a past quantity is valued, and it decides which daily closes are saved ([AssetMatchesSQL](../../backend/internal/repository/current_holdings.go)). Entries keep their own asset and quantity, and a fresh bank report of the symbol still takes precedence. This replaces "Count its units only in the comparison" above and, for these matches, the rule of [ADR 0031](0031-plaid-holding-links.md) that choices change current holdings only.
 
 Rejected: a fixed list of old names in the price sources (0.68.1, never deployed). It would repeat for every account a choice that belongs to one, and the quantity under the old name would stay unconfirmed. See `TestPlaidSecurityTransfers_ReplayFromRetainedSources`.
+
+## Importing activity the bank does not give (2026-12-27)
+
+A bank can report trades and leave out deposits. The opening then holds every deposit ever made, dated to the first trade, and past days show too much cash. Offbook took only entries from before that date out of the opening, so a deposit between the first trade and the connection was added on top: the balance was too high by the deposit, and the past stayed as it was.
+
+The amount of an automatic opening is what its first report leaves unexplained. So it speaks for every day before that report, whatever date the opening carries. Each imported entry from before the report's local day comes out of it, on either leg of a trade. The present balance does not move, and each past day follows the entries. This is the rule that late bank activity follows for an opening without activity of its own. It holds for every investment and crypto account and every asset. A bank, card or loan account derives its opening from its statements ([ADR 0051](0051-statements-settle-balances.md)) and needs none of this.
+
+- An entry on the day of the report still asks, because the report can be from before or after it. A later entry changes the balance.
+- An opening that the owner confirmed, or that a statement proves, keeps its amount.
+- A record that waited for the owner and turns out to be an entry of its own follows the same rule, from a file or from the bank.
+- Undoing an import puts the amounts back and gives the opening the day it had before any import, or that of the earliest entry that remains.
+- An asset whose report left nothing unexplained has no opening. An entry that is imported for it shows as a difference.
+
+Openings already in the ledger keep their amount until something is imported. There is no migration. See `TestImport_RedrawsTheDaysBeforeTheConnection`.

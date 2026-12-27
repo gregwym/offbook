@@ -1022,6 +1022,31 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     await waitFor(() => expect(saved).toHaveBeenCalledWith({ leave_out: [11, 13], version: 'v' }))
   })
 
+  it('asks nothing about lines that the opening has already', async () => {
+    const saved = vi.fn()
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const form = await request.formData()
+      const review = JSON.parse(String(form.get('review') ?? '{}'))
+      if (form.get('commit') === 'true') saved(review)
+      return HttpResponse.json({ data: { source: 'csv', total_rows: 3, new_count: 2, duplicate_count: 0, version: 'v', mapping: {}, rows: [
+        { date: '2026-03-01', line: 2, amount: '300', description: 'Deposit', status: 'new', early: true },
+        { date: '2026-04-01', line: 3, amount: '200', description: 'Another deposit', status: 'new', early: true },
+        { date: '2026-05-10', line: 4, amount: '10', description: 'Same day', status: 'review', early: true, error: 'Check the matching entry or cutoff' },
+      ] } })
+    }))
+    const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const covered = (await screen.findByText('2 lines are part of the opening already')).closest('details')!
+    expect(covered).not.toHaveAttribute('open')
+    const asked = screen.getByText('Check overlapping activity').closest('div')!
+    expect(within(asked).getByText(/Same day/)).toBeVisible()
+    expect(within(asked).queryByText(/Deposit/i)).toBeNull()
+    // One that the opening missed can still change the balance.
+    fireEvent.click(within(covered).getAllByRole('checkbox')[0]!)
+    await waitFor(() => expect(within(covered).getAllByRole('checkbox')[0]).toBeChecked())
+  })
+
   it('selects nothing when a card file does not prove its lines', async () => {
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
       rows: [{ date: '2026-03-12', line: 2, amount: '-20', description: 'Books', status: 'new' }],
