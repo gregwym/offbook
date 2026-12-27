@@ -17,8 +17,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 	"github.com/shopspring/decimal"
 )
 
@@ -53,7 +53,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	historyObservation := today.AddDate(0, 0, -55).Truncate(24 * time.Hour).Add(10 * time.Hour)
 	laterObservation := historyObservation.Add(7 * time.Hour)
 	eveningBalance := scenario.morningBalance - 4
-	hash, err := auth.HashPassword(password)
+	hash, err := testutil.PasswordHash(password)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestLinkedInstitutions_ShowSyncedName(t *testing.T) {
@@ -38,7 +38,7 @@ func TestLinkedInstitutions_ShowSyncedName(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const password = "synthetic-login-password"
-			hash, err := auth.HashPassword(password)
+			hash, err := testutil.PasswordHash(password)
 			if err != nil {
 				t.Fatal(err)
 			}

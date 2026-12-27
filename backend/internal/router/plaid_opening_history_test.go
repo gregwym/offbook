@@ -18,7 +18,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -65,7 +64,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			}
 			prefix := fmt.Sprintf("first-opening-%d", time.Now().UnixNano())
 			password := "fixture-opening-pass"
-			hash, err := auth.HashPassword(password)
+			hash, err := testutil.PasswordHash(password)
 			check(err)
 			user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 			check(db.Create(&user).Error)

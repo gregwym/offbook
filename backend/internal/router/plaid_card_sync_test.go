@@ -23,7 +23,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
@@ -48,7 +47,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 		log.SetOutput(oldLogWriter)
 	})
 	const password = "synthetic-login-password"
-	hash, err := auth.HashPassword(password)
+	hash, err := testutil.PasswordHash(password)
 	if err != nil {
 		t.Fatal(err)
 	}

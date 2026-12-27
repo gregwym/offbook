@@ -13,7 +13,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -44,7 +43,7 @@ func TestAIModelListReportsThinkingDepths(t *testing.T) {
 	defer upstream.Close()
 
 	password := "synthetic-effort-password"
-	hash, err := auth.HashPassword(password)
+	hash, err := testutil.PasswordHash(password)
 	check(err)
 	usd := testutil.LookupUSDAssetID(t, db)
 	admin := model.User{
@@ -145,7 +144,7 @@ func TestOllamaReportsThinkingDepths(t *testing.T) {
 	}))
 	defer upstream.Close()
 	password := "synthetic-effort-password"
-	hash, err := auth.HashPassword(password)
+	hash, err := testutil.PasswordHash(password)
 	check(err)
 	usd := testutil.LookupUSDAssetID(t, db)
 	admin := model.User{

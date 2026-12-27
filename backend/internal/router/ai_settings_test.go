@@ -14,7 +14,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -49,7 +48,7 @@ func TestAISettingsSaveWithoutConfirm(t *testing.T) {
 	}}})
 
 	password := "synthetic-ai-settings-password"
-	hash, err := auth.HashPassword(password)
+	hash, err := testutil.PasswordHash(password)
 	check(err)
 	people := map[bool]model.User{}
 	for _, admin := range []bool{true, false} {

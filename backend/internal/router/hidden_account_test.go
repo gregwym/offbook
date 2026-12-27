@@ -243,7 +243,7 @@ func newShelf(t *testing.T) *shelf {
 			put(s, "", model.Price{AssetID: s.id(asset), QuoteAssetID: usd, AsOf: monthsAgo(n), Price: decimal.NewFromInt(int64(20 - n)), Source: "manual"})
 		}
 	}
-	hash, err := auth.HashPassword(shelfPassword)
+	hash, err := testutil.PasswordHash(shelfPassword)
 	s.ok(err)
 	user := func(name string) *model.User {
 		return put(s, name, model.User{Email: name + unique + "@example.test", PasswordHash: hash, PrimaryCurrencyAssetID: usd,

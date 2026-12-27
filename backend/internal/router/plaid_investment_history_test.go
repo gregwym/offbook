@@ -23,7 +23,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	plaid "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
@@ -38,7 +37,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hash, err := auth.HashPassword("fixture-investment-pass")
+	hash, err := testutil.PasswordHash("fixture-investment-pass")
 	check(err)
 	prefix := fmt.Sprintf("history-%d", time.Now().UnixNano())
 	user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}

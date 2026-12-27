@@ -17,7 +17,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -40,7 +39,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	check(db.Exec("CREATE TEMP TABLE prices (LIKE public.prices INCLUDING ALL) ON COMMIT DROP").Error)
 	usd := testutil.LookupUSDAssetID(t, db)
 	password := "test-price-history"
-	hash, err := auth.HashPassword(password)
+	hash, err := testutil.PasswordHash(password)
 	check(err)
 	user := model.User{Email: "history@example.test", PasswordHash: hash, PrimaryCurrencyAssetID: usd}
 	check(db.Create(&user).Error)
