@@ -129,8 +129,8 @@ func (r *fakeRepo) SetSyncPreferences(context.Context, int64, int64, *bool, *int
 func (r *fakeRepo) ClaimReauthReminder(context.Context, int64, int64, int64, time.Time) (bool, error) {
 	return false, nil
 }
-func (r *fakeRepo) MarkSyncCompleted(context.Context, int64, int64, time.Time) error  { return nil }
-func (r *fakeRepo) MarkHoldingsSynced(context.Context, int64, int64, time.Time) error { return nil }
+func (r *fakeRepo) RecordSyncRecovery(context.Context, int64, int64, *time.Time) error { return nil }
+func (r *fakeRepo) MarkHoldingsSynced(context.Context, int64, int64, time.Time) error  { return nil }
 func (r *fakeRepo) UpdateSyncStatus(context.Context, int64, int64, string, *string) error {
 	return nil
 }

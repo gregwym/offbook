@@ -40,10 +40,9 @@ type PlaidItemRepository interface {
 	// reauthorization, is not paused, still has reminderDays, and has not been
 	// reminded yet.
 	ClaimReauthReminder(ctx context.Context, userID, id, reminderDays int64, at time.Time) (bool, error)
-	// MarkSyncCompleted records the last time all applicable data of this
-	// connection finished syncing successfully and clears the previous reauth
-	// reminder. It leaves updated_at and last_synced_at alone.
-	MarkSyncCompleted(ctx context.Context, userID, id int64, at time.Time) error
+	// RecordSyncRecovery ends the previous sign-in reminder. A nil completedAt
+	// preserves the last full sync time when only part of the data was saved.
+	RecordSyncRecovery(ctx context.Context, userID, id int64, completedAt *time.Time) error
 	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
 	// start of a sync ('syncing') and on failure ('error' with the message).
@@ -176,13 +175,14 @@ func (r *plaidItemRepo) ClaimReauthReminder(ctx context.Context, userID, id, rem
 	return res.RowsAffected == 1, nil
 }
 
-func (r *plaidItemRepo) MarkSyncCompleted(ctx context.Context, userID, id int64, at time.Time) error {
+func (r *plaidItemRepo) RecordSyncRecovery(ctx context.Context, userID, id int64, completedAt *time.Time) error {
+	updates := map[string]any{"reauth_notified_at": nil}
+	if completedAt != nil {
+		updates["last_complete_sync_at"] = *completedAt
+	}
 	res := r.db.WithContext(ctx).Model(&model.PlaidItem{}).
 		Where("user_id = ? AND id = ?", userID, id).
-		UpdateColumns(map[string]any{
-			"last_complete_sync_at": at,
-			"reauth_notified_at":    nil,
-		})
+		UpdateColumns(updates)
 	if res.Error != nil {
 		return res.Error
 	}

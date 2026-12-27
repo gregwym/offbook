@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
 
@@ -63,6 +64,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	var transactions SyncTransactionsResult
 	var holdings HoldingsReconcileResult
 	var investments SyncInvestmentTransactionsResult
+	var historyErr error
 	diagnostic := transactionSyncLog{
 		phase: "skipped", status: "unavailable",
 		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
@@ -82,26 +84,29 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
 	if len(accounts.investmentAccountIDs) > 0 && !isReauthRequired(transactionsErr) && !isReauthRequired(holdingsErr) {
-		var err error
-		investments, err = s.syncInvestmentTransactions(ctx, accounts, holdings)
-		kind := syncErrorKind(err)
+		investments, historyErr = s.syncInvestmentTransactions(ctx, accounts, holdings)
+		kind := syncErrorKind(historyErr)
 		log.Printf("plaid investment sync: source=%s status=%s pairs=%d cash=%d security=%d cancelled=%d skipped=%d failed=%d",
 			source, kind, investments.PairedInserted, investments.CashInserted, investments.SecurityInserted, investments.Cancelled, investments.Skipped, investments.Failed)
 		if kind != "product_not_ready" {
-			investmentErr = err
+			investmentErr = historyErr
 		}
 		if investmentErr != nil && (isReauthRequired(investmentErr) ||
 			(transactionsErr == nil && holdingsErr == nil && transactions.Failed == 0)) {
 			s.recordSyncFailure(context.WithoutCancel(ctx), accounts.investmentItem, investmentErr)
 		}
 	}
-	// Only a round that actually synced applicable data and finished all of
-	// it without failed rows or skipped holdings counts as a complete success
-	// for the reminder delay. A partial round leaves the old time in place.
+	// Wait for all products before clearing a previous sign-in reminder.
+	// A working login can still have rejected rows or pending history.
 	attempted := accounts.syncsBankTransactions() || accounts.syncsHoldings() || legacyHoldings || len(accounts.investmentAccountIDs) > 0
-	if syncCompleted(attempted, transactions, transactionsErr, holdings, holdingsErr, investments, investmentErr) {
-		if err := s.itemRepo.MarkSyncCompleted(context.WithoutCancel(ctx), userID, accounts.itemID, s.nowUTC()); err != nil {
-			log.Printf("plaid sync: source=%s record_complete_sync=failed error=%s", source, syncErrorKind(err))
+	if attempted && transactionsErr == nil && holdingsErr == nil && investmentErr == nil {
+		var completedAt *time.Time
+		if syncCompleted(attempted, transactions, transactionsErr, holdings, holdingsErr, investments, historyErr) {
+			now := s.nowUTC()
+			completedAt = &now
+		}
+		if err := s.itemRepo.RecordSyncRecovery(context.WithoutCancel(ctx), userID, accounts.itemID, completedAt); err != nil {
+			log.Printf("plaid sync: source=%s record_sync_recovery=failed error=%s", source, syncErrorKind(err))
 		}
 	}
 	return transactionsErr, holdingsErr, investmentErr

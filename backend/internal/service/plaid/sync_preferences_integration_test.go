@@ -629,7 +629,8 @@ func TestReauthReminder_RecoveredBeforeDueIsNotSentLater(t *testing.T) {
 // is sent now, and manual retries do not repeat it.
 func TestReauthReminder_PartialMixedSyncDoesNotDelayOrRepeat(t *testing.T) {
 	var holdingsReauth atomic.Bool
-	holdingsReauth.Store(true)
+	var historyPending atomic.Bool
+	historyPending.Store(true)
 	var requests atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -667,6 +668,10 @@ func TestReauthReminder_PartialMixedSyncDoesNotDelayOrRepeat(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []any{broker}, "holdings": []any{}, "securities": []any{},
 				"item": map[string]any{"item_id": "item-mixed"}, "request_id": "fixture"})
 		case "/investments/transactions/get":
+			if historyPending.Load() {
+				fail("PRODUCT_NOT_READY")
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []any{broker}, "investment_transactions": []any{}, "securities": []any{},
 				"total_investment_transactions": 0, "request_id": "fixture"})
 		default:
@@ -711,6 +716,20 @@ func TestReauthReminder_PartialMixedSyncDoesNotDelayOrRepeat(t *testing.T) {
 	var alerts recordingNotifier
 	env.svc.WithNotifier(&alerts)
 
+	// Pending history is silent, but the other successful steps must not restart the delay.
+	if err := env.svc.SyncItem(context.Background(), user, itemID); err != nil {
+		t.Fatalf("pending investment history surfaced an error: %v", err)
+	}
+	pending := env.reload(t, item.ID)
+	if pending.LastSyncStatus != "ok" || len(alerts.snapshot()) != 0 {
+		t.Fatalf("pending history: status=%q alerts=%v", pending.LastSyncStatus, alerts.snapshot())
+	}
+	if pending.LastCompleteSyncAt == nil || !pending.LastCompleteSyncAt.Equal(oldComplete) {
+		t.Errorf("pending history changed the last complete sync to %v", pending.LastCompleteSyncAt)
+	}
+	historyPending.Store(false)
+	holdingsReauth.Store(true)
+	now = now.Add(time.Hour)
 	if err := env.svc.SyncItem(context.Background(), user, itemID); err == nil {
 		t.Fatal("expected the holdings part to fail with ITEM_LOGIN_REQUIRED")
 	}
@@ -1065,6 +1084,28 @@ func TestReauthReminder_PartialBankImportDoesNotDelayReminder(t *testing.T) {
 	}
 	if got := len(alerts.snapshot()); got != 1 {
 		t.Fatalf("manual retry repeated the reminder: %d alerts", got)
+	}
+
+	// The login works again, but a local row still fails. A new outage
+	// starts a fresh reminder even before the next fully successful sync.
+	env.updateColumns(t, item.ID, map[string]any{"reauth_reminder_days": 0})
+	phase.Store(0)
+	if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err != nil {
+		t.Fatalf("partial import after reconnect: %v", err)
+	}
+	got = env.reload(t, item.ID)
+	if got.LastSyncStatus != "ok_with_errors" || got.ReauthNotifiedAt != nil ||
+		got.LastCompleteSyncAt == nil || !got.LastCompleteSyncAt.Equal(oldComplete) {
+		t.Errorf("after reconnect: status=%q notified=%v complete=%v", got.LastSyncStatus, got.ReauthNotifiedAt, got.LastCompleteSyncAt)
+	}
+	phase.Store(1)
+	for range 2 {
+		if err := env.svc.SyncItem(context.Background(), env.userID, item.PlaidItemID); err == nil {
+			t.Fatal("expected a new login failure")
+		}
+		if n := len(alerts.snapshot()); n != 2 {
+			t.Fatalf("got %d reminders, want one per disconnection", n)
+		}
 	}
 }
 
