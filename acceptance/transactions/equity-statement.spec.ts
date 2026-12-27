@@ -4,7 +4,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { qaDatabaseURL } from '../fixtures/env.mjs'
 import { call, createThrowawayUser, deleteThrowawayUsers, savePrice, signin, withQAClient } from '../fixtures/state.mjs'
-import { equityStatementReading, syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
+import { equityStatementReading, scatteredStatement, syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 const mockURL = process.env.QA_AI_MOCK_URL ?? 'http://localhost:18001'
@@ -27,13 +27,15 @@ const plan = (...reading: Reading) => ({
   name: 'synthetic-equity-summary.pdf', mimeType: 'application/pdf', buffer: syntheticEquityStatementPDF(...reading),
 })
 
-// reads sets what the AI answers for the statement.
-async function reads(...reading: Reading) {
+async function answers(config: unknown) {
   const res = await fetch(`${mockURL}/control/config`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ statement: equityStatementReading(...reading) }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(config),
   })
   if (!res.ok) throw new Error(`mock config: HTTP ${res.status}`)
 }
+
+// reads sets what the AI answers for the statement.
+const reads = (...reading: Reading) => answers({ statement: equityStatementReading(...reading) })
 
 async function connectAI(cookie: string) {
   const conn = await call(cookie, 'POST', '/ai/connections', {
@@ -350,5 +352,49 @@ test('releases that fit two bank entries wait until the owner chooses', async ({
     await expect(page.getByText(/to check$/)).toHaveCount(0)
     await expectNoOverflow(page)
     expect(await onTheDay()).toHaveLength(0)
+  })
+})
+
+test('an event that a long statement prints twice counts once, without a question', async ({ page }, testInfo) => {
+  test.setTimeout(120_000)
+  await asAdmin(`equity-repeats-${testInfo.project.name}`, async (user, cookie) => {
+    await connectAI(cookie)
+    const statement = scatteredStatement()
+    await answers({ statement: statement.reading, repeats: statement.repeats })
+    await call(cookie, 'POST', '/assets/ensure', { symbol: 'EXRB', kind: 'equity', display_name: 'Example Robotics Inc - Ordinary Shares - Class A' })
+    const account = await call(cookie, 'POST', '/accounts', {
+      name: accountName, institution_slug: 'manual', account_type: 'investment', currency: 'USD',
+    })
+    const accountID = account.data.id as number
+    // The bank reported the second release as the shares that were left after tax.
+    await withQAClient((client) => client.query(
+      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description)
+       SELECT $1, $2, id, 'flow', shares, day, 'plaid', 'Distribution' FROM assets, (VALUES (100, DATE '2025-12-01'), (19, '2026-06-10')) held (shares, day)
+       WHERE symbol = 'EXRB' AND kind = 'equity'`, [user.id, accountID]))
+    await withQAClient((client) => client.query(
+      `INSERT INTO positions (user_id, account_id, asset_id, quantity)
+       SELECT $1, $2, id, 119 FROM assets WHERE symbol = 'EXRB' AND kind = 'equity'`, [user.id, accountID]))
+    await signIn(page, user.email, user.password)
+
+    const dialog = await openImport(page)
+    await dialog.getByLabel('File', { exact: true }).setInputFiles({ name: 'scattered.pdf', mimeType: 'application/pdf', buffer: statement.pdf })
+    await dialog.getByRole('button', { name: 'Send & preview' }).click()
+    await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    expect((await mockStats()).count, 'two parts and the comparison').toBe(3)
+    await expect(dialog.getByText('✓ The opening plus every change equals the closing: Example Robotics 100 → 119, Cash 0 → 0.')).toBeVisible()
+    await expect(dialog.getByText('Example Robotics → EXRB')).toBeVisible()
+    const repeats = dialog.getByText('3 rows repeat an event of another line and are left out: Released EX-4101 on 2026-03-10, 40 Example Robotics, page 4 (line 1); '
+      + 'Withheld for tax EX-4101 on 2026-03-10, -15 Example Robotics, page 4 (line 2); Sold EX-4101 on 2026-03-10, -25 Example Robotics, page 4 (line 3).')
+    await expect(repeats).toBeVisible()
+    await expect(dialog.getByText(/Line 5: the statement prints units that were sold and no money for them, so only the units are booked\./)).toBeVisible()
+    await expect(dialog.getByText('4 new', { exact: true })).toBeVisible()
+    await repeats.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+    await expect(repeats).toBeInViewport({ ratio: 1 })
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('equity-repeats.png') })
+    await dialog.getByRole('button', { name: /^(Save statement|Import 4 new)$/ }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await page.goto(`/accounts/${accountID}/holdings`)
+    await expect(page.getByText(/^119( units)?$/).filter({ visible: true }).first()).toBeVisible()
   })
 })

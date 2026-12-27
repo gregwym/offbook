@@ -102,14 +102,14 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	if e.effort != nil {
 		effort = *e.effort
 	}
-	return readStatement(ctx, doc, effort, source, method, func(ctx context.Context, part statementPart, maxTokens int) (*documentExtraction, error) {
-		return e.ask(ctx, doc, part, maxTokens)
+	return readStatement(ctx, doc, effort, source, method, func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error) {
+		return e.ask(ctx, doc, q, maxTokens)
 	})
 }
 
-// ask sends the statement once, with the request for one part of it. The
+// ask sends the statement once, with one request about it. The
 // request comes last, so the provider can reuse the document between parts.
-func (e *OpenAIExtractor) ask(ctx context.Context, doc ingestion.Document, part statementPart, maxTokens int) (*documentExtraction, error) {
+func (e *OpenAIExtractor) ask(ctx context.Context, doc ingestion.Document, q statementQuestion, maxTokens int) (*documentExtraction, error) {
 	mt := ingestion.MediaType(doc.MIME, "")
 	var parts []openAIContentPart
 	switch mt {
@@ -150,7 +150,7 @@ func (e *OpenAIExtractor) ask(ctx context.Context, doc ingestion.Document, part 
 	default:
 		return nil, ingestion.ErrUnsupportedMediaType
 	}
-	parts = append(parts, openAIContentPart{Type: "text", Text: part.prompt()})
+	parts = append(parts, openAIContentPart{Type: "text", Text: q.text})
 	reqBody := openAIExtractRequest{
 		Model: e.model,
 		Messages: []openAIExtractMessage{

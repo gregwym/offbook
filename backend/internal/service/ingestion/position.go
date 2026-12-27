@@ -47,9 +47,14 @@ var assetNameSuffixes = []string{
 	"class", "common", "stock", "shares",
 }
 
+// NameWords are the words of a name in small letters, without punctuation.
+func NameWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
 // AssetNameKey is a security's name without such words.
 func AssetNameKey(s string) string {
-	fields := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	fields := NameWords(s)
 	if len(fields) > 1 && fields[0] == "the" {
 		fields = fields[1:]
 	}

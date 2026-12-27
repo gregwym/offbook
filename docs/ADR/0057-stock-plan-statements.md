@@ -6,15 +6,19 @@ Accepted, rewritten in December 2026. It adds to the AI reading of [ADR 0019](00
 
 ## Context
 
-A stock plan statement tells one event in several places: a list of releases, a page with the gross, withheld and sold shares, and a table of activity that often shows only what was kept. Many lines name the company and not its ticker.
+A stock plan statement tells one event in several places: a list of releases, a page with the gross, withheld and sold shares, and a table of activity that often shows only what was kept. Many lines name the company and not its ticker, some only with the first word of its name. Shares that were sold to cover tax can be printed without their money.
 
 ## Decision
 
 **The AI decides what an event is.** Every request carries the whole file, also when a long statement is read in parts. General rules ask for each event once, for shares in, withheld and sold as rows of their own, and for a ticker on every row. No rule names an institution, a company or a layout.
 
-**Code checks what is true of every statement.** For each asset and for the cash, the opening plus all rows has to be the closing. The preview says which ones add up, which one differs and by how much, and which cannot be checked. Rows of money are also compared with their own page, as on every statement, also when all totals fit. Rows with units are not: finding out which printed lines tell the same event would again be a rule about layouts. Code never pairs, changes or drops a row. No notice stops the import.
+**Code checks what is true of every statement.** For each asset and for the cash, the opening plus all rows has to be the closing. The preview says which ones add up, which one differs and by how much, and which cannot be checked. Rows of money are also compared with their own page, as on every statement, also when all totals fit. Rows with units are not: finding out which printed lines tell the same event would again be a rule about layouts. No notice stops the import.
 
-**One asset for each security.** A printed ticker is used as it is. A company name takes the ticker printed with the same statement's holding, then the account's own holding of that name. If none or several fit, the owner gives the ticker once. A symbol is never made up from a name. A line that was booked before keeps its asset.
+**The AI also says which rows tell one event twice.** The parts of a long statement are read side by side, so two of them can list the same event. One more request then shows the AI the whole file with all rows and asks which row repeats which. It is always sent, because the rows of units that came and left on one day add up to nothing and no total shows them. Code looks for no repeats itself. It leaves a named row out only when the row that stays has the same asset, units and money and comes from another place in the text. The preview names every row that was left out. If the request fails, all rows stay and the preview says so.
+
+**A sale without money moves units only.** When the statement prints units that were sold and no money for them, the row is booked like units that were withheld: a transfer without cash. The preview names these lines. A CSV file and an entry by hand still need the money of a sale.
+
+**One asset for each security.** A printed ticker is used as it is. A company name takes the ticker printed with the same statement's holding, then the account's own holding of that name, then the one holding whose name starts with all the words that are printed. If none or several fit, the owner gives the ticker once. A symbol is never made up from a name. A line that was booked before keeps its asset.
 
 **The usual ledger rules hold.** A release is a transfer and not income ([ADR 0047](0047-investment-categories.md)). A printed opening that explains the ledger moves the account's opening back without a question. Unvested units are kept as evidence for the closing date ([ADR 0056](0056-vesting-evidence.md)) and never as a holding.
 
@@ -22,6 +26,8 @@ A stock plan statement tells one event in several places: a list of releases, a 
 
 ## Known limits
 
+- Code cannot tell that two events of the same asset, units and money are not one when the AI says that they are and the statement prints them in two places, not even when their numbers or days differ. A payment printed again can have another number or day, so that is no proof. The preview names the row that was left out, and the totals differ unless other rows make up for it.
+- A repeat that the AI does not name stays. The totals show it only when its rows do not add up to nothing.
 - The check cannot see a sale that is missing together with its money when that money left on the same day.
 - Two trades that have each other's date, units or amount are not noticed while the totals stay the same.
 - Money whose day, amount and description are not on one line gets a notice, also when it was read correctly.

@@ -1,6 +1,7 @@
 package plaid_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/testutil/planstatement"
@@ -51,7 +53,7 @@ func newPlanBook(t *testing.T, s *planstatement.Statement, bankFirst bool, ticke
 		if kind == "fund" {
 			kind = "mutual fund"
 		}
-		hold(fmt.Sprintf("st-%d", i), tickers[i], kind, p["name"].(string), p["quantity"].(string))
+		hold(fmt.Sprintf("st-%d", i), tickers[i], kind, cmp.Or(s.HeldAs, p["name"].(string)), p["quantity"].(string))
 	}
 	hold("st-cash", "USD", "cash", "US dollar", s.Cash[1])
 	for i, d := range s.Bank {
@@ -196,6 +198,38 @@ func twinGrants(bank int64) *planstatement.Statement {
 	}
 }
 
+// Shares that were sold for tax leave the account. Without their money they are
+// neither a trade nor income or spending, and need no category.
+func TestSharesSoldForTaxAreNotSpending(t *testing.T) {
+	b := newPlanBook(t, planstatement.Scattered(), false, "TSGS")
+	view, err := b.read(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.save(view.ID, view.Preview)
+	book, sold := repository.PersonalBook(b.uid), decimal.Zero
+	for _, day := range []time.Time{
+		time.Date(2025, 5, 15, 0, 0, 0, 0, time.UTC), time.Date(2025, 8, 15, 0, 0, 0, 0, time.UTC), time.Date(2025, 11, 14, 0, 0, 0, 0, time.UTC),
+	} {
+		var entries []model.Transaction
+		if err := b.db.Where("account_id = ? AND transaction_date = ? AND amount < 0", b.account.ID, day).Find(&entries).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			sold = sold.Add(entry.Amount)
+			if entry.TransferPairID != nil || entry.Unsettled() {
+				t.Errorf("%s: %+v, want units alone, with a category", day.Format(time.DateOnly), entry)
+			}
+		}
+		if flows, err := repository.NewDashboardRepository(b.db).CashFlowByDay(t.Context(), book, day, day.AddDate(0, 0, 1)); err != nil || len(flows) > 0 {
+			t.Errorf("%s: income and spending = %+v, err %v, want none", day.Format(time.DateOnly), flows, err)
+		}
+	}
+	if sold.String() != "-94" {
+		t.Errorf("sold for tax = %s, want -94", sold)
+	}
+}
+
 func TestStatementMeetsTheBank(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -204,6 +238,7 @@ func TestStatementMeetsTheBank(t *testing.T) {
 	}{
 		{"a stock plan", func() *planstatement.Statement { return planstatement.New(planstatement.Northwind) }, []string{"NWRB"}},
 		{"a stock plan that prints only the name", func() *planstatement.Statement { return planstatement.New(planstatement.Halden) }, []string{"HLDN"}},
+		{"a stock plan that prints events far apart", planstatement.Scattered, []string{"TSGS"}},
 		{"a brokerage account", planstatement.Brokerage, []string{"ALDG", "MPLX", "CDRW", "BRKN", "BIRC"}},
 		{"two grants alike, reported before tax", func() *planstatement.Statement { return twinGrants(20) }, []string{"TWNG"}},
 		{"two grants alike, reported after tax", func() *planstatement.Statement { return twinGrants(16) }, []string{"TWNG"}},

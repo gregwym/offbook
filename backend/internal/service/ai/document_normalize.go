@@ -21,6 +21,7 @@ import (
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
 	readPositions(ext, parsed)
+	var notes rowNotes
 	for i, r := range parsed.Rows {
 		row := ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence)
 		row.Reference = r.Reference
@@ -52,6 +53,13 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			}
 		}
 		row = ingestion.WithActivity(row, r.Activity, symbol, r.AssetKind, r.Quantity, r.Amount, r.Description)
+		if row.Activity == "sell" && row.Cash == nil && row.Amount.IsNegative() && noMoney(r.Amount) {
+			// The units left the account, for example to cover tax, and the
+			// statement does not say for how much. That is all there is to book.
+			if row = ingestion.WithActivity(row, "transfer", symbol, r.AssetKind, r.Quantity, "", r.Description); row.Valid() {
+				notes.add(&row, "sold_without_money", "the statement prints units that were sold and no money for them, so only the units are booked")
+			}
+		}
 		if row.Symbol != "" {
 			row.Security = name
 		}
@@ -165,7 +173,6 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	sortPages(meta.Pages)
 
 	// Every row needs a source page.
-	var notes rowNotes
 	for i := range ext.Rows {
 		r := &ext.Rows[i]
 		if r.Page == 0 && pageCount == 1 {
@@ -232,6 +239,12 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
+}
+
+// noMoney reports whether a row has no amount, which a model may write as 0.
+func noMoney(amount string) bool {
+	d, err := decimal.NewFromString(strings.TrimSpace(amount))
+	return strings.TrimSpace(amount) == "" || err == nil && d.IsZero()
 }
 
 // readPositions reads the holdings, and what the statement says is not vested.

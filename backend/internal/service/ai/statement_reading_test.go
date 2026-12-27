@@ -31,9 +31,14 @@ func readInvented(t *testing.T, s *planstatement.Statement, change func([]planst
 
 func readInventedBy(t *testing.T, s *planstatement.Statement, reader func(first, last int) string) *ingestion.Extraction {
 	t.Helper()
-	srv := httptest.NewServer(&planstatement.Model{Statement: s, Reader: reader})
+	return readFrom(t, &planstatement.Model{Statement: s, Reader: reader})
+}
+
+func readFrom(t *testing.T, m *planstatement.Model) *ingestion.Extraction {
+	t.Helper()
+	srv := httptest.NewServer(m)
 	t.Cleanup(srv.Close)
-	ext, err := NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "invented", nil, true).Extract(t.Context(), s.Document())
+	ext, err := NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "invented", nil, true).Extract(t.Context(), m.Statement.Document())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +63,7 @@ func TestReadStatement_EveryAssetAddsUp(t *testing.T) {
 		{"a stock plan", planstatement.New(planstatement.Northwind), 100, ""},
 		{"a stock plan that prints only the name", planstatement.New(planstatement.Halden), 100, "Halden Marine Holdings plc"},
 		{"a brokerage account", planstatement.Brokerage(), 41, ""},
+		{"a stock plan that prints events far apart", planstatement.Scattered(), 48, "Tessaly"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ext := readInvented(t, tc.s, nil)

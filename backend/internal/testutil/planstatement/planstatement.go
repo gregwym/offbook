@@ -9,13 +9,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -76,6 +74,10 @@ type Statement struct {
 	Positions []Row
 	// Cash is the money at both ends.
 	Cash [2]string
+	// HeldAs is what a bank calls the security, when it says more than Company.
+	HeldAs string
+	// Repeats are the rows that a reader of one part lists again, by page.
+	Repeats map[int][]Repeat
 	// Notices are given on a correct reading, about money whose day, amount and
 	// description are not on one line, or whose day has the name of its month.
 	Notices []string
@@ -106,12 +108,17 @@ func (s *Statement) line(page int, format string, args ...any) string {
 	return text
 }
 
-func (s *Statement) row(page int, text string, day time.Time, r Row) {
+// stamp says where a row stands. The line was just printed.
+func (s *Statement) stamp(page int, text string, day time.Time, r Row) {
 	r["date"], r["page"], r["source_text"], r["confidence"] = iso(day), page, text, 0.98
 	r["source_locator"] = fmt.Sprintf("p%d:line %d", page, len(s.Pages[page-1]))
 	if r["description"] == nil {
 		r["description"] = text
 	}
+}
+
+func (s *Statement) row(page int, text string, day time.Time, r Row) {
+	s.stamp(page, text, day, r)
 	s.Rows[page] = append(s.Rows[page], r)
 }
 
@@ -321,17 +328,22 @@ func (s *Statement) Document() ingestion.Document {
 	return doc
 }
 
-// Answer is what a careful reader says about some of the pages. The first page
-// comes with the facts about the whole statement.
+// Answer is what a reader of some of the pages says about them: the rows, and
+// the Repeats, which it cannot know. The first page comes with the facts about
+// the whole statement.
 func (s *Statement) Answer(first, last int) string {
 	pages, rows := []Row{}, []Row{}
 	for p := first; p <= last; p++ {
+		listed := slices.Clone(s.Rows[p])
+		for _, r := range s.Repeats[p] {
+			listed = append(listed, r.Row)
+		}
 		kind := "transactions"
-		if len(s.Rows[p]) == 0 {
+		if len(listed) == 0 {
 			kind = "summary"
 		}
-		pages = append(pages, Row{"page": p, "kind": kind, "rows_count": len(s.Rows[p]), "complete": true})
-		rows = append(rows, s.Rows[p]...)
+		pages = append(pages, Row{"page": p, "kind": kind, "rows_count": len(listed), "complete": true})
+		rows = append(rows, listed...)
 	}
 	out := Row{"pages": pages, "rows": rows}
 	if first == 1 {
@@ -346,36 +358,80 @@ func (s *Statement) Answer(first, last int) string {
 	return string(text)
 }
 
+// Compare is what a careful reader says about the rows that all parts listed:
+// which of them are Repeats, and of which row.
+func (s *Statement) Compare(request string) string {
+	type listed struct {
+		Row, Page   int
+		Description string
+	}
+	var rows []listed
+	for _, line := range strings.Split(request, "\n") {
+		var r listed
+		if json.Unmarshal([]byte(line), &r) == nil && r.Row > 0 {
+			rows = append(rows, r)
+		}
+	}
+	number := func(r Row) int {
+		for _, l := range rows {
+			if l.Page == r["page"] && l.Description == r["description"] {
+				return l.Row
+			}
+		}
+		return 0
+	}
+	repeats := []Row{}
+	for page := range len(s.Pages) + 1 {
+		for _, r := range s.Repeats[page] {
+			repeats = append(repeats, Row{"row": number(r.Row), "same_as": number(r.Of)})
+		}
+	}
+	text, _ := json.Marshal(Row{"repeats": repeats})
+	return string(text)
+}
+
 var asked = regexp.MustCompile(`cover only pages? (\d+)(?: to (\d+))?`)
 
-// Model is a server that speaks like a model of OpenAI and reads each part of
-// the statement with answer, which is Answer when nil.
+// Model is a server that speaks like a model of OpenAI. It reads each part of
+// the statement with Reader, which is Answer when nil, and then compares the
+// rows of all parts with Comparer, which is Compare when nil.
 type Model struct {
 	Statement *Statement
 	Reader    func(first, last int) string
-	mu        sync.Mutex
-	// Parts counts the requests.
-	Parts int
+	Comparer  func(request string) string
 }
 
 func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	raw, _ := io.ReadAll(r.Body)
-	first, last := 1, len(m.Statement.Pages)
-	if found := asked.FindSubmatch(raw); found != nil {
-		first, _ = strconv.Atoi(string(found[1]))
-		last = first
-		if len(found[2]) > 0 {
-			last, _ = strconv.Atoi(string(found[2]))
-		}
+	var body struct {
+		Messages []struct{ Content json.RawMessage }
 	}
-	m.mu.Lock()
-	m.Parts++
-	m.mu.Unlock()
-	read := m.Reader
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	var parts []struct{ Text string }
+	_ = json.Unmarshal(body.Messages[len(body.Messages)-1].Content, &parts)
+	request := parts[len(parts)-1].Text
+
+	read, compare := m.Reader, m.Comparer
 	if read == nil {
 		read = m.Statement.Answer
 	}
+	if compare == nil {
+		compare = m.Statement.Compare
+	}
+	first, last := 1, len(m.Statement.Pages)
+	if found := asked.FindStringSubmatch(request); found != nil {
+		first, _ = strconv.Atoi(found[1])
+		last = first
+		if found[2] != "" {
+			last, _ = strconv.Atoi(found[2])
+		}
+	}
+	var answer string
+	if strings.Contains(request, `"repeats"`) {
+		answer = compare(request)
+	} else {
+		answer = read(first, last)
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
-		"finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": read(first, last)},
+		"finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": answer},
 	}}})
 }

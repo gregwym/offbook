@@ -119,10 +119,12 @@ type AccountAssetChoice struct {
 	Name   string `json:"name,omitempty"`
 }
 
-// matchHeldAssets lists the holdings that a security printed by name can be.
+// matchHeldAssets lists the holdings that a security printed by name can be:
+// those of that name, or else those whose name starts with all of its words. A
+// statement often prints a short name where the bank has the full one.
 func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
-	key := ingestion.AssetNameKey(name)
-	var out []model.Asset
+	key, words := ingestion.AssetNameKey(name), ingestion.NameWords(name)
+	var out, longer []model.Asset
 	for _, a := range held {
 		if a.Kind == model.AssetKindCrypto {
 			continue
@@ -132,7 +134,13 @@ func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
 		// One word in capitals can be the ticker itself.
 		if a.Symbol == symbol && name == symbol || sameName {
 			out = append(out, a)
+		} else if full := ingestion.NameWords(display); len(words) > 0 && !strings.EqualFold(display, a.Symbol) &&
+			len(full) > len(words) && slices.Equal(full[:len(words)], words) {
+			longer = append(longer, a)
 		}
+	}
+	if len(out) == 0 {
+		return longer
 	}
 	return out
 }
