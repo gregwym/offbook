@@ -112,6 +112,8 @@ function OldestPrice({ data }: { data: InsightsData }) {
   )
 }
 
+const INCOMPLETE_HISTORY = "History is incomplete. This change may include balances added when an account's history began."
+
 // Change is the headline less the first point, the day before the period. It
 // stays out when either end is a partial sum. An account whose history starts
 // inside the period flags that the change may include newly counted balances.
@@ -120,9 +122,12 @@ function Change(props: Props) {
   const points = pointsOf(props)
   const [first, second] = points
   const worth = headline(props)
-  if (!first || !second || !worth || !first.complete || !worth.complete) return null
-  const change = subDecimal(worth.total, first.total)
   const joined = joinedIn(points.slice(1))
+  if (!first || !second || !worth) return null
+  if (!first.complete || !worth.complete) {
+    return joined.length > 0 ? <p className="mt-1.5 text-xs text-warn">{INCOMPLETE_HISTORY}</p> : null
+  }
+  const change = subDecimal(worth.total, first.total)
   const fraction = isZero(first.total) ? null : num(change) / num(first.total)
   const down = fraction != null && fraction < 0
   const Icon = down ? TrendingDown : TrendingUp
@@ -132,7 +137,7 @@ function Change(props: Props) {
       <AmountDisplay amount={change} currency={data.net_worth_currency} signed showPlus className="font-semibold" />
       <span>since <DateDisplay value={first.date} /></span>
       {joined.length > 0 && (
-        <span className="basis-full text-xs text-warn">History is incomplete. This change may include balances added when an account's history began.</span>
+        <span className="basis-full text-xs text-warn">{INCOMPLETE_HISTORY}</span>
       )}
     </p>
   )

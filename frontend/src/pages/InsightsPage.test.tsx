@@ -226,7 +226,7 @@ describe('InsightsPage net-worth change', () => {
     expect(net).not.toHaveTextContent(/History is incomplete/)
   })
 
-  it('keeps hiding the change when an endpoint is partial', async () => {
+  it('keeps hiding the change when an endpoint is partial, but still flags incomplete history', async () => {
     server.use(
       read('net-worth', () => [
         { date: '2026-08-31', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
@@ -239,9 +239,20 @@ describe('InsightsPage net-worth change', () => {
     renderPage(<InsightsPage />, '/?period=last-month')
     const net = await card('Net worth')
     await waitFor(() => expect(net).toHaveTextContent('$1,100.00'))
+    expect(await within(net).findByText(/History is incomplete/)).toHaveTextContent("This change may include balances added when an account's history began.")
     expect(net).not.toHaveTextContent('since')
     expect(net).not.toHaveTextContent('+$100.00')
     expect(net).not.toHaveTextContent('%')
+
+    const details = await open('Net worth details')
+    const headerNotice = within(details).getByText(/History is incomplete/)
+    expect(headerNotice).toHaveTextContent("This change may include balances added when an account's history began.")
+    const headerChange = headerNotice.closest('p') as HTMLElement
+    expect(headerChange).not.toHaveTextContent('since')
+    expect(headerChange).not.toHaveTextContent('+$100.00')
+    expect(headerChange).not.toHaveTextContent('%')
+    const joined = within(details).getByRole('table', { name: /history starts in these days/i })
+    expect(within(joined).getByRole('row', { name: /^Brokerage/ })).toHaveTextContent('BrokerageSep 16$100.00')
   })
 
   it('computes the visible household change without naming accounts', async () => {
