@@ -58,7 +58,11 @@ type Extraction struct {
 	// Rows serializes: the AI import path stages an Extraction as JSONB in
 	// ingestion_jobs and rehydrates it on commit (ADR-0019 §7). Extraction is
 	// an internal type — the API surface is ImportResult, not this.
-	Rows    []ParsedRow   `json:"rows"`
+	Rows []ParsedRow `json:"rows"`
+	// Repeats are rows that tell the event of another one. They count for
+	// nothing. Saving keeps them behind the entry of the row they repeat, so
+	// that the same file read again finds them.
+	Repeats []ParsedRow   `json:"repeats,omitempty"`
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
 	// DocTotals are statement totals an extractor detected (e.g. a closing

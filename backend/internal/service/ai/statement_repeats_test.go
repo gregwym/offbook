@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -54,6 +55,26 @@ func TestReadStatement_ComparisonLeavesTimeToSave(t *testing.T) {
 	}
 	if len(ext.Rows) != 55 || !slices.ContainsFunc(ext.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Code == "repeats_unchecked" }) {
 		t.Errorf("%d rows with notices %q, want all 55 and that they were not compared", len(ext.Rows), notices(ext))
+	}
+}
+
+// Saving recognises a line by its number and all it says. The comparison must
+// not change either, for the rows that stay and for those that are left out.
+func TestReadStatement_ComparisonChangesNoRow(t *testing.T) {
+	compared := readFrom(t, &planstatement.Model{Statement: planstatement.Scattered()})
+	alone := readFrom(t, &planstatement.Model{Statement: planstatement.Scattered(), Comparer: func(string) string { return "" }})
+	if len(compared.Repeats) != 7 || len(alone.Repeats) != 0 {
+		t.Fatalf("%d and %d repeats, want 7 and none", len(compared.Repeats), len(alone.Repeats))
+	}
+	rows := slices.Concat(compared.Rows, compared.Repeats)
+	slices.SortFunc(rows, func(a, b ingestion.ParsedRow) int { return a.Line - b.Line })
+	for i := range rows {
+		rows[i].RepeatOf = 0
+	}
+	got, _ := json.Marshal(rows)
+	want, _ := json.Marshal(alone.Rows)
+	if string(got) != string(want) {
+		t.Errorf("the comparison changed the rows from\n%s\nto\n%s", want, got)
 	}
 }
 

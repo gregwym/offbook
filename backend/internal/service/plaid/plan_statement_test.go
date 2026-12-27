@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil/planstatement"
 )
 
@@ -232,58 +233,108 @@ func TestSharesSoldForTaxAreNotSpending(t *testing.T) {
 	}
 }
 
-// Lines keep their numbers whether or not the AI could compare them, so a file
-// that is read again finds what it already booked. Repeats that were not left
-// out are the only new lines, with a notice.
+// Saving a statement also saves which lines repeat others. So the same file adds
+// nothing when it is read again and only one of the two readings could compare
+// the lines, and an undo takes back all of it.
 func TestReadingAgainWithoutTheComparison(t *testing.T) {
 	const notCompared = "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."
 	failed := func(string) string { return "No answer." }
-	notices := func(p *service.ImportResult) (out []string) {
-		for _, i := range p.Statement.Issues {
-			out = append(out, i.Message)
-		}
-		return out
-	}
 	for _, tc := range []struct {
 		name          string
 		first, second func(string) string
-		lines         int
-		added         []int
+		booked, lines int
 	}{
-		{"compared first", nil, failed, 55, []int{48, 49, 50, 51, 52, 53, 55}},
-		{"compared later", failed, nil, 48, nil},
-		{"never compared", failed, failed, 55, nil},
+		{"compared first", nil, failed, 48, 55},
+		{"compared later", failed, nil, 55, 48},
+		{"never compared", failed, failed, 55, 55},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := newPlanBook(t, planstatement.Scattered(), true, "TSGS")
-			b.model.Comparer = tc.first
-			view, err := b.read(false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b.save(view.ID, view.Preview)
-			b.model.Comparer = tc.second
-			again, err := b.read(true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := again.Preview
-			var added []int
-			for _, r := range p.Rows {
-				if r.Status != service.ImportDuplicate {
-					added = append(added, r.Line)
+		for _, bankFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, bank first %t", tc.name, bankFirst), func(t *testing.T) {
+				b := newPlanBook(t, planstatement.Scattered(), bankFirst, "TSGS")
+				// ledger lists the entries without their IDs.
+				ledger := func() (out string) {
+					t.Helper()
+					if err := b.db.Raw(`SELECT string_agg(concat_ws(' ', transaction_date, kind, asset_id, amount, source), E'\n' ORDER BY transaction_date, kind, asset_id, amount, source)
+						FROM transactions WHERE account_id = ? AND deleted_at IS NULL`, b.account.ID).Scan(&out).Error; err != nil {
+						t.Fatal(err)
+					}
+					return out
 				}
-				if r.Status == service.ImportError {
-					t.Errorf("line %d: %s", r.Line, r.Error)
+				repeats := func(when string, want int64) {
+					t.Helper()
+					var got int64
+					if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND outcome = 'linked' AND reason = ? AND transaction_id IS NOT NULL", b.account.ID, model.SourceRepeat).Count(&got).Error; err != nil || got != want {
+						t.Errorf("%s: %d repeats are kept, err %v, want %d", when, got, err, want)
+					}
 				}
-			}
-			if len(p.Rows) != tc.lines || !slices.Equal(added, tc.added) {
-				t.Errorf("%d lines, not booked yet %v; want %d and %v", len(p.Rows), added, tc.lines, tc.added)
-			}
-			if got := notices(p); slices.Contains(got, notCompared) != (tc.second != nil) {
-				t.Errorf("notices = %q", got)
-			}
-		})
+				read := func(again bool, compare func(string) string) *service.ImportJobView {
+					t.Helper()
+					b.model.Comparer = compare
+					view, err := b.read(again)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return view
+				}
+				kept := int64(0)
+				if tc.first == nil {
+					kept = 7
+				}
+
+				view := read(false, tc.first)
+				if len(view.Preview.Rows) != tc.booked {
+					t.Fatalf("%d lines, want %d", len(view.Preview.Rows), tc.booked)
+				}
+				b.save(view.ID, view.Preview)
+				repeats("saved", kept)
+				if !bankFirst {
+					b.f.setTransactions(b.reported...)
+					b.sync()
+				}
+				if tc.first == nil {
+					b.settled("saved")
+				}
+				saved, booked := b.state(), ledger()
+
+				again := read(true, tc.second)
+				if n := len(again.Preview.Rows); n != tc.lines || again.Preview.DuplicateCount != n {
+					t.Errorf("again: %d of %d lines are known, want %d", again.Preview.DuplicateCount, n, tc.lines)
+				}
+				for _, r := range again.Preview.Rows {
+					// Without a comparison some lines can still wait for an answer.
+					if r.Status != service.ImportDuplicate || r.Match == 0 && tc.first == nil {
+						t.Errorf("again: line %d (%s) is %s of %d: %s", r.Line, r.Description, r.Status, r.Match, r.Error)
+					}
+				}
+				if shown := slices.ContainsFunc(again.Preview.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Message == notCompared }); shown != (tc.second != nil) {
+					t.Errorf("again: says that the lines were not compared: %t", shown)
+				}
+				if res := b.save(again.ID, again.Preview); res.InsertedCount > 0 {
+					t.Errorf("again: %d new entries", res.InsertedCount)
+				}
+				if got := b.state(); got != saved {
+					t.Errorf("again changed the ledger from\n%s\nto\n%s", saved, got)
+				}
+				if tc.first != nil {
+					return
+				}
+				b.settled("again")
+				b.sync()
+				b.settled("after another sync")
+
+				b.undo(again.ID)
+				b.undo(view.ID)
+				repeats("undone", 0)
+				third := read(true, nil)
+				b.asks(third.Preview)
+				b.save(third.ID, third.Preview)
+				repeats("saved after the undo", kept)
+				b.settled("saved after the undo")
+				if got := ledger(); got != booked {
+					t.Errorf("after the undo the ledger has\n%s\nnot\n%s", got, booked)
+				}
+			})
+		}
 	}
 }
 

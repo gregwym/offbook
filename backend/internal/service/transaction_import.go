@@ -664,6 +664,9 @@ replan:
 	if err = s.postImport(ctx, a, lines, r, b.Receipts); err != nil {
 		return nil, err
 	}
+	if err = s.keepRepeats(ctx, b, ext, lines); err != nil {
+		return nil, err
+	}
 	if err = s.commitPositions(ctx, uid, a, closing, ext, r, jobID); err != nil {
 		return nil, err
 	}

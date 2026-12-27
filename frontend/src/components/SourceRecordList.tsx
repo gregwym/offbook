@@ -47,6 +47,7 @@ const REASONS: Record<string, string> = {
   replaced_pending: 'The posted transaction replaced this pending one.',
   cursor_already_advanced: 'Another sync had already imported this.',
   day_total: 'Together, the shares of that day match what another source reports.',
+  repeated_line: 'Another line of the same file tells the same event.',
   duplicate_added: 'The bank sent this again.',
   possible_overlap: 'It may be an entry you already have. Decide on the Organize page.',
   conflict: 'It differs from what this source said before.',

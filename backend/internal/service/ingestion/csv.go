@@ -97,7 +97,9 @@ type ParsedRow struct {
 	Raw       []string         `json:"raw,omitempty"`
 	// Line is the 1-based source line number (header = line 1), for error
 	// messages the user can act on.
-	Line        int             `json:"line"`
+	Line int `json:"line"`
+	// RepeatOf is the line of the row that stays, on one of Extraction.Repeats.
+	RepeatOf    int             `json:"repeat_of,omitempty"`
 	Date        time.Time       `json:"date"`
 	Amount      decimal.Decimal `json:"amount"`
 	Description string          `json:"description"`

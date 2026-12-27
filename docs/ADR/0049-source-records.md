@@ -14,6 +14,8 @@ One entry in the books can have many origins: the pending and the posted charge,
 
 Several lines of a file can add up to one entry of a bank. Each points to that entry with the reason `day_total`. The other way round, a bank record can be the total of several entries that a file made. It points to the first and lists all of them in `total_of`, as they were when it matched. That is a decision, so later syncs, corrections and withdrawals read it and never work it out again from amounts ([ADR 0057](0057-stock-plan-statements.md)).
 
+A line that only repeats another line of its file points to the entry of that line with the reason `repeated_line`. It lets the same file find its lines again, counts in no total and supports no entry by itself.
+
 **An entry carries no ID from outside.** The record that is `current` says which entry a bank ID or a file line stands for now. There is one for each ID in an account. The pending version, the ID of an older connection and an import that was undone stay as history and are no longer current.
 
 **The details of an entry list all of its sources**, whichever bank or file they came from, and follow the entry when it moves to another account. The Sources list of an account shows the same records with what was not booked and why.

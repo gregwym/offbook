@@ -66,7 +66,16 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		ext.Rows = append(ext.Rows, row)
 	}
 	dropSharedReferences(ext.Rows)
-	ext.Rows = slices.DeleteFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return parsed.isLeftOut(r.Line - 1) })
+	rows := ext.Rows
+	ext.Rows = nil
+	for i, row := range rows {
+		if stays, gone := parsed.leftOut[i]; gone {
+			row.RepeatOf = rows[stays].Line
+			ext.Repeats = append(ext.Repeats, row)
+		} else {
+			ext.Rows = append(ext.Rows, row)
+		}
+	}
 	if bal, at, ok := ingestion.ParseClosingBalance(parsed.ClosingBalance, parsed.StatementDate); ok {
 		ext.ClosingBalance, ext.ClosingBalanceAt = &bal, &at
 	}

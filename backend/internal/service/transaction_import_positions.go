@@ -181,7 +181,7 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 // statementSecurities are the securities that rows name without a ticker.
 func statementSecurities(ext *ingestion.Extraction) []ingestion.ParsedPosition {
 	var out []ingestion.ParsedPosition
-	for _, r := range ext.Rows {
+	for _, r := range slices.Concat(ext.Rows, ext.Repeats) {
 		if r.Security != "" && !slices.ContainsFunc(out, func(p ingestion.ParsedPosition) bool { return p.Symbol == r.Symbol }) {
 			out = append(out, ingestion.ParsedPosition{Symbol: r.Symbol, Name: r.Security, AssetKind: cmp.Or(r.AssetKind, model.AssetKindEquity)})
 		}
@@ -192,7 +192,7 @@ func statementSecurities(ext *ingestion.Extraction) []ingestion.ParsedPosition {
 // namesSecurities reports whether a statement leaves out the ticker of a
 // security, so the account decides which asset it is.
 func namesSecurities(ext *ingestion.Extraction) bool {
-	return slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Security != "" }) ||
+	return slices.ContainsFunc(slices.Concat(ext.Rows, ext.Repeats), func(r ingestion.ParsedRow) bool { return r.Security != "" }) ||
 		slices.ContainsFunc(ext.Positions, func(p ingestion.ParsedPosition) bool { return p.Security != "" })
 }
 
@@ -279,6 +279,14 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			if row.Symbol == view.Source && !repeated[i] {
 				out.Rows[i].Symbol, out.Rows[i].AssetKind = t.symbol, t.kind
 			}
+		}
+	}
+	out.Repeats = slices.Clone(ext.Repeats)
+	for i := range out.Repeats {
+		r := &out.Repeats[i]
+		if _, ok := targets[r.Symbol]; ok {
+			stays := slices.IndexFunc(out.Rows, func(o ingestion.ParsedRow) bool { return o.Line == r.RepeatOf })
+			r.Symbol, r.AssetKind = out.Rows[stays].Symbol, out.Rows[stays].AssetKind
 		}
 	}
 	for i := range out.Positions {
