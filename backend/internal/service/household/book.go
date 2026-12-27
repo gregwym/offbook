@@ -39,5 +39,6 @@ func (s *Service) Book(ctx context.Context, userID int64) (repository.Book, erro
 		Balances:   repository.Accounts(balances...),
 		Flows:      repository.Accounts(flows...),
 		ReadOnly:   me.Role == model.RoleViewOnly,
+		Shared:     true,
 	}, nil
 }

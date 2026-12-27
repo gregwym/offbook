@@ -15,6 +15,10 @@ type Book struct {
 	Balances, Flows AccountSet
 	// ReadOnly means the user may look at the plans but not change them.
 	ReadOnly bool
+	// Shared is true for a household book. Reports of a shared book carry
+	// aggregates by category only: no counts, merchants, accounts, tags or
+	// original-currency details.
+	Shared bool
 }
 
 // PersonalBook covers everything one person owns and does not hide.
