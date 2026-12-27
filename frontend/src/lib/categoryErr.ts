@@ -13,6 +13,10 @@ export function categoryErr(err: unknown, name: string): string {
       return 'Only an instance administrator can manage shared categories.'
     case 'CATEGORY_ROLE_PROTECTED':
       return 'Reports depend on this category. You can rename it, but not delete or move it.'
+    case 'INVALID_ICON':
+      return 'Pick one of the listed icons.'
+    case 'INVALID_COLOR':
+      return 'Pick a color in #RRGGBB hex format.'
     default: {
       const r = (err as { response?: { data?: { error?: string } } })?.response
       const msg = r?.data?.error ?? (err instanceof Error ? err.message : 'request failed')

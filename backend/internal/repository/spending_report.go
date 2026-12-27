@@ -138,10 +138,10 @@ func reportCategories(db, lines *gorm.DB, from, to time.Time) ([]CategorySpendIt
 	rows := []CategorySpendItem{}
 	err := reportedExpenses(db, lines, from, to).
 		Select(`t.category_id, COALESCE(c.name, 'Uncategorized') AS name,
-            COALESCE(c.color, '') AS color, COALESCE(SUM(-t.reported_amount), 0) AS amount,
+            ` + categoryColorSQL("c") + ` AS color, COALESCE(SUM(-t.reported_amount), 0) AS amount,
             BOOL_AND(t.reported_amount IS NOT NULL) AS complete`).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
-		Group("t.category_id, c.name, c.color").
+		Group("t.category_id, c.name, " + categoryColorSQL("c")).
 		Order("amount DESC, t.category_id").Scan(&rows).Error
 	return rows, err
 }

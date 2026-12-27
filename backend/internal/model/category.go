@@ -20,6 +20,37 @@ const (
 	RewardsCategorySlug         = "rewards"
 )
 
+// CategoryColorPalette is the one palette shared by automatic category
+// colors, the frontend swatches and the Settings editor. Its order keeps
+// adjacent palette entries easy to tell apart.
+var CategoryColorPalette = []string{
+	"#3B82F6", "#F59E0B", "#10B981", "#8B5CF6", "#EC4899", "#06B6D4",
+	"#F97316", "#6366F1", "#84CC16", "#D946EF", "#0EA5E9", "#EF4444",
+	"#14B8A6", "#EAB308", "#A855F7", "#F43F5E",
+}
+
+// DefaultCategoryColor is the stable display color for an uncolored category.
+// It depends only on the category's persistent ID, never on its name, parent
+// or position in a list.
+func DefaultCategoryColor(id int64) string {
+	n := int64(len(CategoryColorPalette))
+	i := id % n
+	if i < 0 {
+		i += n
+	}
+	return CategoryColorPalette[i]
+}
+
+// FillCategoryDisplayColor gives an uncolored category its stable default
+// when it is read. A stored color always wins.
+func FillCategoryDisplayColor(c *Category) {
+	if c == nil || c.Color != nil && *c.Color != "" {
+		return
+	}
+	color := DefaultCategoryColor(c.ID)
+	c.Color = &color
+}
+
 type Category struct {
 	ID int64 `gorm:"primaryKey" json:"id"`
 	// UserID is legacy provenance from the pre-shared catalog. Every live

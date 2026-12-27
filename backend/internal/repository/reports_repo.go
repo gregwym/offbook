@@ -165,8 +165,8 @@ func (r *DashboardRepository) ReportDays(ctx context.Context, book Book, from, t
 		selectExpr = `t.account_id AS id, COALESCE(a.name, 'Unknown') AS name, ''::text AS color`
 		groupExpr = `t.account_id, a.name`
 	default:
-		selectExpr = `t.category_id AS id, COALESCE(c.name, 'Uncategorized') AS name, COALESCE(c.color, '') AS color`
-		groupExpr = `t.category_id, c.name, c.color`
+		selectExpr = `t.category_id AS id, COALESCE(c.name, 'Uncategorized') AS name, ` + categoryColorSQL("c") + ` AS color`
+		groupExpr = `t.category_id, c.name, ` + categoryColorSQL("c")
 	}
 	var rows []ReportDayRow
 	err := db.Table("(?) AS t", lines).
@@ -243,8 +243,8 @@ func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book, with
 	out := &ReportOptionRows{}
 	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
-		Select("t.category_id AS id, COALESCE(c.name, 'Uncategorized') AS name, COALESCE(c.color, '') AS color").
-		Group("t.category_id, c.name, c.color").
+		Select("t.category_id AS id, COALESCE(c.name, 'Uncategorized') AS name, " + categoryColorSQL("c") + " AS color").
+		Group("t.category_id, c.name, " + categoryColorSQL("c")).
 		Order("COALESCE(c.name, 'Uncategorized'), t.category_id NULLS LAST, t.category_id").
 		Scan(&out.Categories).Error; err != nil {
 		return nil, err

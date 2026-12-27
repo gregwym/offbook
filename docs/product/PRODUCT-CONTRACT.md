@@ -12,7 +12,7 @@ Disconnecting a bank ends its connection at Plaid first, then in Offbook. Accoun
 
 ## Managing categories
 
-The instance has one shared, two-level category list. Everyone sees and uses the same list, and joining or leaving a household changes nothing about it. An administrator adds, renames, moves, merges and deletes categories in **Settings → Categories**. Income, Interest, Dividends, Rewards, Transfer, Reconciliation, Investments, Investment Buys and Investment Sells keep their accounting role: they can be renamed, not deleted or moved. Merging or deleting a used category asks for a replacement and moves everything that refers to it, without changing an amount.
+The instance has one shared, two-level category list. Everyone sees and uses the same list, and joining or leaving a household changes nothing about it. An administrator adds, renames, moves, restyles (icon and color), merges and deletes categories in **Settings → Categories**. Every category has a color: a new or still uncolored category uses a stable color from its ID, and a saved choice wins. Income, Interest, Dividends, Rewards, Transfer, Reconciliation, Investments, Investment Buys and Investment Sells keep their accounting role: they can be renamed and restyled, not deleted or moved. Merging or deleting a used category asks for a replacement and moves everything that refers to it, without changing an amount.
 
 Every place that assigns a category uses the same nested, searchable picker: transactions, bulk edits, split parts, rules, budgets and the organizer. Same-name categories are told apart by their parent. An administrator can add a category from the picker. It is created when they confirm the name, or with the rest of an organizer run, and never by searching or canceling.
 

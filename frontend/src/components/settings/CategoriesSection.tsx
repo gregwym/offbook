@@ -3,6 +3,7 @@ import { ChevronDown, Plus, Search } from 'lucide-react'
 import { useAuthStore } from '../../store/authStore'
 import { useCategoriesStore } from '../../store/categoriesStore'
 import { useFlash } from '../../hooks/useFlash'
+import type { CategoryPatch } from '../../api/categories'
 import { buildCategoryTree } from '../../lib/categoryTree'
 import type { Category } from '../../types/category'
 import { categoryPath, plural } from './categoryText'
@@ -57,10 +58,13 @@ export function CategoriesSection() {
     else setExpanded(updateSet)
   }
 
-  const updateRow = async (c: Category, patch: { name?: string; parent_id?: number | null }) => {
+  const updateRow = async (c: Category, patch: CategoryPatch) => {
     const r = await update(c.id, patch)
-    if (patch.name !== undefined && patch.parent_id === undefined) showFlash(`Renamed to “${r.name}”`)
-    else if (patch.parent_id !== undefined && patch.name === undefined) showFlash(`Moved “${r.name}”`)
+    const named = patch.name !== undefined
+    const moved = patch.parent_id !== undefined
+    const restyled = patch.icon !== undefined || patch.color !== undefined
+    if (named && !moved && !restyled) showFlash(`Renamed to “${r.name}”`)
+    else if (moved && !named && !restyled) showFlash(`Moved “${r.name}”`)
     else showFlash(`Updated “${r.name}”`)
   }
 

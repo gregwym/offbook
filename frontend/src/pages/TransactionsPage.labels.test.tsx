@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
+import { defaultCategoryColor } from '../lib/categoryColor'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import type { Category } from '../types/category'
@@ -19,7 +20,7 @@ const brokerage = { ...fx.account1, id: 3, name: BROKERAGE_ACCOUNT, account_type
 const groceries: Category = { ...fx.categoryGroceries, id: 1, name: 'Groceries', color: '#84CC16', icon: 'shopping-cart' }
 const utilities: Category = { ...fx.categoryGroceries, id: 2, name: 'Utilities', slug: 'utilities', color: '#EAB308', icon: 'zap' }
 const custom: Category = {
-  ...fx.categoryGroceries, id: 3, name: 'Custom Snack', slug: 'custom-snack', color: null, is_system: false, user_id: 1,
+  ...fx.categoryGroceries, id: 3, name: 'Custom Snack', slug: 'custom-snack', color: defaultCategoryColor(3), is_system: false, user_id: 1,
 }
 const sells: Category = {
   ...fx.categoryGroceries, id: 4, name: 'Investment Sells', slug: 'investment-sells', color: '#7C3AED', icon: 'arrow-up-from-line',
@@ -147,10 +148,12 @@ describe('TransactionsPage account and category labels', () => {
       expect(marks.every((el) => el.getAttribute('title') === name)).toBe(true)
     }
 
-    // A strip in the category's own color; neutral where there is no single color.
+    // A strip in the category's own color, including a custom category's
+    // stable default (#1164); neutral where there is no single category.
     stripColorMatches(stripOf('QA Cafe Blue'), '#EAB308', 'rgb(234, 179, 8)')
     stripColorMatches(stripOf('QA Cafe Long'), '#84CC16', 'rgb(132, 204, 22)')
-    for (const label of ['QA Uncategorized', 'QA Custom Snack', 'QA Split']) {
+    stripColorMatches(stripOf('QA Custom Snack'), defaultCategoryColor(3), 'rgb(139, 92, 246)')
+    for (const label of ['QA Uncategorized', 'QA Split']) {
       expect(stripOf(label).style.background, `${label} strip is neutral`).toBe('')
       expect(stripOf(label).style.backgroundColor, `${label} strip is neutral`).toBe('')
     }
