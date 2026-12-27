@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Link, Outlet, RouterProvider, createMemoryRouter, useNavigate } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { useAuthStore } from '../store/authStore'
+import { useScopeStore } from '../store/scopeStore'
 import type { ReportGroup, ReportGroupBy, ReportOptions, ReportSummary, ReportTrendBucket } from '../types/reports'
 import type { Category } from '../types/category'
 import type { Transaction, TransactionSplit } from '../types/transaction'
@@ -17,6 +20,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const item = <T,>(data: T) => HttpResponse.json({ data })
@@ -1972,5 +1976,503 @@ describe('ReportsPage transactions and corrections', () => {
     expect(detailQueries[1].get('from')).toBe('2026-01-01')
     expect(detailQueries[1].get('to')).toBe('2026-02-01')
     expect(detailQueries[1].get('group_key')).toBeNull()
+  })
+})
+
+function OtherRoute() {
+  const navigate = useNavigate()
+  return (
+    <div>
+      <h1>Other page</h1>
+      <button type="button" onClick={() => navigate(-1)}>System back</button>
+    </div>
+  )
+}
+
+function ReportsLayout() {
+  return (
+    <>
+      <nav>
+        <Link to="/other">Other page link</Link>
+        <Link to="/reports">Reports nav</Link>
+      </nav>
+      <Outlet />
+    </>
+  )
+}
+
+describe('ReportsPage saved views and restore', () => {
+  it('saves, reopens and updates a named view without storing results', async () => {
+    let summaryCalls = 0
+    const queries = reportServer((query) => {
+      summaryCalls++
+      return rangeSummary({
+        from: query.get('from')!, to: query.get('to')!,
+        every: (query.get('interval') ?? 'day') as ReportSummary['every'],
+        group_by: (query.get('group_by') ?? 'category') as ReportGroupBy,
+        income: '5000', spending: summaryCalls === 1 ? '3000' : '3300', net: summaryCalls === 1 ? '2000' : '1700', count: 4,
+      })
+    })
+    renderPage(<ReportsPage />, '/?tab=spending&spending_chart=rank&cashflow_chart=trend&period=1y&group_by=account&interval=month&category_id=1&tag=trip')
+    await screen.findByRole('region', { name: 'Spending report' })
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(dialog).toHaveTextContent('Personal · Settings only · Saved in this browser.')
+    const nameInput = within(dialog).getByLabelText('Name this view')
+    expect(nameInput).toHaveValue('Spending · 1Y')
+    fireEvent.change(nameInput, { target: { value: 'Dining plan' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    expect(await within(dialog).findByRole('button', { name: /Dining plan/ })).toBeVisible()
+    expect(dialog).toHaveTextContent('Personal · Saved in this browser.')
+    expect(dialog).toHaveTextContent('Spending · Rank · 1Y · Groceries · trip')
+
+    // Only view settings and the name are stored, never amounts or results.
+    const stored = Object.keys(window.localStorage).map((key) => window.localStorage.getItem(key) ?? '').join('\n')
+    expect(stored).toContain('Dining plan')
+    expect(stored).toContain('category_id=1')
+    expect(stored).toContain('tag=trip')
+    expect(stored).not.toMatch(/amount|income|spending=|transactions/i)
+    expect(stored).not.toContain('$3,000')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Cash Flow' }))
+    await choosePeriod('This month')
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const list = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.click(within(list).getByRole('button', { name: /Dining plan/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByLabelText('Group by')).toHaveValue('account')
+    expect(screen.getByLabelText('Interval')).toHaveValue('month')
+    expect(within(screen.getByRole('group', { name: 'Spending chart' })).getByRole('button', { name: 'Rank' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toHaveTextContent('$3,300.00')
+    const reopened = queries.summary.at(-1)!
+    expect(reopened.get('from')).toBe('2026-01-01')
+    expect(reopened.get('interval')).toBe('month')
+    expect(reopened.get('group_by')).toBe('account')
+    expect(reopened.get('category_id')).toBe('1')
+    expect(reopened.get('tag')).toBe('trip')
+    // The Cash Flow chart remembered on the other tab is saved too.
+    fireEvent.click(screen.getByRole('tab', { name: 'Cash Flow' }))
+    expect(within(screen.getByRole('group', { name: 'Cash flow chart' })).getByRole('button', { name: 'Trend' })).toHaveAttribute('aria-pressed', 'true')
+
+    // Saving the same name asks before replacing it.
+    await choosePeriod('3M')
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const again = await screen.findByRole('dialog', { name: 'Saved reports' })
+    const input = within(again).getByLabelText('Name this view')
+    expect(input).toHaveValue('Cash Flow · 3M')
+    fireEvent.change(input, { target: { value: 'Dining plan' } })
+    fireEvent.click(within(again).getByRole('button', { name: 'Save current report' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Update saved report?' })
+    expect(confirm).toHaveTextContent('Dining plan')
+    expect(confirm).toHaveTextContent('Replace its settings with the current view?')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('dialog', { name: 'Saved reports' })).toBeVisible()
+    // The saved view still has its original period.
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Saved reports' })).getByRole('button', { name: /Dining plan/ }))
+    expect(await screen.findByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull()
+
+    // Update replaces the settings in place.
+    await choosePeriod('6M')
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const replaceList = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(replaceList).getByLabelText('Name this view'), { target: { value: 'Dining plan' } })
+    fireEvent.click(within(replaceList).getByRole('button', { name: 'Save current report' }))
+    const replaceAsk = await screen.findByRole('dialog', { name: 'Update saved report?' })
+    fireEvent.click(within(replaceAsk).getByRole('button', { name: 'Update' }))
+    const updated = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(updated).getAllByRole('button', { name: /Dining plan/ })).toHaveLength(1)
+    expect(updated).toHaveTextContent('Spending · Rank · 6M')
+    fireEvent.click(within(updated).getByRole('button', { name: 'Close' }))
+    await choosePeriod('This month')
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Saved reports' })).getByRole('button', { name: /Dining plan/ }))
+    expect(await screen.findByRole('button', { name: 'Report period: 6M' })).toBeVisible()
+    expect(queries.summary.at(-1)?.get('interval')).toBe('month')
+  })
+
+  it('renames with a unique name and removes a saved view only after confirmation', async () => {
+    reportServer()
+    renderPage(<ReportsPage />, '/?tab=spending')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'First view' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /First view/ })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Second view' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    expect(await within(dialog).findByRole('button', { name: /Second view/ })).toBeVisible()
+    expect(within(dialog).getByText('Second view')).toBeVisible()
+    const firstRow = within(dialog).getByRole('button', { name: /First view/ }).closest('li')!
+    fireEvent.click(within(firstRow).getByRole('button', { name: 'Rename' }))
+    const rename = await screen.findByRole('dialog', { name: 'Rename report' })
+    const input = within(rename).getByLabelText('Name')
+    expect(input).toHaveValue('First view')
+    fireEvent.change(input, { target: { value: 'Second view' } })
+    fireEvent.click(within(rename).getByRole('button', { name: 'Rename' }))
+    expect(within(rename).getByText('Choose a unique name.')).toBeVisible()
+    expect(screen.getByRole('dialog', { name: 'Rename report' })).toBeVisible()
+    fireEvent.change(input, { target: { value: 'Renamed view' } })
+    fireEvent.click(within(rename).getByRole('button', { name: 'Rename' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).getByRole('button', { name: /Renamed view/ })).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: /First view/ })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: /Second view/ })).toBeVisible()
+
+    const renamedRow = within(dialog).getByRole('button', { name: /Renamed view/ }).closest('li')!
+    fireEvent.click(within(renamedRow).getByRole('button', { name: 'Remove saved view' }))
+    const remove = await screen.findByRole('dialog', { name: 'Remove saved report?' })
+    expect(remove).toHaveTextContent('Only these view settings will be removed.')
+    fireEvent.click(within(remove).getByRole('button', { name: 'Cancel' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).getByRole('button', { name: /Renamed view/ })).toBeVisible()
+    fireEvent.click(within(within(dialog).getByRole('button', { name: /Renamed view/ }).closest('li')!).getByRole('button', { name: 'Remove saved view' }))
+    const removeAgain = await screen.findByRole('dialog', { name: 'Remove saved report?' })
+    fireEvent.click(within(removeAgain).getByRole('button', { name: 'Remove' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).queryByRole('button', { name: /Renamed view/ })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: /Second view/ })).toBeVisible()
+  })
+
+  it('rolls a saved This month to the new month but keeps a saved Custom range', async () => {
+    const queries = reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!,
+      every: (query.get('interval') ?? 'day') as ReportSummary['every'],
+      group_by: (query.get('group_by') ?? 'category') as ReportGroupBy,
+    }))
+    const first = renderPage(<ReportsPage />, '/?tab=spending')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).getByLabelText('Name this view')).toHaveValue('Spending · This month')
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Monthly review' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /Monthly review/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    await choosePeriod('Custom')
+    const custom = await screen.findByRole('dialog', { name: 'Custom period' })
+    fireEvent.change(within(custom).getByLabelText('From'), { target: { value: '2026-10-05' } })
+    fireEvent.change(within(custom).getByLabelText('To'), { target: { value: '2026-10-15' } })
+    fireEvent.click(within(custom).getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(queries.summary.at(-1)?.get('from')).toBe('2026-10-05'))
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'October window' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /October window/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Monthly review/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+    first.unmount()
+
+    // A new month recalculates a preset saved report from the new today.
+    vi.setSystemTime(new Date(2027, 0, 15, 12))
+    const second = renderPage(<ReportsPage />, '/')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Monthly review/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+    expect(queries.summary.at(-1)?.get('from')).toBe('2027-01-01')
+    expect(queries.summary.at(-1)?.get('to')).toBe('2027-01-16')
+    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Reports' }).closest('header')).toHaveTextContent('Jan 1 – Jan 15, 2027')
+
+    // Custom keeps the exact days selected in December.
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /October window/ }))
+    await waitFor(() => expect(queries.summary.at(-1)?.get('from')).toBe('2026-10-05'))
+    expect(queries.summary.at(-1)?.get('to')).toBe('2026-10-16')
+    expect(screen.getByRole('button', { name: 'Report period: Custom' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Reports' }).closest('header')).toHaveTextContent('Oct 5 – Oct 15, 2026')
+
+    // The recent view also follows the new month after another rollover.
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Monthly review/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+
+    // Unmount by rendering a fresh page at the next month with the bare address.
+    second.unmount()
+    vi.setSystemTime(new Date(2027, 1, 10, 12))
+    renderPage(<ReportsPage />, '/')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    await waitFor(() => expect(queries.summary.at(-1)?.get('from')).toBe('2027-02-01'))
+    expect(queries.summary.at(-1)?.get('to')).toBe('2027-02-11')
+    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
+  })
+
+  it('restores the view after reload, system back and returning from navigation', async () => {
+    const queries = reportServer()
+    const router = createMemoryRouter([
+      {
+        element: <ReportsLayout />,
+        children: [
+          { path: '/reports', element: <ReportsPage /> },
+          { path: '/other', element: <OtherRoute /> },
+        ],
+      },
+    ], { initialEntries: ['/reports?period=1y&tab=spending&spending_chart=rank&category_id=1&tag=trip'] })
+    const view = render(<RouterProvider router={router} />)
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Group by'), { target: { value: 'account' } })
+    fireEvent.change(screen.getByLabelText('Interval'), { target: { value: 'quarter' } })
+    await waitFor(() => expect(queries.summary.at(-1)?.get('group_by')).toBe('account'))
+    expect(queries.summary.at(-1)?.get('interval')).toBe('quarter')
+    const savedAddress = router.state.location.search
+    expect(savedAddress).toContain('group_by=account')
+    expect(savedAddress).toContain('interval=quarter')
+
+    fireEvent.click(screen.getByRole('link', { name: 'Other page link' }))
+    expect(await screen.findByRole('heading', { name: 'Other page' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'System back' }))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Group by')).toHaveValue('account')
+    expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Other page link' }))
+    expect(await screen.findByRole('heading', { name: 'Other page' })).toBeVisible()
+    // A plain navigation link loses the query; the recent view brings it back.
+    fireEvent.click(screen.getByRole('link', { name: 'Reports nav' }))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Group by')).toHaveValue('account')
+    expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    await waitFor(() => expect(router.state.location.search).toContain('category_id=1'))
+    const restoredAddress = router.state.location.pathname + router.state.location.search
+    view.unmount()
+
+    // A fresh mount at the restored address is a reload: the same conditions apply.
+    const reloaded = reportServer()
+    renderPage(<ReportsPage />, restoredAddress)
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Group by')).toHaveValue('account')
+    expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    await waitFor(() => expect(reloaded.summary).toHaveLength(1))
+    expect(reloaded.summary[0].get('from')).toBe('2026-01-01')
+    expect(reloaded.summary[0].get('interval')).toBe('quarter')
+    expect(reloaded.summary[0].get('group_by')).toBe('account')
+    expect(reloaded.summary[0].get('category_id')).toBe('1')
+    expect(reloaded.summary[0].get('tag')).toBe('trip')
+  })
+
+  it('isolates saved views and recent settings by user', async () => {
+    reportServer()
+    const first = renderPage(<ReportsPage />, '/?tab=spending&category_id=1&tag=trip')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'User one view' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /User one view/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    first.unmount()
+
+    act(() => {
+      useAuthStore.setState({ user: { id: 2, is_admin: true } })
+    })
+    const queries = reportServer()
+    const second = renderPage(<ReportsPage />, '/')
+    expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()
+    expect(queries.summary[0].get('scope')).toBeNull()
+    expect(queries.summary[0].get('category_id')).toBeNull()
+    expect(queries.summary[0].get('tag')).toBeNull()
+    expect(screen.queryByText('Category · Groceries')).toBeNull()
+    expect(screen.queryByText('Tag · trip')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).queryByRole('button', { name: /User one view/ })).toBeNull()
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'User two view' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /User two view/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    second.unmount()
+
+    act(() => {
+      useAuthStore.setState({ user: { id: 1, is_admin: true } })
+    })
+    const userOneAgain = reportServer()
+    renderPage(<ReportsPage />, '/')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    await waitFor(() => expect(userOneAgain.summary.at(-1)?.get('category_id')).toBe('1'))
+    expect(userOneAgain.summary.at(-1)?.get('tag')).toBe('trip')
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).getByRole('button', { name: /User one view/ })).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: /User two view/ })).toBeNull()
+  })
+
+  it('keeps Household saved views category-only and separate from Personal', async () => {
+    const queries = reportServer((query) => {
+      if (query.get('scope') === 'household') {
+        return rangeSummary({
+          from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'category',
+          count: undefined, missing: undefined, income: '0', spending: '865', net: '-865',
+          groups: [reportGroup('category:1', 'Shared groceries', '0', '465', '#6c9cf3')],
+        })
+      }
+      return undefined
+    })
+    const view = renderPage(<ReportsPage />, '/?tab=spending&account_id=1&category_id=1&merchant=Nori+House&tag=trip')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Personal mix' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /Personal mix/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    act(() => setHouseholdScope(1))
+    expect(await screen.findByRole('region', { name: 'Spending by category' })).toBeInTheDocument()
+    expect(screen.queryByText('Merchant · Nori House')).toBeNull()
+    expect(screen.queryByText('Tag · trip')).toBeNull()
+    expect(screen.queryByText('Account · Checking')).toBeNull()
+    const householdRequests = queries.summary.filter((query) => query.get('scope') === 'household')
+    expect(householdRequests.at(-1)?.get('category_id')).toBeNull()
+    expect(householdRequests.at(-1)?.get('merchant')).toBeNull()
+
+    // Household saves only shared categories and keeps its own list.
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const filters = await screen.findByRole('dialog', { name: 'Filters' })
+    fireEvent.click(within(filters).getByRole('checkbox', { name: 'Groceries' }))
+    fireEvent.click(within(filters).getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(queries.summary.at(-1)?.get('category_id')).toBe('1'))
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(dialog).toHaveTextContent('Household · Settings only · Saved in this browser.')
+    expect(within(dialog).queryByRole('button', { name: /Personal mix/ })).toBeNull()
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Shared groceries' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /Shared groceries/ })
+    expect(within(dialog).queryByText(/Account|Merchant|Tag/)).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: /Shared groceries/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+    expect(queries.summary.at(-1)?.get('scope')).toBe('household')
+    expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
+    for (const name of ['account_id', 'merchant', 'tag']) expect(queries.summary.at(-1)?.get(name)).toBeNull()
+
+    // Back in Personal, its own view and list return without Household's name.
+    act(() => {
+      useScopeStore.setState({ active: 'personal', preferred: 'personal' })
+    })
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(queries.summary.at(-1)?.get('scope')).toBeNull()
+    expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
+    expect(queries.summary.at(-1)?.get('account_id')).toBe('1')
+    expect(screen.getByText('Merchant · Nori House')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).getByRole('button', { name: /Personal mix/ })).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: /Shared groceries/ })).toBeNull()
+    view.unmount()
+  })
+
+  it('drops revoked saved and recent filters without showing their old names', async () => {
+    let revoked = false
+    const queries = reportServer()
+    server.use(http.get('*/reports/options', () => HttpResponse.json({
+      data: revoked ? { ...fx.reportOptions, merchants: ['Green Market'] } : fx.reportOptions,
+    })))
+    const first = renderPage(<ReportsPage />, '/?tab=spending&category_id=1&merchant=Nori+House')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Nori House trips' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    await within(dialog).findByRole('button', { name: /Nori House trips/ })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    first.unmount()
+
+    revoked = true
+    const beforeRecent = queries.summary.length
+    const second = renderPage(<ReportsPage />, '/')
+    expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()
+    await waitFor(() => expect(queries.summary.length).toBe(beforeRecent + 1))
+    const recentQuery = queries.summary.at(-1)!
+    expect(recentQuery.get('merchant')).toBeNull()
+    expect(recentQuery.get('category_id')).toBeNull()
+    expect(screen.queryByText(/Nori House/)).toBeNull()
+    expect(screen.queryByText('Merchant · Nori House')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).getByText('Unavailable')).toBeVisible()
+    expect(within(dialog).queryByText('Nori House trips')).toBeNull()
+    expect(within(dialog).queryByText(/Nori House/)).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: /Nori House trips/ })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Rename' })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Remove saved view' })).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove saved view' }))
+    const remove = await screen.findByRole('dialog', { name: 'Remove saved report?' })
+    fireEvent.click(within(remove).getByRole('button', { name: 'Remove' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    expect(within(dialog).queryByText('Unavailable')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
+    second.unmount()
+
+    // A refreshed address is sanitized the same way: valid category stays, revoked merchant is dropped.
+    const beforeAddress = queries.summary.length
+    renderPage(<ReportsPage />, '/?tab=spending&category_id=1&merchant=Nori+House')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    await waitFor(() => expect(queries.summary.length).toBe(beforeAddress + 1))
+    const cleaned = queries.summary.at(-1)!
+    expect(cleaned.get('category_id')).toBe('1')
+    expect(cleaned.get('merchant')).toBeNull()
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.queryByText(/Nori House/)).toBeNull()
+    expect(screen.queryByText(/Merchant ·/)).toBeNull()
+  })
+
+  it('still saves and opens views for this session when browser storage is blocked', async () => {
+    const blocked = () => { throw new DOMException('Storage is disabled', 'SecurityError') }
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(blocked)
+    reportServer()
+    renderPage(<ReportsPage />, '/?period=1y&tab=spending&category_id=1')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Offline view' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    expect(await within(dialog).findByRole('button', { name: /Offline view/ })).toBeVisible()
+    expect(dialog).toHaveTextContent('Personal · Saved for this session only.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await choosePeriod('This month')
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /Offline view/ }))
+    expect(await screen.findByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
   })
 })
