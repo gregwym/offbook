@@ -1,9 +1,11 @@
 package ingestion
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -18,12 +20,15 @@ type Movement struct {
 	DebitCount, CreditCount int
 }
 
-// CashMovement sums the signed cash rows of an extraction.
+// CashMovement sums the signed cash of an extraction, with the money of trades.
 func CashMovement(rows []ParsedRow) Movement {
 	var m Movement
 	for _, row := range rows {
-		if !row.Valid() || row.Report() || row.Symbol != "" {
+		if !row.Valid() || row.Report() || row.Symbol != "" && row.Cash == nil {
 			continue
+		}
+		if row.Cash != nil {
+			row.Amount = *row.Cash
 		}
 		m.Rows = append(m.Rows, row)
 		m.Net = m.Net.Add(row.Amount)
@@ -36,6 +41,91 @@ func CashMovement(rows []ParsedRow) Movement {
 		}
 	}
 	return m
+}
+
+// AssetCheck compares what a statement prints for one asset, or for the cash
+// of an account with holdings, with its rows: opening + changes = closing.
+type AssetCheck struct {
+	Asset   string           `json:"asset"` // empty for the cash
+	Symbol  string           `json:"-"`
+	Opening *decimal.Decimal `json:"opening,omitempty"`
+	Changes decimal.Decimal  `json:"changes"`
+	Closing *decimal.Decimal `json:"closing,omitempty"`
+	// State is unchecked when the statement does not print both ends.
+	State string    `json:"state"`
+	Rows  int       `json:"rows"`
+	To    time.Time `json:"-"`
+}
+
+// The states of an AssetCheck.
+const (
+	AssetMatched   = "matched"
+	AssetDifferent = "different"
+	AssetUnchecked = "unchecked"
+)
+
+func (c *AssetCheck) compare() {
+	switch {
+	case c.Opening == nil || c.Closing == nil:
+		c.State = AssetUnchecked
+	case c.Opening.Add(c.Changes).Equal(*c.Closing):
+		c.State = AssetMatched
+	default:
+		c.State = AssetDifferent
+	}
+}
+
+// CheckAssets checks every asset of a statement with holdings. The cash is last.
+func CheckAssets(ext *Extraction) []AssetCheck {
+	if ext.Statement == nil || !holdsSecurities(ext.Statement.AccountType, ext.Positions) {
+		return nil
+	}
+	var checks []AssetCheck
+	find := func(symbol, name string) *AssetCheck {
+		i := slices.IndexFunc(checks, func(c AssetCheck) bool { return c.Symbol == symbol })
+		if i < 0 {
+			i, checks = len(checks), append(checks, AssetCheck{Asset: cmp.Or(name, symbol), Symbol: symbol})
+		}
+		return &checks[i]
+	}
+	for _, p := range ext.Positions {
+		if !p.Valid() {
+			continue
+		}
+		c := find(p.Symbol, p.Security)
+		if c.Closing != nil { // another lot of the same asset
+			total := c.Closing.Add(p.Quantity)
+			c.Closing = &total
+			if c.Opening != nil && p.Opening != nil {
+				total := c.Opening.Add(*p.Opening)
+				c.Opening = &total
+			} else {
+				c.Opening = nil
+			}
+			continue
+		}
+		c.Opening, c.Closing, c.To = p.Opening, &p.Quantity, p.AsOf
+	}
+	for _, r := range ext.Rows {
+		if r.Valid() && !r.Report() && r.Symbol != "" {
+			c := find(r.Symbol, r.Security)
+			c.Changes, c.Rows = c.Changes.Add(r.Amount), c.Rows+1
+		}
+	}
+	m := CashMovement(ext.Rows)
+	cash := AssetCheck{Changes: m.Net, Rows: len(m.Rows)}
+	opening, opens := printedAmount(ext.Statement.Summary.Opening)
+	closing, closes := printedAmount(ext.Statement.Summary.Closing)
+	if opens && closes {
+		cash.Opening, cash.Closing = &opening, &closing
+	}
+	if cash.Rows > 0 || opens && closes {
+		checks = append(checks, cash)
+	}
+	for i := range checks {
+		checks[i].compare()
+	}
+	return checks
 }
 
 // CheckTotals compares the readable rows with every figure the statement
@@ -80,8 +170,12 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		opening, haveOpening = figure("opening balance", s.Opening)
 		closing, haveClosing = figure("closing balance", s.Closing)
 	}
-	if haveOpening && haveClosing && !same(m.Net, closing.Sub(opening)) {
-		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s.", opening, closing, closing.Sub(opening), m.Net)
+	if change := closing.Sub(opening); haveOpening && haveClosing && !same(m.Net, change) {
+		gap := change.Sub(m.Net)
+		if liability {
+			gap = decimal.Min(gap.Abs(), change.Add(m.Net).Abs()) // the balance can be printed as what is owed
+		}
+		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.", opening, closing, change, m.Net, gap)
 	}
 	if debits, ok := figure("total money out", s.Debits); ok && !debits.Abs().Equal(m.Debits) {
 		note(0, "Money out adds up to %s, but the statement lists %s.", m.Debits, debits.Abs())
@@ -99,6 +193,17 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		checked = true
 		if s.CreditCount != m.CreditCount {
 			note(0, "The statement counts %d entries of money in, but %d were read.", s.CreditCount, m.CreditCount)
+		}
+	}
+
+	for _, c := range CheckAssets(ext) {
+		if c.Asset == "" || c.State == AssetUnchecked {
+			continue
+		}
+		checked = true
+		if c.State == AssetDifferent {
+			change := c.Closing.Sub(*c.Opening)
+			note(0, "%s goes from %s to %s, a change of %s, but its rows add up to %s: a difference of %s.", c.Asset, c.Opening, c.Closing, change, c.Changes, change.Sub(c.Changes))
 		}
 	}
 

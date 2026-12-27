@@ -2,8 +2,12 @@ package ingestion
 
 import (
 	"fmt"
+	"hash/crc32"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 )
@@ -13,12 +17,17 @@ import (
 // from the model's raw strings: AI proposes, deterministic code admits. A
 // failed parse sets Err and the position is excluded from reconciliation.
 type ParsedPosition struct {
-	Line      int    `json:"line"`
-	Symbol    string `json:"symbol"`
-	Name      string `json:"name,omitempty"`
+	Line   int    `json:"line"`
+	Symbol string `json:"symbol"`
+	Name   string `json:"name,omitempty"`
+	// Security is the name that Symbol was made from, when the statement prints
+	// no ticker.
+	Security  string `json:"security,omitempty"`
 	AssetKind string `json:"asset_kind"` // equity | fund | crypto | bond | other
 	// Quantity is the units held per the statement (exact decimal).
 	Quantity decimal.Decimal `json:"quantity"`
+	// Opening is the units held at the start of the period, when printed.
+	Opening *decimal.Decimal `json:"opening,omitempty"`
 	// Price and Value are informational (preview only); they never feed the
 	// ledger — quantities are facts, valuations derive from positions × prices.
 	Price      *decimal.Decimal `json:"price,omitempty"`
@@ -30,6 +39,49 @@ type ParsedPosition struct {
 
 // Valid reports whether the position parsed cleanly.
 func (p ParsedPosition) Valid() bool { return p.Err == "" }
+
+// assetNameSuffixes are legal forms and share wording that one source prints
+// and another leaves out. Words that tell companies apart do not belong here.
+var assetNameSuffixes = []string{
+	"inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc",
+	"class", "common", "stock", "shares",
+}
+
+// AssetNameKey is a security's name without such words.
+func AssetNameKey(s string) string {
+	fields := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	if len(fields) > 1 && fields[0] == "the" {
+		fields = fields[1:]
+	}
+	for len(fields) > 1 && slices.Contains(assetNameSuffixes, fields[len(fields)-1]) {
+		fields = fields[:len(fields)-1]
+	}
+	return strings.Join(fields, " ")
+}
+
+var writtenName = regexp.MustCompile(`\s|\p{Lu}.*\p{Ll}\p{Ll}`)
+
+// PrintedSecurity reads what a statement prints for a security: a ticker, or
+// its name when it prints no ticker. Then symbol only stands in for the ticker
+// until the account tells which asset it is.
+func PrintedSecurity(printed, kind string) (symbol, name string) {
+	printed = strings.TrimSpace(printed)
+	if strings.EqualFold(strings.TrimSpace(kind), "crypto") || !writtenName.MatchString(printed) {
+		return printed, ""
+	}
+	return SymbolFromName(printed), printed
+}
+
+// SymbolFromName keeps every word, so it cannot pass for the ticker of another
+// company, and no two long names get the same one.
+func SymbolFromName(name string) string {
+	words := strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("|,;:()[]", r) })
+	symbol := strings.Join(words, "-")
+	if len(symbol) <= 32 {
+		return symbol
+	}
+	return fmt.Sprintf("%s-%08x", strings.ToValidUTF8(symbol[:23], ""), crc32.ChecksumIEEE([]byte(symbol)))
+}
 
 var validPositionKinds = map[string]bool{
 	"equity": true, "fund": true, "crypto": true, "bond": true, "other": true,

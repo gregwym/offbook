@@ -69,8 +69,6 @@ export async function extractStatement(
     configVersion: string
     allowDuplicate?: boolean
     consent: boolean
-    // Send an equity plan statement that Offbook could not read on its own.
-    readWithAI?: boolean
     // The whole file has left this device; the server is reading it now.
     onUploaded?: () => void
   },
@@ -80,7 +78,6 @@ export async function extractStatement(
   form.append('consent', opts.consent ? 'true' : 'false')
   form.append('config_version', opts.configVersion)
   if (opts.allowDuplicate) form.append('allow_duplicate', 'true')
-  if (opts.readWithAI) form.append('read_with_ai', 'true')
   try {
     const res = await apiClient.post<ApiItem<ImportJob>>(
       '/imports/extract',

@@ -10,8 +10,8 @@ const (
 	VestingComplete = "complete"
 	VestingPartial  = "partial"
 	VestingUnknown  = "unknown"
-	// VestingSourceStatement marks the vested/unvested split read from an
-	// equity plan Account Summary rather than from a bank's holdings report.
+	// VestingSourceStatement marks the vested/unvested split read from a
+	// stock plan statement rather than from a bank's holdings report.
 	VestingSourceStatement = "statement"
 )
 

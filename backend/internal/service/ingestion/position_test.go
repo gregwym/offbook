@@ -72,3 +72,26 @@ func TestParseClosingBalance(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintedSecurity(t *testing.T) {
+	for _, tc := range []struct{ printed, kind, symbol, name string }{
+		{"NWRB", "equity", "NWRB", ""},
+		{"BRK.B", "equity", "BRK.B", ""},
+		{"aapl", "", "aapl", ""},
+		{"Northwind", "equity", "NORTHWIND", "Northwind"},
+		{"Halden Marine Holdings plc", "", "HALDEN-MARINE-HOLDINGS-PLC", "Halden Marine Holdings plc"},
+		{"Bitcoin", "crypto", "Bitcoin", ""},
+		{"", "equity", "", ""},
+	} {
+		if symbol, name := PrintedSecurity(tc.printed, tc.kind); symbol != tc.symbol || name != tc.name {
+			t.Errorf("%q %s = %q, %q, want %q, %q", tc.printed, tc.kind, symbol, name, tc.symbol, tc.name)
+		}
+	}
+}
+
+func TestSymbolFromLongName(t *testing.T) {
+	a, b := SymbolFromName("Example International Holdings Group, Class A"), SymbolFromName("Example International Holdings Group, Class B")
+	if a == b || len(a) > 32 || !NewPosition(1, a, "", "equity", "1", "", "", "2026-05-31", time.Time{}, 1).Valid() {
+		t.Errorf("two long names stand as %q and %q", a, b)
+	}
+}

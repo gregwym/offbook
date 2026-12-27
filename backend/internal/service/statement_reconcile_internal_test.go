@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -126,23 +127,29 @@ func TestReconcileStructuredStatementSignedEvidence(t *testing.T) {
 		t.Fatalf("credit card semantics = %+v", res)
 	}
 
-	// Brokerage account total / symbol movements are not cash.
+	// The money of a trade is cash. The units and the account total are not.
 	brokerRows := []ingestion.ParsedRow{
 		ingestion.NewRow(1, "2026-05-15", "-4.50", "Fee", 0.98),
 		ingestion.WithActivity(ingestion.NewRow(2, "2026-05-16", "-1000.00", "Buy VTI", 0.98), "buy", "VTI", "fund", "10", "-1000.00", "Buy VTI"),
 	}
 	total := decimal.NewFromInt(5000)
 	broker := statementExt(brokerRows, ingestion.StatementSummary{
-		Opening: "100.00", Net: "-4.50", Closing: "95.50",
+		Opening: "1100.00", Net: "-1004.50", Closing: "95.50",
 	}, "brokerage")
 	at := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
 	broker.ClosingBalance = &total
 	broker.ClosingBalanceAt = &at
-	broker.Positions = []ingestion.ParsedPosition{{Line: 1, Symbol: "VTI", AssetKind: "fund", Quantity: decimal.NewFromInt(10), AsOf: at, Confidence: 0.98}}
-	res = &ImportResult{}
-	reconcile(res, broker)
-	if res.Reconciled == nil || !*res.Reconciled || res.RowSum != "-4.5" {
-		t.Fatalf("brokerage cash semantics = %+v", res)
+	broker.Positions = []ingestion.ParsedPosition{{Line: 1, Symbol: "VTI", AssetKind: "fund", Quantity: decimal.NewFromInt(12), AsOf: at, Confidence: 0.98}}
+	for _, tc := range []struct {
+		opening *decimal.Decimal // of the fund
+		want    *bool
+	}{{nil, nil}, {new(decimal.NewFromInt(2)), new(true)}, {new(decimal.NewFromInt(3)), new(false)}} {
+		broker.Positions[0].Opening = tc.opening
+		res = &ImportResult{}
+		reconcile(res, broker)
+		if fmt.Sprint(res.Reconciled != nil, tc.want != nil && *tc.want) != fmt.Sprint(tc.want != nil, res.Reconciled != nil && *res.Reconciled) || res.RowSum != "-1004.5" {
+			t.Fatalf("brokerage with opening %v = %+v", tc.opening, res)
+		}
 	}
 }
 

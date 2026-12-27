@@ -84,7 +84,7 @@ func TestEquityStatementTotals(t *testing.T) {
 			before := eqSvcFold(t, g, uid, aid, acme)
 			pages := eqTotalsStatement(145, tc.plans...)
 			statement := func() *service.ImportJobView {
-				return eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "totals"), false)
+				return eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "totals"), false)
 			}
 			check := func(when string, res *service.ImportResult) {
 				t.Helper()
@@ -129,7 +129,7 @@ func TestEquityStatementTotalsPreview(t *testing.T) {
 	preview := func(t *testing.T, bank int64) (*service.ImportResult, int64) {
 		svc, uid, aid, g, acme := newEquityImportSvc(t)
 		id := eqBankShares(t, g, uid, aid, acme, "total", eqDay(3, 10), bank)
-		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqTotalsStatement(145, plan), "preview"), false)
+		view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqTotalsStatement(145, plan), "preview"), false)
 		return view.Preview, id
 	}
 	t.Run("adds up", func(t *testing.T) {
@@ -164,7 +164,7 @@ func TestEquityStatementTotalsChoice(t *testing.T) {
 			eqBankShares(t, g, uid, aid, acme, "a", eqDay(3, 9), 20),
 			eqBankShares(t, g, uid, aid, acme, "b", eqDay(3, 11), 20),
 		}
-		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqTotalsStatement(145,
+		view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqTotalsStatement(145,
 			[]eqMove{{"10-Mar-2026", "Release (RB1)", 12}, {"10-Mar-2026", "Release (RB2)", 8}}), "choice"), false)
 		for _, r := range eqMoves(view.Preview) {
 			if r.Status != service.ImportReviewRow || len(r.Candidates) != 2 || r.Error == "" {
@@ -256,7 +256,7 @@ func TestEquityStatementTotalsLeaveCashAlone(t *testing.T) {
 	}
 	// The statement of 2025 has $90 of net dividends moved in and out.
 	eqBankShares(t, g, uid, aid, cash, "cash", time.Date(2025, 3, 11, 0, 0, 0, 0, time.UTC), 90)
-	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcStatement(false), "cash"), false)
+	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(false), "cash"), false)
 	for _, r := range eqMoves(view.Preview) {
 		if r.Together != nil || r.Status == service.ImportDuplicate {
 			t.Errorf("line %d = %+v, want no match", r.Line, r)

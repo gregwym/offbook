@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -140,7 +141,10 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 	res.RowSum = net.String()
 	res.DocTotals = ext.DocTotals
 	if ext.Statement != nil {
-		if checked, differences := ingestion.CheckTotals(ext); checked {
+		res.Checks = ingestion.CheckAssets(ext)
+		unknown := slices.ContainsFunc(res.Checks, func(c ingestion.AssetCheck) bool { return c.State == ingestion.AssetUnchecked && c.Rows > 0 })
+		// Rows without a basis to check them never count as a match.
+		if checked, differences := ingestion.CheckTotals(ext); checked && (len(differences) > 0 || !unknown) {
 			res.Reconciled = new(len(differences) == 0)
 		}
 		return

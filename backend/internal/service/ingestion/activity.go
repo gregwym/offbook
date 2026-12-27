@@ -59,7 +59,8 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		return r
 	}
 	rawActivity := strings.ToLower(strings.TrimSpace(activity))
-	if rawActivity == "" {
+	stated := rawActivity != ""
+	if !stated {
 		rawActivity = strings.ToLower(strings.TrimSpace(description))
 	}
 	activity = activityAlias(rawActivity)
@@ -111,6 +112,10 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	if symbol == "" && units == "" && !isReport {
 		switch activity {
 		case "buy", "sell", "reward":
+			if !stated {
+				r.Activity = "" // money whose description starts like a trade
+				return r
+			}
 			r.Err = "Asset and signed units required"
 		}
 		return r

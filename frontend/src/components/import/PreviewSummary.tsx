@@ -166,6 +166,21 @@ export function PreviewSummary({
 // ReconcileNote shows whether the extracted row sum matched a statement total —
 // a cross-check on AI extraction (ADR-0019 §3).
 function ReconcileNote({ result, currency }: { result: ImportResult; currency?: string }) {
+  const checks = (result.checks ?? []).filter((c) => c.rows > 0)
+  if (checks.length > 0) {
+    const matched = checks.filter((c) => c.state === 'matched')
+    const unchecked = checks.filter((c) => c.state === 'unchecked')
+    return (
+      <div className="space-y-1 break-words text-xs">
+        {matched.length > 0 && <p className="text-gain">
+          ✓ The opening plus every change equals the closing: {matched.map((c) => `${c.asset || 'Cash'} ${c.opening} → ${c.closing}`).join(', ')}.
+        </p>}
+        {unchecked.length > 0 && <p className="text-sub">
+          Can’t be checked, because the statement doesn’t print both an opening and a closing: {unchecked.map((c) => c.asset || 'cash').join(', ')}.
+        </p>}
+      </div>
+    )
+  }
   if (result.reconciled == null) {
     return (
       <p className="text-xs text-sub">

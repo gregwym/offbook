@@ -86,7 +86,7 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := documentExtraction{}
 	if first == 1 {
-		answer.Statement = documentStatement{Institution: "Example Bank", Currency: "USD", PageCount: s.pages}
+		answer.Statement = documentStatement{Institution: "Example Bank", Currency: "USD", PageCount: count(s.pages)}
 		answer.Summary = documentSummary{Opening: "1000.00", Closing: s.closing}
 	}
 	from := first
@@ -237,7 +237,7 @@ func TestOutputLimitFollowsTheModel(t *testing.T) {
 
 var pageImage = regexp.MustCompile(`Page \d+ image`)
 
-func TestLaterPartsOnlySendTheirPageImages(t *testing.T) {
+func TestEveryPartSendsAllPages(t *testing.T) {
 	doc := longStatement(4, 30)
 	for p := 1; p <= 4; p++ {
 		doc.PageImages = append(doc.PageImages, []byte(fmt.Sprintf("image %d", p)))
@@ -270,9 +270,8 @@ func TestLaterPartsOnlySendTheirPageImages(t *testing.T) {
 			if err != nil || len(ext.Rows) != 4 {
 				t.Fatalf("err = %v", err)
 			}
-			slices.Sort(images)
-			if !slices.Equal(images, []int{1, 1, 1, 4}) {
-				t.Errorf("pages shown per request = %v, want the whole statement once", images)
+			if !slices.Equal(images, []int{4, 4, 4, 4}) {
+				t.Errorf("pages shown per request = %v, want the whole statement each time", images)
 			}
 		})
 	}

@@ -3,7 +3,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import pg from 'pg'
 import { accountAction } from '../fixtures/accountRow.mjs'
 import { qaDatabaseURL } from '../fixtures/env.mjs'
-import { syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { call, createThrowawayUser, deleteThrowawayUsers, signin, withQAClient } from '../fixtures/state.mjs'
@@ -195,19 +194,6 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await expect(sendButton).toBeEnabled()
     await close(dialog)
     await expect(imports).toBeHidden()
-
-    // 3. An equity plan statement that does not add up is not sent until the
-    // owner says so.
-    await mock('reset')
-    await send(page, 'plan-summary.pdf', syntheticEquityStatementPDF('ACME', '15', '36.000000'))
-    await expect(alert).toContainText(/could not read this equity plan statement on its own.*Nothing was sent to AI/)
-    await expect(alert).toBeInViewport({ ratio: 1 })
-    expect(await requests()).toBe(0)
-    await expectNoOverflow(page)
-    await shot('9-ask-before-ai')
-    await dialog.getByRole('button', { name: 'Send to AI & preview' }).click()
-    await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
-    expect(await requests()).toBe(1)
   } finally {
     await mock('reset').catch(() => undefined)
     await lock.query('SELECT pg_advisory_unlock(960961)').catch(() => undefined)

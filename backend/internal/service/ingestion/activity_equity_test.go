@@ -169,3 +169,16 @@ func TestWithActivityCSVBrokerCashNamesAsset(t *testing.T) {
 		}
 	}
 }
+
+// Only a stated activity makes money without an asset a trade.
+func TestWithActivityMoneyIsNoTrade(t *testing.T) {
+	for _, tc := range []struct {
+		activity, err string
+	}{{"", ""}, {"sell", "Asset and signed units required"}} {
+		const text = "Sale proceeds sent to bank"
+		got := WithActivity(NewRow(1, "2025-03-10", "-80.00", text, 1), tc.activity, "", "", "", "-80.00", text)
+		if got.Err != tc.err || got.Activity != tc.activity || got.Amount.String() != "-80" || got.Description != text {
+			t.Errorf("activity %q = %+v, want error %q", tc.activity, got, tc.err)
+		}
+	}
+}

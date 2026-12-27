@@ -1,6 +1,5 @@
-// Builds a small fictional Account Summary PDF for the local equity-plan
-// statement reader. The text layer carries real spaces and column positions,
-// like a stock plan administrator's export. No real issuer or holder data.
+// Builds a small fictional stock plan statement: the PDF, and what the AI
+// answers for it. No real issuer or holder data.
 const COLS = [30, 100, 250, 330, 410, 480, 550, 630]
 
 function header() {
@@ -48,6 +47,27 @@ function lines(stock, outstanding, closing, releases) {
 
 function escapePDF(text) {
   return String(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+}
+
+// equityStatementReading is the answer of an AI that lists every event once.
+export function equityStatementReading(stock = 'ACME', outstanding = '15', closing = '35.000000', releases = [30]) {
+  const rows = []
+  for (const cells of lines(stock, outstanding, closing, releases)) {
+    if (typeof cells === 'string' || !cells[1] || cells[0] === 'Entry Date' || /^(Opening|Closing) Value$/.test(cells[1])) continue
+    rows.push({
+      page: 1, date: new Date(`${cells[0]} UTC`).toISOString().slice(0, 10), description: cells[1], activity: 'transfer',
+      ...(cells[4] ? { symbol: stock, asset_kind: 'equity', quantity: cells[4] } : { amount: cells[3].replace('$', '') }),
+      reference: cells[1].match(/\((RB\d+)\)/)?.[1] ?? '', confidence: 1, source_text: Object.values(cells).join(' '),
+    })
+  }
+  return {
+    statement: { account_type: 'brokerage', currency: 'USD', period_start: '2025-01-01', period_end: '2025-12-31', page_count: 1 },
+    pages: [{ page: 1, kind: 'transactions', rows_count: rows.length, complete: true }],
+    rows,
+    summary: { opening: '0.00', closing: '0.00' },
+    positions: [{ symbol: stock, name: stock, asset_kind: 'equity', quantity: closing, opening: '0', as_of: '2025-12-31', unvested: outstanding, confidence: 1 }],
+    statement_date: '2025-12-31',
+  }
 }
 
 // Another number of closing shares than 35 makes a statement that does not add up.

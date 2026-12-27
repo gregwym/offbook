@@ -106,7 +106,9 @@ type ImportResult struct {
 	Positions      []PositionPreview `json:"positions,omitempty"`
 	Absent         []AbsentHolding   `json:"absent,omitempty"`
 	ClosingBalance *BalancePreview   `json:"closing_balance,omitempty"`
-	// Assets lists each security that an equity plan statement names and the
+	// Checks compares opening + changes with the closing of each asset.
+	Checks []ingestion.AssetCheck `json:"checks,omitempty"`
+	// Assets lists each security that a statement names without a ticker and the
 	// asset it is booked to. AccountAssets are the holdings the owner can pick
 	// from instead.
 	Assets        []ImportAssetPreview `json:"assets,omitempty"`
@@ -178,11 +180,10 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err != nil {
 		return nil, err
 	}
-	// An equity plan statement can name a company instead of a ticker.
+	// A statement can name a company instead of a ticker.
 	var assetViews []ImportAssetPreview
 	var accountAssets []AccountAssetChoice
-	if ext.Statement != nil && ext.Statement.ExtractionMethod == ingestion.EquityStatementMethod &&
-		model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
+	if namesSecurities(ext) && model.IsPortfolioAccountType(a.AccountType) && s.assetRepo != nil && s.db != nil {
 		if ext, assetViews, accountAssets, err = s.resolveStatementAssets(ctx, a, ext, b); err != nil {
 			return nil, err
 		}
@@ -457,6 +458,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 	}
+	whole := s.periodEnds(ext, lines, a.PrimaryQuoteAssetID)
+	var legs []importLine
+replan:
 	for _, i := range rest {
 		l := &lines[i]
 		if period == nil && opt.Matches[l.row.Line] > 0 && l.result.Match == 0 {
@@ -479,6 +483,10 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		rr.Early = opening != nil && beforeDay(row.Date, anchor)
 		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
 		rr.Early = rr.Early || sameDay
+		if rr.Early && len(rr.Candidates) == 0 && whole[l.asset] != nil {
+			rr.Status = ImportNew // the opening of the period leaves it out
+			continue
+		}
 		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
 			rr.Error = "Check the matching entry or cutoff"
@@ -493,7 +501,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	// Plan both sides of a trade before writing either leg. If one side
 	// must be deferred, recompute without that trade on the other side.
-	legs := slices.Clone(lines)
+	legs = slices.Clone(lines)
 	for _, l := range lines {
 		if l.row.Cash == nil {
 			continue
@@ -521,9 +529,19 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for !settled {
 		r.Changes = nil
 		for _, asset := range assets {
-			if v := b.planOpening(asset, legs, opt); v != nil {
-				r.Changes = append(r.Changes, *v)
+			review, ends := opt, whole[asset]
+			review.Complete = opt.Complete || ends != nil
+			v := b.planOpening(asset, append(slices.Clip(legs), ends...), review)
+			if v == nil {
+				continue
 			}
+			if ends != nil && (v.Blocked != "" || !opt.Complete && v.changed() && beforeDay(ends[1].row.Date, v.Anchor) && !v.Proposed.Equal(v.Current)) {
+				// The period does not explain what the ledger has, so its lines
+				// are judged one by one.
+				delete(whole, asset)
+				goto replan
+			}
+			r.Changes = append(r.Changes, *v)
 		}
 		deferred := map[int]string{}
 		for _, l := range legs {
@@ -548,6 +566,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.result = legs[i].result
 		if t := b.row(l.result.Match); t != nil && t.Kind == model.KindTradeLeg {
 			l.evidence.CashTransactionID = t.TransferPairID
+		}
+	}
+	for i := range lines {
+		if rr := &lines[i].result; whole[lines[i].asset] != nil && rr.Status == ImportNew && !slices.Contains(opt.Excluded, rr.Line) {
+			rr.Early = false
 		}
 	}
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
@@ -645,6 +668,41 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		return nil, err
 	}
 	return r, nil
+}
+
+// periodEnds are the opening and the closing of each asset whose rows explain
+// the change between them, by asset. The entries of such a period belong to it
+// as a whole, also when the ledger starts later.
+func (s *TransactionService) periodEnds(ext *ingestion.Extraction, lines []importLine, cash int64) map[int64][]importLine {
+	ends := map[int64][]importLine{}
+	if ext.Statement == nil {
+		return ends
+	}
+	from, err := time.Parse(time.DateOnly, ext.Statement.PeriodStart)
+	if err != nil {
+		return ends
+	}
+	for _, c := range ingestion.CheckAssets(ext) {
+		asset, to := cash, c.To
+		if c.Symbol == "" {
+			to, _ = time.Parse(time.DateOnly, ext.Statement.PeriodEnd)
+		} else {
+			asset = 0
+		}
+		for _, l := range lines {
+			if l.row.Valid() && !l.row.Report() && l.row.Symbol == c.Symbol {
+				asset = l.asset
+			}
+		}
+		if c.State != ingestion.AssetMatched || c.Rows == 0 || asset == 0 || to.Before(from) {
+			continue
+		}
+		end := func(activity string, day time.Time, amount decimal.Decimal) importLine {
+			return importLine{asset: asset, row: ingestion.ParsedRow{Line: -1, Activity: activity, Date: day, Amount: amount}}
+		}
+		ends[asset] = []importLine{end("opening", from, *c.Opening), end("closing", to, *c.Closing)}
+	}
+	return ends
 }
 
 // undoneLines finds the entries that lines of a file made before its import

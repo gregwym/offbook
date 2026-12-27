@@ -207,6 +207,9 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 	if proof != nil {
 		if v.Proof == "" {
 			v.Proof = fmt.Sprintf("Opening reported on line %d", proof.row.Line)
+			if proof.row.Line < 1 {
+				v.Proof = "Opening of the statement period"
+			}
 		}
 		if uncertain || beforeDay(v.Start, proof.row.Date) {
 			v.Blocked = "Resolve incomplete activity before revising this opening"
@@ -277,6 +280,18 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 func (v OpeningChange) changed() bool {
 	return !v.Before.Equal(v.After) || !v.Start.Equal(v.Day) ||
 		slices.ContainsFunc(v.Adjustments, func(a AdjustmentChange) bool { return !a.Before.Equal(a.After) })
+}
+
+// through is how much the change moves what was held at the end of a day. An
+// opening counts for every day.
+func (v OpeningChange) through(day time.Time) decimal.Decimal {
+	moved := v.After.Sub(v.Before)
+	for _, a := range v.Adjustments {
+		if !beforeDay(day, a.Day) {
+			moved = moved.Add(a.After.Sub(a.Before))
+		}
+	}
+	return moved
 }
 
 func (b accountBook) effects(v *OpeningChange, added []model.Transaction, review ImportReview) {

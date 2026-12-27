@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,108 +20,102 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-var eqSvcCols = [8]float64{30, 100, 250, 330, 410, 480, 550, 630}
-
-type eqSvcLine struct {
-	cells map[int]string
-	x     float64
-	text  string
+// eqStatement is a fictional stock plan statement as the AI reads it. A line is
+// day | activity | shares | cash | security, and a table runs from its opening
+// to its closing.
+type eqStatement struct {
+	lines    []string
+	unvested string
 }
 
-func eqSvcHeader() []eqSvcLine {
-	return []eqSvcLine{
-		{cells: map[int]string{0: "Entry Date", 1: "Activity", 2: "Source", 3: "Cash", 4: "Number of", 5: "Share Price", 6: "Book Value", 7: "Market"}},
-		{cells: map[int]string{4: "Shares", 7: "Value"}},
-	}
-}
+func eqSvcRow(cells ...string) string { return strings.Join(cells, "|") }
 
-func eqSvcPages(groups ...[]eqSvcLine) []ingestion.PDFPage {
-	pages := make([]ingestion.PDFPage, 0, len(groups))
-	for pi, lines := range groups {
-		page := ingestion.PDFPage{Number: pi + 1, Width: 720, Height: 792}
-		var texts []string
-		y := 40.0
-		for _, l := range lines {
-			var words []ingestion.PDFWord
-			var parts []string
-			if l.cells != nil {
-				for col := 0; col < 8; col++ {
-					cell := l.cells[col]
-					if cell == "" {
-						continue
-					}
-					x := eqSvcCols[col]
-					for _, w := range strings.Fields(cell) {
-						words = append(words, ingestion.PDFWord{XMin: x, XMax: x + float64(len(w))*4.5, YMin: y, YMax: y + 10, Text: w})
-						x += float64(len(w))*4.5 + 2
-					}
-					parts = append(parts, cell)
-				}
-			} else {
-				x := l.x
-				if x == 0 {
-					x = 30
-				}
-				for _, w := range strings.Fields(l.text) {
-					words = append(words, ingestion.PDFWord{XMin: x, XMax: x + float64(len(w))*4.5, YMin: y, YMax: y + 10, Text: w})
-					x += float64(len(w))*4.5 + 2
-				}
-				parts = append(parts, l.text)
-			}
-			page.Lines = append(page.Lines, ingestion.PDFLine{Y: y, X: eqSvcCols[0], Text: strings.Join(parts, " "), Words: words})
-			texts = append(texts, strings.Join(parts, " "))
-			y += 12
+// read lists the moves as rows, and the ends of the tables as the holding and
+// the cash of the statement.
+func (s *eqStatement) read(t *testing.T) *ingestion.Extraction {
+	t.Helper()
+	meta := &ingestion.StatementMetadata{AccountType: "brokerage", Currency: "USD", PageCount: 1}
+	ext := &ingestion.Extraction{Source: "pdf", Statement: meta}
+	for _, line := range s.lines {
+		f := strings.Split(line, "|")
+		at, err := time.Parse("02-Jan-2006", f[0])
+		if err != nil {
+			t.Fatal(err)
 		}
-		page.Text = strings.Join(texts, "\n")
-		pages = append(pages, page)
+		day := at.Format(time.DateOnly)
+		label, _, _ := strings.Cut(f[4], " - ")
+		name, ticker, _ := strings.Cut(strings.TrimSuffix(label, ")"), " (")
+		symbol, security := ingestion.PrintedSecurity(cmp.Or(ticker, name), "equity")
+		activity, _, _ := strings.Cut(f[1], " ")
+		opening, closing := activity == "Opening", activity == "Closing"
+		if (opening || closing) && label == "Cash" {
+			if opening {
+				meta.Summary.Opening, meta.PeriodStart = f[3], day
+			} else {
+				meta.Summary.Closing, meta.PeriodEnd = f[3], day
+			}
+			continue
+		}
+		if opening || closing {
+			if meta.PeriodStart = cmp.Or(meta.PeriodStart, day); len(ext.Positions) == 0 {
+				p := ingestion.NewPosition(1, symbol, name, "equity", "0", "", "", day, at, 1)
+				p.Security, p.Opening = security, &decimal.Decimal{}
+				ext.Positions = append(ext.Positions, p)
+			}
+			p, units := &ext.Positions[0], decimal.RequireFromString(f[2])
+			if opening {
+				p.Opening = new(p.Opening.Add(units))
+			} else {
+				p.Quantity, p.AsOf, meta.PeriodEnd = p.Quantity.Add(units), at, day
+			}
+			continue
+		}
+		row := ingestion.NewRow(len(ext.Rows)+1, day, f[3], f[1], 1)
+		row.Page = 1
+		if f[2] == "" {
+			ext.Rows = append(ext.Rows, ingestion.WithActivity(row, activity, "", "", "", f[3], f[1]))
+			continue
+		}
+		row = ingestion.WithActivity(row, "transfer", symbol, "equity", f[2], "", f[1])
+		row.Security = security
+		ext.Rows = append(ext.Rows, row)
 	}
-	return pages
+	if s.unvested != "" {
+		for _, p := range ext.Positions {
+			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: p.Symbol, Name: p.Name, VestedQuantity: p.Quantity, UnvestedQuantity: decimal.RequireFromString(s.unvested), AsOf: p.AsOf})
+		}
+	}
+	if _, notices := ingestion.CheckTotals(ext); len(notices) > 0 {
+		t.Fatalf("the statement does not add up: %+v", notices)
+	}
+	return ext
 }
 
-func eqSvcRow(cells map[int]string) eqSvcLine { return eqSvcLine{cells: cells} }
-
-// eqSvcStatement builds a two-plan fictional Account Summary for 2025. With
-// interest it adds one new cash row (a statement overlapping the first one).
-func eqSvcStatement(withInterest bool) *ingestion.PDFAnalysis {
-	periodEnd := "30-Sep-2025"
+// eqSvcStatement is a two-plan fictional statement for 2025. With interest it
+// adds one new cash row (a statement overlapping the first one).
+func eqSvcStatement(withInterest bool) *eqStatement {
+	end, cash := "30-Sep-2025", "10.00"
+	var interest []string
 	if withInterest {
-		periodEnd = "31-Dec-2025"
+		end, cash = "31-Dec-2025", "30.00"
+		interest = []string{eqSvcRow("15-Dec-2025", "Interest", "", "20.00", "Cash - USD")}
 	}
-	header := []eqSvcLine{
-		{text: "Example Holder Account Summary"},
-		{text: "Summary Period: 01-Jan-2025 to " + periodEnd},
-		{text: "Account Number: XX-123456-78"},
-		{text: "Company: ACME"},
-		{text: "All currencies are in US Dollars unless specified."},
-		{text: "Summary of Long Share Holding Account"},
+	lines := []string{
+		eqSvcRow("01-Jan-2025", "Opening Value", "", "10.00", "Cash - USD"),
+		eqSvcRow("10-Mar-2025", "Dividend (Cash) ACME", "", "100.00", "ACME - NYSE"),
+		eqSvcRow("10-Mar-2025", "IRS Nonresident Alien Withholding", "", "-10.00", "ACME - NYSE"),
+		eqSvcRow("11-Mar-2025", "Transfer out", "", "-90.00", "Cash - USD"),
 	}
-	cashClosing := "$10.00"
-	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
-	activity = append(activity,
-		eqSvcRow(map[int]string{0: "Stock: Cash - USD"}),
-		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$10.00", 7: "$10.00"}),
-		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "Cash Transfer In", 2: "Participant", 3: "$90.00"}),
-		eqSvcRow(map[int]string{0: "11-Mar-2025", 1: "Transfer out", 2: "Participant", 3: "$-90.00"}),
+	lines = append(append(lines, interest...),
+		eqSvcRow(end, "Closing Value", "", cash, "Cash - USD"),
+		eqSvcRow("01-Jan-2025", "Opening Value", "90.000000", "0.00", "ACME - NYSE"),
+		eqSvcRow("15-Jul-2025", "Release (RB12345678)", "30.000000", "", "ACME - NYSE"),
+		eqSvcRow(end, "Closing Value", "120.000000", "0.00", "ACME - NYSE"),
+		eqSvcRow("01-Jan-2025", "Opening Value", "20.000000", "0.00", "ACME - NYSE"),
+		eqSvcRow("30-Jun-2025", "ESPP Purchase", "5.000000", "", "ACME - NYSE"),
+		eqSvcRow(end, "Closing Value", "25.000000", "0.00", "ACME - NYSE"),
 	)
-	if withInterest {
-		activity = append(activity, eqSvcRow(map[int]string{0: "15-Dec-2025", 1: "Interest", 2: "Participant", 3: "$20.00"}))
-		cashClosing = "$30.00"
-	}
-	activity = append(activity,
-		eqSvcRow(map[int]string{0: periodEnd, 1: "Closing Value", 3: cashClosing, 7: cashClosing}),
-		eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
-		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "90.000000", 5: "$50.00", 6: "$4,500.00", 7: "$4,500.00"}),
-		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "Dividend (Cash)", 2: "Participant", 3: "$100.00"}),
-		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}),
-		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "Cash Transfer Out", 2: "Participant", 3: "$-90.00"}),
-		eqSvcRow(map[int]string{0: "15-Jul-2025", 1: "Release (RB12345678)", 2: "Participant", 4: "30.000000", 7: "$1,800.00"}),
-		eqSvcRow(map[int]string{0: periodEnd, 1: "Closing Value", 3: "$0.00", 4: "120.000000", 5: "$70.00", 6: "$8,400.00", 7: "$8,400.00"}),
-		eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
-		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "20.000000", 5: "$50.00", 6: "$1,000.00", 7: "$1,000.00"}),
-		eqSvcRow(map[int]string{0: "30-Jun-2025", 1: "ESPP Purchase", 2: "Participant", 4: "5.000000", 7: "$250.00"}),
-		eqSvcRow(map[int]string{0: periodEnd, 1: "Closing Value", 3: "$0.00", 4: "25.000000", 5: "$70.00", 6: "$1,750.00", 7: "$1,750.00"}),
-	)
-	return &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
+	return &eqStatement{lines: lines}
 }
 
 func newEquityImportSvc(t *testing.T) (svc *service.TransactionService, uid, aid int64, g *gorm.DB, acmeID int64) {
@@ -187,30 +182,20 @@ func newEquityImportSvc(t *testing.T) (svc *service.TransactionService, uid, aid
 	return svc, uid, acc.ID, g, acmeID
 }
 
-func eqSvcStockLabel(pages *ingestion.PDFAnalysis, label string) {
-	for pi := range pages.Pages {
-		for li := range pages.Pages[pi].Lines {
-			line := &pages.Pages[pi].Lines[li]
-			if !strings.Contains(line.Text, "Stock: ACME") {
-				continue
-			}
-			words := []ingestion.PDFWord{}
-			x := eqSvcCols[0]
-			for _, tok := range strings.Fields("Stock: " + label) {
-				words = append(words, ingestion.PDFWord{XMin: x, XMax: x + float64(len(tok))*4.5, YMin: 40, YMax: 50, Text: tok})
-				x += float64(len(tok))*4.5 + 2
-			}
-			line.Words = words
-			line.Text = "Stock: " + label
-		}
+func eqSvcStockLabel(s *eqStatement, label string) {
+	for i := range s.lines {
+		s.lines[i] = strings.ReplaceAll(s.lines[i], "ACME - NYSE", label)
 	}
 }
 
-func eqSvcDoc(pages *ingestion.PDFAnalysis, tag string) ingestion.Document {
-	return ingestion.Document{
-		Filename: "equity-" + tag + ".pdf", MIME: "application/pdf",
-		Data: []byte("%PDF-1.4 synthetic equity " + tag), PDF: pages,
-	}
+type eqDoc struct {
+	ingestion.Document
+	ext *ingestion.Extraction
+}
+
+func eqSvcDoc(t *testing.T, s *eqStatement, tag string) eqDoc {
+	t.Helper()
+	return eqDoc{ingestion.Document{Filename: "equity-" + tag + ".pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic equity " + tag)}, s.read(t)}
 }
 
 func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
@@ -222,11 +207,7 @@ func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
 	}
 	pages := eqSvcStatement(false)
 	eqSvcStockLabel(pages, "Example Holdings - NYSE")
-	raw, problem := ingestion.ReadEquityStatement(pages)
-	if problem != nil || len(raw.Positions) != 1 || raw.Positions[0].Symbol != "EXAMPLE-HOLDINGS" {
-		t.Fatalf("raw local extraction = %+v problem=%v, want fallback symbol EXAMPLE-HOLDINGS", raw, problem)
-	}
-	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "company-name"), false)
+	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "company-name"), false)
 	if len(view.Preview.Assets) != 1 {
 		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
 	}
@@ -274,7 +255,7 @@ func TestEquityStatementMatchesAccountHoldingByName(t *testing.T) {
 		t.Errorf("equity entries on ACME = %d, err %v, want 2 (release, ESPP)", equityEntries, err)
 	}
 	// A repeat import of the same PDF is still the same document and adds 0.
-	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "company-name"), true)
+	again := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "company-name"), true)
 	if again.Preview.NewCount != 0 {
 		t.Errorf("repeat preview new = %d, want 0; rows=%+v", again.Preview.NewCount, again.Preview.Rows)
 	}
@@ -284,7 +265,7 @@ func TestEquityStatementAssetNeedsConfirmation(t *testing.T) {
 	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 	pages := eqSvcStatement(false)
 	eqSvcStockLabel(pages, "Example Holdings - NYSE")
-	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "unmatched"), false)
+	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "unmatched"), false)
 	if len(view.Preview.Assets) != 1 {
 		t.Fatalf("asset previews = %+v, want one", view.Preview.Assets)
 	}
@@ -333,8 +314,9 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 		{"North Energy (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
 		{"North Telecom (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Telecom", AssetStatus: service.AssetExisting, InAccount: true}},
-		// One word can be the ticker NORTH or the company North Inc.
-		{"North - NYSE", "North Inc.", service.ImportAssetPreview{Source: "NORTH", Symbol: "NORTH", Name: "North", AssetStatus: service.AssetExisting, InAccount: true, NeedsConfirmation: true}},
+		// The company North is not the ticker NORTH either.
+		{"North - NYSE", "North Inc.", service.ImportAssetPreview{Source: "NORTH", Symbol: "NE", Name: "North", AssetStatus: service.AssetExisting, InAccount: true}},
+		{"North - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH", Symbol: "", Name: "North", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 	} {
 		t.Run(tc.label+" held as "+tc.heldName, func(t *testing.T) {
 			svc, uid, aid, g, neID := newEquityImportSvc(t)
@@ -352,7 +334,13 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 			}
 			pages := eqSvcStatement(false)
 			eqSvcStockLabel(pages, tc.label)
-			view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "north"), false)
+			view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "north"), false)
+			if tc.want.Source == "NE" { // a printed ticker is no question
+				if len(view.Preview.Assets) != 0 || view.Preview.Positions[0].Symbol != "NE" {
+					t.Errorf("assets = %+v, holding %s, want NE without a question", view.Preview.Assets, view.Preview.Positions[0].Symbol)
+				}
+				return
+			}
 			if len(view.Preview.Assets) != 1 || view.Preview.Assets[0] != tc.want {
 				t.Fatalf("assets = %+v, want %+v", view.Preview.Assets, tc.want)
 			}
@@ -389,7 +377,7 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 	const source = "EXAMPLE-HOLDINGS"
-	statement := func(later bool) *ingestion.PDFAnalysis {
+	statement := func(later bool) *eqStatement {
 		pages := eqSvcStatement(later)
 		eqSvcStockLabel(pages, "Example Holdings - NYSE")
 		return pages
@@ -415,13 +403,13 @@ func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 		}
 	}
 
-	first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), false)
+	first := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, statement(false), "chosen"), false)
 	if res := confirm(first, service.ImportReview{Symbols: map[string]string{source: "ACME"}}); res.InsertedCount != 5 {
 		t.Fatalf("first import added %d, want 5", res.InsertedCount)
 	}
 	check("first import")
 
-	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), true)
+	again := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, statement(false), "chosen"), true)
 	if a := again.Preview.Assets[0]; a.Symbol != "ACME" || !a.Settled || a.NeedsConfirmation {
 		t.Errorf("read again: asset = %+v, want ACME settled", a)
 	}
@@ -434,7 +422,7 @@ func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 	}
 	check("read again")
 
-	later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(true), "chosen-later"), false)
+	later := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, statement(true), "chosen-later"), false)
 	if later.Preview.NewCount != 1 || later.Preview.DuplicateCount != 5 || later.Preview.Assets[0].Symbol != "ACME" {
 		t.Errorf("later statement: new=%d dup=%d asset=%+v, want 1/5/ACME", later.Preview.NewCount, later.Preview.DuplicateCount, later.Preview.Assets[0])
 	}
@@ -445,7 +433,7 @@ func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 		eqSvcUndo(t, svc, uid, id)
 	}
 	check("undo")
-	fresh := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(statement(false), "chosen"), false)
+	fresh := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, statement(false), "chosen"), false)
 	if a := fresh.Preview.Assets[0]; a != first.Preview.Assets[0] {
 		t.Errorf("after undo: asset = %+v, want the first question %+v", a, first.Preview.Assets[0])
 	}
@@ -458,31 +446,18 @@ func TestEquityStatementRereadKeepsChosenAsset(t *testing.T) {
 // eqSvcReleases is a statement of one plan that names North Energy without a
 // ticker. Each year it has a release of 10 shares on 15 July and, on that day, a
 // dividend of $10 that is withheld in full.
-func eqSvcReleases(from, to int) *ingestion.PDFAnalysis {
-	header := []eqSvcLine{
-		{text: "Example Holder Account Summary"},
-		{text: fmt.Sprintf("Summary Period: 01-Jan-%d to 31-Dec-%d", from, to)},
-		{text: "Account Number: XX-123456-78"},
-		{text: "Company: North Energy"},
-		{text: "All currencies are in US Dollars unless specified."},
-		{text: "Summary of Long Share Holding Account"},
-	}
+func eqSvcReleases(from, to int) *eqStatement {
+	const security = "North Energy - NYSE"
 	shares := func(year int) string { return fmt.Sprintf("%d.000000", 10*(year-2023)) }
-	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
-	activity = append(activity,
-		eqSvcRow(map[int]string{0: "Stock: North Energy - NYSE"}),
-		eqSvcRow(map[int]string{0: fmt.Sprintf("01-Jan-%d", from), 1: "Opening Value", 3: "$0.00", 4: shares(from), 5: "$50.00", 6: "$500.00", 7: "$500.00"}),
-	)
+	lines := []string{eqSvcRow(fmt.Sprintf("01-Jan-%d", from), "Opening Value", shares(from), "0.00", security)}
 	for year := from; year <= to; year++ {
-		activity = append(activity,
-			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "Dividend (Cash)", 2: "Participant", 3: "$10.00"}),
-			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}),
-			eqSvcRow(map[int]string{0: fmt.Sprintf("15-Jul-%d", year), 1: fmt.Sprintf("Release (RB%d)", year), 2: "Participant", 4: "10.000000", 7: "$600.00"}))
+		day := fmt.Sprintf("15-Jul-%d", year)
+		lines = append(lines,
+			eqSvcRow(day, "Dividend (Cash) North Energy", "", "10.00", security),
+			eqSvcRow(day, "IRS Nonresident Alien Withholding", "", "-10.00", security),
+			eqSvcRow(day, fmt.Sprintf("Release (RB%d)", year), "10.000000", "", security))
 	}
-	activity = append(activity,
-		eqSvcRow(map[int]string{0: fmt.Sprintf("31-Dec-%d", to), 1: "Closing Value", 3: "$0.00", 4: shares(to + 1), 5: "$70.00", 6: "$700.00", 7: "$700.00"}),
-	)
-	return &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
+	return &eqStatement{lines: append(lines, eqSvcRow(fmt.Sprintf("31-Dec-%d", to), "Closing Value", shares(to+1), "0.00", security))}
 }
 
 // The first statement can arrive before the account has the holding. The owner
@@ -528,7 +503,7 @@ func TestEquityStatementOverlapAfterSyncKeepsOneHolding(t *testing.T) {
 		}
 	}
 
-	early := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2023), "2023"), false)
+	early := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcReleases(2023, 2023), "2023"), false)
 	if a := early.Preview.Assets[0]; a.Symbol != "" || !a.NeedsConfirmation {
 		t.Fatalf("no holding yet: asset = %+v, want a question for the ticker", a)
 	}
@@ -563,7 +538,7 @@ func TestEquityStatementOverlapAfterSyncKeepsOneHolding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	overlap := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2024), "overlap"), false)
+	overlap := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcReleases(2023, 2024), "overlap"), false)
 	if a := overlap.Preview.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.NeedsConfirmation || overlap.Preview.DuplicateCount != 3 {
 		t.Errorf("overlap: asset = %+v dup=%d, want NE and 3; rows=%+v", a, overlap.Preview.DuplicateCount, overlap.Preview.Rows)
 	}
@@ -572,14 +547,14 @@ func TestEquityStatementOverlapAfterSyncKeepsOneHolding(t *testing.T) {
 	}
 	check("overlap", "20", 2)
 
-	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2023, 2024), "overlap"), true)
+	again := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcReleases(2023, 2024), "overlap"), true)
 	if res := eqSvcCommit(t, svc, uid, again); res.InsertedCount != 0 || res.ErrorCount != 0 {
 		t.Errorf("read again: added=%d errors=%d, want 0/0", res.InsertedCount, res.ErrorCount)
 	}
 	check("read again", "20", 2)
 
 	// A period that repeats nothing goes to the same holding, and can be changed.
-	next := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcReleases(2025, 2025), "2025"), false)
+	next := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcReleases(2025, 2025), "2025"), false)
 	if a := next.Preview.Assets[0]; a.Symbol != "NE" || !a.InAccount || a.Settled || a.NeedsConfirmation {
 		t.Errorf("another period: asset = %+v, want NE open to change", a)
 	}
@@ -603,11 +578,19 @@ func eqSvcPositionRow(t *testing.T, g *gorm.DB, aid, asset int64) decimal.Decima
 	return p.Quantity
 }
 
-func eqSvcLocalJob(t *testing.T, svc *service.TransactionService, uid, aid int64, doc ingestion.Document, allowDuplicate bool) *service.ImportJobView {
+func eqSvcJob(t *testing.T, svc *service.TransactionService, uid, aid int64, doc eqDoc, allowDuplicate bool) *service.ImportJobView {
 	t.Helper()
-	view, ok, err := svc.StartLocalStatementExtraction(context.Background(), uid, aid, doc, allowDuplicate, false)
-	if err != nil || !ok || view == nil || view.Preview == nil {
-		t.Fatalf("local extraction ok=%v err=%v view=%+v", ok, err, view)
+	ctx, now := context.Background(), time.Now()
+	job, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc.Document, &now, "v1", allowDuplicate)
+	if err != nil || !created {
+		t.Fatalf("start: created=%v err=%v job=%+v", created, err, job)
+	}
+	if _, err := svc.CompleteExtraction(ctx, uid, job.ID, doc.Document, &fakeExtractor{ext: doc.ext}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.GetImportJob(ctx, uid, job.ID)
+	if err != nil || view.Preview == nil {
+		t.Fatalf("preview: %+v err=%v", view, err)
 	}
 	return view
 }
@@ -651,67 +634,22 @@ func eqSvcRevisePreview(t *testing.T, svc *service.TransactionService, uid int64
 	return res
 }
 
-func eqSvcAddLines(page *ingestion.PDFPage, texts ...string) {
-	y := 40.0
-	if len(page.Lines) > 0 {
-		y = page.Lines[len(page.Lines)-1].Y + 12
-	}
-	for _, text := range texts {
-		var words []ingestion.PDFWord
-		x := 36.0
-		for _, w := range strings.Fields(text) {
-			words = append(words, ingestion.PDFWord{XMin: x, XMax: x + float64(len(w))*4.5, YMin: y, YMax: y + 10, Text: w})
-			x += float64(len(w))*4.5 + 2
-		}
-		page.Lines = append(page.Lines, ingestion.PDFLine{Y: y, X: 36, Text: text, Words: words})
-		page.Text += "\n" + text
-		y += 12
-	}
-}
-
-func eqSvcWithVesting(pages *ingestion.PDFAnalysis, outstanding string, options bool) *ingestion.PDFAnalysis {
-	lines := []string{
-		"Summary of Share Units (RSU)",
-		"Grant Name Market Price At Time Of Total Share Units Share Units Distributed Share Units Forfeited Share Units Outstanding",
-		"Grant Accumulated",
-		"2031-1-RSU-1 $10.00 200 50 0 " + outstanding,
-		"200 50 0 " + outstanding,
-	}
-	if options {
-		lines = append(lines,
-			"Summary of Non-Qualified Options",
-			"Grant Name Grant Price Options Granted Options Exercised Options Outstanding",
-			"2031-1 $40.00 1,000 900 100",
-		)
-	}
-	eqSvcAddLines(&pages.Pages[0], lines...)
-	return pages
+func eqSvcWithVesting(s *eqStatement, outstanding string) *eqStatement {
+	s.unvested = outstanding
+	return s
 }
 
 // eqSvcFlatVestingStatement prints one holding of 145 vested shares and the
 // given outstanding units, with no share movements in the period.
-func eqSvcFlatVestingStatement(outstanding string) *ingestion.PDFAnalysis {
-	header := []eqSvcLine{
-		{text: "Example Holder Account Summary"},
-		{text: "Summary Period: 01-Jan-2025 to 30-Sep-2025"},
-		{text: "Account Number: XX-123456-78"},
-		{text: "Company: ACME"},
-		{text: "All currencies are in US Dollars unless specified."},
-		{text: "Summary of Long Share Holding Account"},
-	}
-	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
-	activity = append(activity,
-		eqSvcRow(map[int]string{0: "Stock: Cash - USD"}),
-		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 7: "$0.00"}),
-		eqSvcRow(map[int]string{0: "30-Sep-2025", 1: "Closing Value", 3: "$0.00", 7: "$0.00"}),
-		eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
-		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "145.000000", 5: "$60.00", 6: "$8,700.00", 7: "$8,700.00"}),
-		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "Dividend (Cash)", 2: "Participant", 3: "$10.00"}),
-		eqSvcRow(map[int]string{0: "10-Mar-2025", 1: "IRS Nonresident Alien Withholding", 2: "Participant", 3: "$-10.00"}),
-		eqSvcRow(map[int]string{0: "30-Sep-2025", 1: "Closing Value", 3: "$0.00", 4: "145.000000", 5: "$60.00", 6: "$8,700.00", 7: "$8,700.00"}),
-	)
-	pages := &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
-	return eqSvcWithVesting(pages, outstanding, false)
+func eqSvcFlatVestingStatement(outstanding string) *eqStatement {
+	return &eqStatement{unvested: outstanding, lines: []string{
+		eqSvcRow("01-Jan-2025", "Opening Value", "", "0.00", "Cash - USD"),
+		eqSvcRow("30-Sep-2025", "Closing Value", "", "0.00", "Cash - USD"),
+		eqSvcRow("01-Jan-2025", "Opening Value", "145.000000", "0.00", "ACME - NYSE"),
+		eqSvcRow("10-Mar-2025", "Dividend (Cash) ACME", "", "10.00", "ACME - NYSE"),
+		eqSvcRow("10-Mar-2025", "IRS Nonresident Alien Withholding", "", "-10.00", "ACME - NYSE"),
+		eqSvcRow("30-Sep-2025", "Closing Value", "145.000000", "0.00", "ACME - NYSE"),
+	}}
 }
 
 func eqSvcStatementEvidence(t *testing.T, g *gorm.DB, aid int64) []model.HoldingVestingEvidence {
@@ -740,7 +678,7 @@ func TestEquityStatementImport(t *testing.T) {
 	ctx := context.Background()
 
 	firstStudio := eqSvcStatement(false)
-	first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(firstStudio, "first"), false)
+	first := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, firstStudio, "first"), false)
 	if first.Status != "extracted" || first.Preview == nil {
 		t.Fatalf("first local job = %+v", first)
 	}
@@ -778,7 +716,7 @@ func TestEquityStatementImport(t *testing.T) {
 	}
 
 	// Importing the same file again adds no rows (with duplicate confirmation).
-	again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcStatement(false), "first"), true)
+	again := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(false), "first"), true)
 	if again.Preview.NewCount != 0 || again.Preview.InsertedCount != 0 {
 		t.Errorf("repeat preview new=%d, want 0; rows=%+v", again.Preview.NewCount, again.Preview.Rows)
 	}
@@ -791,7 +729,7 @@ func TestEquityStatementImport(t *testing.T) {
 	}
 
 	// Overlapping period: only the new Interest row is added.
-	overlap := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcStatement(true), "overlap"), false)
+	overlap := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(true), "overlap"), false)
 	if overlap.Preview.NewCount != 1 || overlap.Preview.DuplicateCount != 5 {
 		t.Errorf("overlap preview new=%d dup=%d, want 1/5; rows=%+v", overlap.Preview.NewCount, overlap.Preview.DuplicateCount, overlap.Preview.Rows)
 	}
@@ -816,84 +754,6 @@ func TestEquityStatementImport(t *testing.T) {
 	}
 	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", aid, model.KindFlow).Count(&flows).Error; err != nil || flows != 0 {
 		t.Errorf("flow rows after undo = %d, err %v, want 0", flows, err)
-	}
-}
-
-func TestEquityStatementFallsBack(t *testing.T) {
-	svc, uid, aid, g, _ := newEquityImportSvc(t)
-	ctx := context.Background()
-	now := time.Now()
-
-	// One changed share quantity makes the section fail its opening + activity =
-	// closing check. Once the owner chose AI for it, the local reader steps
-	// aside: no local extraction, no error, and nothing written.
-	broken := eqSvcStatement(false)
-	for i := range broken.Pages[1].Lines {
-		line := &broken.Pages[1].Lines[i]
-		if strings.Contains(line.Text, "Release (RB12345678)") {
-			for j := range line.Words {
-				if line.Words[j].Text == "30.000000" {
-					line.Words[j].Text = "31.000000"
-				}
-			}
-		}
-	}
-	doc := eqSvcDoc(broken, "broken")
-	if view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, true); ok || err != nil || view != nil {
-		t.Fatalf("broken section local path ok=%v err=%v view=%+v, want the AI path", ok, err, view)
-	}
-	var jobs int64
-	if err := g.Model(&model.IngestionJob{}).Where("account_id = ?", aid).Count(&jobs).Error; err != nil || jobs != 0 {
-		t.Errorf("fallback created %d jobs before AI, want 0", jobs)
-	}
-	var rows int64
-	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", aid, model.KindFlow).Count(&rows).Error; err != nil || rows != 0 {
-		t.Errorf("fallback wrote %d flow rows before AI, want 0", rows)
-	}
-
-	// So it does for a Statement of Account without Activity tables.
-	statement := eqSvcPages([]eqSvcLine{
-		{text: "Example Holder Statement of Account"},
-		{text: "Statement Period: 01-Mar-2031 to 31-Aug-2031"},
-		{text: "Account Number: CS-123456-01"},
-		{text: "Company: Example Corp."},
-		{text: "Summary of Share Units (RSU)"},
-		{text: "Share Units (RSU) 150 50 0 100"},
-	})
-	if view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, eqSvcDoc(&ingestion.PDFAnalysis{Pages: statement}, "other"), false, true); ok || err != nil || view != nil {
-		t.Fatalf("other layout local path ok=%v err=%v view=%+v, want the AI path", ok, err, view)
-	}
-
-	// The existing AI path still runs with its fake extractor and stages the
-	// preview without writing anything until commit.
-	aiDoc := ingestion.Document{Filename: "stmt.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic ai")}
-	job, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, aiDoc, &now, "cfg-v1", false)
-	if err != nil || !created || job.Status != "processing" {
-		t.Fatalf("AI job start: job=%+v created=%v err=%v", job, created, err)
-	}
-	ext := &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{
-		ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.95),
-	}}
-	ex := &fakeExtractor{ext: ext}
-	if _, err := svc.CompleteExtraction(ctx, uid, job.ID, aiDoc, ex); err != nil {
-		t.Fatalf("AI complete: %v", err)
-	}
-	if ex.calls != 1 {
-		t.Errorf("AI extractor calls = %d, want 1", ex.calls)
-	}
-	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", aid, model.KindFlow).Count(&rows).Error; err != nil || rows != 0 {
-		t.Errorf("AI preview wrote %d flow rows, want 0", rows)
-	}
-	staged, err := svc.GetImportJob(ctx, uid, job.ID)
-	if err != nil || staged.Preview == nil || staged.Preview.NewCount != 1 {
-		t.Fatalf("staged AI preview = %+v, %v", staged, err)
-	}
-
-	// A foreign user still cannot stage a local statement into an account they
-	// do not own.
-	other := seedTestUser(t, g)
-	if _, _, err := svc.StartLocalStatementExtraction(ctx, other, aid, eqSvcDoc(eqSvcStatement(false), "foreign"), false, false); !errors.Is(err, service.ErrAccountNotFound) {
-		t.Errorf("foreign local import err = %v, want ErrAccountNotFound", err)
 	}
 }
 
@@ -949,7 +809,7 @@ func TestEquityStatementImport_TransferInNotIncome(t *testing.T) {
 	} {
 		eqSvcPrice(t, g, acmeID, usdID, p.day, p.price)
 	}
-	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcStatement(false), "income"), false)
+	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(false), "income"), false)
 	eqSvcCommit(t, svc, uid, view)
 
 	dash := eqSvcNewDashboard(t, g, uid)
@@ -992,65 +852,6 @@ func TestEquityStatementImport_TransferInNotIncome(t *testing.T) {
 	}
 }
 
-func TestEquityStatementUpgradeSupersedesAIPreview(t *testing.T) {
-	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
-	ctx := context.Background()
-	doc := eqSvcDoc(eqSvcStatement(false), "upgrade-same-pdf")
-	now := time.Now()
-
-	// Before the upgrade the AI extractor read this PDF and left a preview
-	// with a rejected row; the owner never confirmed it.
-	job, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc, &now, "cfg-v1", false)
-	if err != nil || !created {
-		t.Fatalf("old AI start: created=%v err=%v", created, err)
-	}
-	bad := ingestion.ParsedRow{
-		Line: 2, Date: time.Date(2025, 3, 10, 0, 0, 0, 0, time.UTC),
-		Amount: decimal.RequireFromString("4.50"), Description: "Bad row", Err: "Specify buy, sell, transfer, reward or position for asset units",
-	}
-	ai := &fakeExtractor{ext: &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{
-		ingestion.NewRow(1, "2025-03-10", "100.00", "Dividend (Cash)", 0.9), bad,
-	}}}
-	if _, err := svc.CompleteExtraction(ctx, uid, job.ID, doc, ai); err != nil {
-		t.Fatalf("old AI complete: %v", err)
-	}
-	if ai.calls != 1 {
-		t.Fatalf("old AI calls = %d, want 1", ai.calls)
-	}
-
-	// After the upgrade the same PDF is read locally, not resumed as the old
-	// AI preview, and no model is called.
-	local := eqSvcLocalJob(t, svc, uid, aid, doc, false)
-	if local.ID == job.ID {
-		t.Fatalf("local upload resumed the old AI job %d instead of reading locally", job.ID)
-	}
-	if local.Status != "extracted" || local.Preview == nil || local.Preview.ErrorCount != 0 {
-		t.Fatalf("local preview = %+v", local.Preview)
-	}
-	revised := eqSvcRevisePreview(t, svc, uid, local, service.ImportReview{Complete: true})
-	if revised.NewCount != 5 || revised.ErrorCount != 0 || len(revised.Rows) != 9 {
-		t.Fatalf("revised local preview = %+v", revised)
-	}
-	if ai.calls != 1 {
-		t.Errorf("model calls after local re-upload = %d, want still 1", ai.calls)
-	}
-	old, err := svc.GetImportJob(ctx, uid, job.ID)
-	if err != nil || old.Status != "failed" || old.ErrorCode != "superseded" || old.Preview != nil {
-		t.Fatalf("old AI preview after replacement = %+v, err=%v", old, err)
-	}
-	active, err := svc.ListActiveImportJobs(ctx, uid, aid)
-	if err != nil || len(active) != 1 || active[0].ID != local.ID {
-		t.Fatalf("active jobs = %+v, err=%v, want only local %d", active, err, local.ID)
-	}
-	res := eqSvcCommit(t, svc, uid, local)
-	if res.InsertedCount != 5 {
-		t.Errorf("local commit inserted %d, want 5", res.InsertedCount)
-	}
-	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
-		t.Errorf("ACME fold = %s, want 145", got)
-	}
-}
-
 func eqSvcRowSignature(rows []service.ImportRowResult) []string {
 	var out []string
 	for _, r := range rows {
@@ -1070,7 +871,7 @@ func TestEquityStatementImport_UndoReimportAfterPlaidSync(t *testing.T) {
 			ctx := context.Background()
 			pages := eqSvcStatement(false)
 
-			first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "undo-reimport"), false)
+			first := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "undo-reimport"), false)
 			firstRes := eqSvcCommit(t, svc, uid, first)
 			if firstRes.InsertedCount != 5 {
 				t.Fatalf("first inserted %d, want 5", firstRes.InsertedCount)
@@ -1118,7 +919,7 @@ func TestEquityStatementImport_UndoReimportAfterPlaidSync(t *testing.T) {
 			}
 			// The Plaid sync may have refreshed the position row; re-importing
 			// the same PDF must give the same rows and not double the holding.
-			again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "undo-reimport"), false)
+			again := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "undo-reimport"), false)
 			revised := eqSvcRevisePreview(t, svc, uid, again, service.ImportReview{Complete: true})
 			if revised.NewCount != 5 || revised.DuplicateCount != 0 || revised.ErrorCount != 0 {
 				t.Fatalf("re-import preview new=%d dup=%d err=%d, want 5/0/0; rows=%+v", revised.NewCount, revised.DuplicateCount, revised.ErrorCount, revised.Rows)
@@ -1156,20 +957,11 @@ func TestStatementVestingEvidence(t *testing.T) {
 		} {
 			eqSvcPrice(t, g, acmeID, usdID, day, "10")
 		}
-		pages := eqSvcWithVesting(eqSvcStatement(false), "15", true)
-		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "vesting"), false)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15")
+		view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "vesting"), false)
 		if len(view.Preview.Positions) != 1 || view.Preview.Positions[0].UnvestedQuantity == nil ||
 			!view.Preview.Positions[0].UnvestedQuantity.Equal(decimal.RequireFromString("15")) {
 			t.Fatalf("preview holding unvested = %+v", view.Preview.Positions)
-		}
-		foundOptions := false
-		for _, issue := range view.Preview.Statement.Issues {
-			if issue.Code == "options_excluded" {
-				foundOptions = true
-			}
-		}
-		if !foundOptions {
-			t.Errorf("preview statement issues = %+v, want options notice", view.Preview.Statement.Issues)
 		}
 		res := eqSvcCommit(t, svc, uid, view)
 		if res.InsertedCount != 5 {
@@ -1283,7 +1075,7 @@ func TestStatementVestingEvidence(t *testing.T) {
 		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 		detail, dash, usdID := eqSvcDetail(t, g)
 		eqSvcPrice(t, g, acmeID, usdID, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), "10")
-		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcStatement(false), "no-vesting"), false)
+		view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcStatement(false), "no-vesting"), false)
 		eqSvcCommit(t, svc, uid, view)
 		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
 			t.Errorf("statement without table wrote evidence: %+v", got)
@@ -1312,8 +1104,8 @@ func TestStatementVestingEvidence(t *testing.T) {
 
 	t.Run("reimport after a batch-one import adds evidence with zero rows", func(t *testing.T) {
 		svc, uid, aid, g, _ := newEquityImportSvc(t)
-		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
-		first := eqSvcCommit(t, svc, uid, eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "legacy"), false))
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15")
+		first := eqSvcCommit(t, svc, uid, eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "legacy"), false))
 		if first.InsertedCount != 5 {
 			t.Fatalf("first import inserted %d, want 5", first.InsertedCount)
 		}
@@ -1324,7 +1116,7 @@ func TestStatementVestingEvidence(t *testing.T) {
 		if got := eqSvcStatementEvidence(t, g, aid); len(got) != 0 {
 			t.Fatalf("legacy simulation still has evidence: %+v", got)
 		}
-		again := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "legacy"), true)
+		again := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "legacy"), true)
 		if again.Preview.NewCount != 0 {
 			t.Fatalf("reimport preview new = %d, want 0", again.Preview.NewCount)
 		}
@@ -1341,8 +1133,8 @@ func TestStatementVestingEvidence(t *testing.T) {
 	t.Run("undo removes evidence and reimport matches the first", func(t *testing.T) {
 		svc, uid, aid, g, _ := newEquityImportSvc(t)
 		detail, _, _ := eqSvcDetail(t, g)
-		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
-		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "undo-vesting"), false)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15")
+		first := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "undo-vesting"), false)
 		firstRes := eqSvcCommit(t, svc, uid, first)
 		if len(eqSvcStatementEvidence(t, g, aid)) != 1 {
 			t.Fatal("first import wrote no statement evidence")
@@ -1365,7 +1157,7 @@ func TestStatementVestingEvidence(t *testing.T) {
 		if owner.VestingPartial || (*owner.Positions)[0].VestingState != "" || (*owner.Positions)[0].UnvestedQuantity != nil {
 			t.Errorf("after undo vesting stayed: %+v", (*owner.Positions)[0])
 		}
-		second := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "undo-vesting"), false)
+		second := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "undo-vesting"), false)
 		secondRes := eqSvcCommit(t, svc, uid, second)
 		if secondRes.InsertedCount != 5 || fmt.Sprint(eqSvcRowSignature(secondRes.Rows)) != fmt.Sprint(eqSvcRowSignature(firstRes.Rows)) {
 			t.Errorf("reimport rows = %+v, want %+v", secondRes.Rows, firstRes.Rows)
@@ -1380,10 +1172,10 @@ func TestStatementVestingEvidence(t *testing.T) {
 	t.Run("undo keeps evidence another standing import shares until the last goes", func(t *testing.T) {
 		svc, uid, aid, g, _ := newEquityImportSvc(t)
 		detail, _, _ := eqSvcDetail(t, g)
-		pages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
-		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "shared-evidence"), false)
+		pages := eqSvcWithVesting(eqSvcStatement(false), "15")
+		first := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "shared-evidence"), false)
 		eqSvcCommit(t, svc, uid, first)
-		second := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "shared-evidence"), true)
+		second := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "shared-evidence"), true)
 		if res := eqSvcCommit(t, svc, uid, second); res.InsertedCount != 0 {
 			t.Fatalf("duplicate import inserted %d, want 0", res.InsertedCount)
 		}
@@ -1408,11 +1200,11 @@ func TestStatementVestingEvidence(t *testing.T) {
 	t.Run("newer period wins and undoing it falls back to the earlier period", func(t *testing.T) {
 		svc, uid, aid, g, _ := newEquityImportSvc(t)
 		detail, _, _ := eqSvcDetail(t, g)
-		firstPages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
-		first := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(firstPages, "period-1"), false)
+		firstPages := eqSvcWithVesting(eqSvcStatement(false), "15")
+		first := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, firstPages, "period-1"), false)
 		eqSvcCommit(t, svc, uid, first)
-		laterPages := eqSvcWithVesting(eqSvcStatement(true), "25", false)
-		later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(laterPages, "period-2"), false)
+		laterPages := eqSvcWithVesting(eqSvcStatement(true), "25")
+		later := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, laterPages, "period-2"), false)
 		if res := eqSvcCommit(t, svc, uid, later); res.InsertedCount != 1 {
 			t.Fatalf("later period inserted %d, want 1", res.InsertedCount)
 		}
@@ -1441,13 +1233,13 @@ func TestStatementVestingEvidence(t *testing.T) {
 
 	t.Run("same numbers on two periods keep both dates and undo only removes its own", func(t *testing.T) {
 		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
-		laterPages := eqSvcWithVesting(eqSvcStatement(true), "15", false)
-		later := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(laterPages, "same-later"), false)
+		laterPages := eqSvcWithVesting(eqSvcStatement(true), "15")
+		later := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, laterPages, "same-later"), false)
 		if res := eqSvcCommit(t, svc, uid, later); res.InsertedCount != 6 {
 			t.Fatalf("later import inserted %d, want 6", res.InsertedCount)
 		}
-		earlierPages := eqSvcWithVesting(eqSvcStatement(false), "15", false)
-		earlier := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(earlierPages, "same-earlier"), false)
+		earlierPages := eqSvcWithVesting(eqSvcStatement(false), "15")
+		earlier := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, earlierPages, "same-earlier"), false)
 		eqSvcCommit(t, svc, uid, earlier)
 		got := eqSvcStatementEvidence(t, g, aid)
 		if len(got) != 2 || !got[0].AsOf.Equal(time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC)) ||
@@ -1491,7 +1283,7 @@ func TestStatementVestingEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		pages := eqSvcFlatVestingStatement("15")
-		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(pages, "explained"), false)
+		view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, pages, "explained"), false)
 		if len(view.Preview.Positions) != 1 {
 			t.Fatalf("positions = %+v", view.Preview.Positions)
 		}
@@ -1521,7 +1313,7 @@ func TestStatementVestingEvidence(t *testing.T) {
 		svc, uid, aid, g, acmeID := newEquityImportSvc(t)
 		detail, _, usdID := eqSvcDetail(t, g)
 		eqSvcPrice(t, g, acmeID, usdID, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), "10")
-		view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(eqSvcFlatVestingStatement("15"), "mismatch"), false)
+		view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, eqSvcFlatVestingStatement("15"), "mismatch"), false)
 		eqSvcCommit(t, svc, uid, view)
 		// Change the holding total to one that matches neither 145 nor 160.
 		if err := g.Model(&model.Position{}).Where("account_id = ? AND asset_id = ?", aid, acmeID).Update("quantity", decimal.RequireFromString("140")).Error; err != nil {
@@ -1543,29 +1335,23 @@ func TestStatementVestingEvidence(t *testing.T) {
 	})
 }
 
-// A recognized statement that does not add up is kept as a failure that says
-// where it stopped. Nothing is sent until the owner chooses AI for it.
-func TestEquityStatementFailureWaitsForTheOwner(t *testing.T) {
+// A reading that failed stays in view until the owner answers it, and in the
+// history after that.
+func TestFailedImportsWaitForTheOwner(t *testing.T) {
 	svc, uid, aid, g, _ := newEquityImportSvc(t)
-	ctx := context.Background()
-	pages := eqSvcStatement(false)
-	for li := range pages.Pages[1].Lines {
-		for wi := range pages.Pages[1].Lines[li].Words {
-			if w := &pages.Pages[1].Lines[li].Words[wi]; w.Text == "30.000000" {
-				w.Text = "31.000000"
-			}
+	ctx, now := context.Background(), time.Now()
+	doc := eqSvcDoc(t, eqSvcStatement(false), "fails").Document
+	attempt := func() *service.ImportJobView {
+		t.Helper()
+		view, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc, &now, "v1", false)
+		if err != nil || !created {
+			t.Fatalf("attempt: created=%v err=%v", created, err)
 		}
+		return view
 	}
-	doc := eqSvcDoc(pages, "does-not-add-up")
-	view, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, false)
-	if err != nil || !ok || view.Status != "failed" || view.ErrorCode != "equity_shares" || view.DispatchState != "not_sent" {
-		t.Fatalf("view = %+v ok=%v err=%v", view, ok, err)
-	}
-	if !strings.Contains(view.ErrorMessage, "section 2 of its Activity table (page 2)") || strings.Contains(view.ErrorMessage, "ACME") {
-		t.Errorf("message = %q", view.ErrorMessage)
-	}
-	if again, ok, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, true); again != nil || ok || err != nil {
-		t.Errorf("after choosing AI: view = %+v ok=%v err=%v, want the AI path", again, ok, err)
+	view := attempt()
+	if err := svc.FailImportJob(ctx, uid, view.ID, "incomplete", "The reply was cut off.", ""); err != nil {
+		t.Fatal(err)
 	}
 
 	failed := func() []service.ImportJobView {
@@ -1583,20 +1369,16 @@ func TestEquityStatementFailureWaitsForTheOwner(t *testing.T) {
 	if _, err := svc.DiscardImportJob(ctx, uid, view.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list := failed(); len(list) != 1 || list[0].Attention || list[0].ErrorCode != "equity_shares" {
+	if list := failed(); len(list) != 1 || list[0].Attention || list[0].ErrorCode != "incomplete" {
 		t.Errorf("after dismissing: %+v", list)
 	}
 
 	// Another attempt at the same file also answers the notice.
-	second, _, err := svc.StartLocalStatementExtraction(ctx, uid, aid, doc, false, false)
-	if err != nil || second.ID == view.ID {
-		t.Fatalf("second = %+v err=%v", second, err)
+	second := attempt()
+	if err := svc.FailImportJob(ctx, uid, second.ID, "incomplete", "The reply was cut off.", ""); err != nil {
+		t.Fatal(err)
 	}
-	now := time.Now()
-	ai, created, err := svc.StartStatementExtraction(ctx, uid, aid, 0, doc, &now, "v1", false)
-	if err != nil || !created {
-		t.Fatalf("AI attempt created=%v err=%v", created, err)
-	}
+	ai := attempt()
 	if list := failed(); len(list) != 2 || list[0].Attention || list[1].Attention {
 		t.Errorf("after another attempt: %+v", list)
 	}
@@ -1629,13 +1411,11 @@ func TestEquityStatementFailureWaitsForTheOwner(t *testing.T) {
 // what the account held, and booking it adds no entry.
 func TestEquityStatementWithoutActivity(t *testing.T) {
 	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
-	lines := append([]eqSvcLine{{text: "Example Holder Account Summary"}}, eqSvcHeader()...)
-	lines = append(lines,
-		eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
-		eqSvcRow(map[int]string{0: "01-Jan-2025", 1: "Opening Value", 3: "$0.00", 4: "145.000000", 5: "$50.00", 7: "$7,250.00"}),
-		eqSvcRow(map[int]string{0: "31-Dec-2025", 1: "Closing Value", 3: "$0.00", 4: "145.000000", 5: "$60.00", 7: "$8,700.00"}),
-	)
-	view := eqSvcLocalJob(t, svc, uid, aid, eqSvcDoc(&ingestion.PDFAnalysis{Pages: eqSvcPages(lines)}, "quiet"), false)
+	quiet := &eqStatement{lines: []string{
+		eqSvcRow("01-Jan-2025", "Opening Value", "145.000000", "0.00", "ACME - NYSE"),
+		eqSvcRow("31-Dec-2025", "Closing Value", "145.000000", "0.00", "ACME - NYSE"),
+	}}
+	view := eqSvcJob(t, svc, uid, aid, eqSvcDoc(t, quiet, "quiet"), false)
 	if res := eqSvcCommit(t, svc, uid, view); res.InsertedCount != 0 || res.ErrorCount != 0 {
 		t.Errorf("result = %+v", res)
 	}
@@ -1646,35 +1426,70 @@ func TestEquityStatementWithoutActivity(t *testing.T) {
 
 // eqTotalsStatement prints the given activity of ACME in one plan for each
 // group, from 1 January to 31 December 2026.
-func eqTotalsStatement(opening int64, plans ...[]eqMove) *ingestion.PDFAnalysis {
-	header := []eqSvcLine{
-		{text: "Example Holder Account Summary"},
-		{text: "Summary Period: 01-Jan-2026 to 31-Dec-2026"},
-		{text: "Account Number: XX-123456-78"},
-		{text: "Company: ACME"},
-		{text: "All currencies are in US Dollars unless specified."},
-		{text: "Summary of Long Share Holding Account"},
-	}
-	activity := append([]eqSvcLine{{text: "Activity"}}, eqSvcHeader()...)
+func eqTotalsStatement(opening int64, plans ...[]eqMove) *eqStatement {
+	s := &eqStatement{}
 	for i, moves := range plans {
 		held := decimal.Zero
 		if i == 0 {
 			held = decimal.NewFromInt(opening)
 		}
-		activity = append(activity,
-			eqSvcRow(map[int]string{0: "Stock: ACME - NYSE"}),
-			eqSvcRow(map[int]string{0: "01-Jan-2026", 1: "Opening Value", 3: "$0.00", 4: held.StringFixed(6), 5: "$50.00", 6: "$" + held.Mul(decimal.NewFromInt(50)).StringFixed(2), 7: "$" + held.Mul(decimal.NewFromInt(50)).StringFixed(2)}))
+		s.lines = append(s.lines, eqSvcRow("01-Jan-2026", "Opening Value", held.String(), "0.00", "ACME - NYSE"))
 		for _, m := range moves {
-			activity = append(activity, eqSvcRow(map[int]string{0: m.day, 1: m.name, 2: "Participant", 4: decimal.NewFromInt(m.shares).StringFixed(6)}))
+			s.lines = append(s.lines, eqSvcRow(m.day, m.name, decimal.NewFromInt(m.shares).String(), "", "ACME - NYSE"))
 			held = held.Add(decimal.NewFromInt(m.shares))
 		}
-		value := "$" + held.Mul(decimal.NewFromInt(50)).StringFixed(2)
-		activity = append(activity, eqSvcRow(map[int]string{0: "31-Dec-2026", 1: "Closing Value", 3: "$0.00", 4: held.StringFixed(6), 5: "$50.00", 6: value, 7: value}))
+		s.lines = append(s.lines, eqSvcRow("31-Dec-2026", "Closing Value", held.String(), "0.00", "ACME - NYSE"))
 	}
-	return &ingestion.PDFAnalysis{Pages: eqSvcPages(header, activity)}
+	return s
 }
 
 type eqMove struct {
 	day, name string
 	shares    int64
+}
+
+// A period that closes with other units than the bank reported later corrects
+// no opening by itself. Holdings that are printed by name only are of the
+// account when it has one of that name.
+func TestStatementThatTheLedgerDoesNotExplain(t *testing.T) {
+	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+	if err := g.Model(&model.Asset{}).Where("id = ?", acmeID).Update("display_name", "Acme Holdings Inc.").Error; err != nil {
+		t.Fatal(err)
+	}
+	// The bank's first snapshot is what the ledger opens with.
+	snapshot := &model.AccountBalanceObservation{UserID: uid, AccountID: aid, AssetID: acmeID, AsOf: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ObservedQuantity: decimal.NewFromInt(145), Source: "plaid"}
+	if err := g.Create(snapshot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND asset_id = ?", aid, acmeID).Update("caused_by_observation_id", snapshot.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	statement := &eqStatement{lines: []string{
+		eqSvcRow("01-Jan-2025", "Opening Value", "0", "0.00", "ACME - NYSE"),
+		eqSvcRow("15-Jul-2025", "Release (RB12345678)", "30", "", "ACME - NYSE"),
+		eqSvcRow("30-Sep-2025", "Closing Value", "30", "0.00", "ACME - NYSE"),
+	}}
+	doc := eqSvcDoc(t, statement, "unexplained")
+	at := time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{"Acme Holdings", "Unknown Holdings"} {
+		symbol, security := ingestion.PrintedSecurity(name, "equity")
+		p := ingestion.NewPosition(2, symbol, name, "equity", "30", "", "", "", at, 1)
+		p.Security = security
+		doc.ext.Positions = append(doc.ext.Positions, p)
+	}
+	view := eqSvcJob(t, svc, uid, aid, doc, false)
+	// The account holds 145 later. The opening gives up the 30, as it does for
+	// a statement that prints no opening.
+	if row := view.Preview.Rows[0]; row.Status != service.ImportNew || !row.Early || view.Preview.ReviewCount != 0 || len(view.Preview.Assets) != 0 {
+		t.Errorf("row = %+v, assets %+v", row, view.Preview.Assets)
+	}
+	if got := view.Preview.Positions; got[1].Symbol != "ACME" || got[1].Error != "" || !strings.Contains(got[2].Error, "prints no ticker for Unknown Holdings") {
+		t.Errorf("holdings = %+v", got)
+	}
+	if _, err := svc.Reviewing(service.ImportReview{Version: view.Preview.Version}).CommitJob(context.Background(), uid, view.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
+		t.Errorf("ACME = %s, want 145", got)
+	}
 }

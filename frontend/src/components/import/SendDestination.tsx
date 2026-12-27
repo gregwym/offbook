@@ -3,15 +3,13 @@ import type { GlobalAISettings, GlobalAIUseCase } from '../../types/aiSettings'
 import { documentScopeSentence, isNativePdfTarget, isPhoto } from './importFile'
 
 // SendDestination says where the chosen document will go before it is sent.
-export function SendDestination({ file, accountName, settings, target, loading, error, unread, onLeave }: {
+export function SendDestination({ file, accountName, settings, target, loading, error, onLeave }: {
   file: File
   accountName?: string
   settings: GlobalAISettings | null
   target?: GlobalAIUseCase
   loading: boolean
   error: string | null
-  // Offbook already tried to read this file on its own.
-  unread: boolean
   onLeave: () => void
 }) {
   if (loading) {
@@ -23,11 +21,11 @@ export function SendDestination({ file, accountName, settings, target, loading, 
   if (!target) {
     return (
       <div role="status" className="note note-warn">
-        <p className="font-medium">AI statement extraction is not configured</p>
+        <p className="font-medium">No AI is connected to read this file</p>
         <p className="mt-0.5">
           {settings?.can_manage
-            ? 'Add a connection and choose it for Statement extraction in Settings. CSV import still works.'
-            : 'Ask an instance administrator to configure Statement extraction. CSV import still works and you never need to provide a key.'}
+            ? 'Connect one for Statement extraction in Settings first, or import a CSV file.'
+            : 'Ask an administrator to connect one in Settings first, or import a CSV file. You never need to provide a key.'}
         </p>
         {settings?.can_manage && <Link to="/settings/ai" onClick={onLeave} className="mt-1 inline-block font-medium underline">Open AI settings</Link>}
       </div>
@@ -51,7 +49,7 @@ export function SendDestination({ file, accountName, settings, target, loading, 
         <div><dt className="inline text-accent">Reasoning effort: </dt><dd className="inline">{target.effort === 'none' ? 'None' : target.effort ?? 'Model default'}</dd></div>
       </dl>
       <p className="text-accent">{documentScopeSentence(file, target)}</p>
-      <p className="text-xs text-accent">Selecting a file or opening Settings sends nothing. A long statement goes to this destination in several requests, and never to another one.{!isPhoto(file) && !unread && ' An equity plan statement is read here first; if that fails, you are asked before it is sent.'}</p>
+      <p className="text-xs text-accent">Selecting a file or opening Settings sends nothing. A long statement goes to this destination in several requests, and never to another one.</p>
     </section>
   )
 }

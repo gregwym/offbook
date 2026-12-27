@@ -1,8 +1,10 @@
 package ai
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ import (
 // are present it also runs source checks and lists what they noticed.
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
+	readPositions(ext, parsed)
 	for i, r := range parsed.Rows {
 		row := ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence)
 		row.Reference = r.Reference
@@ -33,13 +36,28 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 				row.PostedDate = t
 			}
 		}
-		ext.Rows = append(ext.Rows, ingestion.WithActivity(row, r.Activity, r.Symbol, r.AssetKind, r.Quantity, r.Amount, r.Description))
+		symbol, name := ingestion.PrintedSecurity(r.Symbol, r.AssetKind)
+		if name != "" && strings.TrimSpace(r.Quantity) == "" {
+			// Money of a security is cash. Its name belongs in the description.
+			symbol = ""
+			if !strings.Contains(strings.ToLower(r.Description), strings.ToLower(name)) {
+				r.Description = strings.TrimSpace(r.Description + " " + name)
+				row.Description = r.Description
+			}
+		}
+		if held := heldAs(ext.Positions, symbol, name); held != nil {
+			symbol, name = held.Symbol, held.Security
+			if strings.TrimSpace(r.AssetKind) == "" {
+				r.AssetKind = held.AssetKind
+			}
+		}
+		row = ingestion.WithActivity(row, r.Activity, symbol, r.AssetKind, r.Quantity, r.Amount, r.Description)
+		if row.Symbol != "" {
+			row.Security = name
+		}
+		ext.Rows = append(ext.Rows, row)
 	}
-	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
-	for i, p := range parsed.Positions {
-		ext.Positions = append(ext.Positions, ingestion.NewPosition(
-			i+1, p.Symbol, p.Name, p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence))
-	}
+	dropSharedReferences(ext.Rows)
 	if bal, at, ok := ingestion.ParseClosingBalance(parsed.ClosingBalance, parsed.StatementDate); ok {
 		ext.ClosingBalance, ext.ClosingBalanceAt = &bal, &at
 	}
@@ -54,7 +72,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	if doc.PDF != nil {
 		pageCount = len(doc.PDF.Pages)
 	} else if parsed.Statement.PageCount > 0 {
-		pageCount = parsed.Statement.PageCount
+		pageCount = int(parsed.Statement.PageCount)
 	} else if len(doc.PageImages) > 0 {
 		pageCount = len(doc.PageImages)
 	} else {
@@ -74,7 +92,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		Summary: ingestion.StatementSummary{
 			Debits: parsed.Summary.Debits, Credits: parsed.Summary.Credits, Net: parsed.Summary.Net,
 			Opening: parsed.Summary.Opening, Closing: parsed.Summary.Closing,
-			DebitCount: parsed.Summary.DebitCount, CreditCount: parsed.Summary.CreditCount,
+			DebitCount: int(parsed.Summary.DebitCount), CreditCount: int(parsed.Summary.CreditCount),
 		},
 		Balances:         parsed.Balances,
 		ExtractionMethod: method,
@@ -130,7 +148,16 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			continue
 		}
 		if !p.Complete {
-			addIssue("incomplete", fmt.Sprintf("Page %d could not be read completely.", page), page)
+			rows, skipped := 0, 0
+			for _, r := range ext.Rows {
+				if r.Page == page || r.Page == 0 && pageCount == 1 {
+					rows++
+					if !r.Valid() {
+						skipped++
+					}
+				}
+			}
+			addIssue("incomplete", fmt.Sprintf("Page %d could not be read completely: %d of its rows were read and %d skipped.", page, rows-skipped, skipped), page)
 		}
 	}
 	meta.ProcessedPages = len(reported)
@@ -138,13 +165,14 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	sortPages(meta.Pages)
 
 	// Every row needs a source page.
+	var notes rowNotes
 	for i := range ext.Rows {
 		r := &ext.Rows[i]
 		if r.Page == 0 && pageCount == 1 {
 			r.Page = 1
 		}
 		if r.Page < 1 || r.Page > pageCount {
-			addIssue("missing_source_page", fmt.Sprintf("Line %d has no valid source page.", r.Line), r.Page)
+			notes.add(r, "missing_source_page", "no valid source page")
 		}
 	}
 
@@ -167,9 +195,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
 				continue
 			}
-			checkRowAgainstLines(r, lines, occupied, meta.AccountType, addIssue)
+			checkRowAgainstLines(r, lines, occupied, meta.AccountType, &notes)
 		}
 	}
+	meta.Issues = append(meta.Issues, notes.issues()...)
 
 	// Verify the row count each page declares against what was actually
 	// extracted for that page.
@@ -203,6 +232,72 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
+}
+
+// readPositions reads the holdings, and what the statement says is not vested.
+func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) {
+	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
+	units := func(printed string) *decimal.Decimal {
+		d, err := decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(printed), ",", ""))
+		if err != nil || d.IsNegative() {
+			return nil
+		}
+		return &d
+	}
+	for i, p := range parsed.Positions {
+		symbol, name := ingestion.PrintedSecurity(p.Symbol, p.AssetKind)
+		if symbol == "" {
+			symbol, name = ingestion.SymbolFromName(p.Name), strings.TrimSpace(p.Name)
+		}
+		held := ingestion.NewPosition(i+1, symbol, cmp.Or(p.Name, name), p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence)
+		held.Security, held.Opening = name, units(p.Opening)
+		ext.Positions = append(ext.Positions, held)
+		if unvested := units(p.Unvested); unvested != nil && held.Valid() {
+			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: held.Symbol, Name: held.Name, VestedQuantity: held.Quantity, UnvestedQuantity: *unvested, AsOf: held.AsOf})
+		}
+	}
+}
+
+// heldAs finds the holding of the same statement that a row is about: by its
+// ticker, or by the name that the row prints without one.
+func heldAs(positions []ingestion.ParsedPosition, symbol, name string) *ingestion.ParsedPosition {
+	var found *ingestion.ParsedPosition
+	for i := range positions {
+		p := &positions[i]
+		same := symbol != "" && strings.EqualFold(p.Symbol, symbol)
+		if name != "" && symbol != "" {
+			same = same || ingestion.AssetNameKey(p.Name) == ingestion.AssetNameKey(name)
+		}
+		if !same {
+			continue
+		}
+		if found != nil && found.Symbol != p.Symbol {
+			return nil
+		}
+		found = p
+	}
+	return found
+}
+
+// dropSharedReferences leaves a reference only where it can identify an entry.
+// A grant number, or the number of an event with several rows, does not.
+func dropSharedReferences(rows []ingestion.ParsedRow) {
+	content := func(r ingestion.ParsedRow) string {
+		return fmt.Sprint(r.Date, r.Symbol, r.Amount, r.Cash)
+	}
+	first, shared := map[string]string{}, map[string]bool{}
+	for _, r := range rows {
+		if printed, seen := first[r.Reference]; !seen {
+			first[r.Reference] = content(r)
+		} else if printed != content(r) {
+			shared[r.Reference] = true
+		}
+	}
+	for i := range rows {
+		if shared[rows[i].Reference] {
+			rows[i].Reference = ""
+		}
+	}
 }
 
 func pageSourceLines(pg ingestion.PDFPage) []string {
@@ -370,7 +465,7 @@ func amountAgainstRow(token lineAmount, rowAmount decimal.Decimal) (strong, weak
 	return false, false, true
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, addIssue func(code, message string, page int)) {
+func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, notes *rowNotes) {
 	type candidate struct {
 		index   int
 		end     int
@@ -485,23 +580,19 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 					continue
 				}
 				occupied[i] = true
-				addIssue("source_unverified",
-					fmt.Sprintf("Line %d could not be verified against a dated source line on page %d.", r.Line, r.Page), r.Page)
+				notes.add(r, "source_unverified", "could not be verified against a dated source line")
 				return
 			}
 		}
 		if anyOpposite {
-			addIssue("source_mismatch",
-				fmt.Sprintf("Line %d amount direction does not match the source line on page %d.", r.Line, r.Page), r.Page)
+			notes.add(r, "source_mismatch", "amount direction does not match the source line")
 			return
 		}
 		if anyAmountFound {
-			addIssue("source_mismatch",
-				fmt.Sprintf("Line %d date, amount and description are not on the same source line on page %d.", r.Line, r.Page), r.Page)
+			notes.add(r, "source_mismatch", "date, amount and description are not on the same source line")
 			return
 		}
-		addIssue("source_mismatch",
-			fmt.Sprintf("Line %d amount was not found on a source line on page %d.", r.Line, r.Page), r.Page)
+		notes.add(r, "source_mismatch", "amount was not found on a source line")
 		return
 	}
 	best := candidates[0]
@@ -511,8 +602,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		}
 	}
 	if best.score == 0 {
-		addIssue("source_mismatch",
-			fmt.Sprintf("Line %d description does not match its source line on page %d.", r.Line, r.Page), r.Page)
+		notes.add(r, "source_mismatch", "description does not match the source line")
 		return
 	}
 	occupied[best.index] = true
@@ -520,9 +610,43 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		occupied[j] = true
 	}
 	if best.weak || best.score == 1 {
-		addIssue("source_unverified",
-			fmt.Sprintf("Line %d needs a source check on page %d.", r.Line, r.Page), r.Page)
+		notes.add(r, "source_unverified", "a source check is needed")
 	}
+}
+
+// rowNotes collects what was noticed about rows, one notice for each reason.
+type rowNotes []rowNote
+
+type rowNote struct {
+	code, reason string
+	lines, pages []int
+}
+
+func (n *rowNotes) add(r *ingestion.ParsedRow, code, reason string) {
+	i := slices.IndexFunc(*n, func(o rowNote) bool { return o.code == code && o.reason == reason })
+	if i < 0 {
+		i = len(*n)
+		*n = append(*n, rowNote{code: code, reason: reason})
+	}
+	note := &(*n)[i]
+	note.lines, note.pages = append(note.lines, r.Line), append(note.pages, r.Page)
+}
+
+func (n rowNotes) issues() []ingestion.StatementIssue {
+	var out []ingestion.StatementIssue
+	for _, note := range n {
+		slices.Sort(note.lines)
+		label, page := "Line", note.pages[0]
+		if len(note.lines) > 1 {
+			label = "Lines"
+		}
+		if slices.ContainsFunc(note.pages, func(p int) bool { return p != page }) {
+			page = 0
+		}
+		lines := strings.Trim(strings.ReplaceAll(fmt.Sprint(note.lines), " ", ", "), "[]")
+		out = append(out, ingestion.StatementIssue{Code: note.code, Message: label + " " + lines + ": " + note.reason + ".", Page: page})
+	}
+	return out
 }
 
 func sortPages(pages []ingestion.StatementPage) {

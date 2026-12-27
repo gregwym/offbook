@@ -92,9 +92,6 @@ type statementPart struct {
 
 func (p statementPart) whole() bool { return p.facts && p.first <= 1 && p.last >= p.pages }
 
-// needs reports whether the request has to show this page to the model.
-func (p statementPart) needs(page int) bool { return p.facts || page >= p.first && page <= p.last }
-
 func (p statementPart) prompt() string {
 	if p.whole() {
 		return extractUserPrompt
@@ -107,7 +104,7 @@ func (p statementPart) prompt() string {
 	if p.facts {
 		rest = `Read every other field, such as statement, summary, balances, doc_totals, positions and closing_balance, from the whole document.`
 	}
-	return fmt.Sprintf(`This statement has %d pages and is read in parts. For this part, "rows" and "pages" cover only %s, and page numbers are those of the whole document. List every transaction on %s and none from another page. %s Output only the JSON object described.`,
+	return fmt.Sprintf(`This statement has %d pages and is read in parts. For this part, "rows" and "pages" cover only %s, and page numbers are those of the whole document. Use the whole document to decide what is one event and where its place is. List every event whose place is on %s and none whose place is on another page. %s Output only the JSON object described.`,
 		p.pages, pages, pages, rest)
 }
 

@@ -1,8 +1,13 @@
 package ingestion
 
 import (
+	"cmp"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // A card or loan prints what is owed, so its running balance grows with every
@@ -33,6 +38,49 @@ func TestCheckTotals_RunningBalance(t *testing.T) {
 			}
 			if tc.wrong != "" && !strings.Contains(notices[0].Message, tc.wrong) {
 				t.Errorf("notice %q", notices[0].Message)
+			}
+		})
+	}
+}
+
+func TestCheckAssets(t *testing.T) {
+	units := func(n int64) *decimal.Decimal { return new(decimal.NewFromInt(n)) }
+	at := time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC)
+	held := func(symbol string, opening *decimal.Decimal, closing int64) ParsedPosition {
+		return ParsedPosition{Symbol: symbol, AssetKind: "equity", Quantity: decimal.NewFromInt(closing), Opening: opening, AsOf: at}
+	}
+	row := func(symbol string, amount int64, cash *decimal.Decimal) ParsedRow {
+		return ParsedRow{Date: at, Symbol: symbol, Amount: decimal.NewFromInt(amount), Cash: cash, Activity: "transfer"}
+	}
+	for _, tc := range []struct {
+		name             string
+		account          string
+		opening, closing string // of the cash
+		positions        []ParsedPosition
+		rows             []ParsedRow
+		want             string
+	}{
+		{"the money of a trade is cash", "brokerage", "100", "20",
+			[]ParsedPosition{held("ACME", units(5), 7)}, []ParsedRow{row("ACME", 2, units(-80))}, "ACME matched 1, cash matched 1"},
+		{"two lots of one asset", "brokerage", "", "",
+			[]ParsedPosition{held("ACME", units(5), 7), held("ACME", units(1), 1)}, []ParsedRow{row("ACME", 2, nil)}, "ACME matched 1"},
+		{"one lot without an opening", "brokerage", "", "",
+			[]ParsedPosition{held("ACME", units(5), 7), held("ACME", nil, 1)}, []ParsedRow{row("ACME", 2, nil)}, "ACME unchecked 1"},
+		{"an asset sold out and not listed", "brokerage", "0", "80", nil, []ParsedRow{row("ACME", -2, units(80))}, "ACME unchecked 1, cash matched 1"},
+		{"a row too few", "brokerage", "", "",
+			[]ParsedPosition{held("ACME", units(5), 8)}, []ParsedRow{row("ACME", 2, nil)}, "ACME different 1"},
+		{"only an account value is printed", "brokerage", "", "900",
+			[]ParsedPosition{held("ACME", units(5), 5)}, []ParsedRow{row("", 10, nil)}, "ACME matched 0, cash unchecked 1"},
+		{"a bank account", "checking", "100", "90", nil, []ParsedRow{row("", -10, nil)}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := &Extraction{Rows: tc.rows, Positions: tc.positions, Statement: &StatementMetadata{AccountType: tc.account, Summary: StatementSummary{Opening: tc.opening, Closing: tc.closing}}}
+			var got []string
+			for _, c := range CheckAssets(ext) {
+				got = append(got, fmt.Sprint(cmp.Or(c.Asset, "cash"), " ", c.State, " ", c.Rows))
+			}
+			if strings.Join(got, ", ") != tc.want {
+				t.Errorf("checks = %v, want %s", got, tc.want)
 			}
 		})
 	}
