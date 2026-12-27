@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ListChecks, Search, SlidersHorizontal, X } from 'lucide-react'
+import { ListChecks, Search, SlidersHorizontal, SquareCheckBig, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { TransactionFilters } from '../../hooks/useTransactionFilters'
 import { transactionCount } from '../../lib/transactionRows'
@@ -13,13 +13,17 @@ import { ModalShell } from '../ModalShell'
 // TransactionFilterBar narrows the list: the search and one chip for each
 // filter in use. The other fields open on request. `scoped` is a list of one
 // account or asset.
-export function TransactionFilterBar({ filters, scoped, total, accounts, categories, tags }: {
+export function TransactionFilterBar({ filters, scoped, total, accounts, categories, tags, canSelect, selecting, onToggleSelecting }: {
   filters: TransactionFilters
   scoped: boolean
   total: number
   accounts: Account[]
   categories: Category[]
   tags: TagCount[]
+  // Offered only when a row on this page can be changed in bulk.
+  canSelect: boolean
+  selecting: boolean
+  onToggleSelecting: () => void
 }) {
   const [open, setOpen] = useState(false)
   const { chips, tag } = filters
@@ -42,6 +46,12 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
         </button>
         {!scoped && (
           <Link to="/rules" className="btn min-h-10.75" aria-label="Rules"><ListChecks size={16} /><span className="max-md:hidden">Rules</span></Link>
+        )}
+        {canSelect && (
+          <button type="button" onClick={onToggleSelecting} aria-pressed={selecting} className={`btn min-h-10.75 shrink-0 ${selecting ? 'btn-tint' : ''}`}>
+            {selecting ? <X size={16} aria-hidden="true" /> : <SquareCheckBig size={16} aria-hidden="true" />}
+            <span>{selecting ? 'Cancel' : 'Select'}</span>
+          </button>
         )}
       </div>
 

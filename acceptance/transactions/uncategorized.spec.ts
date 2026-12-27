@@ -19,6 +19,7 @@ test('Organize counts what has no category and follows every change', async ({ p
   await chooseCategory(page, 'Category for Open Coffee', 'Groceries')
   await expect(organize(' · 2')).toBeVisible()
 
+  await page.getByRole('button', { name: 'Select', exact: true }).click()
   await page.getByLabel('Select Open Grocer').check()
   await page.getByLabel('Select Open Fuel').check()
   await chooseCategory(page.getByRole('region', { name: 'Bulk actions' }), 'Set category for selected', 'Shopping')

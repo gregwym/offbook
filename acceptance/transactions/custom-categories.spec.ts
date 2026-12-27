@@ -63,6 +63,7 @@ test.describe('custom categories', () => {
     await page.goto('/transactions')
     await page.getByLabel('Search').fill('Catcafe')
     await expect(page.getByText('Catcafe Latte').filter({ visible: true }).first()).toBeVisible()
+    await page.getByRole('button', { name: 'Select', exact: true }).click()
     await page.getByLabel('Select all transactions on this page').check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
     await chooseCategory(bar, 'Set category for selected', 'Food & Dining / ' + coffee, coffee)

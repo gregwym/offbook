@@ -31,7 +31,8 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   showFullPath?: boolean
   // The Review table uses a smaller control without changing other pickers.
   compact?: boolean
-  // `row` is a category in a list: its color and name, without a frame.
+  // `row` is a category in a list: its readable name, without a field frame.
+  // The row's left strip carries the color.
   look?: 'field' | 'row'
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
@@ -91,12 +92,14 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   return <div className="min-w-0 w-full max-w-full">
     <button type="button" aria-label={label} aria-haspopup="listbox" aria-expanded={anchor != null} disabled={disabled}
       title={shown} onClick={(e) => anchor ? setAnchor(null) : show(e.currentTarget)}
-      className={'group flex w-full min-w-0 max-w-full items-center gap-2 text-left disabled:text-sub ' +
-        (row ? 'min-h-8 rounded-md px-2 -ml-2 text-body hover:bg-muted pointer-coarse:min-h-9'
-          : 'rounded-md border border-stroke bg-surface text-ink hover:border-accent/45 disabled:bg-muted ' + (compact ? 'min-h-9 px-2.5 py-1 text-[0.8125rem]' : 'min-h-10.75 px-3 text-base md:text-sm'))}>
-      {row ? <span className="dot" style={{ background: current?.category.color || undefined }} />
-        : !compact && current && <CategoryIcon category={current.category} size={24} />}
-      <span className={'min-w-0 truncate ' + (row ? '' : 'flex-1')}>{row ? current?.category.name ?? shown : shown}</span>
+      className={'group min-w-0 max-w-full items-center gap-2 text-left disabled:text-sub ' +
+        (row ? 'inline-flex min-h-8 rounded-md px-1 -ml-1 text-body hover:bg-muted pointer-coarse:min-h-9'
+          : 'flex w-full rounded-md border border-stroke bg-surface text-ink hover:border-accent/45 disabled:bg-muted ' + (compact ? 'min-h-9 px-2.5 py-1 text-[0.8125rem]' : 'min-h-10.75 px-3 text-base md:text-sm'))}>
+      {row ? <span className="min-w-0 truncate">{current?.category.name ?? shown}</span>
+        : <>
+          {!compact && current && <CategoryIcon category={current.category} size={24} />}
+          <span className="min-w-0 flex-1 truncate">{shown}</span>
+        </>}
       <ChevronDown size={15} aria-hidden="true" className={'shrink-0 text-soft ' + (row ? 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100' : '')} />
     </button>
     {anchor && <Floating anchor={anchor} matchWidth onAway={() => setAnchor(null)} onKeyDown={key} className="flex flex-col overflow-hidden">

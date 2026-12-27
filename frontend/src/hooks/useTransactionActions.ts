@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useStore } from 'zustand'
 import { transactionCount } from '../lib/transactionRows'
 import type { TransactionsStore } from '../store/transactionsStore'
@@ -9,9 +9,10 @@ export type TransactionActions = ReturnType<typeof useTransactionActions>
 type Outcome = { message: string; undo?: () => Promise<void> }
 
 // useTransactionActions edits the selected rows of the list together. It keeps
-// the selection and the last outcome with its undo. A failure is shown by the
-// store, and an undo that failed can be tried again.
-export function useTransactionActions(store: TransactionsStore) {
+// the selection and the last outcome with its undo. A successful edit leaves
+// selection mode through `onEditDone`. A failure is shown by the store, and an
+// undo that failed can be tried again.
+export function useTransactionActions(store: TransactionsStore, onEditDone?: () => void) {
   const { bulkEdit, undo } = useStore(store)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [outcome, setOutcome] = useState<Outcome | null>(null)
@@ -42,6 +43,7 @@ export function useTransactionActions(store: TransactionsStore) {
     await run(async () => {
       const { updated, skipped_split: split, receipt_id: receiptID } = await bulkEdit(ids, action)
       setSelected(new Set())
+      onEditDone?.()
       const note = split > 0 ? ` ${split} split transaction${split === 1 ? '' : 's'} skipped: set ${split === 1 ? 'its' : 'their'} category on the split lines.` : ''
       return !receiptID
         ? { message: `Nothing to change: the selection already matches.${note}` }
@@ -49,13 +51,15 @@ export function useTransactionActions(store: TransactionsStore) {
     })
   }
 
+  const select = useCallback((ids: number[]) => setSelected(new Set(ids)), [])
+  const toggle = useCallback((id: number) => setSelected((prev) => {
+    const next = new Set(prev)
+    if (!next.delete(id)) next.add(id)
+    return next
+  }), [])
+
   return {
-    selected, select: (ids: number[]) => setSelected(new Set(ids)),
-    toggle: (id: number) => setSelected((prev) => {
-      const next = new Set(prev)
-      if (!next.delete(id)) next.add(id)
-      return next
-    }),
+    selected, select, toggle,
     busy, edit,
     outcome, dismiss: () => setOutcome(null),
   }

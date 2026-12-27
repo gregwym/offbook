@@ -4,11 +4,11 @@ import type { Account } from '../../types/account'
 import type { Asset } from '../../types/asset'
 import type { Category } from '../../types/category'
 import type { Transaction } from '../../types/transaction'
-import { CategoryIcon } from '../CategoryIcon'
+import { categoryStripStyle } from '../../lib/categoryColor'
 import { CategoryPicker } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
 import { RowLink } from '../RowLink'
-import { ROW, UNDER_NAME } from './TransactionTable'
+import { PLACE, ROW } from './rowLayout'
 
 type RowProps = {
   tx: Transaction
@@ -16,6 +16,7 @@ type RowProps = {
   account?: Account
   // false when the list is filtered to this one account (#675).
   showAccount: boolean
+  selecting: boolean
   asset?: Asset
   categories: Category[]
   category?: Category
@@ -31,11 +32,13 @@ type RowProps = {
 
 // TransactionRow shows one transaction and the two edits made most often: its
 // category and its selection. Everything else is in the drawer it opens.
-export function TransactionRow({ tx, focused, account, showAccount, asset, categories, category, selected, onSelect, onCategoryChange, onNewCategory, onSplit, onTagClick, onOpen }: RowProps) {
+export function TransactionRow({ tx, focused, account, showAccount, selecting, asset, categories, category, selected, onSelect, onCategoryChange, onNewCategory, onSplit, onTagClick, onOpen }: RowProps) {
   const view = transactionView({ tx, account, asset, category })
   const { label, hidden } = view
   const accountName = account?.name ?? `#${tx.account_id}`
   const note = tx.notes?.trim()
+  const selectable = tx.kind === 'flow' || tx.kind === undefined
+  const place = selecting ? 1 : 0
   return (
     <div
       role="row"
@@ -43,16 +46,24 @@ export function TransactionRow({ tx, focused, account, showAccount, asset, categ
       data-focused={focused ? 'true' : undefined}
       className={`relative border-b border-line py-2.5 last:border-b-0 hover:bg-canvas ${ROW} ${selected || focused ? 'bg-tint' : ''} ${focused ? 'ring-2 ring-accent ring-inset' : ''}`}
     >
-      <span role="cell" className="relative z-1 flex w-4 @max-2xl:col-start-1 @max-2xl:row-start-1">
-        {tx.kind === 'flow' && <input type="checkbox" aria-label={`Select ${label}`} checked={selected} onChange={onSelect} />}
-      </span>
-      <div role="cell" className={`flex min-w-0 items-center gap-3 @max-2xl:col-start-2 @max-2xl:row-start-1 ${hidden ? 'opacity-60' : ''}`}>
-        <span className="@max-2xl:hidden"><CategoryIcon category={category} size={36} /></span>
+      <span aria-hidden="true" className="category-strip" style={categoryStripStyle(view.splits > 0 ? null : category?.color)} />
+      {selecting && (
+        <span role="cell" className="relative z-1 flex w-4 @max-2xl:col-start-1 @max-2xl:row-start-1">
+          <input
+            type="checkbox"
+            aria-label={`Select ${label}`}
+            checked={selectable ? selected : false}
+            disabled={!selectable}
+            onChange={selectable ? onSelect : undefined}
+          />
+        </span>
+      )}
+      <div role="cell" className={`flex min-w-0 items-center gap-3 ${PLACE.name[place]} ${hidden ? 'opacity-60' : ''}`}>
         <div className="min-w-0 flex-1">
           <div className="truncate font-semibold text-ink">{view.name}</div>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-sub">
             <DateDisplay value={tx.transaction_date} />
-            {showAccount && <span className="hidden @2xl:inline @4xl:hidden">· {accountName}</span>}
+            {showAccount && <span className="inline min-w-0 wrap-anywhere @4xl:hidden" title={accountName}>· {accountName}</span>}
             {view.flags.map((flag) => <span key={flag.text} className={`badge ${flag.look}`}>{flag.text}</span>)}
             {note && <span className="inline-flex text-warn" title={note}><StickyNote size={13} aria-hidden="true" /><span className="sr-only">Note: {note}</span></span>}
             {(tx.tags ?? []).map((name) => (
@@ -72,7 +83,7 @@ export function TransactionRow({ tx, focused, account, showAccount, asset, categ
           {view.restored && <div className="mt-0.5 text-xs text-warn">{view.restored}</div>}
         </div>
       </div>
-      <div role="cell" className={`relative z-1 min-w-0 has-[[role=listbox]]:z-20 ${UNDER_NAME}`}>
+      <div role="cell" className={`relative z-1 min-w-0 has-[[role=listbox]]:z-20 ${PLACE.category[place]}`}>
         {view.splits > 0 ? (
           <button
             type="button"
@@ -95,10 +106,10 @@ export function TransactionRow({ tx, focused, account, showAccount, asset, categ
           />
         )}
       </div>
-      {showAccount && <span role="cell" className="hidden truncate text-sub @4xl:block">{accountName}</span>}
-      <span role="cell" className={`text-right font-semibold @max-2xl:col-start-3 @max-2xl:row-start-1 ${hidden ? 'opacity-60' : ''}`}>{view.amount}</span>
+      {showAccount && <span role="cell" title={accountName} className="hidden truncate text-sub @4xl:block">{accountName}</span>}
+      <span role="cell" className={`text-right font-semibold ${PLACE.amount[place]} ${hidden ? 'opacity-60' : ''}`}>{view.amount}</span>
       {/* The press area is the whole row; the category, the tags and the checkbox lie above it. */}
-      <span role="cell" className="flex justify-end @max-2xl:-ml-2 @max-2xl:-mr-1.5 @max-2xl:w-6 @max-2xl:col-start-4 @max-2xl:row-start-1">
+      <span role="cell" className={`flex justify-end @max-2xl:-ml-2 @max-2xl:-mr-1.5 @max-2xl:w-6 ${PLACE.details[place]}`}>
         <RowLink wide onOpen={onOpen} label={`Open ${label}`} />
       </span>
     </div>

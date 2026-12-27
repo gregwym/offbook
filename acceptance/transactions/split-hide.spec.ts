@@ -98,6 +98,7 @@ test.describe('split and hide journey', () => {
     await expect(drawer.getByRole('button', { name: 'Hide QASPLIT One-off gadget', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     // Bulk Hide skips the transfer leg: selecting only it offers no Hide.
+    await page.getByRole('button', { name: 'Select', exact: true }).click()
     await page.getByRole('checkbox', { name: 'Select QASPLIT Move to savings' }).locator('visible=true').check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
     await expect(bar).toBeVisible()

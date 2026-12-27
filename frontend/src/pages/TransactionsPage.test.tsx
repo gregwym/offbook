@@ -525,6 +525,10 @@ function openRow(label: string) {
   return screen.getByRole('dialog', { name: `Transaction ${label}` })
 }
 
+function startSelecting() {
+  fireEvent.click(screen.getByRole('button', { name: 'Select', }))
+}
+
 describe('TransactionsPage bulk edit (#567)', () => {
   beforeEach(() => {
     resetStores()
@@ -569,6 +573,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     renderPage(<TransactionsPage />)
     await screen.findAllByText('Shop 1')
 
+    startSelecting()
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
     fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
@@ -590,6 +595,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     server.use(http.post(`${API}/changes/:id/undo`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 }), { once: true }))
     renderPage(<TransactionsPage />)
     await screen.findAllByText('Shop 1')
+    startSelecting()
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
     fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
@@ -609,6 +615,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     renderPage(<TransactionsPage />)
     await screen.findAllByText('Shop 1')
 
+    startSelecting()
     fireEvent.click(screen.getAllByRole('checkbox', { name: /select shop 2/i })[0])
     let bar = screen.getByRole('region', { name: 'Bulk actions' })
     expect(within(bar).queryByRole('button', { name: /unhide/i })).not.toBeInTheDocument()
@@ -616,6 +623,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     expect(await screen.findByText('1 transaction hidden from spending and budgets.')).toBeInTheDocument()
     expect(bodies[0]).toEqual({ ids: [2], hidden: true })
 
+    startSelecting()
     fireEvent.click(screen.getAllByRole('checkbox', { name: /select shop 2/i })[0])
     bar = screen.getByRole('region', { name: 'Bulk actions' })
     expect(within(bar).queryByRole('button', { name: /^hide$/i })).not.toBeInTheDocument()
@@ -634,6 +642,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     renderPage(<TransactionsPage />)
     await screen.findAllByText('Shop 1')
 
+    startSelecting()
     fireEvent.click(screen.getAllByRole('checkbox', { name: /select shop 1/i })[0])
     let bar = screen.getByRole('region', { name: 'Bulk actions' })
     expect(within(bar).queryByRole('button', { name: /^hide$/i })).not.toBeInTheDocument()
@@ -651,6 +660,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     server.use(http.post(`${API}/transactions/bulk-edit`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })))
     renderPage(<TransactionsPage />)
     await screen.findAllByText('Shop 1')
+    startSelecting()
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: /^hide$/i }))
     await waitFor(() => expect(document.querySelector('.note-error')).not.toBeNull())
@@ -1067,6 +1077,7 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
 
   it('a bulk edit that empties page 2 steps back to a real page', async () => {
     await openPage2({ category_id: null })
+    startSelecting()
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Set category for selected' }))
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Groceries' }))

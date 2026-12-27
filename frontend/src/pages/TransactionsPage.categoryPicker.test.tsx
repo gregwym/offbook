@@ -16,6 +16,10 @@ const RECONCILIATION = { ...fx.categoryGroceries, id: 40, name: 'Reconciliation'
 const PETS = { ...fx.categoryGroceries, id: 77, name: 'Pets', slug: 'pets', is_system: false, user_id: 1, parent_id: null }
 const nested = [FOOD, FOOD_COFFEE, DRINKS, DRINKS_COFFEE, TRAVEL]
 
+function startSelecting() {
+  fireEvent.click(screen.getByRole('button', { name: 'Select', }))
+}
+
 function optionsFor(name: string) {
   return within(screen.getByRole('listbox', { name })).getAllByRole('option')
 }
@@ -191,6 +195,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
     )
     renderPage(<TransactionsPage />)
     await screen.findByText('Shop 1')
+    startSelecting()
     fireEvent.click(screen.getAllByLabelText(/select shop 1/i)[0])
     fireEvent.click(screen.getAllByLabelText(/select shop 2/i)[0])
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
@@ -207,6 +212,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
     expect(edits[0]).toEqual({ ids: [1, 2], category_id: 21 })
     expect(rows[2].category_id).toBeNull()
 
+    startSelecting()
     fireEvent.click(screen.getAllByLabelText(/select shop 1/i)[0])
     fireEvent.click(screen.getAllByLabelText(/select shop 2/i)[0])
     fireEvent.click(screen.getAllByLabelText(/select shop 3/i)[0])
@@ -255,6 +261,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
     )
     renderPage(<TransactionsPage />)
     await screen.findByText('Shop 1')
+    startSelecting()
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
     fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
@@ -282,6 +289,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
     )
     renderPage(<TransactionsPage />)
     await screen.findByText('SHOP 1')
+    startSelecting()
     fireEvent.click(screen.getAllByLabelText(/select shop 1/i)[0])
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
     const trigger = within(bar).getByRole('button', { name: 'Set category for selected' })
@@ -299,6 +307,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
       await failGate
       return HttpResponse.json({ error: 'boom', code: 'BROKEN' }, { status: 500 })
     }))
+    startSelecting()
     fireEvent.click(screen.getAllByLabelText(/select shop 2/i)[0])
     const barFail = screen.getByRole('region', { name: 'Bulk actions' })
     fireEvent.click(within(barFail).getByRole('button', { name: 'Set category for selected' }))
