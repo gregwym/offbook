@@ -740,6 +740,9 @@ func TestReportsSummary_Validation(t *testing.T) {
 		{From: from, To: to, Every: service.EveryMonth, GroupBy: "tag"},
 		{From: to, To: from, Every: service.EveryMonth},
 		{From: from, To: from, Every: service.EveryDay},
+		{From: time.Time{}, To: to, Every: service.EveryMonth},
+		{From: from, To: time.Time{}, Every: service.EveryMonth},
+		{From: time.Time{}, To: time.Time{}, Every: service.EveryDay},
 	}
 	for _, q := range bad {
 		_, err := dash.ReportsSummary(ctx, book, q)
@@ -830,6 +833,45 @@ func TestReportsSummary_ThreeYearsByDayKeepsRangeAndGranularity(t *testing.T) {
 		t.Errorf("Insights CashFlow accepted %d day buckets, want its existing cap kept", days)
 	} else if _, ok := errors.AsType[*service.InputError](err); !ok {
 		t.Errorf("Insights CashFlow err = %v, want InputError", err)
+	}
+}
+
+// TestReportsSummary_RefusesUnboundedSpans keeps a single summary within a
+// bounded number of buckets: a forged or malformed wide range is rejected
+// before any bucket is allocated, while a long All time range at a readable
+// interval (quarterly) is still served.
+func TestReportsSummary_RefusesUnboundedSpans(t *testing.T) {
+	dash, userID, _, _ := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	to := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	from := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	// A missing from date must never stand for the year 1.
+	for _, q := range []service.ReportQuery{
+		{From: time.Time{}, To: to, Every: service.EveryQuarter},
+		{From: from, To: time.Time{}, Every: service.EveryQuarter},
+		{From: time.Time{}, To: time.Time{}, Every: service.EveryQuarter},
+		{From: time.Time{}, To: to, Every: service.EveryDay},
+	} {
+		if _, err := dash.ReportsSummary(ctx, book, q); err == nil {
+			t.Errorf("query %+v: accepted, want InputError", q)
+		} else if _, ok := errors.AsType[*service.InputError](err); !ok {
+			t.Errorf("query %+v: err = %v, want InputError", q, err)
+		}
+	}
+	// 27 years by day is far above the Reports bucket bound; a legitimate
+	// long All time range uses quarterly steps and stays well inside it.
+	if _, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryDay}); err == nil {
+		t.Errorf("27 years by day: accepted, want InputError")
+	} else if _, ok := errors.AsType[*service.InputError](err); !ok {
+		t.Errorf("27 years by day: err = %v, want InputError", err)
+	}
+	long, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryQuarter})
+	if err != nil {
+		t.Fatalf("All time quarterly: %v", err)
+	}
+	if long.From != "2000-01-01" || long.To != "2026-12-28" || long.Every != service.EveryQuarter || len(long.Trend) == 0 {
+		t.Errorf("All time quarterly header = %s..%s every %s buckets %d", long.From, long.To, long.Every, len(long.Trend))
 	}
 }
 

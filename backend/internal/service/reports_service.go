@@ -164,11 +164,18 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		}
 	}
 
+	if q.From.IsZero() || q.To.IsZero() {
+		return nil, NewInputError("from and to are required")
+	}
 	from, to := utcDay(q.From), utcDay(q.To)
+	if !from.Before(to) {
+		return nil, NewInputError("from must be before to")
+	}
 	span := Span{From: from, To: to, Every: every}
 	// Reports keeps the days and interval the person chose even when that
-	// makes more buckets than the Insights charts allow (e.g. 3Y by day).
-	steps, err := span.allSteps()
+	// makes more buckets than the Insights charts allow (e.g. 3Y by day),
+	// within maxReportSteps so a forged wide span cannot exhaust memory.
+	steps, err := span.reportSteps()
 	if err != nil {
 		return nil, err
 	}
@@ -470,11 +477,16 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	if q.Offset < 0 {
 		return nil, NewInputError("offset must be non-negative")
 	}
+	if q.From.IsZero() || q.To.IsZero() {
+		return nil, NewInputError("from and to are required")
+	}
 	from, to := utcDay(q.From), utcDay(q.To)
 	if !from.Before(to) {
 		return nil, NewInputError("from must be before to")
 	}
-	selection, err := parseReportSelection(groupBy, strings.TrimSpace(q.GroupKey))
+	// GroupKey is not trimmed: a legacy merchant name may end with a space,
+	// and its summary group key must select that exact merchant.
+	selection, err := parseReportSelection(groupBy, q.GroupKey)
 	if err != nil {
 		return nil, err
 	}

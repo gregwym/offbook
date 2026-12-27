@@ -495,6 +495,9 @@ func TestReportsTransactions_Validation(t *testing.T) {
 		{From: from, To: to, Direction: service.ReportSpending, GroupBy: service.ReportByAccount, GroupKey: "account:x"},
 		{From: to, To: from, Direction: service.ReportSpending},
 		{From: from, To: from, Direction: service.ReportSpending},
+		{From: time.Time{}, To: to, Direction: service.ReportSpending},
+		{From: from, To: time.Time{}, Direction: service.ReportSpending},
+		{From: time.Time{}, To: time.Time{}, Direction: service.ReportSpending},
 		{From: from, To: to, Direction: service.ReportSpending, Offset: -1},
 	}
 	for _, q := range bad {
@@ -530,6 +533,47 @@ func TestReportsTransactions_Validation(t *testing.T) {
 		if !errors.Is(err, service.ErrSharedReportDetail) {
 			t.Errorf("shared detail %+v: err = %v, want ErrSharedReportDetail", q, err)
 		}
+	}
+}
+
+// TestReportsTransactions_MerchantGroupKeyKeepsTrailingSpace checks that a
+// merchant name stored with a trailing space round-trips through its summary
+// group key unchanged, so that group's detail matches its summary amount.
+func TestReportsTransactions_MerchantGroupKeyKeepsTrailingSpace(t *testing.T) {
+	dash, userID, checkingID, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	groceries := reportCategory(t, g, "Space Groceries", "space-groceries", "#6599ed")
+	from, to := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	merchant := "Space Shop "
+	reportTxn(t, g, &model.Transaction{UserID: userID, AccountID: checkingID, CategoryID: &groceries.ID,
+		MerchantName: &merchant, Amount: decimal.RequireFromString("-120"),
+		TransactionDate: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)})
+
+	sum, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth, GroupBy: service.ReportByMerchant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "merchant:" + merchant
+	group := reportSummaryGroup(t, sum, key)
+	wantAmount(t, "trailing-space merchant summary", group.Spending, "120")
+
+	rows, first, total := collectReportTransactions(t, dash, book, service.ReportDetailQuery{
+		From: from, To: to, Direction: service.ReportSpending, GroupBy: service.ReportByMerchant, GroupKey: key,
+	}, 10)
+	if first.Total != 1 || len(rows) != 1 || rows[0].Merchant != merchant {
+		t.Fatalf("trailing-space merchant detail = %+v (total %d)", rows, first.Total)
+	}
+	wantAmount(t, "trailing-space detail amount vs summary", total.String(), group.Spending)
+
+	trimmed, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{
+		From: from, To: to, Direction: service.ReportSpending, GroupBy: service.ReportByMerchant, GroupKey: "merchant:Space Shop",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trimmed.Total != 0 || len(trimmed.Data) != 0 {
+		t.Errorf("trimmed merchant key = %+v, want no match for the distinct name without its space", trimmed)
 	}
 }
 

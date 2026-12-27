@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -37,7 +38,7 @@ func (h *ReportsHandler) Summary(c *gin.Context) {
 	if !ok {
 		return
 	}
-	from, to, ok := readFromToParams(c)
+	from, to, ok := readReportRange(c)
 	if !ok {
 		return
 	}
@@ -79,7 +80,7 @@ func (h *ReportsHandler) Transactions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	from, to, ok := readFromToParams(c)
+	from, to, ok := readReportRange(c)
 	if !ok {
 		return
 	}
@@ -104,6 +105,26 @@ func (h *ReportsHandler) Transactions(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, details)
+}
+
+// readReportRange reads the required [from, to) day range of a report. Unlike
+// the dashboard's readFromToParams, both days must be present: a missing day
+// must never stand for the zero time or the year 1. The order is refused here
+// as well as in the service so no report work starts on an empty range.
+func readReportRange(c *gin.Context) (from, to time.Time, ok bool) {
+	from, to, ok = readFromToParams(c)
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	if from.IsZero() || to.IsZero() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "from and to are required as YYYY-MM-DD", "code": "INVALID_REQUEST"})
+		return time.Time{}, time.Time{}, false
+	}
+	if !from.Before(to) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "from must be before to", "code": "INVALID_REQUEST"})
+		return time.Time{}, time.Time{}, false
+	}
+	return from, to, true
 }
 
 // readReportFilter reads the filter query params shared by the summary and

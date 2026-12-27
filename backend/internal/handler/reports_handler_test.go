@@ -27,11 +27,14 @@ func TestReports_InvalidRequestsAreRejected(t *testing.T) {
 	const span = "from=2026-05-01&to=2026-06-01&interval=month"
 	cases := []struct{ name, path, code string }{
 		{"summary missing days", "/reports/summary?interval=month", "INVALID_REQUEST"},
+		{"summary missing from", "/reports/summary?to=2026-06-01&interval=month", "INVALID_REQUEST"},
+		{"summary missing to", "/reports/summary?from=2026-05-01&interval=month", "INVALID_REQUEST"},
 		{"summary malformed from", "/reports/summary?from=2026-13-01&to=2026-06-01&interval=month", "INVALID_REQUEST"},
 		{"summary malformed to", "/reports/summary?from=2026-05-01&to=nope&interval=month", "INVALID_REQUEST"},
 		{"summary ends first", "/reports/summary?from=2026-06-01&to=2026-05-01&interval=month", "INVALID_REQUEST"},
 		{"summary missing interval", "/reports/summary?from=2026-05-01&to=2026-06-01", "INVALID_REQUEST"},
 		{"summary bad interval", "/reports/summary?from=2026-05-01&to=2026-06-01&interval=hour", "INVALID_REQUEST"},
+		{"summary oversized day span", "/reports/summary?from=2000-01-01&to=2035-01-01&interval=day", "INVALID_REQUEST"},
 		{"summary bad group", "/reports/summary?" + span + "&group_by=tag", "INVALID_REQUEST"},
 		{"summary bad account id", "/reports/summary?" + span + "&account_id=all", "INVALID_REQUEST"},
 		{"summary zero account id", "/reports/summary?" + span + "&account_id=0", "INVALID_REQUEST"},
@@ -42,6 +45,8 @@ func TestReports_InvalidRequestsAreRejected(t *testing.T) {
 		{"options no household", "/reports/options?scope=household", "NO_HOUSEHOLD"},
 		{"transactions bad scope", "/reports/transactions?" + span + "&direction=spending&scope=everyone", "INVALID_SCOPE"},
 		{"transactions missing direction", "/reports/transactions?" + span, "INVALID_REQUEST"},
+		{"transactions missing from", "/reports/transactions?to=2026-06-01&direction=spending", "INVALID_REQUEST"},
+		{"transactions missing to", "/reports/transactions?from=2026-05-01&direction=spending", "INVALID_REQUEST"},
 		{"transactions bad direction", "/reports/transactions?" + span + "&direction=all", "INVALID_REQUEST"},
 		{"transactions bad group", "/reports/transactions?" + span + "&direction=spending&group_by=tag", "INVALID_REQUEST"},
 		{"transactions bad group key", "/reports/transactions?" + span + "&direction=spending&group_key=account:1", "INVALID_REQUEST"},

@@ -15,6 +15,12 @@ const (
 // maxSteps keeps a report over time readable and its cost bounded.
 const maxSteps = 500
 
+// maxReportSteps bounds the buckets one Reports summary may build. It stays
+// above the 3Y range switched by hand to Day (about 1,100 days) and a long
+// All time range at its readable quarterly steps, while refusing a forged or
+// malformed wide range before any bucket is allocated.
+const maxReportSteps = 4000
+
 // Span is the days [From, To) a report covers, in steps of a day, a week that
 // starts on Sunday, a calendar month or a calendar quarter.
 type Span struct {
@@ -44,9 +50,9 @@ func utcDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
 
 func (p Span) steps() ([]step, error) { return p.bucketSteps(maxSteps) }
 
-// allSteps is steps without the maxSteps cap, for a report that keeps the
-// days and interval the person chose however many buckets that makes.
-func (p Span) allSteps() ([]step, error) { return p.bucketSteps(0) }
+// reportSteps is steps with the Reports cap, for a report that keeps the days
+// and interval the person chose (e.g. 3Y by day) within a bounded cost.
+func (p Span) reportSteps() ([]step, error) { return p.bucketSteps(maxReportSteps) }
 
 // bucketSteps splits the span in steps of Every. A positive limit rejects a
 // span that makes more steps than that; zero keeps every step.
