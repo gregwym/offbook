@@ -464,8 +464,8 @@ func (s *DashboardService) joins(ctx context.Context, openings []repository.Open
 		for i, held := range positions {
 			for _, h := range held {
 				if n, ok := late[quote{account, h.AssetID, dates[i]}]; ok && !h.BalanceUnconfirmed {
-					out[n].Quantity = h.Quantity
-					out[n].value.Decimal = out[n].value.Decimal.Mul(h.Quantity)
+					out[n].Quantity = h.CountedQuantityValue()
+					out[n].value.Decimal = out[n].value.Decimal.Mul(out[n].Quantity)
 				}
 			}
 		}

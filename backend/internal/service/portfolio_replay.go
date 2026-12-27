@@ -297,6 +297,9 @@ func (r *replay) run() replayed {
 		for _, e := range today {
 			partner, isTrade := tradePartner(e, today)
 			switch {
+			case e.ID == 0 && r.tracked(holdingKey{e.AccountID, e.AssetID}):
+				// The bank's total has awards that the ledger has not. The
+				// owned part of the difference is counted below.
 			case !isTrade:
 				r.single(e, day, at, record, out.income)
 			case e.ID < partner.ID: // Each trade once.

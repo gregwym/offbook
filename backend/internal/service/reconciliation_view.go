@@ -482,12 +482,10 @@ func (s *ReconciliationService) addHoldingReports(ctx context.Context, account *
 type reportedVesting struct {
 	timeline repository.VestingTimeline
 	kinds    map[int64]string
-	// entries are the openings and adjustments that came from a report.
-	entries map[repository.VestingKey][]repository.EntryFromReport
 }
 
 func loadReportedVesting(ctx context.Context, db *gorm.DB, accounts repository.AccountSet) (reportedVesting, error) {
-	v := reportedVesting{kinds: map[int64]string{}, entries: map[repository.VestingKey][]repository.EntryFromReport{}}
+	v := reportedVesting{kinds: map[int64]string{}}
 	timeline, err := repository.LoadVestingTimeline(ctx, db, accounts)
 	if err != nil {
 		return v, fmt.Errorf("vesting: %w", err)
@@ -503,20 +501,16 @@ func loadReportedVesting(ctx context.Context, db *gorm.DB, accounts repository.A
 	for _, a := range assets {
 		v.kinds[a.ID] = a.Kind
 	}
-	entries, err := repository.EntriesFromReports(ctx, db, accounts)
-	if err != nil {
-		return v, fmt.Errorf("entries from reports: %w", err)
-	}
-	for _, e := range entries {
-		key := repository.VestingKey{AccountID: e.AccountID, AssetID: e.AssetID}
-		v.entries[key] = append(v.entries[key], e)
-	}
 	return v, nil
 }
 
+func (v reportedVesting) stockPlan(accountID, assetID int64) bool {
+	return v.timeline.StockPlan[accountID] && v.kinds[assetID] == model.AssetKindEquity
+}
+
 func (v reportedVesting) split(accountID, assetID int64, quantity decimal.Decimal, at time.Time) repository.VestingSplit {
-	stockPlan := v.timeline.StockPlan[accountID] && v.kinds[assetID] == model.AssetKindEquity
-	return v.timeline.Split(quantity, accountID, assetID, stockPlan, at, false)
+	records := v.timeline.Records[repository.VestingKey{AccountID: accountID, AssetID: assetID}]
+	return repository.ApplyVesting(quantity, v.stockPlan(accountID, assetID), records, at)
 }
 
 func trackedVesting(split repository.VestingSplit) *HoldingVestingSummary {
@@ -524,32 +518,6 @@ func trackedVesting(split repository.VestingSplit) *HoldingVestingSummary {
 		return nil
 	}
 	return summaryFromSplit(split)
-}
-
-// awardsInLedger is how many units that are not owned the ledger still holds at
-// an instant. Only an opening or adjustment from a report that includes awards
-// puts them there. They leave as they vest, so there are never more of them
-// than any report since then has shown.
-func (v reportedVesting) awardsInLedger(accountID, assetID int64, at time.Time) decimal.Decimal {
-	key := repository.VestingKey{AccountID: accountID, AssetID: assetID}
-	held, records := decimal.Zero, v.timeline.Records[key]
-	vestThrough := func(until time.Time) {
-		for ; len(records) > 0 && !records[0].AsOf.After(until); records = records[1:] {
-			if r := records[0]; r.State == model.VestingComplete && r.Quantity != nil && r.VestedQuantity != nil {
-				held = decimal.Min(held, r.Quantity.Sub(*r.VestedQuantity))
-			}
-		}
-	}
-	for _, e := range v.entries[key] {
-		if e.AsOf.After(at) {
-			break
-		}
-		vestThrough(e.AsOf)
-		split := v.split(accountID, assetID, e.Observed, e.AsOf)
-		held = decimal.Min(e.Observed.Sub(split.CountedQuantity), held.Add(decimal.Max(e.Amount, decimal.Zero)))
-	}
-	vestThrough(at)
-	return held
 }
 
 // ownedDifference is what a report says is owned, with the awards that the
@@ -561,7 +529,8 @@ func (v reportedVesting) ownedDifference(split repository.VestingSplit, accountI
 		return &difference
 	}
 	awards := split.UnvestedQuantity.Add(split.UnknownQuantity)
-	held := decimal.Min(awards, v.awardsInLedger(accountID, assetID, at))
+	held, _ := v.timeline.AwardsInLedger(accountID, assetID, v.stockPlan(accountID, assetID), at)
+	held = decimal.Min(awards, held)
 	if split.Incomplete() {
 		if difference.IsZero() && held.Equal(awards) {
 			return &difference

@@ -3,6 +3,8 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -169,12 +171,12 @@ func TestVestingNetWorth(t *testing.T) {
 		}
 	})
 
-	t.Run("first evidence on an existing connection does not backfill earlier days", func(t *testing.T) {
+	t.Run("a report from before vesting was known stays unknown", func(t *testing.T) {
 		p := newPortfolio(t)
 		stock := stockAsset(t, p.g, "NVEST4")
 		p.prices(stock, on(5, 1), "10", on(5, 2), "10")
-		plan := p.account("Legacy plan", "investment")
-		p.entry(plan, stock, on(5, 1), "100", model.KindOpeningBalance)
+		plan := linkedBrokerage(t, p.g, p.user, "Legacy plan", "legacy-plan")
+		reportedOpening(t, p.g, p.user, plan, stock, "100", on(5, 1), on(5, 1).Add(12*time.Hour), "")
 		p.settle()
 		seedVestComplete(t, p.g, p.user, plan, stock, on(5, 2).Add(12*time.Hour), "100", "40")
 		points, err := p.svc.NetWorth(ctx, repository.PersonalBook(p.user), service.Span{From: on(5, 1), To: on(5, 3), Every: service.EveryDay})
@@ -233,6 +235,167 @@ func TestVestingNetWorth(t *testing.T) {
 			t.Errorf("unpriced vesting = %+v, want 0 incomplete", point)
 		}
 	})
+}
+
+// A day that no vesting report describes counts the units of the ledger, less
+// the awards that a report brought into it. Every report agrees on that.
+func TestOwnedUnitsOfPastDays(t *testing.T) {
+	type entry struct {
+		day    time.Time
+		amount string
+	}
+	connected := on(5, 7).Add(15 * time.Hour)
+	for i, tc := range []struct {
+		name string
+		// opening is what the first bank report wrote, less the entries it
+		// covers. A report without vested says nothing about vesting.
+		opening, reported, vested string
+		opens                     time.Time
+		entries                   []entry
+		// later is what the bank says from May 9 on.
+		later, laterVested string
+		ordinary           bool
+		want               map[string]string
+		partial            []string
+		joined             string
+	}{
+		{
+			// The bank lists its awards in rows of their own, so it wrote no opening.
+			name: "imported history, then the bank", reported: "130", vested: "90",
+			entries: []entry{{on(4, 10), "60"}, {on(4, 20), "50"}, {on(5, 3), "-20"}},
+			want: map[string]string{
+				"2026-04-15": "600", "2026-04-25": "1100", "2026-05-02": "1100", "2026-05-03": "900",
+				"2026-05-06": "900", "2026-05-07": "900", "2026-05-08": "900", "2026-05-14": "900",
+			},
+		},
+		{
+			name: "only the bank's reports", opening: "100", opens: on(5, 7), reported: "100", vested: "40",
+			want:   map[string]string{"2026-05-07": "400", "2026-05-08": "400", "2026-05-14": "400"},
+			joined: "2026-05-07 400",
+		},
+		{
+			name: "an opening with awards that vest later", opening: "90", opens: on(4, 10), reported: "100", vested: "40",
+			entries: []entry{{on(4, 20), "15"}, {on(5, 3), "-5"}, {on(5, 11), "-10"}},
+			later:   "100", laterVested: "70",
+			want: map[string]string{
+				"2026-04-10": "300", "2026-04-25": "450", "2026-05-06": "400", "2026-05-07": "400", "2026-05-08": "400",
+				"2026-05-09": "700", "2026-05-10": "700", "2026-05-11": "600",
+			},
+			joined: "2026-04-10 300",
+		},
+		{
+			name: "a report that does not say what is vested", opening: "90", opens: on(4, 10), reported: "100",
+			entries: []entry{{on(4, 20), "10"}},
+			want:    map[string]string{"2026-04-10": "0", "2026-04-25": "100", "2026-05-06": "100", "2026-05-08": "0"},
+			partial: []string{"2026-04-10", "2026-04-25", "2026-05-06", "2026-05-08"},
+		},
+		{
+			name: "an ordinary account", opening: "90", opens: on(4, 10), reported: "100", ordinary: true,
+			entries: []entry{{on(4, 20), "10"}},
+			want:    map[string]string{"2026-04-10": "900", "2026-04-25": "1000", "2026-05-06": "1000", "2026-05-08": "1000"},
+			joined:  "2026-04-10 900",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPortfolio(t)
+			name := fmt.Sprintf("OWNED%d", i)
+			stock := stockAsset(t, p.g, name)
+			p.prices(stock, on(4, 9), "10", on(5, 14), "10")
+			plan := linkedBrokerage(t, p.g, p.user, name, name)
+			for _, e := range tc.entries {
+				p.entry(plan, stock, e.day, e.amount, "transfer")
+			}
+			if tc.opening != "" {
+				row := reportedOpening(t, p.g, p.user, plan, stock, tc.reported, tc.opens, connected, "")
+				if err := p.g.Model(row).Update("amount", decimal.RequireFromString(tc.opening)).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Money that was there before makes the opening a change to compare.
+			p.entry(p.account("Cash", "checking"), p.usd, on(4, 1), "1000", model.KindOpeningBalance)
+			p.settle()
+			switch {
+			case tc.ordinary:
+			case tc.vested == "":
+				seedVestUnknown(t, p.g, p.user, plan, stock, connected, tc.reported, "The bank left it out", true)
+			default:
+				seedVestComplete(t, p.g, p.user, plan, stock, connected, tc.reported, tc.vested)
+			}
+			if tc.later != "" {
+				seedVestComplete(t, p.g, p.user, plan, stock, on(5, 9).Add(15*time.Hour), tc.later, tc.laterVested)
+			}
+
+			points, err := p.svc.NetWorth(t.Context(), repository.PersonalBook(p.user), service.Span{From: on(4, 9), To: on(5, 15), Every: service.EveryDay})
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := ""
+			for _, point := range points {
+				for _, j := range point.Joined {
+					joined += j.Date + " " + j.Value
+				}
+			}
+			if joined != tc.joined {
+				t.Errorf("joined = %q, want %q", joined, tc.joined)
+			}
+			netWorth := pointsByDate(points)
+			report := p.read(service.PortfolioQuery{Span: service.Span{From: on(4, 9), To: on(5, 15), Every: service.EveryDay}})
+			value := map[string]service.PortfolioPoint{}
+			for _, point := range report.Points {
+				value[point.Date] = point
+			}
+			for day, want := range tc.want {
+				complete := !slices.Contains(tc.partial, day)
+				if point := netWorth[day]; point.Total != decimal.RequireFromString(want).Add(decimal.NewFromInt(1000)).String() || point.Complete != complete {
+					t.Errorf("%s: net worth %s complete %t, want 1000 + %s %t", day, point.Total, point.Complete, want, complete)
+				}
+				if point := value[day]; point.Value.String() != want || point.Complete != complete {
+					t.Errorf("%s: portfolio %s complete %t, want %s %t", day, point.Value, point.Complete, want, complete)
+				}
+			}
+			want(t, "gain", report.Gain.Total, "0")
+			want(t, "total", report.End, tc.want[slices.Max(slices.Collect(maps.Keys(tc.want)))])
+		})
+	}
+}
+
+// The bank lists a grant in several rows, so its total replaces the ledger today.
+// The awards in it are neither an arrival nor a departure.
+func TestAwardsOfTheBankAreNoActivity(t *testing.T) {
+	p := newPortfolio(t)
+	today := on(5, 14)
+	p.svc.SetClock(func() time.Time { return today.Add(20 * time.Hour) })
+	stock := stockAsset(t, p.g, "PARTS")
+	p.prices(stock, on(4, 9), "10", today, "10")
+	plan := linkedBrokerage(t, p.g, p.user, "PARTS", "PARTS")
+	p.entry(plan, stock, on(4, 10), "90", "transfer")
+	p.settle()
+	at := today.Add(15 * time.Hour)
+	seedVestComplete(t, p.g, p.user, plan, stock, at, "130", "90")
+	item := model.PlaidItem{UserID: p.user, PlaidItemID: "PARTS", AccessTokenEnc: []byte("fixture")}
+	if err := p.g.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.g.Unscoped().Delete(&item) })
+	if err := p.g.Exec(`INSERT INTO plaid_holding_links (account_id, plaid_item_id, security_id, symbol, security_name, source_asset_id, ambiguous, as_of, present,
+		quantity, parts, vested_quantity, unvested_quantity, unknown_quantity, vesting_state, stock_plan, confirmed_quantity, confirmed_vested_quantity, confirmed_as_of)
+		VALUES (?, ?, 'parts', 'PARTS', 'Parts', ?, false, ?, true, 130, '[{"quantity":"90"},{"quantity":"40"}]', 90, 40, 0, 'complete', true, 130, 90, ?)`,
+		plan, item.ID, stock, at, at).Error; err != nil {
+		t.Fatal(err)
+	}
+	q := service.PortfolioQuery{Span: service.Span{From: on(5, 1), To: today.AddDate(0, 0, 1), Every: service.EveryDay}}
+	report := p.read(q)
+	want(t, "start", report.Start, "900")
+	want(t, "end", report.End, "900")
+	want(t, "deposits", report.NetDeposits.Total, "0")
+	want(t, "gain", report.Gain.Total, "0")
+	if h := holdingOf(t, report, stock); h.UnvestedQuantity == nil || h.UnvestedQuantity.String() != "40" {
+		t.Errorf("holding = %+v, want 40 awards beside it", h)
+	}
+	rows, n, err := p.svc.PortfolioActivity(t.Context(), repository.PersonalBook(p.user), service.PortfolioActivityQuery{PortfolioQuery: q, Limit: 10})
+	if err != nil || n != 0 {
+		t.Errorf("activity = %+v, err %v, want none", rows, err)
+	}
 }
 
 func TestPortfolioVesting(t *testing.T) {
@@ -439,12 +602,12 @@ func TestPortfolioVesting(t *testing.T) {
 		}
 	})
 
-	t.Run("old connection first evidence does not backfill earlier period", func(t *testing.T) {
+	t.Run("a report from before vesting was known stays unknown", func(t *testing.T) {
 		p := newPortfolio(t)
 		stock := stockAsset(t, p.g, "PVEST6")
 		p.prices(stock, on(4, 30), "10", on(5, 1), "10", on(5, 2), "10")
-		plan := p.account("Plan", "investment")
-		p.entry(plan, stock, on(5, 1), "100", model.KindOpeningBalance)
+		plan := linkedBrokerage(t, p.g, p.user, "Plan", "old-plan")
+		reportedOpening(t, p.g, p.user, plan, stock, "100", on(5, 1), on(5, 1).Add(12*time.Hour), "")
 		p.settle()
 		seedVestComplete(t, p.g, p.user, plan, stock, on(5, 2).Add(12*time.Hour), "100", "40")
 		r := p.read(span(on(5, 1), on(5, 3)))
