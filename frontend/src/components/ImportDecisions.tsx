@@ -30,7 +30,10 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
   // On a card statement most lines are in the ledger already. Those that found
   // their entry are there to look up, not to review.
   const found = account?.account_type === 'credit_card' ? overlaps.filter((r) => r.match && !r.early && !r.error && !r.restored) : []
-  const rows = overlaps.filter((r) => !found.includes(r))
+  // What happened before the report behind the opening comes out of it. There is
+  // nothing to choose either, unless an entry was missing from the opening.
+  const covered = overlaps.filter((r) => r.early && r.status === 'new' && !r.candidates?.length && !r.error)
+  const rows = overlaps.filter((r) => !found.includes(r) && !covered.includes(r))
   const opening = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'opening') || !!result.checks?.some((c) => c.state === 'matched'))
   // Statements settle a bank or card account without the owner's help.
   const closing = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance)
@@ -64,6 +67,10 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
     {r.restored && <p className="text-xs">This entry was left out before. It counts again.</p>}
     {r.error && <p className="text-warn">{r.error}</p>}
   </div>
+  const settled = (lines: ImportResult['rows'], where: string) => !!lines.length && <details className="rounded-lg border border-line px-3 text-body">
+    <summary className="cursor-pointer py-2.5">{lines.length} {lines.length === 1 ? 'line is' : 'lines are'} {where}</summary>
+    <div className="max-h-72 divide-y divide-line overflow-auto border-t border-line">{lines.map(line)}</div>
+  </details>
   return <fieldset disabled={busy} className="space-y-3 text-sm" aria-busy={busy}>
     {!!rows.length && <div className="note note-warn">
       <h3 className="pt-3 font-medium">Check overlapping activity</h3>
@@ -72,10 +79,8 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
         {rows.map(line)}
       </div>
     </div>}
-    {!!found.length && <details className="rounded-lg border border-line px-3 text-body">
-      <summary className="cursor-pointer py-2.5">{found.length} {found.length === 1 ? 'line is' : 'lines are'} in your ledger already</summary>
-      <div className="max-h-72 divide-y divide-line overflow-auto border-t border-line">{found.map(line)}</div>
-    </details>}
+    {settled(found, 'in your ledger already')}
+    {settled(covered, 'part of the opening already')}
     {result.absent && <section aria-label="Holdings not in this file" className="space-y-2 rounded-lg border border-line p-3 text-body">
       <h3 className="font-medium text-ink">Not in this file</h3>
       <p className="break-words">{result.absent.map((h) => `${h.symbol} (${h.quantity})`).join(', ')}</p>

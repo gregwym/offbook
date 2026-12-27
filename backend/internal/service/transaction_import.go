@@ -479,13 +479,22 @@ replan:
 			}
 			continue
 		}
-		opening, anchor, protected := b.opening(l.asset)
-		rr.Early = opening != nil && beforeDay(row.Date, anchor)
-		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
-		rr.Early = rr.Early || sameDay
-		if rr.Early && len(rr.Candidates) == 0 && whole[l.asset] != nil {
-			rr.Status = ImportNew // the opening of the period leaves it out
-			continue
+		opening, _, protected := b.opening(l.asset)
+		sides := []int64{l.asset}
+		if row.Cash != nil {
+			sides = append(sides, a.PrimaryQuoteAssetID)
+		}
+		sameDay := false
+		for _, asset := range sides {
+			side, anchor, _ := b.opening(asset)
+			if side == nil || beforeDay(anchor, row.Date) {
+				continue
+			}
+			rr.Early = true
+			// The opening of a period leaves its first day out.
+			if !beforeDay(row.Date, anchor) && (whole[asset] == nil || len(rr.Candidates) > 0) {
+				sameDay = true
+			}
 		}
 		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
@@ -494,7 +503,6 @@ replan:
 		}
 		if sameDay && !slices.Contains(opt.Excluded, row.Line) {
 			rr.Status, rr.Error = ImportReviewRow, "Same-day coverage is unknown"
-			rr.Early = true
 			continue
 		}
 		rr.Status = ImportNew
@@ -802,9 +810,10 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				touched[entry.AssetID] = true
 				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
 				for _, v := range r.Changes {
-					// Link a booked entry to the opening only when this import
-					// actually revises it; undo then knows to give its amount back.
-					if v.Blocked == "" && v.changed() && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
+					// Link a booked entry to the opening it was taken out of; undo
+					// then knows to give its amount back. A proof that changes
+					// nothing took nothing out.
+					if v.Blocked == "" && (v.Proof == "" || v.changed()) && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
 						d.OpeningID, d.Anchor = v.ID, v.Anchor
 					}
 				}

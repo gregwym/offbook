@@ -16,6 +16,13 @@ import (
 // activity to date it.
 const ReportKindHolding = "holding"
 
+// ReportDay is the server's local calendar day of a report. The report keeps
+// its own UTC timestamp.
+func ReportDay(at time.Time) time.Time {
+	year, month, day := at.In(time.Local).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
 // ReconcilePosition records a report in the caller's transaction. Only the
 // first observation can establish an opening, even when it matched exactly.
 // All subsequent differences are read from the ledger (ADR-0023).

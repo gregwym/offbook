@@ -641,15 +641,28 @@ func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Acc
 		assets = append(assets, a.PrimaryQuoteAssetID)
 	}
 	settled := !model.IsPortfolioAccountType(a.AccountType)
-	for _, asset := range assets {
+	var changes []OpeningChange
+	for i, asset := range assets {
 		if settled {
 			if err := NoteBalance(ctx, ts.db, uid, aid, asset); err != nil {
 				return err
 			}
 			continue
 		}
-		if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Original.Date)) || (o == nil && protected) {
+		o, anchor, confirmed := b.opening(asset)
+		if confirmed && (o == nil || !beforeDay(anchor, e.Original.Date)) {
 			return ErrDifferenceChanged
+		}
+		amount := e.Original.Amount
+		if i > 0 {
+			amount = *e.Original.Cash
+		}
+		line := importLine{asset: asset, row: e.Original, result: ImportRowResult{Status: ImportNew}, tx: model.Transaction{AssetID: asset, Amount: amount, TransactionDate: e.Original.Date}}
+		if v := b.planOpening(asset, []importLine{line}, ImportReview{}); v != nil {
+			if v.Blocked != "" {
+				return ErrDifferenceChanged
+			}
+			changes = append(changes, *v)
 		}
 	}
 	t := buildImportTxn(uid, a, e.Source, e.Original, e.JobID)
@@ -667,6 +680,30 @@ func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Acc
 	if err != nil {
 		return err
 	}
+	booked := make([]BookedEntry, len(entries))
+	for i, entry := range entries {
+		booked[i] = BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
+	}
+	for _, v := range changes {
+		// The opening held this entry, so what the account holds now stays.
+		if err := ts.writeRevision(ctx, a, v); err != nil {
+			return err
+		}
+		o := b.row(v.ID)
+		o.Amount, o.TransactionDate = v.After, v.Start
+		for i, entry := range entries {
+			if entry.AssetID != v.AssetID {
+				continue
+			}
+			booked[i].OpeningID, booked[i].Anchor = v.ID, v.Anchor
+			if e.Source == model.SourcePlaid {
+				// The bank can still take it back.
+				if err := ts.db.Model(entry).UpdateColumn("caused_by_observation_id", o.CausedByObservationID).Error; err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for _, entry := range entries {
 		if err := ts.refreshPosition(ctx, uid, aid, entry.AssetID); err != nil {
 			return err
@@ -678,9 +715,8 @@ func (ts *TransactionService) recordSeparately(ctx context.Context, a *model.Acc
 			if receipt.JobID != *e.JobID || receipt.Undone {
 				continue
 			}
-			for _, entry := range entries {
-				receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
-			}
+			receipt.Booked = append(receipt.Booked, booked...)
+			receipt.Changes = append(receipt.Changes, changes...)
 			data, err := json.Marshal(receipt)
 			if err != nil {
 				return err

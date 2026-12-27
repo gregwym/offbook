@@ -41,27 +41,23 @@ func TestSyncItem_ShareTotalsOfAnImportedStatement(t *testing.T) {
 		// undone is what is left of them after the import is undone.
 		undone int64
 		later  []report
-		// again is what they add up to after importing once more without a
-		// printed opening, if not moved. Lines on the day of the bank's own
-		// first entry wait for the owner.
-		again int64
 	}{
-		{"one total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}}, 1, 0, 0, 20, 20, nil, 0},
-		{"net of withheld shares", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 11}}, 1, 0, 0, 11, 11, nil, 0},
-		{"arrivals only", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 16}}, 1, 0, 0, 11, 16, nil, 0},
+		{"one total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}}, 1, 0, 0, 20, 20, nil},
+		{"net of withheld shares", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 11}}, 1, 0, 0, 11, 11, nil},
+		{"arrivals only", []int64{10, 6, -5}, []report{{"t1", "2026-03-10", 16}}, 1, 0, 0, 11, 16, nil},
 		// Several bank records for one line are not compared.
-		{"several for one line", []int64{20}, []report{{"t1", "2026-03-10", 12}, {"t2", "2026-03-10", 8}}, 0, 0, 2, 40, 20, nil, 20},
-		{"arrivals a day later, of one line", []int64{16, -5}, []report{{"t1", "2026-03-11", 16}}, 1, 0, 0, 11, 16, nil, 0},
-		{"withheld shares a day earlier", []int64{16, -5}, []report{{"t1", "2026-03-10", 16}, {"t2", "2026-03-09", -5}}, 2, 0, 0, 11, 11, nil, 0},
-		{"one line that two reports could fit", []int64{16}, []report{{"t1", "2026-03-09", 16}, {"t2", "2026-03-11", 16}}, 0, 2, 0, 16, 0, nil, 0},
-		{"one line and three days", []int64{16}, []report{{"t1", "2026-03-13", 16}}, 0, 0, 1, 32, 16, nil, 0},
-		{"posted a day later", []int64{10, 6, 4}, []report{{"t1", "2026-03-11", 20}}, 1, 0, 0, 20, 20, nil, 0},
-		{"two reports could fit", []int64{10, 6, 4}, []report{{"t1", "2026-03-09", 20}, {"t2", "2026-03-11", 20}}, 0, 2, 0, 20, 0, nil, 0},
-		{"another total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 19}}, 0, 0, 1, 39, 19, nil, 19},
-		{"a total and one more", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}, {"t2", "2026-04-10", 4}}, 1, 0, 1, 24, 24, nil, 0},
-		{"a total and one like a line at once", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}, {"t2", "2026-03-10", 4}}, 1, 0, 1, 24, 24, nil, 0},
-		{"one like a line, then the total", []int64{10, 6, 4}, []report{{"t2", "2026-03-10", 4}}, 1, 0, 1, 24, 24, []report{{"t1", "2026-03-10", 20}}, 0},
-		{"one more like a line, later", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}}, 1, 0, 1, 24, 24, []report{{"t2", "2026-03-10", 4}}, 0},
+		{"several for one line", []int64{20}, []report{{"t1", "2026-03-10", 12}, {"t2", "2026-03-10", 8}}, 0, 0, 2, 40, 20, nil},
+		{"arrivals a day later, of one line", []int64{16, -5}, []report{{"t1", "2026-03-11", 16}}, 1, 0, 0, 11, 16, nil},
+		{"withheld shares a day earlier", []int64{16, -5}, []report{{"t1", "2026-03-10", 16}, {"t2", "2026-03-09", -5}}, 2, 0, 0, 11, 11, nil},
+		{"one line that two reports could fit", []int64{16}, []report{{"t1", "2026-03-09", 16}, {"t2", "2026-03-11", 16}}, 0, 2, 0, 16, 0, nil},
+		{"one line and three days", []int64{16}, []report{{"t1", "2026-03-13", 16}}, 0, 0, 1, 32, 16, nil},
+		{"posted a day later", []int64{10, 6, 4}, []report{{"t1", "2026-03-11", 20}}, 1, 0, 0, 20, 20, nil},
+		{"two reports could fit", []int64{10, 6, 4}, []report{{"t1", "2026-03-09", 20}, {"t2", "2026-03-11", 20}}, 0, 2, 0, 20, 0, nil},
+		{"another total", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 19}}, 0, 0, 1, 39, 19, nil},
+		{"a total and one more", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}, {"t2", "2026-04-10", 4}}, 1, 0, 1, 24, 24, nil},
+		{"a total and one like a line at once", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}, {"t2", "2026-03-10", 4}}, 1, 0, 1, 24, 24, nil},
+		{"one like a line, then the total", []int64{10, 6, 4}, []report{{"t2", "2026-03-10", 4}}, 1, 0, 1, 24, 24, []report{{"t1", "2026-03-10", 20}}},
+		{"one more like a line, later", []int64{10, 6, 4}, []report{{"t1", "2026-03-10", 20}}, 1, 0, 1, 24, 24, []report{{"t2", "2026-03-10", 4}}},
 	} {
 		for _, proven := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, opening printed %t", tc.name, proven), func(t *testing.T) {
@@ -101,10 +97,6 @@ func TestSyncItem_ShareTotalsOfAnImportedStatement(t *testing.T) {
 				if proven {
 					held += tc.moved - sum(tc.lines)
 				}
-				again := tc.moved
-				if !proven && tc.again != 0 {
-					again = tc.again
-				}
 				job := load()
 				check("after the import", sum(tc.lines), 100)
 				var reported []map[string]any
@@ -132,7 +124,7 @@ func TestSyncItem_ShareTotalsOfAnImportedStatement(t *testing.T) {
 					}
 					check("after undo and a sync", tc.undone, held)
 					job = load()
-					check("after importing again", again, held)
+					check("after importing again", tc.moved, held)
 					records("after importing again")
 				}
 			})
