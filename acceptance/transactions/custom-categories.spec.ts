@@ -75,9 +75,12 @@ test.describe('custom categories', () => {
     await chooseCategory(bar, 'Set category for selected', 'Food & Dining / ' + coffee, coffee)
     await expect(page.getByRole('status').filter({ hasText: `moved to ${coffee}` })).toContainText(`2 transactions moved to ${coffee}.`)
 
-    // Insights spending groups them under it.
+    // Insights starts from the parent subtotal; expanding Food & Dining shows
+    // the custom category and its amount.
     await page.goto('/insights')
     const band = page.getByRole('region', { name: 'Spending', exact: true })
+    await expect(band.getByRole('listitem').filter({ hasText: 'Food & Dining' }).first()).toContainText('22.50')
+    await band.getByRole('button', { name: 'Expand Food & Dining' }).click()
     await expect(band.getByRole('listitem').filter({ hasText: coffee }).first()).toContainText('22.50')
 
     // Rename keeps the category and its transactions. Settings opens with
@@ -95,6 +98,7 @@ test.describe('custom categories', () => {
       body: await section.screenshot(), contentType: 'image/png',
     })
     await page.goto('/insights')
+    await band.getByRole('button', { name: 'Expand Food & Dining' }).click()
     await expect(band.getByRole('listitem').filter({ hasText: renamed }).first()).toContainText('22.50')
     await testInfo.attach(`${testInfo.project.name}-insights-renamed`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',

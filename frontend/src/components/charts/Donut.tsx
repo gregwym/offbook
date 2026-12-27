@@ -8,7 +8,15 @@ import { useParts } from './useParts'
 
 // Donut shows parts of a whole next to their list. Pointing at or tapping a
 // part, in the ring or in the list, reads it in the middle.
-export function Donut({ slices, total, totalLabel, currency }: { slices: Slice[]; total: string; totalLabel: string; currency?: string }) {
+export function Donut({ slices, total, totalLabel, currency, renderList }: {
+  slices: Slice[]
+  total: string
+  totalLabel: string
+  currency?: string
+  // renderList lets a list with grouped rows replace the plain parts list
+  // while sharing the ring's hover and pick state.
+  renderList?: (state: { parts: Part[]; sum: number; on?: Part; pick: Pick }) => ReactNode
+}) {
   const { parts, sum, on, pick, area } = useParts(slices)
   return (
     <div {...area} className="@container mt-4">
@@ -20,7 +28,11 @@ export function Donut({ slices, total, totalLabel, currency }: { slices: Slice[]
             {on && <div className="text-xs text-sub">{share(on.value, sum)}</div>}
           </Ring>
         )}
-        <div className={`min-w-0 ${sum <= 0 ? 'col-span-full' : ''}`}><SliceRows parts={parts} sum={sum} on={on} currency={currency} pick={pick} /></div>
+        <div className={`min-w-0 ${sum <= 0 ? 'col-span-full' : ''}`}>
+          {renderList
+            ? renderList({ parts, sum, on, pick })
+            : <SliceRows parts={parts} sum={sum} on={on} currency={currency} pick={pick} />}
+        </div>
       </div>
     </div>
   )

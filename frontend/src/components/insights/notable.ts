@@ -1,5 +1,5 @@
 import type { InsightsData } from '../../hooks/useScopedInsights'
-import { type CategoryChange, categoryChanges } from '../../lib/cashFlow'
+import { type CategoryChangeGroup, groupCategoryChanges } from '../../lib/categoryGroups'
 import { addDecimal, subDecimal } from '../../lib/decimal'
 import { num } from '../../lib/money'
 import { addDays } from '../../lib/period'
@@ -8,12 +8,13 @@ import type { BudgetSpend } from '../../types/budget'
 import type { RecurringItem } from '../../types/dashboard'
 import { comparable, type PeriodView } from './view'
 
-// SpendingChange is what the period's spending did against the days before.
-export type SpendingChange = { total: string; change: string; than: string; categories: CategoryChange[] }
+// SpendingChange is what the period's spending did against the days before,
+// compared by top-level category group after aggregating each period.
+export type SpendingChange = { total: string; change: string; than: string; categories: CategoryChangeGroup[] }
 
 // Fact is one line of the summary. Each names what its detail shows.
 export type Fact =
-  | { kind: 'spending'; change: string; than: string; most: CategoryChange }
+  | { kind: 'spending'; change: string; than: string; most: CategoryChangeGroup }
   | { kind: 'budget'; budget: BudgetSpend; over: string }
   | { kind: 'upcoming'; total: string | null; charges: RecurringItem[] }
 
@@ -28,7 +29,7 @@ export function spendingChange(view: PeriodView, data: InsightsData): SpendingCh
   const { flow, categories, period } = view.report ?? {}
   if (!before || !flow || !categories || !period?.previous) return null
   if (!before.flow.complete || flow.some((s) => !s.complete)) return null
-  const all = categoryChanges(categories, before.categories)
+  const all = groupCategoryChanges(data.categories ?? new Map(), categories, before.categories)
   if (all.some((c) => c.change == null)) return null
   const total = flow.reduce((sum, s) => addDecimal(sum, s.outflow), '0')
   return { total, change: subDecimal(total, before.flow.outflow), than: period.previous.label, categories: all }

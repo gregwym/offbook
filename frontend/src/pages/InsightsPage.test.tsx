@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import * as fx from '../test/fixtures'
+import { useAuthStore } from '../store/authStore'
 import { BudgetsPage } from './BudgetsPage'
 import { InsightsPage } from './InsightsPage'
 
@@ -1439,5 +1440,476 @@ describe('InsightsPage summary', () => {
     renderPage(<InsightsPage />)
     expect(await screen.findByRole('button', { name: /less spent/ })).toBeVisible()
     expect(screen.queryByText(/estimated/)).toBeNull()
+  })
+})
+
+// #1172 batch 1: Insights shows parent totals first and expands one group in
+// place. Shared catalog parents come from /categories; amounts are synthetic.
+describe('InsightsPage category groups', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const groupCat = (id: number, name: string, parent_id: number | null = null, color: string | null = null) => ({
+    id, name, parent_id, slug: `cat-${id}`, icon: null, color, is_system: true,
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  })
+  const catalog = [
+    groupCat(1, 'Food & Dining', null, '#3B82F6'),
+    groupCat(2, 'Groceries', 1, '#10B981'),
+    groupCat(3, 'Restaurants', 1, '#F59E0B'),
+    groupCat(4, 'Shopping', null, '#EC4899'),
+    groupCat(5, 'Utilities', null, '#8B5CF6'),
+  ]
+  const mixed = [
+    { category_id: 1, name: 'Food & Dining', amount: '30', complete: true },
+    { category_id: 2, name: 'Groceries', amount: '380', complete: true },
+    { category_id: 3, name: 'Restaurants', amount: '210', complete: true },
+    { category_id: 4, name: 'Shopping', amount: '250', complete: true },
+    { category_id: 5, name: 'Utilities', amount: '130', complete: true },
+  ]
+  const serve = (options: {
+    cats?: unknown[]
+    current?: (q: URLSearchParams) => unknown[]
+    previous?: (q: URLSearchParams) => unknown[]
+  } = {}) => server.use(
+    http.get('*/categories', () => HttpResponse.json({ data: options.cats ?? catalog, total: (options.cats ?? catalog).length })),
+    http.get('*/dashboard/spend-by-category', ({ request }) => {
+      const q = new URL(request.url).searchParams
+      const current = q.get('from') === '2026-10-01'
+      return HttpResponse.json({
+        data: current
+          ? (options.current ?? (() => mixed))(q)
+          : (options.previous ?? (() => mixed))(q),
+      })
+    }),
+    read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '1000' : '1000', '0')]),
+  )
+
+  const row = (scope: HTMLElement, name: string) => within(scope).getByText(name).closest('li') as HTMLElement
+
+  it('shows one row per parent, expands its children and direct postings in place, and collapses without changing the total', async () => {
+    serve()
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    const list = await within(band).findByRole('list')
+    expect(within(list).getByText('Food & Dining')).toBeVisible()
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$620.00')
+    expect(within(list).getByText('Shopping')).toBeVisible()
+    expect(within(list).getByText('Utilities')).toBeVisible()
+    expect(within(list).queryByText('Groceries')).toBeNull()
+    expect(within(list).queryByText('Restaurants')).toBeNull()
+    expect(within(list).queryByText(/Directly in/)).toBeNull()
+    // Only groups with visible children get a disclosure button.
+    const expand = within(list).getByRole('button', { name: 'Expand Food & Dining' })
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    expect(within(list).queryByRole('button', { name: /Expand Shopping/ })).toBeNull()
+    expect(within(list).queryByRole('button', { name: /Expand Utilities/ })).toBeNull()
+
+    fireEvent.click(expand)
+    const collapse = within(list).getByRole('button', { name: 'Collapse Food & Dining' })
+    expect(collapse).toHaveAttribute('aria-expanded', 'true')
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$620.00')
+    expect(row(list, 'Groceries')).toHaveTextContent('$380.00')
+    expect(row(list, 'Restaurants')).toHaveTextContent('$210.00')
+    expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('$30.00')
+    // Children follow their parent, before the next top-level group.
+    const names = within(list).getAllByRole('listitem').map((li) => li.textContent ?? '')
+    expect(names.findIndex((t) => t.startsWith('Food & Dining'))).toBeLessThan(names.findIndex((t) => t.startsWith('Groceries')))
+    expect(names.findIndex((t) => t.startsWith('Directly in Food & Dining'))).toBeLessThan(names.findIndex((t) => t.startsWith('Shopping')))
+
+    fireEvent.click(collapse)
+    expect(within(list).queryByText('Groceries')).toBeNull()
+    expect(within(list).queryByText('Directly in Food & Dining')).toBeNull()
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$620.00')
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(within(list).getByText('Groceries')).toBeVisible()
+  })
+
+  it('finds a parent in the catalog when only its children have data and hides the direct row when there is none', async () => {
+    serve({ current: () => [
+      { category_id: 2, name: 'Groceries', amount: '380', complete: true },
+      { category_id: 3, name: 'Restaurants', amount: '210', complete: true },
+      { category_id: 4, name: 'Shopping', amount: '250', complete: true },
+    ] })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    const list = await within(band).findByRole('list')
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$590.00')
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+    )
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(row(list, 'Groceries')).toHaveTextContent('$380.00')
+    expect(row(list, 'Restaurants')).toHaveTextContent('$210.00')
+    expect(within(list).queryByText(/Directly in/)).toBeNull()
+  })
+
+  it('links a parent to the whole group, a child to itself and a direct posting to the parent alone; household has no links', async () => {
+    serve()
+    const first = renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    const list = await within(band).findByRole('list')
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+    )
+    expect(within(list).getByRole('link', { name: 'Shopping transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30',
+    )
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(within(list).getByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=2&from=2026-10-01&to=2026-10-30',
+    )
+    expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=3&from=2026-10-01&to=2026-10-30',
+    )
+    expect(within(list).getByRole('link', { name: 'Directly in Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
+    )
+    first.unmount()
+
+    resetStores()
+    setHouseholdScope(1)
+    serve()
+    renderPage(<InsightsPage />)
+    const shared = await card('Spending')
+    const sharedList = await within(shared).findByRole('list')
+    fireEvent.click(within(sharedList).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(within(sharedList).getByText('Groceries')).toBeVisible()
+    expect(within(shared).queryAllByRole('link')).toHaveLength(0)
+  })
+
+  it('shows every group and its expansion in Spending details, with the same total', async () => {
+    serve()
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Expand Food & Dining' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Spending details' }))
+    const detail = await screen.findByRole('dialog', { name: 'Spending' })
+    expect(detail).toHaveTextContent('Total spent$1,000.00')
+    expect(row(detail, 'Food & Dining')).toHaveTextContent('$620.00')
+    expect(row(detail, 'Groceries')).toHaveTextContent('$380.00')
+    expect(row(detail, 'Restaurants')).toHaveTextContent('$210.00')
+    expect(row(detail, 'Directly in Food & Dining')).toHaveTextContent('$30.00')
+    expect(row(detail, 'Shopping')).toHaveTextContent('$250.00')
+    expect(row(detail, 'Utilities')).toHaveTextContent('$130.00')
+    fireEvent.click(within(detail).getByRole('button', { name: 'Collapse Food & Dining' }))
+    expect(within(detail).queryByText('Groceries')).toBeNull()
+    expect(detail).toHaveTextContent('Total spent$1,000.00')
+  })
+
+  it('ranks and groups Others by parent, keeps expanded children in place, and opens all groups in details', async () => {
+    const extras = [
+      ...mixed,
+      { category_id: 6, name: 'Insurance', amount: '100', complete: true },
+      { category_id: 7, name: 'Health', amount: '90', complete: true },
+      { category_id: 8, name: 'Travel', amount: '80', complete: true },
+      { category_id: 9, name: 'Personal Care', amount: '70', complete: true },
+    ]
+    const moreCatalog = [...catalog, groupCat(6, 'Insurance', null, '#06B6D4'), groupCat(7, 'Health', null, '#84CC16'), groupCat(8, 'Travel', null, '#F97316'), groupCat(9, 'Personal Care', null, '#EF4444')]
+    serve({ cats: moreCatalog, current: () => extras })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    const list = await within(band).findByRole('list')
+    // Seven top-level groups: five largest slices and two others.
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$620.00')
+    expect(within(list).getByText('2 others')).toBeVisible()
+    expect(within(list).getByText('Utilities')).toBeVisible()
+    expect(within(list).queryByText('Personal Care')).toBeNull()
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(row(list, 'Groceries')).toHaveTextContent('$380.00')
+    // Expanded rows do not change the ranking or the Others bucket.
+    expect(within(list).getByText('2 others')).toBeVisible()
+    expect(within(list).getByText('Utilities')).toBeVisible()
+    expect(within(list).queryByText('Personal Care')).toBeNull()
+    expect(within(list).getAllByText('$620.00')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Spending details' }))
+    const detail = await screen.findByRole('dialog', { name: 'Spending' })
+    expect(row(detail, 'Travel')).toHaveTextContent('$80.00')
+    expect(row(detail, 'Groceries')).toHaveTextContent('$380.00')
+  })
+
+  it('groups the Trend comparison by parent after aggregating each period, including previous-only groups', async () => {
+    serve({
+      current: () => [
+        { category_id: 1, name: 'Food & Dining', amount: '30', complete: true },
+        { category_id: 2, name: 'Groceries', amount: '380', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '100', complete: true },
+      ],
+      previous: () => [
+        { category_id: 1, name: 'Food & Dining', amount: '10', complete: true },
+        { category_id: 2, name: 'Groceries', amount: '100', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '200', complete: true },
+        { category_id: 8, name: 'Travel', amount: '150', complete: true },
+      ],
+    })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Trend' }))
+    const list = await within(band).findByRole('list', { name: /Change from/ })
+    // Travel is only in the previous period and is explained as a parent group.
+    expect(row(list, 'Travel')).toHaveTextContent('$0.00')
+    expect(row(list, 'Travel')).toHaveTextContent('−$150.00')
+    expect(row(list, 'Travel')).toHaveTextContent('▼ 100%')
+    expect(within(list).getByRole('link', { name: 'Travel transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=8&from=2026-09-01&to=2026-09-30',
+    )
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$410.00')
+    expect(row(list, 'Food & Dining')).toHaveTextContent('+$100.00')
+    expect(within(list).queryByText('Groceries')).toBeNull()
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+    )
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(row(list, 'Groceries')).toHaveTextContent('$380.00')
+    expect(row(list, 'Groceries')).toHaveTextContent('+$280.00')
+    expect(row(list, 'Restaurants')).toHaveTextContent('$0.00')
+    expect(row(list, 'Restaurants')).toHaveTextContent('−$200.00')
+    expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('$30.00')
+    expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('+$20.00')
+    expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30',
+    )
+    expect(within(list).getByRole('link', { name: 'Directly in Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
+    )
+  })
+
+  const offsettingRows = [
+    { category_id: 2, name: 'Groceries', amount: '100', complete: true },
+    { category_id: 3, name: 'Restaurants', amount: '-100', complete: true },
+  ]
+  const currentGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30'
+  const previousGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30'
+
+  it.each([
+    { situation: 'no previous rows', current: offsettingRows, previous: [], href: currentGroupHref },
+    { situation: 'previous spending', current: offsettingRows, previous: offsettingRows.slice(0, 1), href: currentGroupHref },
+    { situation: 'only previous activity', current: [], previous: offsettingRows, href: previousGroupHref },
+  ])('links a zero-net Trend group to its transactions with $situation', async ({ current, previous, href }) => {
+    serve({ current: () => current, previous: () => previous })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Trend' }))
+    const list = await within(band).findByRole('list', { name: /Change from/ })
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$0.00')
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute('href', href)
+  })
+
+  it('keeps both periods in the comparison when current spending nets to zero', async () => {
+    serve({ current: () => offsettingRows, previous: () => offsettingRows.slice(0, 1) })
+    server.use(read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '0' : '100', '0')]))
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /less spent.*Food & Dining −\$100\.00/ }))
+    const compare = within(await screen.findByRole('dialog', { name: 'Food & Dining' }))
+    expect(compare.getByRole('link', { name: 'View transactions' })).toHaveAttribute('href', currentGroupHref)
+    expect(compare.getByRole('link', { name: 'Transactions of Sep 1 – Sep 30, 2026' })).toHaveAttribute('href', previousGroupHref)
+  })
+
+  it('explains a previous-only parent and its children with links to the previous period and their own scope', async () => {
+    serve({
+      current: () => [{ category_id: 4, name: 'Shopping', amount: '500', complete: true }],
+      previous: () => [
+        { category_id: 2, name: 'Groceries', amount: '300', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '100', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '500', complete: true },
+      ],
+    })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Trend' }))
+    const list = await within(band).findByRole('list', { name: /Change from/ })
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$0.00')
+    expect(row(list, 'Food & Dining')).toHaveTextContent('−$400.00')
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30',
+    )
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(row(list, 'Groceries')).toHaveTextContent('$0.00')
+    expect(within(list).getByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=2&from=2026-09-01&to=2026-09-30',
+    )
+    expect(row(list, 'Restaurants')).toHaveTextContent('$0.00')
+    expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30',
+    )
+    expect(within(list).queryByText(/Directly in/)).toBeNull()
+    // The parent's own link follows the same previous-only rule, and a row
+    // with current spending still uses the current period.
+    expect(within(list).getByRole('link', { name: 'Shopping transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30',
+    )
+  })
+
+  it('names the largest parent move in What stands out and links both compare periods to the whole group', async () => {
+    serve({
+      current: () => [
+        { category_id: 1, name: 'Food & Dining', amount: '30', complete: true },
+        { category_id: 2, name: 'Groceries', amount: '330', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '200', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '250', complete: true },
+      ],
+      previous: () => [
+        { category_id: 1, name: 'Food & Dining', amount: '50', complete: true },
+        { category_id: 2, name: 'Groceries', amount: '250', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '100', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '250', complete: true },
+      ],
+    })
+    server.use(read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '810' : '650', '0')]))
+    renderPage(<InsightsPage />)
+    const lines = within(await screen.findByRole('region', { name: 'What stands out' }))
+    const line = lines.getByRole('button', { name: /^\$160\.00 more spent.*Food & Dining \+\$160\.00 vs/ })
+    expect(line).toBeVisible()
+    fireEvent.click(line)
+    const compare = within(await screen.findByRole('dialog', { name: 'Food & Dining' }))
+    expect(compare.getByText('$560.00')).toBeVisible()
+    expect(compare.getByText('$400.00')).toBeVisible()
+    expect(compare.getByRole('link', { name: 'View transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+    )
+    expect(compare.getByRole('link', { name: 'Transactions of Sep 1 – Sep 30, 2026' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30',
+    )
+  })
+
+  it('explains a previous-only parent or child from the compare detail with its previous-period transactions', async () => {
+    serve({
+      current: () => [{ category_id: 4, name: 'Shopping', amount: '700', complete: true }],
+      previous: () => [
+        { category_id: 2, name: 'Groceries', amount: '300', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '100', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '500', complete: true },
+      ],
+    })
+    server.use(read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '700' : '900', '0')]))
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /less spent.*Food & Dining −\$400\.00/ }))
+    const compare = within(await screen.findByRole('dialog', { name: 'Food & Dining' }))
+    expect(compare.getByText('$0.00')).toBeVisible()
+    expect(compare.getByText('$400.00')).toBeVisible()
+    const links = compare.getAllByRole('link').map((a) => [a.getAttribute('aria-label') ?? a.textContent, a.getAttribute('href')])
+    expect(links).toEqual([
+      ['Transactions of Sep 1 – Sep 30, 2026', '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30'],
+    ])
+  })
+
+  it('keeps a parent subtotal with refunds and partial rows intact when expanded', async () => {
+    serve({
+      current: () => [
+        { category_id: 2, name: 'Groceries', amount: '100', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '-20', complete: false },
+        { category_id: 1, name: 'Food & Dining', amount: '10', complete: true },
+      ],
+    })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    const list = await within(band).findByRole('list')
+    expect(band).toHaveTextContent(/without an exchange rate/i)
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$90.00')
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(row(list, 'Groceries')).toHaveTextContent('$100.00')
+    expect(row(list, 'Restaurants')).toHaveTextContent('−$20.00')
+    expect(row(list, 'Restaurants')).toHaveTextContent('net refund')
+    expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('$10.00')
+  })
+
+  it('keeps each expanded group across tabs, details and remounts for the same user and book, isolated per scope', async () => {
+    const serveBoth = () => serve({
+      current: () => mixed,
+      previous: () => [
+        { category_id: 1, name: 'Food & Dining', amount: '20', complete: true },
+        { category_id: 2, name: 'Groceries', amount: '300', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '180', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '200', complete: true },
+      ],
+    })
+    serveBoth()
+    const first = renderPage(<InsightsPage />)
+    let band = await card('Spending')
+    let list = await within(band).findByRole('list')
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+
+    fireEvent.click(within(band).getByRole('button', { name: 'Merchants' }))
+    fireEvent.click(within(band).getByRole('button', { name: 'Categories' }))
+    expect(await within(band).findByText('Groceries')).toBeVisible()
+    fireEvent.click(within(band).getByRole('button', { name: 'Trend' }))
+    expect(await within(band).findByText('Groceries')).toBeVisible()
+    fireEvent.click(within(band).getByRole('button', { name: 'Categories' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Spending details' }))
+    const detail = await screen.findByRole('dialog', { name: 'Spending' })
+    expect(within(detail).getByText('Groceries')).toBeVisible()
+    fireEvent.click(within(detail).getByRole('button', { name: 'Close' }))
+    first.unmount()
+
+    // Same user and book after a trip to Reports: still expanded.
+    const second = renderPage(<InsightsPage />)
+    band = await card('Spending')
+    list = await within(band).findByRole('list')
+    expect(within(list).getByText('Groceries')).toBeVisible()
+    expect(within(list).getByRole('button', { name: 'Collapse Food & Dining' })).toHaveAttribute('aria-expanded', 'true')
+    second.unmount()
+
+    // Another user starts collapsed.
+    useAuthStore.setState({ user: { id: 2, email: 'other@example.com', is_admin: false } })
+    serveBoth()
+    const third = renderPage(<InsightsPage />)
+    band = await card('Spending')
+    list = await within(band).getByRole('list')
+    expect(within(list).queryByText('Groceries')).toBeNull()
+    expect(within(list).getByRole('button', { name: 'Expand Food & Dining' })).toHaveAttribute('aria-expanded', 'false')
+    third.unmount()
+
+    // The shared book is isolated from the personal expansion too.
+    useAuthStore.setState({ user: { id: 1, is_admin: true } })
+    setHouseholdScope(1)
+    serveBoth()
+    renderPage(<InsightsPage />)
+    band = await card('Spending')
+    list = await within(band).getByRole('list')
+    expect(within(list).queryByText('Groceries')).toBeNull()
+    expect(within(list).getByRole('button', { name: 'Expand Food & Dining' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('drops stale expanded groups when a period no longer has them and keeps valid ones', async () => {
+    serve({
+      current: () => mixed,
+      previous: () => [{ category_id: 4, name: 'Shopping', amount: '500', complete: true }],
+    })
+    server.use(read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '1000' : '500', '0')]))
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    let list = await within(band).findByRole('list')
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(within(list).getByText('Groceries')).toBeVisible()
+
+    pick('Last month')
+    await waitFor(() => expect(within(band).getByText('Shopping')).toBeVisible())
+    list = within(band).getByRole('list')
+    expect(within(list).queryByText('Food & Dining')).toBeNull()
+    expect(within(list).queryByText('Groceries')).toBeNull()
+    expect(row(list, 'Shopping')).toHaveTextContent('$500.00')
+
+    pick('This month')
+    await waitFor(() => expect(within(band).getByText('Food & Dining')).toBeVisible())
+    list = within(band).getByRole('list')
+    expect(await within(list).findByText('Groceries')).toBeVisible()
   })
 })

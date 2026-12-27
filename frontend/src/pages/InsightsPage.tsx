@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
+import { useCategoryViewKey } from '../hooks/useCategoryGroups'
 import { usePeriodReport } from '../hooks/usePeriodReport'
 import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights'
 import { type PeriodChoice, periodOf, readChoice, writeChoice } from '../lib/period'
@@ -29,6 +30,7 @@ export function InsightsPage() {
   const known = result.ready && (choice.key !== 'all' || loaded != null)
   const { report, loading, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
+  const viewKey = useCategoryViewKey(result.scope)
 
   if (result.householdMissing) {
     return (
@@ -67,10 +69,10 @@ export function InsightsPage() {
         </PageHeader>
         {result.state === 'loading' && <div className="card empty">Loading…</div>}
         {result.state === 'error' && <div className="note note-error">{result.error}</div>}
-        {loaded && (started ? <PeriodCards data={loaded} view={view} /> : <FreshSignupEmpty />)}
+        {loaded && (started ? <PeriodCards data={loaded} view={view} viewKey={viewKey} /> : <FreshSignupEmpty />)}
       </div>
       {started && <TodayCards data={loaded} reload={result.reload} />}
-      {started && <Details data={loaded} view={view} choice={choice} picker={picker} />}
+      {started && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} />}
     </>
   )
 }
@@ -99,7 +101,7 @@ function useOpened() {
   }
 }
 
-function PeriodCards({ data, view }: { data: InsightsData; view: PeriodView }) {
+function PeriodCards({ data, view, viewKey }: { data: InsightsData; view: PeriodView; viewKey: string }) {
   const { write, open, tab, onTab } = useOpened()
   return (
     <div className="grid gap-3 md:gap-4 lg:gap-5">
@@ -108,7 +110,7 @@ function PeriodCards({ data, view }: { data: InsightsData; view: PeriodView }) {
       <div className="grid gap-3 *:min-w-0 short:contents short:*:nth-[-n+2]:order-first md:gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
         <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
         <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
-        <SpendingCard data={data} view={view} tab={tab} onTab={onTab} onOpen={() => open('spending')} />
+        <SpendingCard data={data} view={view} viewKey={viewKey} tab={tab} onTab={onTab} onOpen={() => open('spending')} />
         <BudgetsCard data={data} view={view} />
       </div>
     </div>
@@ -134,13 +136,13 @@ function TodayCards({ data, reload }: { data: InsightsData; reload: () => void }
   )
 }
 
-function Details({ data, view, choice, picker }: { data: InsightsData; view: PeriodView; choice: PeriodChoice; picker: ReactNode }) {
+function Details({ data, view, viewKey, choice, picker }: { data: InsightsData; view: PeriodView; viewKey: string; choice: PeriodChoice; picker: ReactNode }) {
   const { params, write, tab, onTab } = useOpened()
   const close = () => write({ detail: undefined, day: undefined, category: undefined })
   switch (DETAILS.find((d) => d === params.get('detail'))) {
     case 'net-worth': return <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />
     case 'cash-flow': return <CashFlowDetail data={data} view={view} choice={choice} picker={picker} onClose={close} />
-    case 'spending': return <SpendingDetail data={data} view={view} choice={choice} tab={tab} onTab={onTab} picker={picker} onClose={close} />
+    case 'spending': return <SpendingDetail data={data} view={view} viewKey={viewKey} choice={choice} tab={tab} onTab={onTab} picker={picker} onClose={close} />
     case 'allocation': return <AllocationDetail data={data} view={view} onClose={close} />
     case 'compare': return <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />
     case 'upcoming': return <UpcomingDetail data={data} onClose={close} />

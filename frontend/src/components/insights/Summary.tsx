@@ -5,7 +5,6 @@ import { absDecimal, subDecimal } from '../../lib/decimal'
 import { currentMonth, monthLabel, rangeLabel } from '../../lib/month'
 import { num } from '../../lib/money'
 import type { DateSpan } from '../../lib/period'
-import { spendingHref } from '../../lib/spendingLink'
 import { todayISO } from '../../lib/today'
 import type { BudgetSpend } from '../../types/budget'
 import { AmountDisplay } from '../AmountDisplay'
@@ -15,7 +14,7 @@ import { DetailLink } from '../DetailLink'
 import { RowLink } from '../RowLink'
 import { DetailSheet } from './DetailSheet'
 import { type Fact, notable, spendingChange, upcoming } from './notable'
-import { type PeriodView, whileLoading } from './view'
+import { categoryPeriodHref, type PeriodView, whileLoading } from './view'
 
 // Summary says in up to three lines what stands out, and each line opens what
 // is behind it. On an ordinary day there is nothing to say and it is not there.
@@ -103,16 +102,19 @@ function Row({ icon: Icon, color, title, sub, to, onOpen }: { icon: LucideIcon; 
 // how much of the whole change it explains.
 export function CompareDetail({ data, view, categoryID, onClose }: { data: InsightsData; view: PeriodView; categoryID: number | null; onClose: () => void }) {
   const spending = spendingChange(view, data)
-  const category = spending?.categories.find((c) => c.category_id === categoryID)
+  // A top-level group explains its whole subtotal; a child opened from an
+  // older link stays exact. The link to either period follows the same scope.
+  const group = spending?.categories.find((c) => c.category_id === categoryID)
+  const member = group ? null : spending?.categories.flatMap((c) => c.children).find((c) => c.category_id === categoryID) ?? null
+  const category = group ?? member
   const { period } = view
   if (!spending || !category || !period.previous) return null
   const currency = data.net_worth_currency
   const most = Math.max(num(category.amount), num(category.before), 0)
-  // A household has no list of transactions to show.
-  const behind = (days: DateSpan, amount: string) =>
-    data.scope === 'personal' && num(amount) !== 0 ? spendingHref({ start: days.from, end: days.to, categoryID }) : undefined
-  const bar = (days: DateSpan & { label: string }, amount: string, color: string) => {
-    const to = behind(days, amount)
+  const target = group?.target ?? { categoryID }
+  const current = categoryPeriodHref(data, period, view.report?.categories, target)
+  const previous = categoryPeriodHref(data, period.previous, view.report?.before?.categories, target)
+  const bar = (days: DateSpan & { label: string }, amount: string, color: string, to?: string) => {
     return (
       <li className="flex items-center gap-2 py-2 text-[0.8125rem]">
         <div className="min-w-0 flex-1">
@@ -123,7 +125,6 @@ export function CompareDetail({ data, view, categoryID, onClose }: { data: Insig
       </li>
     )
   }
-  const current = behind(period, category.amount)
   return (
     <DetailSheet title={category.name} onClose={onClose}>
       <div className={`sheet-body ${whileLoading(view)}`} aria-busy={view.loading}>
@@ -135,8 +136,8 @@ export function CompareDetail({ data, view, categoryID, onClose }: { data: Insig
           </div>
         </div>
         <ul>
-          {bar(period, category.amount, '')}
-          {bar(period.previous, category.before, 'bg-soft')}
+          {bar(period, category.amount, '', current)}
+          {bar(period.previous, category.before, 'bg-soft', previous)}
         </ul>
         <dl className="mt-3 border-t border-line pt-2 text-[0.8125rem]">
           <DetailLine label={`Change in ${category.name}`}><AmountDisplay amount={category.change} currency={currency} showPlus /></DetailLine>

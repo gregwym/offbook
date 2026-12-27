@@ -36,6 +36,17 @@ export function defaultCategoryColor(id: number): string {
   return CATEGORY_COLOR_PALETTE[index].hex
 }
 
+// categoryDisplayColor is the one color for a category row, dot or slice: its
+// shared catalog color, else the server row's color, else its stable ID color.
+export function categoryDisplayColor(
+  category?: { id?: number | null; color?: string | null } | null,
+  fallback?: string | null,
+): string | undefined {
+  return safeCategoryColor(category?.color)
+    ?? safeCategoryColor(fallback)
+    ?? (category?.id != null ? defaultCategoryColor(category.id) : undefined)
+}
+
 // The row's left strip takes the category's own color. A row with no single
 // category color keeps the neutral .category-strip.
 export function categoryStripStyle(color?: string | null): CSSProperties | undefined {
