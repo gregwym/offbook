@@ -70,7 +70,7 @@ export function InsightsPage() {
         {loaded && (started ? <PeriodCards data={loaded} view={view} /> : <FreshSignupEmpty />)}
       </div>
       {started && <TodayCards data={loaded} reload={result.reload} />}
-      {started && <Details data={loaded} view={view} picker={picker} />}
+      {started && <Details data={loaded} view={view} choice={choice} picker={picker} />}
     </>
   )
 }
@@ -134,13 +134,13 @@ function TodayCards({ data, reload }: { data: InsightsData; reload: () => void }
   )
 }
 
-function Details({ data, view, picker }: { data: InsightsData; view: PeriodView; picker: ReactNode }) {
+function Details({ data, view, choice, picker }: { data: InsightsData; view: PeriodView; choice: PeriodChoice; picker: ReactNode }) {
   const { params, write, tab, onTab } = useOpened()
   const close = () => write({ detail: undefined, day: undefined, category: undefined })
   switch (DETAILS.find((d) => d === params.get('detail'))) {
     case 'net-worth': return <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />
-    case 'cash-flow': return <CashFlowDetail data={data} view={view} picker={picker} onClose={close} />
-    case 'spending': return <SpendingDetail data={data} view={view} tab={tab} onTab={onTab} picker={picker} onClose={close} />
+    case 'cash-flow': return <CashFlowDetail data={data} view={view} choice={choice} picker={picker} onClose={close} />
+    case 'spending': return <SpendingDetail data={data} view={view} choice={choice} tab={tab} onTab={onTab} picker={picker} onClose={close} />
     case 'allocation': return <AllocationDetail data={data} view={view} onClose={close} />
     case 'compare': return <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />
     case 'upcoming': return <UpcomingDetail data={data} onClose={close} />

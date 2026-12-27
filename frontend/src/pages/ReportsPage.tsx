@@ -57,8 +57,7 @@ type SetParams = ReturnType<typeof useSearchParams>[1]
 // tab, grouping, interval preference and shared filters live in the address
 // so a reload or a trip to a detail and back restores them. Saved and recent
 // views stay in this browser for one user and book, and are checked against
-// the current options before they are shown or applied. It is not mounted in
-// the navigation yet; a later batch adds the entry points.
+// the current options before they are shown or applied.
 export function ReportsPage() {
   const { scope, ready, householdMissing } = useBook()
   const userId = useAuthStore((state) => state.user?.id ?? null)

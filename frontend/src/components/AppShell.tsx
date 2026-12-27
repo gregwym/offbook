@@ -1,4 +1,5 @@
 import {
+  ChartColumnIncreasing,
   ChartPie,
   ChartNoAxesCombined,
   ChevronDown,
@@ -39,6 +40,7 @@ const PERSONAL_NAV: NavItem[] = [
   { to: '/accounts',      label: 'Accounts',      icon: Wallet },
   { to: '/transactions',  label: 'Transactions',  icon: ReceiptText },
   { to: '/investments',   label: 'Investments',   icon: ChartNoAxesCombined },
+  { to: '/reports',       label: 'Reports',       icon: ChartColumnIncreasing },
   { to: '/budgets',       label: 'Budgets',       icon: ChartPie },
   { to: '/savings-goals', label: 'Goals',         icon: Target },
   { to: '/settings',      label: 'Settings',      icon: Settings },
@@ -51,6 +53,7 @@ const HOUSEHOLD_NAV: NavItem[] = [
   { to: '/h/investments', label: 'Investments', icon: ChartNoAxesCombined },
   { to: '/h/budgets',   label: 'Budgets',      icon: ChartPie },
   { to: '/h/goals',     label: 'Goals',        icon: Target },
+  { to: '/h/reports',   label: 'Reports',      icon: ChartColumnIncreasing },
   { to: '/h/members',   label: 'Members',      icon: UsersRound },
   { to: '/h/settings',  label: 'Settings',     icon: Settings },
 ]
