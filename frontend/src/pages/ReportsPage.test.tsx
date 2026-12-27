@@ -681,14 +681,14 @@ describe('ReportsPage Cash Flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Salary $6,800.00' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Salary · $6,800.00')
-    expect(screen.getByLabelText('Selection details')).toHaveTextContent('1 transaction')
+    expect(screen.getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Net · +$3,280.00')
 
     const spending = screen.getByRole('region', { name: 'Spending by category' })
     fireEvent.click(within(spending).getByRole('button', { name: 'Groceries $960.00 in spending' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Groceries · $960.00')
-    expect(screen.getByLabelText('Selection details')).toHaveTextContent('3 transactions')
+    expect(screen.getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
     expect(screen.getByRole('button', { name: 'Groceries $960.00' })).toHaveAttribute('aria-pressed', 'true')
     expect(queries.summary).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
@@ -758,6 +758,72 @@ describe('ReportsPage Cash Flow', () => {
     expect(within(spending).getByRole('button', { name: 'Shopping −$370.00 in spending' })).toBeVisible()
     fireEvent.click(within(spending).getByRole('button', { name: 'Shopping −$370.00 in spending' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shopping · −$370.00')
+    expect(screen.getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
+    fireEvent.click(screen.getByRole('button', { name: 'Shopping refunds $370.00' }))
+    expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shopping refunds · −$370.00')
+    expect(screen.getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
+  })
+
+  it('keeps Cash Flow selection, amount and Transactions in step for a mixed-direction account', async () => {
+    const detailQueries: URLSearchParams[] = []
+    const queries = reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'account',
+      income: '8000', spending: '4404', net: '3596', count: 42,
+      groups: [reportGroup('account:7', 'Checking', '8000', '4404', undefined, 42)],
+    }))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json({
+        from: query.get('from')!, to: query.get('to')!, direction: query.get('direction')!,
+        group_by: query.get('group_by')!, currency: 'USD', limit: 25, offset: 0,
+        total: 2, amount_total: '8000',
+        data: [
+          { transaction_id: 101, date: '2026-12-21', merchant: 'Fresh Farm', account_id: 7, account_name: 'Checking', amount: '5000', categories: ['Salary'], refund: false, split: false },
+          { transaction_id: 102, date: '2026-12-12', merchant: 'Fresh Farm', account_id: 7, account_name: 'Checking', amount: '3000', categories: ['Salary'], refund: false, split: false },
+        ],
+      })
+    }))
+    renderPage(<ReportsPage />, '/?tab=cash-flow&group_by=account&tag=trip')
+    const totals = await screen.findByLabelText('Report totals')
+    expect(totals).toHaveTextContent('Income$8,000.00')
+    expect(totals).toHaveTextContent('Spending$4,404.00')
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Net · +$3,596.00')
+    expect(details).toHaveTextContent('42 transactions')
+
+    const income = screen.getByRole('region', { name: 'Income by account' })
+    const incomeRow = within(income).getByRole('button', { name: 'Checking $8,000.00 in income' })
+    fireEvent.click(incomeRow)
+    expect(details).toHaveTextContent('Checking · $8,000.00')
+    expect(details).not.toHaveTextContent(/transaction/)
+    const incomeNode = screen.getByRole('button', { name: 'Checking $8,000.00' })
+    expect(incomeNode).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Checking' })
+    expect(dialog).toHaveTextContent('Personal · Dec 1 – Dec 27, 2026 · 2 transactions')
+    expect(dialog).toHaveTextContent('$8,000.00')
+    expect(within(dialog).getByText('Income amounts · Money in')).toBeVisible()
+    const detailQuery = detailQueries.at(-1)!
+    expect(detailQuery.get('direction')).toBe('income')
+    expect(detailQuery.get('group_by')).toBe('account')
+    expect(detailQuery.get('group_key')).toBe('account:7')
+    expect(detailQuery.get('tag')).toBe('trip')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    const spending = screen.getByRole('region', { name: 'Spending by account' })
+    fireEvent.click(within(spending).getByRole('button', { name: 'Checking $4,404.00 in spending' }))
+    expect(details).toHaveTextContent('Checking · $4,404.00')
+    expect(details).not.toHaveTextContent(/transaction/)
+    expect(screen.getByRole('button', { name: 'Checking $4,404.00' })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Net left $3,596.00' }))
+    expect(details).toHaveTextContent('Net left · +$3,596.00')
+    expect(details).toHaveTextContent('42 transactions')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(details).toHaveTextContent('Net · +$3,596.00')
+    expect(details).toHaveTextContent('42 transactions')
+    expect(queries.summary.at(-1)?.get('tag')).toBe('trip')
   })
 
   it('shows only shared summary figures and Shared net for Household', async () => {
@@ -1634,6 +1700,363 @@ describe('ReportsPage transactions and corrections', () => {
     fireEvent.click(within(detailDialog).getByRole('button', { name: 'Back to report' }))
     expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $720.00')
     expect(within(report).getByRole('button', { name: 'Groceries $720.00 in spending' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  function editTagSetup() {
+    const state = { moved: false, tagged: false }
+    const patchCalls: { id: number; body: Record<string, unknown> }[] = []
+    const detailQueries: URLSearchParams[] = []
+    const optionsFor = (): ReportOptions => ({
+      ...fx.reportOptions,
+      categories: [
+        { id: 1, key: 'category:1', name: 'Groceries', color: '#6c9cf3' },
+        ...(state.moved ? [{ id: 2, key: 'category:2', name: 'Dining', color: '#ffac5b' }] : []),
+      ],
+      tags: state.tagged ? ['trip', 'newtag'] : ['trip'],
+    })
+    const queries = reportServer((query) => {
+      const base = { from: query.get('from')!, to: query.get('to')! }
+      if (query.get('tag') === 'newtag') {
+        return rangeSummary({
+          ...base, income: '0', spending: '240', net: '-240', count: 1,
+          groups: [state.moved
+            ? reportGroup('category:2', 'Dining', '0', '240', '#ffac5b', 1)
+            : reportGroup('category:1', 'Groceries', '0', '240', '#6c9cf3', 1)],
+        })
+      }
+      return rangeSummary({
+        ...base, income: '0', spending: '560', net: '-560', count: 2,
+        groups: state.moved
+          ? [
+              reportGroup('category:1', 'Groceries', '0', '320', '#6c9cf3', 1),
+              reportGroup('category:2', 'Dining', '0', '240', '#ffac5b', 1),
+            ]
+          : [reportGroup('category:1', 'Groceries', '0', '560', '#6c9cf3', 2)],
+      })
+    })
+    const fresh: Transaction = tx({
+      id: 101, transaction_date: '2026-12-21', merchant_name: 'Fresh Farm', amount: '-240', category_id: 1,
+    })
+    const current = () => ({
+      ...fresh,
+      category_id: state.moved ? 2 : 1,
+      tags: state.tagged ? ['newtag'] : [],
+    })
+    server.use(
+      http.get('*/categories', () => HttpResponse.json({ data: reportCategories, total: reportCategories.length })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        detailQueries.push(query)
+        if (query.get('tag') === 'newtag') {
+          return HttpResponse.json(detail(query, {
+            total: 1, amount_total: '240',
+            data: [row(101, 'Fresh Farm', '2026-12-21', '240', { categories: [state.moved ? 'Dining' : 'Groceries'] })],
+          }))
+        }
+        if (state.moved) {
+          if (query.get('group_key') === 'category:2') {
+            return HttpResponse.json(detail(query, {
+              total: 1, amount_total: '240',
+              data: [row(101, 'Fresh Farm', '2026-12-21', '240', { categories: ['Dining'] })],
+            }))
+          }
+          return HttpResponse.json(detail(query, {
+            total: 1, amount_total: '320',
+            data: [row(102, 'Green Market', '2026-12-06', '320')],
+          }))
+        }
+        return HttpResponse.json(detail(query, {
+          total: 2, amount_total: '560',
+          data: [row(101, 'Fresh Farm', '2026-12-21', '240'), row(102, 'Green Market', '2026-12-06', '320')],
+        }))
+      }),
+      http.get('*/transactions', ({ request }) => {
+        const id = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: id === '101' ? [current()] : [], total: id === '101' ? 1 : 0 })
+      }),
+      http.patch('*/transactions/101', async ({ request }) => {
+        const body = await request.json() as { category_id?: number; tags?: string[] }
+        patchCalls.push({ id: 101, body })
+        if (body.category_id != null) state.moved = true
+        if (body.tags) state.tagged = body.tags.includes('newtag')
+        return item({ ...current(), categorization_method: 'manual' })
+      }),
+    )
+    return { state, patchCalls, detailQueries, queries, optionsFor }
+  }
+
+  async function openEditTagDrawer(report: HTMLElement) {
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $560.00 in spending' }))
+    fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    fireEvent.click(await within(detailDialog).findByRole('button', { name: /Fresh Farm.*\$240\.00/ }))
+    return screen.findByRole('dialog', { name: 'Transaction Fresh Farm' })
+  }
+
+  async function saveNewTag(drawer: HTMLElement) {
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Edit details for Fresh Farm' }))
+    const editDialog = await screen.findByRole('dialog', { name: 'Edit details' })
+    fireEvent.change(within(editDialog).getByLabelText('New tag'), { target: { value: 'newtag' } })
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Add' }))
+    expect(within(editDialog).getByText('newtag')).toBeVisible()
+    fireEvent.click(within(editDialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit details' })).toBeNull())
+  }
+
+  it.each([
+    ['desktop', true],
+    ['390px narrow', false],
+  ])('refreshes filter options after editing a category and tag on %s, keeping a tag chosen before options return', async (_layout, wide) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: wide, media: query, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false },
+    }) as unknown as MediaQueryList)
+    const h = editTagSetup()
+    let releaseOptions!: () => void
+    const optionsGate = new Promise<void>((resolve) => { releaseOptions = resolve })
+    let optionCalls = 0
+    server.use(http.get('*/reports/options', async () => {
+      optionCalls++
+      if (optionCalls > 1) await optionsGate
+      return item(h.optionsFor())
+    }))
+    const router = createMemoryRouter([
+      { element: <ReportsLayout />, children: [{ path: '/reports', element: <ReportsPage /> }] },
+    ], { initialEntries: ['/reports?tab=spending'] })
+    render(<RouterProvider router={router} />)
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const drawer = await openEditTagDrawer(report)
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Fresh Farm' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Dining' }))
+    await waitFor(() => expect(h.patchCalls).toHaveLength(1))
+    expect(h.patchCalls[0].body).toEqual({ category_id: 2 })
+    await waitFor(() => expect(within(report).getByRole('button', { name: 'Groceries $320.00 in spending' })).toBeInTheDocument())
+    expect(within(report).getByRole('button', { name: 'Dining $240.00 in spending' })).toBeVisible()
+    await waitFor(() => expect(optionCalls).toBeGreaterThanOrEqual(2))
+
+    await saveNewTag(drawer)
+    await waitFor(() => expect(h.patchCalls).toHaveLength(2))
+    expect(h.patchCalls[1].body).toEqual({ tags: ['newtag'] })
+    const tagButton = await within(drawer).findByRole('button', { name: 'Show transactions tagged newtag' })
+    fireEvent.click(tagButton)
+
+    // The options refresh is still pending: the tag stays chosen in the address,
+    // the chip, the summary request and the figures.
+    expect(await screen.findByText('Tag · newtag')).toBeVisible()
+    expect(router.state.location.search).toContain('tag=newtag')
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag'))
+    const filtered = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(filtered).getByRole('button', { name: 'Dining $240.00 in spending' })).toBeInTheDocument())
+    expect(filtered).toHaveTextContent('$240.00')
+    expect(filtered).not.toHaveTextContent('$560.00')
+
+    fireEvent.click(within(filtered).getByRole('button', { name: 'Dining $240.00 in spending' }))
+    fireEvent.click(within(within(filtered).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Dining' })
+    expect(detailDialog).toHaveTextContent('1 transaction')
+    expect(detailDialog).toHaveTextContent('$240.00')
+    const detailQuery = h.detailQueries.at(-1)!
+    expect(detailQuery.get('tag')).toBe('newtag')
+    expect(detailQuery.get('group_key')).toBe('category:2')
+    expect(detailQuery.get('direction')).toBe('spending')
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Back to report' }))
+
+    await act(async () => { releaseOptions() })
+    await waitFor(() => expect(optionCalls).toBeGreaterThanOrEqual(2))
+    expect(screen.getByText('Tag · newtag')).toBeVisible()
+    expect(router.state.location.search).toContain('tag=newtag')
+    expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag')
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    const filtersDialog = await screen.findByRole('dialog', { name: 'Filters' })
+    expect(await within(filtersDialog).findByRole('checkbox', { name: 'Dining' })).toBeVisible()
+    expect(within(filtersDialog).getByRole('option', { name: 'newtag' })).toBeVisible()
+    fireEvent.click(within(filtersDialog).getByRole('button', { name: 'Cancel' }))
+    expect(h.patchCalls).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Tag · newtag' }))
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBeNull())
+    const cleared = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(cleared).getByRole('button', { name: 'Groceries $320.00 in spending' })).toBeInTheDocument())
+    expect(within(cleared).getByRole('button', { name: 'Dining $240.00 in spending' })).toBeVisible()
+    expect(cleared).toHaveTextContent('$560.00')
+    expect(screen.queryByText('Tag · newtag')).toBeNull()
+    expect(h.patchCalls).toHaveLength(2)
+  })
+
+  it('keeps a valid filter and new tag when the options refresh fails, retries, and clears to the full total', async () => {
+    const h = editTagSetup()
+    let optionCalls = 0
+    server.use(http.get('*/reports/options', () => {
+      optionCalls++
+      if (optionCalls === 2) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
+      return item(h.optionsFor())
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending&account_id=1')
+    expect(await screen.findByText('Account · Checking')).toBeVisible()
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const drawer = await openEditTagDrawer(report)
+    await saveNewTag(drawer)
+    await waitFor(() => expect(h.patchCalls).toHaveLength(1))
+    expect(h.patchCalls[0].body).toEqual({ tags: ['newtag'] })
+    expect(await screen.findByText('Couldn’t load report filters.')).toBeVisible()
+    expect(screen.getByText('Account · Checking')).toBeVisible()
+    expect(h.queries.summary.at(-1)?.get('account_id')).toBe('1')
+    expect(h.queries.summary.at(-1)?.get('tag')).toBeNull()
+
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Show transactions tagged newtag' }))
+    expect(await screen.findByText('Tag · newtag')).toBeVisible()
+    expect(screen.getByText('Account · Checking')).toBeVisible()
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag'))
+    expect(h.queries.summary.at(-1)?.get('account_id')).toBe('1')
+    const filtered = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(filtered).getByRole('button', { name: 'Groceries $240.00 in spending' })).toBeInTheDocument())
+    expect(filtered).toHaveTextContent('$240.00')
+    expect(filtered).not.toHaveTextContent('$560.00')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(optionCalls).toBe(3))
+    await waitFor(() => expect(screen.queryByText('Couldn’t load report filters.')).toBeNull())
+    expect(screen.getByText('Tag · newtag')).toBeVisible()
+    expect(screen.getByText('Account · Checking')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    const filtersDialog = await screen.findByRole('dialog', { name: 'Filters' })
+    expect(await within(filtersDialog).findByRole('option', { name: 'newtag' })).toBeVisible()
+    fireEvent.click(within(filtersDialog).getByRole('button', { name: 'Cancel' }))
+
+    fireEvent.click(within(filtered).getByRole('button', { name: 'Groceries $240.00 in spending' }))
+    fireEvent.click(within(within(filtered).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
+    const detailDialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(detailDialog).toHaveTextContent('1 transaction')
+    expect(detailDialog).toHaveTextContent('$240.00')
+    const detailQuery = h.detailQueries.at(-1)!
+    expect(detailQuery.get('tag')).toBe('newtag')
+    expect(detailQuery.get('account_id')).toBe('1')
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBeNull())
+    expect(h.queries.summary.at(-1)?.get('account_id')).toBeNull()
+    const cleared = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(cleared).getByRole('button', { name: 'Groceries $560.00 in spending' })).toBeInTheDocument())
+    expect(cleared).toHaveTextContent('$560.00')
+    expect(screen.queryByText('Tag · newtag')).toBeNull()
+    expect(h.patchCalls).toHaveLength(1)
+  })
+
+  it('still drops an edit-added tag when refreshed options no longer offer it', async () => {
+    const h = editTagSetup()
+    let releaseOptions!: () => void
+    const optionsGate = new Promise<void>((resolve) => { releaseOptions = resolve })
+    let optionCalls = 0
+    server.use(http.get('*/reports/options', async () => {
+      optionCalls++
+      if (optionCalls === 1) return item(h.optionsFor())
+      await optionsGate
+      return item({ ...h.optionsFor(), tags: ['trip'] })
+    }))
+    const router = createMemoryRouter([
+      { element: <ReportsLayout />, children: [{ path: '/reports', element: <ReportsPage /> }] },
+    ], { initialEntries: ['/reports?tab=spending'] })
+    render(<RouterProvider router={router} />)
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const drawer = await openEditTagDrawer(report)
+    await saveNewTag(drawer)
+    await waitFor(() => expect(h.patchCalls).toHaveLength(1))
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Show transactions tagged newtag' }))
+    expect(await screen.findByText('Tag · newtag')).toBeVisible()
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag'))
+
+    await act(async () => { releaseOptions() })
+    await waitFor(() => expect(optionCalls).toBe(2))
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBeNull())
+    await waitFor(() => expect(router.state.location.search).not.toContain('tag='))
+    expect(screen.queryByText('Tag · newtag')).toBeNull()
+    const unfiltered = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(unfiltered).getByRole('button', { name: 'Groceries $560.00 in spending' })).toBeInTheDocument())
+    expect(unfiltered).toHaveTextContent('$560.00')
+    expect(h.patchCalls).toHaveLength(1)
+  })
+
+  it('ignores an older options refresh that returns after a newer one', async () => {
+    const h = editTagSetup()
+    const pending: ((options: ReportOptions) => void)[] = []
+    server.use(http.get('*/reports/options', () => {
+      const snapshot = h.optionsFor()
+      if (pending.length === 0 && !h.state.moved && !h.state.tagged) return item(snapshot)
+      return new Promise((resolve) => {
+        pending.push((options) => resolve(item(options)))
+      })
+    }))
+    const router = createMemoryRouter([
+      { element: <ReportsLayout />, children: [{ path: '/reports', element: <ReportsPage /> }] },
+    ], { initialEntries: ['/reports?tab=spending'] })
+    render(<RouterProvider router={router} />)
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    const drawer = await openEditTagDrawer(report)
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Fresh Farm' }))
+    fireEvent.click(within(drawer).getByRole('option', { name: 'Dining' }))
+    await waitFor(() => expect(h.patchCalls).toHaveLength(1))
+    await waitFor(() => expect(pending).toHaveLength(1))
+    await saveNewTag(drawer)
+    await waitFor(() => expect(h.patchCalls).toHaveLength(2))
+    await waitFor(() => expect(pending).toHaveLength(2))
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Show transactions tagged newtag' }))
+    expect(await screen.findByText('Tag · newtag')).toBeVisible()
+    await waitFor(() => expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag'))
+
+    // The newer refresh answers first; the older one answers afterwards.
+    await act(async () => { pending[1](h.optionsFor()) })
+    await waitFor(() => expect(screen.queryByText('Tag · newtag')).toBeVisible())
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    let dialog = await screen.findByRole('dialog', { name: 'Filters' })
+    expect(await within(dialog).findByRole('option', { name: 'newtag' })).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await act(async () => { pending[0]({ ...h.optionsFor(), tags: ['trip'] }) })
+    expect(screen.getByText('Tag · newtag')).toBeVisible()
+    expect(h.queries.summary.at(-1)?.get('tag')).toBe('newtag')
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    dialog = await screen.findByRole('dialog', { name: 'Filters' })
+    expect(await within(dialog).findByRole('option', { name: 'newtag' })).toBeVisible()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  })
+
+  it('does not let an older summary response overwrite a newer tag selection', async () => {
+    const queries = reportServer()
+    let releaseTrip!: () => void
+    const tripGate = new Promise<void>((resolve) => { releaseTrip = resolve })
+    server.use(http.get('*/reports/summary', async ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.summary.push(query)
+      const base = { from: query.get('from')!, to: query.get('to')! }
+      if (query.get('tag') === 'trip') await tripGate
+      const amount = query.get('tag') === 'trip' ? '111' : query.get('tag') === 'weekend' ? '222' : '560'
+      return item(rangeSummary({
+        ...base, income: '0', spending: amount, net: `-${amount}`,
+        groups: [reportGroup('category:1', 'Groceries', '0', amount, '#6c9cf3', 1)],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?tab=spending')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Filters' })
+    fireEvent.change(within(dialog).getByLabelText('Tag'), { target: { value: 'trip' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(queries.summary.at(-1)?.get('tag')).toBe('trip'))
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    dialog = await screen.findByRole('dialog', { name: 'Filters' })
+    fireEvent.change(within(dialog).getByLabelText('Tag'), { target: { value: 'weekend' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(queries.summary.at(-1)?.get('tag')).toBe('weekend'))
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    await waitFor(() => expect(within(report).getByRole('button', { name: 'Groceries $222.00 in spending' })).toBeInTheDocument())
+    expect(screen.getByText('Tag · weekend')).toBeVisible()
+
+    await act(async () => { releaseTrip() })
+    expect(screen.getByText('Tag · weekend')).toBeVisible()
+    expect(within(report).getByRole('button', { name: 'Groceries $222.00 in spending' })).toBeVisible()
+    expect(report).not.toHaveTextContent('$111.00')
+    expect(queries.summary.at(-1)?.get('tag')).toBe('weekend')
   })
 
   it('keeps a Shopping refund selection amount equal to its signed spending detail total', async () => {

@@ -24,6 +24,9 @@ export type ReportOptionsHandle = ReportOptionsState & {
   refresh: () => void
   refreshing: boolean
   refreshFailed: boolean
+  // revision rises each time a fresh options response is applied, initial or
+  // refreshed, so callers know when an edit's new values can be checked.
+  revision: number
 }
 
 export function useReportOptions(scope: Scope): ReportOptionsHandle {
@@ -31,6 +34,7 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
   const [attempt, setAttempt] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [refreshRequest, setRefreshRequest] = useState<{ id: number; key: string } | null>(null)
   // An older response must not overwrite a newer refresh of the same options.
   const requestSeq = useRef(0)
@@ -50,7 +54,11 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
     let cancelled = false
     const seq = ++requestSeq.current
     getReportOptions(scope).then(
-      (data) => { if (!cancelled && seq === requestSeq.current) setLoaded({ key, state: 'ready', data }) },
+      (data) => {
+        if (cancelled || seq !== requestSeq.current) return
+        setLoaded({ key, state: 'ready', data })
+        setRevision((n) => n + 1)
+      },
       () => { if (!cancelled && seq === requestSeq.current) setLoaded({ key, state: 'error' }) },
     )
     return () => { cancelled = true }
@@ -64,6 +72,7 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
       (data) => {
         if (cancelled || seq !== requestSeq.current) return
         setLoaded({ key, state: 'ready', data })
+        setRevision((n) => n + 1)
         setRefreshing(false)
         setRefreshFailed(false)
       },
@@ -83,7 +92,7 @@ export function useReportOptions(scope: Scope): ReportOptionsHandle {
     : loaded.state === 'ready'
       ? { state: 'ready', data: loaded.data }
       : { state: 'error' }
-  return { ...base, retry, refresh, refreshing, refreshFailed }
+  return { ...base, retry, refresh, refreshing, refreshFailed, revision }
 }
 
 export type ReportSummaryState = {

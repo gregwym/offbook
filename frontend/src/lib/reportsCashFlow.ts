@@ -58,7 +58,6 @@ export type CashFlowGroupRow = {
   magnitude: string
   value: number
   color: string
-  count?: number
   partial: boolean
   refund: boolean
   selection: CashFlowSelection
@@ -66,6 +65,8 @@ export type CashFlowGroupRow = {
 
 // cashFlowSideGroups lists one side's groups, largest signed amount first.
 // A net refund group stays on the Spending side with its negative amount.
+// The summary's group count spans both directions, so no single-direction
+// group or refund selection carries it; only the whole net keeps its count.
 export function cashFlowSideGroups(summary: ReportSummary, side: ReportSide, options: ReportOptions | null): CashFlowGroupRow[] {
   const rows: CashFlowGroupRow[] = []
   for (const group of summary.groups) {
@@ -82,11 +83,10 @@ export function cashFlowSideGroups(summary: ReportSummary, side: ReportSide, opt
       magnitude: absDecimal(amount),
       value: num(amount),
       color: reportGroupColor(group, summary.group_by, options),
-      count: group.count,
       partial,
       refund: side === 'spending' && num(amount) < 0,
       selection: {
-        key, name: group.name, amount, kind: 'group', count: group.count, partial,
+        key, name: group.name, amount, kind: 'group', partial,
         direction: side, groupKey: group.key,
       },
     })
@@ -148,7 +148,7 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
           // The node width and label use the magnitude, while the selection
           // and its drill-down use the signed spending amount (a net refund
           // is negative) so the selection bar and detail total agree.
-          key, name, amount: row.amount, kind: 'refund' as const, count: row.count, partial: row.partial,
+          key, name, amount: row.amount, kind: 'refund' as const, partial: row.partial,
           direction: 'spending' as const, groupKey: row.groupKey,
         },
       }

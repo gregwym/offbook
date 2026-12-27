@@ -103,6 +103,10 @@ function ReportsView({ scope, userId, params, setParams }: {
   // Bumped after a transaction is edited in a drill-down so the summary and
   // the open detail list reload with the ledger's new figures.
   const [version, setVersion] = useState(0)
+  // Options revision required before edited values (a newly used category or
+  // tag) are checked against fresh options. Until then the edit's choices
+  // stay in the address, chips and requests instead of being dropped as stale.
+  const [optionsAfterEdit, setOptionsAfterEdit] = useState<number | null>(null)
   // Bumped when a saved view is opened so chart selections start fresh.
   const [viewEpoch, setViewEpoch] = useState(0)
 
@@ -136,7 +140,10 @@ function ReportsView({ scope, userId, params, setParams }: {
   const addressHasFilters = !recent && hasAddressView && filterCount(baseView.filters) > 0
   const pendingOptions = recentPending || (addressHasFilters && options == null)
   const resolved = !pendingOptions
-  const view = options ? { ...baseView, filters: sanitizeFilters(baseView.filters, scope, options) } : baseView
+  const awaitingEditedOptions = optionsAfterEdit != null && optionsResult.revision < optionsAfterEdit
+  const view = options && !awaitingEditedOptions
+    ? { ...baseView, filters: sanitizeFilters(baseView.filters, scope, options) }
+    : baseView
   // While filters wait for the options that can permit them, never show old
   // names, chips or counts. Once options arrive only permitted filters remain.
   const displayFilters = pendingOptions ? EMPTY_REPORT_FILTERS : view.filters
@@ -275,6 +282,9 @@ function ReportsView({ scope, userId, params, setParams }: {
       )}
 
       {optionsResult.state === 'error' && <LoadFailed what="report filters" retry={optionsResult.retry} />}
+      {awaitingEditedOptions && optionsResult.refreshFailed && (
+        <LoadFailed what="report filters" retry={optionsResult.refresh} />
+      )}
 
       {period && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
@@ -336,7 +346,11 @@ function ReportsView({ scope, userId, params, setParams }: {
           onLayoutChange={(next) => update((now) => writeReportBarLayout(now, next))}
           filter={query ? query.filter : EMPTY_REPORT_FILTERS}
           version={version}
-          onChanged={() => setVersion((n) => n + 1)}
+          onChanged={() => {
+            setVersion((n) => n + 1)
+            setOptionsAfterEdit(optionsResult.revision + 1)
+            optionsResult.refresh()
+          }}
           onFilterTag={(tag) => update((now) => writeReportFilters(now, { ...view.filters, tag }, scope))}
         />
       )}
