@@ -25,6 +25,7 @@ import {
   requestedInterval,
   scopedReportParams,
   withReportScope,
+  writeReportBarLayout,
   writeReportChart,
   writeReportFilters,
   writeReportGroupBy,
@@ -204,6 +205,8 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
           onClearFilters={() => update(clearReportFilters)}
           onChartChange={(next) => update((now) => writeReportChart(now, next, view.tab))}
           onExploreTab={(next) => update((now) => writeReportTab(now, next))}
+          layout={view.style}
+          onLayoutChange={(next) => update((now) => writeReportBarLayout(now, next))}
         />
       )}
 

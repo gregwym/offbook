@@ -222,7 +222,7 @@ const daysBetween = (from: string, to: string) =>
 
 // trendTick is the short label under a bar. A year or less of months keeps
 // the month name alone; longer ranges add the two-digit year.
-function trendTick(from: string, every: ReportSummary['every'], rangeFrom: string, rangeTo: string): string {
+export function trendTick(from: string, every: ReportSummary['every'], rangeFrom: string, rangeTo: string): string {
   if (every === 'total') return 'Total'
   if (every === 'quarter') return stepTick(from, 'quarter')
   if (every === 'month') {
@@ -234,7 +234,7 @@ function trendTick(from: string, every: ReportSummary['every'], rangeFrom: strin
 
 // Trend buckets use the backend's [from, to) days, so stepLabel can name a
 // whole month, quarter or day and falls back to the inclusive range.
-const trendLabel = (from: string, to: string, every: ReportSummary['every']): string =>
+export const trendLabel = (from: string, to: string, every: ReportSummary['every']): string =>
   every === 'total' ? rangeLabel(from, to) : stepLabel({ from, to })
 
 // cashFlowTrend builds one bar per returned trend bucket. Up to 16 buckets

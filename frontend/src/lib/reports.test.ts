@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { periodOf } from './period'
 import {
-  breakdownRows,
   buildReportQuery,
   clearReportFilters,
   EMPTY_REPORT_FILTERS,
@@ -15,6 +14,7 @@ import {
   scopedReportParams,
   summaryRequestParams,
   withReportScope,
+  writeReportBarLayout,
   writeReportChart,
   writeReportFilters,
   writeReportGroupBy,
@@ -24,10 +24,11 @@ import {
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL } from '../types/scope'
 
 describe('Reports view in the address', () => {
-  it('round-trips tab, chart, grouping, interval and filters', () => {
+  it('round-trips tab, per-tab charts, bar layout, grouping, interval and filters', () => {
     let params = new URLSearchParams('period=1y')
     params = writeReportTab(params, 'spending')
     params = writeReportChart(params, 'rank', 'spending')
+    params = writeReportBarLayout(params, 'grouped')
     params = writeReportGroupBy(params, 'merchant')
     params = writeReportInterval(params, 'week')
     params = writeReportFilters(params, {
@@ -40,6 +41,8 @@ describe('Reports view in the address', () => {
     expect(view).toEqual({
       tab: 'spending',
       chart: 'rank',
+      charts: { 'cash-flow': 'sankey', spending: 'rank', income: 'donut' },
+      style: 'grouped',
       groupBy: 'merchant',
       interval: 'week',
       filters: { accounts: [1, 2], categories: ['category:1', 'category:none'], merchant: 'Nori House', tag: 'trip' },
@@ -49,6 +52,8 @@ describe('Reports view in the address', () => {
     expect(params.get('uncategorized')).toBe('true')
     expect(params.get('merchant')).toBe('Nori House')
     expect(params.get('tag')).toBe('trip')
+    expect(params.get('style')).toBe('grouped')
+    expect(writeReportBarLayout(params, 'stacked').get('style')).toBeNull()
   })
 
   it('falls back to safe defaults for unknown values and keeps a trailing merchant space', () => {
@@ -56,20 +61,41 @@ describe('Reports view in the address', () => {
     expect(view).toEqual({
       tab: 'cash-flow',
       chart: 'sankey',
+      charts: { 'cash-flow': 'sankey', spending: 'donut', income: 'donut' },
+      style: 'stacked',
       groupBy: 'category',
       interval: 'auto',
       filters: { accounts: [], categories: [], merchant: 'Space Shop ', tag: '' },
     })
     expect(readReportView(new URLSearchParams('chart=trend'), SCOPE_PERSONAL).chart).toBe('trend')
     expect(readReportView(new URLSearchParams('chart=trend'), SCOPE_HOUSEHOLD).chart).toBe('trend')
-    // A chart belongs to its tab: switching tabs drops the old one.
+    expect(readReportView(new URLSearchParams('tab=spending&chart=rank'), SCOPE_PERSONAL).chart).toBe('rank')
+    // An older chart address stays with the tab it belonged to when switching.
+    const legacy = writeReportTab(new URLSearchParams('chart=trend'), 'spending')
+    expect(legacy.get('chart')).toBeNull()
+    expect(legacy.get('cashflow_chart')).toBe('trend')
+    expect(legacy.get('tab')).toBe('spending')
+    expect(readReportView(legacy, SCOPE_PERSONAL).chart).toBe('donut')
+  })
+
+  it('remembers Spending, Income and Cash Flow charts independently', () => {
     let params = writeReportChart(new URLSearchParams(''), 'trend', 'cash-flow')
-    expect(params.get('chart')).toBe('trend')
+    expect(params.get('cashflow_chart')).toBe('trend')
     params = writeReportTab(params, 'spending')
-    expect(params.get('chart')).toBeNull()
     expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('donut')
-    expect(writeReportChart(new URLSearchParams('chart=trend'), 'donut', 'spending').get('chart')).toBeNull()
-    expect(writeReportChart(new URLSearchParams(''), 'sankey', 'cash-flow').get('chart')).toBeNull()
+    params = writeReportChart(params, 'rank', 'spending')
+    params = writeReportChart(params, 'treemap', 'income')
+    params = writeReportTab(params, 'income')
+    expect(readReportView(params, SCOPE_PERSONAL).charts).toEqual({
+      'cash-flow': 'trend', spending: 'rank', income: 'treemap',
+    })
+    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('treemap')
+    params = writeReportTab(params, 'spending')
+    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('rank')
+    params = writeReportTab(params, 'cash-flow')
+    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('trend')
+    expect(writeReportChart(params, 'sankey', 'cash-flow').get('cashflow_chart')).toBeNull()
+    expect(writeReportChart(params, 'donut', 'spending').get('spending_chart')).toBeNull()
   })
 
   it('household ignores personal grouping and filters and sends categories only', () => {
@@ -155,33 +181,6 @@ describe('Reports filters and query', () => {
     expect(intervalNotice('day', 'week')).toBe('Showing weekly to keep the full range.')
     expect(intervalNotice('month', 'quarter')).toBe('Showing quarterly to keep the full range.')
     expect(intervalNotice('day', 'total')).toBe('Showing the whole-range total because quarterly steps would be too many.')
-  })
-})
-
-describe('Reports breakdown rows', () => {
-  it('orders by the tab amount and shares only positive groups of complete totals', () => {
-    const spending = breakdownRows(fx.reportSummary, 'spending')
-    expect(spending.map((row) => row.name)).toEqual(['Groceries', 'Dining'])
-    expect(spending.map((row) => row.share)).toEqual(['67%', '33%'])
-    const income = breakdownRows(fx.reportSummary, 'income')
-    expect(income.map((row) => row.name)).toEqual(['Salary'])
-    expect(income[0].share).toBe('100%')
-    const cash = breakdownRows(fx.reportSummary, 'cash-flow')
-    expect(cash.map((row) => row.name)).toEqual(['Salary', 'Groceries', 'Dining'])
-  })
-
-  it('hides shares when a rate is missing or a refund makes a group non-positive', () => {
-    const partial = { ...fx.reportSummary, complete: false, missing: [{ currency: 'EUR', income: '0', spending: '68', count: 1 }] }
-    expect(breakdownRows(partial, 'spending').every((row) => row.share == null)).toBe(true)
-    const refund = {
-      ...fx.reportSummary,
-      groups: [
-        { key: 'category:1', id: 1, name: 'Shopping', income: '0', spending: '-370', income_complete: true, spending_complete: true },
-        { key: 'category:2', id: 2, name: 'Dining', income: '0', spending: '100', income_complete: true, spending_complete: true },
-      ],
-    }
-    const rows = breakdownRows(refund, 'spending')
-    expect(rows.map((row) => [row.name, row.share])).toEqual([['Dining', '100%'], ['Shopping', null]])
   })
 })
 

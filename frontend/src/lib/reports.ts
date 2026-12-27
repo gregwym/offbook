@@ -5,10 +5,7 @@ import type {
   ReportEvery,
   ReportGroupBy,
   ReportOptions,
-  ReportSummary,
 } from '../types/reports'
-import { subDecimal } from './decimal'
-import { num, share } from './money'
 import { INTERVALS, type Interval, type Period } from './period'
 
 // The three ways to read the same report. Filters and grouping are shared
@@ -50,6 +47,17 @@ export const DEFAULT_CHART: Record<ReportTab, ReportChart> = {
   income: 'donut',
 }
 
+// Each tab keeps its own chart in the address, so moving from Spending to
+// Income and back restores what the user chose on each tab. `chart` from
+// earlier addresses is still read as the active tab's chart.
+const CHART_PARAM: Record<ReportTab, string> = {
+  'cash-flow': 'cashflow_chart',
+  spending: 'spending_chart',
+  income: 'income_chart',
+}
+
+export type ReportBarLayout = 'stacked' | 'grouped'
+
 export const GROUP_BY_OPTIONS: readonly { value: ReportGroupBy; label: string }[] = [
   { value: 'category', label: 'Category' },
   { value: 'merchant', label: 'Merchant' },
@@ -83,9 +91,25 @@ export const EMPTY_REPORT_FILTERS: ReportViewFilters = { accounts: [], categorie
 export type ReportViewState = {
   tab: ReportTab
   chart: ReportChart
+  charts: Record<ReportTab, ReportChart>
+  style: ReportBarLayout
   groupBy: ReportGroupBy
   interval: RequestedInterval
   filters: ReportViewFilters
+}
+
+const chartsFor = (params: URLSearchParams, tab: ReportTab, legacy: string | null): Record<ReportTab, ReportChart> => {
+  const charts = { ...DEFAULT_CHART }
+  for (const option of REPORT_TABS) {
+    const raw = params.get(CHART_PARAM[option.value])
+    const picked = TAB_CHARTS[option.value].find((chart) => chart.value === raw)?.value
+    if (picked) charts[option.value] = picked
+  }
+  if (legacy && !params.has(CHART_PARAM[tab])) {
+    const picked = TAB_CHARTS[tab].find((chart) => chart.value === legacy)?.value
+    if (picked) charts[tab] = picked
+  }
+  return charts
 }
 
 export type ReportSummaryQuery = {
@@ -165,11 +189,12 @@ export function readReportView(params: URLSearchParams, scope: Scope): ReportVie
     ? 'category'
     : rawGroup
   const rawInterval = params.get('interval')
-  const rawChart = params.get('chart')
-  const chart = TAB_CHARTS[tab].find((option) => option.value === rawChart)?.value ?? DEFAULT_CHART[tab]
+  const charts = chartsFor(params, tab, params.get('chart'))
   return {
     tab,
-    chart,
+    chart: charts[tab],
+    charts,
+    style: params.get('style') === 'grouped' ? 'grouped' : 'stacked',
     groupBy,
     interval: isRequestedInterval(rawInterval) ? rawInterval : 'auto',
     filters: parseFilters(params, scope),
@@ -178,17 +203,36 @@ export function readReportView(params: URLSearchParams, scope: Scope): ReportVie
 
 export function writeReportTab(params: URLSearchParams, tab: ReportTab): URLSearchParams {
   const next = new URLSearchParams(params)
+  const currentTab = REPORT_TABS.find((option) => option.value === next.get('tab'))?.value ?? 'cash-flow'
+  const legacy = next.get('chart')
+  if (legacy) {
+    // Keep an older `chart` address with the tab it belonged to before the
+    // tab switch, instead of letting the new tab inherit it.
+    const picked = TAB_CHARTS[currentTab].find((chart) => chart.value === legacy)?.value
+    if (picked && !next.has(CHART_PARAM[currentTab])) {
+      if (picked === DEFAULT_CHART[currentTab]) next.delete(CHART_PARAM[currentTab])
+      else next.set(CHART_PARAM[currentTab], picked)
+    }
+    next.delete('chart')
+  }
   if (tab === 'cash-flow') next.delete('tab')
   else next.set('tab', tab)
-  // A chart belongs to its tab, so the new tab starts with its own default.
-  next.delete('chart')
   return next
 }
 
 export function writeReportChart(params: URLSearchParams, chart: ReportChart, tab: ReportTab): URLSearchParams {
   const next = new URLSearchParams(params)
-  if (!TAB_CHARTS[tab].some((option) => option.value === chart) || chart === DEFAULT_CHART[tab]) next.delete('chart')
-  else next.set('chart', chart)
+  next.delete('chart')
+  const key = CHART_PARAM[tab]
+  if (!TAB_CHARTS[tab].some((option) => option.value === chart) || chart === DEFAULT_CHART[tab]) next.delete(key)
+  else next.set(key, chart)
+  return next
+}
+
+export function writeReportBarLayout(params: URLSearchParams, style: ReportBarLayout): URLSearchParams {
+  const next = new URLSearchParams(params)
+  if (style === 'grouped') next.set('style', 'grouped')
+  else next.delete('style')
   return next
 }
 
@@ -319,49 +363,6 @@ export function intervalNotice(requested: Interval, actual: ReportEvery): string
   if (requested === actual) return null
   if (actual === 'total') return 'Showing the whole-range total because quarterly steps would be too many.'
   return `Showing ${INTERVALS[actual].name.toLowerCase()} to keep the full range.`
-}
-
-export type BreakdownRow = {
-  key: string
-  name: string
-  color?: string
-  amount: string
-  income: string
-  spending: string
-  net: string
-  share: string | null
-}
-
-// breakdownRows orders groups for the current tab. Shares are only shown for
-// positive groups of complete, fully priced totals; a missing exchange rate
-// hides them.
-export function breakdownRows(summary: ReportSummary, tab: ReportTab): BreakdownRow[] {
-  const groups = tab === 'cash-flow'
-    ? summary.groups
-    : summary.groups.filter((group) => num(tab === 'income' ? group.income : group.spending) !== 0)
-  const rows: BreakdownRow[] = groups.map((group) => ({
-    key: group.key,
-    name: group.name,
-    color: group.color || undefined,
-    amount: tab === 'income' ? group.income : group.spending,
-    income: group.income,
-    spending: group.spending,
-    net: subDecimal(group.income, group.spending),
-    share: null,
-  }))
-  rows.sort((a, b) => tab === 'cash-flow'
-    ? Math.abs(num(b.net)) - Math.abs(num(a.net)) || a.name.localeCompare(b.name)
-    : num(b.amount) - num(a.amount) || a.name.localeCompare(b.name))
-  const complete = summary.complete && !(summary.missing?.length)
-  if (tab !== 'cash-flow' && complete) {
-    const positive = rows.reduce((sum, row) => sum + Math.max(num(row.amount), 0), 0)
-    if (positive > 0) {
-      for (const row of rows) {
-        row.share = num(row.amount) > 0 ? share(num(row.amount), positive) : null
-      }
-    }
-  }
-  return rows
 }
 
 export function groupByLabel(groupBy: ReportGroupBy): string {

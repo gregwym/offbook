@@ -81,9 +81,7 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
         </p>
       )}
 
-      <section
-        aria-label="Cash flow report"
-        className="card mt-4"
+      <div
         onKeyDown={(event) => {
           if (event.key === 'Escape' && selected) {
             event.stopPropagation()
@@ -91,6 +89,7 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
           }
         }}
       >
+      <section aria-label="Cash flow report" className="card mt-4">
         <dl
           aria-label="Report totals"
           className={`grid divide-x divide-line border-b border-line px-4 py-4 md:px-6 md:py-5 ${
@@ -250,6 +249,7 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
             </section>
           )
         })}
+      </div>
       </div>
 
       {listOpen && (
