@@ -3,6 +3,7 @@ package ingestion
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -37,10 +38,8 @@ type SuggestedMapping struct {
 }
 
 // ApplyMappingProposal accepts only what the file itself proves: columns that
-// exist in the header, a date order that parses every date, money columns that
-// parse every amount, and the existing activity rules (a price column fails
-// the trade sign check). Anything that does not hold is dropped, keeping the
-// trusted part for the manual mapper.
+// exist in the header, a date order that parses every date, transaction amounts,
+// and the existing activity rules. Keep trusted fields for the manual mapper.
 func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, error) {
 	table, err := readTable(bytes.NewReader(data))
 	if err != nil {
@@ -59,7 +58,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			return -1
 		}
 		for i, h := range header {
-			if strings.ToLower(strings.TrimSpace(h)) == name {
+			if strings.ToLower(strings.TrimSpace(h)) == name && !sensitiveSampleHeader(h) {
 				return i
 			}
 		}
@@ -114,119 +113,66 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	// Money: either separate money-out / money-in columns or one signed amount.
 	// A column that accumulates like a running balance, or a proposal whose
 	// amount and balance do not reconcile, is left for a person to choose.
-	moneyAccepted := false
-	dIdx, cIdx := find(p.Debit), find(p.Credit)
+	amount, debit, credit := find(p.Amount), find(p.Debit), find(p.Credit)
 	proposesSplit := strings.TrimSpace(p.Debit) != "" || strings.TrimSpace(p.Credit) != ""
 	proposedBalance := find(p.Balance)
 	balanceAvailable := proposedBalance >= 0 && !used[proposedBalance]
-	if proposesSplit && len(records) > 0 {
-		namedPresent := (strings.TrimSpace(p.Debit) == "" || dIdx >= 0) && (strings.TrimSpace(p.Credit) == "" || cIdx >= 0)
-		distinct := dIdx != cIdx || (dIdx < 0 && cIdx < 0)
-		free := (dIdx < 0 || !used[dIdx]) && (cIdx < 0 || !used[cIdx])
-		balanceConflict := proposedBalance >= 0 && (proposedBalance == dIdx || proposedBalance == cIdx)
-		balanceLike := (dIdx >= 0 && (isBalanceHeader(header[dIdx]) || looksLikeRunningBalance(records, dIdx, header, used))) ||
-			(cIdx >= 0 && (isBalanceHeader(header[cIdx]) || looksLikeRunningBalance(records, cIdx, header, used)))
-		if namedPresent && distinct && free && !balanceConflict && !balanceLike && (dIdx >= 0 || cIdx >= 0) {
-			ok := true
-			for _, r := range records {
-				any := false
-				for _, i := range []int{dIdx, cIdx} {
-					if i < 0 {
-						continue
-					}
-					v := field(r.fields, i)
-					if v == "" {
-						continue
-					}
-					any = true
-					if _, err := parseAmount(v); err != nil {
-						ok = false
-						break
-					}
-				}
-				if !ok || !any {
-					ok = false
-					break
-				}
+	cashColumn := func(i int) bool {
+		if i < 0 || used[i] || i == proposedBalance {
+			return false
+		}
+		// A positive unit price passes the sign check on a sell-only statement.
+		h := normalizeSampleHeader(header[i])
+		return !containsHeaderWord(h, "price") && !slices.Contains(holdingUnits, h) &&
+			!isBalanceHeader(header[i]) && !looksLikeRunningBalance(records, i, header, used)
+	}
+	reconciles := func(values []decimal.Decimal, flip bool) bool {
+		if !balanceAvailable {
+			return true
+		}
+		balances, ok := decimalColumn(records, proposedBalance)
+		if !ok {
+			return false
+		}
+		order := 0
+		if i := find(accepted.Date); i >= 0 {
+			first, _ := parseDateLayout(field(records[0].fields, i), accepted.DateFormat)
+			last, _ := parseDateLayout(field(records[len(records)-1].fields, i), accepted.DateFormat)
+			order = first.Compare(last)
+		}
+		return runningBalanceMatches(balances, values, order, func(delta, amount decimal.Decimal) bool {
+			if flip {
+				amount = amount.Neg()
 			}
-			if ok {
-				if balanceAvailable && proposedBalance != dIdx && proposedBalance != cIdx {
-					signed, signedOK := signedSplitColumn(records, dIdx, cIdx)
-					bal, balOK := decimalColumn(records, proposedBalance)
-					if !signedOK || !balOK || !runningBalanceMatches(bal, signed, false) {
-						ok = false
-					}
+			return delta.Equal(amount)
+		})
+	}
+	moneyAccepted := false
+	if proposesSplit {
+		if debit != credit && (strings.TrimSpace(p.Debit) == "" || cashColumn(debit)) &&
+			(strings.TrimSpace(p.Credit) == "" || cashColumn(credit)) {
+			if signed, ok := signedSplitColumn(records, debit, credit); ok && len(signed) > 0 && reconciles(signed, false) {
+				if debit >= 0 {
+					accepted.Debit = header[debit]
 				}
-			}
-			if ok {
-				if dIdx >= 0 {
-					accepted.Debit = header[dIdx]
-					used[dIdx] = true
+				if credit >= 0 {
+					accepted.Credit = header[credit]
 				}
-				if cIdx >= 0 {
-					accepted.Credit = header[cIdx]
-					used[cIdx] = true
-				}
-				if balanceAvailable && proposedBalance != dIdx && proposedBalance != cIdx {
-					accepted.Balance = header[proposedBalance]
-					used[proposedBalance] = true
-				}
-				// Separate money-out and money-in columns already carry their
-				// direction; flipping them would reverse both.
 				accepted.FlipSign = false
 				moneyAccepted = true
 			}
+		}
+	} else if cashColumn(amount) {
+		values, ok := decimalColumn(records, amount)
+		if ok && !slices.ContainsFunc(values, decimal.Decimal.IsZero) && reconciles(values, accepted.FlipSign) {
+			accepted.Amount = header[amount]
+			moneyAccepted = true
 		}
 	}
-	if !moneyAccepted && strings.TrimSpace(p.Amount) != "" {
-		if i := find(p.Amount); i >= 0 && !used[i] && len(records) > 0 {
-			ok := true
-			for _, r := range records {
-				v := field(r.fields, i)
-				if v == "" {
-					ok = false
-					break
-				}
-				d, err := parseAmount(v)
-				if err != nil || d.IsZero() {
-					ok = false
-					break
-				}
-			}
-			if ok && proposedBalance == i {
-				ok = false
-			}
-			if ok && isBalanceHeader(header[i]) {
-				ok = false
-			}
-			if ok && looksLikeRunningBalance(records, i, header, used) {
-				ok = false
-			}
-			var amountValues []decimal.Decimal
-			if ok {
-				amountValues, ok = decimalColumn(records, i)
-			}
-			if ok && balanceAvailable && proposedBalance != i {
-				bal, balOK := decimalColumn(records, proposedBalance)
-				if !balOK || !runningBalanceMatches(bal, amountValues, accepted.FlipSign) {
-					ok = false
-				}
-			}
-			if ok {
-				accepted.Amount = header[i]
-				used[i] = true
-				moneyAccepted = true
-				if balanceAvailable && proposedBalance != i {
-					accepted.Balance = header[proposedBalance]
-					used[proposedBalance] = true
-				}
-			} else {
-				accepted.FlipSign = false
-			}
-		}
+	if moneyAccepted && balanceAvailable {
+		accepted.Balance = header[proposedBalance]
 	}
 	if !moneyAccepted {
-		accepted.Amount, accepted.Debit, accepted.Credit, accepted.Balance = "", "", "", ""
 		accepted.FlipSign = false
 		// A proposal that names only a balance column keeps that trusted hint;
 		// when an amount/debit/credit was proposed and rejected as ambiguous,
@@ -245,7 +191,6 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			}
 			if ok {
 				accepted.Balance = header[proposedBalance]
-				used[proposedBalance] = true
 			}
 		}
 	}
@@ -264,6 +209,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		// column was not understood clearly. Keep the rest and ask for money.
 		if accepted.Amount != "" || accepted.Debit != "" || accepted.Credit != "" {
 			accepted.Amount, accepted.Debit, accepted.Credit = "", "", ""
+			accepted.FlipSign = false
 		}
 	}
 
@@ -350,27 +296,14 @@ func looksLikeRunningBalance(records []csvRecord, col int, header []string, used
 	if !ok || len(values) < 2 {
 		return false
 	}
-	deltas := make([]decimal.Decimal, len(values)-1)
-	nonZero := false
-	for i := 1; i < len(values); i++ {
-		deltas[i-1] = values[i].Sub(values[i-1])
-		if !deltas[i-1].IsZero() {
-			nonZero = true
-		}
-	}
-	if !nonZero {
+	if !slices.ContainsFunc(values[1:], func(v decimal.Decimal) bool { return !v.Equal(values[0]) }) {
 		return false
 	}
 	matches := func(candidate []decimal.Decimal) bool {
-		if len(candidate) != len(values) {
-			return false
-		}
-		for i := 1; i < len(values); i++ {
-			if !candidate[i].Equal(deltas[i-1]) && !candidate[i].Neg().Equal(deltas[i-1]) {
-				return false
-			}
-		}
-		return true
+		// Before mapping, the source may give unsigned amounts.
+		return runningBalanceMatches(values, candidate, 0, func(delta, amount decimal.Decimal) bool {
+			return delta.Abs().Equal(amount.Abs())
+		})
 	}
 	for j := range header {
 		if j == col || used[j] {
@@ -396,20 +329,18 @@ func looksLikeRunningBalance(records []csvRecord, col int, header []string, used
 	return false
 }
 
-// runningBalanceMatches proves the proposed amount column explains the change
-// in the proposed balance column for every row after the first. Flipping signs
-// is applied before comparing, so the checked relation is what parseTable will
-// produce.
-func runningBalanceMatches(balances, amounts []decimal.Decimal, flip bool) bool {
+// Each balance is after its transaction. Compare the difference to the
+// newer row. If the dates tie or are unknown, try each order for the whole file.
+func runningBalanceMatches(balances, amounts []decimal.Decimal, order int, matches func(decimal.Decimal, decimal.Decimal) bool) bool {
 	if len(balances) != len(amounts) || len(amounts) < 2 {
 		return false
 	}
+	oldestFirst, newestFirst := order <= 0, order >= 0
 	for i := 1; i < len(amounts); i++ {
-		amt := amounts[i]
-		if flip {
-			amt = amt.Neg()
-		}
-		if !balances[i].Sub(balances[i-1]).Equal(amt) {
+		delta := balances[i].Sub(balances[i-1])
+		oldestFirst = oldestFirst && matches(delta, amounts[i])
+		newestFirst = newestFirst && matches(delta.Neg(), amounts[i-1])
+		if !oldestFirst && !newestFirst {
 			return false
 		}
 	}

@@ -57,9 +57,9 @@ const mappingAmbiguousDateCSV = `When,What,Amount
 05/06/2026,Salary,2000.00
 `
 
-const mappingBankWithIdentifiersCSV = `Account Number,Booked,Particulars,Money Paid,Money Got,Contact,Memo
-1234567890,25/12/2026,Coffee,6.40,,alice@example.com,Paid from acct 9876543210
-0987654321,03/01/2027,Salary,,2500.00,bob@example.com,Ref 555-123-4567
+const mappingBankWithIdentifiersCSV = `Account Number,Booked,Particulars,Money Paid,Money Got,Contact,Memo,Credit Card Number,Debit Card Number
+1234567890,25/12/2026,Coffee,6.40,,alice@example.com,Paid from acct 9876543210,4111111111111111,5555555555554444
+0987654321,03/01/2027,Salary,,2500.00,bob@example.com,Ref 555-123-4567,4111111111111111,5555555555554444
 `
 
 // mappingProvider is a synthetic OpenAI-compatible receiver. It records the
@@ -745,6 +745,7 @@ func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testi
 	for _, leaked := range []string{
 		"1234567890", "0987654321", "alice@example.com", "bob@example.com",
 		"9876543210", "555-123-4567", "Account Number", "Contact",
+		"Credit Card Number", "Debit Card Number", "4111111111111111", "5555555555554444",
 	} {
 		if strings.Contains(sent, leaked) {
 			t.Errorf("request leaked %q: %s", leaked, sent)

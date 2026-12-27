@@ -190,9 +190,6 @@ func TestApplyMappingProposal_SignFlippedOnce(t *testing.T) {
 	}
 }
 
-// Price is not money movement. For a buy with positive units, a positive
-// price fails the existing trade sign check, so the amount is dropped and the
-// person is asked only for the amount.
 func TestApplyMappingProposal_RejectsPriceAsAmount(t *testing.T) {
 	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
 		Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Amount: "Price", Description: "Security Description", Activity: "Action",
@@ -439,5 +436,78 @@ func TestApplyMappingProposal_ManualMappingStillWorksWithoutSuggestion(t *testin
 	}
 	if res.Rows[1].Activity != "sell" || res.Rows[1].Cash == nil || res.Rows[1].Cash.String() != "43" {
 		t.Errorf("sell = %+v", res.Rows[1])
+	}
+}
+
+func TestApplyMappingProposal_SellOnly(t *testing.T) {
+	const file = "Trade Dt,Action,Symbol,Quantity,Price,Security Description,Net Cash\n12/17/2026,Sell,ABC,-2,40,Sell Example,79.00\n"
+	p := MappingProposal{Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Description: "Security Description", Activity: "Action", Symbol: "Symbol", Quantity: "Quantity"}
+	for _, name := range []string{"amount", "credit", "net"} {
+		t.Run(name, func(t *testing.T) {
+			proposal := p
+			switch name {
+			case "amount":
+				proposal.Amount = "Price"
+			case "credit":
+				proposal.Credit = "Price"
+			case "net":
+				proposal.Amount = "Net Cash"
+			}
+			s, err := ApplyMappingProposal([]byte(file), proposal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "net" {
+				if s.Result == nil || len(s.Result.Rows) != 1 || s.Result.Rows[0].Cash == nil || s.Result.Rows[0].Cash.String() != "79" || s.Result.Rows[0].Amount.String() != "-2" {
+					t.Fatalf("wrong sale: %+v", s)
+				}
+				return
+			}
+			if s.Result != nil || !slices.Equal(s.Missing, []string{FieldAmount}) || s.Mapping.Quantity != p.Quantity || s.Mapping.Activity != p.Activity || s.Mapping.Symbol != p.Symbol {
+				t.Fatalf("expected only cash to need mapping: %+v", s)
+			}
+		})
+	}
+}
+
+func TestApplyMappingProposal_BalanceOrder(t *testing.T) {
+	lines := []string{"2026-12-01,Coffee,-5,1000", "2026-12-02,Salary,2000,3000", "2026-12-03,Rent,-1500,1500"}
+	for _, name := range []string{"oldest first", "newest first"} {
+		t.Run(name, func(t *testing.T) {
+			rows := slices.Clone(lines)
+			if name == "newest first" {
+				slices.Reverse(rows)
+			}
+			file := []byte("When,What,Flow,Ledger Total\n" + strings.Join(rows, "\n") + "\n")
+			p := MappingProposal{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Amount: "Ledger Total"}
+			s, err := ApplyMappingProposal(file, p)
+			if err != nil || s.Result != nil || !slices.Equal(s.Missing, []string{FieldAmount}) || s.Mapping.Date != p.Date || s.Mapping.Description != p.Description {
+				t.Errorf("expected only amount to need mapping: %+v, %v", s, err)
+			}
+			p.Amount, p.Balance = "Flow", "Ledger Total"
+			s, err = ApplyMappingProposal(file, p)
+			if err != nil || s.Result == nil || s.Mapping.Amount != p.Amount || s.Mapping.Balance != p.Balance {
+				t.Errorf("reconciled flow rejected: %+v, %v", s, err)
+			}
+			p.FlipSign = boolPtr(true)
+			s, err = ApplyMappingProposal(file, p)
+			if err != nil || s.Result != nil || s.Mapping.Amount != "" {
+				t.Errorf("wrong sign accepted: %+v, %v", s, err)
+			}
+		})
+	}
+}
+
+func TestApplyMappingProposal_NewestFirstSplit(t *testing.T) {
+	const file = "When,What,Out,In,Ledger Total\n2026-12-03,Rent,1500,,1500\n2026-12-02,Salary,,2000,3000\n2026-12-01,Coffee,5,,1000\n"
+	p := MappingProposal{Date: "When", DateFormat: "YYYY-MM-DD", Description: "What", Credit: "Ledger Total"}
+	s, err := ApplyMappingProposal([]byte(file), p)
+	if err != nil || s.Result != nil || s.Mapping.Credit != "" || !slices.Equal(s.Missing, []string{FieldAmount}) {
+		t.Fatalf("balance accepted as credit: %+v, %v", s, err)
+	}
+	p.Debit, p.Credit, p.Balance = "Out", "In", "Ledger Total"
+	s, err = ApplyMappingProposal([]byte(file), p)
+	if err != nil || s.Result == nil || s.Mapping.Balance != p.Balance || s.Result.Rows[0].Amount.String() != "-1500" {
+		t.Fatalf("reconciled split rejected: %+v, %v", s, err)
 	}
 }

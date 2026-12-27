@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -33,7 +34,7 @@ func RedactCSVSamples(headers []string, rows [][]string) ([]string, [][]string) 
 			if col >= len(row) {
 				continue
 			}
-			out[pos] = redactSampleValue(headers[col], row[col])
+			out[pos] = redactSampleValue(row[col])
 		}
 		outRows = append(outRows, out)
 	}
@@ -60,25 +61,11 @@ func containsHeaderWord(header, word string) bool {
 	return strings.Contains(" "+header+" ", " "+word+" ")
 }
 
-// sampleMoneyColumn marks headings whose values are money or units; shared
-// words such as "Account Balance" are data, not an account identifier.
-func sampleMoneyColumn(header string) bool {
-	h := normalizeSampleHeader(header)
-	for _, word := range []string{
-		"amount", "balance", "debit", "credit", "paid", "payment", "charged", "charge",
-		"price", "value", "money", "quantity", "shares", "units", "total", "withdrawal",
-		"deposit", "net",
-	} {
-		if containsHeaderWord(h, word) {
-			return true
-		}
-	}
-	return false
-}
-
 func sensitiveSampleHeader(header string) bool {
 	h := normalizeSampleHeader(header)
-	if h == "" || sampleMoneyColumn(header) {
+	// Only known balance headings can override an account word. A money
+	// word anywhere in an identifier heading says nothing about its values.
+	if slices.Contains(headerAliases[FieldBalance], h) {
 		return false
 	}
 	for _, word := range []string{
@@ -119,15 +106,10 @@ func looksLikeFormattedMoney(s string) bool {
 	return strings.ContainsAny(s, ".,$€£()")
 }
 
-func redactSampleValue(header, value string) string {
+func redactSampleValue(value string) string {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" || looksLikeDateValue(trimmed) {
 		return value
-	}
-	if sampleMoneyColumn(header) {
-		if _, err := parseAmount(trimmed); err == nil {
-			return value
-		}
 	}
 	if looksLikeFormattedMoney(trimmed) {
 		return value
