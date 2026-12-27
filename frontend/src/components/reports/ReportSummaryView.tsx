@@ -26,11 +26,13 @@ export function ReportSummaryView({ scope, report, tab, hasFilters, onClearFilte
   const currency = report.currency
   const sharedEmpty = scope === SCOPE_HOUSEHOLD && report.history_from == null && report.flows_from == null
   const sharedNoFlows = scope === SCOPE_HOUSEHOLD && !sharedEmpty && report.flows_from == null
-  const noGroups = report.groups.length === 0
-  const noPriced = personal && noGroups && missing.length > 0
-  const noMatching = noGroups && missing.length === 0 && !sharedEmpty && !sharedNoFlows
   const groupBy = report.group_by
   const rows = breakdownRows(report, tab)
+  // Empty states follow the current tab: a summary with only the other
+  // direction's flows has no rows for this tab and is reported as no match.
+  const noRows = rows.length === 0
+  const noPriced = personal && noRows && missing.length > 0
+  const noMatching = noRows && missing.length === 0 && !sharedEmpty && !sharedNoFlows
   const cashFlow = tab === 'cash-flow'
   const showShare = !cashFlow && report.complete && missing.length === 0 && rows.some((row) => row.share != null)
   const heading = `${TAB_TITLE[tab]} by ${groupByLabel(groupBy).toLowerCase()}`
@@ -70,21 +72,25 @@ export function ReportSummaryView({ scope, report, tab, hasFilters, onClearFilte
         <section aria-label="No shared transactions" className="card empty mt-4">
           <h2 className="card-title">No shared transactions</h2>
           <p className="mt-1">Balances alone cannot show cash flow.</p>
+          <CoverageNotes report={report} />
         </section>
       ) : sharedNoFlows ? (
         <section aria-label="No shared income or spending" className="card empty mt-4">
           <h2 className="card-title">No shared income or spending</h2>
           <p className="mt-1">Shared transfers and zero rows are not cash flow.</p>
+          <CoverageNotes report={report} />
         </section>
       ) : noPriced ? (
         <section aria-label="No priced transactions" className="card empty mt-4">
           <h2 className="card-title">No priced transactions</h2>
           <p className="mt-1">No exchange rate was found for these transactions. Try another date range.</p>
+          <CoverageNotes report={report} />
         </section>
       ) : noMatching ? (
         <section aria-label="No matching transactions" className="card empty mt-4">
           <h2 className="card-title">No matching {TAB_EMPTY[tab]}</h2>
           <p className="mt-1">Try another date range{hasFilters ? ' or clear your filters' : ''}.</p>
+          <CoverageNotes report={report} />
           {hasFilters && <button type="button" className="btn mt-4" onClick={onClearFilters}>Clear filters</button>}
         </section>
       ) : (
@@ -157,16 +163,27 @@ export function ReportSummaryView({ scope, report, tab, hasFilters, onClearFilte
                 </tbody>
               </table>
             </div>
-            {report.flows_from && report.flows_from > report.from && (
-              <p className="mt-3 text-xs text-sub">History starts <DateDisplay value={report.flows_from} />.</p>
-            )}
-            {report.history_from && report.history_from > report.from && (!report.flows_from || report.history_from !== report.flows_from) && (
-              <p className="mt-1 text-xs text-sub">Ledger history starts <DateDisplay value={report.history_from} />.</p>
-            )}
+            <CoverageNotes report={report} />
           </section>
         </>
       )}
     </>
+  )
+}
+
+// CoverageNotes tells when the chosen range starts before the first known
+// flow (or any ledger history), both with rows and on empty results.
+function CoverageNotes({ report }: { report: ReportSummary }) {
+  const flows = report.flows_from && report.flows_from > report.from ? report.flows_from : null
+  const history = report.history_from && report.history_from > report.from && report.history_from !== report.flows_from
+    ? report.history_from
+    : null
+  if (!flows && !history) return null
+  return (
+    <div className="mt-1 text-xs text-sub">
+      {flows && <p className="mt-1">History starts <DateDisplay value={flows} />.</p>}
+      {history && <p className="mt-1">Ledger history starts <DateDisplay value={history} />.</p>}
+    </div>
   )
 }
 

@@ -44,9 +44,12 @@ export type ReportSummaryState = {
   retry: () => void
 }
 
+type LoadedSummary =
+  | { key: string; state: 'ready'; data: ReportSummary }
+  | { key: string; state: 'error' }
+
 export function useReportSummary(scope: Scope, query: ReportSummaryQuery | null): ReportSummaryState {
-  const [loaded, setLoaded] = useState<{ key: string; data: ReportSummary } | null>(null)
-  const [failedKey, setFailedKey] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<LoadedSummary | null>(null)
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
   const key = query
@@ -60,15 +63,16 @@ export function useReportSummary(scope: Scope, query: ReportSummaryQuery | null)
     if (!query || !key) return
     let cancelled = false
     getReportSummary(scope, summaryRequestParams(query)).then(
-      (data) => { if (!cancelled) setLoaded({ key, data }) },
-      () => { if (!cancelled) setFailedKey(key) },
+      (data) => { if (!cancelled) setLoaded({ key, state: 'ready', data }) },
+      () => { if (!cancelled) setLoaded({ key, state: 'error' }) },
     )
     return () => { cancelled = true }
     // The key carries every field of query and the retry counter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
-  const report = loaded?.key === key ? loaded.data : null
-  const error = failedKey != null && failedKey === key
+  const current = loaded?.key === key ? loaded : null
+  const report = current?.state === 'ready' ? current.data : null
+  const error = current?.state === 'error'
   return { report, loading: query != null && report == null && !error, error, retry }
 }

@@ -465,6 +465,47 @@ describe('ReportsPage empty and partial states', () => {
     expect(await screen.findByRole('table', { name: 'Cash flow by category' })).toBeInTheDocument()
   })
 
+  it('shows the covered start date on an empty range that ends before the first flow', async () => {
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, every: 'month', group_by: 'category',
+      income: '0', spending: '0', net: '0', count: 0, groups: [], trend: [], missing: [], complete: true,
+      history_from: '2024-05-01', flows_from: '2024-05-06',
+    }))
+    renderPage(<ReportsPage />, '/?period=custom&from=2024-01-01&to=2024-03-31')
+    expect(await screen.findByRole('heading', { name: 'No matching transactions' })).toBeVisible()
+    expect(screen.getByText(/History starts/)).toHaveTextContent('History starts May 6, 2024.')
+    expect(screen.getByText(/Ledger history starts/)).toHaveTextContent('Ledger history starts May 1, 2024.')
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('treats a tab with only the other direction as no match, with and without filters', async () => {
+    const salaryOnly = (query: URLSearchParams) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, income: '5000', spending: '0', net: '5000', count: 1,
+      groups: [fx.reportSummary.groups[2]],
+    })
+    const queries = reportServer((query) => query.get('category_id') === '3' ? salaryOnly(query) : undefined)
+    const { unmount } = renderPage(<ReportsPage />, '/?tab=spending&category_id=3')
+    expect(await screen.findByRole('heading', { name: 'No matching spending' })).toBeVisible()
+    expect(screen.getByText('Try another date range or clear your filters.')).toBeVisible()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByLabelText('Report totals')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(queries.summary).toHaveLength(2))
+    expect(queries.summary[1].get('category_id')).toBeNull()
+    expect(await screen.findByRole('table', { name: 'Spending by category' })).toBeInTheDocument()
+    unmount()
+
+    reportServer((query) => rangeSummary({
+      from: query.get('from')!, to: query.get('to')!, income: '0', spending: '3000', net: '-3000', count: 3,
+      groups: fx.reportSummary.groups.slice(0, 2),
+    }))
+    renderPage(<ReportsPage />, '/?tab=income')
+    expect(await screen.findByRole('heading', { name: 'No matching income' })).toBeVisible()
+    expect(screen.getByText('Try another date range.')).toBeVisible()
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
+  })
+
   it('shows shares for complete totals and hides them plus lists original currency when a rate is missing', async () => {
     reportServer()
     const { unmount } = renderPage(<ReportsPage />, '/?tab=spending')
@@ -540,5 +581,29 @@ describe('ReportsPage empty and partial states', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Filters' })).toBeEnabled())
     expect(screen.queryByRole('alert')).toBeNull()
     expect(await screen.findByLabelText('Report totals')).toHaveTextContent('$5,000.00')
+  })
+
+  it('does not bring back an old failure after another range succeeds and the failed one loads again', async () => {
+    let decemberCalls = 0
+    reportServer()
+    server.use(http.get('*/reports/summary', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      if (query.get('from') === '2026-12-01') {
+        decemberCalls++
+        if (decemberCalls === 1) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
+      }
+      return item(rangeSummary({
+        from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'category',
+      }))
+    }))
+    renderPage(<ReportsPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load reports for Dec 1 – Dec 27, 2026.')
+    await choosePeriod('Last month')
+    expect(await screen.findByLabelText('Report totals')).toHaveTextContent('$5,000.00')
+    await choosePeriod('This month')
+    await waitFor(() => expect(decemberCalls).toBe(2))
+    expect(await screen.findByLabelText('Report totals')).toHaveTextContent('$5,000.00')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Couldn’t load reports/)).toBeNull()
   })
 })
