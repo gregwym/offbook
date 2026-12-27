@@ -337,7 +337,13 @@ describe('Reports category groups: Spending and Income charts', () => {
     const treemap = within(treemapReport).getByRole('group', { name: 'Spending treemap' })
     expect(within(treemap).getByRole('button', { name: 'Food & Dining $620.00' })).toBeVisible()
     expect(within(treemap).queryByRole('button', { name: /Groceries/ })).toBeNull()
+    const box = (name: string) => {
+      const { left, top, width, height } = within(treemap).getByRole('button', { name }).style
+      return [left, top, width, height]
+    }
+    const before = [box('Shopping $250.00'), box('Utilities $130.00')]
     fireEvent.click(within(below).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect([box('Shopping $250.00'), box('Utilities $130.00')]).toEqual(before)
     expect(within(treemap).getByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
     expect(within(treemap).getByRole('button', { name: 'Restaurants $210.00' })).toBeVisible()
     expect(within(treemap).getByRole('button', { name: 'Directly in Food & Dining $30.00' })).toBeVisible()
@@ -372,6 +378,31 @@ describe('Reports category groups: Spending and Income charts', () => {
     expect(queries.detail.at(-1)!.get('group_key')).toBeNull()
     expect(queries.detail.at(-1)!.get('category_id')).toBe('1,2,3')
     expect(dialog).toHaveTextContent('$620.00')
+  })
+
+  it('offers the parent direct postings as their own filter and keeps the choice exact', async () => {
+    const queries = groupedServer()
+    renderPage(<ReportsPage />, '/?tab=spending')
+    await screen.findByRole('button', { name: 'Food & Dining $620.00 in spending' })
+    const open = async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+      return screen.findByRole('dialog', { name: 'Filters' })
+    }
+    let dialog = await open()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Expand Food & Dining' }))
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Directly in Food & Dining' }))
+    expect(within(dialog).getByRole('checkbox', { name: 'Food & Dining' })).toBePartiallyChecked()
+    expect(within(dialog).getByRole('checkbox', { name: 'Groceries' })).not.toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(queries.summary.at(-1)!.get('category_id')).toBe('1'))
+
+    // Reopening shows the group open with only the direct choice checked.
+    dialog = await open()
+    expect(within(dialog).getByRole('checkbox', { name: 'Directly in Food & Dining' })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: 'Restaurants' })).not.toBeChecked()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull())
+    expect(queries.summary.at(-1)!.get('category_id')).toBe('1')
   })
 
   it('intersects a merged parent with active filters and never brings excluded categories back', async () => {

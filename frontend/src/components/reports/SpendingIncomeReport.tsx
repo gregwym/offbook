@@ -55,7 +55,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
   const narrow = !useMinWidth(590)
   const trend = chart === 'trend' ? breakdownTrend(report, side, options, layout, wide, catalog, expanded) : null
   const donut = plotChart === 'donut' ? donutModel(groups, title) : null
-  const tiles = plotChart === 'treemap' ? treemapLayout(groups.rows, narrow) : []
+  const tiles = plotChart === 'treemap' ? treemapLayout(groups.listRows, narrow) : []
   const periodBuckets = trend ? trend.buckets.filter((bucket) => bucket.hasData) : []
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null)

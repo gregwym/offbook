@@ -126,10 +126,10 @@ export function FiltersDialog({ scope, options, filters, catalog, onApply, onClo
   const merchants = options.merchants ?? []
   const tags = options.tags ?? []
   const groups = useMemo(() => filterGroups(options, catalog), [options, catalog])
-  // Open groups that already hold a selected child so reopening a saved or
-  // URL filter shows exactly which child is selected.
+  // Open groups that already hold a selection so reopening a saved or URL
+  // filter shows exactly which child or direct choice is selected.
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(
-    groups.filter((group) => group.children.some((child) => filters.categories.includes(child.key))).map((group) => group.key),
+    groups.filter((group) => group.children.length > 0 && group.options.some((option) => filters.categories.includes(option.key))).map((group) => group.key),
   ))
   // Keep a selected value visible even if a fresh options read no longer
   // offers it, so Apply never silently drops the user's choice.
@@ -232,7 +232,7 @@ export function FiltersDialog({ scope, options, filters, catalog, onApply, onClo
                       </div>
                       {open && (
                         <div className="divide-y divide-line pl-7">
-                          {group.children.map((option) => (
+                          {[...group.children, ...(group.own ? [{ ...group.own, name: `Directly in ${group.name}` }] : [])].map((option) => (
                             <label key={option.key} className="flex min-h-10 items-center gap-2.5 text-sm text-body">
                               <input
                                 type="checkbox"

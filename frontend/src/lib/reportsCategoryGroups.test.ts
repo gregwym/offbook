@@ -117,9 +117,42 @@ describe('grouped Spending/Income breakdown', () => {
     expect(donutModel(groups, 'Spending').slices.map((s) => s.row.name)).toEqual([
       'Groceries', 'Restaurants', 'Directly in Food & Dining', 'Shopping', 'Utilities',
     ])
-    expect(treemapLayout(groups.rows, false).map((t) => t.row.name).sort()).toEqual([
+    expect(treemapLayout(groups.listRows, false).map((t) => t.row.name).sort()).toEqual([
       'Directly in Food & Dining', 'Groceries', 'Restaurants', 'Shopping', 'Utilities',
     ])
+  })
+
+  it.each([false, true])('splits an expanded Treemap group inside its own rectangle (narrow %s)', (narrow) => {
+    const layout = (expanded: Set<string>) => treemapLayout(breakdownGroups(summary(), 'spending', fx.reportOptions, catalog, expanded).listRows, narrow)
+    const collapsed = layout(new Set())
+    const expanded = layout(new Set(['category:1']))
+    const parent = collapsed.find((t) => t.row.name === 'Food & Dining')!
+    const parts = expanded.filter((t) => t.row.parentKey === 'category:1')
+    expect(parts.map((t) => t.row.name)).toEqual(['Groceries', 'Restaurants', 'Directly in Food & Dining'])
+    for (const tile of parts) {
+      expect(tile.x).toBeGreaterThanOrEqual(parent.x - 1e-9)
+      expect(tile.y).toBeGreaterThanOrEqual(parent.y - 1e-9)
+      expect(tile.x + tile.w).toBeLessThanOrEqual(parent.x + parent.w + 1e-9)
+      expect(tile.y + tile.h).toBeLessThanOrEqual(parent.y + parent.h + 1e-9)
+      expect((tile.w * tile.h) / (parent.w * parent.h)).toBeCloseTo(tile.row.value / 620, 9)
+    }
+    const others = (tiles: typeof collapsed) => tiles
+      .filter((t) => t.row.name === 'Shopping' || t.row.name === 'Utilities')
+      .map((t) => [t.row.name, t.x, t.y, t.w, t.h])
+    expect(others(expanded)).toEqual(others(collapsed))
+  })
+
+  it('leaves the Treemap unchanged when an expanded group has no rectangle to split', () => {
+    const report = summary({
+      spending: '1000',
+      groups: [
+        group('category:2', 'Groceries', '0', '100'),
+        group('category:3', 'Restaurants', '0', '-100'),
+        group('category:4', 'Shopping', '0', '1000'),
+      ],
+    })
+    const expanded = breakdownGroups(report, 'spending', fx.reportOptions, catalog, new Set(['category:1']))
+    expect(treemapLayout(expanded.listRows, false).map((t) => [t.row.name, t.x, t.y, t.w, t.h])).toEqual([['Shopping', 0, 0, 100, 100]])
   })
 
   it('keeps a zero-net parent that has active children visible and expandable', () => {

@@ -534,10 +534,12 @@ export type TreemapTile = {
 
 // treemapLayout slices the positive groups into rectangles filling the
 // 100% × 100% box. Net refund groups are not given area and stay in the
-// ranking below.
+// ranking below. It reads the list rows: an expanded group (a heading) keeps
+// its rectangle and divides it among its positive components, so the other
+// groups do not move. A zero or refund group has no rectangle to divide.
 export function treemapLayout(rows: BreakdownGroupRow[], narrow: boolean): TreemapTile[] {
   const tiles: TreemapTile[] = []
-  const positive = rows.filter((row) => row.value > 0)
+  const positive = rows.filter((row) => row.depth !== 1 && row.value > 0)
   if (positive.length === 0) return tiles
   const split = (list: BreakdownGroupRow[], x: number, y: number, w: number, h: number) => {
     if (list.length === 1) {
@@ -564,6 +566,11 @@ export function treemapLayout(rows: BreakdownGroupRow[], narrow: boolean): Treem
     }
   }
   split(positive, 0, 0, 100, 100)
+  for (const block of tiles.splice(0)) {
+    const { row, x, y, w, h } = block
+    if (row.heading) split(rows.filter((part) => part.parentKey === row.groupKey && part.value > 0), x, y, w, h)
+    else tiles.push(block)
+  }
   return tiles
 }
 

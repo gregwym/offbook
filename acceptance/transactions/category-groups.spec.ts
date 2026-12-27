@@ -137,5 +137,31 @@ test.describe('category groups in Insights and Reports', () => {
     await testInfo.attach(`${testInfo.project.name}-reports-filtered-child`, {
       body: await page.screenshot(), contentType: 'image/png',
     })
+    await filteredDetail.getByRole('button', { name: 'Back to report' }).click()
+
+    // Filter to the parent's direct postings only.
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    await filters.getByRole('checkbox', { name: marketName }).uncheck()
+    await filters.getByRole('checkbox', { name: `Directly in ${parentName}` }).check()
+    await filters.getByRole('button', { name: 'Apply filters' }).click()
+    await expect(filtered.getByRole('button', { name: `${parentName} $30.00 in spending`, exact: true })).toBeVisible()
+    expect(new URL(page.url()).searchParams.get('category_id')).toBe(String(parent))
+
+    // Treemap: expanding divides the parent's rectangle; the others stay put.
+    await page.goto('/reports?tab=spending&spending_chart=treemap')
+    const treemap = page.getByRole('group', { name: 'Spending treemap' })
+    const tile = (name: string) => treemap.getByRole('button', { name, exact: true })
+    const boxes = async () => Promise.all([`${extrasName} $250.00`, `${billsName} $130.00`]
+      .map((name) => tile(name).getAttribute('style')))
+    await expect(tile(`${parentName} $620.00`)).toBeVisible()
+    const before = await boxes()
+    await page.getByRole('button', { name: `Expand ${parentName}` }).click()
+    await expect(tile(`${marketName} $380.00`)).toBeVisible()
+    await expect(tile(`Directly in ${parentName} $30.00`)).toBeVisible()
+    expect(await boxes()).toEqual(before)
+    await treemap.scrollIntoViewIfNeeded()
+    await testInfo.attach(`${testInfo.project.name}-reports-treemap-expanded`, {
+      body: await page.screenshot(), contentType: 'image/png',
+    })
   })
 })
