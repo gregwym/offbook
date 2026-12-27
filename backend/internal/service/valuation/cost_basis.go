@@ -170,7 +170,7 @@ func pairedCashInPrimary(
 	if t.TransferPairID == nil {
 		return decimal.Zero, false, nil
 	}
-	pair, err := txRepo.GetByID(ctx, t.UserID, *t.TransferPairID)
+	pair, err := txRepo.GetWithHidden(ctx, t.UserID, *t.TransferPairID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return decimal.Zero, false, nil

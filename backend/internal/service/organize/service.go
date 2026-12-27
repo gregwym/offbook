@@ -162,6 +162,9 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 		Groups: b.display(), Unsettled: b.unsettled, Pending: len(b.pending()),
 		Preferences: b.preferences, Rules: categorization.SystemPrompt(""), Run: run,
 	}
+	if run != nil {
+		b.count(run)
+	}
 	if b.target != nil {
 		out.Model = b.target.Provider + " / " + b.target.Model
 	}

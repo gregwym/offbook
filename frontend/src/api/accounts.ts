@@ -2,6 +2,7 @@ import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
   Account,
   AccountIdentity,
+  HiddenAccount,
   HoldingSource,
   CreateAccountInput,
   UpdateAccountInput,
@@ -12,7 +13,6 @@ import type {
 export type AccountListFilter = {
   institution_slug?: string
   account_type?: string
-  is_active?: boolean
   limit?: number
   offset?: number
 }
@@ -21,11 +21,16 @@ export async function listAccounts(f: AccountListFilter = {}): Promise<{ items: 
   const params: Record<string, string | number | boolean> = {}
   if (f.institution_slug) params.institution_slug = f.institution_slug
   if (f.account_type) params.account_type = f.account_type
-  if (f.is_active !== undefined) params.is_active = f.is_active
   if (f.limit !== undefined) params.limit = f.limit
   if (f.offset !== undefined) params.offset = f.offset
   const res = await apiClient.get<ApiList<Account>>('/accounts', { params })
   return { items: res.data.data, total: res.data.total }
+}
+
+// The accounts the owner hid. No other read has them.
+export async function listHiddenAccounts(): Promise<HiddenAccount[]> {
+  const res = await apiClient.get<ApiList<HiddenAccount>>('/accounts', { params: { is_active: false, limit: 200 } })
+  return res.data.data
 }
 
 export async function getAccount(id: number): Promise<Account> {

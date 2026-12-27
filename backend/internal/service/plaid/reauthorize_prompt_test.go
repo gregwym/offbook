@@ -150,7 +150,7 @@ func (f *consentFakeClient) requestedAdditional() []plaidsvc.LinkProduct {
 }
 
 // seedConsentItem creates a user, an active Plaid item and local accounts of
-// the supplied types so linkedAccountProducts has a hint to work from.
+// the supplied types so accountProducts has a hint to work from.
 func seedConsentItem(t *testing.T, g *gorm.DB, plaidItemID string, accountTypes ...string) (int64, *model.PlaidItem) {
 	t.Helper()
 	userID := seedPlaidTestUser(t, g)

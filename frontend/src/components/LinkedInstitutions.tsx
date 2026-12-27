@@ -181,6 +181,7 @@ export function LinkedInstitutions() {
                   </p>
                 )}
                 {reauthorizationData && <p className="mt-0.5 text-xs text-sub">Reauthorize to share {reauthorizationData}.</p>}
+                {!!it.hidden_accounts?.length && <p className="mt-0.5 text-xs text-sub">Hidden: {it.hidden_accounts.join(', ')}</p>}
                 {it.replaced && <p className="mt-0.5 text-xs text-sub">A newer connection now updates these accounts. You can disconnect this one.</p>}
               </div>
             </div>

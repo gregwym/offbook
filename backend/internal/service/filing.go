@@ -51,8 +51,9 @@ const (
 	MethodGuess = model.CategorizationGuess
 )
 
-// LoadFiler reads what the owner decided so far.
-func LoadFiler(ctx context.Context, db *gorm.DB, uid int64) (*Filer, error) {
+// LoadFiler reads what the owner decided so far. It learns from the choices in
+// the given accounts.
+func LoadFiler(ctx context.Context, db *gorm.DB, uid int64, accounts repository.AccountSet) (*Filer, error) {
 	f := &Filer{choices: map[merchantKey]merchantChoice{}, mapped: map[string]int64{}, categories: map[int64]model.Category{}, slugs: map[string]int64{}, stocks: map[int64]bool{}}
 	rules, err := repository.NewCategorizationRuleRepository(db).List(ctx, uid)
 	if err != nil {
@@ -82,14 +83,14 @@ func LoadFiler(ctx context.Context, db *gorm.DB, uid int64) (*Filer, error) {
 	for _, id := range stocks {
 		f.AddStock(id)
 	}
-	return f, f.loadChoices(ctx, db, uid)
+	return f, f.loadChoices(ctx, db, uid, accounts)
 }
 
 // AddStock names an asset that became known after the filer was loaded.
 func (f *Filer) AddStock(id int64) { f.stocks[id] = true }
 
-func (f *Filer) loadChoices(ctx context.Context, db *gorm.DB, uid int64) error {
-	rows, err := repository.ManualChoices(ctx, db, uid)
+func (f *Filer) loadChoices(ctx context.Context, db *gorm.DB, uid int64, accounts repository.AccountSet) error {
+	rows, err := repository.ManualChoices(ctx, db, accounts)
 	if err != nil {
 		return err
 	}

@@ -30,7 +30,8 @@ export function SavingsGoalsPage() {
     reload,
     clearError,
   } = useScopedGoals()
-  const { accounts, fetch: fetchAccounts } = useAccountsStore()
+  const { accounts, hidden, fetch: fetchAccounts, fetchHidden } = useAccountsStore()
+  const isHidden = (id?: number | null) => !!hidden?.some((a) => a.id === id)
   const [adding, setAdding] = useState(false)
   const [openID, setOpenID] = useState<number | null>(null)
   const [editing, setEditing] = useState<SavingsGoal | null>(null)
@@ -39,8 +40,10 @@ export function SavingsGoalsPage() {
   const isHousehold = scope === 'household'
 
   useEffect(() => {
-    if (!isHousehold) void fetchAccounts()
-  }, [isHousehold, fetchAccounts])
+    if (isHousehold) return
+    void fetchAccounts()
+    void fetchHidden()
+  }, [isHousehold, fetchAccounts, fetchHidden])
 
   if (householdMissing) return <NoHousehold />
 
@@ -96,7 +99,7 @@ export function SavingsGoalsPage() {
       {opened && (
         <GoalDrawer
           goal={opened}
-          account={accounts.find((a) => a.id === opened.account_id)?.name}
+          account={accounts.find((a) => a.id === opened.account_id)?.name ?? (isHidden(opened.account_id) ? 'Hidden account' : undefined)}
           loadHistory={history}
           onContribute={canMutate ? () => setContributing(opened) : undefined}
           onEdit={canMutate ? () => { setOpenID(null); setEditing(opened) } : undefined}
@@ -109,6 +112,7 @@ export function SavingsGoalsPage() {
           isHousehold={isHousehold}
           goal={editing ?? undefined}
           accounts={accounts}
+          linkedToHidden={isHidden(editing?.account_id)}
           onClose={() => { setAdding(false); setEditing(null) }}
           onSubmit={async (input) => {
             await (editing ? update(editing.id, input) : create(input))

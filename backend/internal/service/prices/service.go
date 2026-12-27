@@ -125,34 +125,56 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, use
 		return nil, fmt.Errorf("prices: primary currency asset %d not found", currency)
 	}
 
-	result := &RefreshResult{Skipped: []string{}, AsOf: s.now().UTC()}
-	if current {
-		if err := s.refreshCurrent(ctx, assetByID, quote, userIDs, result); err != nil {
-			return nil, err
-		}
+	var shown, all []repository.AccountSet
+	for _, id := range userIDs {
+		shown, all = append(shown, repository.ShownAccounts(id)), append(all, repository.AccountsWithHidden(id))
 	}
-	if len(s.histories) > 0 && quote.Kind == model.AssetKindFiat && quote.Symbol == "USD" {
-		if err := s.saveCloses(ctx, userIDs, assetByID, quote.ID, result); err != nil {
-			return nil, fmt.Errorf("prices: daily closes: %w", err)
+	// Hidden accounts get their prices too, so that they are up to date when
+	// they are shown again. They come second and stay out of the answer.
+	result, unseen := &RefreshResult{Skipped: []string{}, AsOf: s.now().UTC()}, &RefreshResult{}
+	round := newRound()
+	for _, pass := range []struct {
+		accounts []repository.AccountSet
+		result   *RefreshResult
+	}{{shown, result}, {all, unseen}} {
+		if current {
+			if err := s.refreshCurrent(ctx, assetByID, quote, pass.accounts, round, pass.result); err != nil {
+				return nil, err
+			}
+		}
+		if len(s.histories) > 0 && quote.Kind == model.AssetKindFiat && quote.Symbol == "USD" {
+			if err := s.saveCloses(ctx, pass.accounts, assetByID, quote.ID, round, pass.result); err != nil {
+				return nil, fmt.Errorf("prices: daily closes: %w", err)
+			}
 		}
 	}
 	return result, nil
 }
 
+// round is what one refresh already asked for, whatever the answer.
+type round struct {
+	current map[int64]bool
+	closes  map[int64]span
+	refused map[string]bool
+}
+
+func newRound() round {
+	return round{current: map[int64]bool{}, closes: map[int64]span{}, refused: map[string]bool{}}
+}
+
 // refreshCurrent asks the providers for the present price of what is held.
-func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.Asset, quote model.Asset, userIDs []int64, result *RefreshResult) error {
-	seen := map[int64]bool{}
+func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.Asset, quote model.Asset, accounts []repository.AccountSet, round round, result *RefreshResult) error {
 	var held []model.Asset
-	for _, userID := range userIDs {
-		positions, err := s.positions.ListByUserID(ctx, userID)
+	for _, set := range accounts {
+		positions, err := s.positions.ListIn(ctx, set)
 		if err != nil {
 			return fmt.Errorf("prices: list positions: %w", err)
 		}
 		for _, p := range positions {
-			if p.Quantity.IsZero() || p.AssetID == quote.ID || seen[p.AssetID] {
+			if p.Quantity.IsZero() || p.AssetID == quote.ID || round.current[p.AssetID] {
 				continue
 			}
-			seen[p.AssetID] = true
+			round.current[p.AssetID] = true
 			a, ok := assetByID[p.AssetID]
 			if !ok {
 				continue
@@ -162,7 +184,7 @@ func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.
 	}
 	// Oldest price first: a provider with a daily limit then rotates through
 	// the whole portfolio instead of repeating its first symbols.
-	latest, err := s.prices.LatestDates(ctx, slices.Collect(maps.Keys(seen)))
+	latest, err := s.prices.LatestDates(ctx, slices.Collect(maps.Keys(round.current)))
 	if err != nil {
 		return fmt.Errorf("prices: latest dates: %w", err)
 	}

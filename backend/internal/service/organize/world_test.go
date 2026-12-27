@@ -33,6 +33,8 @@ type world struct {
 	usd     int64
 	target  *service.ResolvedProvider
 	model   *fakeModel
+	// reviews are the category reviews that were asked for.
+	reviews []categorization.CategoryReviewInput
 }
 
 // fakeModel answers by merchant name and remembers what it was sent.
@@ -42,7 +44,9 @@ type fakeModel struct {
 	hook   func(call int, asked []categorization.Candidate) ([]categorization.Verdict, error)
 	calls  [][]categorization.Candidate
 	review []categorization.CategoryReviewSuggestion
-	seen   *categorization.CategoryReviewInput
+	// reviewHook runs before a review is answered and may fail it.
+	reviewHook func() error
+	seen       *categorization.CategoryReviewInput
 	// preferences came with the last request.
 	preferences string
 	// names answers CSV display-name requests when set.
@@ -89,6 +93,11 @@ func (m *fakeModel) script(asked []categorization.Candidate) []categorization.Ve
 
 func (m *fakeModel) ReviewCategories(_ context.Context, in categorization.CategoryReviewInput) ([]categorization.CategoryReviewSuggestion, error) {
 	m.seen = &in
+	if m.reviewHook != nil {
+		if err := m.reviewHook(); err != nil {
+			return nil, err
+		}
+	}
 	return m.review, nil
 }
 
@@ -144,6 +153,11 @@ func (w *world) newAccount(kind string) int64 {
 	a := model.Account{UserID: w.user, Name: "Synthetic " + kind, InstitutionSlug: "generic", AccountType: kind, PrimaryQuoteAssetID: w.usd, IsActive: true}
 	w.ok(w.db.Create(&a).Error)
 	return a.ID
+}
+
+func (w *world) hide(account int64, hidden bool) {
+	w.Helper()
+	w.ok(w.db.Exec("UPDATE accounts SET is_active = ? WHERE id = ?", !hidden, account).Error)
 }
 
 type change func(*model.Transaction)

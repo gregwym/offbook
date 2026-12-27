@@ -11,7 +11,6 @@ import (
 
 	"github.com/shopspring/decimal"
 
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -21,6 +20,7 @@ var (
 	ErrImportJobNotFound        = errors.New("import job not found")
 	ErrImportJobNotPending      = errors.New("import job is not awaiting commit")
 	ErrImportJobDiscarded       = errors.New("this preview was discarded")
+	ErrImportAccountHidden      = errors.New("the account was hidden while its file was read")
 )
 
 // CommitJob applies the rows staged by an extraction. It re-validates and
@@ -31,11 +31,8 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	job, err := s.shownJob(ctx, userID, jobID)
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrImportJobNotFound
-		}
 		return nil, err
 	}
 	if job.DiscardedAt != nil {

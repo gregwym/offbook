@@ -100,9 +100,6 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 	var hasInvestmentAccounts bool
 	for _, binding := range bindings {
 		reported, account := binding.reported, binding.account
-		if !account.IsActive {
-			continue
-		}
 		if binding.created {
 			out.Created++
 		} else {

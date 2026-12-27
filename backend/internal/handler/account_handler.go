@@ -124,7 +124,15 @@ func (h *AccountHandler) List(c *gin.Context) {
 		f.Offset = n
 	}
 
-	accounts, total, err := h.svc.ListResponse(c.Request.Context(), auth.MustUserID(c.Request.Context()), f)
+	ctx := c.Request.Context()
+	var accounts any
+	var total int64
+	var err error
+	if f.IsActive != nil && !*f.IsActive {
+		accounts, total, err = h.svc.ListHidden(ctx, auth.MustUserID(ctx), f)
+	} else {
+		accounts, total, err = h.svc.ListResponse(ctx, auth.MustUserID(ctx), f)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return

@@ -19,7 +19,7 @@ import (
 func FromConfig(cfg config.Config, db *gorm.DB) (*Service, error) {
 	items, syncErrors := repository.NewPlaidItemRepository(db), repository.NewPlaidSyncErrorRepository(db)
 	if !cfg.PlaidConfigured() {
-		return NewService(nil, nil, items, nil, nil, syncErrors, nil, nil, nil), nil
+		return NewService(nil, nil, items, repository.NewAccountRepository(db), nil, syncErrors, nil, nil, nil), nil
 	}
 	client, err := NewSDKClient(Config{
 		ClientID:    cfg.PlaidClientID,

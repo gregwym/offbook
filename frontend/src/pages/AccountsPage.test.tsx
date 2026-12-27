@@ -118,14 +118,14 @@ describe('AccountsPage smoke', () => {
   })
 
   // #655: grouped by kind with exact subtotals and a net-worth summary;
-  // institution in words; inactive called out instead of an Active column.
+  // institution in words.
   it('groups accounts with subtotals, a summary and readable labels', async () => {
     server.use(
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({
           data: [
             { ...fx.account1, id: 1, name: 'Everyday', balance: '20372.30' },
-            { ...fx.account1, id: 2, name: 'Rainy day', account_type: 'savings', balance: '2750.00', is_active: false },
+            { ...fx.account1, id: 2, name: 'Rainy day', account_type: 'savings', balance: '2750.00' },
             { ...fx.account1, id: 3, name: 'Visa', account_type: 'credit_card', balance: '-12341.70', institution_slug: 'ins_3', plaid_item_id: 'item-1' },
             { ...fx.account1, id: 4, name: 'Brokerage', account_type: 'investment', balance: '1200.00' },
             { ...fx.account1, id: 5, name: 'Loan', account_type: 'loan', balance: '-100.00' },
@@ -154,11 +154,9 @@ describe('AccountsPage smoke', () => {
     expect(row('Overdraft')).toHaveTextContent('−$30.00')
     expect(screen.getByLabelText('Investments total')).toHaveTextContent('$1,200.00')
     expect(within(screen.getByRole('rowgroup', { name: 'Cash' })).getByText('Rainy day')).toBeTruthy()
-    expect(screen.getByText('Inactive')).toBeTruthy()
     await waitFor(() => expect(row('Visa')).toHaveTextContent('Chase'))
     expect(screen.queryByText('ins_3')).toBeNull()
     expect(screen.queryByText('manual')).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: 'Active' })).toBeNull()
   })
 
   it('points a mixed-currency book to Insights instead of adding currencies', async () => {

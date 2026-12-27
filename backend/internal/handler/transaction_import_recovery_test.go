@@ -475,6 +475,52 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 	}
 }
 
+// Reading a file can take several requests. None is sent once its account is
+// hidden, and after it is shown again the import says what happened.
+func TestStatementReading_StopsWhenTheAccountIsHidden(t *testing.T) {
+	for name, sent := range map[string]int32{"before the first request": 0, "before a repeated one": 1} {
+		t.Run(name, func(t *testing.T) {
+			env := newStatementTestEnv(t)
+			hide := func(hidden bool) {
+				if err := env.g.Model(&model.Account{}).Where("id = ?", env.accountID).Update("is_active", !hidden).Error; err != nil {
+					t.Error(err)
+				}
+			}
+			var calls atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) > 1 {
+					_, _ = w.Write(mockExtractionBody())
+					return
+				}
+				hide(true)
+				w.WriteHeader(http.StatusBadRequest) // it is asked again with a smaller limit
+				_, _ = w.Write([]byte(`{"error":{"message":"max_completion_tokens is too large"}}`))
+			}))
+			defer provider.Close()
+			_, version := env.bindExtraction(t, provider.URL, "model-hidden")
+			if sent == 0 {
+				env.h.beforeDispatchRecheck = func() { hide(true) }
+			}
+			code, jobID, _ := env.postExtractJSON(t, "hidden.png", syntheticPhoto("hidden"), version)
+			if code != http.StatusAccepted {
+				t.Fatalf("start = %d", code)
+			}
+			job := env.waitJobDone(t, jobID)
+			if calls.Load() != sent {
+				t.Errorf("%d requests were sent, want %d", calls.Load(), sent)
+			}
+			if job.Status != "failed" || job.ErrorCode == nil || *job.ErrorCode != "account_hidden" {
+				t.Errorf("job = %+v", job)
+			}
+			hide(false)
+			failed, err := env.svc.ListFailedImports(t.Context(), env.userID, env.accountID)
+			if err != nil || len(failed) != 1 || !failed[0].Attention {
+				t.Errorf("failed imports = %+v, %v", failed, err)
+			}
+		})
+	}
+}
+
 // A failed reading stays in the account's import list with its reason, and
 // asks for attention until the owner dismisses it. The same file can be read
 // again.

@@ -12,9 +12,11 @@ export type TransactionFilters = ReturnType<typeof useTransactionFilters>
 // passes it to the store. The account, one linked transaction and a
 // spending drill-down live in the URL, so a reload or a shared link keeps them. The store remembers the rest between visits. A list that belongs to one
 // account or asset (`scoped`) leaves the account out of both.
-export function useTransactionFilters({ scoped, accounts, categories, remembered, apply }: {
+export function useTransactionFilters({ scoped, accounts, accountsRead, categories, remembered, apply }: {
   scoped: boolean
   accounts: Account[]
+  // The list of accounts is today's.
+  accountsRead: boolean
   categories: Category[]
   remembered: TransactionListFilter
   apply: (filter: TransactionListFilter) => void
@@ -37,7 +39,10 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
     const value = params.get(key) ?? ''
     return /^\d+$/.test(value) ? value : ''
   }
-  const accountID = scoped ? '' : digits('account_id')
+  const asked = scoped ? '' : digits('account_id')
+  // An account that is no longer listed, such as a hidden one, narrows nothing.
+  const lapsed = asked !== '' && accountsRead && !accounts.some((a) => String(a.id) === asked)
+  const accountID = lapsed ? '' : asked
   const focusID = digits('transaction') ? Number(digits('transaction')) : null
   // Lists only the rows the spending figures count, with their total: the
   // number the user clicked on Insights or Budgets.
@@ -69,6 +74,7 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
   )
 
   const setAccountID = useCallback((id: string) => setURL({ account_id: id }), [setURL])
+  useEffect(() => { if (lapsed) setAccountID('') }, [lapsed, setAccountID])
   useEffect(() => {
     if (!scoped && !spending && !params.has('account_id') && remembered.account_id != null) {
       setAccountID(String(remembered.account_id))

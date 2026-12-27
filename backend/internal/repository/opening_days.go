@@ -17,16 +17,18 @@ import (
 // it was first reported, although it was there all along: dated so, everything
 // bought before the connection would look like money made on the day of the
 // connection. It therefore counts from the first activity of the connection,
-// where the history of its accounts starts. A holding that is first reported
+// where the history of its accounts starts. For an account that is not hidden
+// only accounts like it say so. A holding that is first reported
 // later without any trade did arrive later, and keeps its day, as does an
 // opening the owner set.
-const openingDaysSQL = `SELECT o.id, LEAST(o.transaction_date, history.day) AS counts_from
+const openingDaysSQL = `SELECT o.id, LEAST(o.transaction_date, CASE WHEN a.is_active THEN history.shown_day ELSE history.day END) AS counts_from
  FROM transactions o
  JOIN accounts a ON a.id=o.account_id AND a.account_type IN ('investment','crypto')
  JOIN account_balance_observations report ON report.id=o.caused_by_observation_id AND report.source='plaid'
  JOIN (SELECT account_id, MIN(as_of) AS as_of FROM account_balance_observations WHERE source='plaid' GROUP BY account_id) connected
    ON connected.account_id=o.account_id
- JOIN (SELECT ` + connectionSQL + ` AS connection, MIN(t.transaction_date) AS day
+ JOIN (SELECT ` + connectionSQL + ` AS connection, MIN(t.transaction_date) AS day,
+   MIN(t.transaction_date) FILTER (WHERE a.is_active) AS shown_day
    FROM transactions t JOIN accounts a ON a.id=t.account_id
    WHERE t.deleted_at IS NULL AND t.source='plaid' AND a.account_type IN ('investment','crypto')
    GROUP BY 1) history ON history.connection=` + connectionSQL + `

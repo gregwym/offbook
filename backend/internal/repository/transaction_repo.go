@@ -15,7 +15,11 @@ import (
 // All read paths are scoped by user_id.
 type TransactionRepository interface {
 	Create(ctx context.Context, t *model.Transaction) error
+	// GetByID does not find what is in a hidden account. GetWithHidden does,
+	// for what changes the ledger.
 	GetByID(ctx context.Context, userID, id int64) (*model.Transaction, error)
+	GetWithHidden(ctx context.Context, userID, id int64) (*model.Transaction, error)
+	// List, ListTags and SpendTotal leave out hidden accounts.
 	List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error)
 	// ListTags returns the user's distinct tags on live rows with how many
 	// rows carry each, alphabetical (case-insensitive) (#544).
@@ -101,7 +105,7 @@ type TransactionRepository interface {
 	// positions rebuild to materialize positions.quantity = Σ amount per pair
 	// (ADR-0017) — proving positions is a pure fold of the ledger.
 	DistinctAccountAssetPairs(ctx context.Context, userID int64) ([]AccountAssetPair, error)
-	// ListForCategorizationScope returns the user's live transactions.
+	// ListForCategorizationScope returns the live transactions of accounts.
 	//
 	// scope filters the underlying query:
 	//   - "all"           — every non-deleted transaction
@@ -112,7 +116,7 @@ type TransactionRepository interface {
 	// here — the bulk-apply service inspects each row so it can count
 	// "skipped_manual" for the response. For scope='plaid_default' the
 	// method filter inherently excludes manual rows.
-	ListForCategorizationScope(ctx context.Context, userID int64, scope string) ([]model.Transaction, error)
+	ListForCategorizationScope(ctx context.Context, accounts AccountSet, scope string) ([]model.Transaction, error)
 	// ImportJobAssetIDs locks reported positions for undo and returns the
 	// assets of the import's live rows, including confirmed adjustments.
 	ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error)
@@ -155,9 +159,17 @@ func (r *transactionRepo) Create(ctx context.Context, t *model.Transaction) erro
 }
 
 func (r *transactionRepo) GetByID(ctx context.Context, userID, id int64) (*model.Transaction, error) {
+	return r.get(ctx, ShownAccounts(userID), userID, id)
+}
+
+func (r *transactionRepo) GetWithHidden(ctx context.Context, userID, id int64) (*model.Transaction, error) {
+	return r.get(ctx, AccountsWithHidden(userID), userID, id)
+}
+
+func (r *transactionRepo) get(ctx context.Context, accounts AccountSet, userID, id int64) (*model.Transaction, error) {
 	var t model.Transaction
 	if err := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
+		Where(accounts.where("user_id", "account_id")).
 		First(&t, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
@@ -253,10 +265,10 @@ func softDeleteWhere(tx *gorm.DB, by string, cond string, args ...any) *gorm.DB 
 		UpdateColumns(map[string]any{"deleted_at": time.Now().UTC(), "deleted_by": by})
 }
 
-func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID int64, scope string) ([]model.Transaction, error) {
+func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, accounts AccountSet, scope string) ([]model.Transaction, error) {
 	q := r.db.WithContext(ctx).
 		Model(&model.Transaction{}).
-		Where("user_id = ?", userID)
+		Where(accounts.where("user_id", "account_id"))
 	switch scope {
 	case CategorizationScopeUncategorized:
 		q = q.Where("category_id IS NULL")

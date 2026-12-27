@@ -146,7 +146,7 @@ func (s *TransactionService) StartStatementExtraction(
 	if consentedAt == nil {
 		return nil, false, ErrImportConsentMissing
 	}
-	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
+	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
 		return nil, false, err
 	}
 	source, err := ingestion.StatementKind(doc)
@@ -199,21 +199,31 @@ func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, ErrImportJobNotFound
-	}
+	job, err := s.shownJob(ctx, userID, jobID)
 	if err != nil {
 		return nil, err
 	}
 	return s.jobView(ctx, userID, job, true)
 }
 
+// shownJob is an import into an account the owner can see. The preview of a
+// hidden one waits until it is shown again.
+func (s *TransactionService) shownJob(ctx context.Context, userID, jobID int64) (*model.IngestionJob, error) {
+	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	if err == nil && job.AccountID != nil {
+		_, err = s.accountRepo.GetByID(ctx, userID, *job.AccountID)
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrImportJobNotFound
+	}
+	return job, err
+}
+
 func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, accountID int64) ([]ImportJobView, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
+	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
 	jobs, err := s.jobRepo.ListActiveByAccount(ctx, userID, accountID)
@@ -241,7 +251,7 @@ func (s *TransactionService) ListFailedImports(ctx context.Context, userID, acco
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
+	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
 	jobs, err := s.jobRepo.ListFailedByAccount(ctx, userID, accountID, 20)
@@ -342,6 +352,13 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 			log.Printf("import: store the check of job %d: %v", jobID, err)
 		}
 	}
+	doc.BeforeSend = func(ctx context.Context) error {
+		_, err := s.shownAccount(ctx, userID, *job.AccountID)
+		if errors.Is(err, ErrAccountNotFound) {
+			return ErrImportAccountHidden
+		}
+		return err
+	}
 	ext, err := extractor.Extract(ctx, doc)
 	if err != nil {
 		return nil, err
@@ -349,7 +366,7 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 	// From this point the recipient answered. Record it even if local staging
 	// fails, because a retry must not call the provider again.
 	job.DispatchState = "received"
-	account, err := s.fetchOwnedAccount(ctx, userID, *job.AccountID)
+	account, err := s.accountWithHidden(ctx, userID, *job.AccountID)
 	if err != nil {
 		return nil, err
 	}

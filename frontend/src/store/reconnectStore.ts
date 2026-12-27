@@ -49,7 +49,7 @@ export const useReconnectStore = create<ReconnectState>((set, get) => ({
   load: async () => {
     const user = signedIn()
     try {
-      const { items } = await listItems()
+      const items = (await listItems()).items.filter((it) => !it.all_hidden)
       if (user !== signedIn()) return
       const stopped = (it: PlaidItem) => it.last_sync_status === 'reauth_required' || consentOf(it)?.state === 'expired'
       const waiting = items.filter(stopped)

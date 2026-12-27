@@ -116,7 +116,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 		pfcPrimary, pfcDetailed, gym.ID).Error)
 	bankCategory := func(primary, detailed string) int64 {
 		t.Helper()
-		filer, err := service.LoadFiler(ctx, g, member)
+		filer, err := service.LoadFiler(ctx, g, member, repository.ShownAccounts(member))
 		check(err)
 		return filer.Decide(&model.Transaction{Amount: decimal.NewFromInt(-5)}, repository.BankCategory{Primary: primary, Detailed: detailed}, categorization.Decision{}).Category
 	}

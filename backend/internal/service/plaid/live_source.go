@@ -80,7 +80,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 	if err != nil {
 		return out, err
 	}
-	if !account.IsActive || account.PlaidItemID == nil || account.PlaidAccountID == nil {
+	if account.PlaidItemID == nil || account.PlaidAccountID == nil {
 		return out, ErrSourceUnavailable
 	}
 	item, err := s.itemRepo.GetByPlaidItemID(ctx, userID, *account.PlaidItemID)

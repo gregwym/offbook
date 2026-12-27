@@ -442,7 +442,7 @@ func TestVestingManualMappingUsesSourceEvidence(t *testing.T) {
 			}
 
 			dashRepo := repository.NewDashboardRepository(db)
-			held, err := dashRepo.Holdings(ctx, repository.AccountsOf(uid))
+			held, err := dashRepo.Holdings(ctx, repository.ShownAccounts(uid))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -459,7 +459,7 @@ func TestVestingManualMappingUsesSourceEvidence(t *testing.T) {
 			if !found {
 				t.Fatalf("dashboard holdings missing target %d: %+v", target.ID, held)
 			}
-			all, err := dashRepo.PortfolioPositions(ctx, repository.AccountsOf(uid))
+			all, err := dashRepo.PortfolioPositions(ctx, repository.ShownAccounts(uid))
 			if err != nil {
 				t.Fatal(err)
 			}

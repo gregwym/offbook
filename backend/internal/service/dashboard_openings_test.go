@@ -144,7 +144,7 @@ func TestDashboard_NetWorth_ConnectingABrokerageIsNoChange(t *testing.T) {
 		t.Errorf("second account starts %v (%v), want Apr 6", start, err)
 	}
 	// Prices are fetched for the days a holding now covers.
-	assets, err := repository.NewPositionRepository(g).HeldAssets(t.Context(), []int64{userID})
+	assets, err := repository.NewPositionRepository(g).HeldAssets(t.Context(), repository.ShownAccounts(userID))
 	if err != nil {
 		t.Fatal(err)
 	}

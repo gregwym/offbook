@@ -255,7 +255,9 @@ func (s *Service) reviewFor(ctx context.Context, uid int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.askOverlaps(ctx, b, &state); err != nil {
+	if err := s.askOverlaps(ctx, b, &state); errors.Is(err, errHiddenChanged) {
+		return s.reviewFor(ctx, uid)
+	} else if err != nil {
 		// What the ledger itself shows does not need the model.
 		log.Printf("[job] improvements: overlapping categories: %v", err)
 	}
@@ -276,7 +278,7 @@ func (s *Service) reviewFor(ctx context.Context, uid int64) error {
 }
 
 // askOverlaps asks the model which categories mean the same. Only names can
-// tell, so the same list is asked about once.
+// tell, so the same list is asked about once for the accounts shown.
 func (s *Service) askOverlaps(ctx context.Context, b *book, state *model.SuggestionReview) error {
 	if state.Overlaps == nil {
 		state.Overlaps = json.RawMessage("[]")
@@ -288,6 +290,13 @@ func (s *Service) askOverlaps(ctx context.Context, b *book, state *model.Suggest
 	var names []string
 	for _, c := range b.cats.order {
 		names = append(names, strconv.FormatInt(c.ID, 10), b.catalog.Path(c))
+	}
+	hidden, err := s.runs.HiddenAccountsOf(ctx, b.uid)
+	if err != nil {
+		return err
+	}
+	for _, id := range hidden {
+		names = append(names, "without", strconv.FormatInt(id, 10))
 	}
 	catalog := digest(names)
 	if catalog == state.Catalog {
@@ -303,15 +312,22 @@ func (s *Service) askOverlaps(ctx context.Context, b *book, state *model.Suggest
 
 // proposed is what the model suggested for the category list in the owner's
 // analysis.
-func proposed(run *model.ClassificationRun) []categorization.CategoryReviewSuggestion {
+func proposed(run *model.ClassificationRun) []proposal {
 	if run == nil || run.Suggestions == nil {
 		return nil
 	}
 	return read(json.RawMessage(*run.Suggestions))
 }
 
-func read(raw json.RawMessage) []categorization.CategoryReviewSuggestion {
-	var out []categorization.CategoryReviewSuggestion
+// proposal is a saved suggestion of the model, with the accounts that were
+// hidden when it was asked.
+type proposal struct {
+	categorization.CategoryReviewSuggestion
+	Hidden []int64 `json:"hidden,omitempty"`
+}
+
+func read(raw json.RawMessage) []proposal {
+	var out []proposal
 	if json.Unmarshal(raw, &out) != nil {
 		return nil
 	}

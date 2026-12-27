@@ -44,7 +44,7 @@ type bankImport struct {
 }
 
 func (s *Service) newBankImport(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, accounts itemAccounts, log *transactionSyncLog) (*bankImport, error) {
-	filer, err := service.LoadFiler(ctx, tx, item.UserID)
+	filer, err := service.LoadFiler(ctx, tx, item.UserID, repository.AccountsWithHidden(item.UserID))
 	if err != nil {
 		return nil, err
 	}

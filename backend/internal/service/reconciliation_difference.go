@@ -99,7 +99,7 @@ type DifferencePreview struct {
 func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountID int64, in DifferencePreview) (*RecordedBalanceTxn, error) {
 	var recorded RecordedBalanceTxn
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		account, err := repository.NewAccountRepository(tx).GetByID(ctx, userID, accountID)
+		account, err := repository.NewAccountRepository(tx).GetWithHidden(ctx, userID, accountID)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				return ErrAccountNotFound

@@ -29,6 +29,7 @@ func (r *transactionRepo) ListUnmatchedTransfers(ctx context.Context, userID, ac
 			  AND other.amount = -transactions.amount
 			  AND other.transfer_pair_id IS NULL
 			  AND other.deleted_at IS NULL
+			  AND `+Shown("other.account_id")+`
 			  AND ABS(other.transaction_date - transactions.transaction_date) <= ?
 		)`, unmatchedTransferWindowDays).
 		Order("transaction_date ASC, id ASC").

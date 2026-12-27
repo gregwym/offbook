@@ -200,13 +200,13 @@ func (s *TransactionService) newTransaction(ctx context.Context, userID int64, i
 func (s *TransactionService) place(ctx context.Context, t *model.Transaction, in UpdateTransactionInput) error {
 	account, asset := t.AccountID, t.AssetID
 	if in.AccountID != nil && *in.AccountID != t.AccountID {
-		to, err := s.fetchOwnedAccount(ctx, t.UserID, *in.AccountID)
+		to, err := s.shownAccount(ctx, t.UserID, *in.AccountID)
 		if err != nil {
 			return err
 		}
 		cash := true
 		if account != 0 {
-			from, err := s.fetchOwnedAccount(ctx, t.UserID, account)
+			from, err := s.accountWithHidden(ctx, t.UserID, account)
 			if err != nil {
 				return err
 			}
@@ -261,7 +261,7 @@ func (s *TransactionService) filer(ctx context.Context, userID int64) (*Filer, e
 	if s.db == nil {
 		return &Filer{}, nil
 	}
-	return LoadFiler(ctx, s.db, userID)
+	return LoadFiler(ctx, s.db, userID, repository.ShownAccounts(userID))
 }
 
 // refreshPosition settles the (account, asset) balance after a write, so
@@ -369,7 +369,7 @@ func (s *TransactionService) Get(ctx context.Context, userID, id int64) (*model.
 }
 
 func (s *TransactionService) Update(ctx context.Context, userID, id int64, in UpdateTransactionInput) (*model.Transaction, error) {
-	t, err := s.repo.GetByID(ctx, userID, id)
+	t, err := s.repo.GetWithHidden(ctx, userID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrTransactionNotFound
@@ -625,7 +625,7 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 // SoftDelete removes an entry. The two sides of a trade go together.
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {
 	return s.inTx(ctx, func(ts *TransactionService) error {
-		t, err := ts.repo.GetByID(ctx, userID, id)
+		t, err := ts.repo.GetWithHidden(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) {
 			return ErrTransactionNotFound
 		}
@@ -647,15 +647,22 @@ func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) e
 	})
 }
 
-func (s *TransactionService) fetchOwnedAccount(ctx context.Context, userID, accountID int64) (*model.Account, error) {
-	a, err := s.accountRepo.GetByID(ctx, userID, accountID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrAccountNotFound
-		}
-		return nil, err
+// shownAccount is an account the owner can read or pick.
+func (s *TransactionService) shownAccount(ctx context.Context, userID, accountID int64) (*model.Account, error) {
+	return ownedAccount(s.accountRepo.GetByID(ctx, userID, accountID))
+}
+
+// accountWithHidden is for work on what an account already holds, which goes
+// on while it is hidden.
+func (s *TransactionService) accountWithHidden(ctx context.Context, userID, accountID int64) (*model.Account, error) {
+	return ownedAccount(s.accountRepo.GetWithHidden(ctx, userID, accountID))
+}
+
+func ownedAccount(a *model.Account, err error) (*model.Account, error) {
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrAccountNotFound
 	}
-	return a, nil
+	return a, err
 }
 
 // assertCategoryExists accepts a system category or one the user owns; any

@@ -17,9 +17,9 @@ type Book struct {
 	ReadOnly bool
 }
 
-// PersonalBook covers everything one person owns.
+// PersonalBook covers everything one person owns and does not hide.
 func PersonalBook(userID int64) Book {
-	own := AccountsOf(userID)
+	own := ShownAccounts(userID)
 	return Book{Plans: UserOwner(userID), CurrencyOf: userID, Balances: own, Flows: own}
 }
 
@@ -30,22 +30,43 @@ func (b Book) NamesHoldings(accountID int64) bool {
 }
 
 // AccountSet names accounts a query may read. The zero value names none.
+//
+// An owner can hide an account (ADR 0059). It then keeps syncing, but whatever
+// a person or the AI reads must be as if it did not exist. So a read asks for
+// ShownAccounts, and only what keeps the ledger right asks for
+// AccountsWithHidden.
 type AccountSet struct {
-	owner int64
-	ids   []int64
+	owner      int64
+	withHidden bool
+	ids        []int64
 }
 
-// AccountsOf is every account of one user.
-func AccountsOf(userID int64) AccountSet { return AccountSet{owner: userID} }
+// ShownAccounts is every account of one user that is not hidden.
+func ShownAccounts(userID int64) AccountSet { return AccountSet{owner: userID} }
 
-// Accounts is a fixed list of accounts, whoever owns them.
+// AccountsWithHidden is every account of one user, hidden ones too. It is for
+// syncing, importing, matching and other writes, and never for an answer.
+func AccountsWithHidden(userID int64) AccountSet {
+	return AccountSet{owner: userID, withHidden: true}
+}
+
+// Accounts is a fixed list of accounts, whoever owns them, hidden or not. Who
+// names them has looked them up.
 func Accounts(ids ...int64) AccountSet { return AccountSet{ids: ids} }
+
+// Shown is the condition that a column names an account that is not hidden.
+func Shown(accountColumn string) string {
+	return accountColumn + " NOT IN (SELECT id FROM accounts WHERE NOT is_active)"
+}
 
 // where is the condition on a table's owner and account columns, with its
 // argument.
 func (s AccountSet) where(ownerColumn, accountColumn string) (string, any) {
-	if s.owner != 0 {
+	switch {
+	case s.owner == 0:
+		return accountColumn + " IN ?", s.ids
+	case s.withHidden:
 		return ownerColumn + " = ?", s.owner
 	}
-	return accountColumn + " IN ?", s.ids
+	return "(" + ownerColumn + " = ? AND " + Shown(accountColumn) + ")", s.owner
 }

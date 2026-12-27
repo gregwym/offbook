@@ -49,15 +49,28 @@ func (b *book) pending() []*ask {
 	return out
 }
 
-// failed counts the questions whose answer could not be read.
-func (b *book) failed() int {
+// count sets how far a run is: the questions of the ledger as it reads now
+// that the run answered or that still wait. The numbers saved with a run are
+// from its last request, and accounts may have been hidden or shown since.
+func (b *book) count(run *model.ClassificationRun) {
+	run.Total, run.Remaining, run.Failed = 0, 0, 0
 	seen := map[string]bool{}
 	for _, g := range b.groups {
-		if g.ask && b.answers[g.question].Unusable {
-			seen[g.question] = true
+		if !g.ask || seen[g.question] {
+			continue
+		}
+		seen[g.question] = true
+		answer, answered := b.answers[g.question]
+		if !answered {
+			run.Remaining++
+		}
+		if answer.Unusable {
+			run.Failed++
+		}
+		if !answered || answer.RunID == run.ID {
+			run.Total++
 		}
 	}
-	return len(seen)
 }
 
 // prepare fills in what the model gets to see: short sanitized names, the
@@ -140,7 +153,7 @@ func (s *Service) send(ctx context.Context, b *book, batch []*ask, claim func() 
 			candidates[i].Ref = i
 		}
 		var verdicts []categorization.Verdict
-		err := s.retry(ctx, func() (err error) {
+		err := s.retry(ctx, b.hidden, func() (err error) {
 			if err := claim(); err != nil {
 				return err
 			}
@@ -192,9 +205,18 @@ func (s *Service) client(b *book) (categorization.Categorizer, error) {
 	return s.factory(&target)
 }
 
-// retry repeats a call the provider could not serve right now.
-func (s *Service) retry(ctx context.Context, call func() error) error {
+// errHiddenChanged means a request was put together before an account was
+// hidden or shown. It has to be put together again.
+var errHiddenChanged = errors.New("the hidden accounts changed")
+
+// retry sends a request, and repeats it when the provider could not serve it
+// right now. hidden are the accounts that were hidden when the request was put
+// together. Once they are others nothing is sent.
+func (s *Service) retry(ctx context.Context, hidden []int64, call func() error) error {
 	for wait := 5 * time.Second; ; wait *= 4 {
+		if err := s.stillHidden(ctx, hidden); err != nil {
+			return err
+		}
 		err := call()
 		if !temporary(err) || wait > 20*time.Second {
 			return err
@@ -204,6 +226,14 @@ func (s *Service) retry(ctx context.Context, call func() error) error {
 			return ctx.Err()
 		}
 	}
+}
+
+func (s *Service) stillHidden(ctx context.Context, hidden []int64) error {
+	now, err := s.runs.HiddenAccounts(ctx)
+	if err == nil && !slices.Equal(now, hidden) {
+		return errHiddenChanged
+	}
+	return err
 }
 
 func temporary(err error) bool {

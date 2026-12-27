@@ -172,7 +172,7 @@ func buildImportTxn(userID int64, account *model.Account, source string, row ing
 }
 
 func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64, ext *ingestion.Extraction, commit bool, jobID *int64, choices map[string]int64) (*ImportResult, error) {
-	a, err := s.fetchOwnedAccount(ctx, uid, aid)
+	a, err := s.accountWithHidden(ctx, uid, aid)
 	if err != nil {
 		return nil, err
 	}

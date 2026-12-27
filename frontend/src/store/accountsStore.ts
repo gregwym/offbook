@@ -3,11 +3,14 @@ import {
   createAccount as apiCreate,
   deleteAccount as apiDelete,
   listAccounts,
+  listHiddenAccounts,
   updateAccount as apiUpdate,
   type AccountListFilter,
 } from '../api/accounts'
-import type { Account, CreateAccountInput, UpdateAccountInput } from '../types/account'
+import type { Account, CreateAccountInput, HiddenAccount, UpdateAccountInput } from '../types/account'
 import { errMsg } from '../lib/errors'
+import { useAuthStore } from './authStore'
+import { useReconnectStore } from './reconnectStore'
 
 type State = {
   accounts: Account[]
@@ -17,28 +20,51 @@ type State = {
   loading: boolean
   error: string | null
   filter: AccountListFilter
+  // The accounts the owner hid. Null until they were read.
+  hidden: HiddenAccount[] | null
+  fetchHidden: () => Promise<void>
+  // Hides an account from every view, or shows it again. The bank keeps
+  // syncing it either way.
+  setHidden: (id: number, hidden: boolean) => Promise<void>
   fetch: (f?: AccountListFilter) => Promise<void>
   create: (input: CreateAccountInput) => Promise<Account>
   update: (id: number, input: UpdateAccountInput) => Promise<Account>
   remove: (id: number) => Promise<void>
 }
 
+const nothing = { accounts: [], total: 0, loaded: false, loading: false, error: null, filter: {}, hidden: null }
+
+const signedIn = () => useAuthStore.getState().user?.id
+
 export const useAccountsStore = create<State>((set, get) => ({
-  accounts: [],
-  total: 0,
-  loaded: false,
-  loading: false,
-  error: null,
-  filter: {},
+  ...nothing,
+
+  fetchHidden: async () => {
+    const user = signedIn()
+    try {
+      const hidden = await listHiddenAccounts()
+      if (user === signedIn()) set({ hidden })
+    } catch (err) {
+      if (user === signedIn()) set({ error: errMsg(err) })
+    }
+  },
+
+  setHidden: async (id, hidden) => {
+    await get().update(id, { is_active: !hidden })
+    // A bank whose accounts are all hidden has no notice of its own.
+    void useReconnectStore.getState().load()
+    await get().fetchHidden()
+  },
 
   fetch: async (f) => {
+    const user = signedIn()
     const filter = f ?? get().filter
     set({ loading: true, error: null, filter })
     try {
       const { items, total } = await listAccounts(filter)
-      set({ accounts: items, total, loaded: true, loading: false })
+      if (user === signedIn()) set({ accounts: items, total, loaded: true, loading: false })
     } catch (err) {
-      set({ loading: false, error: errMsg(err) })
+      if (user === signedIn()) set({ loading: false, error: errMsg(err) })
     }
   },
 
@@ -81,3 +107,8 @@ export const useAccountsStore = create<State>((set, get) => ({
     }
   },
 }))
+
+// The next user in this tab has accounts of their own.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id !== before.user?.id) useAccountsStore.setState(nothing)
+})

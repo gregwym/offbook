@@ -58,9 +58,10 @@ const merchantLabelSQL = `COALESCE(NULLIF(m.merchant_name, ''), NULLIF(m.descrip
 // is_transfer for every line it reads, so leaving the bounds outside made a
 // one-month drill-down pay for the whole history (#795).
 func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
-	cond := `s.user_id = ? AND s.deleted_at IS NULL AND s.is_transfer = FALSE
+	own, value := ShownAccounts(userID).where("s.user_id", "s.account_id")
+	cond := own + ` AND s.deleted_at IS NULL AND s.is_transfer = FALSE
 		AND s.kind = 'flow' AND (s.amount < 0 OR s.is_refund)`
-	args := []any{userID}
+	args := []any{value}
 	if f.AccountID != nil {
 		cond += " AND s.account_id = ?"
 		args = append(args, *f.AccountID)
@@ -100,7 +101,7 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 			return nil, err
 		}
 	}
-	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ?", userID)
+	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where(ShownAccounts(userID).where("user_id", "account_id"))
 
 	if f.AccountID != nil {
 		q = q.Where("account_id = ?", *f.AccountID)
@@ -252,11 +253,12 @@ type TagCount struct {
 
 func (r *transactionRepo) ListTags(ctx context.Context, userID int64) ([]TagCount, error) {
 	out := []TagCount{}
+	own, value := ShownAccounts(userID).where("t.user_id", "t.account_id")
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT tag AS name, COUNT(*) AS count
 		FROM transactions t, unnest(t.tags) AS tag
-		WHERE t.user_id = ? AND t.deleted_at IS NULL
+		WHERE `+own+` AND t.deleted_at IS NULL
 		GROUP BY tag
-		ORDER BY lower(tag), tag`, userID).Scan(&out).Error
+		ORDER BY lower(tag), tag`, value).Scan(&out).Error
 	return out, err
 }

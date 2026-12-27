@@ -55,14 +55,14 @@ func (s *AccountService) CardStatement(ctx context.Context, userID, accountID in
 		return p, ErrInvalidAccount
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		account, err := repository.NewAccountRepository(tx).GetByID(ctx, userID, accountID)
+		account, err := repository.NewAccountRepository(tx).GetWithHidden(ctx, userID, accountID)
 		if errors.Is(err, repository.ErrNotFound) {
 			return ErrAccountNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if !account.IsActive || statementStatus(account) == "" {
+		if statementStatus(account) == "" {
 			return ErrInvalidAccount
 		}
 		asset := account.PrimaryQuoteAssetID
