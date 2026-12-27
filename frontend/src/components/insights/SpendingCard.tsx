@@ -406,6 +406,17 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
     : []
   if (all.length === 0) return <p className="empty">No spending in either period.</p>
   const visible = brief ? all.slice(0, 5) : all
+  // A row with no current spending but a previous-period amount opens the
+  // previous days, where the change it reports actually happened. Its own
+  // scope stays exact: a parent whole group, a child itself, direct alone.
+  const hrefFor = (target: SpendTarget, amount: string, prior: string) => {
+    if (data.scope !== 'personal') return undefined
+    if (num(amount) === 0) {
+      if (num(prior) === 0) return undefined
+      return spendingHref({ start: previous.from, end: previous.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs })
+    }
+    return spendingHref({ start: view.period.from, end: view.period.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs })
+  }
   return (
     <>
       <ul aria-label={`Change from ${previous.label}`} className="mt-2 divide-y divide-line">
@@ -422,7 +433,7 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
                 change={group.change}
                 icon={iconCategory(data, group.categoryID, group.direct?.color ?? group.color)}
                 expand={group.hasChildren ? { expanded: open, onToggle: () => toggle(group.key) } : undefined}
-                to={behind({ data, view }, group.target)}
+                to={hrefFor(group.target, group.amount, group.before)}
               />
               {children.map((item) => (
                 <ChangeRow
@@ -434,7 +445,7 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
                   before={item.before}
                   change={item.change}
                   icon={item.icon}
-                  to={behind({ data, view }, item.target)}
+                  to={hrefFor(item.target, item.amount, item.before)}
                 />
               ))}
             </Fragment>

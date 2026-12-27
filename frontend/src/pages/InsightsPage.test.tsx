@@ -1658,6 +1658,10 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Travel')).toHaveTextContent('$0.00')
     expect(row(list, 'Travel')).toHaveTextContent('−$150.00')
     expect(row(list, 'Travel')).toHaveTextContent('▼ 100%')
+    expect(within(list).getByRole('link', { name: 'Travel transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=8&from=2026-09-01&to=2026-09-30',
+    )
     expect(row(list, 'Food & Dining')).toHaveTextContent('$410.00')
     expect(row(list, 'Food & Dining')).toHaveTextContent('+$100.00')
     expect(within(list).queryByText('Groceries')).toBeNull()
@@ -1674,11 +1678,50 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('+$20.00')
     expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=3&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30',
     )
     expect(within(list).getByRole('link', { name: 'Directly in Food & Dining transactions' })).toHaveAttribute(
       'href',
       '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
+    )
+  })
+
+  it('explains a previous-only parent and its children with links to the previous period and their own scope', async () => {
+    serve({
+      current: () => [{ category_id: 4, name: 'Shopping', amount: '500', complete: true }],
+      previous: () => [
+        { category_id: 2, name: 'Groceries', amount: '300', complete: true },
+        { category_id: 3, name: 'Restaurants', amount: '100', complete: true },
+        { category_id: 4, name: 'Shopping', amount: '500', complete: true },
+      ],
+    })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Trend' }))
+    const list = await within(band).findByRole('list', { name: /Change from/ })
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$0.00')
+    expect(row(list, 'Food & Dining')).toHaveTextContent('−$400.00')
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30',
+    )
+    fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(row(list, 'Groceries')).toHaveTextContent('$0.00')
+    expect(within(list).getByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=2&from=2026-09-01&to=2026-09-30',
+    )
+    expect(row(list, 'Restaurants')).toHaveTextContent('$0.00')
+    expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30',
+    )
+    expect(within(list).queryByText(/Directly in/)).toBeNull()
+    // The parent's own link follows the same previous-only rule, and a row
+    // with current spending still uses the current period.
+    expect(within(list).getByRole('link', { name: 'Shopping transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30',
     )
   })
 
