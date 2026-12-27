@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { Bookmark, SlidersHorizontal, X } from 'lucide-react'
 import { useBook } from '../hooks/useBook'
+import { useCategoryViewKey } from '../hooks/useCategoryGroups'
 import { useReportOptions, useReportSummary } from '../hooks/useReportsData'
 import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
@@ -46,9 +47,12 @@ import {
   sanitizeFilters,
   writeRecentReportQuery,
 } from '../lib/reportSavedViews'
+import { categoryCatalog } from '../lib/categoryTree'
 import { todayISO } from '../lib/today'
 import { useAuthStore } from '../store/authStore'
+import { useCategoriesStore } from '../store/categoriesStore'
 import type { ReportGroupBy } from '../types/reports'
+import type { CategoryCatalog } from '../lib/categoryTree'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 
 type SetParams = ReturnType<typeof useSearchParams>[1]
@@ -61,7 +65,14 @@ type SetParams = ReturnType<typeof useSearchParams>[1]
 export function ReportsPage() {
   const { scope, ready, householdMissing } = useBook()
   const userId = useAuthStore((state) => state.user?.id ?? null)
+  const categories = useCategoriesStore((state) => state.categories)
+  const fetchCategories = useCategoriesStore((state) => state.fetch)
+  const categoryViewKey = useCategoryViewKey(scope)
   const [params, setParams] = useSearchParams()
+  const catalog = useMemo(() => categoryCatalog(categories), [categories])
+  useEffect(() => {
+    if (ready && !householdMissing) void fetchCategories()
+  }, [ready, householdMissing, fetchCategories])
   if (householdMissing) return <NoHousehold />
   if (!ready) return <div className="card empty" role="status">Loading…</div>
   // Keyed by user and book: switching either remounts the view with that
@@ -73,15 +84,19 @@ export function ReportsPage() {
       userId={userId}
       params={params}
       setParams={setParams}
+      catalog={catalog}
+      categoryViewKey={categoryViewKey}
     />
   )
 }
 
-function ReportsView({ scope, userId, params, setParams }: {
+function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKey }: {
   scope: Scope
   userId: number | null
   params: URLSearchParams
   setParams: SetParams
+  catalog: CategoryCatalog
+  categoryViewKey: string
 }) {
   const optionsResult = useReportOptions(scope)
   const options = optionsResult.state === 'ready' ? optionsResult.data : null
@@ -335,6 +350,8 @@ function ReportsView({ scope, userId, params, setParams }: {
           key={`${scope}:${viewEpoch}`}
           scope={scope}
           report={summary.report}
+          catalog={catalog}
+          viewKey={categoryViewKey}
           tab={view.tab}
           options={options}
           chart={view.chart}
@@ -358,6 +375,7 @@ function ReportsView({ scope, userId, params, setParams }: {
         <FiltersDialog
           scope={scope}
           options={options}
+          catalog={catalog}
           filters={view.filters}
           onApply={(next) => {
             setFiltersOpen(false)

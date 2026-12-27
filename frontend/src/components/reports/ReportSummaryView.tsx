@@ -5,6 +5,7 @@ import { num } from '../../lib/money'
 import type { ReportBarLayout, ReportChart, ReportTab, ReportViewFilters } from '../../lib/reports'
 import { breakdownGroups } from '../../lib/reportsBreakdown'
 import type { ReportOptions, ReportSummary } from '../../types/reports'
+import type { CategoryCatalog } from '../../lib/categoryTree'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 import { CashFlowReport } from './CashFlowReport'
 import { SpendingIncomeReport } from './SpendingIncomeReport'
@@ -14,11 +15,13 @@ const TAB_EMPTY: Record<ReportTab, string> = { 'cash-flow': 'transactions', spen
 // ReportSummaryView shows the figures of one report write: totals, partial
 // status, coverage, the distinct empty states, the current tab's chart and
 // its personal drill-down.
-export function ReportSummaryView({ scope, report, tab, options, chart, hasFilters, onClearFilters, onChartChange, onExploreTab, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
+export function ReportSummaryView({ scope, report, tab, options, catalog, viewKey, chart, hasFilters, onClearFilters, onChartChange, onExploreTab, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
   tab: ReportTab
   options: ReportOptions | null
+  catalog: CategoryCatalog
+  viewKey: string
   chart: ReportChart
   hasFilters: boolean
   onClearFilters: () => void
@@ -41,7 +44,7 @@ export function ReportSummaryView({ scope, report, tab, options, chart, hasFilte
   // direction's flows has no rows for this tab and is reported as no match.
   const noRows = tab === 'cash-flow'
     ? report.groups.length === 0
-    : breakdownGroups(report, tab, options).rows.length === 0
+    : breakdownGroups(report, tab, options, catalog).rows.length === 0
   const noPriced = personal && noRows && relevantMissing.length > 0
   const noMatching = noRows && relevantMissing.length === 0 && !sharedEmpty && !sharedNoFlows
 
@@ -107,6 +110,8 @@ export function ReportSummaryView({ scope, report, tab, options, chart, hasFilte
             scope={scope}
             report={report}
             options={options}
+            catalog={catalog}
+            viewKey={viewKey}
             chart={chart}
             onChartChange={onChartChange}
             onExploreTab={onExploreTab}
@@ -127,6 +132,8 @@ export function ReportSummaryView({ scope, report, tab, options, chart, hasFilte
             report={report}
             tab={tab}
             options={options}
+            catalog={catalog}
+            viewKey={viewKey}
             chart={chart}
             onChartChange={onChartChange}
             layout={layout}

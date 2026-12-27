@@ -3,6 +3,9 @@
 // buckets. All input comes from the server summary; nothing is recomputed
 // from raw transactions here.
 import type { ReportDirection, ReportGroup, ReportGroupBy, ReportOptions, ReportSummary } from '../types/reports'
+import { groupReportCategories, reportGroupTarget, targetCategoryIDs, type ReportCategoryGroup, type SpendTarget } from './categoryGroups'
+import { categoryDisplayColor } from './categoryColor'
+import { type CategoryCatalog } from './categoryTree'
 import { absDecimal } from './decimal'
 import { num, percentText } from './money'
 import { rangeLabel } from './month'
@@ -45,6 +48,9 @@ export type CashFlowSelection = {
   series?: ReportSide
   direction?: ReportDirection
   groupKey?: string
+  // Merged parent category union and its components' parent link.
+  categoryIDs?: number[]
+  parentKey?: string
   from?: string
   to?: string
 }
@@ -52,6 +58,7 @@ export type CashFlowSelection = {
 export type CashFlowGroupRow = {
   key: string
   groupKey: string
+  identity?: string
   name: string
   // Signed in its own direction: spending is negative for a net refund.
   amount: string
@@ -61,13 +68,174 @@ export type CashFlowGroupRow = {
   partial: boolean
   refund: boolean
   selection: CashFlowSelection
+  depth?: 0 | 1
+  expandable?: boolean
+  expanded?: boolean
+  heading?: boolean
+  parentKey?: string
+}
+
+const EMPTY_CATALOG: CategoryCatalog = new Map()
+const EMPTY_EXPANDED: ReadonlySet<string> = new Set()
+
+function sideColor(row: ReportGroup, options: ReportOptions | null, catalog: CategoryCatalog): string {
+  if (catalog.size === 0) return reportGroupColor(row, 'category', options)
+  const raw = row.key.startsWith('category:') ? row.key.slice('category:'.length) : ''
+  const id = Number(raw)
+  const known = Number.isInteger(id) && id > 0 && String(id) === raw ? id : null
+  const entry = known != null ? catalog.get(known) : undefined
+  return categoryDisplayColor(entry ?? (known != null ? { id: known, color: row.color ?? null } : null), row.color)
+    ?? reportGroupColor(row, 'category', options)
+}
+
+function groupSideColor(group: ReportCategoryGroup, options: ReportOptions | null, catalog: CategoryCatalog): string {
+  if (group.direct) return sideColor(group.direct, options, catalog)
+  if (group.categoryID != null) {
+    const color = categoryDisplayColor(catalog.get(group.categoryID) ?? { id: group.categoryID, color: group.color ?? null }, group.color)
+    if (color) return color
+  }
+  return categoryDisplayColor(null, group.color) ?? reportGroupColor(
+    { key: group.key, name: group.name, color: group.color, income: group.income, spending: group.spending, income_complete: true, spending_complete: true },
+    'category', options,
+  )
+}
+
+function activePartKeys(summary: ReportSummary, side: ReportSide): Set<string> {
+  const keys = new Set<string>()
+  for (const bucket of summary.trend ?? []) {
+    for (const part of bucket.parts) {
+      if (num(part[side]) !== 0) keys.add(part.key)
+    }
+  }
+  return keys
+}
+
+function sideRowFromGroup(
+  group: ReportCategoryGroup,
+  side: ReportSide,
+  merged: boolean,
+  target: SpendTarget,
+  color: string,
+  active: boolean,
+  expanded: boolean,
+): CashFlowGroupRow | null {
+  const amount = side === 'income' ? group.income : group.spending
+  const value = num(amount)
+  if (!active) return null
+  if (!merged && value === 0) return null
+  const complete = side === 'income' ? group.incomeComplete : group.spendingComplete
+  const key = `${side}:${group.key}`
+  const selection: CashFlowSelection = merged
+    ? {
+        key, name: group.name, amount, kind: 'group', partial: !complete,
+        direction: side, categoryIDs: targetCategoryIDs(target),
+      }
+    : {
+        key, name: group.name, amount, kind: 'group', partial: !complete,
+        direction: side, groupKey: group.key,
+      }
+  return {
+    key,
+    groupKey: group.key,
+    identity: group.key,
+    name: group.name,
+    amount,
+    magnitude: absDecimal(amount),
+    value,
+    color,
+    partial: !complete,
+    refund: side === 'spending' && value < 0,
+    selection,
+    depth: 0,
+    expandable: merged,
+    expanded: merged && expanded,
+    heading: merged && expanded,
+  }
+}
+
+function sideComponents(
+  group: ReportCategoryGroup,
+  side: ReportSide,
+  options: ReportOptions | null,
+  catalog: CategoryCatalog,
+  groupColor: string,
+  activeKeys: ReadonlySet<string>,
+): CashFlowGroupRow[] {
+  const parent = { key: group.key, target: reportGroupTarget(group) }
+  const rows: CashFlowGroupRow[] = []
+  const members = [
+    ...group.children.map((row) => ({ row, name: row.name, identity: row.key, color: sideColor(row, options, catalog) })),
+    ...(group.direct ? [{ row: group.direct, name: `Directly in ${group.name}`, identity: `direct:${group.key}`, color: groupColor }] : []),
+  ]
+  for (const member of members) {
+    const amount = side === 'income' ? member.row.income : member.row.spending
+    const value = num(amount)
+    if (value === 0 && !activeKeys.has(member.row.key)) continue
+    const complete = side === 'income' ? member.row.income_complete : member.row.spending_complete
+    const key = `${side}:${member.identity}`
+    const selection: CashFlowSelection = {
+      key, name: member.name, amount, kind: 'group', partial: !complete,
+      direction: side, groupKey: member.row.key, parentKey: parent.key,
+    }
+    rows.push({
+      key,
+      groupKey: member.row.key,
+      identity: member.identity,
+      name: member.name,
+      amount,
+      magnitude: absDecimal(amount),
+      value,
+      color: member.color,
+      partial: !complete,
+      refund: side === 'spending' && value < 0,
+      selection,
+      depth: 1,
+      parentKey: parent.key,
+    })
+  }
+  return rows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
 }
 
 // cashFlowSideGroups lists one side's groups, largest signed amount first.
 // A net refund group stays on the Spending side with its negative amount.
 // The summary's group count spans both directions, so no single-direction
 // group or refund selection carries it; only the whole net keeps its count.
-export function cashFlowSideGroups(summary: ReportSummary, side: ReportSide, options: ReportOptions | null): CashFlowGroupRow[] {
+// Category grouping collapses processors under their parent and expands a
+// group into its children/direct postings when open.
+export function cashFlowSideGroups(
+  summary: ReportSummary,
+  side: ReportSide,
+  options: ReportOptions | null,
+  catalog: CategoryCatalog = EMPTY_CATALOG,
+  expanded: ReadonlySet<string> = EMPTY_EXPANDED,
+): CashFlowGroupRow[] {
+  if (summary.group_by !== 'category') return flatCashFlowSideGroups(summary, side, options)
+  const activeKeys = activePartKeys(summary, side)
+  const groups = groupReportCategories(summary, catalog)
+  type Model = { group: ReportCategoryGroup; merged: boolean; target: SpendTarget; color: string; value: number; active: boolean; rows: CashFlowGroupRow[] }
+  const models: Model[] = groups.map((group) => {
+    const merged = group.children.length > 0
+    const target = reportGroupTarget(group)
+    const color = groupSideColor(group, options, catalog)
+    const value = num(side === 'income' ? group.income : group.spending)
+    const leafActive = (group.direct != null && (num(side === 'income' ? group.direct.income : group.direct.spending) !== 0 || activeKeys.has(group.direct.key)))
+      || group.children.some((row) => num(side === 'income' ? row.income : row.spending) !== 0 || activeKeys.has(row.key))
+    const active = merged ? (value !== 0 || leafActive) : value !== 0
+    return { group, merged, target, color, value, active, rows: [] }
+  }).filter((model) => model.active)
+  models.sort((a, b) => b.value - a.value || a.group.name.localeCompare(b.group.name))
+  const out: CashFlowGroupRow[] = []
+  for (const model of models) {
+    const open = model.merged && expanded.has(model.group.key)
+    const row = sideRowFromGroup(model.group, side, model.merged, model.target, model.color, true, open)
+    if (!row) continue
+    out.push(row)
+    if (open) out.push(...sideComponents(model.group, side, options, catalog, model.color, activeKeys))
+  }
+  return out
+}
+
+function flatCashFlowSideGroups(summary: ReportSummary, side: ReportSide, options: ReportOptions | null): CashFlowGroupRow[] {
   const rows: CashFlowGroupRow[] = []
   for (const group of summary.groups) {
     const amount = side === 'income' ? group.income : group.spending
@@ -78,6 +246,7 @@ export function cashFlowSideGroups(summary: ReportSummary, side: ReportSide, opt
     rows.push({
       key,
       groupKey: group.key,
+      identity: group.key,
       name: group.name,
       amount,
       magnitude: absDecimal(amount),
@@ -119,9 +288,14 @@ export const reportPartial = (report: ReportSummary): boolean =>
 // income and refunds on the left, spending on the right, plus Net left when
 // there is a surplus or Shortfall when spending was higher. A shortfall is
 // never added to income. Both sides always carry the same total.
-export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | null): CashFlowSankey {
-  const income = cashFlowSideGroups(summary, 'income', options).filter((row) => row.value > 0)
-  const spending = cashFlowSideGroups(summary, 'spending', options)
+export function cashFlowSankey(
+  summary: ReportSummary,
+  options: ReportOptions | null,
+  catalog: CategoryCatalog = EMPTY_CATALOG,
+  expanded: ReadonlySet<string> = EMPTY_EXPANDED,
+): CashFlowSankey {
+  const income = cashFlowSideGroups(summary, 'income', options, catalog, expanded).filter((row) => !row.heading && row.value > 0)
+  const spending = cashFlowSideGroups(summary, 'spending', options, catalog, expanded).filter((row) => !row.heading)
   const refunds = spending.filter((row) => row.value < 0)
   const purchases = spending.filter((row) => row.value > 0)
   const partial = reportPartial(summary)
@@ -136,7 +310,7 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
       selection: row.selection,
     })),
     ...refunds.map((row) => {
-      const key = `refund:${row.groupKey}`
+      const key = `refund:${row.identity ?? row.groupKey}`
       const name = `${row.name} refunds`
       return {
         key,
@@ -148,8 +322,9 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
           // The node width and label use the magnitude, while the selection
           // and its drill-down use the signed spending amount (a net refund
           // is negative) so the selection bar and detail total agree.
+          ...row.selection,
           key, name, amount: row.amount, kind: 'refund' as const, partial: row.partial,
-          direction: 'spending' as const, groupKey: row.groupKey,
+          direction: 'spending' as const,
         },
       }
     }),
