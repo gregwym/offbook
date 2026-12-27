@@ -38,11 +38,13 @@ describe('Spending and Income groups', () => {
     expect(spending.rows.map((row) => row.name)).toEqual(['Groceries', 'Shopping'])
     expect(spending.rows[0]).toMatchObject({ amount: '4774', share: '100%', refund: false, color: '#6c9cf3' })
     expect(spending.rows[1]).toMatchObject({ amount: '-370', share: null, refund: true, color: '#df79a1' })
-    expect(spending.rows[1].selection).toMatchObject({ name: 'Shopping', amount: '-370', kind: 'group', count: 2 })
+    expect(spending.rows[1].selection).toMatchObject({
+      name: 'Shopping', amount: '-370', kind: 'group', count: 2, direction: 'spending', groupKey: 'category:3',
+    })
     expect(spending).toMatchObject({
       total: '4404', positiveTotal: '4774', negativeTotal: '-370', hasNegative: true, sharesAllowed: true,
     })
-    expect(spending.whole).toMatchObject({ name: 'Spending', amount: '4404', kind: 'whole' })
+    expect(spending.whole).toMatchObject({ name: 'Spending', amount: '4404', kind: 'whole', direction: 'spending' })
 
     const donut = donutModel(spending, 'Spending')
     expect(donut.centerLabel).toBe('Positive groups')
@@ -162,8 +164,11 @@ describe('Spending and Income trends', () => {
     ])
     expect(trend.buckets[0].parts[0].selection).toMatchObject({
       name: 'Groceries · January 2026', amount: '1000', kind: 'part', groupKey: 'category:1',
+      direction: 'spending', from: '2026-01-01', to: '2026-02-01',
     })
-    expect(trend.buckets[0].selection).toMatchObject({ name: 'January 2026', amount: '800', kind: 'bucket' })
+    expect(trend.buckets[0].selection).toMatchObject({
+      name: 'January 2026', amount: '800', kind: 'bucket', direction: 'spending', from: '2026-01-01', to: '2026-02-01',
+    })
   })
 
   it('keeps a trend group whose purchases and refunds cancel across periods', () => {

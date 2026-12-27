@@ -2,7 +2,7 @@
 // Savings rate, the Sankey's income/refund/spending/net nodes and the Trend
 // buckets. All input comes from the server summary; nothing is recomputed
 // from raw transactions here.
-import type { ReportGroup, ReportGroupBy, ReportOptions, ReportSummary } from '../types/reports'
+import type { ReportDirection, ReportGroup, ReportGroupBy, ReportOptions, ReportSummary } from '../types/reports'
 import { absDecimal } from './decimal'
 import { num, percentText } from './money'
 import { rangeLabel } from './month'
@@ -43,6 +43,10 @@ export type CashFlowSelection = {
   count?: number
   partial?: boolean
   series?: ReportSide
+  direction?: ReportDirection
+  groupKey?: string
+  from?: string
+  to?: string
 }
 
 export type CashFlowGroupRow = {
@@ -81,7 +85,10 @@ export function cashFlowSideGroups(summary: ReportSummary, side: ReportSide, opt
       count: group.count,
       partial,
       refund: side === 'spending' && num(amount) < 0,
-      selection: { key, name: group.name, amount, kind: 'group', count: group.count, partial },
+      selection: {
+        key, name: group.name, amount, kind: 'group', count: group.count, partial,
+        direction: side, groupKey: group.key,
+      },
     })
   }
   rows.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
@@ -137,7 +144,10 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
         amount: row.magnitude,
         value: -row.value,
         color: row.color,
-        selection: { key, name, amount: row.magnitude, kind: 'refund' as const, count: row.count, partial: row.partial },
+        selection: {
+          key, name, amount: row.magnitude, kind: 'refund' as const, count: row.count, partial: row.partial,
+          direction: 'spending' as const, groupKey: row.groupKey,
+        },
       }
     }),
   ]
@@ -160,7 +170,7 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
       color: 'var(--color-gain)',
       selection: {
         key: 'net-left', name: 'Net left', amount: summary.net, showPlus: true,
-        kind: 'net', count: summary.count, partial,
+        kind: 'net', count: summary.count, partial, direction: 'net',
       },
     })
   } else if (net < 0) {
@@ -172,7 +182,7 @@ export function cashFlowSankey(summary: ReportSummary, options: ReportOptions | 
       color: 'var(--color-loss)',
       selection: {
         key: 'shortfall', name: 'Shortfall', amount: summary.net, showPlus: true,
-        kind: 'net', count: summary.count, partial,
+        kind: 'net', count: summary.count, partial, direction: 'net',
       },
     })
   }
@@ -271,6 +281,7 @@ export function cashFlowTrend(summary: ReportSummary): CashFlowTrend {
         partial: !complete,
         selection: {
           key, name: `${name} · ${label}`, amount, kind: 'part', partial: !complete, series,
+          direction: series, from: bucket.from, to: bucket.to,
         },
       })
     }
@@ -285,7 +296,10 @@ export function cashFlowTrend(summary: ReportSummary): CashFlowTrend {
       net: bucket.net,
       partial,
       hasData,
-      selection: { key: `bucket:${bucket.from}`, name: label, amount: bucket.net, showPlus: true, kind: 'bucket', partial },
+      selection: {
+        key: `bucket:${bucket.from}`, name: label, amount: bucket.net, showPlus: true, kind: 'bucket', partial,
+        direction: 'net', from: bucket.from, to: bucket.to,
+      },
       parts,
     }
   })

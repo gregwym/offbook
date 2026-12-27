@@ -5,6 +5,7 @@
 import type { Interval } from '../lib/period'
 
 export type ReportGroupBy = 'category' | 'merchant' | 'account'
+export type ReportDirection = 'income' | 'spending' | 'net'
 export type ReportEvery = Interval | 'total'
 
 export type ReportGroup = {
@@ -82,4 +83,33 @@ export type ReportOptions = {
   categories: ReportCategoryOption[]
   merchants?: string[]
   tags?: string[]
+}
+
+// ReportDetails mirrors the personal-only /reports/transactions response.
+// Amount is signed in the chosen direction: spending keeps purchases positive
+// and refunds negative; income keeps money in positive; net uses the ledger
+// sign. AmountTotal equals the selected summary value across all pages.
+export type ReportTransaction = {
+  transaction_id: number
+  date: string
+  merchant: string
+  account_id: number
+  account_name: string
+  amount: string
+  categories: string[]
+  refund: boolean
+  split: boolean
+}
+
+export type ReportDetails = {
+  from: string
+  to: string
+  direction: ReportDirection
+  group_by: ReportGroupBy
+  currency: string
+  data: ReportTransaction[]
+  total: number
+  limit: number
+  offset: number
+  amount_total: string
 }

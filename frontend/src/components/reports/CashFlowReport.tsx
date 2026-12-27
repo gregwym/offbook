@@ -3,7 +3,9 @@ import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucid
 import { AmountDisplay } from '../AmountDisplay'
 import { ModalShell } from '../ModalShell'
 import { moneyText, num } from '../../lib/money'
-import { groupByLabel, TAB_CHARTS, type ReportChart, type ReportTab } from '../../lib/reports'
+import {
+  groupByLabel, TAB_CHARTS, type ReportChart, type ReportDetailQuery, type ReportTab, type ReportViewFilters,
+} from '../../lib/reports'
 import {
   cashFlowSankey,
   cashFlowSideGroups,
@@ -15,12 +17,13 @@ import {
 import type { ReportOptions, ReportSummary } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 import { CashFlowSankeyChart, CashFlowTrendChart } from './CashFlowCharts'
+import { ReportTransactions } from './ReportTransactions'
 
 // CashFlowReport is the Cash Flow tab of Reports: totals, Savings rate when
 // the book allows it, the Sankey and Trend charts with selection, and the
-// Income/Spending side lists. Nothing here opens transactions or writes data;
-// drill-down builds on the same selection in a later batch.
-export function CashFlowReport({ scope, report, options, chart, onChartChange, onExploreTab, hasFilters, onClearFilters }: {
+// Income/Spending side lists. Personal selections open the matching
+// transactions; Household keeps shared summaries only.
+export function CashFlowReport({ scope, report, options, chart, onChartChange, onExploreTab, hasFilters, onClearFilters, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
   options: ReportOptions | null
@@ -29,6 +32,10 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
   onExploreTab: (tab: ReportTab) => void
   hasFilters: boolean
   onClearFilters: () => void
+  filter: ReportViewFilters
+  version: number
+  onChanged: () => void
+  onFilterTag: (tag: string) => void
 }) {
   const personal = scope !== SCOPE_HOUSEHOLD
   const currency = report.currency
@@ -39,6 +46,7 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
   const incomeRows = cashFlowSideGroups(report, 'income', options)
   const spendingRows = cashFlowSideGroups(report, 'spending', options)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [detailKey, setDetailKey] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
 
@@ -50,8 +58,12 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
     kind: 'whole',
     count: report.count,
     partial,
+    direction: 'net',
+    from: report.from,
+    to: report.to,
   }
   const choices = new Map<string, CashFlowSelection>()
+  choices.set(whole.key, whole)
   for (const node of [...sankey.left, ...sankey.right]) choices.set(node.key, node.selection)
   for (const bucket of trend.buckets) {
     choices.set(bucket.selection.key, bucket.selection)
@@ -59,7 +71,20 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
   }
   for (const row of [...incomeRows, ...spendingRows]) choices.set(row.key, row.selection)
   const selected = selectedKey ? choices.get(selectedKey) ?? null : null
+  const detailSelection = detailKey ? choices.get(detailKey) ?? null : null
+  // After an edit the selected node or period can leave the report. Adjust
+  // the stored keys during render so a stale choice never comes back.
+  if (selectedKey != null && !choices.has(selectedKey)) setSelectedKey(null)
+  if (detailKey != null && !choices.has(detailKey)) setDetailKey(null)
   const shown = selected ?? whole
+  const detailQuery: ReportDetailQuery | null = detailSelection ? {
+    from: detailSelection.from ?? report.from,
+    to: detailSelection.to ?? report.to,
+    direction: detailSelection.direction ?? 'net',
+    groupBy: report.group_by,
+    groupKey: detailSelection.groupKey,
+    filter,
+  } : null
   const periodBuckets = trend.buckets.filter((bucket) => bucket.hasData)
   const unfiled = report.groups.find((group) => group.key === 'category:none')
   const unfiledIncome = unfiled && num(unfiled.income) > 0 ? unfiled.income : null
@@ -122,6 +147,7 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
                   onClick={() => {
                     if (active) return
                     setSelectedKey(null)
+                    setDetailKey(null)
                     setListOpen(false)
                     onChartChange(option.value)
                   }}
@@ -185,6 +211,15 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
               </div>
               <div className="mt-0.5 text-xs text-sub">{subtitle}</div>
             </div>
+            {personal && (
+              <button
+                type="button"
+                onClick={() => setDetailKey(shown.key)}
+                className="link inline-flex min-h-10 shrink-0 items-center gap-1 px-1.5 text-xs font-medium"
+              >
+                Transactions <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
             {selected && (
               <button type="button" aria-label="Clear selection" className="icon-btn shrink-0" onClick={() => setSelectedKey(null)}>
                 <X size={16} aria-hidden="true" />
@@ -285,6 +320,20 @@ export function CashFlowReport({ scope, report, options, chart, onChartChange, o
             <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Only accounts set to Balance + transactions contribute.'}</p>
           </div>
         </ModalShell>
+      )}
+
+      {personal && detailSelection && detailQuery && (
+        <ReportTransactions
+          scope={scope}
+          report={report}
+          query={detailQuery}
+          version={version}
+          name={detailSelection.name}
+          amount={detailSelection.amount}
+          onClose={() => setDetailKey(null)}
+          onChanged={onChanged}
+          onFilterTag={onFilterTag}
+        />
       )}
     </div>
   )

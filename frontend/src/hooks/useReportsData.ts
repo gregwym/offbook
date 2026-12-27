@@ -45,34 +45,37 @@ export type ReportSummaryState = {
 }
 
 type LoadedSummary =
-  | { key: string; state: 'ready'; data: ReportSummary }
-  | { key: string; state: 'error' }
+  | { base: string; key: string; state: 'ready'; data: ReportSummary }
+  | { base: string; key: string; state: 'error' }
 
-export function useReportSummary(scope: Scope, query: ReportSummaryQuery | null): ReportSummaryState {
+export function useReportSummary(scope: Scope, query: ReportSummaryQuery | null, version = 0): ReportSummaryState {
   const [loaded, setLoaded] = useState<LoadedSummary | null>(null)
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
-  const key = query
+  const base = query
     ? JSON.stringify([
         scope, query.from, query.to, query.interval, query.groupBy,
-        query.filter.accounts, query.filter.categories, query.filter.merchant, query.filter.tag, attempt,
+        query.filter.accounts, query.filter.categories, query.filter.merchant, query.filter.tag,
       ])
     : ''
+  const key = base ? `${base}:${version}:${attempt}` : ''
 
   useEffect(() => {
     if (!query || !key) return
     let cancelled = false
     getReportSummary(scope, summaryRequestParams(query)).then(
-      (data) => { if (!cancelled) setLoaded({ key, state: 'ready', data }) },
-      () => { if (!cancelled) setLoaded({ key, state: 'error' }) },
+      (data) => { if (!cancelled) setLoaded({ base, key, state: 'ready', data }) },
+      () => { if (!cancelled) setLoaded({ base, key, state: 'error' }) },
     )
     return () => { cancelled = true }
-    // The key carries every field of query and the retry counter.
+    // The key carries every field of query, the refresh version and the retry counter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
   const current = loaded?.key === key ? loaded : null
-  const report = current?.state === 'ready' ? current.data : null
+  // A change of book, range or filter clears the report at once. Refreshing
+  // the same query after an edit keeps it on screen until the new figures come.
+  const report = loaded?.base === base && loaded.state === 'ready' ? loaded.data : null
   const error = current?.state === 'error'
-  return { report, loading: query != null && report == null && !error, error, retry }
+  return { report, loading: query != null && !error && current?.state !== 'ready', error, retry }
 }

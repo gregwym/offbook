@@ -2,7 +2,7 @@ import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { PartialBadge } from '../PartialBadge'
 import { num } from '../../lib/money'
-import type { ReportBarLayout, ReportChart, ReportTab } from '../../lib/reports'
+import type { ReportBarLayout, ReportChart, ReportTab, ReportViewFilters } from '../../lib/reports'
 import { breakdownGroups } from '../../lib/reportsBreakdown'
 import type { ReportOptions, ReportSummary } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
@@ -12,9 +12,9 @@ import { SpendingIncomeReport } from './SpendingIncomeReport'
 const TAB_EMPTY: Record<ReportTab, string> = { 'cash-flow': 'transactions', spending: 'spending', income: 'income' }
 
 // ReportSummaryView shows the figures of one report write: totals, partial
-// status, coverage, the distinct empty states and the current tab's chart.
-// Drill-down builds on the same summary selection in a later batch.
-export function ReportSummaryView({ scope, report, tab, options, chart, hasFilters, onClearFilters, onChartChange, onExploreTab, layout, onLayoutChange }: {
+// status, coverage, the distinct empty states, the current tab's chart and
+// its personal drill-down.
+export function ReportSummaryView({ scope, report, tab, options, chart, hasFilters, onClearFilters, onChartChange, onExploreTab, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
   tab: ReportTab
@@ -26,6 +26,10 @@ export function ReportSummaryView({ scope, report, tab, options, chart, hasFilte
   onExploreTab: (tab: ReportTab) => void
   layout: ReportBarLayout
   onLayoutChange: (layout: ReportBarLayout) => void
+  filter: ReportViewFilters
+  version: number
+  onChanged: () => void
+  onFilterTag: (tag: string) => void
 }) {
   const personal = scope !== SCOPE_HOUSEHOLD
   const missing = report.missing ?? []
@@ -108,6 +112,10 @@ export function ReportSummaryView({ scope, report, tab, options, chart, hasFilte
             onExploreTab={onExploreTab}
             hasFilters={hasFilters}
             onClearFilters={onClearFilters}
+            filter={filter}
+            version={version}
+            onChanged={onChanged}
+            onFilterTag={onFilterTag}
           />
           <CoverageNotes report={report} />
         </>
@@ -123,6 +131,10 @@ export function ReportSummaryView({ scope, report, tab, options, chart, hasFilte
             onChartChange={onChartChange}
             layout={layout}
             onLayoutChange={onLayoutChange}
+            filter={filter}
+            version={version}
+            onChanged={onChanged}
+            onFilterTag={onFilterTag}
           />
           <CoverageNotes report={report} />
         </>

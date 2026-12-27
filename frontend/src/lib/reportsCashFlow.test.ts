@@ -88,7 +88,8 @@ describe('Cash Flow Sankey', () => {
     ])
     const net = sankey.right.at(-1)!
     expect(net).toMatchObject({ key: 'net-left', amount: '3280', value: 3280, color: 'var(--color-gain)' })
-    expect(net.selection).toMatchObject({ name: 'Net left', amount: '3280', showPlus: true, kind: 'net' })
+    expect(net.selection).toMatchObject({ name: 'Net left', amount: '3280', showPlus: true, kind: 'net', direction: 'net' })
+    expect(sankey.right[1].selection).toMatchObject({ name: 'Groceries', kind: 'group', direction: 'spending', groupKey: 'category:5' })
     expect(sankey.left.reduce((sum, node) => sum + node.value, 0)).toBe(8600)
     expect(sankey.right.reduce((sum, node) => sum + node.value, 0)).toBe(8600)
     expect(sankey.total).toBe(8600)
@@ -110,7 +111,7 @@ describe('Cash Flow Sankey', () => {
     ])
     const shortfall = sankey.left[1]
     expect(shortfall.color).toBe('var(--color-loss)')
-    expect(shortfall.selection).toMatchObject({ name: 'Shortfall', amount: '-1478', showPlus: true })
+    expect(shortfall.selection).toMatchObject({ name: 'Shortfall', amount: '-1478', showPlus: true, direction: 'net' })
     expect(sankey.right.map((node) => node.name)).toEqual(['Travel', 'Dining'])
     expect(sankey.right.some((node) => node.key === 'net-left')).toBe(false)
     expect(sankey.left.find((node) => node.name === 'Salary')!.amount).toBe('7788')
@@ -131,7 +132,9 @@ describe('Cash Flow Sankey', () => {
     expect(sankey.left.map((node) => [node.name, node.amount])).toEqual([
       ['Salary', '5000'], ['Shopping refunds', '370'],
     ])
-    expect(sankey.left[1].selection).toMatchObject({ name: 'Shopping refunds', amount: '370', kind: 'refund' })
+    expect(sankey.left[1].selection).toMatchObject({
+      name: 'Shopping refunds', amount: '370', kind: 'refund', direction: 'spending', groupKey: 'category:3',
+    })
     expect(sankey.right.map((node) => [node.name, node.amount])).toEqual([
       ['Groceries', '4774'], ['Net left', '596'],
     ])
@@ -157,8 +160,14 @@ describe('Cash Flow Trend buckets', () => {
     expect(trend.buckets[0].parts.map((p) => [p.series, p.plot, p.offset])).toEqual([
       ['income', 1000, 0], ['spending', 500, 0],
     ])
-    expect(trend.buckets[0].selection).toMatchObject({ name: 'January 2026', amount: '500', showPlus: true, kind: 'bucket' })
-    expect(trend.buckets[0].parts[1].selection).toMatchObject({ name: 'Spending · January 2026', amount: '500', series: 'spending' })
+    expect(trend.buckets[0].selection).toMatchObject({
+      name: 'January 2026', amount: '500', showPlus: true, kind: 'bucket',
+      direction: 'net', from: '2026-01-01', to: '2026-02-01',
+    })
+    expect(trend.buckets[0].parts[1].selection).toMatchObject({
+      name: 'Spending · January 2026', amount: '500', series: 'spending',
+      direction: 'spending', from: '2026-01-01', to: '2026-02-01',
+    })
     expect(trend.buckets[11].label).toBe('Dec 1 – Dec 27, 2026')
     const long = cashFlowTrend(summary({
       from: '2024-01-01', to: '2026-12-28', every: 'month', trend: [bucket('2024-01-01', '2024-02-01', '1000', '500')],

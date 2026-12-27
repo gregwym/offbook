@@ -13,6 +13,7 @@ import { type PeriodChoice, periodOf, readChoice, writeChoice } from '../lib/per
 import {
   buildReportQuery,
   clearReportFilters,
+  EMPTY_REPORT_FILTERS,
   filterChips,
   filterCount,
   GROUP_BY_OPTIONS,
@@ -41,8 +42,8 @@ type SetParams = ReturnType<typeof useSearchParams>[1]
 // ReportsPage is the Reports surface of the active book. The date choice,
 // tab, grouping, interval preference and shared filters live in the address
 // so a reload or a trip to a detail and back restores them. It is not mounted
-// in the navigation yet; later batches add the charts, drill-down and saved
-// views on top of the same summary query.
+// in the navigation yet; a later batch adds saved views on top of the same
+// summary query and the personal drill-down.
 export function ReportsPage() {
   const { scope, ready, householdMissing } = useBook()
   const [params, setParams] = useSearchParams()
@@ -57,6 +58,9 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
   const optionsResult = useReportOptions(scope)
   const options = optionsResult.state === 'ready' ? optionsResult.data : null
   const [filtersOpen, setFiltersOpen] = useState(false)
+  // Bumped after a transaction is edited in a drill-down so the summary and
+  // the open detail list reload with the ledger's new figures.
+  const [version, setVersion] = useState(0)
   const scoped = scopedReportParams(params, scope)
   const viewParams = scoped.params
 
@@ -74,7 +78,7 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
   // choices are known immediately.
   const period = choice.key === 'all' && !options ? null : periodOf(choice, todayISO(), start)
   const query = period ? buildReportQuery(period, view, scope) : null
-  const summary = useReportSummary(scope, query)
+  const summary = useReportSummary(scope, query, version)
   const update = (change: (now: URLSearchParams) => URLSearchParams) =>
     setParams((now) => withReportScope(change(scopedReportParams(now, scope).params), scope), { replace: true })
 
@@ -193,7 +197,7 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
       )}
       {notice && <p role="status" className="note note-info mt-3">{notice}</p>}
       {summary.error && <LoadFailed what={period ? `reports for ${period.label}` : 'reports'} retry={summary.retry} />}
-      {summary.loading && <div className="card empty mt-4" role="status">Loading…</div>}
+      {summary.loading && !summary.report && <div className="card empty mt-4" role="status">Loading…</div>}
       {summary.report && (
         <ReportSummaryView
           scope={scope}
@@ -207,6 +211,10 @@ function ReportsView({ scope, params, setParams }: { scope: Scope; params: URLSe
           onExploreTab={(next) => update((now) => writeReportTab(now, next))}
           layout={view.style}
           onLayoutChange={(next) => update((now) => writeReportBarLayout(now, next))}
+          filter={query ? query.filter : EMPTY_REPORT_FILTERS}
+          version={version}
+          onChanged={() => setVersion((n) => n + 1)}
+          onFilterTag={(tag) => update((now) => writeReportFilters(now, { ...view.filters, tag }, scope))}
         />
       )}
 
