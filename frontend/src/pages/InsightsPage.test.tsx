@@ -1686,6 +1686,37 @@ describe('InsightsPage category groups', () => {
     )
   })
 
+  const offsettingRows = [
+    { category_id: 2, name: 'Groceries', amount: '100', complete: true },
+    { category_id: 3, name: 'Restaurants', amount: '-100', complete: true },
+  ]
+  const currentGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30'
+  const previousGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30'
+
+  it.each([
+    { situation: 'no previous rows', current: offsettingRows, previous: [], href: currentGroupHref },
+    { situation: 'previous spending', current: offsettingRows, previous: offsettingRows.slice(0, 1), href: currentGroupHref },
+    { situation: 'only previous activity', current: [], previous: offsettingRows, href: previousGroupHref },
+  ])('links a zero-net Trend group to its transactions with $situation', async ({ current, previous, href }) => {
+    serve({ current: () => current, previous: () => previous })
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Trend' }))
+    const list = await within(band).findByRole('list', { name: /Change from/ })
+    expect(row(list, 'Food & Dining')).toHaveTextContent('$0.00')
+    expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute('href', href)
+  })
+
+  it('keeps both periods in the comparison when current spending nets to zero', async () => {
+    serve({ current: () => offsettingRows, previous: () => offsettingRows.slice(0, 1) })
+    server.use(read('cash-flow', (q) => [flow(q.get('from')!, q.get('to')!, '0', q.get('from') === '2026-10-01' ? '0' : '100', '0')]))
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /less spent.*Food & Dining −\$100\.00/ }))
+    const compare = within(await screen.findByRole('dialog', { name: 'Food & Dining' }))
+    expect(compare.getByRole('link', { name: 'View transactions' })).toHaveAttribute('href', currentGroupHref)
+    expect(compare.getByRole('link', { name: 'Transactions of Sep 1 – Sep 30, 2026' })).toHaveAttribute('href', previousGroupHref)
+  })
+
   it('explains a previous-only parent and its children with links to the previous period and their own scope', async () => {
     serve({
       current: () => [{ category_id: 4, name: 'Shopping', amount: '500', complete: true }],

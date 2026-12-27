@@ -26,7 +26,7 @@ import { Segmented } from '../Segmented'
 import { DetailSheet } from './DetailSheet'
 import { PeriodFailed } from './PeriodFailed'
 import { ReportsLink } from './ReportsLink'
-import { comparable, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
+import { categoryPeriodHref, comparable, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView; tab: SpendingView; onTab: (tab: SpendingView) => void }
 type Rows = { data: InsightsData; view: PeriodView; viewKey: string }
@@ -406,17 +406,9 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
     : []
   if (all.length === 0) return <p className="empty">No spending in either period.</p>
   const visible = brief ? all.slice(0, 5) : all
-  // A row with no current spending but a previous-period amount opens the
-  // previous days, where the change it reports actually happened. Its own
-  // scope stays exact: a parent whole group, a child itself, direct alone.
-  const hrefFor = (target: SpendTarget, amount: string, prior: string) => {
-    if (data.scope !== 'personal') return undefined
-    if (num(amount) === 0) {
-      if (num(prior) === 0) return undefined
-      return spendingHref({ start: previous.from, end: previous.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs })
-    }
-    return spendingHref({ start: view.period.from, end: view.period.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs })
-  }
+  const hrefFor = (target: SpendTarget) =>
+    categoryPeriodHref(data, view.period, view.report?.categories, target)
+    ?? categoryPeriodHref(data, previous, before.categories, target)
   return (
     <>
       <ul aria-label={`Change from ${previous.label}`} className="mt-2 divide-y divide-line">
@@ -433,7 +425,7 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
                 change={group.change}
                 icon={iconCategory(data, group.categoryID, group.direct?.color ?? group.color)}
                 expand={group.hasChildren ? { expanded: open, onToggle: () => toggle(group.key) } : undefined}
-                to={hrefFor(group.target, group.amount, group.before)}
+                to={hrefFor(group.target)}
               />
               {children.map((item) => (
                 <ChangeRow
@@ -445,7 +437,7 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
                   before={item.before}
                   change={item.change}
                   icon={item.icon}
-                  to={hrefFor(item.target, item.amount, item.before)}
+                  to={hrefFor(item.target)}
                 />
               ))}
             </Fragment>

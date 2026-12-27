@@ -1,6 +1,8 @@
 import type { PeriodReport } from '../../hooks/usePeriodReport'
 import type { InsightsData } from '../../hooks/useScopedInsights'
-import type { Period } from '../../lib/period'
+import type { SpendTarget } from '../../lib/categoryGroups'
+import type { DateSpan, Period } from '../../lib/period'
+import { spendingHref } from '../../lib/spendingLink'
 
 // PeriodView is what the net worth, cash flow and spending cards show: the
 // same days in all of them.
@@ -19,6 +21,20 @@ export type PeriodView = {
 export function comparable({ report }: PeriodView, data: InsightsData): PeriodReport['before'] {
   const previous = report?.period.previous
   return previous && data.flows_from && data.flows_from <= previous.from ? report.before : null
+}
+
+// A refund can cancel spending without removing the transactions behind it.
+// Match the same category IDs that the Transactions link will query.
+export function categoryPeriodHref(
+  data: InsightsData,
+  days: DateSpan,
+  rows: PeriodReport['categories'] | undefined,
+  target: SpendTarget,
+) {
+  if (data.scope !== 'personal') return undefined
+  const present = rows?.some(({ category_id: id }) =>
+    id === target.categoryID || (id != null && target.subcategoryIDs?.includes(id)))
+  return present ? spendingHref({ start: days.from, end: days.to, ...target }) : undefined
 }
 
 // whileLoading dims a card that still shows the days before the new choice.
