@@ -278,6 +278,7 @@ test.describe('category appearance', () => {
     const band = page.getByRole('region', { name: 'Spending', exact: true })
     await band.getByRole('button', { name: 'Spending details' }).click()
     const spendingDetail = page.getByRole('dialog', { name: 'Spending' })
+    await spendingDetail.getByRole('button', { name: `Expand ${alphaName}` }).click()
     const insightRow = spendingDetail.getByRole('listitem').filter({ hasText: renamed }).first()
     await expect(insightRow).toBeVisible()
     await expect(insightRow.locator('.lucide-plane')).toBeVisible()
