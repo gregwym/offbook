@@ -1,9 +1,10 @@
 import { DetailLink } from '../components/DetailLink'
 import { investmentLink } from '../lib/investmentLink'
 import { type ReactNode, useEffect, useState } from 'react'
-import { ChartLine, Upload, Wallet } from 'lucide-react'
+import { isAxiosError } from 'axios'
+import { ChartLine, Eye, Upload, Wallet } from 'lucide-react'
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { getAccount } from '../api/accounts'
+import { getAccount, listHiddenAccounts } from '../api/accounts'
 import { AccountHoldings } from '../components/AccountHoldings'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
@@ -22,19 +23,21 @@ import { PriceDate } from '../components/PriceDate'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
 import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
+import { errMsg } from '../lib/errors'
 import { priceDigits } from '../lib/money'
 import { useTabState } from '../lib/origin'
 import { splitVesting } from '../lib/vesting'
+import { useAccountsStore } from '../store/accountsStore'
 import { useAssetsStore } from '../store/assetsStore'
 import { useScopeStore } from '../store/scopeStore'
-import { type Account, accountTypeLabel } from '../types/account'
+import { type Account, accountTypeLabel, type HiddenAccount } from '../types/account'
 import { assetKindLabel } from '../types/asset'
 import type { ImportJob } from '../types/transaction'
 import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
 type View = { kind: 'transactions' | 'holdings' | 'reconciliation' } | { kind: 'asset'; assetId: number | null }
-type AccountLoad = { status: 'loading' | 'error' } | { status: 'ready'; account: Account; stale: boolean }
+type AccountLoad = { status: 'loading' | 'error' } | { status: 'hidden'; account: HiddenAccount } | { status: 'ready'; account: Account; stale: boolean }
 
 export function AccountActivityPage({ view }: { view: View['kind'] }) {
   const { id, assetId } = useParams()
@@ -70,6 +73,8 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const [importJob, setImportJob] = useState<ImportJob>()
   // Goes up when a dialog closes: an import may have started or ended in it.
   const [closed, setClosed] = useState(0)
+  const setHidden = useAccountsStore((s) => s.setHidden)
+  const [hideError, setHideError] = useState<string | null>(null)
 
   useEffect(() => {
     let active = true
@@ -77,10 +82,45 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       .then((account) => { if (active) setLoad({ status: 'ready', account, stale: false }) })
       // An account already on screen stays there when a later read fails, and
       // says that its figures are the earlier ones.
-      .catch(() => { if (active) setLoad((shown) => shown.status === 'ready' ? { ...shown, stale: true } : { status: 'error' }) })
+      .catch(async (err) => {
+        // A hidden account reads as one that is not there; only the list of
+        // hidden ones knows it.
+        const hidden = isAxiosError(err) && err.response?.status === 404
+          ? (await listHiddenAccounts().catch(() => [])).find((a) => a.id === accountId) : undefined
+        if (!active) return
+        if (hidden) setLoad({ status: 'hidden', account: hidden })
+        else setLoad((shown) => shown.status === 'ready' ? { ...shown, stale: true } : { status: 'error' })
+      })
     return () => { active = false }
   }, [accountId, attempt])
 
+  const hide = async (hidden: boolean) => {
+    setHideError(null)
+    try {
+      await setHidden(accountId, hidden)
+    } catch (err) {
+      setHideError(errMsg(err))
+      return
+    }
+    if (hidden) navigate('/accounts')
+    else setAttempt((previous) => previous + 1)
+  }
+  const hideFailed = hideError && <div role="alert" className="note note-error mb-4">{hideError}</div>
+
+  if (load.status === 'hidden') {
+    return (
+      <>
+        <BackLink to="/accounts" label="Accounts" />
+        <PageHeader focus title={load.account.name} sub="Hidden account" />
+        {hideFailed}
+        <div className="card empty">
+          <p className="font-semibold text-ink">This account is hidden{load.account.syncing && ' and still syncing'}.</p>
+          <p className="mt-1">Offbook leaves it out of every total, list and chart until you show it again.</p>
+          <button type="button" onClick={() => void hide(false)} className="btn btn-primary mt-4"><Eye size={16} /> Show account</button>
+        </div>
+      </>
+    )
+  }
   if (load.status !== 'ready') {
     return (
       <>
@@ -161,14 +201,15 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           key={view.kind}
           focus
           title={account.name}
-          sub={[accountTypeLabel(account.account_type), account.last_four && `••${account.last_four}`, !account.is_active && 'Inactive'].filter(Boolean).join(' · ')}
+          sub={[accountTypeLabel(account.account_type), account.last_four && `••${account.last_four}`].filter(Boolean).join(' · ')}
         >
           {/* Reconciliation has its own import, beside what it settles. */}
           {view.kind !== 'reconciliation' && <button type="button" onClick={() => setAction('import')} className="btn"><Upload size={16} /> Import</button>}
           {main}
-          <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} />
+          <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} onHide={() => void hide(true)} />
         </PageHeader>
         {brokerage && <DetailLink className="link mb-3 inline-flex" to={investmentLink({ account: account.id })}>View performance in Investments</DetailLink>}
+        {hideFailed}
         {outdated}
         {imports}
         <Standing account={account} stale={stale} />

@@ -23,7 +23,6 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
   const [accountType, setAccountType] = useState<AccountType>(account?.account_type ?? 'checking')
   const [currency, setCurrency] = useState(account?.currency ?? 'USD')
   const [lastFour, setLastFour] = useState(account?.last_four ?? '')
-  const [isActive, setIsActive] = useState(account?.is_active ?? true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -50,7 +49,6 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         account_type: accountType,
         currency: currency.trim().toUpperCase(),
         last_four: lastFour.trim() === '' ? null : lastFour.trim(),
-        is_active: isActive,
       })
     } catch (err) {
       setError(errMsg(err))
@@ -86,10 +84,6 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         <Field label="Last 4 (optional)">
           <input className={inputClass} value={lastFour ?? ''} maxLength={4} onChange={(e) => setLastFour(e.target.value)} />
         </Field>
-        <label className="flex items-center gap-2 text-sm text-body">
-          <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-          Active
-        </label>
         {mode === 'edit' && account && <AccountIdentityPanel accountID={account.id} />}
       </div>
       <div className="sheet-foot">

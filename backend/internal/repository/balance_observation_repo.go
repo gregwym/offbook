@@ -20,7 +20,7 @@ type BalanceObservationRepository interface {
 	// first. Used for audit/debugging the reconciliation trail.
 	ListByAccountAsset(ctx context.Context, userID, accountID, assetID int64) ([]model.AccountBalanceObservation, error)
 	// LatestPerAccount returns the single most-recent observation (by as_of,
-	// tie-broken by id) for every account_id the user has at least one
+	// tie-broken by id) for every shown account_id the user has at least one
 	// observation for. Powers the per-account "as of" provenance surfaced on
 	// the accounts API (#369) — an account can hold several assets, but the
 	// UI only needs one freshness signal per account.
@@ -75,16 +75,17 @@ func (r *balanceObservationRepo) ListByAccount(ctx context.Context, userID, acco
 }
 
 func (r *balanceObservationRepo) LatestPerAccount(ctx context.Context, userID int64) ([]model.AccountBalanceObservation, error) {
+	own, value := ShownAccounts(userID).where("user_id", "account_id")
 	var out []model.AccountBalanceObservation
 	if err := r.db.WithContext(ctx).
 		Raw(`SELECT DISTINCT ON (account_id) *
 			FROM account_balance_observations
-			WHERE user_id = ? AND card_resolution IS NULL
+			WHERE `+own+` AND card_resolution IS NULL
 			  AND (source='plaid' OR NOT EXISTS (
 			    SELECT FROM accounts a WHERE a.id=account_balance_observations.account_id
 			      AND a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL)
 			  ))
-			ORDER BY account_id, as_of DESC, id DESC`, userID).
+			ORDER BY account_id, as_of DESC, id DESC`, value).
 		Scan(&out).Error; err != nil {
 		return nil, err
 	}
@@ -110,11 +111,12 @@ type BalanceDifference struct {
 }
 
 func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID int64) ([]BalanceDifference, error) {
+	own, value := ShownAccounts(userID).where("o.user_id", "o.account_id")
 	var differences []BalanceDifference
 	err := r.db.WithContext(ctx).Raw(`WITH reports AS (
  SELECT o.*, a.account_type NOT IN ('investment','crypto') AND o.source='statement' AS settled,
   a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL) AS linked_card
- FROM account_balance_observations o JOIN accounts a ON a.id=o.account_id WHERE o.user_id=?
+ FROM account_balance_observations o JOIN accounts a ON a.id=o.account_id WHERE `+own+`
  ), newest AS (
  SELECT DISTINCT ON (account_id,asset_id) * FROM reports
  WHERE NOT linked_card OR source='manual' OR settled
@@ -128,7 +130,7 @@ func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID i
  AND t.deleted_at IS NULL AND (t.kind='opening_balance' OR t.transaction_date <= (o.as_of AT TIME ZONE 'UTC')::date)
  GROUP BY o.account_id,o.asset_id,o.as_of,o.observed_quantity
  HAVING o.observed_quantity <> COALESCE(SUM(t.amount),0)
-  OR EXISTS (SELECT 1 FROM holding_vesting_evidence v WHERE v.account_id=o.account_id AND v.asset_id=o.asset_id)`, userID).Scan(&differences).Error
+  OR EXISTS (SELECT 1 FROM holding_vesting_evidence v WHERE v.account_id=o.account_id AND v.asset_id=o.asset_id)`, value).Scan(&differences).Error
 	return differences, err
 }
 

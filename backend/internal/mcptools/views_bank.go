@@ -155,7 +155,7 @@ type importJob struct {
 
 func (src Sources) importJobs(ctx context.Context, userID int64, account mcpserver.ID) *gorm.DB {
 	return src.DB.WithContext(ctx).Model(&model.IngestionJob{}).
-		Joins("JOIN accounts a ON a.id = ingestion_jobs.account_id AND a.user_id = ingestion_jobs.user_id").
+		Joins("JOIN accounts a ON a.id = ingestion_jobs.account_id AND a.user_id = ingestion_jobs.user_id AND a.is_active").
 		Where("ingestion_jobs.user_id = ? AND ingestion_jobs.account_id = ?", userID, account)
 }
 

@@ -23,5 +23,5 @@ export function syncNeedsNotice(a: Account, nowMs = Date.now()): boolean {
 // needsNotice says whether an account's row has more to say than its name,
 // balance and change.
 export function needsNotice(a: Account): boolean {
-  return !a.is_active || a.needs_attention || syncNeedsNotice(a)
+  return a.needs_attention || syncNeedsNotice(a)
 }

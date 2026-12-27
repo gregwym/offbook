@@ -95,7 +95,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		selected := make(map[string]model.Account, len(ids))
 		assets := repository.NewAssetRepository(tx)
 		for _, account := range accounts {
-			if account.IsActive && account.PlaidAccountID != nil && model.IsPortfolioAccountType(account.AccountType) {
+			if account.PlaidAccountID != nil && model.IsPortfolioAccountType(account.AccountType) {
 				if _, ok := slices.BinarySearch(ids, *account.PlaidAccountID); ok {
 					quote, err := assets.GetByID(ctx, account.PrimaryQuoteAssetID)
 					if err != nil {
@@ -298,7 +298,7 @@ func applyInvestmentHistory(
 	}
 	resolvedAssets := make(map[investmentSecurityKey]int64, len(securities))
 	maps.Copy(resolvedAssets, holdings.assetBySecurity)
-	filer, err := service.LoadFiler(ctx, tx, userID)
+	filer, err := service.LoadFiler(ctx, tx, userID, repository.AccountsWithHidden(userID))
 	if err != nil {
 		return result, err
 	}

@@ -17,7 +17,7 @@ import (
 type PositionRepository interface {
 	GetByID(ctx context.Context, userID, id int64) (*model.Position, error)
 	ListByAccountID(ctx context.Context, userID, accountID int64) ([]model.Position, error)
-	ListByUserID(ctx context.Context, userID int64) ([]model.Position, error)
+	ListIn(ctx context.Context, accounts AccountSet) ([]model.Position, error)
 	HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error)
 	// Upsert sets the position for (account_id, asset_id) to the provided
 	// quantity (replacement, not delta — caller owns delta math). Without a
@@ -120,15 +120,15 @@ func (r *positionRepo) ListByAccountID(ctx context.Context, userID, accountID in
 	return rows, nil
 }
 
-func (r *positionRepo) ListByUserID(ctx context.Context, userID int64) ([]model.Position, error) {
+func (r *positionRepo) ListIn(ctx context.Context, accounts AccountSet) ([]model.Position, error) {
 	var rows []model.Position
 	if err := r.projectedPositions(ctx).
-		Where("p.user_id = ?", userID).
+		Where(accounts.where("p.user_id", "p.account_id")).
 		Order("p.account_id, p.id").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	if err := r.applyVesting(ctx, rows, AccountsOf(userID)); err != nil {
+	if err := r.applyVesting(ctx, rows, accounts); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -181,7 +181,8 @@ type HeldAsset struct {
 	Held          bool
 }
 
-// HeldAssets lists everything these people hold or ever held. A matched code
+// HeldAssets lists everything these people hold or ever held, in hidden
+// accounts too, so that their prices are there when they show again. A matched code
 // counts as the asset it belongs to.
 func (r *positionRepo) HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error) {
 	var rows []HeldAsset

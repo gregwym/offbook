@@ -243,10 +243,10 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 	return usage, nil
 }
 
-// CategoryUse counts one user's references to every category, with the names
-// of its most recent transactions.
+// CategoryUse counts one user's references to every category outside hidden
+// accounts, with the names of its most recent transactions.
 func CategoryUse(ctx context.Context, db *gorm.DB, uid int64) (map[int64]CategoryUsage, map[int64][]string, error) {
-	usage, err := categoryCounts(ctx, db, &uid)
+	usage, err := categoryCounts(ctx, db, "user_id = @u", Shown("t.account_id"), uid)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -254,12 +254,13 @@ func CategoryUse(ctx context.Context, db *gorm.DB, uid int64) (map[int64]Categor
 		CategoryID int64
 		Name       string
 	}
+	own, value := ShownAccounts(uid).where("user_id", "account_id")
 	err = db.WithContext(ctx).Raw(`
 		SELECT category_id, name FROM (
 		  SELECT category_id, COALESCE(NULLIF(TRIM(description_clean), ''), NULLIF(TRIM(description), ''), TRIM(merchant_name)) AS name,
 		    row_number() OVER (PARTITION BY category_id ORDER BY transaction_date DESC, id DESC) AS n
-		  FROM transactions WHERE user_id = ? AND category_id IS NOT NULL AND deleted_at IS NULL
-		) t WHERE n <= 8 AND name <> '' ORDER BY category_id, n`, uid).Scan(&recent).Error
+		  FROM transactions WHERE `+own+` AND category_id IS NOT NULL AND deleted_at IS NULL
+		) t WHERE n <= 8 AND name <> '' ORDER BY category_id, n`, value).Scan(&recent).Error
 	names := map[int64][]string{}
 	for _, r := range recent {
 		names[r.CategoryID] = append(names[r.CategoryID], r.Name)
@@ -267,27 +268,33 @@ func CategoryUse(ctx context.Context, db *gorm.DB, uid int64) (map[int64]Categor
 	return usage, names, err
 }
 
-// CategoryReach counts every reference to every category across the instance.
-func CategoryReach(ctx context.Context, db *gorm.DB) (map[int64]CategoryUsage, error) {
-	return categoryCounts(ctx, db, nil)
+// CategoryUseByOthers counts what everyone but one user keeps in every category.
+func CategoryUseByOthers(ctx context.Context, db *gorm.DB, uid int64) (map[int64]CategoryUsage, error) {
+	return categoryCounts(ctx, db, "user_id <> @u", "TRUE", uid)
 }
 
-// categoryCounts counts the references of one user, or of everyone when uid is
-// nil.
-func categoryCounts(ctx context.Context, db *gorm.DB, uid *int64) (map[int64]CategoryUsage, error) {
+// CategoryReach counts every reference to every category across the instance,
+// in hidden accounts too: changing a category changes them all.
+func CategoryReach(ctx context.Context, db *gorm.DB) (map[int64]CategoryUsage, error) {
+	return categoryCounts(ctx, db, "id <> @u", "TRUE", 0)
+}
+
+// categoryCounts counts the references that whose names, and of the
+// transactions t only the seen ones.
+func categoryCounts(ctx context.Context, db *gorm.DB, whose, seen string, uid int64) (map[int64]CategoryUsage, error) {
 	var counts []struct {
 		ID int64
 		CategoryUsage
 	}
 	if err := db.WithContext(ctx).Raw(`
 		SELECT c.id,
-		  (SELECT count(*) FROM transactions t WHERE (@all OR t.user_id = @u) AND category_id = c.id AND deleted_at IS NULL) AS transactions,
+		  (SELECT count(*) FROM transactions t WHERE t.`+whose+` AND `+seen+` AND category_id = c.id AND deleted_at IS NULL) AS transactions,
 		  (SELECT count(*) FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
-		    WHERE (@all OR s.user_id = @u) AND s.category_id = c.id AND t.deleted_at IS NULL) AS splits,
-		  (SELECT count(*) FROM categorization_rules r WHERE (@all OR r.user_id = @u) AND category_id = c.id AND deleted_at IS NULL) AS rules,
-		  (SELECT count(*) FROM budgets b WHERE (@all OR b.user_id = @u) AND category_id = c.id AND deleted_at IS NULL) AS budgets,
+		    WHERE s.`+whose+` AND `+seen+` AND s.category_id = c.id AND t.deleted_at IS NULL) AS splits,
+		  (SELECT count(*) FROM categorization_rules r WHERE r.`+whose+` AND category_id = c.id AND deleted_at IS NULL) AS rules,
+		  (SELECT count(*) FROM budgets b WHERE b.`+whose+` AND category_id = c.id AND deleted_at IS NULL) AS budgets,
 		  (SELECT count(*) FROM categories k WHERE k.parent_id = c.id AND k.deleted_at IS NULL) AS subcategories
-		FROM categories c WHERE c.deleted_at IS NULL`, map[string]any{"all": uid == nil, "u": uid}).Scan(&counts).Error; err != nil {
+		FROM categories c WHERE c.deleted_at IS NULL`, map[string]any{"u": uid}).Scan(&counts).Error; err != nil {
 		return nil, err
 	}
 	usage := make(map[int64]CategoryUsage, len(counts))

@@ -170,7 +170,7 @@ func (b *bankImport) reconcile(drain bankDrain, reported map[string]decimal.Deci
 		return err
 	}
 	for _, account := range accounts {
-		if !account.IsActive || model.IsPortfolioAccountType(account.AccountType) || account.PlaidAccountID == nil {
+		if model.IsPortfolioAccountType(account.AccountType) || account.PlaidAccountID == nil {
 			continue
 		}
 		var report *decimal.Decimal

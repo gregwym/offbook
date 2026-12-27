@@ -199,7 +199,7 @@ func (r *transactionRepo) AcknowledgeAdjustment(ctx context.Context, userID, tra
 	if res.RowsAffected == 0 {
 		return nil, ErrNotFound
 	}
-	return r.GetByID(ctx, userID, transactionID)
+	return r.GetWithHidden(ctx, userID, transactionID)
 }
 
 func (r *transactionRepo) ListUnacknowledgedAdjustments(ctx context.Context, userID int64) ([]model.Transaction, error) {

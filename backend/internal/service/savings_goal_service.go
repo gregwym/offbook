@@ -67,7 +67,7 @@ func (s *SavingsGoalService) Create(ctx context.Context, owner repository.PlanOw
 		TargetDate:    in.TargetDate,
 		AccountID:     in.AccountID,
 	}
-	if err := s.validate(ctx, g); err != nil {
+	if err := s.validate(ctx, g, g.AccountID != nil); err != nil {
 		return nil, err
 	}
 	if err := s.repo.Create(ctx, g); err != nil {
@@ -108,13 +108,15 @@ func (s *SavingsGoalService) Update(ctx context.Context, owner repository.PlanOw
 		td := *in.TargetDate
 		g.TargetDate = &td
 	}
+	picked := false
 	if in.ClearAccountID {
 		g.AccountID = nil
 	} else if in.AccountID != nil {
 		id := *in.AccountID
+		picked = g.AccountID == nil || *g.AccountID != id
 		g.AccountID = &id
 	}
-	if err := s.validate(ctx, g); err != nil {
+	if err := s.validate(ctx, g, picked); err != nil {
 		return nil, err
 	}
 	if err := s.repo.Update(ctx, g); err != nil {
@@ -195,7 +197,9 @@ func View(g *model.SavingsGoal) GoalView {
 	return v
 }
 
-func (s *SavingsGoalService) validate(ctx context.Context, g *model.SavingsGoal) error {
+// validate looks the account up only when it was just picked: a goal keeps the
+// account it has while that one is hidden.
+func (s *SavingsGoalService) validate(ctx context.Context, g *model.SavingsGoal, picked bool) error {
 	if g.Name == "" {
 		return ErrEmptyGoalName
 	}
@@ -208,6 +212,9 @@ func (s *SavingsGoalService) validate(ctx context.Context, g *model.SavingsGoal)
 		// account link is a caller bug.
 		if g.UserID == nil {
 			return ErrGoalAccountMismatch
+		}
+		if !picked {
+			return nil
 		}
 		// Owning user must match — block cross-user account linkage.
 		if _, err := s.acctRepo.GetByID(ctx, *g.UserID, *g.AccountID); err != nil {

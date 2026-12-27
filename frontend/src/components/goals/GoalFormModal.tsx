@@ -8,11 +8,13 @@ import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
 import { ModalShell } from '../ModalShell'
 
-export function GoalFormModal({ isHousehold, goal, accounts, onClose, onSubmit }: {
+export function GoalFormModal({ isHousehold, goal, accounts, linkedToHidden, onClose, onSubmit }: {
   isHousehold: boolean
   // Set when an existing goal is being changed.
   goal?: SavingsGoal
   accounts: Account[]
+  // The goal's account is hidden. It keeps the link until another is chosen.
+  linkedToHidden: boolean
   onClose: () => void
   onSubmit: (input: GoalInput) => Promise<void>
 }) {
@@ -68,6 +70,7 @@ export function GoalFormModal({ isHousehold, goal, accounts, onClose, onSubmit }
             <select className={inputClass} value={accountID} onChange={(e) => setAccountID(e.target.value)}>
               <option value="">None</option>
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {linkedToHidden && <option value={goal?.account_id ?? ''}>Hidden account</option>}
             </select>
           </Field>
         )}

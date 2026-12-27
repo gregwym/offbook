@@ -80,7 +80,7 @@ func TestBankRewards(t *testing.T) {
 	transfer := repository.BankCategory{Product: "bank", Primary: "TRANSFER_IN", Detailed: "TRANSFER_IN_OTHER_TRANSFER_IN"}
 	check := func(name string, amount int64, bank repository.BankCategory, want string) {
 		t.Helper()
-		filer, err := service.LoadFiler(t.Context(), g, user)
+		filer, err := service.LoadFiler(t.Context(), g, user, repository.ShownAccounts(user))
 		if err != nil {
 			t.Fatal(err)
 		}

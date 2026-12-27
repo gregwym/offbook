@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import type { PortfolioQuery } from '../api/portfolio'
 import { BackLink } from '../components/BackLink'
@@ -42,6 +42,14 @@ export function InvestmentsPage() {
   const first = report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
   const view = report && { scope, report, query: { ...query, from: report.from }, panels }
   const detailed = report?.accounts.filter(a => a.visibility !== 'balance_only') ?? []
+  // An account that is no longer listed, such as a hidden one, narrows nothing.
+  const lapsed = !loading && !!report && query.account_id != null && !detailed.some(a => a.account_id === query.account_id)
+  useEffect(() => {
+    if (!lapsed) return
+    const next = new URLSearchParams(params)
+    next.delete('account')
+    setParams(next, { replace: true, state: location.state })
+  }, [lapsed, params, setParams, location.state])
   return <>
     {origin && <BackLink label={origin.label} to={origin.path} />}
     <PageHeader title="Investments" sub={report?.points.length ? spanLabel(report) : undefined}>

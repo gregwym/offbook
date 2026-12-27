@@ -8,6 +8,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/records"
 )
@@ -26,7 +27,7 @@ func deleted[T any](src Sources, name, about string, table any, account string) 
 			return Result{}, err
 		}
 		query := src.DB.WithContext(ctx).Session(&gorm.Session{}).Unscoped().Model(table).
-			Where("user_id = ? AND deleted_at IS NOT NULL", userID)
+			Where("user_id = ? AND deleted_at IS NOT NULL", userID).Where(repository.Shown(account))
 		if from != nil {
 			query = query.Where("deleted_at >= ?", *from)
 		}

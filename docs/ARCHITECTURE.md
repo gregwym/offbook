@@ -74,7 +74,7 @@ A transfer is a category and reports leave that category out ([ADR 0036](ADR/003
 request + ?scope → handler.Books → repository.Book → dashboard, budgets, goals, MCP
 ```
 
-A `Book` names the accounts whose balances count and those whose transactions may be read, the reporting currency, and whose budgets and goals apply. A report takes a book and does not ask whose it is. A household's book holds only what its members share, so a report cannot show more than that ([ADR 0044](ADR/0044-one-book.md)).
+A `Book` names the accounts whose balances count and those whose transactions may be read, the reporting currency, and whose budgets and goals apply. A report takes a book and does not ask whose it is. A household's book holds only what its members share, so a report cannot show more than that ([ADR 0044](ADR/0044-one-book.md)). An account its owner hid is in neither. `ShownAccounts` is what a person or the AI may read, and `AccountsWithHidden` what syncing and other writes need ([ADR 0059](ADR/0059-hidden-accounts.md)).
 
 The Investments page has one report. It replays the entries of the investment and crypto accounts and splits the change in value into net deposits and gain ([ADR 0055](ADR/0055-portfolio-report.md)).
 

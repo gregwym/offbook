@@ -492,3 +492,55 @@ func TestNothingWorksWithoutAModel(t *testing.T) {
 		t.Fatalf("the ledger's own answers stay: %+v", g)
 	}
 }
+
+// The model is not asked about a hidden account, and what was filed there
+// suggests nothing elsewhere. Showing it leaves the rest to the usual rules.
+func TestHiddenAccountIsNotClassified(t *testing.T) {
+	w := newWorld(t)
+	w.automatic()
+	hidden := w.newAccount("savings")
+	hide := func(is bool) {
+		w.Helper()
+		w.ok(w.db.Exec("UPDATE accounts SET is_active = ? WHERE id = ?", !is, hidden).Error)
+	}
+	hide(true)
+	w.spend("Known", "-1", filed(w.category("groceries"), "manual"), inAccount(hidden))
+	inside, twin, outside := w.spend("Inside", "-2", inAccount(hidden)), w.spend("Known", "-3"), w.spend("Outside", "-4")
+	for _, name := range []string{"INSIDE", "OUTSIDE"} {
+		w.model.verdicts[name] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.9}
+	}
+	asked := func() []string {
+		var names []string
+		for _, call := range w.model.calls {
+			for _, c := range call {
+				names = append(names, value(c.MerchantName))
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+	w.pass()
+	w.run(true)
+	if got := slices.Compact(asked()); !slices.Equal(got, []string{"Known", "Outside"}) {
+		t.Errorf("asked about %v", got)
+	}
+	if row := w.read(inside.ID); row.CategoryID != nil {
+		t.Errorf("filed %+v", row)
+	}
+	if w.read(outside.ID).CategoryID == nil || w.read(twin.ID).CategoryID != nil {
+		t.Errorf("filed %+v and %+v", w.read(outside.ID), w.read(twin.ID))
+	}
+	for _, g := range w.view().Groups {
+		for _, row := range g.Transactions {
+			if row.AccountID == hidden {
+				t.Errorf("offers %+v", row)
+			}
+		}
+	}
+
+	hide(false)
+	w.pass()
+	if row := w.read(inside.ID); value(row.CategoryID) != w.category("shopping") {
+		t.Errorf("after showing it: %+v", row)
+	}
+}

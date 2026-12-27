@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// A decision belongs to an active account connection, never to a ticker
+// A decision belongs to one account connection, never to a ticker
 // globally. Keep the provider identifier out of the response.
 const HoldingLinksSQL = `SELECT h.*, a.user_id,
  COALESCE(h.chosen_asset_id, CASE WHEN NOT h.ambiguous THEN h.source_asset_id END) AS target_id
@@ -16,7 +16,7 @@ const HoldingLinksSQL = `SELECT h.*, a.user_id,
  JOIN accounts a ON a.id=h.account_id AND a.deleted_at IS NULL
  JOIN plaid_items i ON i.id=h.plaid_item_id AND i.user_id=a.user_id AND i.deleted_at IS NULL
  AND a.plaid_item_id=i.plaid_item_id AND a.plaid_account_id IS NOT NULL
- WHERE h.present AND a.is_active AND a.account_type IN ('investment','crypto')`
+ WHERE h.present AND a.account_type IN ('investment','crypto')`
 
 // ReportedHolding is the total of one asset in an account's current report.
 type ReportedHolding struct {
@@ -62,7 +62,7 @@ func EntriesFromReports(ctx context.Context, db *gorm.DB, accounts AccountSet) (
 const ActivityAssetsSQL = `SELECT t.user_id,t.account_id,t.asset_id,MAX(t.updated_at) AS as_of,
  SUM(t.amount) AS ledger,asset.symbol,c.chosen_asset_id
  FROM transactions t
- JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id AND a.deleted_at IS NULL AND a.is_active
+ JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id AND a.deleted_at IS NULL
  JOIN assets asset ON asset.id=t.asset_id AND asset.kind<>'fiat'
  LEFT JOIN activity_asset_choices c ON c.user_id=t.user_id AND c.account_id=t.account_id AND c.asset_id=t.asset_id
  WHERE t.deleted_at IS NULL AND a.account_type IN ('investment','crypto')

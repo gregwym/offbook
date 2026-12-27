@@ -45,7 +45,7 @@ export function resetStores() {
     loading: false,
     error: null,
   })
-  useAccountsStore.setState({ accounts: [], total: 0, loaded: false, loading: false, error: null, filter: {} })
+  useAccountsStore.setState({ accounts: [], hidden: null, total: 0, loaded: false, loading: false, error: null, filter: {} })
   useAssetsStore.setState({ assets: [], loaded: false, loading: false, error: null })
   useCategoriesStore.setState({ categories: [], loaded: false, loading: false, error: null })
   useRulesStore.setState({ rules: [], loaded: false, loading: false, error: null, code: null })

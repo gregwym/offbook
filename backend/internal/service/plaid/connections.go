@@ -32,10 +32,11 @@ func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaid
 	if err != nil {
 		return LinkToken{}, err
 	}
-	products, err := s.linkedAccountProducts(ctx, *item)
+	accounts, err := s.linkedAccounts(ctx, *item)
 	if err != nil {
 		return LinkToken{}, err
 	}
+	products := accountProducts(accounts)
 	token, err := s.accessToken(item)
 	if err != nil {
 		return LinkToken{}, err
@@ -166,6 +167,10 @@ type PlaidItemSummary struct {
 	// TransactionsPending: Plaid accepted the connection for transactions but
 	// has not prepared the first batch.
 	TransactionsPending bool `json:"transactions_pending,omitempty"`
+	// HiddenAccounts names the accounts it feeds that the owner hid. When
+	// those are all of them, AllHidden says that only Settings speaks of it.
+	HiddenAccounts []string `json:"hidden_accounts,omitempty"`
+	AllHidden      bool     `json:"all_hidden,omitempty"`
 }
 
 // ListItemsWithSyncErrors returns the user's connections with what each needs
@@ -198,9 +203,16 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 	}
 	out := make([]PlaidItemSummary, 0, len(items)+len(left))
 	for _, item := range items {
-		products, err := s.linkedAccountProducts(ctx, item)
+		accounts, err := s.linkedAccounts(ctx, item)
 		if err != nil {
 			return nil, err
+		}
+		products := accountProducts(accounts)
+		var hidden []string
+		for _, account := range accounts {
+			if !account.IsActive {
+				hidden = append(hidden, account.Name)
+			}
 		}
 		pending := slices.Contains(products, LinkTransactions) && item.Cursor != nil && *item.Cursor == ""
 		notice, holdingsOnly := service.HoldingsNotice(&item, nil)
@@ -215,6 +227,8 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			NeedsRelinkReview:    links[item.ID].Unresolved,
 			Replaced:             links[item.ID].Replaced,
 			TransactionsPending:  pending,
+			HiddenAccounts:       hidden,
+			AllHidden:            len(hidden) > 0 && len(hidden) == len(accounts),
 		})
 	}
 	for _, item := range left {
@@ -260,8 +274,8 @@ func (s *Service) linkStates(ctx context.Context, userID int64) (map[int64]linkS
 	return out, err
 }
 
-// linkedAccountProducts says what the accounts a connection feeds need.
-func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidItem) ([]LinkProduct, error) {
+// linkedAccounts lists the accounts a connection feeds, hidden ones too.
+func (s *Service) linkedAccounts(ctx context.Context, item model.PlaidItem) ([]model.Account, error) {
 	if s.acctRepo == nil {
 		return nil, nil
 	}
@@ -269,12 +283,15 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 	if err != nil {
 		return nil, fmt.Errorf("plaid: check linked accounts: %w", err)
 	}
+	return accounts, nil
+}
+
+// accountProducts says what the accounts a connection feeds need.
+func accountProducts(accounts []model.Account) []LinkProduct {
 	var bank, investment bool
 	for _, account := range accounts {
-		if account.IsActive {
-			bank = bank || model.IsBankAccountType(account.AccountType)
-			investment = investment || model.IsPortfolioAccountType(account.AccountType)
-		}
+		bank = bank || model.IsBankAccountType(account.AccountType)
+		investment = investment || model.IsPortfolioAccountType(account.AccountType)
 	}
 	var products []LinkProduct
 	if bank {
@@ -283,5 +300,5 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 	if investment {
 		products = append(products, LinkInvestments)
 	}
-	return products, nil
+	return products
 }

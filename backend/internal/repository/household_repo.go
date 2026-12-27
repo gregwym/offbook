@@ -101,11 +101,12 @@ func (r *HouseholdRepository) SharesOfAccount(ctx context.Context, accountID int
 	return out, err
 }
 
-// Shares lists the open accounts the household's current members share.
+// Shares lists the open accounts the household's current members share and do
+// not hide.
 func (r *HouseholdRepository) Shares(ctx context.Context, householdID int64) ([]model.AccountShare, error) {
 	var out []model.AccountShare
 	err := r.db.WithContext(ctx).
-		Joins("JOIN accounts a ON a.id = account_shares.account_id AND a.deleted_at IS NULL").
+		Joins("JOIN accounts a ON a.id = account_shares.account_id AND a.deleted_at IS NULL AND a.is_active").
 		Joins("JOIN household_members m ON m.user_id = a.user_id AND m.household_id = account_shares.household_id").
 		Where("account_shares.household_id = ?", householdID).
 		Order("account_shares.account_id").

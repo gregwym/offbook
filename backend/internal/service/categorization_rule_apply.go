@@ -98,7 +98,7 @@ func (s *CategorizationRuleService) apply(ctx context.Context, rows repository.T
 		return result, fmt.Errorf("load rules: %w", err)
 	}
 	rules := categorization.Compile(stored)
-	scanned, err := rows.ListForCategorizationScope(ctx, userID, scope)
+	scanned, err := rows.ListForCategorizationScope(ctx, repository.AccountsWithHidden(userID), scope)
 	if err != nil {
 		return result, fmt.Errorf("scan transactions: %w", err)
 	}

@@ -33,8 +33,8 @@ func (s *Service) RereadHistory(ctx context.Context, userID, accountID int64) er
 	if !s.Configured() || s.acctRepo == nil {
 		return ErrSourceUnavailable
 	}
-	account, err := s.acctRepo.GetByID(ctx, userID, accountID)
-	if errors.Is(err, repository.ErrNotFound) || (err == nil && (!account.IsActive || account.PlaidItemID == nil)) {
+	account, err := s.acctRepo.GetWithHidden(ctx, userID, accountID)
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && account.PlaidItemID == nil) {
 		return ErrSourceUnavailable
 	}
 	if err != nil {

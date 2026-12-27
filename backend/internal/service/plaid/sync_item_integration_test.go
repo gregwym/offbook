@@ -161,7 +161,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 			t.Fatalf("empty portfolio produced %d %s rows: %v", count, table, err)
 		}
 	}
-	positions, err := repository.NewDashboardRepository(g).Holdings(ctx, repository.AccountsOf(userID))
+	positions, err := repository.NewDashboardRepository(g).Holdings(ctx, repository.ShownAccounts(userID))
 	if err != nil || len(positions) != 0 {
 		t.Fatalf("empty portfolio added an allocation: %v, %v", positions, err)
 	}

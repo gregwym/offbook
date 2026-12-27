@@ -258,7 +258,7 @@ type accountFields struct {
 	Type        Field[string] `json:"account_type" use:"create update required" about:"checking, savings, credit_card, loan, investment, crypto, cash or other."`
 	Currency    Field[string] `json:"currency" about:"Three-letter code; USD when left out."`
 	LastFour    Field[string] `json:"last_four" use:"create update null"`
-	Active      Field[bool]   `json:"is_active"`
+	Active      Field[bool]   `json:"is_active" about:"false hides the account from every view and total while its bank keeps syncing; true shows it again."`
 	Opening     Field[Amount] `json:"opening_balance" use:"create" about:"What the account holds today. Debts are negative."`
 }
 

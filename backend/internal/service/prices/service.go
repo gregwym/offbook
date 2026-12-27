@@ -142,11 +142,21 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, use
 // refreshCurrent asks the providers for the present price of what is held.
 func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.Asset, quote model.Asset, userIDs []int64, result *RefreshResult) error {
 	seen := map[int64]bool{}
+	// Hidden accounts get prices too, so that they are up to date when they are
+	// shown again. The answer does not name what only they hold.
+	shown := map[int64]bool{}
 	var held []model.Asset
 	for _, userID := range userIDs {
-		positions, err := s.positions.ListByUserID(ctx, userID)
+		positions, err := s.positions.ListIn(ctx, repository.AccountsWithHidden(userID))
 		if err != nil {
 			return fmt.Errorf("prices: list positions: %w", err)
+		}
+		visible, err := s.positions.ListIn(ctx, repository.ShownAccounts(userID))
+		if err != nil {
+			return fmt.Errorf("prices: list positions: %w", err)
+		}
+		for _, p := range visible {
+			shown[p.AssetID] = true
 		}
 		for _, p := range positions {
 			if p.Quantity.IsZero() || p.AssetID == quote.ID || seen[p.AssetID] {
@@ -215,7 +225,9 @@ func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.
 	}
 
 	for _, a := range remaining {
-		result.Skipped = append(result.Skipped, strings.ToUpper(a.Symbol))
+		if shown[a.ID] {
+			result.Skipped = append(result.Skipped, strings.ToUpper(a.Symbol))
+		}
 	}
 	sort.Strings(result.Skipped)
 	return nil

@@ -155,7 +155,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		return nil, err
 	}
 	b.cats, b.catalog = newCategories(cats), service.NewCategoryCatalog(cats)
-	if b.filer, err = service.LoadFiler(ctx, s.db, uid); err != nil {
+	if b.filer, err = service.LoadFiler(ctx, s.db, uid, repository.ShownAccounts(uid)); err != nil {
 		return nil, err
 	}
 	described, err := s.describe(ctx, uid, rows)

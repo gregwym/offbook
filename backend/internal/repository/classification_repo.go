@@ -151,7 +151,7 @@ func (r ClassificationRepository) UsersWithNewRows(ctx context.Context, since ti
 }
 
 // NewRows lists the rows automatic classification may settle: unsettled ones
-// added since a moment that the owner neither deleted before nor took back
+// added since a moment outside hidden accounts that the owner neither deleted before nor took back
 // from an earlier automatic run.
 func (r ClassificationRepository) NewRows(ctx context.Context, uid int64, since time.Time) ([]model.Transaction, error) {
 	var rows []model.Transaction
@@ -161,6 +161,7 @@ func (r ClassificationRepository) NewRows(ctx context.Context, uid int64, since 
 
 func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) *gorm.DB {
 	return unsettled(r.db.WithContext(ctx).Model(&model.Transaction{})).
+		Where(Shown("transactions.account_id")).
 		Where("transactions.restored_after_user_delete_at IS NULL").
 		Where("transactions.created_at >= ? AND transactions.transaction_date >= ?", since, since.UTC().Format(time.DateOnly)).
 		Where(`NOT EXISTS (SELECT 1 FROM record_changes c JOIN change_receipts r ON r.id = c.receipt_id
@@ -168,11 +169,12 @@ func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) 
 			WHERE c.table_name = 'transactions' AND c.row_id = transactions.id AND r.origin = ?)`, model.OriginAuto)
 }
 
-// Rows lists the unsettled transactions. With everything also those that a
+// Rows lists the unsettled transactions outside hidden accounts. With everything also those that a
 // bank, a model or an earlier choice filed, outside Transfer and trades. What
 // the owner chose, by hand or by rule, is never asked about.
 func (r ClassificationRepository) Rows(ctx context.Context, uid int64, everything bool) ([]model.Transaction, error) {
-	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where("transactions.user_id = ?", uid)
+	q := r.db.WithContext(ctx).Model(&model.Transaction{}).
+		Where(ShownAccounts(uid).where("transactions.user_id", "transactions.account_id"))
 	if everything {
 		q = wholeFlows(q).Where(unsettledCategory + ` OR transactions.categorization_method NOT IN ('manual', 'rule')
 			AND NOT txn_in_uncounted_category(transactions.category_id)`)

@@ -12,7 +12,8 @@ import (
 )
 
 // SuggestionRepository keeps what the owner answered to suggested
-// improvements, and reads the evidence for them (ADR 0054).
+// improvements, and reads the evidence for them (ADR 0054). Hidden accounts
+// give none.
 type SuggestionRepository struct{ db *gorm.DB }
 
 func NewSuggestionRepository(db *gorm.DB) SuggestionRepository { return SuggestionRepository{db: db} }
@@ -55,7 +56,8 @@ func (r SuggestionRepository) Dismiss(ctx context.Context, uid int64, key string
 func (r SuggestionRepository) Settled(ctx context.Context, uid int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	err := wholeFlows(r.db.WithContext(ctx).Model(&model.Transaction{})).
-		Where("transactions.user_id = ? AND NOT "+unsettledCategory, uid).Order("transactions.id").Find(&rows).Error
+		Where(ShownAccounts(uid).where("transactions.user_id", "transactions.account_id")).
+		Where("NOT " + unsettledCategory).Order("transactions.id").Find(&rows).Error
 	return rows, err
 }
 
@@ -64,7 +66,8 @@ func (r SuggestionRepository) Settled(ctx context.Context, uid int64) ([]model.T
 func (r SuggestionRepository) InCategory(ctx context.Context, uid, category int64) ([]model.Transaction, error) {
 	flows := func() *gorm.DB {
 		return r.db.WithContext(ctx).Model(&model.Transaction{}).
-			Where("transactions.user_id = ? AND transactions.kind = ? AND transactions.hidden_at IS NULL", uid, model.KindFlow)
+			Where(ShownAccounts(uid).where("transactions.user_id", "transactions.account_id")).
+			Where("transactions.kind = ? AND transactions.hidden_at IS NULL", model.KindFlow)
 	}
 	var rows, split []model.Transaction
 	if err := flows().Where("transactions.category_id = ?", category).
@@ -91,7 +94,7 @@ func (r SuggestionRepository) Tags(ctx context.Context, uid int64) ([]TagUse, er
 	var out []TagUse
 	err := r.db.WithContext(ctx).Raw(`SELECT tag AS name, count(*) AS count, max(t.transaction_date) AS last,
 			(SELECT count(*) FROM categorization_rules r WHERE r.user_id = @u AND r.deleted_at IS NULL AND tag = ANY (r.add_tags)) AS rules
-		FROM transactions t, unnest(t.tags) AS tag WHERE t.user_id = @u AND t.deleted_at IS NULL
+		FROM transactions t, unnest(t.tags) AS tag WHERE t.user_id = @u AND `+Shown("t.account_id")+` AND t.deleted_at IS NULL
 		GROUP BY tag ORDER BY count(*) DESC, tag`, map[string]any{"u": uid}).Scan(&out).Error
 	return out, err
 }
@@ -100,13 +103,13 @@ func (r SuggestionRepository) Tags(ctx context.Context, uid int64) ([]TagUse, er
 // first.
 func (r SuggestionRepository) Tagged(ctx context.Context, uid int64, tag string) ([]model.Transaction, error) {
 	var rows []model.Transaction
-	err := r.db.WithContext(ctx).Where("user_id = ? AND ? = ANY (tags)", uid, tag).
+	err := r.db.WithContext(ctx).Where(ShownAccounts(uid).where("user_id", "account_id")).Where("? = ANY (tags)", tag).
 		Order("transaction_date DESC, id DESC").Find(&rows).Error
 	return rows, err
 }
 
-// ReplaceTag writes a tag in another spelling wherever the user has it, in
-// entries and rules, or takes it off when to is empty.
+// ReplaceTag writes a tag in another spelling wherever Tagged finds it, and in
+// the rules, or takes it off when to is empty.
 func (r SuggestionRepository) ReplaceTag(ctx context.Context, uid int64, from, to string) error {
 	// Each list keeps its order and never names the same tag twice.
 	list := func(column string) string {
@@ -117,7 +120,7 @@ func (r SuggestionRepository) ReplaceTag(ctx context.Context, uid int64, from, t
 	args := map[string]any{"u": uid, "from": from, "to": to}
 	for _, q := range []string{
 		`UPDATE transactions SET updated_at = now(), tags = ` + list("tags") + `, auto_tags = ` + list("auto_tags") + `
-			WHERE user_id = @u AND (@from = ANY (tags) OR @from = ANY (auto_tags))`,
+			WHERE user_id = @u AND ` + Shown("account_id") + ` AND (@from = ANY (tags) OR @from = ANY (auto_tags))`,
 		`UPDATE categorization_rules SET updated_at = now(), add_tags = ` + list("add_tags") + ` WHERE user_id = @u AND @from = ANY (add_tags)`,
 	} {
 		if err := r.db.WithContext(ctx).Exec(q, args).Error; err != nil {

@@ -249,7 +249,7 @@ func (s *AccountService) hydrateCurrency(ctx context.Context, accts ...*model.Ac
 }
 
 func (s *AccountService) Update(ctx context.Context, userID, id int64, in UpdateAccountInput) (*model.Account, error) {
-	a, err := s.repo.GetByID(ctx, userID, id)
+	a, err := s.repo.GetWithHidden(ctx, userID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrAccountNotFound
@@ -284,6 +284,7 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 			a.LastFour = &lf
 		}
 	}
+	shown := in.IsActive != nil && *in.IsActive && !a.IsActive
 	if in.IsActive != nil {
 		a.IsActive = *in.IsActive
 	}
@@ -303,6 +304,9 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 			return nil, ErrAccountNotFound
 		}
 		return nil, fmt.Errorf("update account: %w", err)
+	}
+	if shown {
+		NotifyClassificationWork() // for what arrived meanwhile
 	}
 	return a, nil
 }
@@ -328,6 +332,42 @@ func (s *AccountService) GetResponse(ctx context.Context, userID, id int64) (*Ac
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// HiddenAccount is what the list of hidden accounts says about one: enough to
+// tell which it is and to show it again, and no amounts.
+type HiddenAccount struct {
+	ID              int64   `json:"id"`
+	Name            string  `json:"name"`
+	InstitutionSlug string  `json:"institution_slug"`
+	AccountType     string  `json:"account_type"`
+	LastFour        *string `json:"last_four"`
+	PlaidItemID     *string `json:"plaid_item_id"`
+	IsActive        bool    `json:"is_active"`
+	// Syncing: a bank connection still feeds it.
+	Syncing bool `json:"syncing"`
+}
+
+// ListHidden lists the hidden accounts that match f.
+func (s *AccountService) ListHidden(ctx context.Context, userID int64, f repository.AccountFilter) ([]HiddenAccount, int64, error) {
+	f.IsActive = new(false)
+	accounts, total, err := s.repo.List(ctx, userID, f)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := s.loadPlaidItems(ctx, userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]HiddenAccount, 0, len(accounts))
+	for _, a := range accounts {
+		out = append(out, HiddenAccount{
+			ID: a.ID, Name: a.Name, InstitutionSlug: a.InstitutionSlug, AccountType: a.AccountType,
+			LastFour: a.LastFour, PlaidItemID: a.PlaidItemID, IsActive: a.IsActive,
+			Syncing: a.PlaidItemID != nil && items[*a.PlaidItemID] != nil,
+		})
+	}
+	return out, total, nil
 }
 
 // ListResponse mirrors List but returns enriched DTOs.
@@ -476,7 +516,7 @@ func (s *AccountService) fillObservations(ctx context.Context, userID int64, res
 }
 
 // fillBalances derives each response's Balance from positions × prices via
-// the valuation service (#291). One ListByUserID query feeds every account;
+// the valuation service (#291). One ListIn query feeds every account;
 // each account is valued in its own primary quote asset. A missing
 // price drops that position from the sum and flips BalanceComplete to
 // false (#282) — never a silent $0 masquerading as the full value.
@@ -493,7 +533,7 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 		}
 		return nil
 	}
-	positions, err := s.positionRepo.ListByUserID(ctx, userID)
+	positions, err := s.positionRepo.ListIn(ctx, repository.ShownAccounts(userID))
 	if err != nil {
 		return fmt.Errorf("list positions for balances: %w", err)
 	}

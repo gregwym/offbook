@@ -21,13 +21,15 @@ const unsettledCategory = "(transactions.categorization_method = '" + model.Cate
 // model.Transaction.Unsettled reports.
 func unsettled(q *gorm.DB) *gorm.DB { return wholeFlows(q).Where(unsettledCategory) }
 
-func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
+// ManualChoices are the categories a person picked in the given accounts.
+func ManualChoices(ctx context.Context, db *gorm.DB, accounts AccountSet) ([]model.Transaction, error) {
+	where, arg := accounts.where("transactions.user_id", "transactions.account_id")
 	var rows []model.Transaction
 	err := wholeFlows(db.WithContext(ctx).Model(&model.Transaction{})).
 		Where("NOT txn_in_uncounted_category(transactions.category_id)").
 		Select("transactions.id, transactions.source, transactions.transaction_date, transactions.account_id, transactions.asset_id, transactions.amount, transactions.merchant_name, transactions.description_clean, transactions.category_id, transactions.tags, transactions.auto_tags").
 		Joins("JOIN categories c ON c.id=transactions.category_id AND c.deleted_at IS NULL AND c.slug <> ?", model.ReconciliationCategorySlug).
-		Where("transactions.user_id = ? AND transactions.categorization_method = 'manual'", uid).
+		Where(where, arg).Where("transactions.categorization_method = 'manual'").
 		Order("transactions.id").Find(&rows).Error
 	return rows, err
 }

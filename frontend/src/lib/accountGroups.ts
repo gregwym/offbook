@@ -79,7 +79,7 @@ export function summarizeAccounts(accounts: Account[]): AccountsSummary | null {
 // institutionLabel names where an account lives in the user's words: the
 // linked institution's name for a Plaid account, "Manual" for one the user
 // added. A raw Plaid institution id ("ins_3") is never shown.
-export function institutionLabel(a: Account, plaidNames: Map<string, string>): string {
+export function institutionLabel(a: Pick<Account, 'plaid_item_id' | 'institution_slug'>, plaidNames: Map<string, string>): string {
   if (a.plaid_item_id) return plaidNames.get(a.plaid_item_id) ?? 'Linked bank'
   const slug = a.institution_slug.trim()
   if (slug === '' || slug.toLowerCase() === 'manual') return 'Manual'

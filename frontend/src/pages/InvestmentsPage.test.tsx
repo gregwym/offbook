@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
 import { renderPage, resetStores } from '../test/testUtils'
 import { InvestmentsPage } from './InvestmentsPage'
@@ -219,4 +219,17 @@ it('lets a nested detail return to a directly linked panel or close to the portf
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByRole('button', { name: 'Performance details' })).toBeVisible()
+})
+
+// An account that was hidden is no longer one of the report's (ADR 0059).
+it('drops the choice of an account that is no longer listed', async () => {
+  const asked: string[] = []
+  server.use(http.get('*/dashboard/portfolio', ({ request }) => {
+    asked.push(new URL(request.url).search)
+    return HttpResponse.json({ data: sample })
+  }))
+  renderPage(<InvestmentsPage />, '/investments?account=2')
+  await waitFor(() => expect(asked).toHaveLength(2))
+  expect(asked[0]).toContain('account_id=2')
+  expect(asked[1]).not.toContain('account_id')
 })

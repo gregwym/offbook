@@ -312,7 +312,8 @@ func TestPlaidSync_NoMappingLeavesCategoryNull(t *testing.T) {
 // Asserts migration 000028 closes all three against the real seeded table.
 func TestFiler_SandboxHoldouts_195(t *testing.T) {
 	g := openPlaidTestDB(t)
-	filer, err := service.LoadFiler(t.Context(), g, seedPlaidTestUser(t, g))
+	uid := seedPlaidTestUser(t, g)
+	filer, err := service.LoadFiler(t.Context(), g, uid, repository.ShownAccounts(uid))
 	if err != nil {
 		t.Fatal(err)
 	}

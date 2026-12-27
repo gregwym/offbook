@@ -50,6 +50,21 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 - A household has the same reports, budgets and goals as a person, over the accounts its members share. Leaving ends sharing at once. See [ADR 0044](../ADR/0044-one-book.md).
 - Use **synthetic data and Plaid Sandbox only** for development and QA.
 
+## Hiding an account
+
+**Hide account** in an account's menu takes it out of Offbook at once. Its bank keeps syncing, and everything that arrived meanwhile is there when the owner shows it again. Only the owner hides or shows an account. A sync or a new connection to the bank never does.
+
+- Everything else works as if the account did not exist, for past months too: net worth and all reports, transactions and search, tags and filters, budgets, Investments, reconciliation, Organize, import, reminders, the household, every MCP read, and whatever is sent to an AI. Reading one of its transactions by ID finds nothing. A new read that does not say how it treats hidden accounts fails a test.
+- A transfer to or from it stays a transfer on the side that is shown. It never becomes income or spending.
+- **Hidden accounts** at the bottom of Accounts lists them by name and institution without amounts, with **Show**. An old link to a hidden account says that it is hidden and offers the same. A page that was narrowed to it shows everything.
+- Linked institutions names the hidden accounts a bank feeds. When it feeds no others, its problems show only there.
+- A rule or goal linked to a hidden account keeps the link and says "Hidden account".
+- An import that waits for review comes back with the account.
+- MCP `accounts` lists hidden ones only for `is_active: false`, and the change tool can hide and show. The history of changes and undo cover them.
+- Counts of what an action will really change include their transactions, for example before a category is deleted. A category or tag used only there is not called unused.
+
+See [ADR 0059](../ADR/0059-hidden-accounts.md), `TestHiddenAccount_ReadsAsIfItNeverExisted`, `TestHiddenAccount_SyncsLikeAnyOther`, `hiddenAccount.test.tsx` and `acceptance/transactions/hidden-account.spec.ts`.
+
 ## Investments
 
 - Investments opens on a year across the book’s brokerages and crypto accounts. Choose an account or a shorter or longer period to compare the days they have in common. Accounts remains the place to manage or reconcile an account.
