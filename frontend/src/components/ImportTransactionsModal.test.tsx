@@ -274,21 +274,25 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(sent).toBe(0)
   })
 
-  it('says that a stock plan statement adds up and asks nothing', async () => {
-    const preview = (reconciled: boolean) => ({
-      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [], reconciled,
-      total_rows: 2, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
-      rows: [
-        { line: 1, date: '2026-01-01T00:00:00Z', amount: '0', description: 'Opening shares ACME', activity: 'opening', symbol: 'ACME', status: 'report', confidence: 1, needs_review: false },
-        { line: 2, date: '2026-03-10T00:00:00Z', amount: '64', description: 'Release', symbol: 'ACME', status: 'new', confidence: 1, needs_review: false },
-      ],
+  it('says which assets of a statement add up, and asks only what is held back', async () => {
+    const checks = (state: string) => [
+      { asset: 'ACME', opening: '5', changes: '64', closing: state === 'matched' ? '69' : '70', state, rows: 1 },
+      { asset: 'Example Holdings', changes: '3', state: 'unchecked', rows: 1 },
+      { asset: 'IDLE', opening: '2', changes: '0', closing: '2', state: 'matched', rows: 0 },
+      { asset: '', opening: '0', changes: '0', closing: '0', state: 'matched', rows: 2 },
+    ]
+    const preview = (state: string, blocked = '') => ({
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, date: '2026-03-10T00:00:00Z', amount: '64', description: 'Release', symbol: 'ACME', status: 'new', confidence: 1, needs_review: false }],
+      checks: checks(state),
+      changes: blocked ? [{ id: 1, asset_id: 9, day: '2026-01-15T00:00:00Z', before: '69', after: '5', start: '2026-01-01T00:00:00Z', anchor: '2026-01-15T00:00:00Z', current: '69', proposed: '69', blocked }] : undefined,
       statement: {
         page_count: 1, processed_pages: 1,
-        share_tables: [{ symbol: 'ACME', opening: '0', change: '64', closing: '64' }, { symbol: 'ACME', opening: '5', change: '0', closing: '5' }],
-        issues: reconciled ? [] : [{ code: 'unbalanced', message: 'The activity table of ACME goes from 0 to 64 shares, but its lines add up to 60: a difference of 4 shares.' }],
+        issues: state === 'different' ? [{ code: 'unbalanced', message: 'ACME goes from 5 to 70, a change of 65, but its rows add up to 64: a difference of 1.' }] : [],
       },
     })
-    const jobs = [preview(true), preview(false)]
+    const jobs = [preview('matched'), preview('matched', 'Verify the entire interval back to this opening'), preview('different')]
     server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(jobs.shift()!, 15) })))
     const { container } = renderModal()
     const read = async (name: string) => {
@@ -296,10 +300,13 @@ describe('ImportTransactionsModal import history (#376)', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Send & preview' }))
     }
     await read('right.pdf')
-    expect(await screen.findByText(/In all 2 stock tables, the opening plus every change equals the closing shares \(ACME 0 → 64, ACME 5 → 5\)/)).toBeVisible()
+    expect(await screen.findByText('✓ The opening plus every change equals the closing: ACME 5 → 69, Cash 0 → 0.')).toBeVisible()
+    expect(screen.getByText(/Can’t be checked, .*: Example Holdings\./)).toBeVisible()
     expect(screen.queryByRole('checkbox', { name: /I verified the entire period/ })).not.toBeInTheDocument()
+    await read('blocked.pdf')
+    expect(await screen.findByRole('checkbox', { name: /I verified the entire period/ })).toBeVisible()
     await read('wrong.pdf')
-    expect(await screen.findByText(/a difference of 4 shares/)).toBeVisible()
+    expect(await screen.findByText(/a difference of 1\./)).toBeVisible()
     expect(screen.queryByText(/opening plus every change equals/)).not.toBeInTheDocument()
   })
 
@@ -313,7 +320,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         asset_status: 'existing', unvested_quantity: '15', unvested_explained: true,
         effect: { current_quantity: '50', adjustment: '-15', kind: 'pending' },
       }],
-      statement: { page_count: 1, processed_pages: 1, issues: [{ code: 'not_counted', message: 'A sale of 2 shares on 2026-01-05 is not in the activity table, so it was not counted.' }] },
+      statement: { page_count: 1, processed_pages: 1, issues: [{ code: 'incomplete', message: 'Page 2 could not be read completely: 3 of its rows were read and 1 skipped.' }] },
     }
     server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 15) })))
     const { container } = renderModal()
@@ -323,7 +330,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect((await screen.findAllByText(/Includes 15 unvested units from this statement/)).length).toBeGreaterThan(0)
     expect(screen.queryByText(/Difference for review/)).not.toBeInTheDocument()
     expect(screen.getByText('Unvested 15')).toBeVisible()
-    expect(screen.getByText(/A sale of 2 shares on 2026-01-05 is not in the activity table/)).toBeVisible()
+    expect(screen.getByText(/Page 2 could not be read completely/)).toBeVisible()
   })
 
   it('lets the owner confirm an unmatched statement symbol before importing', async () => {

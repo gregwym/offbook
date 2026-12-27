@@ -1,11 +1,12 @@
-// Package planstatement makes up long stock plan statements: a list of
-// releases, a page part for each of them, the activity of the shares, the
-// withdrawals, and the cash and purchase plan tables. Every name and figure is
-// invented. Next to the printed pages it gives the rows that a careful reader
-// finds on each page, and a model server that answers with them.
+// Package planstatement makes up statements of accounts with holdings: long
+// ones of stock plans, which print one event in several places, and one of an
+// ordinary brokerage. Every name and figure is invented. Next to the printed
+// pages it gives the rows that a careful reader lists for each page, and a model
+// server that answers with them.
 package planstatement
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -70,6 +71,11 @@ type Statement struct {
 	Closing decimal.Decimal
 	// Releases, Sales and Purchases count the events, not the rows.
 	Releases, Sales, Purchases int
+	// Facts and Positions describe the whole statement in an answer.
+	Facts     Row
+	Positions []Row
+	// Cash is the money at both ends.
+	Cash [2]string
 }
 
 type release struct {
@@ -110,6 +116,7 @@ func (s *Statement) row(page int, text string, day time.Time, r Row) {
 // to 2026. The shares of the last three release days were all sold at once, so
 // the activity table does not show them.
 func New(style Style) *Statement {
+	symbol := cmp.Or(style.Ticker, style.Company)
 	s := &Statement{Style: style, Rows: map[int][]Row{}, Start: date(2023, 1, 1), End: date(2026, 12, 15), Releases: 27, Sales: 11, Purchases: 10}
 	var releases []release
 	for q := range 16 {
@@ -156,8 +163,9 @@ func New(style Style) *Statement {
 			s.line(page, "Date    Number    %s    %s", style.Released, style.Kept)
 		}
 		text := s.line(page, "%s    %s    %d    %d", shown(r.vest), r.id, r.gross, r.kept)
-		s.row(page, text, r.vest, Row{"table": "list", "activity": "release", "security": style.Company, "reference": r.id,
-			"released": fmt.Sprint(r.gross), "kept": fmt.Sprint(r.kept)})
+		if r.kept == 0 {
+			s.release(page, text, r) // no other table shows it
+		}
 	}
 
 	// The details, one or two to a page.
@@ -174,17 +182,14 @@ func New(style Style) *Statement {
 		s.line(page, "%s    (%d)", style.Withheld, r.withheld)
 		s.line(page, "%s    %d", style.Sold, r.sold)
 		s.line(page, "%s    %d", style.Kept, r.kept)
-		row := Row{"table": "detail", "activity": "release", "security": style.Company, "reference": r.id, "description": style.Release + " " + r.id,
-			"released": fmt.Sprint(r.gross), "withheld": fmt.Sprint(r.withheld), "sold": fmt.Sprint(r.sold), "kept": fmt.Sprint(r.kept)}
 		if r.sold > 0 {
 			proceeds := r.sold * r.cents
 			s.line(page, "Sale Breakdown")
 			s.line(page, "%s    $%s", style.Proceeds, money(proceeds))
 			s.line(page, "%s    $%s", style.Fees, money(515))
 			s.line(page, "%s    $%s", style.PaidOut, money(proceeds-515))
-			row["proceeds"], row["fees"], row["paid_out"] = money(proceeds), money(515), money(proceeds-515)
+			s.row(page, title, r.vest, Row{"activity": "withdrawal", "amount": money(515 - proceeds), "description": style.PaidOut})
 		}
-		s.row(page, title, r.vest, row)
 	}
 	for ; page < 21; page++ {
 		s.line(page+1, "Notes to the release details. This page has no entries.")
@@ -196,37 +201,36 @@ func New(style Style) *Statement {
 		name    string
 		shares  int64
 		cents   int64
-		release string
+		release *release
 	}
 	var moves []move
-	for _, r := range releases {
-		if r.kept > 0 {
-			moves = append(moves, move{r.posted, fmt.Sprintf("%s (%s)", style.Release, r.id), r.kept, r.cents, r.id})
+	for i := range releases {
+		if r := &releases[i]; r.kept > 0 {
+			moves = append(moves, move{r.posted, fmt.Sprintf("%s (%s)", style.Release, r.id), r.kept, r.cents, r})
 		}
 	}
 	var sales []move
 	for i := range s.Sales {
-		m := move{date(2023, 6, 20).AddDate(0, 0, 110*i), style.Sale, -int64(20 + 3*i), int64(4300 + 90*i), ""}
+		m := move{date(2023, 6, 20).AddDate(0, 0, 110*i), style.Sale, -int64(20 + 3*i), int64(4300 + 90*i), nil}
 		sales, moves = append(sales, m), append(moves, m)
 	}
 	slices.SortStableFunc(moves, func(a, b move) int { return a.day.Compare(b.day) })
 	held := int64(120)
 	s.line(22, "%s: %s", style.ActivityTitle, style.Company)
 	s.line(22, "Date    Activity    Type    Shares    Price    Book Value")
-	text := s.line(22, "%s    %s    %d", shown(s.Start), style.Opening, held)
-	s.row(22, text, s.Start, Row{"table": "activity", "activity": "opening", "security": style.Company, "quantity": fmt.Sprint(held)})
+	s.line(22, "%s    %s    %d", shown(s.Start), style.Opening, held)
+	opening := held
 	for i, m := range moves {
 		page := 22 + i/18
 		held += m.shares
-		kind := "release"
-		if m.shares < 0 {
-			kind = "sell"
-		}
 		text := s.line(page, "%s    %s    Share    %d    $%s    $%s", shown(m.day), m.name, m.shares, money(m.cents), money(max(m.shares, -m.shares)*m.cents))
-		s.row(page, text, m.day, Row{"table": "activity", "activity": kind, "security": style.Company, "reference": m.release, "quantity": fmt.Sprint(m.shares)})
+		if m.release != nil {
+			s.release(page, text, *m.release)
+		} else {
+			s.row(page, text, m.day.AddDate(0, 0, -2), Row{"posted_date": iso(m.day), "activity": "sell", "symbol": symbol, "quantity": fmt.Sprint(m.shares), "amount": money(-m.shares*m.cents - 1025)})
+		}
 	}
-	text = s.line(23, "%s    %s    %d", shown(s.End), style.Closing, held)
-	s.row(23, text, s.End, Row{"table": "activity", "activity": "closing", "security": style.Company, "quantity": fmt.Sprint(held)})
+	s.line(23, "%s    %s    %d", shown(s.End), style.Closing, held)
 
 	// What became of the money of each sale, one or two to a page.
 	for i, m := range sales {
@@ -238,32 +242,25 @@ func New(style Style) *Statement {
 		s.line(page, "%s    $%s", style.Proceeds, money(proceeds))
 		s.line(page, "%s    $%s", style.Fees, money(1025))
 		s.line(page, "%s    $%s", style.PaidOut, money(proceeds-1025))
-		s.row(page, title, day, Row{"table": "detail", "activity": "sell", "security": style.Company, "reference": fmt.Sprint(90210 + i),
-			"quantity": fmt.Sprint(m.shares), "proceeds": money(proceeds), "fees": money(1025), "paid_out": money(proceeds - 1025)})
+		s.row(page, title, day, Row{"activity": "withdrawal", "amount": money(1025 - proceeds), "reference": fmt.Sprint(90210 + i), "description": style.PaidOut})
 	}
 
 	// The money of the account, and the shares of the purchase plan.
 	s.line(30, "%s: Cash - USD", style.ActivityTitle)
-	for _, end := range []struct {
-		day        time.Time
-		name, kind string
-	}{{s.Start, style.Opening, "opening"}, {s.End, style.Closing, "closing"}} {
-		text := s.line(30, "%s    %s    $0.00", shown(end.day), end.name)
-		s.row(30, text, end.day, Row{"table": "activity", "activity": end.kind, "amount": "0.00"})
-	}
+	s.line(30, "%s    %s    $0.00", shown(s.Start), style.Opening)
+	s.line(30, "%s    %s    $0.00", shown(s.End), style.Closing)
 	plan := decimal.NewFromInt(35)
 	s.line(30, "%s: %s, purchase plan", style.ActivityTitle, style.Company)
 	s.line(30, "Date    Activity    Cash    Shares    Price")
-	text = s.line(30, "%s    %s    %s", shown(s.Start), style.Opening, plan)
-	s.row(30, text, s.Start, Row{"table": "activity", "activity": "opening", "security": style.Company, "quantity": plan.String()})
+	s.line(30, "%s    %s    %s", shown(s.Start), style.Opening, plan)
+	start := plan.Add(decimal.NewFromInt(opening))
 	for i := range s.Purchases {
 		day, shares := date(2023, 3, 31).AddDate(0, 4*i, 0), decimal.New(int64(11500+125*i), -3)
 		plan = plan.Add(shares)
 		text := s.line(30, "%s    %s    $0.00    %s    $%s", shown(day), style.Purchase, shares, money(int64(3500+60*i)))
-		s.row(30, text, day, Row{"table": "activity", "activity": "buy", "amount": "0.00", "security": style.Company, "quantity": shares.String()})
+		s.row(30, text, day, Row{"activity": "transfer", "symbol": symbol, "quantity": shares.String()})
 	}
-	text = s.line(30, "%s    %s    %s", shown(s.End), style.Closing, plan)
-	s.row(30, text, s.End, Row{"table": "activity", "activity": "closing", "security": style.Company, "quantity": plan.String()})
+	s.line(30, "%s    %s    %s", shown(s.End), style.Closing, plan)
 
 	s.Closing = plan.Add(decimal.NewFromInt(held))
 	name := style.Company
@@ -271,7 +268,31 @@ func New(style Style) *Statement {
 		name += " (" + style.Ticker + ")"
 	}
 	s.line(1, "%s    %s shares    $62.50    $%s", name, s.Closing, s.Closing.Mul(decimal.NewFromFloat(62.5)).StringFixed(2))
+	s.Cash = [2]string{"0.00", "0.00"}
+	s.Facts = Row{"institution": "Example Plan Services", "account_type": "brokerage", "account_last4": "4821", "currency": "USD"}
+	s.Positions = []Row{{"symbol": symbol, "name": style.Company, "asset_kind": "equity", "quantity": s.Closing.String(), "opening": start.String()}}
 	return s
+}
+
+// release lists what a release brought, kept back and sold, on one line.
+func (s *Statement) release(page int, text string, r release) {
+	symbol := cmp.Or(s.Ticker, s.Company)
+	for _, part := range []struct {
+		name   string
+		shares int64
+	}{{s.Released, r.gross}, {s.Withheld, -r.withheld}, {s.Sold, -r.sold}} {
+		if part.shares == 0 {
+			continue
+		}
+		row := Row{"activity": "transfer", "symbol": symbol, "quantity": fmt.Sprint(part.shares), "reference": r.id, "description": part.name + " " + r.id}
+		if part.shares == -r.sold {
+			row["activity"], row["amount"] = "sell", money(r.sold*r.cents-515)
+		}
+		if r.kept > 0 {
+			row["posted_date"] = iso(r.posted)
+		}
+		s.row(page, text, r.vest, row)
+	}
 }
 
 // Document is the statement as a PDF whose text was read.
@@ -301,10 +322,12 @@ func (s *Statement) Answer(first, last int) string {
 	}
 	out := Row{"pages": pages, "rows": rows}
 	if first == 1 {
-		out["statement"] = Row{"institution": "Example Plan Services", "account_type": "brokerage", "account_last4": "4821", "currency": "USD",
-			"period_start": iso(s.Start), "period_end": iso(s.End), "page_count": len(s.Pages)}
-		out["statement_date"] = iso(s.End)
-		out["positions"] = []Row{{"symbol": s.Ticker, "name": s.Company, "asset_kind": "equity", "quantity": s.Closing.String(), "as_of": iso(s.End), "confidence": 0.98}}
+		s.Facts["period_start"], s.Facts["period_end"], s.Facts["page_count"] = iso(s.Start), iso(s.End), len(s.Pages)
+		for _, p := range s.Positions {
+			p["as_of"], p["confidence"] = iso(s.End), 0.98
+		}
+		out["statement"], out["statement_date"], out["positions"] = s.Facts, iso(s.End), s.Positions
+		out["summary"] = Row{"opening": s.Cash[0], "closing": s.Cash[1]}
 	}
 	text, _ := json.Marshal(out)
 	return string(text)

@@ -187,17 +187,3 @@ func equalPtr(t *testing.T, name string, got, want *decimal.Decimal) {
 		t.Errorf("%s = %s, want %s", name, got, want)
 	}
 }
-
-func TestStockPlanIdentity(t *testing.T) {
-	name := "Shareworks"
-	item := &model.PlaidItem{InstitutionName: &name}
-	if !knownStockPlanConnection(item) {
-		t.Fatal("Shareworks institution name must be a stock plan identity")
-	}
-	if knownStockPlanConnection(&model.PlaidItem{}) || knownStockPlanAccount(&model.PlaidItem{}, accountRef{InstitutionSlug: "fixture"}) {
-		t.Fatal("unrelated identity treated as stock plan")
-	}
-	if !knownStockPlanAccount(&model.PlaidItem{}, accountRef{InstitutionSlug: "shareworks"}) {
-		t.Fatal("Shareworks institution slug must identify a stock plan")
-	}
-}

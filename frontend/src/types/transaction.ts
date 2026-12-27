@@ -245,8 +245,6 @@ export type StatementMetadata = {
   balances?: Array<{ kind: string; amount: string; date?: string; page?: number }>
   credit_card?: { statement_balance?: string; minimum_payment?: string; due_date?: string }
   issues?: StatementIssue[]
-  // The activity tables of a stock plan statement, checked end to end.
-  share_tables?: Array<{ symbol: string; page?: number; opening: string; change: string; closing: string }>
   image_only_pages?: number[]
   extraction_method?: string
   target_host?: string
@@ -300,11 +298,14 @@ export type ImportResult = {
   reconciled?: boolean | null
   row_sum?: string
   doc_totals?: string[]
+  // Opening + changes against the closing of each asset of a statement with
+  // holdings. The cash has no name.
+  checks?: { asset: string; opening?: string; changes: string; closing?: string; state: 'matched' | 'different' | 'unchecked'; rows: number }[]
   // duplicate_of is set when byte-identical content was already committed into
   // this account (#376). Informational — row-level dedup still applies.
   duplicate_of?: PriorImport
   positions?: PositionPreview[]
-  // Securities named by an equity plan statement and the asset each is booked to.
+  // Securities that a statement names without a ticker, and the asset each is booked to.
   assets?: ImportAssetPreview[]
   account_assets?: AccountAssetChoice[]
   // Holdings the account has and a holdings file leaves out (#720).

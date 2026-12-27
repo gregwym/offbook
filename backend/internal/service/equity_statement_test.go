@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,30 +30,56 @@ type eqStatement struct {
 
 func eqSvcRow(cells ...string) string { return strings.Join(cells, "|") }
 
+// read lists the moves as rows, and the ends of the tables as the holding and
+// the cash of the statement.
 func (s *eqStatement) read(t *testing.T) *ingestion.Extraction {
 	t.Helper()
-	ext := &ingestion.Extraction{Source: "pdf", Statement: &ingestion.StatementMetadata{AccountType: "brokerage", Currency: "USD", PageCount: 1}}
-	var shares []ingestion.ShareLine
-	for i, line := range s.lines {
+	meta := &ingestion.StatementMetadata{AccountType: "brokerage", Currency: "USD", PageCount: 1}
+	ext := &ingestion.Extraction{Source: "pdf", Statement: meta}
+	for _, line := range s.lines {
 		f := strings.Split(line, "|")
-		day, err := time.Parse("02-Jan-2006", f[0])
+		at, err := time.Parse("02-Jan-2006", f[0])
 		if err != nil {
 			t.Fatal(err)
 		}
-		row := ingestion.NewRow(i+1, day.Format(time.DateOnly), f[3], f[1], 1)
-		row.Page = 1
+		day := at.Format(time.DateOnly)
+		label, _, _ := strings.Cut(f[4], " - ")
+		name, ticker, _ := strings.Cut(strings.TrimSuffix(label, ")"), " (")
+		symbol, security := ingestion.PrintedSecurity(cmp.Or(ticker, name), "equity")
 		activity, _, _ := strings.Cut(f[1], " ")
-		if strings.HasPrefix(f[1], "Release") {
-			_, id, _ := strings.Cut(f[1], "(")
-			row.Reference = strings.TrimSuffix(id, ")")
-		}
-		if l, ok := ingestion.NewShareLine(row, activity, "", f[2], f[3], ingestion.ShareFacts{Table: "activity", Security: f[4]}); ok {
-			shares = append(shares, l)
+		opening, closing := activity == "Opening", activity == "Closing"
+		if (opening || closing) && label == "Cash" {
+			if opening {
+				meta.Summary.Opening, meta.PeriodStart = f[3], day
+			} else {
+				meta.Summary.Closing, meta.PeriodEnd = f[3], day
+			}
 			continue
 		}
-		ext.Rows = append(ext.Rows, ingestion.WithActivity(row, activity, "", "", "", f[3], f[1]))
+		if opening || closing {
+			if meta.PeriodStart = cmp.Or(meta.PeriodStart, day); len(ext.Positions) == 0 {
+				p := ingestion.NewPosition(1, symbol, name, "equity", "0", "", "", day, at, 1)
+				p.Security, p.Opening = security, &decimal.Decimal{}
+				ext.Positions = append(ext.Positions, p)
+			}
+			p, units := &ext.Positions[0], decimal.RequireFromString(f[2])
+			if opening {
+				p.Opening = new(p.Opening.Add(units))
+			} else {
+				p.Quantity, p.AsOf, meta.PeriodEnd = p.Quantity.Add(units), at, day
+			}
+			continue
+		}
+		row := ingestion.NewRow(len(ext.Rows)+1, day, f[3], f[1], 1)
+		row.Page = 1
+		if f[2] == "" {
+			ext.Rows = append(ext.Rows, ingestion.WithActivity(row, activity, "", "", "", f[3], f[1]))
+			continue
+		}
+		row = ingestion.WithActivity(row, "transfer", symbol, "equity", f[2], "", f[1])
+		row.Security = security
+		ext.Rows = append(ext.Rows, row)
 	}
-	ext.MergeShares(shares)
 	if s.unvested != "" {
 		for _, p := range ext.Positions {
 			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: p.Symbol, Name: p.Name, VestedQuantity: p.Quantity, UnvestedQuantity: decimal.RequireFromString(s.unvested), AsOf: p.AsOf})
@@ -287,8 +314,9 @@ func TestEquityStatementCompanyNameIsNotATicker(t *testing.T) {
 		{"North Energy - NYSE", "North Energy Holdings", service.ImportAssetPreview{Source: "NORTH-ENERGY", Symbol: "", Name: "North Energy", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 		{"North Energy (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Energy", AssetStatus: service.AssetExisting, InAccount: true}},
 		{"North Telecom (NE) - NYSE", "NE", service.ImportAssetPreview{Source: "NE", Symbol: "NE", Name: "North Telecom", AssetStatus: service.AssetExisting, InAccount: true}},
-		// One word can be the ticker NORTH or the company North Inc.
-		{"North - NYSE", "North Inc.", service.ImportAssetPreview{Source: "NORTH", Symbol: "NORTH", Name: "North", AssetStatus: service.AssetExisting, InAccount: true, NeedsConfirmation: true}},
+		// The company North is not the ticker NORTH either.
+		{"North - NYSE", "North Inc.", service.ImportAssetPreview{Source: "NORTH", Symbol: "NE", Name: "North", AssetStatus: service.AssetExisting, InAccount: true}},
+		{"North - NYSE", "NE", service.ImportAssetPreview{Source: "NORTH", Symbol: "", Name: "North", AssetStatus: service.AssetNew, NeedsConfirmation: true}},
 	} {
 		t.Run(tc.label+" held as "+tc.heldName, func(t *testing.T) {
 			svc, uid, aid, g, neID := newEquityImportSvc(t)
@@ -1418,4 +1446,50 @@ func eqTotalsStatement(opening int64, plans ...[]eqMove) *eqStatement {
 type eqMove struct {
 	day, name string
 	shares    int64
+}
+
+// A period that closes with other units than the bank reported later corrects
+// no opening by itself. Holdings that are printed by name only are of the
+// account when it has one of that name.
+func TestStatementThatTheLedgerDoesNotExplain(t *testing.T) {
+	svc, uid, aid, g, acmeID := newEquityImportSvc(t)
+	if err := g.Model(&model.Asset{}).Where("id = ?", acmeID).Update("display_name", "Acme Holdings Inc.").Error; err != nil {
+		t.Fatal(err)
+	}
+	// The bank's first snapshot is what the ledger opens with.
+	snapshot := &model.AccountBalanceObservation{UserID: uid, AccountID: aid, AssetID: acmeID, AsOf: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ObservedQuantity: decimal.NewFromInt(145), Source: "plaid"}
+	if err := g.Create(snapshot).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND asset_id = ?", aid, acmeID).Update("caused_by_observation_id", snapshot.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	statement := &eqStatement{lines: []string{
+		eqSvcRow("01-Jan-2025", "Opening Value", "0", "0.00", "ACME - NYSE"),
+		eqSvcRow("15-Jul-2025", "Release (RB12345678)", "30", "", "ACME - NYSE"),
+		eqSvcRow("30-Sep-2025", "Closing Value", "30", "0.00", "ACME - NYSE"),
+	}}
+	doc := eqSvcDoc(t, statement, "unexplained")
+	at := time.Date(2025, 9, 30, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{"Acme Holdings", "Unknown Holdings"} {
+		symbol, security := ingestion.PrintedSecurity(name, "equity")
+		p := ingestion.NewPosition(2, symbol, name, "equity", "30", "", "", "", at, 1)
+		p.Security = security
+		doc.ext.Positions = append(doc.ext.Positions, p)
+	}
+	view := eqSvcJob(t, svc, uid, aid, doc, false)
+	// The account holds 145 later. The opening gives up the 30, as it does for
+	// a statement that prints no opening.
+	if row := view.Preview.Rows[0]; row.Status != service.ImportNew || !row.Early || view.Preview.ReviewCount != 0 || len(view.Preview.Assets) != 0 {
+		t.Errorf("row = %+v, assets %+v", row, view.Preview.Assets)
+	}
+	if got := view.Preview.Positions; got[1].Symbol != "ACME" || got[1].Error != "" || !strings.Contains(got[2].Error, "prints no ticker for Unknown Holdings") {
+		t.Errorf("holdings = %+v", got)
+	}
+	if _, err := svc.Reviewing(service.ImportReview{Version: view.Preview.Version}).CommitJob(context.Background(), uid, view.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := eqSvcFold(t, g, uid, aid, acmeID); !got.Equal(decimal.NewFromInt(145)) {
+		t.Errorf("ACME = %s, want 145", got)
+	}
 }

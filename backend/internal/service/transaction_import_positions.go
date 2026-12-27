@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -118,19 +119,18 @@ type AccountAssetChoice struct {
 	Name   string `json:"name,omitempty"`
 }
 
-// matchHeldAssets lists the holdings that a printed security can be. A printed
-// ticker is only that ticker. A label without one can be a ticker or a name.
+// matchHeldAssets lists the holdings that a security printed by name can be.
 func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
-	named := symbol == ingestion.SymbolFromName(name)
 	key := ingestion.AssetNameKey(name)
 	var out []model.Asset
 	for _, a := range held {
-		if a.Kind != model.AssetKindEquity {
+		if a.Kind == model.AssetKindCrypto {
 			continue
 		}
 		display := value(a.DisplayName)
-		sameName := named && key != "" && !strings.EqualFold(display, a.Symbol) && ingestion.AssetNameKey(display) == key
-		if strings.EqualFold(a.Symbol, symbol) || sameName {
+		sameName := key != "" && !strings.EqualFold(display, a.Symbol) && ingestion.AssetNameKey(display) == key
+		// One word in capitals can be the ticker itself.
+		if a.Symbol == symbol && name == symbol || sameName {
 			out = append(out, a)
 		}
 	}
@@ -160,7 +160,7 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 	for _, e := range b.Links {
 		// A dividend names the security too, but it is cash and has no symbol.
 		if e.Source != source || e.TransactionID == nil || e.Original.Symbol == "" || e.BookedDate != row.Date.Format(time.DateOnly) || !e.Amount.Equal(row.Amount) ||
-			!strings.Contains(strings.ToUpper(e.Original.Description), strings.ToUpper(name)) {
+			!strings.Contains(strings.ToUpper(e.Original.Security+" "+e.Original.Description), strings.ToUpper(name)) {
 			continue
 		}
 		if t := b.row(*e.TransactionID); t != nil {
@@ -170,24 +170,29 @@ func (b accountBook) bookedAsset(source, key, name string, row ingestion.ParsedR
 	return 0
 }
 
-// statementSecurities are the securities that a statement names without a
-// ticker, so the account decides which asset they are.
+// statementSecurities are the securities that rows name without a ticker.
 func statementSecurities(ext *ingestion.Extraction) []ingestion.ParsedPosition {
 	var out []ingestion.ParsedPosition
 	for _, r := range ext.Rows {
 		if r.Security != "" && !slices.ContainsFunc(out, func(p ingestion.ParsedPosition) bool { return p.Symbol == r.Symbol }) {
-			out = append(out, ingestion.ParsedPosition{Symbol: r.Symbol, Name: r.Security, AssetKind: model.AssetKindEquity})
+			out = append(out, ingestion.ParsedPosition{Symbol: r.Symbol, Name: r.Security, AssetKind: cmp.Or(r.AssetKind, model.AssetKindEquity)})
 		}
 	}
 	return out
 }
 
-// resolveStatementAssets gives every security that an equity plan statement
-// names one asset, for its new rows and its holding alike. In order: what the
+// namesSecurities reports whether a statement leaves out the ticker of a
+// security, so the account decides which asset it is.
+func namesSecurities(ext *ingestion.Extraction) bool {
+	return slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Security != "" }) ||
+		slices.ContainsFunc(ext.Positions, func(p ingestion.ParsedPosition) bool { return p.Security != "" })
+}
+
+// resolveStatementAssets gives every security that a statement prints only by
+// name one asset, for its new rows and its holding alike. In order: what the
 // entries that this statement repeats are booked to, the owner's choice, the
-// one holding it matches, the ticker it prints. Without any of these the import
-// waits for the owner to give the ticker. A repeated row always stays with its
-// own entry.
+// one holding it matches. Without any of these the import waits for the owner
+// to give the ticker. A repeated row always stays with its own entry.
 func (s *TransactionService) resolveStatementAssets(ctx context.Context, account *model.Account, ext *ingestion.Extraction, b accountBook) (*ingestion.Extraction, []ImportAssetPreview, []AccountAssetChoice, error) {
 	held, err := s.accountHeldAssets(ctx, account)
 	if err != nil {
@@ -241,10 +246,12 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			if len(matches) == 1 {
 				asset = &matches[0]
 			} else {
-				printed := view.Source != ingestion.SymbolFromName(p.Name)
-				view.NeedsConfirmation = chosen == "" && (!printed || len(matches) > 1)
-				if asset, err = s.resolveAsset(ctx, p.Symbol, p.AssetKind); err != nil {
-					return nil, nil, nil, err
+				view.NeedsConfirmation = chosen == ""
+				// A name is no ticker to look up or to suggest.
+				if chosen != "" || p.Name == p.Symbol {
+					if asset, err = s.resolveAsset(ctx, p.Symbol, p.AssetKind); err != nil {
+						return nil, nil, nil, err
+					}
 				}
 			}
 		}
@@ -255,8 +262,8 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			view.InAccount = slices.ContainsFunc(held, func(a model.Asset) bool { return a.ID == asset.ID })
 		}
 		view.Symbol = t.symbol
-		if view.NeedsConfirmation && len(strings.Fields(p.Name)) > 1 {
-			view.Symbol = "" // several words are no ticker to suggest
+		if view.NeedsConfirmation && p.Name != view.Source {
+			view.Symbol = ""
 		}
 		targets[view.Source] = t
 		previews = append(previews, view)
@@ -267,8 +274,17 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 		}
 	}
 	for i := range out.Positions {
-		if t, ok := targets[out.Positions[i].Symbol]; ok {
-			out.Positions[i].Symbol, out.Positions[i].AssetKind = t.symbol, t.kind
+		p := &out.Positions[i]
+		if p.Security == "" {
+			continue
+		}
+		t, ok := targets[p.Symbol]
+		if matches := matchHeldAssets(held, p.Symbol, p.Security); !ok && len(matches) == 1 {
+			t, ok = target{matches[0].Symbol, matches[0].Kind}, true
+			targets[p.Symbol] = t
+		}
+		if ok {
+			p.Symbol, p.AssetKind, p.Security = t.symbol, t.kind, ""
 		}
 	}
 	out.Vesting = slices.Clone(ext.Vesting)
@@ -407,7 +423,10 @@ func (s *TransactionService) readPosition(ctx context.Context, account *model.Ac
 		Quantity: p.Quantity, Price: p.Price, Value: p.Value, AsOf: p.AsOf,
 		Confidence: p.Confidence, Error: p.Err,
 	}
-	if !p.Valid() {
+	if p.Security != "" {
+		pv.Error = fmt.Sprintf("The statement prints no ticker for %s, and no holding of this account has that name", p.Security)
+	}
+	if pv.Error != "" {
 		return nil, pv, nil
 	}
 	var asset *model.Asset

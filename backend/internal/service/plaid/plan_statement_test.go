@@ -16,40 +16,63 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil/planstatement"
 )
 
-// planBook is an account at a bank that holds what the statement closes with,
-// and reports the last release days as totals before tax.
+// planBook is an account at a bank that holds what the statement closes with.
 type planBook struct {
 	*shareBook
 	statement *planstatement.Statement
 	extractor *ai.OpenAIExtractor
 	reported  []map[string]any
-	now       time.Time
+	closing   map[int64]string // by asset
+	// soldOut left the account before the bank first reported it, so the ledger
+	// has no opening of it that the statement can correct.
+	soldOut string
+	now     time.Time
 }
 
-func newPlanBook(t *testing.T, style planstatement.Style, ticker string, bankFirst bool) *planBook {
+// newPlanBook opens the account. The bank has a ticker for each holding of the
+// statement, and reports shares that arrived as one movement of each day.
+func newPlanBook(t *testing.T, s *planstatement.Statement, bankFirst bool, tickers ...string) *planBook {
 	t.Helper()
-	s := planstatement.New(style)
-	b := &planBook{statement: s, now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
+	b := &planBook{statement: s, now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC), closing: map[int64]string{}}
 	server := httptest.NewServer(&planstatement.Model{Statement: s})
 	t.Cleanup(server.Close)
 	b.extractor = ai.NewOpenAIExtractor(ai.OpenAIConfig{BaseURL: server.URL}, "invented", nil, true)
-	security := portfolioSecurity("st-stock", ticker, "equity")
-	security["name"] = style.Company
-	held := portfolioHolding("sharetotal-account", "st-stock", 0, 60, 0)
-	held["quantity"] = json.Number(s.Closing.String())
-	held["institution_value"] = json.Number(s.Closing.Mul(decimal.NewFromInt(60)).String())
+	var securities, holdings []map[string]any
+	hold := func(id, symbol, kind, name, quantity string) {
+		security := portfolioSecurity(id, symbol, kind)
+		security["name"] = name
+		held := portfolioHolding("sharetotal-account", id, 0, 1, 0)
+		held["quantity"], held["institution_value"] = json.Number(quantity), json.Number(quantity)
+		securities, holdings = append(securities, security), append(holdings, held)
+	}
+	for i, p := range s.Positions {
+		kind := p["asset_kind"].(string)
+		if kind == "fund" {
+			kind = "mutual fund"
+		}
+		hold(fmt.Sprintf("st-%d", i), tickers[i], kind, p["name"].(string), p["quantity"].(string))
+	}
+	hold("st-cash", "USD", "cash", "US dollar", s.Cash[1])
 	for i, d := range s.Bank {
 		b.reported = append(b.reported, map[string]any{
-			"investment_transaction_id": fmt.Sprintf("bank-%d", i), "account_id": "sharetotal-account", "security_id": "st-stock",
+			"investment_transaction_id": fmt.Sprintf("bank-%d", i), "account_id": "sharetotal-account", "security_id": "st-0",
 			"date": d.Day.Format(time.DateOnly), "name": "Distribution", "type": "transfer", "subtype": "transfer",
 			"quantity": d.Shares, "amount": 0, "price": 0, "fees": 0, "iso_currency_code": "USD",
 		})
 	}
+	var first []map[string]any
 	if bankFirst {
-		b.shareBook = newShareBookOf(t, b.now, security, held, b.reported...)
-	} else {
-		b.shareBook = newShareBookOf(t, b.now, security, held)
+		first = b.reported
 	}
+	b.shareBook = newShareBookOf(t, b.now, securities, holdings, first...)
+	for i, p := range s.Positions {
+		if p["quantity"] == "0" {
+			b.soldOut = tickers[i]
+			continue
+		}
+		b.closing[assetID(t, b.db, tickers[i])] = p["quantity"].(string)
+	}
+	b.closing[assetID(t, b.db, "USD")] = s.Cash[1]
 	return b
 }
 
@@ -92,6 +115,9 @@ func (b *planBook) asks(p *service.ImportResult) {
 		}
 	}
 	for _, h := range p.Positions {
+		if h.Symbol == b.soldOut && h.Effect != nil && h.Effect.Kind == "pending" {
+			continue // a difference for the owner, as before
+		}
 		if h.Error != "" || h.Effect == nil || h.Effect.Kind != "" {
 			b.t.Errorf("holding %s %s: error %q, effect %+v, changes %+v", h.Symbol, h.Quantity, h.Error, h.Effect, p.Changes)
 		}
@@ -120,13 +146,14 @@ func (b *planBook) sync() {
 // settled checks that the account agrees with the statement and the bank.
 func (b *planBook) settled(when string) {
 	b.t.Helper()
-	stock := b.stock.ID
-	fold, err := b.transactions.FoldQuantity(b.t.Context(), b.uid, b.account.ID, stock)
-	if err != nil || !fold.Equal(b.statement.Closing) {
-		b.t.Errorf("%s: shares = %s, err %v, want %s", when, fold, err, b.statement.Closing)
+	for asset, want := range b.closing {
+		fold, err := b.transactions.FoldQuantity(b.t.Context(), b.uid, b.account.ID, asset)
+		if err != nil || !fold.Equal(decimal.RequireFromString(want)) {
+			b.t.Errorf("%s: asset %d = %s, err %v, want %s", when, asset, fold, err, want)
+		}
 	}
 	for asset, d := range reconciliationDifferences(b.t, b.db, b.uid, b.account.ID) {
-		if !d.IsZero() {
+		if _, held := b.closing[asset]; held && !d.IsZero() {
 			b.t.Errorf("%s: asset %d differs by %s", when, asset, d)
 		}
 	}
@@ -134,26 +161,50 @@ func (b *planBook) settled(when string) {
 	if err := b.db.Model(&model.SourceRecord{}).Where("account_id = ? AND current AND outcome = ?", b.account.ID, model.SourceReview).Count(&waiting).Error; err != nil || waiting > 0 {
 		b.t.Errorf("%s: %d records wait for an answer, err %v", when, waiting, err)
 	}
-	// What a release day sold at once leaves nothing.
-	for _, day := range b.statement.Bank[1:] {
-		var left decimal.Decimal
-		if err := b.db.Raw("SELECT COALESCE(SUM(amount),0) FROM transactions WHERE account_id=? AND asset_id=? AND deleted_at IS NULL AND transaction_date=?::date", b.account.ID, stock, day.Day).Scan(&left).Error; err != nil || !left.IsZero() {
-			b.t.Errorf("%s: %s leaves %s shares, err %v", when, day.Day.Format(time.DateOnly), left, err)
+}
+
+// twinGrants is a day on which two grants released 10 shares each and kept 2
+// back for tax. The 8 that the second left were sold at once and paid out.
+func twinGrants(bank int64) *planstatement.Statement {
+	day := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+	row := func(kind, quantity, text string) planstatement.Row {
+		r := planstatement.Row{"page": 1, "date": day.Format(time.DateOnly), "activity": kind, "symbol": "TWNG", "quantity": quantity, "description": text, "source_text": text, "confidence": 0.98}
+		if kind == "sell" {
+			r["amount"] = "80.00"
 		}
+		return r
+	}
+	return &planstatement.Statement{
+		Style: planstatement.Style{Company: "Twin Grant Labs"},
+		Start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC),
+		Pages: [][]string{{"Released 10", "Withheld (2)", "Released 10", "Withheld (2)", "Sold (8)", "Paid out $80.00"}},
+		Rows: map[int][]planstatement.Row{1: {
+			row("transfer", "10", "Released 10"), row("transfer", "-2", "Withheld (2)"),
+			row("transfer", "10", "Released 10"), row("transfer", "-2", "Withheld (2)"), row("sell", "-8", "Sold (8)"),
+			{"page": 1, "date": day.Format(time.DateOnly), "activity": "withdrawal", "amount": "-80.00", "description": "Paid out", "source_text": "Paid out $80.00", "confidence": 0.98},
+		}},
+		Positions: []planstatement.Row{{"symbol": "TWNG", "name": "Twin Grant Labs", "asset_kind": "equity", "quantity": "8", "opening": "0"}},
+		Facts:     planstatement.Row{"account_type": "brokerage", "currency": "USD"},
+		Cash:      [2]string{"0.00", "0.00"},
+		Bank:      []planstatement.Bank{{Day: day, Shares: bank}},
 	}
 }
 
-func TestPlanStatementMeetsTheBank(t *testing.T) {
+func TestStatementMeetsTheBank(t *testing.T) {
 	for _, tc := range []struct {
-		style  planstatement.Style
-		ticker string // at the bank
+		name      string
+		statement func() *planstatement.Statement
+		tickers   []string // at the bank
 	}{
-		{planstatement.Northwind, "NWRB"},
-		{planstatement.Halden, "HLDN"}, // the statement prints only the name
+		{"a stock plan", func() *planstatement.Statement { return planstatement.New(planstatement.Northwind) }, []string{"NWRB"}},
+		{"a stock plan that prints only the name", func() *planstatement.Statement { return planstatement.New(planstatement.Halden) }, []string{"HLDN"}},
+		{"a brokerage account", planstatement.Brokerage, []string{"ALDG", "MPLX", "CDRW", "BRKN", "BIRC"}},
+		{"two grants alike, reported before tax", func() *planstatement.Statement { return twinGrants(20) }, []string{"TWNG"}},
+		{"two grants alike, reported after tax", func() *planstatement.Statement { return twinGrants(16) }, []string{"TWNG"}},
 	} {
 		for _, bankFirst := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, bank first %t", tc.style.Company, bankFirst), func(t *testing.T) {
-				b := newPlanBook(t, tc.style, tc.ticker, bankFirst)
+			t.Run(fmt.Sprintf("%s, bank first %t", tc.name, bankFirst), func(t *testing.T) {
+				b := newPlanBook(t, tc.statement(), bankFirst, tc.tickers...)
 				before := b.state()
 				view, err := b.read(false)
 				if err != nil {

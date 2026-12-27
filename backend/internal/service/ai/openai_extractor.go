@@ -127,9 +127,6 @@ func (e *OpenAIExtractor) ask(ctx context.Context, doc ingestion.Document, part 
 				return nil, ingestion.ErrUnsupportedMediaType
 			}
 			for i, img := range doc.PageImages {
-				if !part.needs(i + 1) {
-					continue
-				}
 				text := ""
 				if doc.PDF != nil && i < len(doc.PDF.Pages) {
 					text = strings.TrimSpace(doc.PDF.Pages[i].Text)

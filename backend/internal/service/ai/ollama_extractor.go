@@ -102,8 +102,6 @@ func ollamaExtractSchema() map[string]any {
 						"balance_after": str,
 						"activity":      str, "symbol": str, "asset_kind": str, "quantity": str,
 						"currency": str, "reference": str,
-						"table": str, "security": str, "released": str, "withheld": str, "sold": str, "kept": str,
-						"proceeds": str, "fees": str, "paid_out": str,
 					},
 					"required": []string{"date", "amount", "description", "confidence", "page", "source_text", "source_locator"},
 				},
@@ -131,7 +129,7 @@ func ollamaExtractSchema() map[string]any {
 					"type": "object",
 					"properties": map[string]any{
 						"symbol": str, "name": str, "asset_kind": str, "quantity": str,
-						"price": str, "value": str, "as_of": str, "unvested": str, "confidence": num,
+						"price": str, "value": str, "as_of": str, "opening": str, "unvested": str, "confidence": num,
 					},
 				},
 			},
@@ -164,9 +162,6 @@ func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, part 
 		var b strings.Builder
 		b.WriteString(user)
 		for i, img := range doc.PageImages {
-			if !part.needs(i + 1) {
-				continue
-			}
 			_, _ = fmt.Fprintf(&b, "\n\n--- Page %d image ---\n", i+1)
 			if doc.PDF != nil && i < len(doc.PDF.Pages) {
 				if text := strings.TrimSpace(doc.PDF.Pages[i].Text); text != "" {

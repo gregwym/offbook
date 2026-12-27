@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -14,39 +15,14 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// inCashTable: the row is a line of a table that lists the cash of a stock plan
-// account.
-func (r extractedRow) inCashTable() bool {
-	return strings.EqualFold(strings.TrimSpace(r.Table), "activity") && strings.TrimSpace(r.Quantity) == "" && strings.TrimSpace(r.Amount) != ""
-}
-
-// cashEnds reports whether the table of cash prints its opening and closing.
-func cashEnds(rows []extractedRow) bool {
-	prints := func(end string) bool {
-		return slices.ContainsFunc(rows, func(r extractedRow) bool {
-			return r.inCashTable() && !ingestion.NamesSecurity(r.Security) && strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Activity)), end)
-		})
-	}
-	return prints("opening") && prints("closing")
-}
-
 // buildExtraction converts model JSON into the neutral, deterministically
 // re-validated extraction. When local PDF facts or structured page metadata
 // are present it also runs source checks and lists what they noticed.
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
-	var shares []ingestion.ShareLine
-	for i := range parsed.Rows {
-		// A stock table prints 0 shares next to money that moves none.
-		if r := &parsed.Rows[i]; r.Table != "" && strings.Trim(r.Quantity, "0. ") == "" && strings.Trim(r.Amount, "-0. ") != "" && !ingestion.TableEnd(r.Activity) {
-			r.Quantity = ""
-		}
-	}
-	cashTable := slices.ContainsFunc(parsed.Rows, extractedRow.inCashTable)
-	proved := cashEnds(parsed.Rows)
-	inTable := map[int]bool{} // by line
-	for _, r := range parsed.Rows {
-		row := ingestion.NewRow(len(ext.Rows)+1, r.Date, r.Amount, r.Description, r.Confidence)
+	readPositions(ext, parsed)
+	for i, r := range parsed.Rows {
+		row := ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence)
 		row.Reference = r.Reference
 		row.Currency = r.Currency
 		row.Raw = []string{r.Date, r.Description, r.Amount, r.Symbol, r.Quantity, r.Activity, r.Reference, r.Currency, r.AssetKind}
@@ -60,27 +36,28 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 				row.PostedDate = t
 			}
 		}
-		if line, ok := ingestion.NewShareLine(row, r.Activity, r.Symbol, r.Quantity, r.Amount, r.ShareFacts); ok {
-			shares = append(shares, line)
-			continue
+		symbol, name := ingestion.PrintedSecurity(r.Symbol, r.AssetKind)
+		if name != "" && strings.TrimSpace(r.Quantity) == "" {
+			// Money of a security is cash. Its name belongs in the description.
+			symbol = ""
+			if !strings.Contains(strings.ToLower(r.Description), strings.ToLower(name)) {
+				r.Description = strings.TrimSpace(r.Description + " " + name)
+				row.Description = r.Description
+			}
 		}
-		if cashTable && r.Table != "" && !r.inCashTable() {
-			continue // it only explains money that the cash table lists
+		if held := heldAs(ext.Positions, symbol, name); held != nil {
+			symbol, name = held.Symbol, held.Security
+			if strings.TrimSpace(r.AssetKind) == "" {
+				r.AssetKind = held.AssetKind
+			}
 		}
-		inTable[row.Line] = r.inCashTable()
-		ext.Rows = append(ext.Rows, ingestion.WithActivity(row, r.Activity, r.Symbol, r.AssetKind, r.Quantity, r.Amount, r.Description))
+		row = ingestion.WithActivity(row, r.Activity, symbol, r.AssetKind, r.Quantity, r.Amount, r.Description)
+		if row.Symbol != "" {
+			row.Security = name
+		}
+		ext.Rows = append(ext.Rows, row)
 	}
-	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
-	for i, p := range parsed.Positions {
-		if len(shares) > 0 && strings.TrimSpace(p.Symbol) == "" {
-			p.Symbol = ingestion.SymbolFromName(p.Name)
-		}
-		held := ingestion.NewPosition(i+1, p.Symbol, p.Name, p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence)
-		ext.Positions = append(ext.Positions, held)
-		if units, err := decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(p.Unvested), ",", "")); err == nil && held.Valid() && !units.IsNegative() {
-			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: held.Symbol, Name: held.Name, VestedQuantity: held.Quantity, UnvestedQuantity: units, AsOf: held.AsOf})
-		}
-	}
+	dropSharedReferences(ext.Rows)
 	if bal, at, ok := ingestion.ParseClosingBalance(parsed.ClosingBalance, parsed.StatementDate); ok {
 		ext.ClosingBalance, ext.ClosingBalanceAt = &bal, &at
 	}
@@ -88,7 +65,6 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	track := doc.PDF != nil || method != "" || len(parsed.Pages) > 0 || len(parsed.Balances) > 0 ||
 		parsed.Statement.Institution != "" || parsed.Statement.AccountLastFour != "" || parsed.Summary.Closing != ""
 	if !track {
-		ext.MergeShares(shares)
 		return ext, nil
 	}
 
@@ -172,7 +148,16 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			continue
 		}
 		if !p.Complete {
-			addIssue("incomplete", fmt.Sprintf("Page %d could not be read completely.", page), page)
+			rows, skipped := 0, 0
+			for _, r := range ext.Rows {
+				if r.Page == page || r.Page == 0 && pageCount == 1 {
+					rows++
+					if !r.Valid() {
+						skipped++
+					}
+				}
+			}
+			addIssue("incomplete", fmt.Sprintf("Page %d could not be read completely: %d of its rows were read and %d skipped.", page, rows-skipped, skipped), page)
 		}
 	}
 	meta.ProcessedPages = len(reported)
@@ -180,63 +165,13 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	sortPages(meta.Pages)
 
 	// Every row needs a source page.
-	read := make([]*ingestion.ParsedRow, 0, len(parsed.Rows))
 	for i := range ext.Rows {
-		read = append(read, &ext.Rows[i])
-	}
-	for i := range shares {
-		read = append(read, &shares[i].Row)
-	}
-	for _, r := range read {
+		r := &ext.Rows[i]
 		if r.Page == 0 && pageCount == 1 {
 			r.Page = 1
 		}
 		if r.Page < 1 || r.Page > pageCount {
 			addIssue("missing_source_page", fmt.Sprintf("Line %d has no valid source page.", r.Line), r.Page)
-		}
-	}
-
-	// On pages with readable text, match each row's date, amount and
-	// description to its own source line. Occupancy prevents one line from being
-	// reused for several rows while still allowing genuinely repeated same-day
-	// same-amount lines. A stock plan's cash table needs none of this when it
-	// prints its opening and closing: those prove every line and its sign.
-	for page := 1; page <= pageCount; page++ {
-		if doc.PDF == nil || page > len(doc.PDF.Pages) {
-			continue
-		}
-		pg := doc.PDF.Pages[page-1]
-		if strings.TrimSpace(pg.Text) == "" {
-			continue
-		}
-		lines := pageSourceLines(pg)
-		occupied := make([]bool, len(lines))
-		for i := range ext.Rows {
-			r := &ext.Rows[i]
-			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" || proved && inTable[r.Line] {
-				continue
-			}
-			checkRowAgainstLines(r, lines, occupied, meta.AccountType, addIssue)
-		}
-	}
-
-	// Verify the row count each page declares against what was actually
-	// extracted for that page.
-	actualRows := map[int]int{}
-	for _, r := range parsed.Rows {
-		page := r.Page
-		if page == 0 && pageCount == 1 {
-			page = 1
-		}
-		actualRows[page]++
-	}
-	for _, p := range meta.Pages {
-		actual := actualRows[p.Page]
-		if p.Rows > 0 || actual > 0 || p.Kind == "transactions" {
-			if p.Rows != actual {
-				addIssue("row_count_mismatch",
-					fmt.Sprintf("Page %d reports %d rows, but %d were extracted.", p.Page, p.Rows, actual), p.Page)
-			}
 		}
 	}
 
@@ -253,10 +188,119 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 	ext.Statement = meta
-	ext.MergeShares(shares)
+
+	// On pages with readable text, match each row's date, amount and
+	// description to its own source line. Occupancy prevents one line from being
+	// reused for several rows while still allowing genuinely repeated same-day
+	// same-amount lines. A brokerage prints one event in several places, so there
+	// the cash from its opening to its closing proves the lines instead.
+	proven := slices.ContainsFunc(ingestion.CheckAssets(ext), func(c ingestion.AssetCheck) bool {
+		return c.Asset == "" && c.State == ingestion.AssetMatched
+	})
+	for page := 1; page <= pageCount && !proven; page++ {
+		if doc.PDF == nil || page > len(doc.PDF.Pages) {
+			continue
+		}
+		pg := doc.PDF.Pages[page-1]
+		if strings.TrimSpace(pg.Text) == "" {
+			continue
+		}
+		lines := pageSourceLines(pg)
+		occupied := make([]bool, len(lines))
+		for i := range ext.Rows {
+			r := &ext.Rows[i]
+			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
+				continue
+			}
+			checkRowAgainstLines(r, lines, occupied, meta.AccountType, addIssue)
+		}
+	}
+
+	// Verify the row count each page declares against what was actually
+	// extracted for that page.
+	actualRows := map[int]int{}
+	for _, r := range ext.Rows {
+		actualRows[r.Page]++
+	}
+	for _, p := range meta.Pages {
+		actual := actualRows[p.Page]
+		if p.Rows > 0 || actual > 0 || p.Kind == "transactions" {
+			if p.Rows != actual {
+				addIssue("row_count_mismatch",
+					fmt.Sprintf("Page %d reports %d rows, but %d were extracted.", p.Page, p.Rows, actual), p.Page)
+			}
+		}
+	}
+
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
+}
+
+// readPositions reads the holdings, and what the statement says is not vested.
+func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) {
+	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
+	units := func(printed string) *decimal.Decimal {
+		d, err := decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(printed), ",", ""))
+		if err != nil || d.IsNegative() {
+			return nil
+		}
+		return &d
+	}
+	for i, p := range parsed.Positions {
+		symbol, name := ingestion.PrintedSecurity(p.Symbol, p.AssetKind)
+		if symbol == "" {
+			symbol, name = ingestion.SymbolFromName(p.Name), strings.TrimSpace(p.Name)
+		}
+		held := ingestion.NewPosition(i+1, symbol, cmp.Or(p.Name, name), p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence)
+		held.Security, held.Opening = name, units(p.Opening)
+		ext.Positions = append(ext.Positions, held)
+		if unvested := units(p.Unvested); unvested != nil && held.Valid() {
+			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: held.Symbol, Name: held.Name, VestedQuantity: held.Quantity, UnvestedQuantity: *unvested, AsOf: held.AsOf})
+		}
+	}
+}
+
+// heldAs finds the holding of the same statement that a row is about: by its
+// ticker, or by the name that the row prints without one.
+func heldAs(positions []ingestion.ParsedPosition, symbol, name string) *ingestion.ParsedPosition {
+	var found *ingestion.ParsedPosition
+	for i := range positions {
+		p := &positions[i]
+		same := symbol != "" && strings.EqualFold(p.Symbol, symbol)
+		if name != "" && symbol != "" {
+			same = same || ingestion.AssetNameKey(p.Name) == ingestion.AssetNameKey(name)
+		}
+		if !same {
+			continue
+		}
+		if found != nil && found.Symbol != p.Symbol {
+			return nil
+		}
+		found = p
+	}
+	return found
+}
+
+// dropSharedReferences leaves a reference only where it can identify an entry.
+// A grant number, or the number of an event with several rows, does not.
+func dropSharedReferences(rows []ingestion.ParsedRow) {
+	content := func(r ingestion.ParsedRow) string {
+		return fmt.Sprint(r.Date, r.Symbol, r.Amount, r.Cash)
+	}
+	first, shared := map[string]string{}, map[string]bool{}
+	for _, r := range rows {
+		if printed, seen := first[r.Reference]; !seen {
+			first[r.Reference] = content(r)
+		} else if printed != content(r) {
+			shared[r.Reference] = true
+		}
+	}
+	for i := range rows {
+		if shared[rows[i].Reference] {
+			rows[i].Reference = ""
+		}
+	}
 }
 
 func pageSourceLines(pg ingestion.PDFPage) []string {

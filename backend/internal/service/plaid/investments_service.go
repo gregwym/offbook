@@ -187,22 +187,6 @@ type holdingsImport struct {
 	recordStatus bool
 }
 
-func knownStockPlanConnection(item *model.PlaidItem) bool {
-	if item == nil {
-		return false
-	}
-	for _, value := range []*string{item.InstitutionName, item.InstitutionID} {
-		if value != nil && strings.Contains(strings.ToLower(*value), "shareworks") {
-			return true
-		}
-	}
-	return false
-}
-
-func knownStockPlanAccount(item *model.PlaidItem, ref accountRef) bool {
-	return knownStockPlanConnection(item) || strings.Contains(strings.ToLower(ref.InstitutionSlug), "shareworks")
-}
-
 func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, connection itemAccounts) (HoldingsReconcileResult, error) {
 	snapshot, userID, asOf := h.snapshot, item.UserID, h.asOf
 	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
@@ -218,25 +202,9 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	cashAliases := make(map[string]int64)
 	var assetConflict bool
 
-	// Resolve the accounts first so stock plan identity is known before rows
-	// are grouped; the same connection may also hold an ordinary brokerage.
-	for _, h := range snapshot.Holdings {
-		if _, ok := accountIDCache[h.PlaidAccountID]; !ok {
-			if ref, err := resolveAccount(ctx, tx, item, h.PlaidAccountID, accountIDCache); err == nil && ref.ID != 0 {
-				accountIDCache[h.PlaidAccountID] = ref
-			}
-		}
-	}
-	for id := range snapshot.PortfolioBalances {
-		if _, ok := accountIDCache[id]; !ok {
-			if ref, err := resolveAccount(ctx, tx, item, id, accountIDCache); err == nil && ref.ID != 0 {
-				accountIDCache[id] = ref
-			}
-		}
-	}
 	for i := range snapshot.Holdings {
 		h := &snapshot.Holdings[i]
-		if snapshot.StockPlanAccounts[h.PlaidAccountID] || knownStockPlanAccount(item, accountIDCache[h.PlaidAccountID]) {
+		if snapshot.StockPlanAccounts[h.PlaidAccountID] {
 			h.StockPlanAccount = true
 		}
 	}

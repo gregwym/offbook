@@ -49,18 +49,14 @@ function escapePDF(text) {
   return String(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
 }
 
-// equityStatementReading is the answer of an AI that lists every line.
+// equityStatementReading is the answer of an AI that lists every event once.
 export function equityStatementReading(stock = 'ACME', outstanding = '15', closing = '35.000000', releases = [30]) {
-  const day = (text) => new Date(`${text} UTC`).toISOString().slice(0, 10)
-  const kinds = { Opening: 'opening', Closing: 'closing', Release: 'release' }
-  let security = ''
   const rows = []
   for (const cells of lines(stock, outstanding, closing, releases)) {
-    if (cells[0]?.startsWith('Stock: ')) security = cells[0].slice('Stock: '.length)
-    if (typeof cells === 'string' || !cells[1] || cells[0] === 'Entry Date') continue
+    if (typeof cells === 'string' || !cells[1] || cells[0] === 'Entry Date' || /^(Opening|Closing) Value$/.test(cells[1])) continue
     rows.push({
-      page: 1, date: day(cells[0]), description: cells[1], activity: kinds[cells[1].split(' ')[0]] ?? 'transfer',
-      table: 'activity', security, quantity: cells[4] ?? '', amount: (cells[3] ?? '').replace('$', ''),
+      page: 1, date: new Date(`${cells[0]} UTC`).toISOString().slice(0, 10), description: cells[1], activity: 'transfer',
+      ...(cells[4] ? { symbol: stock, asset_kind: 'equity', quantity: cells[4] } : { amount: cells[3].replace('$', '') }),
       reference: cells[1].match(/\((RB\d+)\)/)?.[1] ?? '', confidence: 1, source_text: Object.values(cells).join(' '),
     })
   }
@@ -68,7 +64,8 @@ export function equityStatementReading(stock = 'ACME', outstanding = '15', closi
     statement: { account_type: 'brokerage', currency: 'USD', period_start: '2025-01-01', period_end: '2025-12-31', page_count: 1 },
     pages: [{ page: 1, kind: 'transactions', rows_count: rows.length, complete: true }],
     rows,
-    positions: [{ symbol: '', name: stock, asset_kind: 'equity', quantity: closing, as_of: '2025-12-31', unvested: outstanding, confidence: 1 }],
+    summary: { opening: '0.00', closing: '0.00' },
+    positions: [{ symbol: stock, name: stock, asset_kind: 'equity', quantity: closing, opening: '0', as_of: '2025-12-31', unvested: outstanding, confidence: 1 }],
     statement_date: '2025-12-31',
   }
 }

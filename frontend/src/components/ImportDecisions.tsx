@@ -31,7 +31,7 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
   // their entry are there to look up, not to review.
   const found = account?.account_type === 'credit_card' ? overlaps.filter((r) => r.match && !r.early && !r.error && !r.restored) : []
   const rows = overlaps.filter((r) => !found.includes(r))
-  const opening = !result.balance && result.rows.some((r) => r.status === 'report' && r.activity === 'opening')
+  const opening = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'opening') || !!result.checks?.some((c) => c.state === 'matched'))
   // Statements settle a bank or card account without the owner's help.
   const closing = !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance)
   if (!overlaps.length && !result.changes?.length && !closing && !result.absent) return null
