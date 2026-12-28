@@ -53,7 +53,10 @@ type PortfolioActivity struct {
 	// the money: negative for a purchase, a fee or a withdrawal. Nil without a
 	// price.
 	Value *decimal.Decimal `json:"value"`
-	Label string           `json:"label"`
+	// ValueEstimated is true when Value is a market valuation rather than a
+	// recorded payment. An unpaired buy has no payment of its own.
+	ValueEstimated bool   `json:"value_estimated,omitempty"`
+	Label          string `json:"label"`
 	// CounterSymbol and CounterQuantity are the other side of a trade.
 	CounterSymbol   string           `json:"counter_symbol,omitempty"`
 	CounterQuantity *decimal.Decimal `json:"counter_quantity,omitempty"`
@@ -62,6 +65,9 @@ type PortfolioActivity struct {
 	counterAssetID int64
 	// vesting marks the coverage change of vested units, counted at the close.
 	vesting bool
+	// funded marks value contributed from outside by an unpaired buy. The
+	// event is a buy, while its contribution still belongs to deposits.
+	funded bool
 }
 
 // holdingKey is one asset in one account.
@@ -454,6 +460,10 @@ func (r *replay) single(e repository.PortfolioEntry, day time.Time, at func(hold
 		a.Kind = incomeKinds[e.ParentSlug]
 	case e.Kind == model.KindFlow && (e.Slug == feesCategorySlug || e.ParentSlug == feesCategorySlug):
 		a.Kind = ActivityFee
+	case r.explicitUnpairedBuy(e):
+		a.Kind = ActivityBuy
+		a.ValueEstimated = true
+		a.funded = true
 	case e.Amount.IsPositive():
 		a.Kind = ActivityDeposit
 	default:
@@ -461,7 +471,11 @@ func (r *replay) single(e repository.PortfolioEntry, day time.Time, at func(hold
 	}
 	if ok {
 		value := e.Amount.Mul(price)
-		a.Value = &value
+		shown := value
+		if a.Kind == ActivityBuy {
+			shown = value.Neg()
+		}
+		a.Value = &shown
 		t := at(holdingKey{e.AccountID, e.AssetID})
 		switch a.Kind {
 		case ActivityDividend, ActivityInterest, ActivityReward:
@@ -478,6 +492,17 @@ func (r *replay) single(e repository.PortfolioEntry, day time.Time, at func(hold
 		}
 	}
 	record(a)
+}
+
+// explicitUnpairedBuy reports whether a row is a positive, unpaired non-cash
+// flow that the owner explicitly categorized as an Investment Buy. A valid
+// trade pair is handled before this; no quote is needed and no cash leg is
+// invented.
+func (r *replay) explicitUnpairedBuy(e repository.PortfolioEntry) bool {
+	if e.Kind != model.KindFlow || e.PairID != nil || !e.Amount.IsPositive() || r.isCash(e.AssetID) {
+		return false
+	}
+	return e.Slug == model.InvestmentBuysCategorySlug || e.ParentSlug == model.InvestmentBuysCategorySlug
 }
 
 // trade books both sides of a trade at one price. Against a holding without a

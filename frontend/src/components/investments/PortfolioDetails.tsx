@@ -185,6 +185,7 @@ function EntryOnDay({ view, date }: { view: PortfolioView; date: string }) {
   return <>
     <h3 className="font-semibold">{entryTitle(e, currency)}</h3>
     <p className="my-2 wrap-anywhere">{e.label}</p>
+    {e.value_estimated && e.value != null && <p className="note">No payment is recorded. This is the estimated value of the units on that date.</p>}
     <ul>
       <PanelRow title={accountName(r,e.account_id)} sub={e.date} value={<EntryValue entry={e} currency={currency} />} />
       <PanelRow title={e.symbol} value={e.quantity} onOpen={r.holdings.some(a => a.asset_id === e.asset_id) ? () => panels.open({ panel: 'holding', asset: e.asset_id, day: panels.current?.day }) : undefined} />

@@ -24,6 +24,8 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 **A bank transaction that names a card reward goes to Rewards**, such as "Cash back reward" or "Cash redemption". Plaid files these as a transfer or general income. Only whole phrases count: "Rewards" alone can be the name of an account. What the bank reports as a repayment stays one.
 
+**An unpaired stock arrival explicitly filed under Investment Buys is a buy in reports.** A paired trade takes priority. With no payment row, a quote supplies only the buy's displayed valuation, marked as estimated, never a cash leg, payment or cost. The valuation stays an external contribution in Deposits, not Other, and the holding, balances and performance do not change with the category. A flow with no quote is still a buy with its units.
+
 **In reports** Transfer and Investments, each with its subcategories, are neither income nor spending. Money that arrives under Income or its subcategories is income. `txn_in_uncounted_category` and `txn_in_income_category` decide this in the database, `IsUncountedCategory` and `IsIncomeCategory` in Go, and one test compares them.
 
 ## Alternatives

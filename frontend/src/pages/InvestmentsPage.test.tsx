@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
 import { renderPage, resetStores } from '../test/testUtils'
 import { InvestmentsPage } from './InvestmentsPage'
-import type { Portfolio } from '../types/portfolio'
+import type { Portfolio, PortfolioActivity } from '../types/portfolio'
 
 const gain = { total: '20', market: '18', dividends: '2', interest: '0', rewards: '0', fees: '0' }
 const account = { account_id: 1, name: 'Broker', account_type: 'investment', owner_user_id: 1, visibility: 'balance_and_txns' as const,
@@ -222,6 +222,37 @@ it('lets a nested detail return to a directly linked panel or close to the portf
 })
 
 // An account that was hidden is no longer one of the report's (ADR 0059).
+it('shows an unpaired buy as an estimated value, not a payment, and opens its original row', async () => {
+  const buy: PortfolioActivity = {
+    transaction_id: 42, date: '2026-01-15', kind: 'buy', account_id: 1, asset_id: 10, symbol: 'ACME',
+    quantity: '20', value: '-1000', label: 'Employer shares', net_deposit: '1000', value_estimated: true,
+  }
+  const asked: string[] = []
+  server.use(
+    http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, activity: [buy], activity_count: 1 } })),
+    http.get('*/dashboard/portfolio/activity', ({ request }) => {
+      asked.push(new URL(request.url).search)
+      return HttpResponse.json({ data: [buy], total: 1 })
+    }),
+  )
+  renderPage(<InvestmentsPage />, '/investments')
+  const latest = within(await screen.findByRole('region', { name: 'Activity' }))
+  const latestRow = latest.getByRole('button', { name: /Buy · ACME/ })
+  expect(latestRow).toHaveTextContent('−$1,000.00')
+  expect(latestRow).toHaveTextContent('Estimated value (not a payment)')
+
+  fireEvent.click(screen.getByRole('button', { name: 'All activity' }))
+  const list = await screen.findByRole('dialog')
+  fireEvent.change(within(list).getByLabelText('Activity type'), { target: { value: 'buy' } })
+  await waitFor(() => expect(asked.some((query) => new URLSearchParams(query).get('kind') === 'buy')).toBe(true))
+  fireEvent.click(await within(list).findByRole('button', { name: /Buy · ACME/ }))
+  const detail = within(await screen.findByRole('dialog'))
+  expect(await detail.findByText('No payment is recorded. This is the estimated value of the units on that date.')).toBeVisible()
+  expect(detail.getByText('−$1,000.00')).toBeVisible()
+  expect(detail.getByText('20')).toBeVisible()
+  expect(detail.getByRole('link', { name: 'Original transaction' })).toHaveAttribute('href', '/transactions?transaction=42')
+})
+
 it('drops the choice of an account that is no longer listed', async () => {
   const asked: string[] = []
   server.use(http.get('*/dashboard/portfolio', ({ request }) => {

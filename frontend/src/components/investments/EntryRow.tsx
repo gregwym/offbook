@@ -17,7 +17,8 @@ export function EntryRow({ entry, report, onOpen }: { entry: PortfolioActivity; 
     <PanelRow
       icon={<IconTile icon={ICONS[entry.kind]} color={color} size={36} />}
       title={entryTitle(entry, report.currency)}
-      sub={<><DateDisplay value={entry.date} /> · {accountName(report, entry.account_id)}</>}
+      sub={<><DateDisplay value={entry.date} /> · {accountName(report, entry.account_id)}
+        {entry.value_estimated && entry.value != null && <> · Estimated value (not a payment)</>}</>}
       value={<EntryValue entry={entry} currency={report.currency} />}
       onOpen={onOpen}
     />
