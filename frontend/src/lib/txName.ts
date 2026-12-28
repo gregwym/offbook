@@ -17,17 +17,13 @@ export function txDisplayName(t: NameFields): string {
   )
 }
 
-// How much of a title fits before the single-line truncation can hide a hit.
-// The same window keeps match reasons visible at phone and desktop widths.
-const TITLE_MATCH_LIMIT = 26
 const BEFORE = 16
 const AFTER = 28
 
 const folded = (value: string) => value.toLowerCase()
 
 function titleShowsTerm(title: string, term: string) {
-  const at = folded(title).indexOf(folded(term))
-  return at >= 0 && at + term.length <= TITLE_MATCH_LIMIT
+  return folded(title).includes(folded(term))
 }
 
 function excerpt(raw: string, term: string): string | null {
@@ -54,8 +50,10 @@ function excerpt(raw: string, term: string): string | null {
 }
 
 // What to quote under a search result when its title does not already show the
-// hit. Only the fields the server searches count, and identical excerpts from
-// two sides of one trade are printed once.
+// hit. `shownTitle` is the part of the title a person can read: a caller whose
+// single line may truncate passes only the text that fits, while callers
+// without layout can pass the whole title. Only the fields the server searches
+// count, and identical excerpts from two sides of one trade are printed once.
 export function txMatchSnippets(t: SearchFields, search: string | undefined, shownTitle = txDisplayName(t)): string[] {
   const term = search?.trim() ?? ''
   if (!term || titleShowsTerm(shownTitle, term)) return []

@@ -1,23 +1,28 @@
 import { ArrowLeftRight } from 'lucide-react'
+import { useSearchTitle } from '../../hooks/useSearchTitle'
 import { categoryStripStyle } from '../../lib/categoryColor'
 import { type Trade, tradeTitle } from '../../lib/transactionRows'
 import { txMatchSnippets } from '../../lib/txName'
 import type { Account } from '../../types/account'
 import type { Asset } from '../../types/asset'
 import type { Category } from '../../types/category'
+import type { Transaction } from '../../types/transaction'
 import { DateDisplay } from '../DateDisplay'
 import { RowLink } from '../RowLink'
 import { TradeLegAmount } from './TradeLegAmount'
 import { PLACE, ROW } from './rowLayout'
 
 // PairedTradeRow is a trade on one line. Its drawer holds the two sides.
-export function PairedTradeRow({ trade, account, showAccount, selecting, search, assetByID, categoryByID, onOpen }: {
+export function PairedTradeRow({ trade, account, showAccount, selecting, search, searchLegs, assetByID, categoryByID, onOpen }: {
   trade: Trade
   account?: Account
   showAccount: boolean
   selecting: boolean
   // The search already applied to the results this row belongs to.
   search?: string
+  // Legs returned by the current query. An attached partner on a one-asset list
+  // stays in the row for display, but cannot be the reason this row matched.
+  searchLegs: Transaction[]
   assetByID: Map<number, Asset>
   categoryByID: Map<number, Category>
   onOpen: () => void
@@ -27,10 +32,8 @@ export function PairedTradeRow({ trade, account, showAccount, selecting, search,
   const title = tradeTitle(trade, asset)
   const accountName = account?.name ?? `#${security.account_id}`
   const category = categoryByID.get(security.category_id ?? 0)
-  const snippets = [...new Set([
-    ...txMatchSnippets(security, search, title),
-    ...txMatchSnippets(cash, search, title),
-  ])]
+  const { titleRef, shownTitle } = useSearchTitle(title, search)
+  const snippets = [...new Set(searchLegs.flatMap((leg) => txMatchSnippets(leg, search, shownTitle)))]
   const place = selecting ? 1 : 0
   return (
     <div role="row" className={`relative border-b border-line py-2.5 last:border-b-0 hover:bg-canvas ${ROW}`}>
@@ -39,7 +42,7 @@ export function PairedTradeRow({ trade, account, showAccount, selecting, search,
       <div role="cell" className={`flex min-w-0 items-center gap-3 ${PLACE.name[place]}`}>
         <span className="grid size-9 shrink-0 @max-2xl:hidden place-items-center rounded-md bg-tint text-accent"><ArrowLeftRight size={17} /></span>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-ink">{title}</div>
+          <div ref={titleRef} className="truncate font-semibold text-ink">{title}</div>
           {snippets.map((snippet) => (
             <div key={snippet} data-search-match className="mt-0.5 truncate text-xs font-medium text-accent" title={snippet}>{snippet}</div>
           ))}

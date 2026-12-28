@@ -84,7 +84,9 @@ function seedTransactions() {
 const json = (route: Route, data: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
 
-async function mockApp(page: Page, seed = seedTransactions()) {
+async function mockApp(page: Page, seed = seedTransactions(), options: {
+  delaySearch?: (search: string) => Promise<void>
+} = {}) {
   const state = seed.map((t) => ({ ...t }))
   const writes: string[] = []
   const bulkBodies: { ids: number[]; category_id?: number }[] = []
@@ -110,7 +112,9 @@ async function mockApp(page: Page, seed = seedTransactions()) {
 
     if (pathname === '/transactions' && method === 'GET') {
       if (query.has('unsettled')) return json(route, { data: [], total: 0 })
-      const search = (query.get('search') ?? '').toLowerCase()
+      const rawSearch = query.get('search') ?? ''
+      await options.delaySearch?.(rawSearch)
+      const search = rawSearch.toLowerCase()
       const categoryID = query.get('category_id')
       const assetID = query.get('asset_id')
       const from = query.get('from')
@@ -391,6 +395,135 @@ test.describe('transaction search reasons and selection scope', () => {
         expect(lastRowBox.y + lastRowBox.height, `${where}: last row clears the bottom bar`).toBeLessThanOrEqual(navBox.y + 1)
       }
       await snapshot(page, testInfo, `${where}-after-search`)
+    }
+  })
+
+  test('follows the rendered title width and removes the repeated hit when the title fits', async ({ page }, testInfo) => {
+    test.setTimeout(120_000)
+    const term = 'household account renewal'
+    const shortTitle = 'Monthly subscription for household account renewal'
+    const longTitle = `Example unusually long ordinary merchant title with many extra words before ${term}`
+    await mockApp(page, [
+      tx(9001, 'groceries monthly', { merchant_name: shortTitle, amount: '-25.44' }),
+      tx(9002, 'groceries long', { merchant_name: longTitle, amount: '-35.00' }),
+    ])
+
+    for (const mode of modes) {
+      const where = `${mode.name}-title`
+      await page.setViewportSize(mode.viewport)
+      await page.goto('/transactions')
+      await setTheme(page, mode.theme)
+      await page.getByRole('searchbox', { name: 'Search' }).fill(term)
+      await expect(page.getByText('2 transactions')).toBeVisible()
+
+      const shortRow = rowByAction(page, 'groceries monthly')
+      const longRow = rowByAction(page, 'groceries long')
+      const title = shortRow.locator('div.truncate.font-semibold')
+      await expect(title).toHaveText(shortTitle)
+      const layout = await title.evaluate((el) => ({
+        fits: el.scrollWidth <= el.clientWidth + 1,
+        clientWidth: el.clientWidth,
+        scrollWidth: el.scrollWidth,
+      }))
+      if (mode.name === 'desktop') expect(layout.fits, `${where}: desktop shows the full title`).toBe(true)
+      if (layout.fits) {
+        await expect(shortRow.locator('[data-search-match]')).toHaveCount(0)
+      } else {
+        await expect(shortRow.locator('[data-search-match]')).toHaveCount(1)
+        await expect(shortRow.locator('[data-search-match]')).toContainText(term)
+      }
+      await expect(longRow.locator('[data-search-match]')).toHaveCount(1)
+      await expect(longRow.locator('[data-search-match]')).toContainText(term)
+      await expectNoOverflow(page)
+      await snapshot(page, testInfo, `${where}-measured`)
+
+      if (mode.name === 'desktop') {
+        // The same row follows its real width: clipping the title at phone
+        // width needs the reason, and widening again removes the duplicate.
+        await page.setViewportSize({ width: 390, height: 844 })
+        await expect.poll(async () => title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(false)
+        await expect(shortRow.locator('[data-search-match]')).toHaveCount(1)
+        await expect(shortRow.locator('[data-search-match]')).toContainText(term)
+        await page.setViewportSize({ width: 1280, height: 900 })
+        await expect(shortRow.locator('[data-search-match]')).toHaveCount(0)
+      }
+    }
+  })
+
+  test('keeps the old reason while narrowing loads and quotes only returned asset legs', async ({ page }, testInfo) => {
+    test.setTimeout(120_000)
+    const rows = [
+      tx(9101, 'BANK NARRATIVE award settlement tail', { merchant_name: 'Renamed merchant', amount: '-11.00' }),
+      tx(9102, 'BANK NARRATIVE escrow release tail', { merchant_name: 'Another renamed merchant', amount: '-12.00' }),
+      tx(9201, 'SECURITY ONLY award release', {
+        account_id: 2, asset_id: 2, kind: 'trade_leg', category_id: 4, amount: '-1',
+        transaction_date: '2026-11-15', posted_date: '2026-11-15', transfer_pair_id: 9202,
+      }),
+      tx(9202, 'CASH PARTNER award release', {
+        account_id: 2, asset_id: 1, kind: 'trade_leg', category_id: 4, amount: '100.00',
+        transaction_date: '2026-11-15', posted_date: '2026-11-15', transfer_pair_id: 9201,
+      }),
+    ]
+    let pending: { search: string; promise: Promise<void>; seen: () => void } | null = null
+    await mockApp(page, rows, {
+      delaySearch: async (search) => {
+        if (pending && search === pending.search) {
+          pending.seen()
+          await pending.promise
+        }
+      },
+    })
+
+    for (const mode of modes) {
+      const where = `${mode.name}-pending`
+      let release!: () => void
+      let seen!: () => void
+      const promise = new Promise<void>((resolve) => { release = resolve })
+      const waited = new Promise<void>((resolve) => { seen = resolve })
+      pending = { search: 'escrow release', promise, seen }
+      try {
+        await page.setViewportSize(mode.viewport)
+        await page.goto('/transactions')
+        await setTheme(page, mode.theme)
+        const search = page.getByRole('searchbox', { name: 'Search' })
+        await search.fill('award settlement')
+        const oldRow = rowByAction(page, 'BANK NARRATIVE award settlement tail')
+        await expect(oldRow).toBeVisible()
+        await expect(oldRow.locator('[data-search-match]')).toHaveCount(1)
+        await expect(oldRow.locator('[data-search-match]')).toContainText('award settlement')
+
+        await search.fill('escrow release')
+        await waited
+        // While the narrower result is loading the old row stays, with its own reason.
+        await expect(oldRow).toBeVisible()
+        await expect(oldRow.locator('[data-search-match]')).toHaveCount(1)
+        await expect(oldRow.locator('[data-search-match]')).toContainText('award settlement')
+        await expect(oldRow.locator('[data-search-match]')).not.toContainText('escrow release')
+        release()
+        await expect(oldRow).toHaveCount(0)
+        const newRow = rowByAction(page, 'BANK NARRATIVE escrow release tail')
+        await expect(newRow).toBeVisible()
+        await expect(newRow.locator('[data-search-match]')).toContainText('escrow release')
+        await expect(newRow.locator('[data-search-match]')).not.toContainText('award settlement')
+      } finally {
+        release()
+      }
+      pending = null
+      await expectNoOverflow(page)
+
+      await page.goto('/accounts/2/holdings/2')
+      await setTheme(page, mode.theme)
+      await page.getByRole('searchbox', { name: 'Search' }).fill('award release')
+      const trade = tradeRows(page)
+      await expect(trade).toHaveCount(1)
+      await expect(trade.locator('[data-search-match]')).toHaveCount(1)
+      await expect(trade.locator('[data-search-match]')).toContainText('SECURITY ONLY award release')
+      await expect(trade).not.toContainText('CASH PARTNER award release')
+      await expect(trade).toContainText('DEMO')
+      await expect(trade).toContainText('$')
+      await expect(page.getByRole('checkbox')).toHaveCount(0)
+      await expectNoOverflow(page)
+      await snapshot(page, testInfo, `${where}-asset`)
     }
   })
 })

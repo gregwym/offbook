@@ -4,6 +4,7 @@ import type { Account } from '../../types/account'
 import type { Asset } from '../../types/asset'
 import type { Category } from '../../types/category'
 import type { Transaction } from '../../types/transaction'
+import { useSearchTitle } from '../../hooks/useSearchTitle'
 import { categoryStripStyle } from '../../lib/categoryColor'
 import { txMatchSnippets } from '../../lib/txName'
 import { CategoryPicker } from '../CategoryPicker'
@@ -41,7 +42,8 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
   const accountName = account?.name ?? `#${tx.account_id}`
   const note = tx.notes?.trim()
   const selectable = tx.kind === 'flow' || tx.kind === undefined
-  const snippets = txMatchSnippets(tx, search, view.name)
+  const { titleRef, shownTitle } = useSearchTitle(view.name, search)
+  const snippets = txMatchSnippets(tx, search, shownTitle)
   const place = selecting ? 1 : 0
   return (
     <div
@@ -65,7 +67,7 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
       )}
       <div role="cell" className={`flex min-w-0 items-center gap-3 ${PLACE.name[place]} ${hidden ? 'opacity-60' : ''}`}>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-ink">{view.name}</div>
+          <div ref={titleRef} className="truncate font-semibold text-ink">{view.name}</div>
           {snippets.map((snippet) => (
             <div key={snippet} data-search-match className="mt-0.5 truncate text-xs font-medium text-accent" title={snippet}>{snippet}</div>
           ))}

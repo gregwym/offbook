@@ -28,6 +28,9 @@ type State = {
   loading: boolean
   error: string | null
   filter: TransactionListFilter
+  // The search term the rows in `transactions` were loaded with. `filter`
+  // already holds the next term while a request is in flight or after it fails.
+  appliedSearch: string
   // Pagination: 0-based page; computed offset = page * pageSize.
   page: number
   pageSize: number
@@ -82,6 +85,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
   loading: scope !== undefined,
   error: null,
   filter: scope ?? {},
+  appliedSearch: '',
   page: 0,
   pageSize: PAGE_SIZE,
 
@@ -110,7 +114,13 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
           set({ page: last })
           return get().fetch()
         }
-        set({ transactions: items, total, spendTotal: spend_total ?? null, loading: false })
+        set({
+          transactions: items,
+          total,
+          spendTotal: spend_total ?? null,
+          loading: false,
+          appliedSearch: filter.search ?? '',
+        })
       } catch (err) {
         if (seq !== fetchSeq) return
         set({ loading: false, error: errMsg(err) })

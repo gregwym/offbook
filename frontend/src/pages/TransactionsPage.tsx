@@ -93,7 +93,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
   useLayoutEffect(() => { if (startOver) store.setState({ page: 0 }) }, [store, startOver])
   const origin = useOrigin()
   const {
-    transactions, total, spendTotal, loading, error, filter, page, pageSize,
+    transactions, total, spendTotal, loading, error, filter, appliedSearch, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
   } = useStore(store)
   const { accounts: allAccounts, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
@@ -167,8 +167,10 @@ function TransactionList({ scope }: { scope?: Scope }) {
   const categoryByID = useMemo(() => mapByID(categories), [categories])
   const assetByID = useKnownAssets(transactions)
   const partners = useMemo(() => tradePartners(transactions), [transactions])
-  // The term already applied to these results, not the next one being typed.
-  const searchTerm = filter.search ?? ''
+  // The term the rows on screen were loaded with, not the next one being typed
+  // or one whose request is still in flight or failed.
+  const searchTerm = appliedSearch
+  const resultIDs = useMemo(() => new Set(transactions.map((t) => t.id)), [transactions])
   // Only rows on screen can be selected.
   const selectable = transactions.filter((t) => t.kind === 'flow' || t.kind === undefined)
   const selectedRows = selectable.filter((t) => actions.selected.has(t.id))
@@ -242,6 +244,9 @@ function TransactionList({ scope }: { scope?: Scope }) {
           showAccount={showAccount}
           selecting={showSelecting}
           search={searchTerm}
+          // An attached trade_partner on an asset list is shown for context,
+          // but was not returned by the query and is not a match reason.
+          searchLegs={[trade.security, trade.cash].filter((leg) => resultIDs.has(leg.id))}
           assetByID={assetByID}
           categoryByID={categoryByID}
           onOpen={() => setOpen({ trade: t.id })}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
 import { renderPage, resetStores } from '../test/testUtils'
@@ -64,18 +64,71 @@ function sellPair(id: number, description: string): Transaction[] {
   ]
 }
 
-function installApi(rows: Transaction[]) {
+// jsdom has no layout. Model a desktop row title so the real measurement path
+// decides whether a hit is visible: 320px wide, 10px per character, 16px
+// reserved for the ellipsis when the title overflows.
+function installTitleLayout() {
+  const isTitle = (el: Element | null): el is HTMLElement =>
+    el instanceof HTMLElement && el.classList.contains('truncate') && el.classList.contains('font-semibold')
+  const ownClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+  const ownScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth')
+  const originalRect = HTMLElement.prototype.getBoundingClientRect
+  const originalRangeRect = Range.prototype.getBoundingClientRect
+
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) { return isTitle(this) ? 320 : 0 },
+  })
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+    configurable: true,
+    get(this: HTMLElement) { return isTitle(this) ? (this.textContent?.length ?? 0) * 10 : 0 },
+  })
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (isTitle(this)) {
+      return { left: 0, right: 320, top: 0, bottom: 20, width: 320, height: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+    }
+    return originalRect.call(this)
+  }
+  Range.prototype.getBoundingClientRect = function (this: Range) {
+    const parent = this.startContainer.parentElement
+    if (!isTitle(parent)) return originalRangeRect.call(this)
+    const left = this.startOffset * 10
+    const right = this.endOffset * 10
+    return { left, right, top: 0, bottom: 16, width: right - left, height: 16, x: left, y: 0, toJSON: () => ({}) } as DOMRect
+  }
+  return () => {
+    if (ownClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', ownClientWidth)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+    if (ownScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', ownScrollWidth)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth')
+    HTMLElement.prototype.getBoundingClientRect = originalRect
+    Range.prototype.getBoundingClientRect = originalRangeRect
+  }
+}
+
+let restoreTitleLayout: (() => void) | undefined
+beforeAll(() => { restoreTitleLayout = installTitleLayout() })
+afterAll(() => { restoreTitleLayout?.() })
+
+type ApiOptions = {
+  intercept?: (search: string, params: URLSearchParams) => Promise<{ status?: number } | void> | { status?: number } | void
+}
+
+function installApi(rows: Transaction[], options: ApiOptions = {}) {
   const lists: URLSearchParams[] = []
   const bulkBodies: { ids: number[]; category_id?: number }[] = []
   server.use(
     http.get(`${API}/accounts`, () => HttpResponse.json({ data: [checking, brokerage], total: 2 })),
     http.get(`${API}/categories`, () => HttpResponse.json({ data: [groceries, sells], total: 2 })),
     http.get(`${API}/assets`, () => HttpResponse.json({ data: [fx.assetUSD, demo], total: 2 })),
-    http.get(`${API}/transactions`, ({ request }) => {
+    http.get(`${API}/transactions`, async ({ request }) => {
       const q = new URL(request.url).searchParams
       if (q.has('unsettled')) return HttpResponse.json({ data: [], total: 0 })
       lists.push(q)
-      const search = (q.get('search') ?? '').toLowerCase()
+      const rawSearch = q.get('search') ?? ''
+      const result = await options.intercept?.(rawSearch, q)
+      if (result?.status) return HttpResponse.json({ error: 'list failed' }, { status: result.status })
+      const search = rawSearch.toLowerCase()
       const category = q.get('category_id')
       const assetID = q.get('asset_id')
       const from = q.get('from')
@@ -195,6 +248,18 @@ describe('TransactionsPage search match reasons', () => {
     expect(snippetsIn(longTitle)[0]).not.toContain('unrelated groceries')
   })
 
+  it('does not repeat a hit in a full title that fits its row', async () => {
+    installApi([
+      flow(831, 'unrelated groceries', { merchant_name: 'Monthly subscription renewal' }),
+    ])
+    useTransactionsStore.setState({ filter: { search: 'renewal' } })
+    renderPage(<TransactionsPage />)
+
+    const row = await screen.findByRole('row', { name: /Monthly subscription renewal/ })
+    expect(row).toHaveTextContent('Monthly subscription renewal')
+    expect(snippetsIn(row)).toEqual([])
+  })
+
   it('switches snippets with the applied search and restores plain rows when cleared', async () => {
     const rows = [
       flow(801, 'Quarterly posting from award settlement'),
@@ -227,6 +292,58 @@ describe('TransactionsPage search match reasons', () => {
     await waitFor(() => expect(screen.getByText('Quarterly posting from award settlement')).toBeVisible())
     expect(screen.getByText('Annual posting from escrow release')).toBeVisible()
     expect(document.querySelectorAll('[data-search-match]')).toHaveLength(0)
+  })
+
+  it('keeps the old snippets while the next search is loading, and after that request fails', async () => {
+    let releaseNarrow!: () => void
+    const narrowGate = new Promise<void>((resolve) => { releaseNarrow = resolve })
+    let narrowed = false
+    const release = () => { if (!narrowed) { narrowed = true; releaseNarrow() } }
+    const rows = [
+      flow(821, 'Quarterly hidden original award settlement'),
+      flow(822, 'Annual hidden original escrow release'),
+    ]
+    const api = installApi(rows, {
+      intercept: async (search) => {
+        if (search === 'escrow release') await narrowGate
+        if (search === 'broken') return { status: 500 }
+      },
+    })
+    useTransactionsStore.setState({ filter: { search: 'award settlement' } })
+    renderPage(<TransactionsPage />)
+
+    const oldRow = await screen.findByRole('row', { name: /Quarterly hidden original award settlement/ })
+    expect(snippetsIn(oldRow)).toHaveLength(1)
+    expect(snippetsIn(oldRow)[0]).toContain('award settlement')
+
+    try {
+      const search = screen.getByRole('searchbox', { name: 'Search' })
+      fireEvent.change(search, { target: { value: 'escrow release' } })
+      await waitFor(() => expect(api.lists.some((q) => q.get('search') === 'escrow release')).toBe(true))
+      // The request is in flight and the old result is still on screen, so its
+      // reason still quotes the term that produced it.
+      expect(screen.getByRole('row', { name: /Quarterly hidden original award settlement/ })).toBeInTheDocument()
+      expect(snippetsIn(rowByOpen('Quarterly hidden original award settlement'))).toHaveLength(1)
+      expect(snippetsIn(rowByOpen('Quarterly hidden original award settlement'))[0]).toContain('award settlement')
+
+      release()
+      await waitFor(() => expect(screen.queryByRole('row', { name: /Quarterly hidden original award settlement/ })).toBeNull())
+      const newRow = rowByOpen('Annual hidden original escrow release')
+      expect(snippetsIn(newRow)).toHaveLength(1)
+      expect(snippetsIn(newRow)[0]).toContain('escrow release')
+      expect(snippetsIn(newRow)[0]).not.toContain('award settlement')
+
+      fireEvent.change(search, { target: { value: 'broken' } })
+      await waitFor(() => expect(api.lists.some((q) => q.get('search') === 'broken')).toBe(true))
+      await screen.findByRole('alert')
+      // A failed request leaves the previous rows and their own reason in place.
+      expect(screen.getByRole('row', { name: /Annual hidden original escrow release/ })).toBeInTheDocument()
+      expect(snippetsIn(rowByOpen('Annual hidden original escrow release'))).toHaveLength(1)
+      expect(snippetsIn(rowByOpen('Annual hidden original escrow release'))[0]).toContain('escrow release')
+      expect(snippetsIn(rowByOpen('Annual hidden original escrow release'))[0]).not.toContain('broken')
+    } finally {
+      release()
+    }
   })
 })
 
@@ -425,6 +542,34 @@ describe('TransactionsPage search in reused account and holdings lists', () => {
     }
     expect(screen.queryByRole('button', { name: 'Select' })).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('quotes only the leg the single-asset query returned, not its attached partner', async () => {
+    const [security, cash] = sellPair(971, 'SECURITY ONLY award release')
+    const rows = [security, { ...cash, description: 'CASH PARTNER award release' }]
+    installApi(rows)
+    const portfolio = {
+      ...brokerage,
+      positions: [{ asset_id: demo.id, symbol: 'DEMO', kind: 'equity' as const, quantity: '2', value: '200' }],
+    }
+    server.use(http.get(`${API}/accounts/2`, () => HttpResponse.json({ data: portfolio })))
+
+    render(
+      <MemoryRouter initialEntries={['/accounts/2/holdings/2']}>
+        <Routes>
+          <Route path="/accounts/:id/holdings/:assetId" element={<AccountActivityPage view="asset" />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    const search = await screen.findByRole('searchbox', { name: 'Search' })
+    fireEvent.change(search, { target: { value: 'award release' } })
+    await waitFor(() => expect(document.querySelectorAll('[data-search-match]')).toHaveLength(1))
+    const sell = screen.getByRole('button', { name: 'Open Sell DEMO' }).closest<HTMLElement>('[role="row"]')!
+    // The paired trade still shows both amounts, but only the returned leg
+    // explains the hit.
+    expect(snippetsIn(sell)).toEqual(['SECURITY ONLY award release'])
+    expect(sell).toHaveTextContent('+$100.00')
+    expect(sell).not.toHaveTextContent('CASH PARTNER award release')
   })
 
   it('shows the reason for a one-leg match without inventing the other side', async () => {

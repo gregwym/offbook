@@ -59,6 +59,7 @@ export function resetStores() {
     loading: false,
     error: null,
     filter: {},
+    appliedSearch: '',
     page: 0,
     pageSize: 50,
   })

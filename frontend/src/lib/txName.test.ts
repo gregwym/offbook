@@ -46,10 +46,17 @@ describe('txMatchSnippets', () => {
     expect(snippets[0].length).toBeLessThan(row.description.length)
   })
 
-  it('excerpts a long title when its hit falls past what fits on one line', () => {
+  it('does not repeat a hit shown in a long title that fits its column', () => {
+    const row = { merchant_name: 'Monthly subscription renewal', description: 'unrelated groceries' }
+    expect(txMatchSnippets(row, 'Monthly subscription renewal')).toEqual([])
+    expect(txMatchSnippets(row, 'renewal')).toEqual([])
+  })
+
+  it('excerpts a long title when its hit falls outside the part shown on one line', () => {
     const title = 'Example long ordinary merchant title with many extra words before award settlement'
     const row = { merchant_name: title, description: 'unrelated groceries' }
-    const snippets = txMatchSnippets(row, 'award settlement')
+    const shown = 'Example long ordinary merchant…'
+    const snippets = txMatchSnippets(row, 'award settlement', shown)
     expect(snippets).toHaveLength(1)
     expect(snippets[0]).toContain('award settlement')
     expect(snippets[0]).not.toContain('unrelated groceries')
