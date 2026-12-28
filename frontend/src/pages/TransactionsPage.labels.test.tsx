@@ -229,15 +229,25 @@ describe('TransactionsPage account and category labels', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
     const select = screen.getByRole('button', { name: 'Select', })
 
-    // Enter selection: header and every row get a checkbox; trades and non-flow rows are disabled.
+    // Enter selection: only selectable flows get a checkbox; trades and non-flow rows stay blank.
     fireEvent.click(select)
-    const all = screen.getByLabelText(/select all transactions on this page/i)
+    const all = screen.getByLabelText('Select all 5 selectable transactions on this page')
     expect(all).toBeInTheDocument()
     expect(screen.getByLabelText('Select QA Cafe Blue')).toBeEnabled()
-    expect(screen.getByLabelText('Select QA Adjustment')).toBeDisabled()
-    expect(screen.getByLabelText('Select Sell SYN')).toBeDisabled()
+    expect(screen.queryByLabelText('Select QA Adjustment')).toBeNull()
+    expect(screen.queryByLabelText('Select Sell SYN')).toBeNull()
+    // The mixed page states its scope before any row is checked.
+    const bar = screen.getByRole('region', { name: 'Bulk actions' })
+    expect(bar).toHaveTextContent('0 selected of 5 selectable on this page')
+    expect(within(bar).queryByRole('button', { name: 'Set category for selected' })).toBeNull()
     fireEvent.click(all)
-    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent('5 selected')
+    expect(bar).toHaveTextContent('5 selected of 5 selectable on this page')
+    fireEvent.click(screen.getByLabelText('Select QA Cafe Blue'))
+    expect(bar).toHaveTextContent('4 selected of 5 selectable on this page')
+    expect(all).toBePartiallyChecked()
+    fireEvent.click(all)
+    expect(bar).toHaveTextContent('5 selected of 5 selectable on this page')
+    expect(all).toBeChecked()
 
     // Cancel clears the old selection without writing; entering again has no old checks.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel', }))
@@ -246,7 +256,7 @@ describe('TransactionsPage account and category labels', () => {
     expect(api.bulkBodies).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Select', }))
     expect(screen.getByLabelText('Select QA Cafe Blue')).not.toBeChecked()
-    expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Bulk actions' })).toHaveTextContent('0 selected of 5 selectable on this page')
 
     // Changing the filter drops a selection that is no longer on screen.
     fireEvent.click(screen.getByLabelText('Select QA Cafe Blue'))
@@ -264,8 +274,8 @@ describe('TransactionsPage account and category labels', () => {
 
     // A completed bulk edit leaves selection mode and returns to browsing.
     fireEvent.click(screen.getByLabelText('Select QA Uncategorized'))
-    const bar = screen.getByRole('region', { name: 'Bulk actions' })
-    fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
+    const editBar = screen.getByRole('region', { name: 'Bulk actions' })
+    fireEvent.click(within(editBar).getByRole('button', { name: 'Set category for selected' }))
     fireEvent.click(within(screen.getByRole('listbox', { name: 'Set category for selected' })).getByRole('option', { name: 'Groceries' }))
     expect(await screen.findByText('1 transaction moved to Groceries.')).toBeInTheDocument()
     expect(api.bulkBodies).toEqual([{ ids: [103], category_id: 1 }])

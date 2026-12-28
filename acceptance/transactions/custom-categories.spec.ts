@@ -70,7 +70,7 @@ test.describe('custom categories', () => {
     expect((await filtered).ok()).toBe(true)
     await expect(page.getByText('Catcafe Latte').filter({ visible: true }).first()).toBeVisible()
     await page.getByRole('button', { name: 'Select', exact: true }).click()
-    await page.getByLabel('Select all transactions on this page').check()
+    await page.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
     await chooseCategory(bar, 'Set category for selected', 'Food & Dining / ' + coffee, coffee)
     await expect(page.getByRole('status').filter({ hasText: `moved to ${coffee}` })).toContainText(`2 transactions moved to ${coffee}.`)

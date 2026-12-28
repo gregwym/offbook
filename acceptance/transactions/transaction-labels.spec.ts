@@ -434,25 +434,25 @@ test.describe('transaction account and category labels (#1155)', () => {
       expect(nameBefore.x - rowBox.x, `${name}: browsing starts at row padding`).toBeLessThanOrEqual(24)
       expect(stripBefore.x, `${name}: strip at the left edge`).toBeLessThanOrEqual(rowBox.x + 1)
 
-      // Enter selection: checkboxes appear aligned, non-selectable rows are consistently disabled.
+      // Enter selection: only editable flows get boxes; non-editable rows stay blank.
       await select.click()
       await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
-      const selectAll = page.getByRole('checkbox', { name: 'Select all transactions on this page' })
+      const selectAll = page.getByRole('checkbox', { name: 'Select all 5 selectable transactions on this page' })
       await expect(selectAll).toBeVisible()
+      const bar = page.getByRole('region', { name: 'Bulk actions' })
+      await expect(bar).toContainText('0 selected of 5 selectable on this page')
       const checkboxBoxes = []
-      for (const label of ['QA Cafe Blue', 'QA Split', 'QA Adjustment', 'Sell SYN', 'QA Uncategorized']) {
+      for (const label of ['QA Cafe Blue', 'QA Split', 'QA Uncategorized']) {
         const box = page.getByRole('checkbox', { name: `Select ${label}`, exact: true })
         await expect(box).toBeVisible()
+        await expect(box).toBeEnabled()
         checkboxBoxes.push(await boxOf(box))
       }
       for (const box of checkboxBoxes) expect(box.x).toBeCloseTo(checkboxBoxes[0].x, 0)
       const headerBox = await boxOf(selectAll)
       expect(headerBox.x).toBeCloseTo(checkboxBoxes[0].x, 0)
-      for (const label of ['QA Cafe Blue', 'QA Split', 'QA Uncategorized']) {
-        await expect(page.getByRole('checkbox', { name: `Select ${label}`, exact: true })).toBeEnabled()
-      }
       for (const label of ['QA Adjustment', 'Sell SYN']) {
-        await expect(page.getByRole('checkbox', { name: `Select ${label}`, exact: true })).toBeDisabled()
+        await expect(page.getByRole('checkbox', { name: `Select ${label}`, exact: true })).toHaveCount(0)
       }
       // The strip did not move or gain a column when selection opened.
       const stripDuring = await boxOf(blueRow.locator('.category-strip'))
@@ -464,8 +464,14 @@ test.describe('transaction account and category labels (#1155)', () => {
       await expectNoClipping(page, `${name} selecting`)
 
       await selectAll.check()
-      const bar = page.getByRole('region', { name: 'Bulk actions' })
-      await expect(bar).toContainText('5 selected')
+      await expect(bar).toContainText('5 selected of 5 selectable on this page')
+      await expect(selectAll).toBeChecked()
+      await page.getByRole('checkbox', { name: 'Select QA Cafe Blue', exact: true }).uncheck()
+      await expect(bar).toContainText('4 selected of 5 selectable on this page')
+      await expect(selectAll).toBeChecked({ checked: false })
+      expect(await selectAll.evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true)
+      await selectAll.check()
+      await expect(bar).toContainText('5 selected of 5 selectable on this page')
       await expectNoClipping(page, `${name} selection bar`)
       await page.screenshot({ path: path.join(dir, `${name}-light-selecting.png`) })
       await testInfo.attach(`${name}-light-selecting`, {
@@ -482,9 +488,9 @@ test.describe('transaction account and category labels (#1155)', () => {
       // Re-enter: no old selection, choose one row and complete a bulk edit.
       await page.getByRole('button', { name: 'Select', exact: true }).click()
       await expect(page.getByRole('checkbox', { name: 'Select QA Cafe Blue', exact: true })).not.toBeChecked()
-      await expect(bar).toHaveCount(0)
+      await expect(bar).toContainText('0 selected of 5 selectable on this page')
       await page.getByRole('checkbox', { name: 'Select QA Uncategorized', exact: true }).check()
-      await expect(bar).toContainText('1 selected')
+      await expect(bar).toContainText('1 selected of 5 selectable on this page')
       await bar.getByRole('button', { name: 'Set category for selected', exact: true }).click()
       await page.getByRole('listbox', { name: 'Set category for selected' }).getByRole('option', { name: 'Groceries', exact: true }).click()
       await expect(page.getByRole('status')).toContainText('1 transaction moved to Groceries.')

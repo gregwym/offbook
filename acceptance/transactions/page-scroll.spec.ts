@@ -64,7 +64,7 @@ test('account and transaction rows share document scroll and fit on a phone', as
   await expectPageScroll(page, main, 'Transactions', next)
 
   await main.getByRole('button', { name: 'Select', exact: true }).click()
-  await main.getByRole('checkbox', { name: 'Select all transactions on this page' }).check()
+  await main.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()
   await page.evaluate(() => window.scrollBy(0, 600))
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300)
   const bulk = main.getByRole('region', { name: 'Bulk actions' })
