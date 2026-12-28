@@ -6,7 +6,7 @@ import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syn
 import { errMsg } from '../lib/errors'
 import { consentOf } from '../lib/plaidConsent'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
-import { needsSignIn, reminderHeld } from '../lib/syncReminder'
+import { needsSignIn, signInDue, syncHold, syncQuiet } from '../lib/syncReminder'
 import { useReconnectStore } from '../store/reconnectStore'
 import type { PlaidItem } from '../types/plaid'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -176,9 +176,9 @@ export function LinkedInstitutions() {
         const consent = consentOf(it)
         const paused = !disconnected && !!it.sync_paused
         // Why this connection is not asking for a sign-in it needs or will need.
-        const held = needsSignIn(it) ? reminderHeld(it) : paused ? 'paused' : null
+        const held = syncHold(it)
         const consentDue = consent !== null && consent.state !== 'later' && !held
-        const askSignIn = needsReconnect && !held
+        const askSignIn = needsSignIn(it) && !held
         const reauthorizationData = it.reauthorize_for?.map((product) =>
           product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
         const label = it.institution_name ?? it.plaid_item_id
@@ -298,18 +298,17 @@ export function LinkedInstitutions() {
 }
 
 function statusSummary(it: PlaidItem): ReactNode {
-  const status = it.last_sync_status
   // Neutral words for a paused connection and a put-off reminder (#1174).
-  const held = status === 'reauth_required' ? reminderHeld(it) : null
-  if (held === 'delayed') return <>Not updating until you sign in again · <LastSuccess connection={it} delayed /></>
-  if (held === 'paused') return <>Auto-sync is paused · Sign in again to sync · <LastSuccess connection={it} /></>
-  if (it.sync_paused && (status === 'ok' || status === 'never')) return <>Auto-sync is paused · <LastSuccess connection={it} /></>
-  if (it.sync_paused && status !== 'disconnected') return <>{syncSummary(it)} · <LastSuccess connection={it} /></>
-  return syncSummary(it)
+  const held = syncHold(it)
+  if (!held) return syncSummary(it)
+  const success = <LastSuccess connection={it} delayed={held === 'delayed'} />
+  if (!syncQuiet(it)) return <>{syncSummary(it)} · {success}</>
+  if (held === 'delayed') return <>Not updating until you sign in again · {success}</>
+  return <>Auto-sync is paused · {needsSignIn(it) && 'Sign in again to sync · '}{success}</>
 }
 
 function syncSummary(it: PlaidItem): ReactNode {
-  const status = it.last_sync_status
+  const status = signInDue(it) ? 'reauth_required' : it.last_sync_status
   const pending = it.transactions_pending ? ' · Waiting for the bank\'s first transactions' : ''
   switch (status) {
     case 'ok':

@@ -3,6 +3,9 @@ package router_test
 import (
 	"fmt"
 	"testing"
+	"time"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // A new connection starts with automatic sync on and immediate reauth
@@ -155,4 +158,29 @@ func TestSyncPausedManualActionsKeepPreferences(t *testing.T) {
 	}
 
 	b.call("DELETE", "/plaid/items/"+c.id, nil, 204, nil)
+}
+
+// Account rows and pages decide on the same sign-in as the reconnect line, so
+// they need the date the connection's access ends, when the bank gave one.
+func TestSyncPreferencesAccountsCarryConsentExpiry(t *testing.T) {
+	b := newRelinkBank(t)
+	c := b.connect(firstConnection())
+
+	var accounts struct{ Data []fields }
+	b.call("GET", "/accounts", nil, 200, &accounts)
+	if _, ok := accounts.Data[0]["consent_expires_at"]; ok {
+		t.Errorf("no date from the bank, got %v", accounts.Data[0]["consent_expires_at"])
+	}
+
+	expires := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	b.ok(b.db.Model(&model.PlaidItem{}).Where("plaid_item_id = ?", c.id).UpdateColumn("consent_expires_at", expires).Error)
+	b.call("GET", "/accounts", nil, 200, &accounts)
+	var detail struct{ Data fields }
+	b.call("GET", fmt.Sprintf("/accounts/%d", int64(accounts.Data[0]["id"].(float64))), nil, 200, &detail)
+	for _, account := range append(accounts.Data, detail.Data) {
+		got, _ := account["consent_expires_at"].(string)
+		if at, err := time.Parse(time.RFC3339, got); err != nil || !at.Equal(expires) {
+			t.Errorf("account %v: consent_expires_at=%q, want %v", account["name"], got, expires)
+		}
+	}
 }

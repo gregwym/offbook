@@ -138,4 +138,38 @@ describe('SyncStatusPill', () => {
     expect(syncNeedsNotice(connection('ok', { sync_paused: true }), NOW)).toBe(true)
     expect(syncNeedsNotice(connection('ok', {}), NOW)).toBe(false)
   })
+
+  // Access that ran out needs a sign-in even while the last sync says ok.
+  const lapsed = (status: SyncStatus, over: Partial<Account>) =>
+    connection(status, { consent_expires_at: '2026-07-09T00:00:00Z', last_complete_sync_at: '2026-07-08T00:00:00Z', ...over })
+
+  it('reads not updating, with the reminder date, until the delay has passed', () => {
+    showPill(lapsed('ok', { reauth_reminder_days: 7 }))
+    expect(screen.getByRole('link', { name: 'Not updating' })).not.toHaveClass('badge-warn')
+    expect(screen.getByText(/Last successful sync/)).toHaveTextContent(/Reminder after/)
+    expect(screen.queryByText(/Synced|stale/)).toBeNull()
+  })
+
+  it('asks for a new sign-in once due, though the last sync said ok', () => {
+    showPill(lapsed('ok', {}))
+    expect(screen.getByRole('link', { name: 'Needs reauthorization' })).toHaveClass('badge-warn')
+    expect(screen.queryByText(/Synced/)).toBeNull()
+  })
+
+  it('says a paused one is paused', () => {
+    showPill(lapsed('ok', { sync_paused: true }))
+    expect(screen.getByRole('link', { name: 'Paused' })).toBeInTheDocument()
+    expect(screen.queryByText(/Synced/)).toBeNull()
+  })
+
+  it('keeps another failure and adds when the sign-in will be asked for', () => {
+    showPill(lapsed('error', { reauth_reminder_days: 7 }))
+    expect(screen.getByRole('button', { name: 'Sync failed' })).toBeInTheDocument()
+    expect(screen.getByText(/Last successful sync/)).toHaveTextContent(/Reminder after/)
+  })
+
+  it('gives such an account a place in its row', () => {
+    expect(syncNeedsNotice({ ...lapsed('ok', { reauth_reminder_days: 7 }), last_synced_at: '2026-07-09T23:00:00Z' }, NOW)).toBe(true)
+    expect(syncNeedsNotice(connection('ok', { consent_expires_at: '2026-07-20T00:00:00Z' }), NOW)).toBe(false)
+  })
 })

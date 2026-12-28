@@ -28,6 +28,9 @@ type AccountResponse struct {
 	SyncPaused         bool       `json:"sync_paused"`
 	ReauthReminderDays int64      `json:"reauth_reminder_days"`
 	LastCompleteSyncAt *time.Time `json:"last_complete_sync_at"`
+	// ConsentExpiresAt is when the connection's access ends, so that an
+	// account asks for a sign-in when the connection does. Most banks give none.
+	ConsentExpiresAt *time.Time `json:"consent_expires_at,omitempty"`
 
 	// Balance is the valuation-derived account value — Σ positions × prices
 	// in the account's primary quote asset, at response time. ADR-0013

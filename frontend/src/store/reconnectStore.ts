@@ -56,7 +56,7 @@ export const useReconnectStore = create<ReconnectState>((set, get) => ({
     try {
       const items = (await listItems()).items.filter((it) => !it.all_hidden)
       if (user !== signedIn() || read !== reads) return
-      const stopped = items.filter(needsSignIn)
+      const stopped = items.filter((it) => needsSignIn(it))
       const soon = items.filter((it) => !needsSignIn(it) && consentOf(it)?.state === 'soon')
       // A pause or a delay keeps quiet about a bank. It does not fix it, so
       // what the user closed stays closed for as long as the bank is stopped.

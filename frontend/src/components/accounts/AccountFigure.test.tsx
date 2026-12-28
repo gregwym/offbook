@@ -17,6 +17,7 @@ describe('AccountFigure without holdings', () => {
     ['paused', { last_sync_status: 'ok', sync_paused: true }],
     ['paused and stopped', { last_sync_status: 'reauth_required', sync_paused: true }],
     ['waiting out its delay', { last_sync_status: 'reauth_required', reauth_reminder_days: 30, last_complete_sync_at: new Date().toISOString() }],
+    ['past its access date and waiting', { last_sync_status: 'ok', consent_expires_at: new Date(Date.now() - 3_600_000).toISOString(), reauth_reminder_days: 30, last_complete_sync_at: new Date().toISOString() }],
   ])('says so calmly while the connection is %s', (_, over) => {
     expect(show(over)).not.toHaveClass('text-warn')
   })

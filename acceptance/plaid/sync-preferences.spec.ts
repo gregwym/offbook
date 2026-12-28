@@ -134,6 +134,49 @@ test('pauses one connection and puts off the other until its delay has passed', 
   await expect(banner).toContainText('2 banks stopped updating')
 })
 
+test('treats access that ran out as a needed sign-in before any sync says so', async ({ page }, testInfo) => {
+  process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+  const user = await createThrowawayUser({ suite: `sync-lapsed-${testInfo.project.name}` })
+  const cookie = await signin(user.email, user.password)
+  const bank = 'QA Lapsed Bank'
+  const itemID = `qa-lapsed-${randomBytes(6).toString('hex')}`
+  await withQAClient((client) => client.query(
+    `INSERT INTO plaid_items (user_id, plaid_item_id, access_token_enc, institution_name, status, last_sync_status,
+                              last_synced_at, last_complete_sync_at, consent_expires_at, reauth_reminder_days)
+     VALUES ($1, $2, '\\x00'::bytea, $3, 'active', 'ok', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days',
+             NOW() - INTERVAL '1 hour', 7)`,
+    [user.id, itemID, bank],
+  ))
+  const acct = await post(cookie, '/accounts', { name: 'QA Lapsed Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD' })
+  await withQAClient((client) => client.query('UPDATE accounts SET plaid_item_id = $1 WHERE id = $2', [itemID, acct.data.id]))
+
+  await signIn(page, user.email, user.password)
+  await page.goto('/accounts')
+  const row = page.getByRole('row').filter({ hasText: 'QA Lapsed Checking' })
+  await expect(row.getByRole('link', { name: 'Not updating' }).filter({ visible: true })).toHaveCount(1)
+  await expect(row).toContainText('Reminder after')
+  await expect(page.getByText(/Synced|Needs reauthorization/)).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: bank })).toHaveCount(0)
+
+  await page.goto(`/accounts/${acct.data.id}`)
+  await expect(page.getByRole('link', { name: 'Not updating' })).toBeVisible()
+  await expect(page.getByText(/Reminder after/)).toBeVisible()
+
+  await page.goto('/settings/institutions')
+  const connection = page.getByRole('group', { name: bank })
+  await expect(connection.getByText(/Not updating until you sign in again .+ Reminder after/)).toBeVisible()
+  await expect(connection.getByText(/Synced/)).toHaveCount(0)
+  await expectNoOverflow(page, 'linked institutions with lapsed access')
+
+  // With no delay it asks everywhere, though the last sync still says ok.
+  await page.getByRole('textbox', { name: `Reminder days for ${bank}` }).fill('0')
+  await page.getByRole('button', { name: `Save reminder days for ${bank}` }).click()
+  await expect(connection.getByText(/Your bank needs you to sign in again/)).toBeVisible()
+  await page.goto('/accounts')
+  await expect(row.getByRole('link', { name: 'Needs reauthorization' }).filter({ visible: true })).toHaveCount(1)
+  await expect(page.getByRole('status').filter({ hasText: bank })).toContainText('Access expired')
+})
+
 async function expectNoOverflow(page: Page, where: string) {
   const extra = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(extra, `${where} scrolls sideways`).toBeLessThanOrEqual(0)

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { isStale } from '../lib/syncAge'
-import { reminderHeld, syncQuiet } from '../lib/syncReminder'
+import { signInDue, syncHold, syncQuiet } from '../lib/syncReminder'
 import type { Account } from '../types/account'
 import { LastSuccess } from './LastSuccess'
 import { PartialBadge } from './PartialBadge'
@@ -26,6 +26,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
 
   const paused = !!account.sync_paused
   const nowMs = (now ?? Date.now)()
+  const held = syncHold(account, nowMs)
   // Other failures keep saying so, paused or not.
   if (syncQuiet(account, nowMs)) {
     return (
@@ -39,15 +40,17 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
         >
           {paused ? 'Paused' : 'Not updating'}
         </Link>
-        <span className="text-xs text-sub"><LastSuccess connection={account} delayed={status === 'reauth_required' && reminderHeld(account, nowMs) === 'delayed'} now={now} /></span>
+        <span className="text-xs text-sub"><LastSuccess connection={account} delayed={held === 'delayed'} now={now} /></span>
       </span>
     )
   }
 
-  const notice = status === 'ok_with_errors' && account.holdings_notice
-  const label = notice ? 'Holdings not updated' : pillLabel(status, account.last_synced_at)
-  const tone = pillTone(status)
-  if (status === 'reauth_required') {
+  // Access that ran out reads like a sync that was told to sign in again.
+  const shown = signInDue(account, nowMs) ? 'reauth_required' : status
+  const notice = shown === 'ok_with_errors' && account.holdings_notice
+  const label = notice ? 'Holdings not updated' : pillLabel(shown, account.last_synced_at)
+  const tone = pillTone(shown)
+  if (shown === 'reauth_required') {
     const synced = account.last_complete_sync_at ?? account.last_synced_at
     return (
       <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -56,7 +59,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
           className={`badge hover:underline ${tone}`}
           title="This bank stopped syncing until you sign in again. Reauthorize it in Settings."
         >
-          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(status)}`} />
+          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(shown)}`} />
           {label}
         </Link>
         {/* How old the balance is, also once the notice on top is closed. */}
@@ -65,7 +68,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
     )
   }
   const expandable = !!notice || (status === 'error' || status === 'ok_with_errors') && !!account.last_sync_error
-  const stale = !paused && isStale(status, account.last_synced_at, nowMs)
+  const stale = !held && isStale(status, account.last_synced_at, nowMs)
 
   return (
     <div className="inline-flex flex-col items-start gap-1">
@@ -88,7 +91,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
           />
         )}
       </div>
-      {paused && <span className="text-xs text-sub"><LastSuccess connection={account} now={now} /></span>}
+      {held && <span className="text-xs text-sub"><LastSuccess connection={account} delayed={held === 'delayed'} now={now} /></span>}
       {expandable && open && (
         <div className={`note max-w-xs wrap-anywhere whitespace-pre-wrap ${notice ? 'note-warn' : 'note-error'}`}>
           {notice || account.last_sync_error}

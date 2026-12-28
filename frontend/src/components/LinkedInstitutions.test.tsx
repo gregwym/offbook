@@ -168,4 +168,26 @@ describe('LinkedInstitutions sync preferences', () => {
     expect(row('Example Bank').queryByText(/Reauthorize to keep it updating/)).toBeNull()
     expect(row('Example Bank').getByRole('button', { name: 'Reauthorize Example Bank' })).not.toHaveClass('btn-primary')
   })
+
+  // Access can run out before a sync says the bank wants a new sign-in.
+  it('reads not updating when access ran out, the last sync said ok and the delay has not passed', async () => {
+    serve(item(1, 'Example Bank', { consent_expires_at: ago(0.1), last_complete_sync_at: ago(2), last_synced_at: ago(2), reauth_reminder_days: 7 }))
+    await show()
+    expect(row('Example Bank').getByText(/Not updating until you sign in again/)).toHaveTextContent(/Last successful sync .+ · Reminder after /)
+    expect(row('Example Bank').queryByText(/^Synced/)).toBeNull()
+    expect(row('Example Bank').getByRole('button', { name: 'Reauthorize Example Bank' })).not.toHaveClass('btn-primary')
+    expect(row('Example Bank').getByRole('button', { name: 'Sync Example Bank' })).toBeEnabled()
+  })
+
+  it('says to sign in again when a paused connection that says ok has lost access', async () => {
+    serve(item(1, 'Example Bank', { consent_expires_at: ago(0.1), sync_paused: true }))
+    await show()
+    expect(row('Example Bank').getByText(/Auto-sync is paused · Sign in again to sync/)).toBeVisible()
+  })
+
+  it('keeps another failure and adds the reminder date while a sign-in waits', async () => {
+    serve(item(1, 'Example Bank', { consent_expires_at: ago(0.1), last_complete_sync_at: ago(2), reauth_reminder_days: 7, last_sync_status: 'error', last_sync_error: 'boom' }))
+    await show()
+    expect(row('Example Bank').getByText(/Last sync failed/)).toHaveTextContent(/Reminder after .+boom/)
+  })
 })
