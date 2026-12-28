@@ -376,7 +376,7 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 	srv := httptest.NewServer(router.New(config.Config{SessionSecret: secret, FrontendURL: "http://localhost"}, g))
 	t.Cleanup(srv.Close)
 	connect := func(uid int64) *mcp.ClientSession {
-		key, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(g), secret).Issue(ctx, uid)
+		key, _, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(g), secret).Create(ctx, uid, "")
 		if err != nil {
 			t.Fatal(err)
 		}

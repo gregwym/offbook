@@ -82,7 +82,7 @@ One instance has many users, and a user is in at most one household. Each accoun
 
 ## An assistant
 
-`read`, `change`, `undo` and `refresh`, with one key per user. Changes go through the same services as the web app, inside one database transaction. A trigger records every row that moved, which gives preview, retry and undo without code for each kind of change. See [ADR 0042](ADR/0042-one-change-path.md).
+`read`, `change`, `undo` and `refresh`, with any number of named keys per user, each revocable on its own ([ADR 0060](ADR/0060-named-assistant-keys.md)). Changes go through the same services as the web app, inside one database transaction. A trigger records every row that moved, which gives preview, retry and undo without code for each kind of change. See [ADR 0042](ADR/0042-one-change-path.md).
 
 ## Models
 

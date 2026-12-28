@@ -1,17 +1,25 @@
-import { apiClient, type ApiItem } from './client'
+import { apiClient, unwrap, type ApiItem, type ApiList } from './client'
 
-export async function getMCPKeyStatus() {
-  const res = await apiClient.get<ApiItem<{ active: boolean }>>('/me/mcp-key')
-  return res.data.data.active
+export type MCPKey = {
+  id: number
+  name: string
+  // Empty for a key from before keys had names: it was never recorded.
+  created_at: string | null
+  last_used_at: string | null
 }
 
-export async function issueMCPKey() {
-  const res = await apiClient.put<ApiItem<{ key: string }>>('/me/mcp-key', {})
-  return res.data.data.key
+export async function listMCPKeys() {
+  const res = await apiClient.get<ApiList<MCPKey>>('/me/mcp-keys')
+  return res.data.data
 }
 
-export async function revokeMCPKey() {
-  await apiClient.delete('/me/mcp-key')
+// createMCPKey returns the key's secret, which cannot be read again.
+export function createMCPKey(name: string) {
+  return unwrap(apiClient.post<ApiItem<MCPKey & { key: string }>>('/me/mcp-keys', { name }))
+}
+
+export async function revokeMCPKey(id: number) {
+  await apiClient.delete(`/me/mcp-keys/${id}`)
 }
 
 export function mcpEndpoint() {
