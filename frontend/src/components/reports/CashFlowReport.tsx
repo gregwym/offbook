@@ -132,10 +132,12 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
     }
     setSelectedKey(node.key)
   }
-  // The selection bar offers Collapse while the selected parent or one of its
-  // components belongs to an expanded group. Clearing selection stays separate.
+  // Only the Sankey adds Collapse to the selection bar, while the selected
+  // parent or one of its components belongs to an expanded group. Trend and
+  // other charts keep their existing list-only collapse. Clearing selection
+  // stays separate.
   const collapseTarget = (() => {
-    if (!selected) return null
+    if (chart !== 'sankey' || !selected) return null
     const direction = selected.direction
     if (direction !== 'income' && direction !== 'spending') return null
     const groupKey = selected.parentKey

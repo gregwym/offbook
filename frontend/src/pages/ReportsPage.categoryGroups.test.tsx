@@ -156,10 +156,10 @@ describe('Reports category groups: Cash Flow', () => {
     expect(await within(spendingSide).findByRole('button', { name: 'Food & Dining $620.00 in spending' })).toBeVisible()
 
     // Collapsed: one node and one side row per parent; children are hidden.
-    expect(screen.getByRole('button', { name: 'Income Sources $3,000.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Food & Dining $620.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Shopping $250.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Utilities $130.00' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Income Sources $3,000.00, income' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Food & Dining $620.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Shopping $250.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Utilities $130.00, spending' })).toBeVisible()
     expect(screen.queryByRole('button', { name: /Groceries/ })).toBeNull()
     expect(within(spendingSide).getByRole('button', { name: 'Food & Dining $620.00 in spending' })).toBeVisible()
     expect(within(spendingSide).queryByRole('button', { name: /Groceries/ })).toBeNull()
@@ -175,26 +175,26 @@ describe('Reports category groups: Cash Flow', () => {
     expect(within(spendingSide).getByRole('button', { name: 'Directly in Food & Dining $30.00 in spending' })).toBeVisible()
     // In the Sankey the parent node is replaced by its components; the other
     // groups stay in place with the same amounts.
-    expect(screen.queryByRole('button', { name: 'Food & Dining $620.00' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Restaurants $210.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Directly in Food & Dining $30.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Shopping $250.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Utilities $130.00' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Food & Dining $620.00, spending' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Groceries $380.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Restaurants $210.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Directly in Food & Dining $30.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Shopping $250.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Utilities $130.00, spending' })).toBeVisible()
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$1,000.00')
 
     // Expanding another group is independent and splits the income side too.
     fireEvent.click(within(incomeSide).getByRole('button', { name: 'Expand Income Sources' }))
-    expect(screen.queryByRole('button', { name: 'Income Sources $3,000.00' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Salary $1,200.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Bonus $800.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Directly in Income Sources $1,000.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Income Sources $3,000.00, income' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Salary $1,200.00, income' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Bonus $800.00, income' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Directly in Income Sources $1,000.00, income' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Groceries $380.00, spending' })).toBeVisible()
 
     fireEvent.click(within(spendingSide).getByRole('button', { name: 'Collapse Food & Dining' }))
-    expect(screen.getByRole('button', { name: 'Food & Dining $620.00' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Salary $1,200.00' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Food & Dining $620.00, spending' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Salary $1,200.00, income' })).toBeVisible()
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$1,000.00')
   })
 
@@ -270,14 +270,14 @@ describe('Reports category groups: Cash Flow', () => {
     renderPage(<ReportsPage />, '/?tab=cash-flow')
     const spendingSide = await screen.findByRole('region', { name: 'Spending by category' })
     expect(await within(spendingSide).findByRole('button', { name: 'Food & Dining −$50.00 in spending' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Food & Dining refunds $50.00' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Food & Dining refunds $50.00, spending' })).toBeVisible()
     fireEvent.click(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' }))
     expect(within(spendingSide).getByRole('button', { name: 'Groceries $100.00 in spending' })).toBeVisible()
     expect(within(spendingSide).getByRole('button', { name: 'Restaurants −$200.00 in spending' })).toBeVisible()
     expect(within(spendingSide).getByRole('button', { name: 'Directly in Food & Dining $50.00 in spending' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Food & Dining refunds $50.00' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Restaurants refunds $200.00' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Directly in Food & Dining $50.00' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Food & Dining refunds $50.00, spending' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Restaurants refunds $200.00, spending' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Directly in Food & Dining $50.00, spending' })).toBeVisible()
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending−$50.00')
   })
 
@@ -713,10 +713,10 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     const queries = groupedServer()
     renderPage(<ReportsPage />, '/?tab=cash-flow')
     await screen.findByLabelText('Report totals')
-    const parentNode = await screen.findByRole('button', { name: 'Food & Dining $620.00' })
+    const parentNode = await screen.findByRole('button', { name: 'Food & Dining $620.00, spending' })
     expect(parentNode.querySelector('svg')).not.toBeNull()
-    expect(sankeyButton('Shopping $250.00').querySelector('svg')).toBeNull()
-    expect(sankeyButton('Net left $2,000.00').querySelector('svg')).toBeNull()
+    expect(sankeyButton('Shopping $250.00, spending').querySelector('svg')).toBeNull()
+    expect(sankeyButton('Net left $2,000.00, net').querySelector('svg')).toBeNull()
     const spendingSide = screen.getByRole('region', { name: 'Spending by category' })
 
     parentNode.focus()
@@ -729,10 +729,10 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
 
     // The parent block is replaced by its components; the other groups keep
     // their amounts and stay at normal visibility rather than dimming away.
-    expect(screen.queryByRole('button', { name: 'Food & Dining $620.00' })).toBeNull()
-    const groceries = sankeyButton('Groceries $380.00')
-    const restaurants = sankeyButton('Restaurants $210.00')
-    const direct = sankeyButton('Directly in Food & Dining $30.00')
+    expect(screen.queryByRole('button', { name: 'Food & Dining $620.00, spending' })).toBeNull()
+    const groceries = sankeyButton('Groceries $380.00, spending')
+    const restaurants = sankeyButton('Restaurants $210.00, spending')
+    const direct = sankeyButton('Directly in Food & Dining $30.00, spending')
     expect(groceries).toBeVisible()
     expect(restaurants).toBeVisible()
     expect(direct).toBeVisible()
@@ -740,7 +740,7 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       expect(member).toHaveAttribute('aria-pressed', 'true')
       expect(member).toHaveClass('bg-tint')
     }
-    const shopping = sankeyButton('Shopping $250.00')
+    const shopping = sankeyButton('Shopping $250.00, spending')
     expect(shopping).toHaveAttribute('aria-pressed', 'false')
     expect(shopping).not.toHaveClass('bg-tint')
     expect(shopping).toHaveStyle({ opacity: '1' })
@@ -760,28 +760,28 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
 
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
-    const parentAgain = sankeyButton('Food & Dining $620.00')
+    const parentAgain = sankeyButton('Food & Dining $620.00, spending')
     expect(parentAgain).toHaveAttribute('aria-pressed', 'true')
     expect(parentAgain).toHaveFocus()
     expect(details).toHaveTextContent('Food & Dining · $620.00')
     expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
     expect(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$1,000.00')
 
     // The SVG ribbon is the same target as the label.
     fireEvent.click(sankeyRibbon('income:category:20'))
     expect(details).toHaveTextContent('Income Sources · $3,000.00')
-    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
-    expect(sankeyButton('Bonus $800.00')).toBeVisible()
-    expect(sankeyButton('Directly in Income Sources $1,000.00')).toBeVisible()
+    expect(sankeyButton('Salary $1,200.00, income')).toBeVisible()
+    expect(sankeyButton('Bonus $800.00, income')).toBeVisible()
+    expect(sankeyButton('Directly in Income Sources $1,000.00, income')).toBeVisible()
     expect(within(details).getByRole('button', { name: 'Collapse' })).toBeInTheDocument()
   })
 
   it('clears only the selection and collapses a selected component to its same-direction parent', async () => {
     groupedServer()
     renderPage(<ReportsPage />, '/?tab=cash-flow')
-    const parentNode = await screen.findByRole('button', { name: 'Income Sources $3,000.00' })
+    const parentNode = await screen.findByRole('button', { name: 'Income Sources $3,000.00, income' })
     fireEvent.click(parentNode)
     const details = screen.getByLabelText('Selection details')
     expect(details).toHaveTextContent('Income Sources · $3,000.00')
@@ -789,19 +789,19 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     fireEvent.click(within(details).getByRole('button', { name: 'Clear selection' }))
     expect(details).not.toHaveTextContent('Income Sources')
     expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
-    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
-    expect(sankeyButton('Bonus $800.00')).toBeVisible()
+    expect(sankeyButton('Salary $1,200.00, income')).toBeVisible()
+    expect(sankeyButton('Bonus $800.00, income')).toBeVisible()
     expect(within(screen.getByRole('region', { name: 'Income by category' })).getByRole('button', { name: 'Collapse Income Sources' }))
       .toHaveAttribute('aria-expanded', 'true')
 
-    fireEvent.click(sankeyButton('Salary $1,200.00'))
+    fireEvent.click(sankeyButton('Salary $1,200.00, income'))
     expect(details).toHaveTextContent('Salary · $1,200.00')
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
-    const parentAgain = sankeyButton('Income Sources $3,000.00')
+    const parentAgain = sankeyButton('Income Sources $3,000.00, income')
     expect(parentAgain).toHaveAttribute('aria-pressed', 'true')
     expect(parentAgain).toHaveFocus()
     expect(details).toHaveTextContent('Income Sources · $3,000.00')
-    expect(screen.queryByRole('button', { name: 'Salary $1,200.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Salary $1,200.00, income' })).toBeNull()
   })
 
   it('keeps chart and list expansion shared on both sides and collapses only the chosen group', async () => {
@@ -813,43 +813,43 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
 
     // List arrow only opens the group; it never selects or opens detail.
     fireEvent.click(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' }))
-    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    expect(sankeyButton('Groceries $380.00, spending')).toBeVisible()
     expect(details).not.toHaveTextContent('Food & Dining')
 
     // Chart opens the income group independently while spending stays open.
-    fireEvent.click(sankeyButton('Income Sources $3,000.00'))
+    fireEvent.click(sankeyButton('Income Sources $3,000.00, income'))
     expect(details).toHaveTextContent('Income Sources · $3,000.00')
-    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
+    expect(sankeyButton('Salary $1,200.00, income')).toBeVisible()
     expect(within(incomeSide).getByRole('button', { name: 'Collapse Income Sources' })).toHaveAttribute('aria-expanded', 'true')
     expect(within(incomeSide).getByRole('button', { name: 'Salary $1,200.00 in income' })).toBeVisible()
-    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    expect(sankeyButton('Groceries $380.00, spending')).toBeVisible()
 
     // List collapse closes only that group and leaves the other side and selection alone.
     fireEvent.click(within(spendingSide).getByRole('button', { name: 'Collapse Food & Dining' }))
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
-    expect(sankeyButton('Food & Dining $620.00')).toBeVisible()
-    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
+    expect(sankeyButton('Food & Dining $620.00, spending')).toBeVisible()
+    expect(sankeyButton('Salary $1,200.00, income')).toBeVisible()
     expect(details).toHaveTextContent('Income Sources · $3,000.00')
 
     // Selecting a chart component then collapsing returns to the parent.
-    fireEvent.click(sankeyButton('Salary $1,200.00'))
+    fireEvent.click(sankeyButton('Salary $1,200.00, income'))
     expect(details).toHaveTextContent('Salary · $1,200.00')
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
     expect(details).toHaveTextContent('Income Sources · $3,000.00')
-    expect(sankeyButton('Income Sources $3,000.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.queryByRole('button', { name: 'Salary $1,200.00' })).toBeNull()
+    expect(sankeyButton('Income Sources $3,000.00, income')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Salary $1,200.00, income' })).toBeNull()
 
     // A group opened from the list can be collapsed from the chart's
     // selection bar after selecting one of its components.
     fireEvent.click(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' }))
-    fireEvent.click(sankeyButton('Groceries $380.00'))
+    fireEvent.click(sankeyButton('Groceries $380.00, spending'))
     expect(details).toHaveTextContent('Groceries · $380.00')
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
-    const foodAgain = sankeyButton('Food & Dining $620.00')
+    const foodAgain = sankeyButton('Food & Dining $620.00, spending')
     expect(foodAgain).toHaveAttribute('aria-pressed', 'true')
     expect(foodAgain).toHaveFocus()
     expect(details).toHaveTextContent('Food & Dining · $620.00')
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
   })
 
   it('highlights same-category components by direction when both sides have activity', async () => {
@@ -881,8 +881,8 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       })
     }))
     renderPage(<ReportsPage />, '/?tab=cash-flow')
-    const incomeParent = await screen.findByRole('button', { name: 'Shared Home $600.00' })
-    expect(sankeyButton('Shared Home $250.00')).toBeVisible()
+    const incomeParent = await screen.findByRole('button', { name: 'Shared Home $600.00, income' })
+    expect(sankeyButton('Shared Home $250.00, spending')).toBeVisible()
     const spendingSide = screen.getByRole('region', { name: 'Spending by category' })
     const incomeSide = screen.getByRole('region', { name: 'Income by category' })
     const details = screen.getByLabelText('Selection details')
@@ -890,15 +890,15 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     fireEvent.click(incomeParent)
     expect(details).toHaveTextContent('Shared Home · $600.00')
     // Both sides share the category expansion state...
-    expect(sankeyButton('Boarder Income $500.00')).toBeVisible()
-    expect(sankeyButton('Rent $200.00')).toBeVisible()
+    expect(sankeyButton('Boarder Income $500.00, income')).toBeVisible()
+    expect(sankeyButton('Rent $200.00, spending')).toBeVisible()
     expect(within(incomeSide).getByRole('button', { name: 'Collapse Shared Home' })).toHaveAttribute('aria-expanded', 'true')
     expect(within(spendingSide).getByRole('button', { name: 'Collapse Shared Home' })).toHaveAttribute('aria-expanded', 'true')
     // ...but only the income direction is highlighted for the income parent.
-    expect(sankeyButton('Boarder Income $500.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Directly in Shared Home $100.00')).toHaveAttribute('aria-pressed', 'true')
-    const rent = sankeyButton('Rent $200.00')
-    const spendingDirect = sankeyButton('Directly in Shared Home $50.00')
+    expect(sankeyButton('Boarder Income $500.00, income')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Shared Home $100.00, income')).toHaveAttribute('aria-pressed', 'true')
+    const rent = sankeyButton('Rent $200.00, spending')
+    const spendingDirect = sankeyButton('Directly in Shared Home $50.00, spending')
     expect(rent).toHaveAttribute('aria-pressed', 'false')
     expect(rent).not.toHaveClass('bg-tint')
     expect(spendingDirect).toHaveAttribute('aria-pressed', 'false')
@@ -914,21 +914,21 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
 
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
-    const incomeAgain = sankeyButton('Shared Home $600.00')
+    const incomeAgain = sankeyButton('Shared Home $600.00, income')
     expect(incomeAgain).toHaveAttribute('aria-pressed', 'true')
     expect(incomeAgain).toHaveFocus()
-    expect(sankeyButton('Shared Home $250.00')).toHaveAttribute('aria-pressed', 'false')
+    expect(sankeyButton('Shared Home $250.00, spending')).toHaveAttribute('aria-pressed', 'false')
     expect(details).toHaveTextContent('Shared Home · $600.00')
-    expect(screen.queryByRole('button', { name: 'Rent $200.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Rent $200.00, spending' })).toBeNull()
 
     // The spending parent opens both sides again and highlights the spending
     // direction only.
-    fireEvent.click(sankeyButton('Shared Home $250.00'))
+    fireEvent.click(sankeyButton('Shared Home $250.00, spending'))
     expect(details).toHaveTextContent('Shared Home · $250.00')
-    expect(sankeyButton('Rent $200.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Directly in Shared Home $50.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Boarder Income $500.00')).toHaveAttribute('aria-pressed', 'false')
-    expect(sankeyButton('Directly in Shared Home $100.00')).toHaveAttribute('aria-pressed', 'false')
+    expect(sankeyButton('Rent $200.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Shared Home $50.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Boarder Income $500.00, income')).toHaveAttribute('aria-pressed', 'false')
+    expect(sankeyButton('Directly in Shared Home $100.00, income')).toHaveAttribute('aria-pressed', 'false')
 
     fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
     dialog = await screen.findByRole('dialog', { name: 'Shared Home' })
@@ -939,8 +939,8 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
 
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
-    expect(sankeyButton('Shared Home $250.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Shared Home $250.00')).toHaveFocus()
+    expect(sankeyButton('Shared Home $250.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Shared Home $250.00, spending')).toHaveFocus()
     expect(details).toHaveTextContent('Shared Home · $250.00')
   })
 
@@ -955,16 +955,16 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       ],
     }))
     renderPage(<ReportsPage />, '/?tab=cash-flow')
-    fireEvent.click(await screen.findByRole('button', { name: 'Food & Dining $250.00' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Food & Dining $250.00, spending' }))
     const details = screen.getByLabelText('Selection details')
     expect(details).toHaveTextContent('Food & Dining · $250.00')
 
-    const refund = sankeyButton('Restaurants refunds $50.00')
+    const refund = sankeyButton('Restaurants refunds $50.00, spending')
     expect(refund).toHaveAttribute('aria-pressed', 'true')
     expect(refund).toHaveClass('bg-tint')
-    expect(sankeyButton('Groceries $200.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Directly in Food & Dining $100.00')).toHaveAttribute('aria-pressed', 'true')
-    const other = sankeyButton('Shopping $500.00')
+    expect(sankeyButton('Groceries $200.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Food & Dining $100.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    const other = sankeyButton('Shopping $500.00, income')
     expect(other).toHaveAttribute('aria-pressed', 'false')
     expect(other).toHaveStyle({ opacity: '1' })
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$250.00')
@@ -973,8 +973,8 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     expect(details).toHaveTextContent('Restaurants refunds · −$50.00')
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
     expect(details).toHaveTextContent('Food & Dining · $250.00')
-    expect(sankeyButton('Food & Dining $250.00')).toHaveFocus()
-    expect(screen.queryByRole('button', { name: 'Restaurants refunds $50.00' })).toBeNull()
+    expect(sankeyButton('Food & Dining $250.00, spending')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Restaurants refunds $50.00, spending' })).toBeNull()
   })
 
   it('selects and expands a net-refund parent from the left, keeps the negative amount and returns to it on collapse', async () => {
@@ -1001,22 +1001,22 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       })
     }))
     renderPage(<ReportsPage />, '/?tab=cash-flow')
-    const refundParent = await screen.findByRole('button', { name: 'Food & Dining refunds $50.00' })
+    const refundParent = await screen.findByRole('button', { name: 'Food & Dining refunds $50.00, spending' })
     expect(refundParent).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(refundParent)
     const details = screen.getByLabelText('Selection details')
     expect(details).toHaveTextContent('Food & Dining · −$50.00')
     expect(within(details).getByRole('button', { name: 'Transactions' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Food & Dining refunds $50.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Food & Dining refunds $50.00, spending' })).toBeNull()
 
     // The refund component stays on the left, the direct posting on the
     // right; both belong to the selected spending parent and are highlighted.
-    const refundChild = sankeyButton('Restaurants refunds $200.00')
+    const refundChild = sankeyButton('Restaurants refunds $200.00, spending')
     expect(refundChild).toHaveAttribute('aria-pressed', 'true')
     expect(refundChild).toHaveClass('bg-tint')
-    expect(sankeyButton('Groceries $100.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Directly in Food & Dining $50.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(sankeyButton('Shopping $500.00')).toHaveAttribute('aria-pressed', 'false')
+    expect(sankeyButton('Groceries $100.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Food & Dining $50.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Shopping $500.00, income')).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending−$50.00')
 
     fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
@@ -1029,11 +1029,11 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
 
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
-    const back = sankeyButton('Food & Dining refunds $50.00')
+    const back = sankeyButton('Food & Dining refunds $50.00, spending')
     expect(back).toHaveAttribute('aria-pressed', 'true')
     expect(back).toHaveFocus()
     expect(details).toHaveTextContent('Food & Dining · −$50.00')
-    expect(screen.queryByRole('button', { name: 'Restaurants refunds $200.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Restaurants refunds $200.00, spending' })).toBeNull()
   })
 
   it('expands only matched children after a child filter and keeps the merged detail exact', async () => {
@@ -1042,11 +1042,11 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       groups: [group(2, 'Groceries', '0', '380', '#10B981', 2)],
     } : undefined)
     renderPage(<ReportsPage />, '/?tab=cash-flow&category_id=2')
-    const parent = await screen.findByRole('button', { name: 'Food & Dining $380.00' })
+    const parent = await screen.findByRole('button', { name: 'Food & Dining $380.00, spending' })
     fireEvent.click(parent)
     const details = screen.getByLabelText('Selection details')
     expect(details).toHaveTextContent('Food & Dining · $380.00')
-    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    expect(sankeyButton('Groceries $380.00, spending')).toBeVisible()
     expect(screen.queryByRole('button', { name: /Restaurants/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Directly in/ })).toBeNull()
 
@@ -1061,8 +1061,8 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
 
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
     expect(details).toHaveTextContent('Food & Dining · $380.00')
-    expect(sankeyButton('Food & Dining $380.00')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(sankeyButton('Food & Dining $380.00, spending')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
   })
 
   it('expands and collapses from the chart in Household with summary-only details', async () => {
@@ -1071,18 +1071,18 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       ? { count: undefined, missing: undefined, history_from: '2026-12-01', flows_from: '2026-12-01' }
       : undefined)
     renderPage(<ReportsPage />, '/?book=household')
-    const parent = await screen.findByRole('button', { name: 'Food & Dining $620.00' })
+    const parent = await screen.findByRole('button', { name: 'Food & Dining $620.00, spending' })
     fireEvent.click(parent)
     const details = screen.getByLabelText('Selection details')
     expect(details).toHaveTextContent('Food & Dining · $620.00')
     expect(details).toHaveTextContent('Shared accounts only · Summary')
     expect(within(details).queryByRole('button', { name: 'Transactions' })).toBeNull()
-    expect(sankeyButton('Groceries $380.00')).toBeVisible()
-    expect(sankeyButton('Directly in Food & Dining $30.00')).toBeVisible()
+    expect(sankeyButton('Groceries $380.00, spending')).toBeVisible()
+    expect(sankeyButton('Directly in Food & Dining $30.00, spending')).toBeVisible()
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
     expect(details).toHaveTextContent('Food & Dining · $620.00')
-    expect(sankeyButton('Food & Dining $620.00')).toHaveFocus()
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(sankeyButton('Food & Dining $620.00, spending')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
   })
 
   it('only selects standalone categories, Net left and Shortfall without offering Collapse', async () => {
@@ -1091,8 +1091,8 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
       groups: [group(4, 'Shopping', '100', '200', '#EC4899')],
     }))
     renderPage(<ReportsPage />, '/?tab=cash-flow')
-    const shopping = await screen.findByRole('button', { name: 'Shopping $100.00' })
-    const shortfall = screen.getByRole('button', { name: 'Shortfall $100.00' })
+    const shopping = await screen.findByRole('button', { name: 'Shopping $100.00, income' })
+    const shortfall = screen.getByRole('button', { name: 'Shortfall $100.00, net' })
     expect(shopping.querySelector('svg')).toBeNull()
     expect(shortfall.querySelector('svg')).toBeNull()
     fireEvent.click(shopping)
@@ -1109,33 +1109,92 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     groupedServer()
     const first = renderPage(<ReportsPage />, '/?tab=cash-flow')
     await screen.findByLabelText('Report totals')
-    fireEvent.click(await screen.findByRole('button', { name: 'Food & Dining $620.00' }))
-    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Food & Dining $620.00, spending' }))
+    expect(sankeyButton('Groceries $380.00, spending')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Trend' }))
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Sankey' }))
-    expect(await screen.findByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Groceries $380.00, spending' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: /^Report period: / }))
     const periodDialog = await screen.findByRole('dialog', { name: 'Report period' })
     fireEvent.click(within(periodDialog).getByRole('button', { name: 'Last month' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Report period: Last month' })).toBeVisible())
-    expect(await screen.findByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Groceries $380.00, spending' })).toBeVisible()
     expect(within(screen.getByRole('region', { name: 'Spending by category' })).getByRole('button', { name: 'Collapse Food & Dining' }))
       .toHaveAttribute('aria-expanded', 'true')
     first.unmount()
 
     const second = renderPage(<ReportsPage />, '/?tab=cash-flow')
-    expect(await screen.findByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Groceries $380.00, spending' })).toBeVisible()
     second.unmount()
 
     useAuthStore.setState({ user: { id: 2, email: 'other@example.com', is_admin: false } })
     const third = renderPage(<ReportsPage />, '/?tab=cash-flow')
-    expect(await screen.findByRole('button', { name: 'Food & Dining $620.00' })).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Food & Dining $620.00, spending' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
     third.unmount()
     useAuthStore.setState({ user: { id: 1, is_admin: true } })
+  })
+
+  it('names every chart control with its transaction direction, including equal parents and refunds', async () => {
+    const dualCatalog = [
+      cat(30, 'Shared Home', null, '#3B82F6'),
+      cat(31, 'Rent', 30, '#10B981'),
+      cat(32, 'Boarder Income', 30, '#F59E0B'),
+      cat(33, 'Refund', 30, '#EF4444'),
+    ]
+    groupedServer(() => ({
+      income: '500', spending: '500', net: '0',
+      groups: [
+        group(30, 'Shared Home', '100', '300', '#3B82F6'),
+        group(31, 'Rent', '0', '400', '#10B981'),
+        group(32, 'Boarder Income', '400', '0', '#F59E0B'),
+        group(33, 'Refund', '0', '-200', '#EF4444'),
+      ],
+    }), dualCatalog)
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    const incomeParent = await screen.findByRole('button', { name: 'Shared Home $500.00, income' })
+    const spendingParent = sankeyButton('Shared Home $500.00, spending')
+    expect(incomeParent).toHaveAccessibleName('Shared Home $500.00, income')
+    expect(spendingParent).toHaveAccessibleName('Shared Home $500.00, spending')
+    expect(screen.getAllByRole('button', { name: 'Shared Home $500.00, income' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Shared Home $500.00, spending' })).toHaveLength(1)
+
+    fireEvent.click(incomeParent)
+    expect(sankeyButton('Boarder Income $400.00, income')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Shared Home $100.00, income')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Shared Home $300.00, spending')).toHaveAttribute('aria-pressed', 'false')
+    expect(sankeyButton('Rent $400.00, spending')).toHaveAttribute('aria-pressed', 'false')
+    // Refunds sit on the left of the diagram but keep the spending direction.
+    const refund = sankeyButton('Refund refunds $200.00, spending')
+    expect(refund).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getAllByRole('button', { name: 'Refund refunds $200.00, spending' })).toHaveLength(1)
+  })
+
+  it('keeps Cash Flow Trend collapse on the side list without the Sankey selection-bar action', async () => {
+    groupedServer(() => ({
+      trend: [{ ...month('2026-12-01', '2026-12-02', [], '1000'), income: '3000', net: '2000' }],
+    }))
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    await screen.findByLabelText('Report totals')
+    fireEvent.click(screen.getByRole('button', { name: 'Trend' }))
+    expect(await screen.findByRole('group', { name: 'Income and spending over time' })).toBeVisible()
+    const spendingSide = screen.getByRole('region', { name: 'Spending by category' })
+    const details = screen.getByLabelText('Selection details')
+    fireEvent.click(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' }))
+    fireEvent.click(within(spendingSide).getByRole('button', { name: 'Groceries $380.00 in spending' }))
+    expect(details).toHaveTextContent('Groceries · $380.00')
+    expect(within(details).getByRole('button', { name: 'Transactions' })).toBeVisible()
+    expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
+
+    const listCollapse = within(spendingSide).getByRole('button', { name: 'Collapse Food & Dining' })
+    listCollapse.focus()
+    fireEvent.click(listCollapse)
+    expect(details).toHaveTextContent('Food & Dining · $620.00')
+    expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
+    expect(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' })).toHaveFocus()
   })
 })
 

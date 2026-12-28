@@ -120,6 +120,9 @@ export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency, f
         const member = selectedParentExpanded && parentSelectionKey(node) === selectedKey
         const emphasized = selected || member
         const dim = selectedKey != null && !selectedParentExpanded && !emphasized
+        // Name the transaction direction, not the side of the diagram:
+        // refunds and net-refund parents are spending even when drawn left.
+        const label = `${node.name} ${moneyText(node.amount, currency)}, ${node.selection.direction ?? 'net'}`
         return (
           <button
             key={node.key}
@@ -131,8 +134,8 @@ export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency, f
             type="button"
             aria-pressed={emphasized}
             aria-expanded={node.expandable ? false : undefined}
-            aria-label={`${node.name} ${moneyText(node.amount, currency)}`}
-            title={`${node.name} ${moneyText(node.amount, currency)}`}
+            aria-label={label}
+            title={label}
             onClick={() => onSelect(node)}
             className={`absolute flex min-h-6 -translate-y-1/2 flex-col justify-center gap-0.5 rounded-md px-1 text-[11px] leading-tight text-sub transition-opacity md:text-xs ${
               isRight ? 'items-start text-left' : 'items-end text-right'
