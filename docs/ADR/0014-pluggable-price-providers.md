@@ -250,7 +250,10 @@ only coins, only 36 months, and skipped each day that already had another quote.
   whole months, not the dates of the first trade or the sale.
 - **As traded.** Yahoo restates past closes after a split, while the ledger keeps
   the shares held at the time, so the close is multiplied back
-  (`TestYahoo_Closes`).
+  (`TestYahoo_Closes`). The day of each split is saved in `stock_splits` with the
+  closes, because a broker can book the units on another day
+  ([ADR 0055](0055-portfolio-report.md)). Every full refresh reads them again, so
+  assets that already have their closes get them too.
 - **Which price counts for a day.** A close is stamped 23:59:59 UTC, so it
   outranks every quote seen during that day. A price from Plaid is dated by
   `institution_price_as_of`, not by the time of the sync, so Friday's price

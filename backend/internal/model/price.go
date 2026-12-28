@@ -21,3 +21,12 @@ type Price struct {
 }
 
 func (Price) TableName() string { return "prices" }
+
+// StockSplit is a day on which a split of an asset took effect in the market:
+// the first day traded at the new price.
+type StockSplit struct {
+	AssetID     int64     `gorm:"primaryKey;autoIncrement:false"`
+	EffectiveOn time.Time `gorm:"primaryKey;type:date"`
+}
+
+func (StockSplit) TableName() string { return "stock_splits" }

@@ -21,17 +21,18 @@ type fakeMarket struct {
 	holidays []string
 	err      error
 	broken   map[int64]bool
+	splits   []time.Time
 }
 
 func (m *fakeMarket) Name() string                { return "market" }
 func (m *fakeMarket) Supports(a model.Asset) bool { return a.Kind == model.AssetKindEquity }
-func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, error) {
+func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, []time.Time, error) {
 	m.asked = append(m.asked, from.Format(time.DateOnly)+" "+until.Format(time.DateOnly))
 	if m.err != nil {
-		return nil, m.err
+		return nil, nil, m.err
 	}
 	if m.broken[a.ID] {
-		return nil, errors.New("broken")
+		return nil, nil, errors.New("broken")
 	}
 	var out []prices.Close
 	for d := from; d.Before(until); d = d.AddDate(0, 0, 1) {
@@ -39,7 +40,7 @@ func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.T
 			out = append(out, prices.Close{Day: d, Price: decimal.NewFromInt(10)})
 		}
 	}
-	return out, nil
+	return out, m.splits, nil
 }
 
 // The ledger decides which closes are saved: every trading day from the first
@@ -77,6 +78,13 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 			return "none"
 		}
 		return p.AsOf.UTC().Format(time.DateOnly) + " " + p.Price.String()
+	}
+	splits := func(want ...string) {
+		t.Helper()
+		var got []string
+		if err := g.Raw("SELECT effective_on::text FROM stock_splits WHERE asset_id = ? ORDER BY 1", stock).Scan(&got).Error; err != nil || !slices.Equal(got, want) {
+			t.Errorf("splits %v, want %v (%v)", got, want, err)
+		}
 	}
 
 	market := &fakeMarket{holidays: []string{"2026-12-08", "2026-12-09", "2026-12-25"}}
@@ -121,12 +129,17 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 	}
 
 	run("2026-12-26 09:00", "2025-02-01 2026-12-26")
-	run("2026-12-26 09:10")                                // Yesterday was a holiday. It is not asked again.
+	run("2026-12-26 09:10") // Yesterday was a holiday. It is not asked again.
+	splits()
 	market.holidays = []string{"2026-12-09", "2026-12-25"} // The 8th was only published late.
+	// Assets that already have their closes get their splits too, also one of
+	// today, which has no close yet.
+	market.splits = []time.Time{time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)}
 	run("2026-12-29 09:00", "2025-02-01 2026-12-29")
 	if got := worth("2026-12-08"); got != "2026-12-08 10" {
 		t.Errorf("late close: %s", got)
 	}
+	splits("2026-12-08", "2026-12-29")
 	trade("2026-12-28", "-3")
 	run("2027-01-05 09:00", "2025-02-01 2027-01-01") // The whole month, not the day of the sale.
 	market.holidays = []string{"2026-12-25"}         // The 9th only after the sale.
@@ -135,6 +148,7 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 	if got := worth("2026-12-09"); got != "2026-12-09 10" {
 		t.Errorf("late close of a sold stock: %s", got)
 	}
+	splits("2026-12-08", "2026-12-29") // Read again, saved once.
 }
 
 // Assets a source always fails on cannot keep the others from their prices.

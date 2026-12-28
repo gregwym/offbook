@@ -41,10 +41,11 @@ type Close struct {
 type History interface {
 	Name() string
 	Supports(a model.Asset) bool
-	// Closes returns the closes in [from, until), oldest first. An asset the
-	// source does not know has none. When the source fails partway, the closes
-	// already fetched come back with the error.
-	Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, error)
+	// Closes returns the closes in [from, until), oldest first, and the days
+	// since from on which a split changed the price. An asset the source does
+	// not know has none. When the source fails partway, the closes already
+	// fetched come back with the error.
+	Closes(ctx context.Context, a model.Asset, from, until time.Time) (closes []Close, splits []time.Time, err error)
 }
 
 // Histories lists the sources of daily closes.
@@ -153,7 +154,7 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 	// Start a month early, so a purchase on a weekend or holiday has a close
 	// too, and the source sees a calendar month instead of a trade date.
 	from := time.Date(days.first.Year(), days.first.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
-	closes, fetchErr := source.Closes(ctx, a, from, days.until)
+	closes, splits, fetchErr := source.Closes(ctx, a, from, days.until)
 	rows := make([]model.Price, 0, len(closes))
 	for _, c := range closes {
 		if c.Day.Before(from) || !c.Day.Before(days.until) || !c.Price.IsPositive() {
@@ -167,6 +168,13 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 	n, err := s.prices.InsertCloses(ctx, rows)
 	if err != nil {
 		return n, &savingError{fmt.Errorf("save closes: %w", err)}
+	}
+	splitDays := make([]model.StockSplit, 0, len(splits))
+	for _, on := range splits {
+		splitDays = append(splitDays, model.StockSplit{AssetID: a.ID, EffectiveOn: on})
+	}
+	if err := s.prices.InsertSplits(ctx, splitDays); err != nil {
+		return n, &savingError{fmt.Errorf("save splits: %w", err)}
 	}
 	return n, fetchErr
 }

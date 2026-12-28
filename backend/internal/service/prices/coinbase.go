@@ -30,14 +30,14 @@ func (c *Coinbase) Supports(a model.Asset) bool {
 		!strings.ContainsFunc(a.Symbol, func(r rune) bool { return !unicode.IsUpper(r) && !unicode.IsDigit(r) })
 }
 
-func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, error) {
+func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, []time.Time, error) {
 	var out []Close
 	if a.Symbol == "USDC" {
 		// A local estimate: USDC is redeemed at par, so nothing is asked.
 		for d := from; d.Before(until); d = d.Add(day) {
 			out = append(out, Close{Day: d, Price: decimal.NewFromInt(1), Source: "coinbase_usdc_par"})
 		}
-		return out, nil
+		return out, nil, nil
 	}
 	// One answer holds 300 days and may include both ends.
 	for start := from; start.Before(until); start = start.Add(299 * day) {
@@ -48,10 +48,10 @@ func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.T
 		closes, listed, err := c.fetch(ctx, a.Symbol, start, end)
 		out = append(out, closes...)
 		if err != nil || !listed {
-			return out, err
+			return out, nil, err
 		}
 	}
-	return out, nil
+	return out, nil, nil
 }
 
 // fetch returns the closes in [start, end), or listed=false for a coin Coinbase

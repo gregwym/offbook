@@ -39,11 +39,27 @@ const openingDaysSQL = `SELECT o.id, LEAST(o.transaction_date, CASE WHEN a.is_ac
 // no longer linked stands alone.
 const connectionSQL = `COALESCE(a.plaid_item_id, 'account ' || a.id)`
 
+// splitDaysSQL is the day each split entry counts from: the day the split took
+// effect in the market. Prices change on that day, and a broker can book the
+// units some days before or after it. Two weeks are more than booking takes, and
+// far less than the time between two splits of one asset. An entry without a
+// market day that near counts from its own.
+const splitDaysSQL = `SELECT DISTINCT ON (s.id) s.id, market.effective_on AS counts_from
+ FROM transactions s
+ JOIN categories c ON c.id=s.category_id
+ LEFT JOIN categories parent ON parent.id=c.parent_id
+ LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id=s.account_id AND m.asset_id=s.asset_id
+ JOIN stock_splits market ON market.asset_id=COALESCE(m.chosen_asset_id, s.asset_id)
+   AND market.effective_on BETWEEN s.transaction_date - 14 AND s.transaction_date + 14
+ WHERE s.deleted_at IS NULL AND s.kind='flow' AND s.transfer_pair_id IS NULL
+   AND '` + model.StockSplitsCategorySlug + `' IN (c.slug, parent.slug)
+ ORDER BY s.id, ABS(market.effective_on - s.transaction_date), market.effective_on`
+
 // ledgerDaySQL is the day a row `t` counts from in the history of its account,
-// with openingDaysJoin.
+// with ledgerDaysJoin. The row keeps its own date.
 const (
-	openingDaysJoin = `LEFT JOIN (` + openingDaysSQL + `) began ON began.id = t.id`
-	ledgerDaySQL    = `COALESCE(began.counts_from, t.transaction_date)`
+	ledgerDaysJoin = `LEFT JOIN (` + openingDaysSQL + ` UNION ALL (` + splitDaysSQL + `)) began ON began.id = t.id`
+	ledgerDaySQL   = `COALESCE(began.counts_from, t.transaction_date)`
 )
 
 // Opening is what an account already held of one asset on the first day the
@@ -67,7 +83,7 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT a.id AS account_id, a.name AS account_name, held.id AS asset_id, held.kind, held.symbol,
 		       SUM(t.amount) FILTER (WHERE t.kind = 'opening_balance') AS quantity, MIN(`+ledgerDaySQL+`) AS day
-		FROM transactions t `+openingDaysJoin+`
+		FROM transactions t `+ledgerDaysJoin+`
 		JOIN accounts a ON a.id = t.account_id
 		LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 		JOIN assets held ON held.id = COALESCE(m.chosen_asset_id, t.asset_id)
