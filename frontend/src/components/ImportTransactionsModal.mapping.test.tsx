@@ -370,3 +370,81 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('CSV new symbol asset type confirmation', () => {
+  const tradeRows = [
+    { line: 4, date: '2026-12-15T00:00:00Z', amount: '2', cash: '-81', description: 'Buy Example, Inc.', symbol: 'ABC', activity: 'buy', status: 'new', confidence: 1, needs_review: false },
+    { line: 5, date: '2026-12-17T00:00:00Z', amount: '-1', cash: '43', description: 'Sell Example', symbol: 'ABC', activity: 'sell', status: 'new', confidence: 1, needs_review: false },
+  ]
+  const pending = previewData({ rows: tradeRows, asset_types: [{ symbol: 'ABC' }] })
+
+  it('keeps both trades visible, asks for the asset type once, re-previews and saves with the same choice and no second AI call', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (fields.commit === 'true') {
+        return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 4, version: 'saved', rows: tradeRows, asset_types: [{ symbol: 'ABC', kind: 'crypto' }] }) })
+      }
+      if (fields.ai_mapping === 'true') return HttpResponse.json({ data: pending })
+      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string> }
+      const kind = review.asset_kinds?.ABC
+      /** mock echoes the chosen type like the backend preview */
+      if (!kind) return HttpResponse.json({ data: pending })
+      return HttpResponse.json({ data: previewData({ version: `preview-${kind}`, rows: tradeRows, asset_types: [{ symbol: 'ABC', kind }] }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const chooser = await screen.findByRole('region', { name: 'Asset type for new symbols' })
+    expect(chooser).toHaveTextContent('ABC')
+    const select = within(chooser).getByLabelText('Asset type for ABC') as HTMLSelectElement
+    expect(select).toHaveValue('')
+    expect(within(chooser).getByRole('option', { name: 'Stocks' })).toBeInTheDocument()
+    expect(within(chooser).queryByRole('option', { name: 'Cash' })).not.toBeInTheDocument()
+    // Both rows and their units and cash stay visible before the type is chosen.
+    expect(screen.getByText('2 new')).toBeInTheDocument()
+    const buyRow = screen.getByText('Buy Example, Inc.').closest('tr')!
+    expect(buyRow).toHaveTextContent('2 ABC')
+    expect(buyRow).toHaveTextContent('-81 USD')
+    const sellRow = screen.getByText('Sell Example').closest('tr')!
+    expect(sellRow).toHaveTextContent('-1 ABC')
+    expect(sellRow).toHaveTextContent('43 USD')
+    expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeDisabled()
+
+    fireEvent.change(select, { target: { value: 'equity' } })
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ commit: 'false', date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash', symbol_col: 'Symbol' })
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(JSON.parse(seen[1].review)).toEqual({ asset_kinds: { ABC: 'equity' } })
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Asset type for new symbols' })).getByLabelText('Asset type for ABC')).toHaveValue('equity'))
+    expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+
+    // Changing the choice previews again with the new type only.
+    fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'crypto' } })
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(JSON.parse(seen[2].review)).toEqual({ asset_kinds: { ABC: 'crypto' } })
+    await waitFor(() => expect(screen.getByLabelText('Asset type for ABC')).toHaveValue('crypto'))
+    expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(4))
+    expect(seen[3]).toMatchObject({ commit: 'true', date_col: 'Trade Dt', amount_col: 'Net Cash', symbol_col: 'Symbol' })
+    expect(seen[3].ai_mapping).toBeUndefined()
+    expect(JSON.parse(seen[3].review)).toEqual({ asset_kinds: { ABC: 'crypto' }, version: 'preview-crypto' })
+  })
+
+  it('drops the pending asset choice when another file is selected', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: pending })))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('region', { name: 'Asset type for new symbols' })).toBeVisible()
+    pickFile(container, 'Date,Description,Amount\n', 'other.csv')
+    expect(screen.queryByRole('region', { name: 'Asset type for new symbols' })).not.toBeInTheDocument()
+    expect(screen.queryByText('2 new')).not.toBeInTheDocument()
+  })
+})

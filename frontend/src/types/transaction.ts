@@ -133,6 +133,9 @@ export type ImportReview = {
   leave_out?: number[]
   // Statement symbol or printed company name -> confirmed account ticker.
   symbols?: Record<string, string>
+  // New symbol whose kind the file and existing assets did not settle ->
+  // asset type confirmed in the preview.
+  asset_kinds?: Record<string, string>
 }
 
 export type Candidate = {
@@ -322,6 +325,8 @@ export type ImportResult = {
   // Securities that a statement names without a ticker, and the asset each is booked to.
   assets?: ImportAssetPreview[]
   account_assets?: AccountAssetChoice[]
+  // Symbols whose asset kind the owner chooses once; kind is set after choosing.
+  asset_types?: ImportAssetType[]
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
   // Entries the ledger has and a card statement leaves out (ADR 0052).
@@ -366,6 +371,12 @@ export type ImportAssetPreview = {
 export type AccountAssetChoice = {
   symbol: string
   name?: string
+}
+
+export type ImportAssetType = {
+  symbol: string
+  name?: string
+  kind?: string
 }
 
 // ── Statement positions + closing balance (#375) — mirrors backend service ──

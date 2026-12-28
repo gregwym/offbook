@@ -112,6 +112,36 @@ type ImportAssetPreview struct {
 // symbol made up from its name.
 var ErrAssetUnconfirmed = errors.New("enter the ticker of each security that the statement names without one")
 
+// AssetTypePreview is a symbol whose asset kind the file and existing assets do
+// not settle. Kind is the type confirmed in the preview, empty while the owner
+// still has to choose one.
+type AssetTypePreview struct {
+	Symbol string `json:"symbol"`
+	Name   string `json:"name,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+}
+
+// ErrAssetKindRequired refuses a commit that would drop trades whose symbol
+// still has no asset kind. The preview asks for each kind once per symbol.
+var ErrAssetKindRequired = errors.New("choose an asset type for each new symbol before importing")
+
+// assetKindChoice reads the owner's confirmed asset type for a symbol.
+func assetKindChoice(choices map[string]string, symbol string) string {
+	valid := func(value string) string {
+		kind := strings.ToLower(strings.TrimSpace(value))
+		if slices.Contains(positionAssetKinds, kind) {
+			return kind
+		}
+		return ""
+	}
+	for key, value := range choices {
+		if strings.EqualFold(strings.TrimSpace(key), strings.TrimSpace(symbol)) {
+			return valid(value)
+		}
+	}
+	return ""
+}
+
 // AccountAssetChoice is a holding in the destination account offered when an
 // extracted symbol does not match one by itself.
 type AccountAssetChoice struct {

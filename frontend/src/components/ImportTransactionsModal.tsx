@@ -12,6 +12,7 @@ import type { PickerCategory } from './CategoryPicker'
 import { ImportDecisions } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
+import { AssetTypeChooser } from './import/AssetTypeChooser'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
 import { CsvColumnHelp } from './import/CsvColumnHelp'
 import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices'
@@ -215,7 +216,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     try {
       const result = await importTransactions(Number(accountID), file, {
         commit,
-        review: commit && preview?.version ? { ...review, version: preview.version } : undefined,
+        review: commit && preview?.version
+          ? { ...review, version: preview.version }
+          : override && review.asset_kinds && Object.keys(review.asset_kinds).length
+            ? { asset_kinds: review.asset_kinds }
+            : undefined,
         mapping: commit ? preview?.mapping : override ?? requestMapping(),
         rowCategories: commit ? rowCategories : undefined,
         aiMapping: askAI,
@@ -227,6 +232,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         return true
       }
       show(null, result)
+      if (override && review.asset_kinds && Object.keys(review.asset_kinds).length) {
+        setReview({ asset_kinds: review.asset_kinds })
+      }
       setSamples(result.samples ?? [])
       setFlipSign(!!result.mapping?.flip_sign)
       return true
@@ -363,21 +371,24 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
   const revise = async (next: ImportReview, choices = rowCategories): Promise<boolean> => {
     if (busy || !preview || (!job && !file)) return false
+    const seq = ++runSeq.current
     setBusy('preview')
     setError(null)
     try {
       const result = job
         ? await commitImportJob(job.id, { ...next, preview: true }, choices)
         : await importTransactions(Number(accountID), file!, { mapping: preview.mapping, review: next, rowCategories: choices })
+      if (seq !== runSeq.current) return true
       setPreview(result)
       setReview(next)
       setRowCategories(choices)
       return true
     } catch (err) {
+      if (seq !== runSeq.current) return true
       setError(errMsg(err))
       return false
     } finally {
-      setBusy(false)
+      if (seq === runSeq.current) setBusy(false)
     }
   }
 
@@ -387,6 +398,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     const next = { ...rowCategories, [rowKey]: Number(value) }
     setRowCategories(next)
     void revise(review, next).then((ok) => { if (!ok) setRowCategories(previous) })
+  }
+
+  const chooseAssetType = (symbol: string, kind: string) => {
+    if (!kind) return
+    void revise({ ...review, asset_kinds: { ...review.asset_kinds, [symbol]: kind } })
   }
 
   const runCommitJob = async () => {
@@ -446,7 +462,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
-  const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
+  const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) &&
+    !preview.asset_types?.some((a) => !a.kind) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
   const leftOut = preview?.not_listed?.entries.filter((e) => e.leave_out).length ?? 0
   const importLabel = busy === 'commit' ? 'Importing…'
     : preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
@@ -565,6 +582,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               <button type="button" onClick={() => editMapping(preview)} disabled={working} className="btn">Edit columns</button>
             </div>
           )}
+          <AssetTypeChooser types={preview.asset_types ?? []} busy={working} onChoose={chooseAssetType} />
           {mode === 'csv' && !holdingsFile && (
             <SignCheck
               result={preview}

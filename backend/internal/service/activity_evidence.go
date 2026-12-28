@@ -39,6 +39,9 @@ type ImportReview struct {
 	// Symbols maps a symbol or stock name printed on a statement to the
 	// symbol the owner confirmed in the preview.
 	Symbols map[string]string `json:"symbols,omitempty"`
+	// AssetKinds maps a symbol whose asset kind neither the file nor an existing
+	// asset settled to the kind the owner confirmed in the preview.
+	AssetKinds map[string]string `json:"asset_kinds,omitempty"`
 }
 
 func (s TransactionService) Reviewing(r ImportReview) *TransactionService {

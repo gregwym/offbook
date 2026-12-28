@@ -114,6 +114,10 @@ type ImportResult struct {
 	// from instead.
 	Assets        []ImportAssetPreview `json:"assets,omitempty"`
 	AccountAssets []AccountAssetChoice `json:"account_assets,omitempty"`
+	// AssetTypes lists each symbol whose asset kind could not be taken from the
+	// file or from one existing asset, once per symbol. Kind is set once the
+	// owner chooses it; rows wait as new until then and commit is refused.
+	AssetTypes []AssetTypePreview `json:"asset_types,omitempty"`
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
@@ -267,6 +271,32 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	lines := make([]importLine, len(ext.Rows))
 	keys := make([]string, 0, len(lines))
 	refs := map[string]int{}
+	// Each symbol whose kind the owner has to choose (or already chose in this
+	// preview) is listed once, in the order its rows appear.
+	listedAssetTypes := map[string]bool{}
+	recordAssetType := func(symbol, name, kind string) {
+		if listedAssetTypes[symbol] {
+			return
+		}
+		listedAssetTypes[symbol] = true
+		r.AssetTypes = append(r.AssetTypes, AssetTypePreview{Symbol: symbol, Name: name, Kind: kind})
+	}
+	assetName := func(symbol string) string {
+		if i := slices.IndexFunc(assetViews, func(v ImportAssetPreview) bool { return v.Symbol == symbol && v.Name != "" }); i >= 0 {
+			return assetViews[i].Name
+		}
+		return ""
+	}
+	// Asset kinds are settled for the whole file before any asset is created:
+	// a kind named on one row must not silently settle another row that needs
+	// the owner's choice.
+	type pendingAsset struct{ symbol, kind, display string }
+	creations := map[string]int{}
+	var pendingAssets []pendingAsset
+	lineAsset := make([]int, len(ext.Rows))
+	for i := range lineAsset {
+		lineAsset[i] = -1
+	}
 	for i, row := range ext.Rows {
 		if row.Reference != "" && !row.Report() {
 			refs[row.Reference]++
@@ -274,6 +304,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l := &lines[i]
 		l.row = row
 		l.asset = a.PrimaryQuoteAssetID
+		sourceKey := checksum(s.documentHash, row.Line)
 		if row.Currency == "" && row.Symbol == "" && row.Cash == nil {
 			row.Currency = stated
 		}
@@ -293,25 +324,61 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if l.row.Valid() && row.Symbol != "" {
 			if !model.IsPortfolioAccountType(a.AccountType) || s.assetRepo == nil {
 				l.row.Err = "Select an investment account for asset units"
+			} else if prior := b.link(source, sourceKey); prior != nil && prior.AssetID != 0 {
+				// A line already booked from this file keeps its asset and is
+				// recognized as a duplicate even when its symbol now has more
+				// than one kind to choose from.
+				l.asset = prior.AssetID
 			} else {
-				asset, err := s.resolveAsset(ctx, row.Symbol, row.AssetKind)
-				if errors.Is(err, errAmbiguousAsset) {
-					l.row.Err = err.Error()
-				} else if err != nil {
-					return nil, err
+				sourceKind := row.AssetKind
+				if !slices.Contains(positionAssetKinds, sourceKind) {
+					sourceKind = ""
 				}
-				if asset == nil && l.row.Valid() && !slices.Contains(positionAssetKinds, row.AssetKind) {
-					l.row.Err = "Specify the asset kind for new symbols"
+				kind := sourceKind
+				if kind == "" {
+					kind = assetKindChoice(s.review.AssetKinds, row.Symbol)
 				}
-				if asset == nil && commit && l.row.Valid() {
-					display := row.Symbol
-					if i := slices.IndexFunc(assetViews, func(v ImportAssetPreview) bool { return v.Symbol == row.Symbol && v.Name != "" }); i >= 0 {
-						display = assetViews[i].Name
-					}
-					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, display)
+				var asset *model.Asset
+				var err error
+				needsChoice := false
+				if kind != "" {
+					asset, err = s.resolveAsset(ctx, row.Symbol, kind)
 					if err != nil {
 						return nil, err
 					}
+					if sourceKind == "" {
+						recordAssetType(row.Symbol, assetName(row.Symbol), kind)
+					}
+				} else {
+					asset, err = s.resolveAsset(ctx, row.Symbol, "")
+					if errors.Is(err, errAmbiguousAsset) {
+						// Several existing assets share this symbol; the owner
+						// chooses which one this file means.
+						asset, err = nil, nil
+					}
+					if err != nil {
+						return nil, err
+					}
+					if asset == nil {
+						needsChoice = true
+						recordAssetType(row.Symbol, assetName(row.Symbol), "")
+					}
+				}
+				if !needsChoice && asset == nil && commit {
+					// Create assets only after every row has been checked for a
+					// pending kind, so row order cannot change the outcome.
+					key := row.Symbol + "\x00" + kind
+					idx, ok := creations[key]
+					if !ok {
+						display := row.Symbol
+						if name := assetName(row.Symbol); name != "" {
+							display = name
+						}
+						pendingAssets = append(pendingAssets, pendingAsset{row.Symbol, kind, display})
+						idx = len(pendingAssets) - 1
+						creations[key] = idx
+					}
+					lineAsset[i] = idx
 				}
 				if asset == nil {
 					l.asset = 0
@@ -327,10 +394,34 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.tx = buildImportTxn(uid, a, source, row, jobID)
 		l.tx.AssetID = l.asset
 		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
-			UserID: uid, AccountID: &aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
+			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
 			JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly), Current: true,
 		}}
-		keys = append(keys, l.evidence.SourceKey)
+		keys = append(keys, sourceKey)
+	}
+	if commit {
+		for _, t := range r.AssetTypes {
+			if t.Kind == "" {
+				return nil, fmt.Errorf("%w: %s", ErrAssetKindRequired, t.Symbol)
+			}
+		}
+		createdIDs := make([]int64, len(pendingAssets))
+		for i, p := range pendingAssets {
+			asset, err := s.assetRepo.EnsureBySymbolKind(ctx, p.symbol, p.kind, p.display)
+			if err != nil {
+				return nil, err
+			}
+			createdIDs[i] = asset.ID
+		}
+		for i, idx := range lineAsset {
+			if idx < 0 {
+				continue
+			}
+			l := &lines[i]
+			l.asset = createdIDs[idx]
+			l.tx.AssetID = l.asset
+			l.evidence.AssetID = l.asset
+		}
 	}
 	undone, err := s.undoneLines(ctx, uid, aid, source, keys)
 	if err != nil {
@@ -656,7 +747,8 @@ replan:
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt
-	r.receipt.Review.Symbols = nil // the source records name the asset
+	r.receipt.Review.Symbols = nil    // the source records name the asset
+	r.receipt.Review.AssetKinds = nil // the source records name the asset kind
 	if period != nil && period.proven {
 		r.receipt.Covers = period
 	}

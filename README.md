@@ -30,6 +30,8 @@ In **Accounts**, open **Import** for the account on the statement. Choose a CSV.
 
 If a column is unclear, compare the first two rows next to the headings. Match the date, description and signed amount, or choose separate debit and credit columns. For a trade, use the cash that changed hands after fees. Check the dates and signs in the preview and use **Edit columns** to correct a match before saving.
 
+A trade whose symbol Offbook does not know yet asks for its asset type once in the preview when the file does not name the type. The trades stay visible and **Import** waits until you choose. A type printed in the file, or one existing holding with that symbol, is used without asking.
+
 Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
 
 ## Connect an AI assistant
