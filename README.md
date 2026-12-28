@@ -34,7 +34,7 @@ If a column is unclear, compare the first two rows next to the headings. Match t
 
 A trade whose symbol Offbook does not know yet asks for its asset type once in the preview when the file does not name the type. The trades stay visible and **Import** waits until you choose. A type printed in the file, or one existing holding with that symbol, is used without asking.
 
-Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
+Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings and end with notes. A cell that shows only a dash or `N/A` counts as empty. The preview lists each line it cannot read as skipped, with the reason, and the other lines can still be imported. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
 
 ## Connect an AI assistant
 

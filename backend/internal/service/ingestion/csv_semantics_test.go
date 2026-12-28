@@ -185,3 +185,89 @@ func TestNormalizeActivityChoice(t *testing.T) {
 		}
 	}
 }
+
+// A line or cell that is not a transaction must not cost the columns that the
+// rest of the file proves, and the readable rows must match the clean file.
+func TestApplyMappingProposal_OddRowsKeepTrustedColumns(t *testing.T) {
+	const brokerHeader = "Trade Dt,Settle Dt,Action,Details,Ticker,Units,Net Cash\n"
+	const brokerRows = "12/15/2026,12/16/2026,Dividend,Example fund reinvestment,XYZ,0.375,-30.00\n" +
+		"12/15/2026,12/15/2026,Dividend,Example fund dividend,XYZ,,30.08\n" +
+		"12/18/2026,12/21/2026,Bought,Example fund,XYZ,2,-160.50\n"
+	broker := MappingProposal{
+		Date: "Trade Dt", DateFormat: "MM/DD/YYYY", Amount: "Net Cash", Description: "Details",
+		Activity: "Action", Symbol: "Ticker", Quantity: "Units",
+	}
+	secondDate := broker
+	secondDate.Date = "Settle Dt"
+	const bankHeader = "Ref,Booked,Particulars,Out,In\n"
+	const bankRows = "A,25/12/2026,Coffee,6.40,\nB,26/12/2026,Salary,,2500.00\n"
+	bank := MappingProposal{
+		Date: "Booked", DateFormat: "DD/MM/YYYY", Debit: "Out", Credit: "In", Description: "Particulars",
+	}
+
+	for _, tc := range []struct {
+		name, header, rows, before, after string
+		proposal                          MappingProposal
+		added, unclear, skipped           int
+	}{
+		{name: "title above the headings", before: "Activity for Example Account\n\n", header: brokerHeader, rows: brokerRows, proposal: broker},
+		{name: "closing note in one cell", header: brokerHeader, rows: brokerRows, proposal: broker, after: "\n\"Values may be delayed, see terms.\"\n", skipped: 1},
+		{name: "closing note with bare commas", header: brokerHeader, rows: brokerRows, proposal: broker, after: "Values, prices, and dates, may be delayed, by one day\n", skipped: 1},
+		{name: "closing note with the second date column", header: brokerHeader, rows: brokerRows, proposal: secondDate, after: "Values, prices, and dates, may be delayed\n", skipped: 1},
+		{name: "undated total", header: brokerHeader, rows: brokerRows, proposal: broker, after: "Total,,,,,,-160.42\n", skipped: 1},
+		{name: "dash for the date", header: brokerHeader, rows: brokerRows, proposal: broker, after: "--,12/22/2026,Pending,Example fund,XYZ,1,-80.00\n", skipped: 1},
+		{name: "dash for the amount", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,,Name change,--,--,--\n", skipped: 1},
+		{name: "text for the amount", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,,From savings,,,pending\n", skipped: 1},
+		{name: "dashes on a cash row", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,Transfer,From savings,--,--,500.00\n", added: 1},
+		{name: "stock notice without units or money", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,Notice,Name change,XYZ,--,--\n", unclear: 1},
+		{name: "bank closing note", header: bankHeader, rows: bankRows, proposal: bank, after: "End of statement,,,,\n", skipped: 1},
+		{name: "bank row without money", header: bankHeader, rows: bankRows, proposal: bank, after: "C,27/12/2026,Card replaced,,\n", skipped: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clean, err := ApplyMappingProposal([]byte(tc.header+tc.rows), tc.proposal)
+			if err != nil || clean.Result == nil {
+				t.Fatalf("clean file: %+v, %v", clean, err)
+			}
+			noisy, err := ApplyMappingProposal([]byte(tc.before+tc.header+tc.rows+tc.after), tc.proposal)
+			if err != nil {
+				t.Fatalf("ApplyMappingProposal: %v", err)
+			}
+			if noisy.Result == nil {
+				t.Fatalf("columns lost: mapping=%+v missing=%v", noisy.Mapping, noisy.Missing)
+			}
+			if noisy.Mapping != clean.Mapping {
+				t.Errorf("mapping = %+v, want %+v", noisy.Mapping, clean.Mapping)
+			}
+			var read []ParsedRow
+			skipped := 0
+			for _, row := range noisy.Result.Rows {
+				if row.Err != "" && !row.ActivityUnresolved {
+					skipped++
+					continue
+				}
+				read = append(read, row)
+			}
+			if skipped != tc.skipped || len(read) != len(clean.Result.Rows)+tc.added+tc.unclear {
+				t.Fatalf("read %d, skipped %d, want %d and %d: %+v", len(read), skipped, len(clean.Result.Rows)+tc.added+tc.unclear, tc.skipped, noisy.Result.Rows)
+			}
+			for i, want := range clean.Result.Rows {
+				got := read[i]
+				if !got.Date.Equal(want.Date) || !got.Amount.Equal(want.Amount) || got.Description != want.Description ||
+					got.Symbol != want.Symbol || got.Activity != want.Activity || got.ActivityUnresolved != want.ActivityUnresolved {
+					t.Errorf("row %d = %+v, want %+v", i, got, want)
+				}
+			}
+			for _, row := range read[len(clean.Result.Rows):] {
+				if tc.unclear > 0 {
+					if !row.ActivityUnresolved || row.Valid() {
+						t.Errorf("notice = %+v, want it left for a choice", row)
+					}
+					continue
+				}
+				if row.Symbol != "" || row.Amount.String() != "500" {
+					t.Errorf("cash row = %+v, want 500 without a symbol", row)
+				}
+			}
+		})
+	}
+}

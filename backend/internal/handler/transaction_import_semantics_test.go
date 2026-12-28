@@ -289,6 +289,57 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 	}
 }
 
+func TestImportCSVSemantics_NoteAndDashRowsStillPreviewAndSave(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "XYZ")
+	ensureEquityAsset(t, env, "XYZ")
+	file := []byte("Activity for Example Account\n\n" + semanticsExampleCSV +
+		"11/24/2026,11/24/2026,--,Notice,Example Growth ETF name change,XYZ,--,--,--,--,--,--,--\n" +
+		"\n\"Prices may be delayed, see the terms.\"\n")
+
+	provider := &mappingProvider{}
+	provider.replySequence(
+		mappingJSON(t, map[string]any{
+			"date": "Transaction Date", "date_format": "MM/DD/YYYY", "description": "Description",
+			"amount": "Amount $", "debit": "", "credit": "", "activity": "Activity Type",
+			"symbol": "Symbol", "quantity": "Quantity #", "balance": "", "flip_sign": false,
+		}),
+		mappingJSON(t, map[string]any{"activities": []any{map[string]any{"line": 4, "activity": "buy"}}}),
+	)
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+	rec := env.postCSVImport(t, "example-broker.csv", file, map[string]string{
+		"commit": "false", "ai_mapping": "true", "ai_activity": "true",
+		"consent": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	if provider.calls() != 2 || preview.NewCount != 2 || preview.ErrorCount != 2 || len(preview.Rows) != 4 {
+		t.Fatalf("calls = %d, preview = %+v, want 2 new rows and 2 listed as skipped", provider.calls(), preview)
+	}
+	reinvest := semanticsRowAt(t, preview.Rows, 4)
+	if reinvest.Activity != "buy" || reinvest.Amount != "0.375" || reinvest.Cash == nil || *reinvest.Cash != "-30" {
+		t.Errorf("reinvestment row = %+v, want buy 0.375 XYZ for -30 cash", reinvest)
+	}
+
+	for _, inserted := range []int{3, 0} {
+		saved := env.postCSVImport(t, "example-broker.csv", file, commitFields(t, preview.Mapping, map[int]string{4: "buy"}, "", nil))
+		if saved.Code != http.StatusOK {
+			t.Fatalf("commit status = %d body = %s", saved.Code, saved.Body.String())
+		}
+		if got := decodeSemanticsResult(t, saved.Body.Bytes()); got.InsertedCount != inserted {
+			t.Errorf("inserted = %d, want %d: %+v", got.InsertedCount, inserted, got)
+		}
+	}
+	if provider.calls() != 2 {
+		t.Errorf("saving called the provider; calls = %d", provider.calls())
+	}
+}
+
 func TestImportCSVSemantics_LocalMappingCallsAIOnceForActivityAndRedacts(t *testing.T) {
 	env := newCSVMappingEnv(t, "investment")
 	cleanupAccountAssets(t, env, "XYZ")

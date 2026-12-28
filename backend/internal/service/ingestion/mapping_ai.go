@@ -40,6 +40,8 @@ type SuggestedMapping struct {
 // ApplyMappingProposal accepts only what the file itself proves: columns that
 // exist in the header, a date order that parses every date, transaction amounts,
 // and the existing activity rules. Keep trusted fields for the manual mapper.
+// Lines without a date, such as a closing note, prove nothing about a column.
+// They stay in the preview as skipped rows, as they do for a familiar file.
 func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, error) {
 	table, err := readTable(bytes.NewReader(data))
 	if err != nil {
@@ -64,10 +66,11 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		}
 		return -1
 	}
+	records = datedRecords(records, find(p.Date), find(p.Amount), find(p.Debit), find(p.Credit))
 	used := map[int]bool{}
 	accepted := ColumnMapping{FlipSign: p.FlipSign != nil && *p.FlipSign}
 
-	// Date: the column and a named date order must parse every data record.
+	// Date: the column and a named date order must parse every dated record.
 	// A numeric day/month format is refused when every value also reads with
 	// the day and month swapped; that order is for a person to choose.
 	if i := find(p.Date); i >= 0 {
@@ -75,12 +78,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		if format != "" && len(records) > 0 {
 			ok := true
 			for _, r := range records {
-				v := field(r.fields, i)
-				if v == "" {
-					ok = false
-					break
-				}
-				if _, err := parseDateLayout(v, format); err != nil {
+				if _, err := parseDateLayout(field(r.fields, i), format); err != nil {
 					ok = false
 					break
 				}
@@ -136,11 +134,13 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		if !balanceAvailable {
 			return true
 		}
-		balances, ok := decimalColumn(records, proposedBalance)
-		if !ok {
-			return false
+		var balances, amounts []decimal.Decimal
+		for i, r := range records {
+			if d, err := parseAmount(field(r.fields, proposedBalance)); err == nil {
+				balances, amounts = append(balances, d), append(amounts, values[i])
+			}
 		}
-		return runningBalanceMatches(balances, values, order, func(delta, amount decimal.Decimal) bool {
+		return runningBalanceMatches(balances, amounts, order, func(delta, amount decimal.Decimal) bool {
 			if flip {
 				amount = amount.Neg()
 			}
@@ -151,7 +151,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	if proposesSplit {
 		if debit != credit && (strings.TrimSpace(p.Debit) == "" || cashColumn(debit)) &&
 			(strings.TrimSpace(p.Credit) == "" || cashColumn(credit)) {
-			if signed, ok := signedSplitColumn(records, debit, credit); ok && len(signed) > 0 && reconciles(signed, false) {
+			if signed, ok := signedSplitColumn(records, debit, credit); ok && reconciles(signed, false) {
 				if debit >= 0 {
 					accepted.Debit = header[debit]
 				}
@@ -163,8 +163,8 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			}
 		}
 	} else if cashColumn(amount) {
-		values, ok := decimalColumnAllowBlank(records, amount)
-		if ok && reconciles(values, accepted.FlipSign) {
+		values, amounts, ok := moneyColumn(records, amount)
+		if ok && amounts > 0 && reconciles(values, accepted.FlipSign) {
 			accepted.Amount = header[amount]
 			moneyAccepted = true
 		}
@@ -198,7 +198,9 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	hasMoney := accepted.Amount != "" || accepted.Debit != "" || accepted.Credit != ""
 	if accepted.HasColumns() && hasMoney {
 		res, err := parseTableWith(table, accepted, false)
-		if err == nil && res != nil && parsedCleanly(res.Rows) {
+		if err == nil && res != nil && provesMoney(res.Rows, func(i int) bool {
+			return i != amount && i != debit && i != credit && cashColumn(i)
+		}) {
 			return &SuggestedMapping{Mapping: res.Mapping, Result: res, Samples: res.Samples}, nil
 		}
 		var ue *UnmappableError
@@ -206,8 +208,8 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			// Some required columns are still missing; keep every trusted one.
 			return partialSuggestion(accepted, table), nil
 		}
-		// Rows that fail the existing amount/trade checks mean the money
-		// column was not understood clearly. Keep the rest and ask for money.
+		// No readable row, or money printed in a column nobody named, means the
+		// money column was not understood. Keep the rest and ask for money.
 		if accepted.Amount != "" || accepted.Debit != "" || accepted.Credit != "" {
 			accepted.Amount, accepted.Debit, accepted.Credit = "", "", ""
 			accepted.FlipSign = false
@@ -253,15 +255,13 @@ func decimalColumn(records []csvRecord, col int) ([]decimal.Decimal, bool) {
 	return out, true
 }
 
-// decimalColumnAllowBlank parses a money column that may be empty on a
-// non-cash row (for example a share transfer with no cash movement). Every
-// non-empty cell must be numeric and at least one amount must be present.
-func decimalColumnAllowBlank(records []csvRecord, col int) ([]decimal.Decimal, bool) {
-	if col < 0 || len(records) == 0 {
-		return nil, false
-	}
-	out := make([]decimal.Decimal, len(records))
-	seen := false
+// moneyColumn reads a money column. A cell that is empty or not an amount
+// counts as zero: a share transfer has no cash, and a note is that row's own
+// problem. The column holds money only when more of its cells are amounts than
+// other text.
+func moneyColumn(records []csvRecord, col int) (values []decimal.Decimal, amounts int, ok bool) {
+	values = make([]decimal.Decimal, len(records))
+	other := 0
 	for i, r := range records {
 		v := field(r.fields, col)
 		if v == "" {
@@ -269,58 +269,43 @@ func decimalColumnAllowBlank(records []csvRecord, col int) ([]decimal.Decimal, b
 		}
 		d, err := parseAmount(v)
 		if err != nil {
-			return nil, false
+			other++
+			continue
 		}
-		out[i] = d
-		seen = true
+		values[i] = d
+		amounts++
 	}
-	return out, seen
+	return values, amounts, other == 0 || amounts > other
 }
 
 // signedSplitColumn combines separate money-out and money-in columns the same
-// way the parser does: money in minus money out.
+// way the parser does: money in minus money out. At least one amount must be
+// present.
 func signedSplitColumn(records []csvRecord, debitCol, creditCol int) ([]decimal.Decimal, bool) {
-	if debitCol < 0 && creditCol < 0 {
-		return nil, false
+	debits, out, debitOK := moneyColumn(records, debitCol)
+	credits, in, creditOK := moneyColumn(records, creditCol)
+	for i := range credits {
+		credits[i] = credits[i].Abs().Sub(debits[i].Abs())
 	}
-	out := make([]decimal.Decimal, len(records))
-	for i, r := range records {
-		outAmt, inAmt := decimal.Zero, decimal.Zero
-		any := false
-		if debitCol >= 0 {
-			if v := field(r.fields, debitCol); v != "" {
-				d, err := parseAmount(v)
-				if err != nil {
-					return nil, false
-				}
-				outAmt, any = d.Abs(), true
-			}
-		}
-		if creditCol >= 0 {
-			if v := field(r.fields, creditCol); v != "" {
-				d, err := parseAmount(v)
-				if err != nil {
-					return nil, false
-				}
-				inAmt, any = d.Abs(), true
-			}
-		}
-		if !any {
-			return nil, false
-		}
-		out[i] = inAmt.Sub(outAmt)
-	}
-	return out, true
+	return credits, debitOK && creditOK && out+in > 0
 }
 
 // looksLikeRunningBalance reports whether col's consecutive differences match
 // another numeric column or a separate money-out/money-in pair row by row.
+// Rows without a value in col are left out.
 // Such a column is a running balance, never the Amount of a transaction.
 func looksLikeRunningBalance(records []csvRecord, col int, header []string, used map[int]bool, order int) bool {
-	values, ok := decimalColumn(records, col)
-	if !ok || len(values) < 2 {
+	var shown []csvRecord
+	var values []decimal.Decimal
+	for _, r := range records {
+		if d, err := parseAmount(field(r.fields, col)); err == nil {
+			shown, values = append(shown, r), append(values, d)
+		}
+	}
+	if len(values) < 2 {
 		return false
 	}
+	records = shown
 	if !slices.ContainsFunc(values[1:], func(v decimal.Decimal) bool { return !v.Equal(values[0]) }) {
 		return false
 	}
@@ -394,24 +379,55 @@ func dateOrderAmbiguous(records []csvRecord, col int, format string) bool {
 	return true
 }
 
-// parsedCleanly reports whether a full-file parse produced readable rows and
-// every readable data record proved the column mapping. A row whose activity
-// meaning is still unclear keeps the date/amount mapping trusted; the activity
-// is settled later by AI explanation or an inline choice, so it must not wipe
-// the amount column. Malformed CSV lines stay skipped error rows, as on the
-// local path.
-func parsedCleanly(rows []ParsedRow) bool {
-	readable := 0
-	for _, row := range rows {
-		if row.Err == "" || row.ActivityUnresolved {
-			readable++
-			continue
-		}
-		if !strings.HasPrefix(row.Err, "malformed row:") {
-			return false
+// datedRecords keeps the records whose cell in the date column is a date in
+// any order the importer knows. When fewer records with money have one than
+// not, the column does not date the transactions, so every record stays as
+// evidence against it.
+func datedRecords(records []csvRecord, date int, money ...int) []csvRecord {
+	var out []csvRecord
+	dated, undated := 0, 0
+	for _, r := range records {
+		hasMoney := slices.ContainsFunc(money, func(i int) bool {
+			_, err := parseAmount(field(r.fields, i))
+			return err == nil
+		})
+		if looksLikeDateValue(field(r.fields, date)) {
+			out = append(out, r)
+			if hasMoney {
+				dated++
+			}
+		} else if hasMoney {
+			undated++
 		}
 	}
-	return readable > 0
+	if len(out) == 0 || undated > dated {
+		return records
+	}
+	return out
+}
+
+// provesMoney reports whether a full-file parse read at least one row and no
+// dated row without an amount prints a number in another possible cash column,
+// which would mean that the money is there. Any other row that cannot be read
+// is a problem of that row. The preview shows it as skipped, and a row with an
+// unclear activity waits for AI or an inline choice.
+func provesMoney(rows []ParsedRow, otherCash func(int) bool) bool {
+	readable := false
+	for _, row := range rows {
+		if row.Err == "" || row.ActivityUnresolved {
+			readable = true
+			continue
+		}
+		if row.Date.IsZero() || !row.Amount.IsZero() {
+			continue
+		}
+		for i := range row.Raw {
+			if d, err := parseAmount(field(row.Raw, i)); err == nil && !d.IsZero() && otherCash(i) {
+				return false
+			}
+		}
+	}
+	return readable
 }
 
 // partialSuggestion names what is still missing from the trusted part, in the
