@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
 import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
+import { createThrowawayUser, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for CSV amount signs (#542). A card export that lists purchases as
@@ -80,10 +80,15 @@ test.describe('CSV amount signs', () => {
     })
 
     // Bank export with unrecognized split headers: map them by hand.
-    await openImport(page, 'Sign Checking')
-    await chooseStatement(page, 'union.csv', unionBank)
-    await page.getByRole('button', { name: 'Preview' }).click()
-    await expect(page.getByText('Map your columns')).toBeVisible()
+    // Unknown headers can trigger another worker's instance-wide AI mock.
+    // Hold its lock until manual mapping starts. withQAClient closes the session.
+    await withQAClient(async (client) => {
+      await client.query('SELECT pg_advisory_lock(960960)')
+      await openImport(page, 'Sign Checking')
+      await chooseStatement(page, 'union.csv', unionBank)
+      await page.getByRole('button', { name: 'Preview' }).click()
+      await expect(page.getByText('Map your columns')).toBeVisible()
+    })
     await page.getByRole('radio', { name: 'Separate debit & credit columns' }).check()
     await page.getByRole('combobox', { name: /^Date/ }).selectOption('When')
     await page.getByRole('combobox', { name: /^Money out \(debit\)/ }).selectOption('Out')
