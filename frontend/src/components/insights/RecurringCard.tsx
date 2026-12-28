@@ -63,7 +63,7 @@ function Monthly({ active, currency }: { active: RecurringItem[]; currency?: str
 // every charge that still arrives. A household has no list to show.
 const behind = (r: RecurringItem, data: InsightsData) =>
   data.scope === 'personal'
-    ? spendingHref({ start: `${shiftMonth(currentMonth(), -12)}-01`, end: `${shiftMonth(currentMonth(), 1)}-01`, merchant: r.merchant })
+    ? spendingHref({ start: `${shiftMonth(currentMonth(), -12)}-01`, end: `${shiftMonth(currentMonth(), 1)}-01`, merchant: r.merchant, currency: data.net_worth_currency })
     : undefined
 
 // `expected` shows the next charge itself, not what it comes to each month.

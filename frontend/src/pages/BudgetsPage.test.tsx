@@ -230,7 +230,7 @@ describe('BudgetsPage smoke', () => {
     const items = within(strip).getAllByRole('listitem')
     expect(items.map((li) => li.textContent)).toEqual([expect.stringContaining('Income'), expect.stringContaining('Uncategorized')])
     expect(within(strip).getByRole('link', { name: 'See Uncategorized transactions' }).getAttribute('href'))
-      .toBe('/transactions?spending=1&category_id=null&from=2026-07-01&to=2026-07-31')
+      .toBe('/transactions?spending=1&category_id=null&from=2026-07-01&to=2026-07-31&currency=USD')
     await expectHealthySmoke()
   })
 

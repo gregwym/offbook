@@ -29,8 +29,11 @@ type Result struct {
 	Data   any       `json:"data"`
 	// Total counts all matches when Data is one page of them.
 	Total *int64 `json:"total,omitempty"`
-	// SpendTotal adds up all matches of a spending search.
-	SpendTotal *string `json:"spend_total,omitempty"`
+	// SpendTotal adds up all matches of a spending search in SpendCurrency;
+	// SpendComplete is false when a matched line had no rate on its day.
+	SpendTotal    *string `json:"spend_total,omitempty"`
+	SpendCurrency *string `json:"spend_currency,omitempty"`
+	SpendComplete *bool   `json:"spend_complete,omitempty"`
 }
 
 // view defines a view whose filters are the JSON fields of I.

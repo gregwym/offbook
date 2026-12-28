@@ -48,6 +48,9 @@ export function useTransactionFilters({ scoped, accounts, accountsRead, categori
   // number the user clicked on Insights or Budgets.
   const spending = !scoped && params.get('spending') === '1'
   const merchant = spending ? params.get('merchant') ?? '' : ''
+  // The source figure's currency (#1187). Old links omit it and the server
+  // answers in the book currency.
+  const currency = spending ? params.get('currency') ?? '' : ''
 
   // A drill-down link brings its own category and dates. Found again, the list
   // has what the user made of them.
@@ -112,8 +115,9 @@ export function useTransactionFilters({ scoped, accounts, accountsRead, categori
       spending: spending || undefined,
       merchant: merchant || undefined,
       subcategory_ids: spending && subcategoryIDs.length ? subcategoryIDs : undefined,
+      currency: currency || undefined,
     })
-  }, [apply, accountID, focusID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, spending, merchant])
+  }, [apply, accountID, focusID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, spending, merchant, currency])
 
   const nameOf = (id: string | number) => categories.find((c) => String(c.id) === String(id))?.name
   const subcategoryNames = subcategoryIDs.map((id) => nameOf(id) ?? `#${id}`).join(', ')
@@ -148,7 +152,7 @@ export function useTransactionFilters({ scoped, accounts, accountsRead, categori
     trade: Number(digits('trade')) || undefined,
     selectTrade: (id?: number) => setURL({ trade: id ? String(id) : '' }),
     spending, spendingLabel,
-    exitSpending: () => setURL({ spending: '', merchant: '', category_id: '', subcategory_ids: '', from: '', to: '' }),
+    exitSpending: () => setURL({ spending: '', merchant: '', category_id: '', subcategory_ids: '', currency: '', from: '', to: '' }),
     chips,
     active: chips.length > 0 || searchInput !== '',
     clear: () => {

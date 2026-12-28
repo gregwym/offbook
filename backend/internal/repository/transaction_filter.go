@@ -41,7 +41,10 @@ type TransactionFilter struct {
 	SubcategoryIDs []int64
 	// Merchant, with Spending, restricts to rows whose merchant label
 	// (merchantLabelSQL) equals it exactly — the Top merchants grouping.
-	Merchant    string
+	Merchant string
+	// Currency, with Spending, is the fiat symbol SpendTotal converts into
+	// (such as a budget's USD fallback). Empty or unknown uses the book currency.
+	Currency    string
 	GroupTrades bool
 	Limit       int
 	Offset      int
@@ -58,34 +61,41 @@ const merchantLabelSQL = `COALESCE(NULLIF(m.merchant_name, ''), NULLIF(m.descrip
 // is_transfer for every line it reads, so leaving the bounds outside made a
 // one-month drill-down pay for the whole history (#795).
 func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
-	own, value := ShownAccounts(userID).where("s.user_id", "s.account_id")
-	cond := own + ` AND s.deleted_at IS NULL AND s.is_transfer = FALSE
-		AND s.kind = 'flow' AND (s.amount < 0 OR s.is_refund)`
+	return spendLineFilter("s", merchantLabelSQL, userID, f)
+}
+
+// spendLineFilter is spendLineCond over one spend_lines alias and its
+// transaction's merchant label expression. SpendTotal applies it to priced
+// lines so each matched split line is converted on its own.
+func spendLineFilter(line, merchant string, userID int64, f TransactionFilter) (string, []any) {
+	own, value := ShownAccounts(userID).where(line+".user_id", line+".account_id")
+	cond := own + ` AND ` + line + `.deleted_at IS NULL AND ` + line + `.is_transfer = FALSE
+		AND ` + line + `.kind = 'flow' AND (` + line + `.amount < 0 OR ` + line + `.is_refund)`
 	args := []any{value}
 	if f.AccountID != nil {
-		cond += " AND s.account_id = ?"
+		cond += " AND " + line + ".account_id = ?"
 		args = append(args, *f.AccountID)
 	}
 	if f.From != nil {
-		cond += " AND s.transaction_date >= ?"
+		cond += " AND " + line + ".transaction_date >= ?"
 		args = append(args, *f.From)
 	}
 	if f.To != nil {
-		cond += " AND s.transaction_date <= ?"
+		cond += " AND " + line + ".transaction_date <= ?"
 		args = append(args, *f.To)
 	}
 	switch {
 	case f.UncategorizedOnly:
-		cond += " AND s.category_id IS NULL"
+		cond += " AND " + line + ".category_id IS NULL"
 	case f.CategoryID != nil && len(f.SubcategoryIDs) > 0:
-		cond += " AND s.category_id IN ?"
+		cond += " AND " + line + ".category_id IN ?"
 		args = append(args, append([]int64{*f.CategoryID}, f.SubcategoryIDs...))
 	case f.CategoryID != nil:
-		cond += " AND s.category_id = ?"
+		cond += " AND " + line + ".category_id = ?"
 		args = append(args, *f.CategoryID)
 	}
 	if f.Merchant != "" {
-		cond += " AND " + merchantLabelSQL + " = ?"
+		cond += " AND " + merchant + " = ?"
 		args = append(args, f.Merchant)
 	}
 	return cond, args
@@ -223,26 +233,66 @@ func (r *transactionRepo) tradeActivityPage(ctx context.Context, matches *gorm.D
 		Order("activity.transaction_date DESC, activity.activity_id DESC, transactions.id DESC"), total, nil
 }
 
-// SpendTotal sums the spending-lens allocations (positive = spent, refunds
-// net against it) of the rows List(f) returns, so a drill-down's total
-// equals the Insights / budget figure it came from (#571). Only meaningful
-// with f.Spending.
-func (r *transactionRepo) SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (decimal.Decimal, error) {
-	cond, args := spendLineCond(userID, f)
+// SpendingTotal is the converted spending figure of all rows List(f) returns.
+// Amount is in Currency (positive = spent, refunds net against it), and
+// Complete is false when a matched line had no historical rate on its day and
+// was left out of Amount.
+type SpendingTotal struct {
+	Amount   decimal.Decimal
+	Currency string
+	Complete bool
+}
+
+// SpendTotal converts each spending-lens allocation (positive = spent,
+// refunds net against it) of the rows List(f) returns with the same historical
+// rates, asset mapping and report currency as Insights / Reports / budgets
+// (#571, #1187). A stock spend counts its shares times the rate on its day,
+// not its share quantity as dollars. Only meaningful with f.Spending.
+func (r *transactionRepo) SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (SpendingTotal, error) {
+	db := r.db.WithContext(ctx)
+	var quote struct {
+		ID     int64
+		Symbol string
+	}
+	if f.Currency != "" {
+		if err := db.Table("assets").Select("id, symbol").
+			Where("kind = 'fiat' AND UPPER(symbol) = UPPER(?)", f.Currency).Limit(1).Scan(&quote).Error; err != nil {
+			return SpendingTotal{}, err
+		}
+	}
+	if quote.ID == 0 {
+		if err := reportCurrency(db, PersonalBook(userID)).Scan(&quote).Error; err != nil {
+			return SpendingTotal{}, err
+		}
+		if quote.ID == 0 {
+			return SpendingTotal{}, ErrNotFound
+		}
+	}
 	q, err := r.filtered(ctx, userID, f)
 	if err != nil {
-		return decimal.Zero, err
+		return SpendingTotal{}, err
 	}
 	ids := q.Select("id")
-	var s string
-	err = r.db.WithContext(ctx).Raw(
-		"SELECT COALESCE(SUM(-s.amount), 0)::text FROM spend_lines s JOIN transactions m ON m.id = s.id WHERE "+cond+" AND s.id IN (?)",
-		append(args, ids)...,
-	).Scan(&s).Error
-	if err != nil {
-		return decimal.Zero, err
+	cond, args := spendLineFilter("t", "t.merchant", userID, f)
+	lines := pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quote.ID))
+	var row struct {
+		Amount   string
+		Complete bool
 	}
-	return decimal.NewFromString(s)
+	err = db.Table("(?) AS t", lines).
+		Where(cond, args...).
+		Where("t.id IN (?)", ids).
+		Select(`COALESCE(SUM(-t.reported_amount), 0)::text AS amount,
+			COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`).
+		Scan(&row).Error
+	if err != nil {
+		return SpendingTotal{}, err
+	}
+	amount, err := decimal.NewFromString(row.Amount)
+	if err != nil {
+		return SpendingTotal{}, err
+	}
+	return SpendingTotal{Amount: amount, Currency: quote.Symbol, Complete: row.Complete}, nil
 }
 
 // TagCount is one of a user's tags and how many live rows carry it (#544).

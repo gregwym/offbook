@@ -89,7 +89,7 @@ export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: P
               <div className="text-xs text-sub">Total spent</div>
               <div className="text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink"><AmountDisplay amount={total} currency={data.net_worth_currency} headline /></div>
             </div>
-            {data.scope === 'personal' && <RowLink to={spendingHref({ start: view.period.from, end: view.period.to })} label={`${view.period.label} spending transactions`} />}
+            {data.scope === 'personal' && <RowLink to={spendingHref({ start: view.period.from, end: view.period.to, currency: data.net_worth_currency })} label={`${view.period.label} spending transactions`} />}
           </div>
         )}
         <Body {...props} viewKey={viewKey} />
@@ -146,7 +146,7 @@ const colorOf = (data: InsightsData, id: number | null, fallback?: string | null
 // stays exact.
 const behind = ({ data, view }: Pick<Rows, 'data' | 'view'>, target: SpendTarget) =>
   data.scope === 'personal'
-    ? spendingHref({ start: view.period.from, end: view.period.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs })
+    ? spendingHref({ start: view.period.from, end: view.period.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs, currency: data.net_worth_currency })
     : undefined
 
 function CategoryDonut({ data, view, viewKey, onMore }: Rows & { onMore: () => void }) {
@@ -390,7 +390,7 @@ function BarRow({ lead, icon, name, beside, to, fill, side, color, indent }: {
 }
 
 const merchantHref = (data: InsightsData, view: PeriodView, merchant: string) =>
-  data.scope === 'personal' ? spendingHref({ start: view.period.from, end: view.period.to, merchant }) : undefined
+  data.scope === 'personal' ? spendingHref({ start: view.period.from, end: view.period.to, merchant, currency: data.net_worth_currency }) : undefined
 
 // Changes lists what each top-level category did against the days before,
 // largest move first. Each period is aggregated by parent before comparing.

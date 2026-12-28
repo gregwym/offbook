@@ -67,7 +67,7 @@ export function BudgetsCard({ data, view }: { data: InsightsData; view: PeriodVi
                 </div>
                 {data.scope === 'personal' && (
                   <RowLink
-                    to={spendingHref({ start: b.period_start, end: b.period_end, categoryID: b.category_id, subcategoryIDs: b.category_ids.filter((id) => id !== b.category_id) })}
+                    to={spendingHref({ start: b.period_start, end: b.period_end, categoryID: b.category_id, subcategoryIDs: b.category_ids.filter((id) => id !== b.category_id), currency: b.currency })}
                     label={`${name} budget transactions`}
                   />
                 )}

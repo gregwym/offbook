@@ -93,7 +93,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
   useLayoutEffect(() => { if (startOver) store.setState({ page: 0 }) }, [store, startOver])
   const origin = useOrigin()
   const {
-    transactions, total, spendTotal, loading, error, filter, appliedSearch, page, pageSize,
+    transactions, total, spendTotal, spendCurrency, spendComplete, loading, error, filter, appliedSearch, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
   } = useStore(store)
   const { accounts: allAccounts, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
@@ -322,7 +322,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         </div>
       )}
       {missing.length > 0 && <div className="mb-4"><LoadFailed what={missing.join(' and ')} retry={loadChoices} /></div>}
-      {filters.spending && <SpendingBanner filters={filters} total={total} spendTotal={spendTotal} />}
+      {filters.spending && <SpendingBanner filters={filters} total={total} spendTotal={spendTotal} spendCurrency={spendCurrency} spendComplete={spendComplete} />}
       {focusID != null && (
         <div className="note note-info mb-4 flex flex-wrap items-center gap-2">
           <span>Showing transaction #{focusID}.</span>
