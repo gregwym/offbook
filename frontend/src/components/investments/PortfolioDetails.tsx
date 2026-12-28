@@ -157,7 +157,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
       return <>
         <select aria-label="Activity type" className="btn mb-3" value={target.kind ?? ''} onChange={e => panels.change({ kind: e.target.value })}>
           <option value="">All activity</option>
-          {['buy','sell','deposit','withdrawal','dividend','interest','reward','fee','adjustment','added','priced'].map(k => <option value={k} key={k}>{k[0].toUpperCase()+k.slice(1)}</option>)}
+          {['buy','sell','deposit','withdrawal','dividend','interest','reward','fee','split','adjustment','added','priced'].map(k => <option value={k} key={k}>{k[0].toUpperCase()+k.slice(1)}</option>)}
         </select>
         <Activity view={view} kind={target.kind} asset={target.asset} />
       </>

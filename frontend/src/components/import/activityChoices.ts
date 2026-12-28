@@ -7,6 +7,7 @@ export const ACTIVITY_CHOICES = [
   { value: 'dividend', label: 'Dividend' },
   { value: 'transfer', label: 'Transfer' },
   { value: 'reward', label: 'Reward' },
+  { value: 'split', label: 'Stock split' },
   { value: 'fee', label: 'Fee' },
   { value: 'interest', label: 'Interest' },
   { value: 'deposit', label: 'Deposit' },

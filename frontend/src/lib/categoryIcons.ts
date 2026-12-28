@@ -1,6 +1,6 @@
 import {
   ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Building, Car, Coins, DollarSign, Film, Fuel, Gift, GraduationCap, HeartPulse, House, Percent, Plane, Receipt,
-  Repeat, Scale, Shield, Shirt, ShoppingBag, ShoppingCart, Sparkles, Tag, TrendingUp, Utensils, Zap, type LucideIcon,
+  Repeat, Scale, Shield, Shirt, ShoppingBag, ShoppingCart, Sparkles, Split, Tag, TrendingUp, Utensils, Zap, type LucideIcon,
 } from 'lucide-react'
 
 // The local icon set a category may store, with the readable names shown in
@@ -29,6 +29,7 @@ export const CATEGORY_ICON_OPTIONS: { id: string; label: string; Icon: LucideIco
   { id: 'trending-up', label: 'Investments', Icon: TrendingUp },
   { id: 'arrow-down-to-line', label: 'Investment buys', Icon: ArrowDownToLine },
   { id: 'arrow-up-from-line', label: 'Investment sells', Icon: ArrowUpFromLine },
+  { id: 'split', label: 'Stock splits', Icon: Split },
   { id: 'coins', label: 'Coins', Icon: Coins },
   { id: 'percent', label: 'Percent', Icon: Percent },
   { id: 'scale', label: 'Scale', Icon: Scale },

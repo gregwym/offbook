@@ -67,6 +67,8 @@ type Extraction struct {
 	// ingestion_jobs and rehydrates it on commit (ADR-0019 §7). Extraction is
 	// an internal type — the API surface is ImportResult, not this.
 	Rows []ParsedRow `json:"rows"`
+	// Notes are the lines of a CSV that are no transaction.
+	Notes []NoteLine `json:"notes,omitempty"`
 	// Repeats are rows that tell the event of another one. They count for
 	// nothing. Saving keeps them, so that the same file read again finds them.
 	Repeats []RepeatedRow `json:"repeats,omitempty"`
@@ -249,6 +251,7 @@ func (res *ParseResult) Extraction() *Extraction {
 	ext := &Extraction{
 		Source:  "csv",
 		Rows:    res.Rows,
+		Notes:   res.Notes,
 		Mapping: res.Mapping,
 		Headers: res.Headers,
 		Samples: res.Samples,

@@ -11,7 +11,7 @@ import (
 // and for the inline choice on an unresolved row.
 var ActivityChoices = []string{
 	"buy", "sell", "dividend", "transfer", "reward",
-	"fee", "interest", "deposit", "withdrawal",
+	"split", "fee", "interest", "deposit", "withdrawal",
 }
 
 // NormalizeActivityChoice maps an AI or owner-supplied activity onto one of
@@ -29,6 +29,8 @@ func NormalizeActivityChoice(value string) string {
 		return "transfer"
 	case a == "reward" || a == "staking" || a == "staking reward" || a == "staking rewards":
 		return "reward"
+	case namesSplit(a):
+		return ActivitySplit
 	case a == "fee" || a == "interest" || a == "deposit" || a == "withdrawal" || a == "withdraw":
 		if a == "withdraw" {
 			return "withdrawal"
@@ -36,6 +38,18 @@ func NormalizeActivityChoice(value string) string {
 		return a
 	}
 	return ""
+}
+
+// ActivitySplit is a stock split or a reverse split: units are added or taken
+// away and the holding is worth the same.
+const ActivitySplit = "split"
+
+func namesSplit(activity string) bool {
+	switch activity {
+	case "split", "stock split", "share split", "forward split", "forward stock split", "reverse split", "reverse stock split":
+		return true
+	}
+	return false
 }
 
 func summaryDescription(description string) bool {
@@ -66,6 +80,8 @@ func activityAlias(activity string) string {
 		return "buy"
 	case strings.HasPrefix(a, "sale") || strings.HasPrefix(a, "sold") || strings.HasPrefix(a, "sell"):
 		return "sell"
+	case namesSplit(a):
+		return ActivitySplit
 	}
 	return a
 }
@@ -214,9 +230,9 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 			r.Err = "Reward must specify positive asset units"
 			r.ActivityUnresolved = true
 		}
-	case "transfer", "deposit", "withdrawal":
+	case "transfer", "deposit", "withdrawal", ActivitySplit:
 	default:
-		r.Err = "Specify buy, sell, transfer, reward or position for asset units"
+		r.Err = "Specify buy, sell, transfer, reward, split or position for asset units"
 		r.ActivityUnresolved = true
 	}
 	return r

@@ -68,8 +68,12 @@ func isInvestmentSecurityTransfer(row PlaidInvestmentTransaction) bool {
 	if stakingReward(row) {
 		return row.PlaidSecurityID != nil
 	}
-	return strings.EqualFold(row.Type, "transfer") &&
-		strings.EqualFold(row.Subtype, "transfer") && row.PlaidSecurityID != nil
+	if !strings.EqualFold(row.Type, "transfer") || row.PlaidSecurityID == nil {
+		return false
+	}
+	// A split without units is the cash paid for a fraction of a share.
+	return strings.EqualFold(row.Subtype, "transfer") ||
+		strings.EqualFold(row.Subtype, "split") && !row.MissingQuantity && !row.Quantity.IsZero()
 }
 
 // A security transfer changes the holding itself. The reported amount

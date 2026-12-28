@@ -28,6 +28,8 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 **In reports** Transfer and Investments, each with its subcategories, are neither income nor spending. Money that arrives under Income or its subcategories is income. `txn_in_uncounted_category` and `txn_in_income_category` decide this in the database, `IsUncountedCategory` and `IsIncomeCategory` in Go, and one test compares them.
 
+**A stock split has its own category (2026-12-28).** A split adds units and a reverse split takes them away, and the holding is worth the same. As a transfer it would be a large deposit with an equal loss, and as a reward it would be income. Stock Splits, below Investments, is neither. A bank and a file that report a split both file it there, before any earlier choice of the owner for the same name. In the portfolio report it is an activity of its own, with units and no value ([ADR 0055](0055-portfolio-report.md)).
+
 ## Alternatives
 
 - *Leave trades without a category and hide them from Organize.* Then the owner cannot find or total them by category.
@@ -38,6 +40,6 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 ## Consequences
 
-Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Migration 90 moves Dividends to Income, adds Interest and Rewards, and files the interest, dividends and rewards already in the book, except what the owner, a rule or a model decided.
+Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Migration 90 moves Dividends to Income, adds Interest and Rewards, and files the interest, dividends and rewards already in the book, except what the owner, a rule or a model decided. Migration 102 adds Stock Splits. It changes no entry.
 
-See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports` and `TestInvestmentActivity`.
+See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory` and `TestPortfolio_StockSplit`.

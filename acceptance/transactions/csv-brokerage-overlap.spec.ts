@@ -155,3 +155,49 @@ test('a trade with different cash is the only question, and one answer settles i
   await expect(dialog).toBeHidden()
   expect(await held()).toEqual(before)
 })
+
+test('a stock split keeps the balances and the text below the table is no error', async ({ page }, testInfo) => {
+  const { user, cookie, account, two, file, held } = await brokerage(`overlap-split-${testInfo.project.name}`)
+  const before = await held()
+  await signIn(page, user.email, user.password)
+  await page.goto('/accounts')
+  const dialog = await preview(page, [file(),
+    `2026-09-10,Example fund split ratio 2:1,Stock split,${two},0.4,0.00`,
+    `2026-09-11,Example fund unit change,Misc,${two},0.2,0.00`,
+    ',"Example prices may be delayed, see the terms.",,,,', ',Second line of the terms,,,,'].join('\n'))
+
+  const result = dialog.getByRole('region', { name: 'Import result' })
+  await expect(result).toContainText('4 new')
+  await expect(result).toContainText('1 waiting for you')
+  await expect(result).not.toContainText('skipped')
+  await expect(dialog).not.toContainText('no date')
+  await expect(dialog).toContainText('14 rows read')
+  const notes = dialog.locator('details').filter({ has: page.locator('summary', { hasText: '2 lines are notes, not transactions' }) })
+  await expect(notes).not.toHaveAttribute('open', '')
+  const answer = dialog.getByRole('combobox', { name: 'Activity for line 15' })
+  await answer.scrollIntoViewIfNeeded()
+  await expectNoOverflow(page)
+  await page.screenshot({ path: testInfo.outputPath('split-question.png'), fullPage: true })
+
+  await answer.selectOption({ label: 'Stock split' })
+  await expect(result).toContainText('5 new')
+  await expect(result).toContainText('Today’s balances stay the same.')
+  await expect(result).toContainText('Nothing to decide.')
+  await notes.locator('summary').click()
+  await notes.scrollIntoViewIfNeeded()
+  await expect(notes).toContainText('see the terms.')
+  await expectNoOverflow(page)
+  await page.screenshot({ path: testInfo.outputPath('split-notes.png'), fullPage: true })
+
+  await dialog.getByRole('button', { name: 'Import 5 new' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await held()).toEqual(before)
+  const { data } = await get(cookie, `/transactions?account_id=${account}&limit=50`)
+  const { data: categories } = await get(cookie, '/categories')
+  const slug = (id: number) => categories.find((c: { id: number }) => c.id === id)?.slug
+  const splits = data.filter((t: { category_id: number }) => slug(t.category_id) === 'stock-splits')
+  expect(splits.map((t: { amount: string; transaction_date: string }) => `${t.transaction_date.slice(0, 10)} ${Number(t.amount)}`).sort()).toEqual(['2026-09-10 0.4', '2026-09-11 0.2'])
+
+  await page.goto(`/investments?period=custom&from=2026-09-01&to=2026-11-20&account=${account}`)
+  await expectNoOverflow(page)
+})

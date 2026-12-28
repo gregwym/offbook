@@ -266,6 +266,10 @@ func bankTransfer(b repository.BankCategory) bool {
 	return strings.HasPrefix(b.Primary, "TRANSFER_") || strings.HasPrefix(b.Detailed, "TRANSFER_") || b.Detailed == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || b.Detailed == "LOAN_PAYMENTS_OTHER_PAYMENT"
 }
 
+// splitCategory is what an institution says of units that a stock split adds or
+// a reverse split takes away. A file that says the same is filed the same way.
+var splitCategory = repository.BankCategory{Product: "investment", Kind: "transfer", Subtype: "split"}
+
 // investmentCategory reads the kind an institution gives investment activity
 // other than a trade, in Plaid's words. Income only counts when it arrives.
 // Institutions also report dividends, interest and rewards as a deposit or a
@@ -286,6 +290,9 @@ func investmentCategory(t *model.Transaction, bank repository.BankCategory) stri
 		return ""
 	case "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
 		return "fees-and-charges"
+	}
+	if kind == splitCategory.Kind && subtype == splitCategory.Subtype {
+		return model.StockSplitsCategorySlug
 	}
 	bare := kind == "transfer" && subtype == "transfer"
 	switch {

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/testutil"
@@ -41,6 +43,9 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 		activity("shares", "transfer", "transfer", "Distribution", 0, 10, "stock"),
 		activity("withheld", "transfer", "transfer", "Distribution", 0, -4, "stock"),
 		activity("paid-in-shares", "transfer", "transfer", "Stock dividend", 0, 2, "stock"),
+		activity("split", "transfer", "split", "Stock dividend 6:1 split", 0, 50, "stock"),
+		activity("reverse", "transfer", "split", "Reverse split", 0, -8, "stock"),
+		activity("fraction", "transfer", "split", "Cash for a fraction", -9, 0, "stock"),
 		activity("ruled-shares", "transfer", "transfer", "Special bonus shares", 0, 3, "stock"),
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +132,11 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	filed("withheld", model.TransferCategorySlug, bank)
 	filed("paid-in-shares", model.DividendsCategorySlug, bank)
 	filed("ruled-shares", "gifts-and-donations", "rule")
+	for id, amount := range map[string]string{"split": "50", "reverse": "-8", "fraction": "9"} {
+		if row := filed(id, model.StockSplitsCategorySlug, bank); !row.Amount.Equal(decimal.RequireFromString(amount)) {
+			t.Errorf("%s: booked %s, want %s", id, row.Amount, amount)
+		}
+	}
 
 	// The owner files one once, and the next one follows.
 	if err := g.Model(&unnamed).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual"}).Error; err != nil {

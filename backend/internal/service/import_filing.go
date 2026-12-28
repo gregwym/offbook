@@ -59,7 +59,11 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			filer.Rule(&l.tx).SetActions(&l.tx)
 			continue
 		}
-		filer.File(&l.tx, repository.BankCategory{})
+		var stated repository.BankCategory
+		if l.row.Activity == ingestion.ActivitySplit && l.row.Symbol != "" {
+			stated = splitCategory
+		}
+		filer.File(&l.tx, stated)
 		if model.IsLiabilityAccountType(a.AccountType) && l.row.Symbol == "" && l.row.Amount.IsPositive() {
 			credits[cardCreditRowKey(l.row)] = l
 		}

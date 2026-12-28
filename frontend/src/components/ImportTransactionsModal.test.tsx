@@ -1201,6 +1201,25 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
     fireEvent.change(input, { target: { files: [new File(['x'], 'statement.csv', { type: 'text/csv' })] } })
   }
 
+  it('keeps a row that waits for an activity apart from a skipped one, and the notes of the file folded away', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: {
+      committed: false, source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' }, headers: ['Date', 'Description', 'Amount'],
+      total_rows: 1, new_count: 0, duplicate_count: 0, error_count: 1, review_count: 0, inserted_count: 0,
+      rows: [{ line: 2, date: '2026-04-22', description: 'Example fund split 6:1', amount: '50', symbol: 'ABC', status: 'error', needs_activity: true, error: 'x', confidence: 1, needs_review: false }],
+      notes: [{ line: 84, text: 'Prices may be delayed.' }, { line: 86, text: 'See the terms.' }],
+    } })))
+    const { container } = renderModal()
+    pick(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByLabelText('Activity for line 2')).toHaveTextContent('Stock split')
+    expect(screen.getByText('waiting')).toBeInTheDocument()
+    expect(screen.queryByText('skipped')).not.toBeInTheDocument()
+    const notes = screen.getByText('2 lines are notes, not transactions').closest('details')!
+    expect(notes).not.toHaveAttribute('open')
+    expect(notes).toHaveTextContent('Line 86 See the terms.')
+    expect(screen.getByText('1 row read')).toBeInTheDocument()
+  })
+
   it('lists an error row past the first 12 and says it will be skipped', async () => {
     const rows = Array.from({ length: 20 }, (_, i) => ({
       line: i + 2, date: '2026-09-01', description: `Row ${i + 2}`, amount: '-1.00', status: 'new', confidence: 1, needs_review: false,

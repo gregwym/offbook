@@ -99,6 +99,9 @@ type ImportResult struct {
 	ReviewCount    int                     `json:"review_count"`
 	InsertedCount  int                     `json:"inserted_count"`
 	Rows           []ImportRowResult       `json:"rows"`
+	// Notes are the lines of the file that are no transaction. They are not
+	// among the rows.
+	Notes []ingestion.NoteLine `json:"notes,omitempty"`
 	// AI-extraction fields (ADR-0019 §7), zero/nil for deterministic CSV:
 	//   JobID      — the staged ingestion_job; pass to CommitJob to apply.
 	//   Reconciled — nil when no statement total was detected; else whether the
@@ -214,7 +217,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if source == "" {
 		source = "csv"
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
