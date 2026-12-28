@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ImportResult } from '../../types/transaction'
+import { ImportDetails } from '../ImportDecisions'
 import { PreviewResult } from './PreviewResult'
 import { openDecisions, sortLines } from './decisions'
 
@@ -48,6 +49,34 @@ describe('PreviewResult (#1203)', () => {
     const region = show(result({ new_count: 0, error_count: 1, rows: [row(2, { status: 'error', error: 'no date', match: 9 })] }), false)
     expect(region).toHaveTextContent('0 new1 skipped')
     expect(region).not.toHaveTextContent('Nothing to decide')
+  })
+
+  it('says that a file with nothing new leaves balances alone', () => {
+    const region = show(result({ new_count: 0, duplicate_count: 9, rows: [row(2, { status: 'duplicate' })] }))
+    expect(region).toHaveTextContent('0 new9 in your ledger alreadyToday’s balances stay the same.Nothing to decide.')
+  })
+
+  it('does not call balances unchanged when the statement opens a holding', () => {
+    const position = (adjustment: string) => ({ line: 1, symbol: 'SIM', effect: { kind: 'opening_balance', adjustment } })
+    const repeated = { new_count: 0, duplicate_count: 2, source: 'pdf', rows: [row(2, { status: 'duplicate' })] }
+    expect(show(result({ ...repeated, positions: [position('4')] }))).not.toHaveTextContent('stay the same')
+    cleanup()
+    expect(show(result({ ...repeated, positions: [position('0')] }))).toHaveTextContent('Today’s balances stay the same.')
+  })
+
+  it('names rows that were hard to read next to an open question', () => {
+    const region = show(result({ review_count: 2, asset_types: [{ symbol: 'NEW' }] }))
+    expect(region).toHaveTextContent('1 thing to decide below. 2 rows were hard to read. Compare them with the original. The rest is ready.')
+  })
+
+  it('does not ask about a line that no answer can let in', () => {
+    const r = result({ rows: [row(2, { status: 'new' }), row(3, { status: 'review', conflict: true, error: 'Conflicting transaction ID', candidates: [{ id: 1, source: 'plaid' }] })] })
+    const region = show(r)
+    expect(region).toHaveTextContent('1 new1 skipped')
+    expect(region).toHaveTextContent('Nothing to decide.')
+    render(<ImportDetails result={r} review={{}} busy={false} revise={() => {}} />)
+    expect(screen.getByText('1 line cannot be imported')).toBeInTheDocument()
+    expect(screen.getByText('Conflicting transaction ID')).toBeInTheDocument()
   })
 
   it('warns when past bank reports stop matching', () => {

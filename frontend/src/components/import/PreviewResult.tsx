@@ -1,10 +1,11 @@
 import { CheckCircle2 } from 'lucide-react'
+import { isZero } from '../../lib/decimal'
 import { exactDigits } from '../../lib/money'
 import type { ImportResult } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
 import { Pill } from './parts'
 import { MoneyTotals } from './SignCheck'
-import { brokenReports } from './decisions'
+import { brokenReports, sortLines } from './decisions'
 import type { signTotals } from './signTotals'
 
 // PreviewResult opens a preview: what the import brings, what it does to
@@ -18,8 +19,11 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
   totals?: ReturnType<typeof signTotals>
 }) {
   const needsActivity = result.rows.filter((row) => row.needs_activity).length
-  const skipped = result.error_count - needsActivity
-  const waiting = result.rows.filter((row) => row.status === 'review').length
+  const stuck = sortLines(result, {}).stuck.length
+  const skipped = result.error_count - needsActivity + stuck
+  const waiting = result.rows.filter((row) => row.status === 'review').length - stuck
+  // Holdings that a statement opens are new balances too. They have their own list.
+  const opens = [result.closing_balance, ...(result.positions ?? [])].some((v) => v?.effect?.kind === 'opening_balance' && !isZero(v.effect.adjustment))
   const broken = brokenReports(result)
   const unread = result.review_count ?? 0
   // A file that brings nothing but skipped rows, a failed statement check or an
@@ -33,7 +37,7 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
         {skipped > 0 && <Pill className="border-loss/30 bg-loss-wash text-loss">{skipped} skipped</Pill>}
         {waiting + needsActivity > 0 && <Pill className="border-warn/30 bg-warn-wash text-warn">{waiting + needsActivity} waiting for you</Pill>}
       </div>
-      {portfolio && result.new_count > 0 && (result.moved?.length
+      {portfolio && (result.new_count > 0 || result.duplicate_count > 0) && (result.moved?.length
         ? <div>
           <p>Today’s balances change:</p>
           <ul className="tabular-nums">
@@ -45,17 +49,19 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
             </li>)}
           </ul>
         </div>
-        : <p>Today’s balances stay the same.</p>)}
+        : !opens && <p>Today’s balances stay the same.</p>)}
       {broken > 0 && <p className="text-warn">{broken === 1 ? '1 balance that the bank reported' : `${broken} balances that the bank reported`} will no longer match. See Past balances below.</p>}
       {totals && <MoneyTotals totals={totals} currency={currency} />}
-      {open > 0
-        ? <p className="font-medium text-warn">{open === 1 ? '1 thing' : `${open} things`} to decide below. The rest is ready.</p>
-        : unread > 0
-          ? <p className="font-medium text-warn">{unread === 1 ? '1 row was' : `${unread} rows were`} hard to read. Compare {unread === 1 ? 'it' : 'them'} with the original. The rest is ready.</p>
-          : settled && <p className="flex items-start gap-1.5 font-medium text-ink">
-            <CheckCircle2 size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-gain" />
-            <span>Nothing to decide.{result.source === 'csv' && <span className="font-normal text-sub"> Dates, amounts and units are copied from the file, so you don’t have to check them line by line.</span>}</span>
-          </p>}
+      {open > 0 || unread > 0
+        ? <p className="font-medium text-warn">
+          {open > 0 && <>{open === 1 ? '1 thing' : `${open} things`} to decide below. </>}
+          {unread > 0 && <>{unread === 1 ? '1 row was' : `${unread} rows were`} hard to read. Compare {unread === 1 ? 'it' : 'them'} with the original. </>}
+          The rest is ready.
+        </p>
+        : settled && <p className="flex items-start gap-1.5 font-medium text-ink">
+          <CheckCircle2 size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-gain" />
+          <span>Nothing to decide.{result.source === 'csv' && <span className="font-normal text-sub"> Dates, amounts and units are copied from the file, so you don’t have to check them line by line.</span>}</span>
+        </p>}
     </section>
   )
 }

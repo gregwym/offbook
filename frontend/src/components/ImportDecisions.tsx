@@ -128,16 +128,17 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
 
 // ImportDetails keeps what needs no answer, folded, to look up or correct.
 export function ImportDetails({ result, review, account, busy, revise, children }: Props & { children?: ReactNode }) {
-  const { found, covered, held } = sortLines(result, review)
+  const { found, covered, held, stuck } = sortLines(result, review)
   const derive = reported(result, 'closing') && !reported(result, 'opening')
   const list = (lines: ImportRowResult[]) => <div className="divide-y divide-line">
     {lines.map((row) => <Line key={row.line} {...{ row, result, review, account, revise }} />)}
   </div>
   const one = covered.length === 1
   return <fieldset disabled={busy} aria-busy={busy} className="space-y-2 text-sm empty:hidden">
+    {!!stuck.length && <Fold open title={plural(stuck.length, 'line cannot be imported', 'lines cannot be imported')}>{list(stuck)}</Fold>}
     {!!found.length && <Fold title={plural(found.length, 'line is in your ledger already', 'lines are in your ledger already')}>{list(found)}</Fold>}
     {!!covered.length && <Fold title={plural(covered.length, 'line fills in the past', 'lines fill in the past')}>
-      <p className="pt-2 text-xs text-sub">{one ? 'It is' : 'They are'} from before the bank’s first balance, which includes {one ? 'it' : 'them'} already. Today’s balance stays as it is.</p>
+      <p className="pt-2 text-xs text-sub">{one ? 'It is' : 'They are'} from before the bank’s first balance, which includes {one ? 'it' : 'them'} already.{!result.moved?.length && ' Today’s balance stays as it is.'}</p>
       {list(covered)}
     </Fold>}
     {!!held.length && <Fold title={plural(held.length, 'line waits for a starting balance', 'lines wait for a starting balance')}>
