@@ -160,7 +160,11 @@ type ParsedRow struct {
 	AssetKind string           `json:"asset_kind,omitempty"`
 	Reference string           `json:"reference,omitempty"`
 	Cash      *decimal.Decimal `json:"cash,omitempty"`
-	Raw       []string         `json:"raw,omitempty"`
+	// OriginalAmount is the signed cash parsed from the file when an unresolved
+	// activity replaced Amount with asset units, so the preview can still show
+	// the printed cash next to the pending choice.
+	OriginalAmount *decimal.Decimal `json:"original_amount,omitempty"`
+	Raw            []string         `json:"raw,omitempty"`
 	// Line is the 1-based source line number (header = line 1), for error
 	// messages the user can act on.
 	Line        int             `json:"line"`
@@ -170,6 +174,10 @@ type ParsedRow struct {
 	// Err is non-empty when this row could not be parsed; Date/Amount are then
 	// zero and the row is excluded from import.
 	Err string `json:"error,omitempty"`
+	// ActivityUnresolved marks a row whose date and amount parsed locally but
+	// whose transaction meaning (buy, dividend, transfer...) still needs an AI
+	// interpretation or the owner's choice in the preview.
+	ActivityUnresolved bool `json:"activity_unresolved,omitempty"`
 	// Confidence is the extractor's certainty in this row, 0–1. Deterministic
 	// parsing (CSV) sets 1.0 for valid rows — there is no ambiguity once the
 	// columns are mapped. The AI extractor (ADR-0019 phase 2) reports a real
@@ -232,11 +240,19 @@ func (e *UnmappableError) Error() string {
 // that fails date/amount parsing is returned with Err set rather than aborting
 // the whole file — partial files are common and the caller reports per-row.
 func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
+	return ParseWithActivities(r, requested, nil)
+}
+
+// ParseWithActivities parses a CSV and applies an explicit activity choice per
+// source line (from AI explanation or the owner's inline preview choice) to
+// the original raw values. The choice only names the transaction meaning; date,
+// amount, quantity and symbol always come from the file and are re-validated.
+func ParseWithActivities(r io.Reader, requested ColumnMapping, activities map[int]string) (*ParseResult, error) {
 	t, err := readTable(r)
 	if err != nil {
 		return nil, err
 	}
-	return parseTable(t, requested)
+	return parseTableWithChoices(t, requested, true, activities)
 }
 
 // statementTable is the raw CSV before any column mapping: the header labels
@@ -310,15 +326,15 @@ func (m ColumnMapping) HasColumns() bool {
 		m.Activity != "" || m.Symbol != "" || m.Quantity != ""
 }
 
-func parseTable(t *statementTable, requested ColumnMapping) (*ParseResult, error) {
-	return parseTableWith(t, requested, true)
-}
-
 // parseTableWith parses with or without the usual header-name auto-detection
 // for the core date, amount and description columns. AI proposals are checked
 // with autoDetect=false so a rejected core column can never sneak in through
 // a familiar alias; supporting columns keep the existing common-name detection.
 func parseTableWith(t *statementTable, requested ColumnMapping, autoDetect bool) (*ParseResult, error) {
+	return parseTableWithChoices(t, requested, autoDetect, nil)
+}
+
+func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetect bool, activities map[int]string) (*ParseResult, error) {
 	header, records := t.header, t.records
 	samples := t.samples()
 	if t.headless && !requested.HasColumns() {
@@ -339,15 +355,38 @@ func parseTableWith(t *statementTable, requested ColumnMapping, autoDetect bool)
 			continue
 		}
 		rec := record.fields
-		row := parseRecord(record.line, rec, idx)
+		allowBlankAmount := idx.symbol >= 0 && field(rec, idx.symbol) != "" ||
+			idx.units >= 0 && field(rec, idx.units) != ""
+		row := parseRecord(record.line, rec, idx, allowBlankAmount)
+		rawAmount := row.Amount
 		row.Raw = rec
 		row.Confidence = 1
 		row.Reference = field(rec, idx.reference)
 		row.Currency = strings.ToUpper(strings.TrimSpace(field(rec, idx.currency)))
 		activity := field(rec, idx.activity)
+		chosen, overridden := activities[record.line]
+		if chosen = strings.TrimSpace(chosen); overridden && chosen != "" {
+			activity = chosen
+		} else {
+			overridden = false
+		}
 		symbol, units := field(rec, idx.symbol), field(rec, idx.units)
-		if activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
+		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, field(rec, idx.amount), field(rec, idx.description))
+		}
+		if row.Valid() && row.Symbol != "" && !row.Report() && csvRowHasCash(rec, idx) &&
+			row.Activity != "buy" && row.Activity != "sell" &&
+			(overridden || row.Activity == "deposit" || row.Activity == "withdrawal") {
+			// A chosen activity (or a stated cash deposit/withdrawal) must not
+			// silently drop the printed cash leg on an asset-units row. A file's
+			// own reward/transfer row may print a value column there instead, so
+			// those stay unchanged unless the activity was overridden.
+			row.Err = "Check signed trade units and cash"
+			row.ActivityUnresolved = true
+		}
+		if row.Err != "" && row.ActivityUnresolved && row.Symbol != "" && !rawAmount.IsZero() && !row.Amount.Equal(rawAmount) {
+			original := rawAmount
+			row.OriginalAmount = &original
 		}
 		if mapping.FlipSign && row.Valid() && row.Symbol == "" && !row.Report() {
 			row.Amount = row.Amount.Neg()
@@ -573,7 +612,20 @@ func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (
 	return out, idx, nil
 }
 
-func parseRecord(line int, rec []string, idx fieldIndex) ParsedRow {
+func csvRowHasCash(rec []string, idx fieldIndex) bool {
+	if idx.amount >= 0 {
+		raw := field(rec, idx.amount)
+		if raw == "" {
+			return false
+		}
+		amount, err := parseAmount(raw)
+		return err == nil && !amount.IsZero()
+	}
+	amount, err := splitAmount(field(rec, idx.debit), field(rec, idx.credit))
+	return err == "" && !amount.IsZero()
+}
+
+func parseRecord(line int, rec []string, idx fieldIndex, allowBlankAmount bool) ParsedRow {
 	row := ParsedRow{Line: line}
 
 	dateStr := field(rec, idx.date)
@@ -585,26 +637,43 @@ func parseRecord(line int, rec []string, idx fieldIndex) ParsedRow {
 	row.Date = d
 
 	var amt decimal.Decimal
+	blankAmount := false
 	if idx.amount >= 0 {
 		amtStr := field(rec, idx.amount)
-		amt, err = parseAmount(amtStr)
-		if err != nil {
-			row.Err = fmt.Sprintf("unparseable amount %q", amtStr)
-			return row
+		if amtStr == "" && allowBlankAmount {
+			blankAmount = true
+		} else {
+			amt, err = parseAmount(amtStr)
+			if err != nil {
+				row.Err = fmt.Sprintf("unparseable amount %q", amtStr)
+				return row
+			}
 		}
 	} else {
-		amt, row.Err = splitAmount(field(rec, idx.debit), field(rec, idx.credit))
-		if row.Err != "" {
-			return row
+		debit, credit := field(rec, idx.debit), field(rec, idx.credit)
+		if debit == "" && credit == "" && allowBlankAmount {
+			blankAmount = true
+		} else {
+			amt, row.Err = splitAmount(debit, credit)
+			if row.Err != "" {
+				return row
+			}
 		}
 	}
-	if amt.IsZero() {
+	if amt.IsZero() && allowBlankAmount {
+		// A share transfer, reward or similar non-cash row may print 0.00;
+		// the activity rules below decide whether zero cash fits.
+		blankAmount = true
+	}
+	if !blankAmount && amt.IsZero() {
 		row.Err = "amount is zero"
 		return row
 	}
-	if _, err = model.ParseLedgerAmount(amt.String()); err != nil {
-		row.Err = "Invalid precision"
-		return row
+	if !blankAmount {
+		if _, err = model.ParseLedgerAmount(amt.String()); err != nil {
+			row.Err = "Invalid precision"
+			return row
+		}
 	}
 	row.Amount = amt
 

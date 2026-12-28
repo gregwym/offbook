@@ -12,6 +12,8 @@ let statement = null
 let long = null
 // Which rows of a statement that was read in parts tell an event twice.
 let repeats = []
+let csvMapping = null
+let csvActivities = null
 let requests = []
 
 function sendJSON(res, status, body) {
@@ -166,6 +168,8 @@ const server = http.createServer((req, res) => {
     statement = null
     long = null
     repeats = []
+    csvMapping = null
+    csvActivities = null
     sendJSON(res, 200, { ok: true })
     return
   }
@@ -179,6 +183,8 @@ const server = http.createServer((req, res) => {
         if (parsed.statement) statement = parsed.statement
         if (parsed.long) long = parsed.long
         if (parsed.repeats) repeats = parsed.repeats
+        if (parsed.csv_mapping) csvMapping = parsed.csv_mapping
+        if (parsed.csv_activities) csvActivities = parsed.csv_activities
         sendJSON(res, 200, { ok: true, delay_ms: delayMs })
       } catch {
         sendJSON(res, 400, { error: 'invalid json' })
@@ -203,18 +209,23 @@ const server = http.createServer((req, res) => {
       const system = body?.messages?.[0]?.content ?? ''
       const isNames = typeof system === 'string' && system.includes('short, readable names for a household')
       const isCategorize = typeof system === 'string' && system.includes("You sort a household's bank")
+      const isCsvMapping = typeof system === 'string' && system.includes('You name the columns of a CSV')
+      const isCsvActivity = typeof system === 'string' && system.includes('You identify the transaction activity of lines')
       requests.push({
         path: url.pathname,
         model: body?.model ?? '',
         effort: body?.reasoning_effort ?? '',
         pages,
-        kind: isNames ? 'csv_names' : isCategorize ? 'categorize' : 'statement',
+        kind: isNames ? 'csv_names' : isCategorize ? 'categorize' : isCsvMapping ? 'csv_mapping' : isCsvActivity ? 'csv_activity' : 'statement',
         has_pdf_file: Array.isArray(content) && content.some((part) => part?.type === 'file'),
         has_image: Array.isArray(content) && content.some((part) => part?.type === 'image_url'),
         content_chars: typeof content === 'string' ? content.length : JSON.stringify(content ?? '').length,
       })
+      const csvReply = (inner) => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(inner) } }] })
       const reply = () => {
         if (res.writableEnded || res.destroyed) return
+        if (isCsvMapping) return sendJSON(res, 200, csvReply(csvMapping ?? {}))
+        if (isCsvActivity) return sendJSON(res, 200, csvReply({ activities: csvActivities ?? [] }))
         sendJSON(res, 200, isNames ? csvNamesReply(body) : isCategorize ? categorizeReply(body) : extractionReply(body))
       }
       if (delayMs > 0) setTimeout(reply, delayMs)

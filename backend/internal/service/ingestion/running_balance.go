@@ -189,7 +189,7 @@ func inferColumns(header []string, records []csvRecord, requested ColumnMapping)
 	for _, amount := range numbers {
 		var lines []ParsedRow
 		for _, r := range records {
-			if row := parseRecord(r.line, r.fields, fieldIndex{date: date, amount: amount, description: text}); row.Valid() {
+			if row := parseRecord(r.line, r.fields, fieldIndex{date: date, amount: amount, description: text}, false); row.Valid() {
 				row.Raw = r.fields
 				lines = append(lines, row)
 			}

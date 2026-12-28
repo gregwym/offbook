@@ -6,6 +6,8 @@ import { DateDisplay } from '../DateDisplay'
 import type { ImportResult, ImportRowCategories } from '../../types/transaction'
 import { Pill, StatusTag } from './parts'
 import { StatementHoldings } from './StatementHoldings'
+import { ACTIVITY_CHOICES } from './activityChoices'
+import { inputClass } from '../fieldStyles'
 
 export function PreviewSummary({
   result,
@@ -13,16 +15,20 @@ export function PreviewSummary({
   originalURL,
   categories,
   rowCategories,
+  activityReview,
   disabled,
   onCardCategoryChange,
+  onActivityChange,
 }: {
   result: ImportResult
   currency?: string
   originalURL?: string | null
   categories: PickerCategory[]
   rowCategories: ImportRowCategories
+  activityReview?: Record<number, string>
   disabled: boolean
   onCardCategoryChange: (rowKey: string, value: string) => void
+  onActivityChange?: (line: number, activity: string) => void
 }) {
   // Unreadable rows first, then low-confidence ones, then new before
   // duplicates, so the user sees what is skipped, what to review and what a
@@ -33,33 +39,47 @@ export function PreviewSummary({
       r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
     return [...result.rows].sort((a, b) => rank(b) - rank(a))
   }, [result.rows])
-  // Keep every skipped row and every credit picker reachable, even past the
-  // usual preview sample.
+  // Keep every skipped row, every credit picker and every row with an activity
+  // decision reachable, even past the usual preview sample. Otherwise an AI or
+  // inline choice beyond row 12 could no longer be viewed or changed.
+  const hasActivityChoice = (row: ImportResult['rows'][number]) =>
+    !!row.needs_activity || !!row.activity_from_ai || activityReview?.[row.line] !== undefined
   const sample = rows.filter((row, index) =>
-    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit),
+    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit) || hasActivityChoice(row),
   )
   const activity = rows.some((row) => row.status !== 'report')
   const paged = rows.some((row) => row.page)
   const issues = result.statement?.issues ?? []
   const isAI = result.source === 'pdf' || result.source === 'photo'
+  const needsActivity = rows.filter((row) => row.needs_activity).length
+  const skipped = result.error_count - needsActivity
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2 text-xs empty:hidden">
         {activity && <Pill className="border-gain/30 bg-gain-wash text-gain">{result.new_count} new</Pill>}
         {activity && <Pill className="border-stroke bg-muted text-sub">{result.duplicate_count} duplicate</Pill>}
-        {result.error_count > 0 && (
-          <Pill className="border-loss/30 bg-loss-wash text-loss">{result.error_count} skipped</Pill>
+        {skipped > 0 && (
+          <Pill className="border-loss/30 bg-loss-wash text-loss">{skipped} skipped</Pill>
+        )}
+        {needsActivity > 0 && (
+          <Pill className="border-warn/30 bg-warn-wash text-warn">{needsActivity} need activity</Pill>
         )}
         {(result.review_count ?? 0) > 0 && (
           <Pill className="border-warn/30 bg-warn-wash text-warn">{result.review_count} needs review</Pill>
         )}
       </div>
 
-      {result.error_count > 0 && (
+      {needsActivity > 0 && (
+        <p role="status" className="rounded-lg border border-warn/30 bg-surface px-3 py-2 text-sm text-warn">
+          {needsActivity === 1 ? '1 row needs an activity chosen below' : `${needsActivity} rows need an activity chosen below`}
+          {' '}before it can be imported. The original date, amount and units stay as printed; nothing is skipped silently.
+        </p>
+      )}
+      {skipped > 0 && (
         <p role="status" className="rounded-lg border border-loss/30 bg-surface px-3 py-2 text-sm text-loss">
-          {result.error_count === 1 ? '1 row can’t be read and will be skipped' : `${result.error_count} rows can’t be read and will be skipped`}
-          {' '}(listed first below). To bring {result.error_count === 1 ? 'it' : 'them'} in, fix the file and import it
+          {skipped === 1 ? '1 row can’t be read and will be skipped' : `${skipped} rows can’t be read and will be skipped`}
+          {' '}(listed first below). To bring {skipped === 1 ? 'it' : 'them'} in, fix the file and import it
           again; rows already imported won’t be duplicated.
         </p>
       )}
@@ -82,13 +102,19 @@ export function PreviewSummary({
           </thead>
           <tbody className="divide-y divide-line">
             {sample.map((row) => {
-              const dateCell = row.status === 'error' ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
+              const unreadable = row.status === 'error' && !row.needs_activity
+              const hasDate = !!row.date && !row.date.startsWith('0001-')
+              const dateCell = unreadable || !hasDate ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
+              const chosenActivity = activityReview?.[row.line]
+              const showActivity = !isAI && (row.needs_activity || row.activity_from_ai || chosenActivity !== undefined)
+              const activityValue = chosenActivity ?? (row.needs_activity ? '' : row.activity ?? '')
+              const hasOriginal = row.needs_activity && row.original_amount != null
               return (
                 <tr
                   key={row.card_credit?.row_key ?? row.line}
                   className={
                     row.status === 'error'
-                      ? 'bg-loss-wash/40'
+                      ? row.needs_activity ? 'bg-warn-wash/40' : 'bg-loss-wash/40'
                       : row.needs_review
                         ? 'bg-warn-wash/50'
                         : undefined
@@ -100,7 +126,38 @@ export function PreviewSummary({
                   <td className="px-2 py-1.5 text-body [overflow-wrap:anywhere] sm:px-3">
                     {/* Phones drop the Date column so Status stays in view (#554). */}
                     <div className="text-xs text-sub sm:hidden">{dateCell}</div>
-                    <div>{row.status === 'error' ? <span className="text-loss">{row.error}</span> : row.description || <span className="text-soft">—</span>}</div>
+                    <div>
+                      {row.status === 'error'
+                        ? row.needs_activity
+                          ? (
+                            <div className="space-y-0.5">
+                              <div className="text-body">{row.description || <span className="text-soft">—</span>}</div>
+                              <div className="text-warn">Line {row.line}: choose the activity for this row before importing.</div>
+                            </div>
+                          )
+                          : <span className="text-loss">{row.error}</span>
+                        : row.description || <span className="text-soft">—</span>}
+                    </div>
+                    {showActivity && (
+                      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <label htmlFor={`row-activity-${row.line}`} className="text-xs text-sub">Activity</label>
+                        <select
+                          id={`row-activity-${row.line}`}
+                          aria-label={`Activity for line ${row.line}`}
+                          className={`${inputClass} w-auto min-w-[8rem] max-w-full`}
+                          disabled={disabled}
+                          value={activityValue}
+                          onChange={(e) => {
+                            if (e.target.value) onActivityChange?.(row.line, e.target.value)
+                          }}
+                        >
+                          <option value="">Choose…</option>
+                          {ACTIVITY_CHOICES.map((choice) => (
+                            <option key={choice.value} value={choice.value}>{choice.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     {row.posted_date && <div className="mt-0.5 text-xs text-sub">Posted <DateDisplay value={row.posted_date} /></div>}
                     {row.memo_lines && row.memo_lines.length > 0 && (
                       <div className="mt-0.5 text-xs text-sub">{row.memo_lines.join(' · ')}</div>
@@ -128,7 +185,11 @@ export function PreviewSummary({
                     )}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
-                    {row.status === 'error' ? '' : row.symbol ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}</> : <AmountDisplay amount={row.amount} currency={row.currency ?? currency} inflow />}
+                    {unreadable
+                      ? ''
+                      : row.symbol
+                        ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}{hasOriginal && <><br />{row.original_amount} {currency}</>}</>
+                        : <AmountDisplay amount={hasOriginal ? row.original_amount! : row.amount} currency={row.currency ?? currency} inflow />}
                   </td>
                   {paged && <td className="hidden whitespace-nowrap px-2 py-1.5 text-sub sm:table-cell sm:px-3">
                     {row.page ? (

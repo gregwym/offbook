@@ -83,6 +83,17 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		return
 	}
 
+	var review service.ImportReview
+	if raw := c.PostForm("review"); raw != "" && json.Unmarshal([]byte(raw), &review) != nil {
+		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
+		return
+	}
+	review.Activities = normalizeReviewActivities(review.Activities)
+	var rowCategories map[string]int64
+	if raw := c.PostForm("row_categories"); raw != "" && json.Unmarshal([]byte(raw), &rowCategories) != nil {
+		c.JSON(400, gin.H{"error": "Invalid row categories", "code": "INVALID_REQUEST"})
+		return
+	}
 	mapping := ingestion.ColumnMapping{
 		Date:        c.PostForm("date_col"),
 		Amount:      c.PostForm("amount_col"),
@@ -97,10 +108,11 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		Quantity:    c.PostForm("quantity_col"),
 	}
 	doc := ingestion.Document{
-		Filename:   fileHeader.Filename,
-		MIME:       fileHeader.Header.Get("Content-Type"),
-		Data:       data,
-		CSVMapping: mapping,
+		Filename:      fileHeader.Filename,
+		MIME:          fileHeader.Header.Get("Content-Type"),
+		Data:          data,
+		CSVMapping:    mapping,
+		CSVActivities: review.Activities,
 	}
 	commit := c.PostForm("commit") == "true"
 	ext, err := h.registry.For(doc.MIME).Extract(c.Request.Context(), doc)
@@ -110,8 +122,12 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		var unmappable *ingestion.UnmappableError
 		if errors.As(err, &unmappable) && !commit && c.PostForm("ai_mapping") == "true" && !mapping.HasColumns() {
 			if c.PostForm("consent") != "true" {
+				message := "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection"
+				if c.PostForm("ai_activity") == "true" {
+					message = "consent is required: help sends the column headings and redacted transaction details for this file to the selected AI connection"
+				}
 				c.JSON(http.StatusBadRequest, gin.H{
-					"error": "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection",
+					"error": message,
 					"code":  "IMPORT_CONSENT_REQUIRED",
 				})
 				return
@@ -131,20 +147,41 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			return
 		}
 	}
-	var review service.ImportReview
-	if raw := c.PostForm("review"); raw != "" && json.Unmarshal([]byte(raw), &review) != nil {
-		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
-		return
-	}
-	var rowCategories map[string]int64
-	if raw := c.PostForm("row_categories"); raw != "" && json.Unmarshal([]byte(raw), &rowCategories) != nil {
-		c.JSON(400, gin.H{"error": "Invalid row categories", "code": "INVALID_REQUEST"})
-		return
+	// The expanded consent also covers interpreting unresolved activities on a
+	// preview. Old clients never send ai_activity, so their two-row column-help
+	// scope stays unchanged. A commit never calls AI.
+	var acceptedActivities map[int]string
+	if !commit && c.PostForm("ai_activity") == "true" {
+		if needed := csvUnresolvedLines(ext); len(needed) > 0 {
+			if c.PostForm("consent") != "true" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error": "consent is required: activity help sends the column headings and redacted transaction details for this file to the selected AI connection",
+					"code":  "IMPORT_CONSENT_REQUIRED",
+				})
+				return
+			}
+			decisions, err := h.interpretCSVActivities(c, auth.MustUserID(c.Request.Context()), id, doc, ext, needed)
+			if err != nil {
+				h.writeImportError(c, err)
+				return
+			}
+			chosen, parsed, accepted := applyCSVActivityDecisions(doc.Data, ext.Mapping, review.Activities, decisions, needed)
+			if parsed != nil {
+				ext = parsed.Extraction()
+				review.Activities = chosen
+				acceptedActivities = accepted
+			}
+		}
 	}
 	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, doc, ext, commit, rowCategories)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
+	}
+	for i := range res.Rows {
+		if _, ok := acceptedActivities[res.Rows[i].Line]; ok && res.Rows[i].Status != service.ImportError && res.Rows[i].Status != service.ImportReport {
+			res.Rows[i].ActivityFromAI = true
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": res})
 }

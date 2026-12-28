@@ -6,6 +6,38 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
+// ActivityChoices are the canonical transaction meanings the preview can offer
+// when an activity cannot be decided locally: both for AI row interpretation
+// and for the inline choice on an unresolved row.
+var ActivityChoices = []string{
+	"buy", "sell", "dividend", "transfer", "reward",
+	"fee", "interest", "deposit", "withdrawal",
+}
+
+// NormalizeActivityChoice maps an AI or owner-supplied activity onto one of
+// ActivityChoices, or returns "" when it is not a supported transaction kind.
+func NormalizeActivityChoice(value string) string {
+	a := strings.ToLower(strings.TrimSpace(value))
+	switch {
+	case a == "buy" || a == "purchase" || a == "purchased" || a == "bought" || a == "reinvest" || a == "reinvestment":
+		return "buy"
+	case a == "sell" || a == "sale" || a == "sold":
+		return "sell"
+	case a == "dividend" || a == "cash dividend":
+		return "dividend"
+	case a == "transfer" || strings.HasPrefix(a, "transfer in") || strings.HasPrefix(a, "transfer out"):
+		return "transfer"
+	case a == "reward" || a == "staking" || a == "staking reward" || a == "staking rewards":
+		return "reward"
+	case a == "fee" || a == "interest" || a == "deposit" || a == "withdrawal" || a == "withdraw":
+		if a == "withdraw" {
+			return "withdrawal"
+		}
+		return a
+	}
+	return ""
+}
+
 func summaryDescription(description string) bool {
 	s := strings.ToLower(strings.TrimSpace(description))
 	return strings.HasSuffix(s, " balance") || s == "balance" || s == "total" || strings.HasPrefix(s, "total ") || s == "portfolio value" || s == "account value"
@@ -58,6 +90,7 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	if r.Date.IsZero() {
 		return r
 	}
+	r.ActivityUnresolved = false
 	rawActivity := strings.ToLower(strings.TrimSpace(activity))
 	stated := rawActivity != ""
 	if !stated {
@@ -91,14 +124,17 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		q, err := parseAmount(cash)
 		if err != nil {
 			r.Err = "Missing or invalid signed quantity"
+			r.ActivityUnresolved = true
 			return r
 		}
 		if _, err = model.ParseLedgerAmount(q.String()); err != nil {
 			r.Err = "Invalid precision"
+			r.ActivityUnresolved = true
 			return r
 		}
 		if q.IsZero() {
 			r.Err = "Missing signed units"
+			r.ActivityUnresolved = true
 			return r
 		}
 		r.Description = describeWithAsset(description, symbol)
@@ -117,6 +153,7 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 				return r
 			}
 			r.Err = "Asset and signed units required"
+			r.ActivityUnresolved = true
 		}
 		return r
 	}
@@ -136,10 +173,12 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	q, err := parseAmount(text)
 	if err != nil {
 		r.Err = "Missing or invalid signed quantity"
+		r.ActivityUnresolved = true
 		return r
 	}
 	if _, err = model.ParseLedgerAmount(q.String()); err != nil {
 		r.Err = "Invalid precision"
+		r.ActivityUnresolved = true
 		return r
 	}
 	r.Amount = q
@@ -153,6 +192,7 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	}
 	if q.IsZero() {
 		r.Err = "Missing signed units"
+		r.ActivityUnresolved = true
 		return r
 	}
 	switch activity {
@@ -160,20 +200,24 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		amount, err := parseAmount(cash)
 		if err != nil || amount.Sign() != -q.Sign() || (activity == "buy") != q.IsPositive() {
 			r.Err = "Check signed trade units and cash"
+			r.ActivityUnresolved = true
 			return r
 		}
 		if _, err = model.ParseLedgerAmount(amount.String()); err != nil {
 			r.Err = "Invalid cash precision"
+			r.ActivityUnresolved = true
 			return r
 		}
 		r.Cash = &amount
 	case "reward":
 		if q.IsNegative() {
 			r.Err = "Reward must specify positive asset units"
+			r.ActivityUnresolved = true
 		}
 	case "transfer", "deposit", "withdrawal":
 	default:
 		r.Err = "Specify buy, sell, transfer, reward or position for asset units"
+		r.ActivityUnresolved = true
 	}
 	return r
 }

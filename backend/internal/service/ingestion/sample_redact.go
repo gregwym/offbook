@@ -73,6 +73,7 @@ func sensitiveSampleHeader(header string) bool {
 		"account", "acct", "card", "cardholder", "iban", "bic", "swift", "routing", "transit",
 		"sort code", "sortcode", "bsb", "ifsc", "ssn", "social security",
 		"tax id", "tin", "ein", "passport", "driver", "license", "licence",
+		"cusip", "isin", "sedol", "figi",
 		"password", "passwd", "passcode", "pin", "cvv", "cvc", "security code",
 		"secret", "token", "api key", "email", "e mail", "phone", "telephone",
 		"mobile", "cell", "contact", "address", "street", "city", "state", "zip", "postal",
@@ -105,6 +106,13 @@ func looksLikeFormattedMoney(s string) bool {
 		return false
 	}
 	return strings.ContainsAny(strings.TrimSuffix(s, "."), ".,$€£()")
+}
+
+// RedactSampleValue masks emails and long numeric identifiers in one value
+// while keeping dates and formatted money for an AI transaction-semantics
+// request.
+func RedactSampleValue(value string) string {
+	return redactSampleValue(value)
 }
 
 func redactSampleValue(value string) string {

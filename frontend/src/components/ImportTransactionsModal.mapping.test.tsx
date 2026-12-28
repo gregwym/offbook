@@ -75,9 +75,10 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     // Choosing a file sends nothing and offers the disclosure before any click.
     expect(seen).toHaveLength(0)
     const disclosure = await screen.findByRole('region', { name: /column help/i })
-    expect(disclosure).toHaveTextContent(/reads this CSV on the Offbook server first/i)
+    expect(disclosure).toHaveTextContent(/If needed, Preview sends headers and redacted transaction details/i)
+    expect(disclosure).toHaveTextContent(/to identify columns and trades/i)
     expect(disclosure).toHaveTextContent(/identifying values are removed before sending/i)
-    expect(disclosure).toHaveTextContent(/column headings and first 2 data rows/i)
+    expect(disclosure).not.toHaveTextContent(/first 2 data rows/i)
     expect(disclosure).toHaveTextContent(/OpenAI primary/)
     expect(disclosure).toHaveTextContent(/gpt-6-luna/)
     expect(disclosure).toHaveTextContent(/api\.openai\.com/)
@@ -86,7 +87,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(1))
-    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', consent: 'true', config_version: 'v1' })
+    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true', consent: 'true', config_version: 'v1' })
     // The mapped file shows the ordinary preview directly, with no mapper step.
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
@@ -108,6 +109,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
     await waitFor(() => expect(seen).toHaveLength(1))
     expect(seen[0].ai_mapping).toBeUndefined()
+    expect(seen[0].ai_activity).toBeUndefined()
     expect(seen[0].consent).toBeUndefined()
     expect(seen[0].config_version).toBeUndefined()
 
@@ -248,7 +250,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     await screen.findByText(/Clicking Preview is your consent/)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent(/AI column help isn.t available right now/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/AI help isn.t available right now/i)
     expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
     expect(calls).toBe(1)
     unmount()
@@ -356,6 +358,214 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
       commit: 'true', amount_col: 'Price', date_col: 'Trade Dt',
       description_col: 'Security Description',
     })
+  })
+
+  it('lets the owner choose an unresolved activity inline, change it, re-preview and save without AI', async () => {
+    const seen: Record<string, string>[] = []
+    const resolvedPreview = (activity: string, version: string) => previewData({
+      version,
+      new_count: 2, error_count: 0,
+      rows: [
+        { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.5', cash: '-20', description: 'Dividend reinvestment', symbol: 'ABC', activity, status: 'new', confidence: 1, needs_review: false },
+        { line: 3, date: '2026-11-23T00:00:00Z', amount: '5', description: 'Cash dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
+      ],
+    })
+    const unresolved = previewData({
+      version: 'pending-v1', new_count: 1, error_count: 1,
+      rows: [
+        { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.5', original_amount: '-20', description: 'Dividend reinvestment', symbol: 'ABC', activity: '', status: 'error', error: 'Specify buy, sell, transfer, reward or position for asset units', needs_activity: true, confidence: 1, needs_review: false },
+        { line: 3, date: '2026-11-23T00:00:00Z', amount: '5', description: 'Cash dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
+      ],
+    })
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (fields.commit === 'true') {
+        return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 3, mapping: brokerageMapping }) })
+      }
+      if (fields.ai_mapping === 'true') return HttpResponse.json({ data: unresolved })
+      const review = JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }
+      const activity = review.activities?.['2'] ?? 'buy'
+      return HttpResponse.json({ data: resolvedPreview(activity, `preview-${activity}`) })
+    }))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('1 need activity')).toBeInTheDocument()
+    // The pending row keeps its original description and printed values so the
+    // owner can judge the activity without opening the CSV again.
+    const pendingRow = screen.getByText('Dividend reinvestment').closest('tr')!
+    expect(pendingRow).toHaveTextContent('0.5 ABC')
+    expect(pendingRow).toHaveTextContent('-20 USD')
+    expect(pendingRow).toHaveTextContent(/choose the activity/i)
+    const select = screen.getByLabelText('Activity for line 2') as HTMLSelectElement
+    expect(select).toHaveValue('')
+    expect(screen.getByLabelText('Activity for line 2')).toBeVisible()
+    expect(screen.queryByLabelText('Activity for line 3')).not.toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: 'buy' } })
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ commit: 'false', date_col: 'Trade Dt', amount_col: 'Net Cash', description_col: 'Security Description' })
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(seen[1].ai_activity).toBeUndefined()
+    expect(JSON.parse(seen[1].review)).toEqual({ activities: { '2': 'buy' } })
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+
+    // The chosen row stays editable; changing it re-previews only that choice.
+    const editable = screen.getByLabelText('Activity for line 2') as HTMLSelectElement
+    expect(editable).toHaveValue('buy')
+    fireEvent.change(editable, { target: { value: 'sell' } })
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(JSON.parse(seen[2].review)).toEqual({ activities: { '2': 'sell' } })
+    expect(screen.getByLabelText('Activity for line 2')).toHaveValue('sell')
+    expect(screen.getByText('2 new')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(4))
+    expect(seen[3]).toMatchObject({ commit: 'true', date_col: 'Trade Dt', amount_col: 'Net Cash', symbol_col: 'Symbol', quantity_col: 'Quantity' })
+    expect(seen[3].ai_mapping).toBeUndefined()
+    expect(seen[3].ai_activity).toBeUndefined()
+    expect(JSON.parse(seen[3].review)).toEqual({ activities: { '2': 'sell' }, version: 'preview-sell' })
+  })
+
+  it('carries AI explained activities through flip signs, asset type choice and commit without a second AI call', async () => {
+    const seen: Record<string, string>[] = []
+    const aiRows = [
+      { line: 4, date: '2026-11-23T00:00:00Z', amount: '0.375', cash: '-30', description: 'Dividend reinvestment', symbol: 'ABC', activity: 'buy', status: 'new', activity_from_ai: true, confidence: 1, needs_review: false },
+      { line: 5, date: '2026-11-23T00:00:00Z', amount: '30.08', description: 'Dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
+    ]
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (fields.ai_mapping === 'true') {
+        return HttpResponse.json({ data: previewData({ rows: aiRows, asset_types: [{ symbol: 'ABC' }] }) })
+      }
+      if (fields.commit === 'true') {
+        return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 3, rows: aiRows, asset_types: [{ symbol: 'ABC', kind: 'fund' }] }) })
+      }
+      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string>; activities?: Record<string, string> }
+      const flipped = fields.flip_sign === 'true'
+      return HttpResponse.json({ data: previewData({
+        version: review.asset_kinds?.ABC ? `preview-${review.asset_kinds.ABC}` : flipped ? 'preview-flipped' : 'preview-v1',
+        mapping: { ...brokerageMapping, flip_sign: flipped },
+        rows: aiRows,
+        asset_types: [{ symbol: 'ABC', ...(review.asset_kinds?.ABC ? { kind: review.asset_kinds.ABC } : {}) }],
+      }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByText('2 new')
+    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true' })
+    // The AI-decided activity is shown and editable but already applied.
+    expect(screen.getByLabelText('Activity for line 4')).toHaveValue('buy')
+    expect(screen.queryByLabelText('Activity for line 5')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1].flip_sign).toBe('true')
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(seen[1].ai_activity).toBeUndefined()
+    expect(JSON.parse(seen[1].review)).toEqual({ activities: { '4': 'buy' } })
+
+    fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'fund' } })
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(seen[2].ai_mapping).toBeUndefined()
+    expect(seen[2].ai_activity).toBeUndefined()
+    expect(JSON.parse(seen[2].review)).toEqual({ activities: { '4': 'buy' }, asset_kinds: { ABC: 'fund' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(4))
+    expect(seen[3].commit).toBe('true')
+    expect(seen[3].ai_mapping).toBeUndefined()
+    expect(seen[3].ai_activity).toBeUndefined()
+    expect(JSON.parse(seen[3].review)).toEqual({ activities: { '4': 'buy' }, asset_kinds: { ABC: 'fund' }, version: 'preview-fund' })
+  })
+
+  it('keeps activity decisions visible and editable beyond the first 12 preview rows', async () => {
+    const aiRows = Array.from({ length: 14 }, (_, i) => {
+      const line = i + 2
+      return {
+        line, date: '2026-11-23T00:00:00Z', amount: `${line}`, description: `Row ${line}`,
+        symbol: '', activity: line === 15 ? 'buy' : 'dividend', status: 'new',
+        ...(line === 15 ? { activity_from_ai: true } : {}),
+        confidence: 1, needs_review: false,
+      }
+    })
+    const unresolved = [
+      ...aiRows.slice(0, 12),
+      {
+        line: 16, date: '2026-11-23T00:00:00Z', amount: '0.5', original_amount: '-20',
+        description: 'Row 16 reinvestment', symbol: 'ABC', activity: '', status: 'error',
+        error: 'Specify buy, sell, transfer, reward or position for asset units',
+        needs_activity: true, confidence: 1, needs_review: false,
+      },
+    ]
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      const review = JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }
+      if (review.activities?.['16']) {
+        const resolved = [
+          ...aiRows,
+          { ...unresolved[12], status: 'new', error: undefined, activity: 'buy', needs_activity: false },
+        ]
+        return HttpResponse.json({ data: previewData({ version: 'resolved-v1', total_rows: 15, new_count: 15, rows: resolved }) })
+      }
+      return HttpResponse.json({ data: previewData({ version: 'pending-v1', total_rows: 15, new_count: 13, error_count: 1, rows: [...aiRows, ...unresolved.slice(12)] }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'long.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByText('1 need activity')
+    // Row 15 is past the first 12 but carries an AI decision; row 16 is pending.
+    expect(screen.getByLabelText('Activity for line 15')).toHaveValue('buy')
+    expect(screen.getByLabelText('Activity for line 16')).toHaveValue('')
+    expect(screen.getByText('Showing 13 of 15 rows.')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Activity for line 16'), { target: { value: 'buy' } })
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(JSON.parse(seen[1].review)).toEqual({ activities: { '15': 'buy', '16': 'buy' } })
+    await screen.findByText('15 new')
+    // Both the AI-decided row and the just-resolved row stay reachable.
+    expect(screen.getByLabelText('Activity for line 15')).toHaveValue('buy')
+    expect(screen.getByLabelText('Activity for line 16')).toHaveValue('buy')
+    expect(screen.getByText('Showing 14 of 15 rows.')).toBeInTheDocument()
+  })
+
+  it('drops AI activity choices when columns or the file change', async () => {
+    const seen: Record<string, string>[] = []
+    const aiRows = [
+      { line: 4, date: '2026-11-23T00:00:00Z', amount: '0.375', cash: '-30', description: 'Dividend reinvestment', symbol: 'ABC', activity: 'buy', status: 'new', activity_from_ai: true, confidence: 1, needs_review: false },
+    ]
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      if (fields.date_col) {
+        return HttpResponse.json({ data: previewData({ rows: [{ ...aiRows[0], activity_from_ai: false }] }) })
+      }
+      return HttpResponse.json({ data: previewData({ rows: aiRows }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByText('2 new')
+    expect(screen.getByLabelText('Activity for line 4')).toHaveValue('buy')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
+    fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1].review).toBeUndefined()
+    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(seen[1].ai_activity).toBeUndefined()
+    await screen.findByText('2 new')
+    expect(screen.queryByLabelText('Activity for line 4')).not.toBeInTheDocument()
   })
 
   it('clears the old sample rows and chooser when another file is chosen', async () => {

@@ -69,6 +69,7 @@ type mappingProvider struct {
 	bodies    []string
 	status    int
 	content   string
+	queue     []string
 	onRequest func()
 }
 
@@ -76,6 +77,12 @@ func (p *mappingProvider) reply(content string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.content = content
+}
+
+func (p *mappingProvider) replySequence(contents ...string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.queue = append([]string(nil), contents...)
 }
 
 func (p *mappingProvider) fail(status int) {
@@ -108,6 +115,10 @@ func (p *mappingProvider) server(t *testing.T) *httptest.Server {
 		p.mu.Lock()
 		p.bodies = append(p.bodies, string(raw))
 		status, content, onRequest := p.status, p.content, p.onRequest
+		if len(p.queue) > 0 {
+			content = p.queue[0]
+			p.queue = p.queue[1:]
+		}
 		p.mu.Unlock()
 		if onRequest != nil {
 			onRequest()
