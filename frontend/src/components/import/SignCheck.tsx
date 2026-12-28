@@ -31,19 +31,24 @@ export function SignCheck({
   let potentialOut = 0
   for (const row of result.rows) {
     // Duplicates, excluded/review rows, invalid rows and non-flow rows never
-    // vote on the statement's direction.
-    if (row.status !== 'new' || row.symbol || !row.amount.trim()) continue
+    // count. A trade row's effective cash is the signed trade cash the detail
+    // shows next to its units, never its units or quantity × price; a stock
+    // row without cash moves no money. Ordinary cash rows keep their amount.
+    if (row.status !== 'new') continue
     if (['opening', 'closing', 'position'].includes(row.activity ?? '')) continue
-    const negative = row.amount.trim().startsWith('-')
+    const cash = (row.symbol ? row.cash : row.amount)?.trim() ?? ''
+    if (!cash) continue
+    const negative = cash.startsWith('-')
     // Money in that already has a category is a known repayment, refund or
-    // reward, not a purchase exported backwards.
-    const identified = row.card_credit?.category_id != null
+    // reward, not a purchase exported backwards. Trades do not vote on the
+    // statement direction; their cash only adds to the totals.
+    const identified = row.card_credit?.category_id != null || !!row.symbol
     if (negative) {
-      moneyOut = addDecimal(moneyOut, absDecimal(row.amount))
+      moneyOut = addDecimal(moneyOut, absDecimal(cash))
       outCount++
       if (!identified) potentialOut++
     } else {
-      moneyIn = addDecimal(moneyIn, row.amount)
+      moneyIn = addDecimal(moneyIn, cash)
       inCount++
       if (!identified) potentialIn++
     }
