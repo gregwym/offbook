@@ -287,6 +287,16 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 		return ""
 	}
+	// Asset kinds are settled for the whole file before any asset is created:
+	// a kind named on one row must not silently settle another row that needs
+	// the owner's choice.
+	type pendingAsset struct{ symbol, kind, display string }
+	creations := map[string]int{}
+	var pendingAssets []pendingAsset
+	lineAsset := make([]int, len(ext.Rows))
+	for i := range lineAsset {
+		lineAsset[i] = -1
+	}
 	for i, row := range ext.Rows {
 		if row.Reference != "" && !row.Report() {
 			refs[row.Reference]++
@@ -294,6 +304,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l := &lines[i]
 		l.row = row
 		l.asset = a.PrimaryQuoteAssetID
+		sourceKey := checksum(s.documentHash, row.Line)
 		if row.Currency == "" && row.Symbol == "" && row.Cash == nil {
 			row.Currency = stated
 		}
@@ -313,6 +324,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if l.row.Valid() && row.Symbol != "" {
 			if !model.IsPortfolioAccountType(a.AccountType) || s.assetRepo == nil {
 				l.row.Err = "Select an investment account for asset units"
+			} else if prior := b.link(source, sourceKey); prior != nil && prior.AssetID != 0 {
+				// A line already booked from this file keeps its asset and is
+				// recognized as a duplicate even when its symbol now has more
+				// than one kind to choose from.
+				l.asset = prior.AssetID
 			} else {
 				sourceKind := row.AssetKind
 				if !slices.Contains(positionAssetKinds, sourceKind) {
@@ -349,14 +365,20 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 					}
 				}
 				if !needsChoice && asset == nil && commit {
-					display := row.Symbol
-					if name := assetName(row.Symbol); name != "" {
-						display = name
+					// Create assets only after every row has been checked for a
+					// pending kind, so row order cannot change the outcome.
+					key := row.Symbol + "\x00" + kind
+					idx, ok := creations[key]
+					if !ok {
+						display := row.Symbol
+						if name := assetName(row.Symbol); name != "" {
+							display = name
+						}
+						pendingAssets = append(pendingAssets, pendingAsset{row.Symbol, kind, display})
+						idx = len(pendingAssets) - 1
+						creations[key] = idx
 					}
-					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, kind, display)
-					if err != nil {
-						return nil, err
-					}
+					lineAsset[i] = idx
 				}
 				if asset == nil {
 					l.asset = 0
@@ -372,16 +394,33 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.tx = buildImportTxn(uid, a, source, row, jobID)
 		l.tx.AssetID = l.asset
 		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
-			UserID: uid, AccountID: &aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
+			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
 			JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly), Current: true,
 		}}
-		keys = append(keys, l.evidence.SourceKey)
+		keys = append(keys, sourceKey)
 	}
 	if commit {
 		for _, t := range r.AssetTypes {
 			if t.Kind == "" {
 				return nil, fmt.Errorf("%w: %s", ErrAssetKindRequired, t.Symbol)
 			}
+		}
+		createdIDs := make([]int64, len(pendingAssets))
+		for i, p := range pendingAssets {
+			asset, err := s.assetRepo.EnsureBySymbolKind(ctx, p.symbol, p.kind, p.display)
+			if err != nil {
+				return nil, err
+			}
+			createdIDs[i] = asset.ID
+		}
+		for i, idx := range lineAsset {
+			if idx < 0 {
+				continue
+			}
+			l := &lines[i]
+			l.asset = createdIDs[idx]
+			l.tx.AssetID = l.asset
+			l.evidence.AssetID = l.asset
 		}
 	}
 	undone, err := s.undoneLines(ctx, uid, aid, source, keys)

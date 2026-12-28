@@ -460,6 +460,134 @@ func TestImportCSVAssetType_AmbiguousExistingSymbolPromptsAndUsesChosenKind(t *t
 	if !sawSecurity {
 		t.Errorf("chosen crypto asset %d has no booked leg: %+v", crypto.ID, entries)
 	}
+
+	// Reopening the file after saving recognizes the booked rows by file and
+	// line even though the symbol still has two existing assets. It must not
+	// ask for the asset type again or import anything a second time.
+	replayPrevRec := env.postCSVImport(t, "ambiguous.csv", []byte(csv), map[string]string{"commit": "false"})
+	if replayPrevRec.Code != http.StatusOK {
+		t.Fatalf("replay preview status = %d body = %s", replayPrevRec.Code, replayPrevRec.Body.String())
+	}
+	replayPrev := decodeAssetTypeResultBytes(t, replayPrevRec.Body.Bytes())
+	if replayPrev.NewCount != 0 || replayPrev.DuplicateCount != 1 || replayPrev.ErrorCount != 0 || len(replayPrev.Rows) != 1 || replayPrev.Rows[0].Status != "duplicate" || len(replayPrev.AssetTypes) != 0 {
+		t.Fatalf("replay preview = %+v, want one duplicate and no pending asset type", replayPrev)
+	}
+	replayRec := env.postCSVImport(t, "ambiguous.csv", []byte(csv), map[string]string{"commit": "true"})
+	if replayRec.Code != http.StatusOK {
+		t.Fatalf("replay commit status = %d body = %s", replayRec.Code, replayRec.Body.String())
+	}
+	replayed := decodeAssetTypeResultBytes(t, replayRec.Body.Bytes())
+	if replayed.InsertedCount != 0 || replayed.DuplicateCount != 1 || replayed.ErrorCount != 0 || len(replayed.AssetTypes) != 0 {
+		t.Fatalf("replay commit = %+v, want one duplicate, no inserts and no pending asset type", replayed)
+	}
+	var afterReplay int64
+	if err := env.g.Model(&model.Transaction{}).Where("account_id = ?", env.accountID).Count(&afterReplay).Error; err != nil || afterReplay != 2 {
+		t.Fatalf("replay changed transaction count to %d (err %v), want 2", afterReplay, err)
+	}
+}
+
+func TestImportCSVAssetType_ExplicitKindAndUnspecifiedRowStayConsistentInEitherOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		symbol string
+		csv    string
+	}{
+		{
+			name:   "explicit fund first",
+			symbol: "MIXF",
+			csv: "Date,Description,Asset kind,Activity,Symbol,Quantity,Amount\n" +
+				"2026-12-01,Fund purchase,fund,Buy,MIXF,2,-20\n" +
+				"2026-12-02,Purchase without kind,,Buy,MIXF,3,-30\n",
+		},
+		{
+			name:   "unspecified row first",
+			symbol: "MIXR",
+			csv: "Date,Description,Asset kind,Activity,Symbol,Quantity,Amount\n" +
+				"2026-12-02,Purchase without kind,,Buy,MIXR,3,-30\n" +
+				"2026-12-01,Fund purchase,fund,Buy,MIXR,2,-20\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newCSVMappingEnv(t, "investment")
+			cleanupAccountAssets(t, env, tc.symbol)
+
+			// An explicit kind on one row does not settle another row of the
+			// same symbol in the same file: no asset exists before the import.
+			prevRec := env.postCSVImport(t, "mixed-kinds.csv", []byte(tc.csv), map[string]string{"commit": "false"})
+			if prevRec.Code != http.StatusOK {
+				t.Fatalf("preview status = %d body = %s", prevRec.Code, prevRec.Body.String())
+			}
+			preview := decodeAssetTypeResultBytes(t, prevRec.Body.Bytes())
+			if preview.NewCount != 2 || preview.ErrorCount != 0 || len(preview.Rows) != 2 {
+				t.Fatalf("preview = %+v, want both rows new", preview)
+			}
+			if len(preview.AssetTypes) != 1 || preview.AssetTypes[0].Symbol != tc.symbol || preview.AssetTypes[0].Kind != "" {
+				t.Fatalf("asset_types = %+v, want one pending %s", preview.AssetTypes, tc.symbol)
+			}
+
+			refused := env.postCSVImport(t, "mixed-kinds.csv", []byte(tc.csv), map[string]string{"commit": "true"})
+			if refused.Code != http.StatusConflict {
+				t.Fatalf("commit without kind = %d %s, want 409", refused.Code, refused.Body.String())
+			}
+			var count int64
+			if err := env.g.Model(&model.Transaction{}).Where("account_id = ?", env.accountID).Count(&count).Error; err != nil || count != 0 {
+				t.Fatalf("refused commit wrote %d transactions (err %v)", count, err)
+			}
+			for _, kind := range []string{model.AssetKindEquity, model.AssetKindFund, model.AssetKindCrypto, model.AssetKindBond, model.AssetKindCommodity, model.AssetKindOther} {
+				if id := assetIDBySymbolKind(t, env, tc.symbol, kind); id != 0 {
+					t.Fatalf("refused commit created %s/%s as %d", tc.symbol, kind, id)
+				}
+			}
+
+			// The unspecified row takes the chosen type; the row that names
+			// fund keeps its own type.
+			resolvedRec := env.postCSVImport(t, "mixed-kinds.csv", []byte(tc.csv), reviewFields(map[string]any{
+				"asset_kinds": map[string]string{tc.symbol: "crypto"},
+			}, map[string]string{"commit": "false"}))
+			if resolvedRec.Code != http.StatusOK {
+				t.Fatalf("resolved preview status = %d body = %s", resolvedRec.Code, resolvedRec.Body.String())
+			}
+			resolved := decodeAssetTypeResultBytes(t, resolvedRec.Body.Bytes())
+			if len(resolved.AssetTypes) != 1 || resolved.AssetTypes[0].Kind != "crypto" || resolved.Version == "" {
+				t.Fatalf("resolved preview = %+v", resolved)
+			}
+			savedRec := env.postCSVImport(t, "mixed-kinds.csv", []byte(tc.csv), reviewFields(map[string]any{
+				"asset_kinds": map[string]string{tc.symbol: "crypto"},
+				"version":     resolved.Version,
+			}, map[string]string{"commit": "true"}))
+			if savedRec.Code != http.StatusOK {
+				t.Fatalf("commit status = %d body = %s", savedRec.Code, savedRec.Body.String())
+			}
+			saved := decodeAssetTypeResultBytes(t, savedRec.Body.Bytes())
+			if saved.InsertedCount != 4 || saved.NewCount != 2 || saved.ErrorCount != 0 {
+				t.Fatalf("commit = %+v, want 4 legs and 2 rows", saved)
+			}
+			fundID := assetIDBySymbolKind(t, env, tc.symbol, model.AssetKindFund)
+			cryptoID := assetIDBySymbolKind(t, env, tc.symbol, model.AssetKindCrypto)
+			if fundID == 0 || cryptoID == 0 || fundID == cryptoID {
+				t.Fatalf("assets for %s = fund %d, crypto %d, want both created separately", tc.symbol, fundID, cryptoID)
+			}
+			if id := assetIDBySymbolKind(t, env, tc.symbol, model.AssetKindEquity); id != 0 {
+				t.Errorf("unexpected %s equity asset %d", tc.symbol, id)
+			}
+			var entries []model.Transaction
+			if err := env.g.Where("account_id = ?", env.accountID).Find(&entries).Error; err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]bool{}
+			for _, e := range entries {
+				switch e.AssetID {
+				case fundID:
+					seen["fund "+e.Amount.String()] = true
+				case cryptoID:
+					seen["crypto "+e.Amount.String()] = true
+				}
+			}
+			if !seen["fund 2"] || !seen["crypto 3"] {
+				t.Errorf("booked legs = %v, want 2 fund units and 3 crypto units", seen)
+			}
+		})
+	}
 }
 
 func TestImportCSVAssetType_ChangedChoiceAndInvalidChoice(t *testing.T) {
