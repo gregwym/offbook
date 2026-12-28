@@ -6,13 +6,18 @@ export const openAdjustments = (change: OpeningChange) => (change.adjustments ??
 
 const openChange = (change: OpeningChange) => !!change.blocked || openAdjustments(change).length > 0
 
+// unusable lines wait, but no answer here would let them in.
+const unusable = (row: ImportRowResult) =>
+  row.status === 'review' && (!!row.conflict || (!row.candidates?.length && !row.same_day))
+
 // sortLines puts each line where the owner looks for it. Only asked needs an
 // answer. A line keeps its place after the answer.
 export function sortLines(result: ImportResult, review: ImportReview) {
   const blocked = new Set((result.changes ?? []).map((c) => c.blocked).filter(Boolean))
-  const lines = { asked: [] as ImportRowResult[], held: [] as ImportRowResult[], found: [] as ImportRowResult[], covered: [] as ImportRowResult[] }
+  const lines = { asked: [] as ImportRowResult[], stuck: [] as ImportRowResult[], held: [] as ImportRowResult[], found: [] as ImportRowResult[], covered: [] as ImportRowResult[] }
   for (const row of result.rows) {
     if (row.status === 'review' && blocked.has(row.error)) lines.held.push(row)
+    else if (unusable(row)) lines.stuck.push(row)
     else if (row.status === 'review' || row.same_day || review.matches?.[row.line] !== undefined) lines.asked.push(row)
     else if (row.status !== 'error' && (row.match || row.restored)) lines.found.push(row)
     else if (row.early && row.status === 'new') lines.covered.push(row)
