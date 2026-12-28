@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { RECONNECT_PATH } from '../../lib/plaidReconnect'
+import { syncQuiet } from '../../lib/syncReminder'
 import type { Account } from '../../types/account'
 import { LedgerBalance } from '../AccountBalance'
 import { PartialBadge } from '../PartialBadge'
@@ -9,7 +10,7 @@ import { PartialBadge } from '../PartialBadge'
 export function AccountFigure({ account: a }: { account: Account }) {
   if (a.holdings_pending) {
     return (
-      <div className="text-[0.8125rem] font-normal text-warn">
+      <div className={`text-[0.8125rem] font-normal ${syncQuiet(a) ? 'text-sub' : 'text-warn'}`}>
         {a.holdings_notice ? 'No confirmed holdings yet.' : <>Holdings unavailable. <Link to={RECONNECT_PATH} className="relative z-1 underline">Check connection</Link></>}
       </div>
     )

@@ -35,6 +35,14 @@ export async function listItems(): Promise<{ items: PlaidItem[]; total: number }
   return { items: res.data.data, total: res.data.total }
 }
 
+export async function updateItemPreferences(
+  itemID: string,
+  preferences: { sync_paused?: boolean; reauth_reminder_days?: number },
+): Promise<PlaidItem> {
+  const res = await apiClient.patch<ApiItem<PlaidItem>>(`/plaid/items/${encodeURIComponent(itemID)}/preferences`, preferences)
+  return res.data.data
+}
+
 export async function disconnectItem(itemID: string): Promise<void> {
   await apiClient.delete(`/plaid/items/${encodeURIComponent(itemID)}`)
 }

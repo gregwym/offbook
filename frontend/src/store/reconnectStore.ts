@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { listItems } from '../api/plaid'
 import { consentOf } from '../lib/plaidConsent'
+import { needsSignIn, reminderHeld } from '../lib/syncReminder'
 import type { PlaidItem } from '../types/plaid'
 import { useAuthStore } from './authStore'
 
@@ -30,6 +31,9 @@ function writeClosed(keys: NoticeKey[]) {
 
 const signedIn = () => useAuthStore.getState().user?.id
 
+// Only the latest read counts: an older one may predate a saved choice.
+let reads = 0
+
 type ReconnectState = {
   // Banks that stopped syncing until the user signs in to them again.
   waiting: PlaidItem[]
@@ -48,20 +52,24 @@ export const useReconnectStore = create<ReconnectState>((set, get) => ({
 
   load: async () => {
     const user = signedIn()
+    const read = ++reads
     try {
       const items = (await listItems()).items.filter((it) => !it.all_hidden)
-      if (user !== signedIn()) return
-      const stopped = (it: PlaidItem) => it.last_sync_status === 'reauth_required' || consentOf(it)?.state === 'expired'
-      const waiting = items.filter(stopped)
-      const expiring = items.filter((it) => !stopped(it) && consentOf(it)?.state === 'soon')
+      if (user !== signedIn() || read !== reads) return
+      const stopped = items.filter((it) => needsSignIn(it))
+      const soon = items.filter((it) => !needsSignIn(it) && consentOf(it)?.state === 'soon')
+      // A pause or a delay keeps quiet about a bank. It does not fix it, so
+      // what the user closed stays closed for as long as the bank is stopped.
+      const waiting = stopped.filter((it) => !reminderHeld(it))
+      const expiring = soon.filter((it) => !it.sync_paused)
       // A bank that works again may ask again the next time it stops.
-      const current = [...waiting.map(stoppedKey), ...expiring.map(expiringKey)]
+      const current = [...stopped.map(stoppedKey), ...soon.map(expiringKey)]
       const closed = get().closed.filter((key) => current.includes(key))
       if (closed.length !== get().closed.length) writeClosed(closed)
       set({ waiting, expiring, closed })
     } catch {
       // This is a secondary signal and must never blank a page.
-      set({ waiting: [], expiring: [] })
+      if (read === reads) set({ waiting: [], expiring: [] })
     }
   },
 

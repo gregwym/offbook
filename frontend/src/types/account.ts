@@ -93,6 +93,11 @@ export type Account = {
   last_synced_at: string | null
   last_sync_error: string | null
   holdings_notice?: string
+  // Those of the connection that feeds it (#1174).
+  sync_paused?: boolean
+  reauth_reminder_days?: number
+  last_complete_sync_at?: string | null
+  consent_expires_at?: string | null
   // last_observed_at/last_observed_source join the most recent
   // account_balance_observations row (ADR-0017) across the account's
   // positions (#369) — when a balance/holdings figure was last confirmed

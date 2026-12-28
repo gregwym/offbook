@@ -775,6 +775,10 @@ func (s *AccountService) buildResponse(a *model.Account, items map[string]*model
 		t := *item.LastCompleteSyncAt
 		resp.LastCompleteSyncAt = &t
 	}
+	if item.ConsentExpiresAt != nil {
+		t := *item.ConsentExpiresAt
+		resp.ConsentExpiresAt = &t
+	}
 	if item.LastSyncedAt != nil {
 		t := *item.LastSyncedAt
 		resp.LastSyncedAt = &t

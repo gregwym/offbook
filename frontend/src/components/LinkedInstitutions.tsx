@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { Link } from 'react-router-dom'
-import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syncItem } from '../api/plaid'
+import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syncItem, updateItemPreferences } from '../api/plaid'
 import { errMsg } from '../lib/errors'
 import { consentOf } from '../lib/plaidConsent'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
+import { needsSignIn, signInDue, syncHold, syncQuiet } from '../lib/syncReminder'
+import { useReconnectStore } from '../store/reconnectStore'
 import type { PlaidItem } from '../types/plaid'
 import { ConfirmDialog } from './ConfirmDialog'
+import { ConnectionPreferences } from './ConnectionPreferences'
 import { DateDisplay } from './DateDisplay'
+import { LastSuccess } from './LastSuccess'
 import { LoadFailed } from './LoadFailed'
 import { SettingsCard } from './settings/SettingsCard'
 import { PlaidRelinkModal } from './PlaidRelinkModal'
@@ -31,14 +35,23 @@ export function LinkedInstitutions() {
   // must remember which row it belongs to or it never renders (#641).
   const [reconnectError, setReconnectError] = useState<{ itemID: string; message: string; afterLink?: boolean } | null>(null)
 
+  // Counts the starts and ends of preference saves. A list read that overlaps
+  // one may answer with what was there before, so it is read again.
+  const writes = useRef(0)
+
   const refresh = useCallback(() => {
-    return listItems()
-      .then((r) => {
-        setItems(r.items)
-        setLoaded(true)
-        setError(null)
-      })
-      .catch((e: unknown) => setError(errMsg(e)))
+    const read = (): Promise<void> => {
+      const before = writes.current
+      return listItems()
+        .then((r) => {
+          if (before !== writes.current) return read()
+          setItems(r.items)
+          setLoaded(true)
+          setError(null)
+        })
+        .catch((e: unknown) => setError(errMsg(e)))
+    }
+    return read()
   }, [])
 
   useEffect(() => {
@@ -46,6 +59,17 @@ export function LinkedInstitutions() {
     // itself is sync-pure, satisfying react-hooks/set-state-in-effect.
     void refresh()
   }, [refresh])
+
+  const onSavePreferences = async (item: PlaidItem, change: Parameters<typeof updateItemPreferences>[1]) => {
+    writes.current++
+    try {
+      const saved = await updateItemPreferences(item.plaid_item_id, change)
+      setItems((list) => list.map((it) => (it.id === saved.id ? saved : it)))
+    } finally {
+      writes.current++
+    }
+    void useReconnectStore.getState().load()
+  }
 
   const onSync = async (item: PlaidItem) => {
     setSyncing(item.plaid_item_id)
@@ -139,12 +163,22 @@ export function LinkedInstitutions() {
       {error && !loaded ? <LoadFailed what="your linked institutions" retry={() => void refresh()} /> : items.length === 0 && (
         <p className="empty">{!loaded ? 'Loading…' : 'No linked institutions yet. Use Connect new to add one.'}</p>
       )}
+      {items.some((it) => it.last_sync_status !== 'disconnected') && (
+        <p className="mb-3 text-xs text-sub">
+          The reminder counts from the last successful sync. 0 reminds you as soon as a bank needs you to sign in. While a reminder waits, that bank’s data stays out of date until you reauthorize.
+          Pausing stops automatic sync and sign-in reminders for that connection.
+        </p>
+      )}
       {items.map((it) => {
         const errCount = it.unresolved_sync_errors ?? 0
         const needsReconnect = it.last_sync_status === 'reauth_required'
         const disconnected = it.last_sync_status === 'disconnected'
         const consent = consentOf(it)
-        const consentDue = consent !== null && consent.state !== 'later'
+        const paused = !disconnected && !!it.sync_paused
+        // Why this connection is not asking for a sign-in it needs or will need.
+        const held = syncHold(it)
+        const consentDue = consent !== null && consent.state !== 'later' && !held
+        const askSignIn = needsSignIn(it) && !held
         const reauthorizationData = it.reauthorize_for?.map((product) =>
           product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
         const label = it.institution_name ?? it.plaid_item_id
@@ -154,19 +188,20 @@ export function LinkedInstitutions() {
         return (
           // Wraps on narrow screens so the actions drop below the name and
           // status instead of squeezing them to one word a line.
-          <div key={it.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line py-3.5 first:border-t-0">
+          <div key={it.id} role="group" aria-label={connectionLabel} className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line py-3.5 first:border-t-0">
             <div className="flex min-w-64 flex-1 items-start gap-3">
               <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-md bg-tint text-accent"><Landmark size={18} /></span>
               <div className="min-w-0 flex-1 wrap-anywhere">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-semibold text-ink">{label}</h3>
+                  {paused && <span className="badge">Paused</span>}
                   {errCount > 0 && (
                     <button type="button" onClick={() => setErrorModalItem(it)} className="badge badge-warn" aria-label={`Review ${errCount} sync errors for ${label}`}>
                       <AlertTriangle size={12} /> {errCount}
                     </button>
                   )}
                 </div>
-                <div className={`mt-0.5 text-xs ${needsReconnect || disconnected ? 'text-warn' : 'text-sub'}`}>
+                <div className={`mt-0.5 text-xs ${askSignIn || disconnected ? 'text-warn' : 'text-sub'}`}>
                   {connectionDate && `Connected ${connectionDate} · `}
                   {statusSummary(it)}
                   {/* A reauth row's error is the raw Plaid code
@@ -202,7 +237,7 @@ export function LinkedInstitutions() {
                   type="button"
                   onClick={() => void onReconnect(it)}
                   disabled={reconnectItemID !== null || syncing === it.plaid_item_id}
-                  className={`btn btn-sm ${needsReconnect || consentDue ? 'btn-primary' : ''}`}
+                  className={`btn btn-sm ${askSignIn || consentDue ? 'btn-primary' : ''}`}
                   aria-label={`Reauthorize ${connectionLabel}`}
                 >
                   {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
@@ -212,6 +247,9 @@ export function LinkedInstitutions() {
                 Disconnect
               </button>
             </div>
+            {!disconnected && (
+              <ConnectionPreferences item={it} label={connectionLabel} onSave={(change) => onSavePreferences(it, change)} />
+            )}
             {reconnectError?.itemID === it.plaid_item_id && (
               <p role="alert" className="note note-warn w-full">
                 {reconnectError.afterLink ? 'Reauthorization didn’t finish: ' : 'Couldn’t start reauthorization: '}
@@ -260,7 +298,17 @@ export function LinkedInstitutions() {
 }
 
 function statusSummary(it: PlaidItem): ReactNode {
-  const status = it.last_sync_status
+  // Neutral words for a paused connection and a put-off reminder (#1174).
+  const held = syncHold(it)
+  if (!held) return syncSummary(it)
+  const success = <LastSuccess connection={it} delayed={held === 'delayed'} />
+  if (!syncQuiet(it)) return <>{syncSummary(it)} · {success}</>
+  if (held === 'delayed') return <>Not updating until you sign in again · {success}</>
+  return <>Auto-sync is paused · {needsSignIn(it) && 'Sign in again to sync · '}{success}</>
+}
+
+function syncSummary(it: PlaidItem): ReactNode {
+  const status = signInDue(it) ? 'reauth_required' : it.last_sync_status
   const pending = it.transactions_pending ? ' · Waiting for the bank\'s first transactions' : ''
   switch (status) {
     case 'ok':
@@ -276,10 +324,12 @@ function statusSummary(it: PlaidItem): ReactNode {
       return 'Syncing…'
     case 'error':
       return 'Last sync failed'
-    case 'reauth_required':
-      return it.last_synced_at ? (
-        <>Your bank needs you to sign in again · last synced <TimeAgo when={it.last_synced_at} /></>
+    case 'reauth_required': {
+      const synced = it.last_complete_sync_at ?? it.last_synced_at
+      return synced ? (
+        <>Your bank needs you to sign in again · last synced <TimeAgo when={synced} /></>
       ) : 'Your bank needs you to sign in again'
+    }
     case 'disconnected':
       return 'Disconnected in Offbook, but Plaid still has access. Disconnect again to end it.'
     case 'never':
