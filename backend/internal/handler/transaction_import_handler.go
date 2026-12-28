@@ -392,6 +392,8 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 		c.JSON(409, gin.H{"error": "The records changed or the link cannot be verified. Review again.", "code": "REVIEW_CHANGED"})
 	case errors.Is(err, service.ErrAssetUnconfirmed):
 		c.JSON(http.StatusConflict, gin.H{"error": "Enter the ticker of each security that this statement names without one.", "code": "ASSET_UNCONFIRMED"})
+	case errors.Is(err, service.ErrAssetKindRequired):
+		c.JSON(http.StatusConflict, gin.H{"error": "Choose an asset type for each new symbol before importing.", "code": "ASSET_KIND_REQUIRED"})
 	case errors.As(err, &dup):
 		c.JSON(http.StatusConflict, gin.H{
 			"error": dup.Error() + " — nothing was sent to your AI provider",
