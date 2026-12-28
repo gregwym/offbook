@@ -62,6 +62,8 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
 export type ApplyResult = {
   scanned: number
   updated: number
+  // Manual rows a rule matched that were left alone because include_manual
+  // was false (#1198).
   skipped_manual: number
   // Per-action subsets of `updated` (#552); a row counts once per action.
   recategorized?: number
@@ -90,6 +92,8 @@ export type DraftPreview = {
   would_hide: number
   // Matched rows that would gain at least one of the draft's tags (#546).
   would_tag: number
+  // Manual rows this draft would win but leave alone when include_manual is
+  // explicitly false (#1198).
   skipped_manual: number
   samples: string[]
 }

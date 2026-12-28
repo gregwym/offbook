@@ -59,8 +59,8 @@ func TestCategorizationRuleService_KeepCategoryRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewDraft: %v", err)
 	}
-	if draft.Matched != 2 || draft.WouldTag != 2 || draft.WouldRecategorize != 0 || draft.WouldChange != 2 || draft.SkippedManual != 1 {
-		t.Errorf("draft = %+v, want matched 2, would_tag 2, would_recategorize 0, would_change 2, skipped_manual 1", draft)
+	if draft.Matched != 3 || draft.WouldTag != 3 || draft.WouldRecategorize != 0 || draft.WouldChange != 3 || draft.SkippedManual != 0 {
+		t.Errorf("draft = %+v, want matched 3, would_tag 3, would_recategorize 0, would_change 3, skipped_manual 0", draft)
 	}
 
 	rule, err := svc.Create(ctx, userID, service.CreateRuleInput{

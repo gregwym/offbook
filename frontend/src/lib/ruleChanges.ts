@@ -1,4 +1,4 @@
-import type { ApplyResult } from '../types/categorizationRule'
+import type { ApplyResult, DraftPreview } from '../types/categorizationRule'
 import type { Run, Undone } from '../types/change'
 
 // Words for what rules change (#552), shared by the Rules page's
@@ -68,6 +68,35 @@ export function formatApplyResult(r: ApplyResult): string {
     if (manual) body += `; ${manual}`
   }
   return `${body}.`
+}
+
+// The live impact sentence of a draft rule, in the same action words as the
+// Rules page's preview/apply banner (#552), plus what each action means for
+// this draft. With include_manual=false and no other matches it still names
+// how many manual picks the draft would have hit (#1198).
+export function describeDraftImpact(d: DraftPreview, draft: { rename: string; tags: string[]; keepCategory: boolean }): string {
+  const manual = describeManualPicks(d.skipped_manual, 'would')
+  const skipped = manual ? ` ${manual[0].toUpperCase()}${manual.slice(1)}.` : ''
+  if (d.matched === 0) return `No existing transactions would use this rule.${skipped}`
+  const changes = describeRuleChanges(
+    {
+      category: d.would_recategorize ?? 0,
+      renamed: d.would_rename,
+      hidden: d.would_hide,
+      tagged: d.would_tag,
+    },
+    'would',
+  )
+  let out = `Applies to ${d.matched} existing transaction${d.matched === 1 ? '' : 's'}`
+  if (changes) out += `: ${changes}.`
+  else if (d.would_change > 0) out += '; they would only record this rule as their source.'
+  else out += '; they already look like this.'
+  if (draft.rename && d.would_rename > 0) out += ` Renamed ones show merchant \u201c${draft.rename}\u201d.`
+  if (d.would_hide > 0) out += ' Hidden ones leave spending and budgets.'
+  if (draft.tags.length > 0 && d.would_tag > 0) out += ` Tags: ${draft.tags.join(', ')}.`
+  if (draft.keepCategory) out += ' Categories stay as they are.'
+  if (skipped) out += skipped
+  return out
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

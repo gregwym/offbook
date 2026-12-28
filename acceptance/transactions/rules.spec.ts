@@ -1,20 +1,20 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
-import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
+import { expectInViewport, expectNoClipping, expectNoOverflow } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { call, createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { closeTx, txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // Daily Driver gate 1 journey (TX-01): a user drafts a categorization rule,
-// sees its live impact before saving, saves it, previews the bulk re-apply
-// (nothing changes), applies it, and manual picks survive. A second journey
-// (#534) has a rule rename the merchant, so the list and Insights Top
+// sees its live impact before saving, saves it, previews the bulk re-apply,
+// applies it, and the checkbox can leave manual picks alone (#1198). A second
+// journey (#534) has a rule rename the merchant, so the list and Insights Top
 // merchants read one clean name. Throwaway user; runs under both desktop and
 // mobile projects. Later journeys cover hide (#536),
 // run order (#540), tags (#546) and account/amount conditions (#550).
 
 test.describe('categorization rules journey', () => {
-  test('rule impact preview, dry-run, apply, manual picks win', async ({ page }, testInfo) => {
+  test('rule impact preview, dry-run, apply includes manual picks unless unticked', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `rules-${testInfo.project.name}` })
     const cookie = await signin(user.email, user.password)
@@ -35,6 +35,7 @@ test.describe('categorization rules journey', () => {
     await signIn(page, user.email, user.password)
     await page.goto('/rules')
     await expect(page.getByRole('heading', { name: 'Rules', exact: true })).toBeVisible()
+    await expect(page.getByText('Rules run top to bottom; the first match wins. New imports keep manual picks.')).toBeVisible()
 
     // Primary actions must be reachable at any width (not clipped off-screen).
     await expectInViewport(page, page.getByRole('button', { name: 'New rule' }))
@@ -46,28 +47,43 @@ test.describe('categorization rules journey', () => {
     await expect(dialog).toContainText('New rules run first; reorder them on the Rules page.')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QARULE MART')
     await chooseCategory(dialog, 'Category', groceries.name)
-    // Live impact: 2 would change category, the manual pick is protected.
-    await expect(dialog).toContainText('Applies to 2 existing transactions')
-    await expect(dialog).toContainText('2 would change category')
-    await expect(dialog).toContainText('1 manual pick stays as it is')
+    // Live impact includes the manual pick by default (#1198).
+    await expect(dialog).toContainText('Applies to 3 existing transactions')
+    await expect(dialog).toContainText('3 would change category')
+    await expect(dialog).not.toContainText('manual pick')
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('QARULE MART', { exact: true }).first()).toBeVisible()
     await expectInViewport(page, page.getByRole('button', { name: 'Edit "QARULE MART"' }))
 
-    // Dry run reports without changing anything.
+    // The preview includes manual picks by default and writes nothing yet.
     await page.getByRole('button', { name: 'Re-apply', exact: true }).click()
-    await expect(page.getByText(/^2 transactions: 2 would change category; 1 manual pick stays as it is/)).toBeVisible()
+    const include = page.getByLabel('Include manually categorized transactions')
+    await expect(include).toBeChecked()
+    await expectInViewport(page, include)
+    await expect(page.getByText(/^3 transactions: 3 would change category\.$/)).toBeVisible()
+    await expectNoClipping(page, 're-apply dialog')
     let rows = await get(cookie, `/transactions?search=QARULE&limit=50`)
     expect(rows.data.filter((t: { category_id: number | null }) => t.category_id === groceries.id)).toHaveLength(0)
 
-    // Apply from the preview banner.
+    // Unticking re-previews without manual picks: the two uncategorized rows
+    // stay in, while only the matched manual row counts as skipped.
+    await include.uncheck()
+    await expect(page.getByText('2 transactions: 2 would change category; 1 manual pick stays as it is.')).toBeVisible()
+    await expectNoClipping(page, 're-apply dialog without manual picks')
+    rows = await get(cookie, `/transactions?search=QARULE&limit=50`)
+    expect(rows.data.filter((t: { category_id: number | null }) => t.category_id === groceries.id)).toHaveLength(0)
+
+    // Ticking again includes the manual row and applies all three.
+    await include.check()
+    await expect(page.getByText(/^3 transactions: 3 would change category\.$/)).toBeVisible()
     await page.getByRole('button', { name: 'Apply changes' }).click()
     await expect.poll(async () => {
       rows = await get(cookie, `/transactions?search=QARULE&limit=50`)
       return rows.data.filter((t: { category_id: number | null }) => t.category_id === groceries.id).length
-    }).toBe(2)
-    const still = rows.data.find((t: { id: number }) => t.id === manual.id)
-    expect(still.category_id).toBe(gas.id)
+    }).toBe(3)
+    const changed = rows.data.find((t: { id: number }) => t.id === manual.id)
+    expect(changed.category_id).toBe(groceries.id)
+    expect(changed.categorization_method).toBe('rule')
 
     await page.reload()
     await expect(page.getByText('QARULE MART', { exact: true }).first()).toBeVisible()

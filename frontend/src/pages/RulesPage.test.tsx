@@ -47,12 +47,54 @@ describe('RulesPage smoke', () => {
     // A rename-and-tag rule reads as such, not as "re-categorized" (#552).
     expect(await screen.findByText(/^7 transactions: 7 would be renamed, 3 tagged; 2 manual picks stay as they are\./)).toBeTruthy()
     expect(screen.queryByText(/re-categorized|change category/)).toBeNull()
-    expect(bodies).toEqual([{ dry_run: true }])
+    expect(bodies).toEqual([{ dry_run: true, include_manual: true }])
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }))
     await waitFor(() => expect(screen.getByText('Updated 7 transactions: 7 renamed, 3 tagged; 2 manual picks stayed as they were.')).toBeTruthy())
-    expect(bodies[1]).toEqual({})
+    expect(bodies[1]).toEqual({ include_manual: true })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  // #1198: manual picks are included by default and the checkbox re-previews
+  // without them, with skipped_manual counting only matched manual rows.
+  it('re-previews without manual picks when Include manually categorized transactions is unticked', async () => {
+    const bodies: Record<string, unknown>[] = []
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = (await request.json()) as { dry_run?: boolean; include_manual?: boolean }
+        bodies.push(body)
+        if (body.include_manual === false) {
+          return HttpResponse.json({
+            data: { scanned: 28, updated: 0, skipped_manual: 8, recategorized: 0, renamed: 0, hidden: 0, tagged: 0, dry_run: !!body.dry_run },
+          })
+        }
+        return HttpResponse.json({
+          data: { scanned: 28, updated: 8, skipped_manual: 0, recategorized: 0, renamed: 8, hidden: 0, tagged: 0, dry_run: !!body.dry_run },
+        })
+      }),
+    )
+    renderPage(<RulesPage />)
+    expect(screen.getByText('Rules run top to bottom; the first match wins. New imports keep manual picks.')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-apply' }))
+    const checkbox = (await screen.findByLabelText('Include manually categorized transactions')) as HTMLInputElement
+    expect(checkbox.checked).toBe(true)
+    expect(await screen.findByText('8 transactions: 8 would be renamed.')).toBeTruthy()
+    expect(bodies[0]).toEqual({ dry_run: true, include_manual: true })
+
+    fireEvent.click(checkbox)
+    expect(checkbox.checked).toBe(false)
+    expect(await screen.findByText('No transactions would change; 8 manual picks stay as they are.')).toBeTruthy()
+    expect(bodies[1]).toEqual({ dry_run: true, include_manual: false })
+    expect((screen.getByRole('button', { name: 'Apply changes' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(checkbox)
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Apply changes' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(bodies[2]).toEqual({ dry_run: true, include_manual: true })
+    expect(screen.getByText('8 transactions: 8 would be renamed.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }))
+    await waitFor(() => expect(screen.getByText('Updated 8 transactions: 8 renamed.')).toBeTruthy())
+    expect(bodies[3]).toEqual({ include_manual: true })
   })
 
   it('checks again when the preview could not be read', async () => {
@@ -165,7 +207,7 @@ describe('RulesPage smoke', () => {
     expect(await screen.findByText(/Applies to 3 existing transactions: 2 would change category\. 1 manual pick stays as it is\./)).toBeTruthy()
     expect(screen.getByText('WHOLEFDS #1')).toBeTruthy()
     expect(bodies).toHaveLength(1)
-    expect(bodies[0]).toMatchObject({ pattern: 'WHOLEFDS', match_type: 'contains' })
+    expect(bodies[0]).toMatchObject({ pattern: 'WHOLEFDS', match_type: 'contains', include_manual: true })
     expect(bodies[0]).not.toHaveProperty('rule_id')
   })
 

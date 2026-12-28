@@ -30,7 +30,7 @@ type State = {
   update: (id: number, input: UpdateRuleInput) => Promise<CategorizationRule>
   remove: (id: number) => Promise<void>
   move: (id: number, offset: -1 | 1) => Promise<void>
-  apply: (scope?: ApplyScope, dryRun?: boolean) => Promise<ApplyResult>
+  apply: (scope?: ApplyScope, dryRun?: boolean, includeManual?: boolean) => Promise<ApplyResult>
   clearError: () => void
 }
 
@@ -105,10 +105,10 @@ export const useRulesStore = create<State>((set, get) => ({
     }
   },
 
-  apply: async (scope, dryRun) => {
+  apply: async (scope, dryRun, includeManual) => {
     set({ error: null, code: null })
     try {
-      const result = await apiApply(scope, dryRun)
+      const result = await apiApply(scope, dryRun, includeManual)
       // Re-fetch transactions is a page-level concern; rules themselves
       // didn't change, so no rules-store refresh needed.
       return result

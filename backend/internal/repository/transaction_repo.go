@@ -114,9 +114,9 @@ type TransactionRepository interface {
 	//   - "plaid_default" — categorization_method = 'plaid_default'
 	//
 	// Manual rows (categorization_method = 'manual') are NOT filtered out
-	// here — the bulk-apply service inspects each row so it can count
-	// "skipped_manual" for the response. For scope='plaid_default' the
-	// method filter inherently excludes manual rows.
+	// here — the bulk-apply service inspects each row so it can include them
+	// or count "skipped_manual" for the ones a rule matches. For
+	// scope='plaid_default' the method filter inherently excludes manual rows.
 	ListForCategorizationScope(ctx context.Context, accounts AccountSet, scope string) ([]model.Transaction, error)
 	// ImportJobAssetIDs locks reported positions for undo and returns the
 	// assets of the import's live rows, including confirmed adjustments.

@@ -351,7 +351,8 @@ func TestCategorizationRuleService_Preview_WritesNothing(t *testing.T) {
 }
 
 // TestCategorizationRuleService_PreviewDraft: an unsaved rule's impact respects
-// priority against stored rules, skips manual picks, supports edit-replace,
+// priority against stored rules, includes manual picks by default, skips only
+// its own manual picks when include_manual is false, supports edit-replace,
 // and writes nothing.
 func TestCategorizationRuleService_PreviewDraft(t *testing.T) {
 	svc, userID, accountID, fixtureCat, g := newRuleApplySvc(t)
@@ -383,11 +384,13 @@ func TestCategorizationRuleService_PreviewDraft(t *testing.T) {
 		in          service.DraftRuleInput
 		wantMatched int
 		wantChange  int
+		wantSkipped int
 	}{
-		{"higher priority wins", draft(func(*service.DraftRuleInput) {}), 3, 3},
-		{"lower priority loses to stored rule", draft(func(in *service.DraftRuleInput) { in.Priority = 10 }), 0, 0},
-		{"inactive draft matches nothing", draft(func(in *service.DraftRuleInput) { in.IsActive = false }), 0, 0},
-		{"edit replaces stored version", draft(func(in *service.DraftRuleInput) { in.RuleID = &rule.ID; in.Pattern = "SHELL"; in.Priority = 50 }), 1, 1},
+		{"higher priority wins and includes manual", draft(func(*service.DraftRuleInput) {}), 4, 4, 0},
+		{"explicitly excludes manual picks", draft(func(in *service.DraftRuleInput) { in.IncludeManual = new(false) }), 3, 3, 1},
+		{"lower priority loses to stored rule", draft(func(in *service.DraftRuleInput) { in.Priority = 10 }), 0, 0, 0},
+		{"inactive draft matches nothing", draft(func(in *service.DraftRuleInput) { in.IsActive = false }), 0, 0, 0},
+		{"edit replaces stored version", draft(func(in *service.DraftRuleInput) { in.RuleID = &rule.ID; in.Pattern = "SHELL"; in.Priority = 50 }), 1, 1, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,8 +398,8 @@ func TestCategorizationRuleService_PreviewDraft(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PreviewDraft: %v", err)
 			}
-			if got.Matched != tc.wantMatched || got.WouldChange != tc.wantChange || got.SkippedManual != 1 {
-				t.Errorf("got %+v, want matched %d, would_change %d, skipped_manual 1", got, tc.wantMatched, tc.wantChange)
+			if got.Matched != tc.wantMatched || got.WouldChange != tc.wantChange || got.SkippedManual != tc.wantSkipped {
+				t.Errorf("got %+v, want matched %d, would_change %d, skipped_manual %d", got, tc.wantMatched, tc.wantChange, tc.wantSkipped)
 			}
 			if len(got.Samples) != tc.wantMatched {
 				t.Errorf("samples = %v, want %d", got.Samples, tc.wantMatched)
@@ -424,8 +427,9 @@ func TestCategorizationRuleService_PreviewDraft(t *testing.T) {
 }
 
 // TestCategorizationRuleService_Apply_RenameMerchant (#534): a rule with a
-// merchant rename writes it on every row it wins, skips manual rows, and a
-// re-run is a no-op. Create/Update trim the rename; blank clears it.
+// merchant rename writes it on every row it wins, skips manual rows when
+// include_manual is left off, and a re-run is a no-op. Create/Update trim the
+// rename; blank clears it.
 func TestCategorizationRuleService_Apply_RenameMerchant(t *testing.T) {
 	svc, userID, accountID, fixtureCat, g := newRuleApplySvc(t)
 	ctx := context.Background()
@@ -456,8 +460,8 @@ func TestCategorizationRuleService_Apply_RenameMerchant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewDraft: %v", err)
 	}
-	if draft.Matched != 2 || draft.WouldChange != 2 || draft.WouldRename != 2 {
-		t.Errorf("draft = %+v, want matched 2, would_change 2, would_rename 2", draft)
+	if draft.Matched != 3 || draft.WouldChange != 3 || draft.WouldRename != 3 || draft.SkippedManual != 0 {
+		t.Errorf("draft = %+v, want matched 3, would_change 3, would_rename 3, skipped_manual 0", draft)
 	}
 
 	res, err := svc.Apply(ctx, userID, "")
@@ -600,8 +604,8 @@ func TestCategorizationRuleService_Apply_HideMatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewDraft: %v", err)
 	}
-	if draft.Matched != 2 || draft.WouldChange != 2 || draft.WouldHide != 2 || draft.SkippedManual != 1 {
-		t.Errorf("draft = %+v, want matched 2, would_change 2, would_hide 2, skipped_manual 1", draft)
+	if draft.Matched != 3 || draft.WouldChange != 3 || draft.WouldHide != 3 || draft.SkippedManual != 0 {
+		t.Errorf("draft = %+v, want matched 3, would_change 3, would_hide 3, skipped_manual 0", draft)
 	}
 
 	rule, err := svc.Create(ctx, userID, service.CreateRuleInput{
@@ -686,8 +690,8 @@ func TestCategorizationRuleService_Apply_AddTags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewDraft: %v", err)
 	}
-	if draft.Matched != 2 || draft.WouldTag != 2 || draft.SkippedManual != 1 {
-		t.Errorf("draft = %+v, want matched 2, would_tag 2, skipped_manual 1", draft)
+	if draft.Matched != 3 || draft.WouldTag != 3 || draft.SkippedManual != 0 {
+		t.Errorf("draft = %+v, want matched 3, would_tag 3, skipped_manual 0", draft)
 	}
 
 	if _, err := svc.Create(ctx, userID, service.CreateRuleInput{
@@ -780,8 +784,8 @@ func TestCategorizationRuleService_Apply_ActionCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewDraft: %v", err)
 	}
-	if draft.WouldChange != 2 || draft.WouldRecategorize != 1 || draft.WouldRename != 2 {
-		t.Errorf("draft = %+v, want would_change 2, would_recategorize 1, would_rename 2", draft)
+	if draft.WouldChange != 3 || draft.WouldRecategorize != 1 || draft.WouldRename != 3 {
+		t.Errorf("draft = %+v, want would_change 3, would_recategorize 1, would_rename 3", draft)
 	}
 
 	rule, err := svc.Create(ctx, userID, in)
@@ -799,9 +803,15 @@ func TestCategorizationRuleService_Apply_ActionCounts(t *testing.T) {
 		run  func(context.Context, int64, string) (service.ApplyResult, error)
 		want service.ApplyResult
 	}{
-		{"preview", svc.Preview, func() service.ApplyResult { w := want; w.DryRun = true; return w }()},
-		{"apply", svc.Apply, want},
-		{"re-apply is a no-op", svc.Apply, service.ApplyResult{Scanned: 4, SkippedManual: 1}},
+		{"preview", func(ctx context.Context, uid int64, scope string) (service.ApplyResult, error) {
+			return svc.Preview(ctx, uid, scope)
+		}, func() service.ApplyResult { w := want; w.DryRun = true; return w }()},
+		{"apply", func(ctx context.Context, uid int64, scope string) (service.ApplyResult, error) {
+			return svc.Apply(ctx, uid, scope)
+		}, want},
+		{"re-apply is a no-op", func(ctx context.Context, uid int64, scope string) (service.ApplyResult, error) {
+			return svc.Apply(ctx, uid, scope)
+		}, service.ApplyResult{Scanned: 4, SkippedManual: 1}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -818,5 +828,224 @@ func TestCategorizationRuleService_Apply_ActionCounts(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestCategorizationRuleService_Apply_IncludeManual (#1198): a synthetic
+// fixture of 8 manually categorized rows matching a rename rule and 20
+// non-matching manual rows. Legacy apply skips manual but counts only matches;
+// include_manual applies the 8, undo restores every field, a second run is a
+// no-op, and an unticked preview counts the 8 manual picks again after undo.
+func TestCategorizationRuleService_Apply_IncludeManual(t *testing.T) {
+	svc, userID, accountID, fixtureCat, g := newRuleApplySvc(t)
+	ctx := context.Background()
+
+	rename := "Birch Tree Academy"
+	rule, err := svc.Create(ctx, userID, service.CreateRuleInput{
+		Pattern: "Childcare", MatchType: "contains", CategoryID: new(fixtureCat), Priority: 50, RenameMerchant: &rename,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.CategorizationRule{}, rule.ID) })
+
+	matched := make([]*model.Transaction, 0, 8)
+	for i := 0; i < 8; i++ {
+		name := "Bishops Haircuts " + fmt.Sprint(i)
+		matched = append(matched, mkTxn(t, g, userID, accountID,
+			withDescription("Childcare Center #"+fmt.Sprint(i)),
+			withManualCategory(fixtureCat),
+			func(tx *model.Transaction) { tx.MerchantName = &name }))
+	}
+	for i := 0; i < 20; i++ {
+		mkTxn(t, g, userID, accountID,
+			withDescription("Unrelated shop #"+fmt.Sprint(i)),
+			withManualCategory(fixtureCat))
+	}
+
+	legacy, err := svc.Preview(ctx, userID, "all")
+	if err != nil {
+		t.Fatalf("legacy Preview: %v", err)
+	}
+	if legacy.Updated != 0 || legacy.SkippedManual != 8 || legacy.Scanned != 28 {
+		t.Errorf("legacy preview = %+v, want updated 0, skipped_manual 8, scanned 28", legacy)
+	}
+
+	opts := service.ApplyOptions{IncludeManual: true}
+	preview, err := svc.Preview(ctx, userID, "all", opts)
+	if err != nil {
+		t.Fatalf("Preview include manual: %v", err)
+	}
+	if !preview.DryRun || preview.Scanned != 28 || preview.Updated != 8 || preview.Renamed != 8 ||
+		preview.Recategorized != 0 || preview.SkippedManual != 0 || preview.ReceiptID != 0 {
+		t.Errorf("preview = %+v, want dry_run, scanned 28, updated 8, renamed 8, recategorized 0, skipped 0", preview)
+	}
+
+	applied, err := svc.Apply(ctx, userID, "all", opts)
+	if err != nil {
+		t.Fatalf("Apply include manual: %v", err)
+	}
+	if applied.DryRun || applied.Updated != 8 || applied.Renamed != 8 || applied.Recategorized != 0 ||
+		applied.SkippedManual != 0 || applied.ReceiptID == 0 {
+		t.Errorf("applied = %+v, want updated 8, renamed 8, recategorized 0, skipped 0, receipt", applied)
+	}
+	load := func(id int64) model.Transaction {
+		var got model.Transaction
+		if err := g.First(&got, id).Error; err != nil {
+			t.Fatalf("load %d: %v", id, err)
+		}
+		return got
+	}
+	for _, row := range matched {
+		got := load(row.ID)
+		if got.CategoryID == nil || *got.CategoryID != fixtureCat ||
+			got.MerchantName == nil || *got.MerchantName != rename ||
+			got.CategorizationMethod == nil || *got.CategorizationMethod != "rule" ||
+			got.CategorizationRuleID == nil || *got.CategorizationRuleID != rule.ID {
+			t.Errorf("matched row %d = category %v merchant %v method %v rule %v", row.ID, got.CategoryID, got.MerchantName, got.CategorizationMethod, got.CategorizationRuleID)
+		}
+	}
+	var manualRows []model.Transaction
+	if err := g.Where("user_id = ? AND categorization_method = ? AND merchant_name IS NULL", userID, "manual").Find(&manualRows).Error; err != nil {
+		t.Fatalf("load non-matching rows: %v", err)
+	}
+	if len(manualRows) != 20 {
+		t.Errorf("non-matching manual rows = %d, want 20 untouched", len(manualRows))
+	}
+
+	again, err := svc.Apply(ctx, userID, "all", opts)
+	if err != nil {
+		t.Fatalf("re-Apply: %v", err)
+	}
+	if again.Updated != 0 || again.SkippedManual != 0 || again.ReceiptID != 0 {
+		t.Errorf("re-apply = %+v, want updated 0 and no receipt (idempotent)", again)
+	}
+
+	if restored, kept := undo(t, g, userID, applied.ReceiptID); restored != 8 || kept != 0 {
+		t.Fatalf("undo restored/kept = %d/%d, want 8/0", restored, kept)
+	}
+	for i, row := range matched {
+		got := load(row.ID)
+		wantName := "Bishops Haircuts " + fmt.Sprint(i)
+		if got.CategoryID == nil || *got.CategoryID != fixtureCat ||
+			got.MerchantName == nil || *got.MerchantName != wantName ||
+			got.CategorizationMethod == nil || *got.CategorizationMethod != "manual" ||
+			got.CategorizationRuleID != nil {
+			t.Errorf("restored row %d = category %v merchant %v method %v rule %v", row.ID, got.CategoryID, got.MerchantName, got.CategorizationMethod, got.CategorizationRuleID)
+		}
+	}
+
+	afterUndo, err := svc.Preview(ctx, userID, "all")
+	if err != nil {
+		t.Fatalf("Preview after undo: %v", err)
+	}
+	if afterUndo.Updated != 0 || afterUndo.SkippedManual != 8 {
+		t.Errorf("preview after undo = %+v, want updated 0, skipped_manual 8", afterUndo)
+	}
+}
+
+// TestCategorizationRuleService_Apply_IncludeManualKeepsPinnedMerchant
+// (#1198): including manual picks never overrides a merchant name the owner
+// fixed by hand.
+func TestCategorizationRuleService_Apply_IncludeManualKeepsPinnedMerchant(t *testing.T) {
+	svc, userID, accountID, fixtureCat, g := newRuleApplySvc(t)
+	ctx := context.Background()
+
+	rename := "New Name"
+	rule, err := svc.Create(ctx, userID, service.CreateRuleInput{
+		Pattern: "PINMANUAL", MatchType: "contains", Priority: 50, RenameMerchant: &rename,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.CategorizationRule{}, rule.ID) })
+
+	editedAt := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
+	fixedName := "Fixed Name"
+	pinned := mkTxn(t, g, userID, accountID, withDescription("PINMANUAL fixed"), withManualCategory(fixtureCat), func(tx *model.Transaction) {
+		tx.MerchantName, tx.MerchantEditedAt = &fixedName, &editedAt
+	})
+	plain := mkTxn(t, g, userID, accountID, withDescription("PINMANUAL plain"), withManualCategory(fixtureCat), func(tx *model.Transaction) {
+		tx.MerchantName = new("Old Name")
+	})
+
+	res, err := svc.Apply(ctx, userID, "all", service.ApplyOptions{IncludeManual: true})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if res.Updated != 1 || res.Renamed != 1 {
+		t.Errorf("Apply = %+v, want updated 1, renamed 1 (pinned merchant untouched)", res)
+	}
+	load := func(id int64) model.Transaction {
+		var got model.Transaction
+		if err := g.First(&got, id).Error; err != nil {
+			t.Fatalf("load %d: %v", id, err)
+		}
+		return got
+	}
+	if got := load(pinned.ID); got.MerchantName == nil || *got.MerchantName != fixedName || got.MerchantEditedAt == nil {
+		t.Errorf("pinned row merchant = %v edited = %v, want %q kept", got.MerchantName, got.MerchantEditedAt, fixedName)
+	}
+	if got := load(plain.ID); got.MerchantName == nil || *got.MerchantName != rename {
+		t.Errorf("plain row merchant = %v, want %q", got.MerchantName, rename)
+	}
+}
+
+// TestCategorizationRuleService_PreviewDraft_IncludeManual (#1198): the draft
+// preview includes manual picks by default; include_manual=false skips only
+// the manual picks this draft wins, not all manual rows or those a higher rule
+// takes first.
+func TestCategorizationRuleService_PreviewDraft_IncludeManual(t *testing.T) {
+	svc, userID, accountID, fixtureCat, g := newRuleApplySvc(t)
+	ctx := context.Background()
+
+	for i := 0; i < 8; i++ {
+		mkTxn(t, g, userID, accountID,
+			withDescription("Childcare Center #"+fmt.Sprint(i)),
+			withManualCategory(fixtureCat))
+	}
+	for i := 0; i < 20; i++ {
+		mkTxn(t, g, userID, accountID,
+			withDescription("Unrelated shop #"+fmt.Sprint(i)),
+			withManualCategory(fixtureCat))
+	}
+
+	rename := "Birch Tree Academy"
+	in := service.DraftRuleInput{
+		Pattern: "Childcare", MatchType: "contains", CategoryID: new(fixtureCat),
+		Priority: 50, IsActive: true, RenameMerchant: &rename,
+	}
+	got, err := svc.PreviewDraft(ctx, userID, in)
+	if err != nil {
+		t.Fatalf("PreviewDraft default: %v", err)
+	}
+	if got.Scanned != 28 || got.Matched != 8 || got.WouldChange != 8 || got.WouldRename != 8 ||
+		got.WouldRecategorize != 0 || got.SkippedManual != 0 || len(got.Samples) != 5 {
+		t.Errorf("default draft = %+v, want scanned 28, matched 8, would_change 8, would_rename 8, skipped 0, 5 samples", got)
+	}
+
+	in.IncludeManual = new(false)
+	got, err = svc.PreviewDraft(ctx, userID, in)
+	if err != nil {
+		t.Fatalf("PreviewDraft without manual: %v", err)
+	}
+	if got.Scanned != 28 || got.Matched != 0 || got.WouldChange != 0 || got.WouldRename != 0 ||
+		got.WouldRecategorize != 0 || got.SkippedManual != 8 || len(got.Samples) != 0 {
+		t.Errorf("excluded draft = %+v, want matched 0, would_change 0, skipped_manual 8 (not 28), no samples", got)
+	}
+
+	higher, err := svc.Create(ctx, userID, service.CreateRuleInput{
+		Pattern: "Childcare", MatchType: "contains", CategoryID: new(fixtureCat), Priority: 100,
+	})
+	if err != nil {
+		t.Fatalf("Create higher rule: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.CategorizationRule{}, higher.ID) })
+	got, err = svc.PreviewDraft(ctx, userID, in)
+	if err != nil {
+		t.Fatalf("PreviewDraft shadowed: %v", err)
+	}
+	if got.Matched != 0 || got.SkippedManual != 0 {
+		t.Errorf("shadowed draft = %+v, want matched 0, skipped_manual 0 (draft wins no manual pick)", got)
 	}
 }
