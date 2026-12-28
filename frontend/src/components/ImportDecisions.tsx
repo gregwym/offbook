@@ -138,7 +138,7 @@ export function ImportDetails({ result, review, account, busy, revise, children 
     {!!stuck.length && <Fold open title={plural(stuck.length, 'line cannot be imported', 'lines cannot be imported')}>{list(stuck)}</Fold>}
     {!!found.length && <Fold title={plural(found.length, 'line is in your ledger already', 'lines are in your ledger already')}>{list(found)}</Fold>}
     {!!covered.length && <Fold title={plural(covered.length, 'line fills in the past', 'lines fill in the past')}>
-      <p className="pt-2 text-xs text-sub">{one ? 'It is' : 'They are'} from before the bank’s first balance, which includes {one ? 'it' : 'them'} already. Today’s balance stays as it is.</p>
+      <p className="pt-2 text-xs text-sub">{one ? 'It is' : 'They are'} from before the bank’s first balance, which includes {one ? 'it' : 'them'} already.{!result.moved?.length && ' Today’s balance stays as it is.'}</p>
       {list(covered)}
     </Fold>}
     {!!held.length && <Fold title={plural(held.length, 'line waits for a starting balance', 'lines wait for a starting balance')}>

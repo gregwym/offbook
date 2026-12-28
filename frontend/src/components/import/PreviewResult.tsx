@@ -1,4 +1,5 @@
 import { CheckCircle2 } from 'lucide-react'
+import { isZero } from '../../lib/decimal'
 import { exactDigits } from '../../lib/money'
 import type { ImportResult } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
@@ -21,6 +22,8 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
   const stuck = sortLines(result, {}).stuck.length
   const skipped = result.error_count - needsActivity + stuck
   const waiting = result.rows.filter((row) => row.status === 'review').length - stuck
+  // Holdings that a statement opens are new balances too. They have their own list.
+  const opens = [result.closing_balance, ...(result.positions ?? [])].some((v) => v?.effect?.kind === 'opening_balance' && !isZero(v.effect.adjustment))
   const broken = brokenReports(result)
   const unread = result.review_count ?? 0
   // A file that brings nothing but skipped rows, a failed statement check or an
@@ -46,7 +49,7 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
             </li>)}
           </ul>
         </div>
-        : <p>Today’s balances stay the same.</p>)}
+        : !opens && <p>Today’s balances stay the same.</p>)}
       {broken > 0 && <p className="text-warn">{broken === 1 ? '1 balance that the bank reported' : `${broken} balances that the bank reported`} will no longer match. See Past balances below.</p>}
       {totals && <MoneyTotals totals={totals} currency={currency} />}
       {open > 0 || unread > 0

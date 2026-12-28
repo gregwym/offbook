@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { ImportResult } from '../../types/transaction'
 import { ImportDetails } from '../ImportDecisions'
@@ -54,6 +54,14 @@ describe('PreviewResult (#1203)', () => {
   it('says that a file with nothing new leaves balances alone', () => {
     const region = show(result({ new_count: 0, duplicate_count: 9, rows: [row(2, { status: 'duplicate' })] }))
     expect(region).toHaveTextContent('0 new9 in your ledger alreadyToday’s balances stay the same.Nothing to decide.')
+  })
+
+  it('does not call balances unchanged when the statement opens a holding', () => {
+    const position = (adjustment: string) => ({ line: 1, symbol: 'SIM', effect: { kind: 'opening_balance', adjustment } })
+    const repeated = { new_count: 0, duplicate_count: 2, source: 'pdf', rows: [row(2, { status: 'duplicate' })] }
+    expect(show(result({ ...repeated, positions: [position('4')] }))).not.toHaveTextContent('stay the same')
+    cleanup()
+    expect(show(result({ ...repeated, positions: [position('0')] }))).toHaveTextContent('Today’s balances stay the same.')
   })
 
   it('names rows that were hard to read next to an open question', () => {
