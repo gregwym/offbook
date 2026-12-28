@@ -55,10 +55,10 @@ async function releaseAI(lock: pg.Client, suite: string) {
     await client.query('DELETE FROM ai_use_cases')
     await client.query('DELETE FROM ai_connections')
   }).catch(() => undefined)
+  await resetMock().catch(() => undefined)
   await lock.query('SELECT pg_advisory_unlock(960960)').catch(() => undefined)
   await lock.end().catch(() => undefined)
   await deleteThrowawayUsers(suite).catch(() => undefined)
-  await resetMock().catch(() => undefined)
 }
 
 test.describe('CSV trade semantics and inline activity choice', () => {
