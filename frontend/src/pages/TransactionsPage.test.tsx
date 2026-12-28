@@ -432,6 +432,16 @@ describe('TransactionsPage CSV display names (#1117)', () => {
     csv_display_name: 'Savings transfer' as string | null,
   }
 
+  it('names the platform a payment went through', async () => {
+    server.use(http.get(`${API}/transactions`, () => HttpResponse.json({
+      data: [{ ...csvRow, source: 'plaid', csv_display_name: null, merchant_name: 'Corner Cafe', paid_through: 'Market App' }], total: 1,
+    })))
+    renderPage(<TransactionsPage />)
+    await screen.findByText('Corner Cafe')
+    const drawer = openRow(raw)
+    expect(within(drawer).getByText('Paid through').parentElement).toHaveTextContent('Market App')
+  })
+
   it('shows the readable name, opens the raw bank description, and lets a user rename win', async () => {
     const patched: unknown[] = []
     const row = { ...csvRow }

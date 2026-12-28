@@ -97,6 +97,7 @@ export function TransactionDrawer({ tx, error, account, asset, categories, categ
 
         <dl className="mt-4 divide-y divide-line border-y border-line">
           <DetailLine label="Account">{account?.name ?? `#${tx.account_id}`}</DetailLine>
+          {tx.paid_through && <DetailLine label="Paid through">{tx.paid_through}</DetailLine>}
           {tx.description && <DetailLine label={tx.source === 'manual' ? 'Description' : 'Bank description'}>{tx.description}</DetailLine>}
           {tags.length > 0 && (
             <DetailLine label="Tags">

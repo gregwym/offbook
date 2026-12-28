@@ -141,6 +141,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err := persistSourceCaptures(ctx, tx, drain.sources); err != nil {
 			return err
 		}
+		if _, err := repository.AlignBankMerchants(ctx, tx, userID); err != nil {
+			return fmt.Errorf("plaid: align merchant names: %w", err)
+		}
 		result = b.result
 		if err := items.UpdateCursor(ctx, userID, item.ID, drain.end, time.Now().UTC()); err != nil {
 			return fmt.Errorf("plaid: persist cursor: %w", err)
