@@ -3,6 +3,7 @@ package mcptools_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -101,7 +102,7 @@ type client struct {
 
 func (w *world) connect(user int64) client {
 	w.Helper()
-	key, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(w.db), secret).Issue(w.Context(), user)
+	key, _, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(w.db), secret).Create(w.Context(), user, "")
 	w.ok(err)
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(w.Context(), &mcp.StreamableClientTransport{
 		Endpoint: w.url + "/api/v1" + mcpserver.Path, HTTPClient: &http.Client{Transport: bearer(key)}, MaxRetries: -1,
@@ -269,7 +270,7 @@ func TestEveryView(t *testing.T) {
 		}
 		found[name] = c.read(name, inputs[name])
 		contains(t, found[name], `"source":"`, `"read_at":"`)
-		lacks(t, found[name], "owner-private", "owner-balance-merchant", "saved-bank-token", "saved-prompt-context", "password_hash", "mcp_key_hash")
+		lacks(t, found[name], "owner-private", "owner-balance-merchant", "saved-bank-token", "saved-prompt-context", "password_hash", "key_hash")
 		lacks(t, found[name], "owner-shared-account", "owner-shared-merchant")
 	}
 	for name := range inputs {
@@ -447,40 +448,135 @@ func TestChangeAndUndo(t *testing.T) {
 
 func TestKeySettings(t *testing.T) {
 	w := newWorld(t, config.Config{})
-	user := w.user("settings")
-	token, err := auth.NewToken()
-	w.ok(err)
-	add(w, model.Session{UserID: user, TokenHash: auth.HashToken(token, secret), ExpiresAt: time.Now().Add(time.Hour)})
-	send := func(method string, status int, header, value string) string {
+	signIn := func(name string) (int64, string) {
+		user := w.user(name)
+		token, err := auth.NewToken()
+		w.ok(err)
+		add(w, model.Session{UserID: user, TokenHash: auth.HashToken(token, secret), ExpiresAt: time.Now().Add(time.Hour)})
+		return user, auth.SessionCookieName + "=" + token
+	}
+	send := func(method, path, body, header, value string, status int) (string, obj) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, w.url+"/api/v1/me/mcp-key", strings.NewReader("{}"))
+		req, err := http.NewRequestWithContext(t.Context(), method, w.url+"/api/v1"+path, strings.NewReader(body))
 		w.ok(err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set(header, value)
 		res, err := http.DefaultClient.Do(req)
 		w.ok(err)
 		defer func() { _ = res.Body.Close() }()
-		var body struct{ Data obj }
-		_ = json.NewDecoder(res.Body).Decode(&body)
+		raw, err := io.ReadAll(res.Body)
+		w.ok(err)
 		if res.StatusCode != status || status < 300 && res.Header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("%s: HTTP %d with Cache-Control %q", method, res.StatusCode, res.Header.Get("Cache-Control"))
+			t.Fatalf("%s %s: HTTP %d with Cache-Control %q", method, path, res.StatusCode, res.Header.Get("Cache-Control"))
 		}
-		return fmt.Sprint(body.Data["active"], " ", body.Data["key"])
+		var out obj
+		_ = json.Unmarshal(raw, &out)
+		return string(raw), out
 	}
-	cookie := auth.SessionCookieName + "=" + token
-	if got := send(http.MethodGet, http.StatusOK, "Cookie", cookie); got != "false <nil>" {
-		t.Fatal(got)
+	owner, cookie := signIn("settings")
+	_, otherCookie := signIn("stranger")
+	w.account(owner, "Owner checking", "checking")
+
+	list := func(cookie string) (string, []obj) {
+		t.Helper()
+		raw, out := send(http.MethodGet, "/me/mcp-keys", "", "Cookie", cookie, http.StatusOK)
+		rows, ok := out["data"].([]any)
+		if !ok || out["total"] != float64(len(rows)) {
+			t.Fatalf("list envelope: %s", raw)
+		}
+		found := make([]obj, 0, len(rows))
+		for _, row := range rows {
+			found = append(found, row.(obj))
+		}
+		return raw, found
 	}
-	issued := strings.Fields(send(http.MethodPut, http.StatusOK, "Cookie", cookie))
-	if got := send(http.MethodGet, http.StatusOK, "Cookie", cookie); got != "true <nil>" {
-		t.Fatal(got)
+	create := func(cookie, body string) (string, string) {
+		t.Helper()
+		_, out := send(http.MethodPost, "/me/mcp-keys", body, "Cookie", cookie, http.StatusCreated)
+		data := out["data"].(obj)
+		return data["key"].(string), fmt.Sprintf("/me/mcp-keys/%.0f", data["id"])
 	}
-	// The key reads records; it cannot manage itself.
+	// reads reports whether the key is accepted at the real MCP endpoint, and
+	// reads its owner's records when it is.
+	reads := func(key string, want bool) {
+		t.Helper()
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{
+			Endpoint: w.url + "/api/v1" + mcpserver.Path, HTTPClient: &http.Client{Transport: bearer(key)}, MaxRetries: -1,
+		}, nil)
+		if !want {
+			if err == nil {
+				t.Fatal("a revoked key was accepted")
+			}
+			send(http.MethodPost, mcpserver.Path, "{}", "Authorization", "Bearer "+key, http.StatusUnauthorized)
+			return
+		}
+		w.ok(err)
+		defer func() { _ = session.Close() }()
+		if got := (client{w, session}).read("accounts", obj{}); !strings.Contains(got, "Owner checking") {
+			t.Fatalf("accounts: %s", got)
+		}
+	}
+
+	if _, found := list(cookie); len(found) != 0 {
+		t.Fatalf("a new user has keys: %v", found)
+	}
+	first, firstPath := create(cookie, `{"name":"Assistant A"}`)
+	second, _ := create(cookie, `{}`)
+	create(otherCookie, `{"name":"Assistant A"}`)
+	reads(first, true)
+
+	raw, found := list(cookie)
+	if len(found) != 2 || found[0]["name"] != "Assistant A" || found[1]["name"] == "" || found[0]["created_at"] == nil ||
+		found[0]["last_used_at"] == nil || found[1]["last_used_at"] != nil {
+		t.Fatalf("after using the first key: %s", raw)
+	}
+	for _, row := range found {
+		if len(row) != 4 {
+			t.Fatalf("a key shows more than its name and times: %s", raw)
+		}
+	}
+	lacks(t, raw, first, second, "hash", auth.HashToken(first, secret), auth.HashToken(second, secret))
+	reads(second, true)
+
+	// The key reads records; it cannot manage itself or another key.
+	for method, path := range map[string]string{http.MethodGet: "/me/mcp-keys", http.MethodPost: "/me/mcp-keys", http.MethodDelete: firstPath} {
+		send(method, path, "{}", "Authorization", "Bearer "+first, http.StatusUnauthorized)
+	}
+	// Another user neither sees nor revokes it.
+	if raw, theirs := list(otherCookie); len(theirs) != 1 || theirs[0]["last_used_at"] != nil {
+		t.Fatalf("another user sees: %s", raw)
+	}
+	send(http.MethodDelete, firstPath, "", "Cookie", otherCookie, http.StatusNotFound)
+	send(http.MethodDelete, "/me/mcp-keys/none", "", "Cookie", cookie, http.StatusBadRequest)
+	// A page from before the upgrade can no longer replace or revoke anything.
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
-		send(method, http.StatusUnauthorized, "Authorization", "Bearer "+issued[len(issued)-1])
+		send(method, "/me/mcp-key", "{}", "Cookie", cookie, http.StatusNotFound)
 	}
-	send(http.MethodDelete, http.StatusNoContent, "Cookie", cookie)
-	if got := send(http.MethodGet, http.StatusOK, "Cookie", cookie); got != "false <nil>" {
-		t.Fatal(got)
+	reads(first, true)
+	reads(second, true)
+
+	send(http.MethodDelete, firstPath, "", "Cookie", cookie, http.StatusNoContent)
+	reads(first, false)
+	reads(second, true)
+	// Trying again from an old list changes nothing.
+	send(http.MethodDelete, firstPath, "", "Cookie", cookie, http.StatusNotFound)
+	third, _ := create(cookie, `{"name":"Assistant A"}`)
+	reads(first, false)
+	reads(second, true)
+	reads(third, true)
+
+	// A form on another site cannot create a key.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, w.url+"/api/v1/me/mcp-keys", strings.NewReader("{}"))
+	w.ok(err)
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("Cookie", cookie)
+	res, err := http.DefaultClient.Do(req)
+	w.ok(err)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("plain text create: HTTP %d", res.StatusCode)
+	}
+	if _, found := list(cookie); len(found) != 2 {
+		t.Fatalf("keys after the refused create: %v", found)
 	}
 }

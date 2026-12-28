@@ -7,7 +7,7 @@ DELETE /api/v1/household
 DELETE /api/v1/household/members/:userID
 DELETE /api/v1/household/members/me
 DELETE /api/v1/mcp
-DELETE /api/v1/me/mcp-key
+DELETE /api/v1/me/mcp-keys/:id
 DELETE /api/v1/organize/run
 DELETE /api/v1/plaid/items/:item_id
 DELETE /api/v1/savings-goals/:id
@@ -47,7 +47,7 @@ GET /api/v1/imports
 GET /api/v1/imports/:id
 GET /api/v1/mcp
 GET /api/v1/me
-GET /api/v1/me/mcp-key
+GET /api/v1/me/mcp-keys
 GET /api/v1/me/scope
 GET /api/v1/me/settings
 GET /api/v1/organize
@@ -129,5 +129,5 @@ POST /api/v1/transactions/bulk-edit
 PUT /api/v1/accounts/:id/holding-choice
 PUT /api/v1/accounts/:id/shares
 PUT /api/v1/ai/use-cases/:key
-PUT /api/v1/me/mcp-key
+POST /api/v1/me/mcp-keys
 PUT /api/v1/transactions/:id/splits

@@ -34,7 +34,7 @@ Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start w
 
 ## Connect an AI assistant
 
-Offbook has an MCP endpoint, so an assistant can read your book and correct it. In **Settings → AI assistant access (MCP)**, create a key and copy it into the client's `Authorization` header as `Bearer <key>`. The endpoint is `/api/v1/mcp` (Streamable HTTP). Never paste the key into a chat. Replacing or revoking it stops access immediately.
+Offbook has an MCP endpoint, so an assistant can read your book and correct it. In **Settings → AI assistant access (MCP)**, create a key, name it after the assistant, and copy it into that client's `Authorization` header as `Bearer <key>`. The endpoint is `/api/v1/mcp` (Streamable HTTP). Never paste the key into a chat. It is shown only once. Each assistant can have its own key; the list shows when each was created and last used. Revoking one stops that key immediately and leaves the others working.
 
 A client with the key can do everything below without asking again. Offbook has no confirmation step of its own.
 
