@@ -2,7 +2,7 @@
 
 Check a change against the [product contract](product/PRODUCT-CONTRACT.md): the action it is about, one neighboring case and, for a visible change, desktop and mobile with their error states. Reproduce a bug before fixing it. Use synthetic data and Plaid Sandbox only.
 
-[CI](../.github/workflows/ci.yml) runs the backend, frontend, migration and schema checks, every acceptance journey on desktop and mobile, and a backup restore drill. `command make verify` runs the same backend and frontend checks locally.
+[CI](../.github/workflows/ci.yml) runs the backend, frontend, migration and schema checks, every acceptance journey on desktop and mobile, and a backup restore drill. The journeys are divided over four machines, each with its own stack, so a spec must not depend on another file; `command make qa-journeys QA_SHARD=1/4` runs one part. `command make verify` runs the same backend and frontend checks locally.
 
 ## Acceptance journeys
 

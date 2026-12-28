@@ -73,8 +73,9 @@ qa-setup:
 qa-smoke:
 	@$(PLAYWRIGHT) test smoke
 
+# QA_SHARD=1/4 runs the first quarter, as one of the CI machines does.
 qa-journeys:
-	@$(PLAYWRIGHT) test
+	@$(PLAYWRIGHT) test $(if $(QA_SHARD),--shard=$(QA_SHARD))
 
 qa-suite:
 	@test -n "$(QA_SUITE)" || { echo 'Set QA_SUITE, for example: command make qa-suite QA_SUITE=plaid' >&2; exit 2; }
