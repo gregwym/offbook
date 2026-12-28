@@ -108,6 +108,7 @@ POST /api/v1/imports/:id/undo
 POST /api/v1/imports/extract
 POST /api/v1/invites/accept
 POST /api/v1/mcp
+POST /api/v1/me/mcp-keys
 POST /api/v1/organize/apply
 POST /api/v1/organize/estimate
 POST /api/v1/organize/run
@@ -129,5 +130,4 @@ POST /api/v1/transactions/bulk-edit
 PUT /api/v1/accounts/:id/holding-choice
 PUT /api/v1/accounts/:id/shares
 PUT /api/v1/ai/use-cases/:key
-POST /api/v1/me/mcp-keys
 PUT /api/v1/transactions/:id/splits
