@@ -51,10 +51,31 @@ func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) (
 		out = append(out, AccountBalance{
 			AccountID: a.ID, Name: a.Name, AccountType: a.AccountType, Currency: a.Currency,
 			Balance: worth.total.String(), Complete: worth.complete && !a.HoldingsPending, PricesFrom: worth.oldestPrice,
-			BalanceCheckedOn: a.BalanceCheckedOn, OwnerUserID: a.OwnerUserID, Visibility: visibility,
+			BalanceCheckedOn: checkedOn(a.CheckedFrom, a.CheckedTo), OwnerUserID: a.OwnerUserID, Visibility: visibility,
 		})
 	}
 	return out, nil
+}
+
+// checkedOn is the day an account's balances were checked, when they share one.
+func checkedOn(from, to *time.Time) *string {
+	if from == nil || to == nil {
+		return nil
+	}
+	day := reportedOn(*from)
+	if day != reportedOn(*to) {
+		return nil
+	}
+	return &day
+}
+
+// reportedOn is the calendar day of a report. A report for a whole day is kept
+// as midnight UTC of that day. One of a moment falls on the server's day.
+func reportedOn(at time.Time) string {
+	if !at.Equal(at.UTC().Truncate(24 * time.Hour)) {
+		at = ReportDay(at)
+	}
+	return at.UTC().Format(time.DateOnly)
 }
 
 // AccountChange is how far one account's balance moved, in its own currency.

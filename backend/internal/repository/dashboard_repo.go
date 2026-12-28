@@ -581,9 +581,10 @@ type AccountInfo struct {
 	CurrencyID      int64
 	Currency        string
 	HoldingsPending bool
-	// BalanceCheckedOn is the day every balance of the account was last read
-	// from its institution or entered, when they share one day.
-	BalanceCheckedOn *string
+	// CheckedFrom and CheckedTo are when the balances of the account were last
+	// read from its institution or entered: the earliest and the latest of its
+	// assets. Nil while one of them has no report.
+	CheckedFrom, CheckedTo *time.Time
 }
 
 // Accounts lists the open accounts in the set.
@@ -594,22 +595,15 @@ func (r *DashboardRepository) Accounts(ctx context.Context, accounts AccountSet)
 		SELECT a.id, a.name, a.account_type, a.user_id AS owner_user_id,
 		       currency.id AS currency_id, currency.symbol AS currency,
 		       `+holdingsPendingSQL+` AS holdings_pending,
-		       CASE WHEN COUNT(p.id) = COUNT(seen.checked_on)
-		                  AND MIN(seen.checked_on) = MAX(seen.checked_on)
-		            THEN TO_CHAR(MIN(seen.checked_on), 'YYYY-MM-DD')
-		       END AS balance_checked_on
+		       CASE WHEN COUNT(p.id) = COUNT(seen.as_of) THEN MIN(seen.as_of) END AS checked_from,
+		       CASE WHEN COUNT(p.id) = COUNT(seen.as_of) THEN MAX(seen.as_of) END AS checked_to
 		FROM accounts a
 		JOIN assets currency ON currency.id = a.primary_quote_asset_id
 		LEFT JOIN `+currentPositionsSQL+` ON p.deleted_at IS NULL AND p.account_id = a.id
 		LEFT JOIN LATERAL (
-		       SELECT (o.as_of AT TIME ZONE 'UTC')::date AS checked_on
+		       SELECT o.as_of
 		       FROM account_balance_observations o
-		       JOIN assets held ON held.id = o.asset_id
 		       WHERE o.account_id = a.id AND o.asset_id = p.asset_id AND o.user_id = a.user_id
-		         -- A Plaid transaction drain also records cached cash as 'plaid'.
-		         -- Only its non-fiat quantities identify a holdings snapshot unambiguously.
-		         AND (o.source IN ('manual', 'statement', 'csv', 'pdf', 'photo')
-		              OR (o.source = 'plaid' AND held.kind <> 'fiat'))
 		       ORDER BY o.as_of DESC LIMIT 1
 		   ) seen ON TRUE
 		WHERE a.deleted_at IS NULL AND `+condition+`
