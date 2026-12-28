@@ -308,6 +308,7 @@ func readJSON(ctx context.Context, method, target string, header http.Header, bo
 		return fmt.Errorf("ai: model list request: %w", err)
 	}
 	maps.Copy(req.Header, header)
+	setClientUserAgent(req.Header)
 	res, err := (&http.Client{CheckRedirect: noRedirect}).Do(req)
 	if err != nil {
 		return fmt.Errorf("ai: model list: %w", err)

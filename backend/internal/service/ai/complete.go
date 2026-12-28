@@ -65,12 +65,17 @@ func (c *PatternCategorizer) complete(ctx context.Context, q question) (string, 
 		return "", service.AnalysisRejected
 	}
 	req.Header.Set("Content-Type", "application/json")
-	switch {
-	case c.provider == "claude":
+	setClientUserAgent(req.Header)
+	switch c.provider {
+	case "claude":
 		req.Header.Set("x-api-key", c.apiKey)
 		req.Header.Set("anthropic-version", anthropicVersion)
-	case c.provider == "openai" && c.apiKey != "":
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		setSessionID(req.Header, analysisSession(ctx))
+	case "openai":
+		if c.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+		setSessionID(req.Header, analysisSession(ctx))
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -93,6 +98,15 @@ func (c *PatternCategorizer) complete(ctx context.Context, q question) (string, 
 		return "", c.reject(ctx, q, "envelope", finish, 0, 0)
 	}
 	return text, nil
+}
+
+// analysisSession is stable across the batches of one background analysis job
+// and fresh for each one-off request.
+func analysisSession(ctx context.Context) string {
+	if job := categorization.AnalysisBatch(ctx); job.JobID > 0 {
+		return jobSessionID(job.JobID)
+	}
+	return newSessionID()
 }
 
 func (c *PatternCategorizer) payload(q question) any {

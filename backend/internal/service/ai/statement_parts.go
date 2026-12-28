@@ -173,6 +173,7 @@ type statementReader struct {
 func readStatement(ctx context.Context, doc ingestion.Document, effort, source, method string,
 	ask func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error),
 ) (*ingestion.Extraction, error) {
+	ctx = withTaskSession(ctx, newSessionID())
 	parts := statementParts(doc)
 	r := &statementReader{ask: ask, progress: doc.Progress, before: doc.BeforeSend}
 	r.cap.Store(int64(replyTokens(effort)))
