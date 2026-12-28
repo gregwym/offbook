@@ -190,7 +190,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       const dialog = await openImport(page, accountName)
       await chooseStatement(page, 'synthetic-local-activity.csv', csv)
       await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
-      await expect(dialog.getByText('1 need activity', { exact: true })).toBeVisible()
+      await expect(dialog.getByText('1 waiting for you', { exact: true })).toBeVisible()
       await expect(dialog.getByText('1 new', { exact: true })).toBeVisible()
       const select = dialog.getByLabel(/Activity for line 2/)
       await expect(select).toBeVisible()

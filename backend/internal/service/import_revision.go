@@ -44,6 +44,7 @@ type Revision struct {
 type OpeningChange struct {
 	Revision
 	AssetID     int64              `json:"asset_id"`
+	Symbol      string             `json:"symbol,omitempty"`
 	Start       time.Time          `json:"start"`
 	Anchor      time.Time          `json:"anchor"`
 	Proof       string             `json:"proof,omitempty"`
@@ -146,7 +147,7 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 	if o == nil {
 		return nil
 	}
-	v := &OpeningChange{Revision: revision(*o), AssetID: asset, Start: o.TransactionDate, Anchor: anchor}
+	v := &OpeningChange{Revision: revision(*o), AssetID: asset, Symbol: b.Symbols[asset], Start: o.TransactionDate, Anchor: anchor}
 	var proof, closing *importLine
 	var covered, added []model.Transaction
 	var uncertain bool
@@ -261,7 +262,7 @@ func (b accountBook) planOpening(asset int64, lines []importLine, review ImportR
 		}
 		v.Start, v.After = proof.row.Date, proof.row.Amount
 	} else if confirmed {
-		v.Blocked = "A confirmed or unverified opening needs dated opening evidence"
+		v.Blocked = "This starting balance was confirmed before. Only a statement that shows its own opening balance can change it"
 	}
 	if closing != nil {
 		for _, r := range b.Reports {

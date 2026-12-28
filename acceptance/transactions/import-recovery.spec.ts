@@ -60,8 +60,9 @@ test.describe('import recovery', () => {
     await chooseStatement(page, 'september-fixed.csv', fixed)
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('1 new', { exact: true })).toBeVisible()
-    await expect(page.getByText('19 duplicate', { exact: true })).toBeVisible()
+    await expect(page.getByText('19 in your ledger already', { exact: true })).toBeVisible()
     // The existing rows link automatically; the owner can still override each one.
+    await page.getByText('19 lines are in your ledger already', { exact: true }).click()
     await expect(page.getByRole('combobox', { name: /Handle line/ })).toHaveCount(19)
     await expect(page.getByText(/can’t be read/)).toHaveCount(0)
     // The repaired row leads the preview, ahead of the duplicates.

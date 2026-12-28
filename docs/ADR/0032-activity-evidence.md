@@ -22,7 +22,7 @@ A historical symbol can be attributed to a current holding within one account. C
 
 ## Amendment (#717)
 
-Within one account, a cross-source cash flow occurrence links automatically to a ledger row with the same signed amount, the same day on either `transaction_date` or `posted_date`, and no cash leg. Rows already claimed by the incoming source are excluded: a Plaid arrival cannot claim a row that a current bank record already stands behind, and another line of the same file cannot claim a row another line already matched. Candidates are ranked by shared lowercase alphanumeric description tokens of at least three characters, then by lowest id. When one bank sync delivers several records of the same day and amount, they compete by name for the rows, so the order of delivery does not decide. One-to-one claims let the ledger count per day and signed amount equal the maximum across sources, preserving separate same-day purchases. Pending Plaid rows keep their pending hold, trades with a cash leg keep their existing behavior, and explicit owner choices (a candidate, a separate occurrence or leaving the row for review) override the automatic link. A candidate the owner chose for one line is never claimed automatically by another line.
+Within one account, a cross-source cash flow occurrence links automatically to a ledger row with the same signed amount, the same day on either `transaction_date` or `posted_date`, and no cash leg. Rows already claimed by the incoming source are excluded: a Plaid arrival cannot claim a row that a current bank record already stands behind, and another line of the same file cannot claim a row another line already matched. Candidates are ranked by shared lowercase alphanumeric description tokens of at least three characters, then by lowest id. When one bank sync delivers several records of the same day and amount, they compete by name for the rows, so the order of delivery does not decide. One-to-one claims let the ledger count per day and signed amount equal the maximum across sources, preserving separate same-day purchases. Pending Plaid rows keep their pending hold, a trade with a cash leg follows [its own rule](#a-trade-that-two-sources-give-2026-12-28), and explicit owner choices (a candidate, a separate occurrence or leaving the row for review) override the automatic link. A candidate the owner chose for one line is never claimed automatically by another line.
 
 [Actual Budget's `reconcileTransactions`](https://github.com/actualbudget/actual) is prior art for linking imported transactions without a per-row prompt. Its ±7-day window is rejected here: monthly statement boundaries can move a payment across months, and repeated daily amounts make a multi-day window ambiguous. Requiring the same day limits automatic links to occurrences the sources agree on.
 
@@ -68,3 +68,15 @@ The amount of an automatic opening is what its first report leaves unexplained. 
 - An asset whose report left nothing unexplained has no opening. An entry that is imported for it shows as a difference.
 
 Openings already in the ledger keep their amount until something is imported. There is no migration. See `TestImport_RedrawsTheDaysBeforeTheConnection`.
+
+## A trade that two sources give (2026-12-28)
+
+A file and a bank connection often list the same trades. Offbook linked matching cash entries by itself and asked about every trade, so an ordinary brokerage export became a list of questions whose answer was always the same.
+
+Two trades in one account are the same trade when the asset, the signed units, the signed cash and the day are the same. They now link one-to-one like cash entries, whichever source comes first. The number of equal trades is the larger of the two sources, so two equal purchases on one day stay two.
+
+- Same asset, units and day with different cash: Offbook asks. A fee can be the reason, or it is another trade. The owner can link the two or keep both.
+- Units without cash on one side: these are never linked to a trade.
+- An answer from the owner goes before an automatic link, and the preview keeps every link in a folded list where the owner can change it.
+
+The preview first says what the import brings, what it does to today's balances and how many answers are open. It lists only the questions. What Offbook settled is folded. See `TestAutoLinkTrades` and `csv-brokerage-overlap.spec.ts`.

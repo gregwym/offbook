@@ -108,7 +108,7 @@ describe('ReconciliationPage', () => {
     expect(screen.queryByText(/to check/)).toBeNull()
     fireEvent.click(screen.getAllByRole('button', { name: 'Confirm choice' })[0])
     expect(await screen.findByText('1 to check')).toBeInTheDocument()
-    expect(screen.getByLabelText('Match evidence #92')).toHaveTextContent('Record as a separate transaction')
+    expect(screen.getByLabelText('Match evidence #92')).toHaveTextContent('A different transaction, add it')
   })
 
   it('reads an ordinary account in one line', async () => {

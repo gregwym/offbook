@@ -76,7 +76,7 @@ test('a new trade symbol asks for its asset type once and saves both trades', as
   await openImport(page, 'Type Checking')
   await chooseStatement(page, 'activity.csv', csv)
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(dialog.getByText('2 duplicate', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('2 in your ledger already', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('region', { name: 'Asset type for new symbols' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Import 0 new' })).toBeDisabled()
   await expectNoOverflow(page)

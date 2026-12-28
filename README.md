@@ -30,7 +30,7 @@ In **Accounts**, open **Import** for the account on the statement. Choose a CSV.
 
 When the meaning of a line is unclear (for example the same `Dividend` label covers a reinvested purchase on one line and cash on another), the preview keeps the original line visible and offers an **Activity** choice right in the preview. Choosing it re-checks the file's original dates, amounts and units and updates the preview without another AI call. **Import** saves only the checked result and never asks AI again.
 
-If a column is unclear, compare the first two rows next to the headings. Match the date, description and signed amount, or choose separate debit and credit columns. For a trade, use the cash that changed hands after fees. Check the dates and signs in the preview and use **Edit columns** to correct a match before saving.
+If a column is unclear, compare the first two rows next to the headings. Match the date, description and signed amount, or choose separate debit and credit columns. For a trade, use the cash that changed hands after fees. The preview starts with the result: how many entries are new, how many are in your ledger already, whether today's balances change and what is left for you to decide. When it says **Nothing to decide**, you do not have to compare it with the file. If a column was read wrong, open **Something read wrong?** below the table and use **Edit columns**.
 
 A trade whose symbol Offbook does not know yet asks for its asset type once in the preview when the file does not name the type. The trades stay visible and **Import** waits until you choose. A type printed in the file, or one existing holding with that symbol, is used without asking.
 

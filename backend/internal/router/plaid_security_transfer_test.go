@@ -419,33 +419,22 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	totalRows = len(archivedRows)
 	mu.Unlock()
 	request("POST", syncPath, "", 204)
-	evidencePath := detail + "/transactions/evidence"
-	var candidates struct{ Data []service.ActivityEvidence }
-	check(json.Unmarshal(request("GET", evidencePath, "", 200).Body.Bytes(), &candidates))
-	var decisions []service.EvidenceChoice
-	for _, e := range candidates.Data {
-		if e.Source != "plaid" || e.Outcome != model.SourceReview {
+	// One of them is the CSV's trade, and the other is an entry of its own.
+	var evidence struct{ Data []service.ActivityEvidence }
+	check(json.Unmarshal(request("GET", detail+"/transactions/evidence", "", 200).Body.Bytes(), &evidence))
+	linked := 0
+	for _, e := range evidence.Data {
+		if e.Source != "plaid" {
 			continue
 		}
-		if len(e.Candidates) != 1 || e.Candidates[0].ID != original.ID || e.Original.Cash == nil || e.Original.Cash.String() != "-30" {
-			t.Fatal("missing paired candidate", e)
+		if e.Outcome != model.SourceLinked || e.TransactionID == nil || *e.TransactionID != original.ID || e.CashTransactionID == nil || *e.CashTransactionID != *original.TransferPairID {
+			t.Fatal("the fill is not the CSV's trade", e)
 		}
-		decisions = append(decisions, service.EvidenceChoice{ID: e.ID, Version: e.Version, Match: original.ID})
+		linked++
 	}
-	if len(decisions) != 2 {
-		t.Fatalf("wanted two pending fills, got %d", len(decisions))
+	if linked != 1 {
+		t.Fatalf("wanted one linked fill, got %d", linked)
 	}
-	decide := func(d service.EvidenceChoice, status int) {
-		t.Helper()
-		buf, err := json.Marshal(d)
-		check(err)
-		request("POST", evidencePath, string(buf), status)
-	}
-	decide(decisions[0], 200)
-	decide(decisions[1], 409)
-	decisions[1].Match = -1
-	decide(decisions[1], 200)
-	decide(decisions[1], 409)
 	for range 2 {
 		request("POST", syncPath, "", 204)
 		var fills []model.Transaction

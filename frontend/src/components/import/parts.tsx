@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react'
 import type { ImportRowStatus } from '../../types/transaction'
 
+const LABEL: Record<ImportRowStatus, string> = {
+  review: 'waiting', report: 'balance', new: 'new', duplicate: 'in ledger', error: 'skipped',
+}
+
 export function StatusTag({ status }: { status: ImportRowStatus }) {
   const styles: Record<ImportRowStatus, string> = {
     review: 'badge-warn',
@@ -9,7 +13,7 @@ export function StatusTag({ status }: { status: ImportRowStatus }) {
     duplicate: 'text-body',
     error: 'badge-loss',
   }
-  return <span className={`badge ${styles[status]}`}>{status === 'error' ? 'skipped' : status}</span>
+  return <span className={`badge ${styles[status]}`}>{LABEL[status]}</span>
 }
 
 export function Pill({ children, className }: { children: ReactNode; className: string }) {
