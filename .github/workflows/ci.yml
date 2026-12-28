@@ -205,11 +205,15 @@ jobs:
         run: make backup-drill
 
   # Every acceptance spec on desktop and mobile, the baseline smoke included.
-  # Branch rules require this check by its name, so keep the name.
-  qa-journeys:
-    name: QA acceptance baseline smoke
+  # Each shard runs a quarter of them against its own stack and database.
+  qa-shard:
+    name: QA journeys (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -253,12 +257,12 @@ jobs:
       - name: Run all journeys
         env:
           OFFBOOK_ROLE: qa
-        run: make qa-journeys
+        run: make qa-journeys QA_SHARD=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload failure report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: qa-journeys-report
+          name: qa-journeys-report-${{ matrix.shard }}
           path: acceptance/reports
           retention-days: 7
           if-no-files-found: ignore
@@ -268,6 +272,17 @@ jobs:
       - name: Tear down QA stack
         if: always()
         run: docker compose -p offbook-qa -f docker-compose.yml -f docker-compose.qa.yml down -v
+
+  # Branch rules require this check by its name, so keep the name. It must run
+  # after a failed shard too: a skipped check would count as passed.
+  qa-journeys:
+    name: QA acceptance baseline smoke
+    if: always()
+    needs: qa-shard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every shard
+        run: test "${{ needs.qa-shard.result }}" = success
 
   publish-images:
     name: Publish ${{ matrix.service }} image
