@@ -86,7 +86,10 @@ type Queries = { options: URLSearchParams[]; summary: URLSearchParams[]; detail:
 // groupedServer answers Reports with the synthetic hierarchy. `custom` can
 // replace fields of the summary for one test, including the server-filtered
 // groups a filter would return.
-function groupedServer(custom?: (query: URLSearchParams, base: ReportSummary) => Partial<ReportSummary> | undefined): Queries {
+function groupedServer(
+  custom?: (query: URLSearchParams, base: ReportSummary) => Partial<ReportSummary> | undefined,
+  categories: Category[] = catalog,
+): Queries {
   const queries: Queries = { options: [], summary: [], detail: [] }
   const base = (query: URLSearchParams): ReportSummary => ({
     ...fx.reportSummary,
@@ -99,7 +102,7 @@ function groupedServer(custom?: (query: URLSearchParams, base: ReportSummary) =>
     trend: [],
   })
   server.use(
-    http.get('*/categories', () => list(catalog)),
+    http.get('*/categories', () => list(categories)),
     http.get('*/reports/options', ({ request }) => {
       const query = new URL(request.url).searchParams
       queries.options.push(query)
@@ -697,6 +700,444 @@ describe('Reports category groups: Spending and Income charts', () => {
     expect(report).toHaveTextContent('$1,000.00')
     expect(detailQueries.length).toBeGreaterThan(0)
   })
+
+describe('Reports category groups: Sankey in-chart expand and collapse', () => {
+  const sankeyButton = (name: string) => screen.getByRole('button', { name })
+  const sankeyRibbon = (key: string) => {
+    const ribbon = document.querySelector(`svg g[data-node-key="${key}"]`)
+    expect(ribbon).not.toBeNull()
+    return ribbon!
+  }
+
+  it('selects a parent and expands it from the chart, then collapses it from the selection bar while keeping the parent selected', async () => {
+    const queries = groupedServer()
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    await screen.findByLabelText('Report totals')
+    const parentNode = await screen.findByRole('button', { name: 'Food & Dining $620.00' })
+    expect(parentNode.querySelector('svg')).not.toBeNull()
+    expect(sankeyButton('Shopping $250.00').querySelector('svg')).toBeNull()
+    expect(sankeyButton('Net left $2,000.00').querySelector('svg')).toBeNull()
+    const spendingSide = screen.getByRole('region', { name: 'Spending by category' })
+
+    parentNode.focus()
+    fireEvent.click(parentNode)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Food & Dining · $620.00')
+    expect(within(details).getByRole('button', { name: 'Transactions' })).toBeVisible()
+    const collapse = within(details).getByRole('button', { name: 'Collapse' })
+    expect(collapse).toHaveFocus()
+
+    // The parent block is replaced by its components; the other groups keep
+    // their amounts and stay at normal visibility rather than dimming away.
+    expect(screen.queryByRole('button', { name: 'Food & Dining $620.00' })).toBeNull()
+    const groceries = sankeyButton('Groceries $380.00')
+    const restaurants = sankeyButton('Restaurants $210.00')
+    const direct = sankeyButton('Directly in Food & Dining $30.00')
+    expect(groceries).toBeVisible()
+    expect(restaurants).toBeVisible()
+    expect(direct).toBeVisible()
+    for (const member of [groceries, restaurants, direct]) {
+      expect(member).toHaveAttribute('aria-pressed', 'true')
+      expect(member).toHaveClass('bg-tint')
+    }
+    const shopping = sankeyButton('Shopping $250.00')
+    expect(shopping).toHaveAttribute('aria-pressed', 'false')
+    expect(shopping).not.toHaveClass('bg-tint')
+    expect(shopping).toHaveStyle({ opacity: '1' })
+    expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$1,000.00')
+    expect(within(spendingSide).getByRole('button', { name: 'Collapse Food & Dining' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(spendingSide).getByRole('button', { name: 'Groceries $380.00 in spending' })).toBeVisible()
+    expect(within(spendingSide).getByRole('button', { name: 'Directly in Food & Dining $30.00 in spending' })).toBeVisible()
+
+    // The retained parent subtotal still drills into the whole group.
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Food & Dining' })
+    expect(dialog).toHaveTextContent('$620.00')
+    const query = queries.detail.at(-1)!
+    expect(query.get('direction')).toBe('spending')
+    expect(query.get('group_key')).toBeNull()
+    expect(query.get('category_id')).toBe('1,2,3')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    const parentAgain = sankeyButton('Food & Dining $620.00')
+    expect(parentAgain).toHaveAttribute('aria-pressed', 'true')
+    expect(parentAgain).toHaveFocus()
+    expect(details).toHaveTextContent('Food & Dining · $620.00')
+    expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$1,000.00')
+
+    // The SVG ribbon is the same target as the label.
+    fireEvent.click(sankeyRibbon('income:category:20'))
+    expect(details).toHaveTextContent('Income Sources · $3,000.00')
+    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
+    expect(sankeyButton('Bonus $800.00')).toBeVisible()
+    expect(sankeyButton('Directly in Income Sources $1,000.00')).toBeVisible()
+    expect(within(details).getByRole('button', { name: 'Collapse' })).toBeInTheDocument()
+  })
+
+  it('clears only the selection and collapses a selected component to its same-direction parent', async () => {
+    groupedServer()
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    const parentNode = await screen.findByRole('button', { name: 'Income Sources $3,000.00' })
+    fireEvent.click(parentNode)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Income Sources · $3,000.00')
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Clear selection' }))
+    expect(details).not.toHaveTextContent('Income Sources')
+    expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
+    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
+    expect(sankeyButton('Bonus $800.00')).toBeVisible()
+    expect(within(screen.getByRole('region', { name: 'Income by category' })).getByRole('button', { name: 'Collapse Income Sources' }))
+      .toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(sankeyButton('Salary $1,200.00'))
+    expect(details).toHaveTextContent('Salary · $1,200.00')
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    const parentAgain = sankeyButton('Income Sources $3,000.00')
+    expect(parentAgain).toHaveAttribute('aria-pressed', 'true')
+    expect(parentAgain).toHaveFocus()
+    expect(details).toHaveTextContent('Income Sources · $3,000.00')
+    expect(screen.queryByRole('button', { name: 'Salary $1,200.00' })).toBeNull()
+  })
+
+  it('keeps chart and list expansion shared on both sides and collapses only the chosen group', async () => {
+    groupedServer()
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    const spendingSide = await screen.findByRole('region', { name: 'Spending by category' })
+    const incomeSide = screen.getByRole('region', { name: 'Income by category' })
+    const details = screen.getByLabelText('Selection details')
+
+    // List arrow only opens the group; it never selects or opens detail.
+    fireEvent.click(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' }))
+    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    expect(details).not.toHaveTextContent('Food & Dining')
+
+    // Chart opens the income group independently while spending stays open.
+    fireEvent.click(sankeyButton('Income Sources $3,000.00'))
+    expect(details).toHaveTextContent('Income Sources · $3,000.00')
+    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
+    expect(within(incomeSide).getByRole('button', { name: 'Collapse Income Sources' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(incomeSide).getByRole('button', { name: 'Salary $1,200.00 in income' })).toBeVisible()
+    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+
+    // List collapse closes only that group and leaves the other side and selection alone.
+    fireEvent.click(within(spendingSide).getByRole('button', { name: 'Collapse Food & Dining' }))
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    expect(sankeyButton('Food & Dining $620.00')).toBeVisible()
+    expect(sankeyButton('Salary $1,200.00')).toBeVisible()
+    expect(details).toHaveTextContent('Income Sources · $3,000.00')
+
+    // Selecting a chart component then collapsing returns to the parent.
+    fireEvent.click(sankeyButton('Salary $1,200.00'))
+    expect(details).toHaveTextContent('Salary · $1,200.00')
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    expect(details).toHaveTextContent('Income Sources · $3,000.00')
+    expect(sankeyButton('Income Sources $3,000.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Salary $1,200.00' })).toBeNull()
+
+    // A group opened from the list can be collapsed from the chart's
+    // selection bar after selecting one of its components.
+    fireEvent.click(within(spendingSide).getByRole('button', { name: 'Expand Food & Dining' }))
+    fireEvent.click(sankeyButton('Groceries $380.00'))
+    expect(details).toHaveTextContent('Groceries · $380.00')
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    const foodAgain = sankeyButton('Food & Dining $620.00')
+    expect(foodAgain).toHaveAttribute('aria-pressed', 'true')
+    expect(foodAgain).toHaveFocus()
+    expect(details).toHaveTextContent('Food & Dining · $620.00')
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+  })
+
+  it('highlights same-category components by direction when both sides have activity', async () => {
+    const dualCatalog = [
+      cat(30, 'Shared Home', null, '#3B82F6'),
+      cat(31, 'Rent', 30, '#10B981'),
+      cat(32, 'Boarder Income', 30, '#F59E0B'),
+    ]
+    const queries = groupedServer(() => ({
+      income: '600', spending: '250', net: '350',
+      groups: [
+        group(30, 'Shared Home', '100', '50', '#3B82F6'),
+        group(31, 'Rent', '0', '200', '#10B981'),
+        group(32, 'Boarder Income', '500', '0', '#F59E0B'),
+      ],
+    }), dualCatalog)
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      const income = query.get('direction') === 'income'
+      queries.detail.push(query)
+      return HttpResponse.json({
+        from: query.get('from')!, to: query.get('to')!, direction: query.get('direction')!,
+        group_by: query.get('group_by')!, currency: 'USD', limit: 25, offset: 0,
+        total: 2, amount_total: income ? '600' : '250',
+        data: [{
+          transaction_id: 301, date: '2026-12-21', merchant: 'Synthetic Home', account_id: 1, account_name: 'Checking',
+          amount: income ? '500' : '200', categories: [income ? 'Boarder Income' : 'Rent'], refund: false, split: false,
+        }],
+      })
+    }))
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    const incomeParent = await screen.findByRole('button', { name: 'Shared Home $600.00' })
+    expect(sankeyButton('Shared Home $250.00')).toBeVisible()
+    const spendingSide = screen.getByRole('region', { name: 'Spending by category' })
+    const incomeSide = screen.getByRole('region', { name: 'Income by category' })
+    const details = screen.getByLabelText('Selection details')
+
+    fireEvent.click(incomeParent)
+    expect(details).toHaveTextContent('Shared Home · $600.00')
+    // Both sides share the category expansion state...
+    expect(sankeyButton('Boarder Income $500.00')).toBeVisible()
+    expect(sankeyButton('Rent $200.00')).toBeVisible()
+    expect(within(incomeSide).getByRole('button', { name: 'Collapse Shared Home' })).toHaveAttribute('aria-expanded', 'true')
+    expect(within(spendingSide).getByRole('button', { name: 'Collapse Shared Home' })).toHaveAttribute('aria-expanded', 'true')
+    // ...but only the income direction is highlighted for the income parent.
+    expect(sankeyButton('Boarder Income $500.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Shared Home $100.00')).toHaveAttribute('aria-pressed', 'true')
+    const rent = sankeyButton('Rent $200.00')
+    const spendingDirect = sankeyButton('Directly in Shared Home $50.00')
+    expect(rent).toHaveAttribute('aria-pressed', 'false')
+    expect(rent).not.toHaveClass('bg-tint')
+    expect(spendingDirect).toHaveAttribute('aria-pressed', 'false')
+    expect(spendingDirect).not.toHaveClass('bg-tint')
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Shared Home' })
+    expect(dialog).toHaveTextContent('$600.00')
+    let query = queries.detail.at(-1)!
+    expect(query.get('direction')).toBe('income')
+    expect(query.get('category_id')).toBe('30,31,32')
+    expect(query.get('group_key')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    const incomeAgain = sankeyButton('Shared Home $600.00')
+    expect(incomeAgain).toHaveAttribute('aria-pressed', 'true')
+    expect(incomeAgain).toHaveFocus()
+    expect(sankeyButton('Shared Home $250.00')).toHaveAttribute('aria-pressed', 'false')
+    expect(details).toHaveTextContent('Shared Home · $600.00')
+    expect(screen.queryByRole('button', { name: 'Rent $200.00' })).toBeNull()
+
+    // The spending parent opens both sides again and highlights the spending
+    // direction only.
+    fireEvent.click(sankeyButton('Shared Home $250.00'))
+    expect(details).toHaveTextContent('Shared Home · $250.00')
+    expect(sankeyButton('Rent $200.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Shared Home $50.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Boarder Income $500.00')).toHaveAttribute('aria-pressed', 'false')
+    expect(sankeyButton('Directly in Shared Home $100.00')).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+    dialog = await screen.findByRole('dialog', { name: 'Shared Home' })
+    expect(dialog).toHaveTextContent('$250.00')
+    query = queries.detail.at(-1)!
+    expect(query.get('direction')).toBe('spending')
+    expect(query.get('category_id')).toBe('30,31,32')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    expect(sankeyButton('Shared Home $250.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Shared Home $250.00')).toHaveFocus()
+    expect(details).toHaveTextContent('Shared Home · $250.00')
+  })
+
+  it('expands a positive spending parent with a refund component and highlights the refund on the left', async () => {
+    groupedServer(() => ({
+      income: '500', spending: '250', net: '250',
+      groups: [
+        group(4, 'Shopping', '500', '0', '#EC4899'),
+        group(1, 'Food & Dining', '0', '100', '#3B82F6'),
+        group(2, 'Groceries', '0', '200', '#10B981'),
+        group(3, 'Restaurants', '0', '-50', '#F59E0B'),
+      ],
+    }))
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    fireEvent.click(await screen.findByRole('button', { name: 'Food & Dining $250.00' }))
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Food & Dining · $250.00')
+
+    const refund = sankeyButton('Restaurants refunds $50.00')
+    expect(refund).toHaveAttribute('aria-pressed', 'true')
+    expect(refund).toHaveClass('bg-tint')
+    expect(sankeyButton('Groceries $200.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Food & Dining $100.00')).toHaveAttribute('aria-pressed', 'true')
+    const other = sankeyButton('Shopping $500.00')
+    expect(other).toHaveAttribute('aria-pressed', 'false')
+    expect(other).toHaveStyle({ opacity: '1' })
+    expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending$250.00')
+
+    fireEvent.click(refund)
+    expect(details).toHaveTextContent('Restaurants refunds · −$50.00')
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    expect(details).toHaveTextContent('Food & Dining · $250.00')
+    expect(sankeyButton('Food & Dining $250.00')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Restaurants refunds $50.00' })).toBeNull()
+  })
+
+  it('selects and expands a net-refund parent from the left, keeps the negative amount and returns to it on collapse', async () => {
+    const queries = groupedServer(() => ({
+      income: '500', spending: '-50', net: '550',
+      groups: [
+        group(4, 'Shopping', '500', '0', '#EC4899'),
+        group(1, 'Food & Dining', '0', '50', '#3B82F6'),
+        group(2, 'Groceries', '0', '100', '#10B981'),
+        group(3, 'Restaurants', '0', '-200', '#F59E0B'),
+      ],
+    }))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.detail.push(query)
+      return HttpResponse.json({
+        from: query.get('from')!, to: query.get('to')!, direction: query.get('direction')!,
+        group_by: query.get('group_by')!, currency: 'USD', limit: 25, offset: 0,
+        total: 3, amount_total: '-50',
+        data: [{
+          transaction_id: 401, date: '2026-12-21', merchant: 'Synthetic Refund', account_id: 1, account_name: 'Checking',
+          amount: '-50', categories: ['Restaurants'], refund: true, split: false,
+        }],
+      })
+    }))
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    const refundParent = await screen.findByRole('button', { name: 'Food & Dining refunds $50.00' })
+    expect(refundParent).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(refundParent)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Food & Dining · −$50.00')
+    expect(within(details).getByRole('button', { name: 'Transactions' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Food & Dining refunds $50.00' })).toBeNull()
+
+    // The refund component stays on the left, the direct posting on the
+    // right; both belong to the selected spending parent and are highlighted.
+    const refundChild = sankeyButton('Restaurants refunds $200.00')
+    expect(refundChild).toHaveAttribute('aria-pressed', 'true')
+    expect(refundChild).toHaveClass('bg-tint')
+    expect(sankeyButton('Groceries $100.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Directly in Food & Dining $50.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(sankeyButton('Shopping $500.00')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByLabelText('Report totals')).toHaveTextContent('Spending−$50.00')
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Food & Dining' })
+    expect(dialog).toHaveTextContent('−$50.00')
+    const query = queries.detail.at(-1)!
+    expect(query.get('direction')).toBe('spending')
+    expect(query.get('category_id')).toBe('1,2,3')
+    expect(query.get('group_key')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    const back = sankeyButton('Food & Dining refunds $50.00')
+    expect(back).toHaveAttribute('aria-pressed', 'true')
+    expect(back).toHaveFocus()
+    expect(details).toHaveTextContent('Food & Dining · −$50.00')
+    expect(screen.queryByRole('button', { name: 'Restaurants refunds $200.00' })).toBeNull()
+  })
+
+  it('expands only matched children after a child filter and keeps the merged detail exact', async () => {
+    const queries = groupedServer((query) => query.get('category_id') === '2' ? {
+      income: '0', spending: '380', net: '-380', count: 2,
+      groups: [group(2, 'Groceries', '0', '380', '#10B981', 2)],
+    } : undefined)
+    renderPage(<ReportsPage />, '/?tab=cash-flow&category_id=2')
+    const parent = await screen.findByRole('button', { name: 'Food & Dining $380.00' })
+    fireEvent.click(parent)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Food & Dining · $380.00')
+    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Restaurants/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Directly in/ })).toBeNull()
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Food & Dining' })
+    expect(dialog).toHaveTextContent('$380.00')
+    const query = queries.detail.at(-1)!
+    expect(query.get('direction')).toBe('spending')
+    expect(query.get('category_id')).toBe('2')
+    expect(query.get('group_key')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    expect(details).toHaveTextContent('Food & Dining · $380.00')
+    expect(sankeyButton('Food & Dining $380.00')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+  })
+
+  it('expands and collapses from the chart in Household with summary-only details', async () => {
+    setHouseholdScope(1)
+    groupedServer((query) => query.get('scope') === 'household'
+      ? { count: undefined, missing: undefined, history_from: '2026-12-01', flows_from: '2026-12-01' }
+      : undefined)
+    renderPage(<ReportsPage />, '/?book=household')
+    const parent = await screen.findByRole('button', { name: 'Food & Dining $620.00' })
+    fireEvent.click(parent)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Food & Dining · $620.00')
+    expect(details).toHaveTextContent('Shared accounts only · Summary')
+    expect(within(details).queryByRole('button', { name: 'Transactions' })).toBeNull()
+    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+    expect(sankeyButton('Directly in Food & Dining $30.00')).toBeVisible()
+    fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))
+    expect(details).toHaveTextContent('Food & Dining · $620.00')
+    expect(sankeyButton('Food & Dining $620.00')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+  })
+
+  it('only selects standalone categories, Net left and Shortfall without offering Collapse', async () => {
+    groupedServer(() => ({
+      income: '100', spending: '200', net: '-100',
+      groups: [group(4, 'Shopping', '100', '200', '#EC4899')],
+    }))
+    renderPage(<ReportsPage />, '/?tab=cash-flow')
+    const shopping = await screen.findByRole('button', { name: 'Shopping $100.00' })
+    const shortfall = screen.getByRole('button', { name: 'Shortfall $100.00' })
+    expect(shopping.querySelector('svg')).toBeNull()
+    expect(shortfall.querySelector('svg')).toBeNull()
+    fireEvent.click(shopping)
+    const details = screen.getByLabelText('Selection details')
+    expect(details).toHaveTextContent('Shopping · $100.00')
+    expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Groceries/ })).toBeNull()
+    fireEvent.click(shortfall)
+    expect(details).toHaveTextContent('Shortfall · −$100.00')
+    expect(within(details).queryByRole('button', { name: 'Collapse' })).toBeNull()
+  })
+
+  it('keeps chart-opened groups across chart switches and a month change, and isolates another book', async () => {
+    groupedServer()
+    const first = renderPage(<ReportsPage />, '/?tab=cash-flow')
+    await screen.findByLabelText('Report totals')
+    fireEvent.click(await screen.findByRole('button', { name: 'Food & Dining $620.00' }))
+    expect(sankeyButton('Groceries $380.00')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trend' }))
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Sankey' }))
+    expect(await screen.findByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Report period: / }))
+    const periodDialog = await screen.findByRole('dialog', { name: 'Report period' })
+    fireEvent.click(within(periodDialog).getByRole('button', { name: 'Last month' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Report period: Last month' })).toBeVisible())
+    expect(await screen.findByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+    expect(within(screen.getByRole('region', { name: 'Spending by category' })).getByRole('button', { name: 'Collapse Food & Dining' }))
+      .toHaveAttribute('aria-expanded', 'true')
+    first.unmount()
+
+    const second = renderPage(<ReportsPage />, '/?tab=cash-flow')
+    expect(await screen.findByRole('button', { name: 'Groceries $380.00' })).toBeVisible()
+    second.unmount()
+
+    useAuthStore.setState({ user: { id: 2, email: 'other@example.com', is_admin: false } })
+    const third = renderPage(<ReportsPage />, '/?tab=cash-flow')
+    expect(await screen.findByRole('button', { name: 'Food & Dining $620.00' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Groceries $380.00' })).toBeNull()
+    third.unmount()
+    useAuthStore.setState({ user: { id: 1, is_admin: true } })
+  })
+})
 
 describe('Reports category groups: filters', () => {
   const openFilters = async () => {

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
@@ -15,6 +15,7 @@ import {
   cashFlowTrend,
   reportPartial,
   type CashFlowSelection,
+  type SankeyNode,
 } from '../../lib/reportsCashFlow'
 import type { CategoryCatalog } from '../../lib/categoryTree'
 import type { ReportOptions, ReportSummary } from '../../types/reports'
@@ -55,6 +56,14 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
   const [detailKey, setDetailKey] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
+  const [focusCollapseRequest, setFocusCollapseRequest] = useState(0)
+  const [chartFocus, setChartFocus] = useState<string | null>(null)
+  const collapseRef = useRef<HTMLButtonElement | null>(null)
+  const clearChartFocus = useCallback(() => setChartFocus(null), [])
+  useEffect(() => {
+    if (focusCollapseRequest === 0) return
+    collapseRef.current?.focus()
+  }, [focusCollapseRequest])
 
   const whole: CashFlowSelection = {
     key: 'whole',
@@ -110,6 +119,36 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
       setDetailKey((key) => retarget(key))
     }
     toggle(groupKey)
+  }
+  // Activating a collapsed parent in the chart selects that direction's parent
+  // and opens the group in one step; components simply select themselves.
+  const selectSankeyNode = (node: SankeyNode) => {
+    if (node.expandable && node.categoryGroupKey && !expanded.has(node.categoryGroupKey)) {
+      const direction = node.selection.direction === 'income' ? 'income' : 'spending'
+      setSelectedKey(`${direction}:${node.categoryGroupKey}`)
+      toggle(node.categoryGroupKey)
+      setFocusCollapseRequest((request) => request + 1)
+      return
+    }
+    setSelectedKey(node.key)
+  }
+  // The selection bar offers Collapse while the selected parent or one of its
+  // components belongs to an expanded group. Clearing selection stays separate.
+  const collapseTarget = (() => {
+    if (!selected) return null
+    const direction = selected.direction
+    if (direction !== 'income' && direction !== 'spending') return null
+    const groupKey = selected.parentKey
+      ?? (selected.key.startsWith(`${direction}:`) ? selected.key.slice(direction.length + 1) : null)
+    if (!groupKey || !expanded.has(groupKey)) return null
+    const parentRow = [...incomeRows, ...spendingRows].find((row) => row.key === `${direction}:${groupKey}` && row.expandable)
+    if (!parentRow) return null
+    return { key: groupKey, direction, name: parentRow.name }
+  })()
+  const collapseSelectedGroup = () => {
+    if (!collapseTarget) return
+    toggleGroup(collapseTarget.key)
+    setChartFocus(`${collapseTarget.direction}:${collapseTarget.key}`)
   }
   const periodBuckets = trend.buckets.filter((bucket) => bucket.hasData)
   const unfiled = report.groups.find((group) => group.key === 'category:none')
@@ -217,8 +256,10 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
             <CashFlowSankeyChart
               sankey={sankey}
               selectedKey={selected?.key ?? null}
-              onSelect={(choice) => setSelectedKey(choice.key)}
+              onSelect={selectSankeyNode}
               currency={currency}
+              focusKey={chartFocus}
+              onFocusHandled={clearChartFocus}
             />
           )}
 
@@ -237,6 +278,17 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
               </div>
               <div className="mt-0.5 text-xs text-sub">{subtitle}</div>
             </div>
+            {collapseTarget && (
+              <button
+                ref={collapseRef}
+                type="button"
+                onClick={collapseSelectedGroup}
+                title={`Collapse ${collapseTarget.name}`}
+                className="link inline-flex min-h-10 shrink-0 items-center px-1.5 text-xs font-medium"
+              >
+                Collapse
+              </button>
+            )}
             {personal && (
               <button
                 type="button"
