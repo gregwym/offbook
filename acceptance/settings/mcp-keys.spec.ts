@@ -47,9 +47,11 @@ test.describe('named MCP keys (#957)', () => {
 
     await section.getByRole('textbox', { name: 'Name' }).fill(longName)
     await section.getByRole('button', { name: 'Create key' }).click()
-    await expect(section.getByRole('textbox', { name: 'New key' })).toHaveCount(0) // hidden until asked
+    const secret = section.getByLabel('New key')
+    await expect(secret).toHaveAttribute('type', 'password') // hidden until asked
+    await expect(secret).toHaveValue('offbook_synthetic-sample')
     await section.getByRole('button', { name: 'Show key' }).click()
-    await expect(section.getByRole('textbox', { name: 'New key' })).toHaveValue('offbook_synthetic-sample')
+    await expect(secret).toHaveAttribute('type', 'text')
     await section.getByRole('button', { name: 'Done' }).click()
     await expect(section.getByText(/Never used/)).toBeVisible()
 
