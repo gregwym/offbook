@@ -272,6 +272,21 @@ export type SankeyNode = {
   value: number
   color: string
   selection: CashFlowSelection
+  // Category hierarchy for in-chart expansion: the root group key
+  // ("category:<id>") for a parent or one of its components. Absent for
+  // non-category groupings, Net left and Shortfall.
+  categoryGroupKey?: string
+  // True for a child or direct posting drawn in place of its expanded parent.
+  component?: boolean
+  // True only for a collapsed parent with visible children: activating it
+  // selects that direction's parent and opens the group.
+  expandable?: boolean
+}
+
+function sankeyCategoryMeta(row: CashFlowGroupRow): Pick<SankeyNode, 'categoryGroupKey' | 'component' | 'expandable'> {
+  if (row.depth === 1 && row.parentKey) return { categoryGroupKey: row.parentKey, component: true }
+  if (row.expandable !== undefined) return { categoryGroupKey: row.groupKey, expandable: row.expandable }
+  return {}
 }
 
 export type CashFlowSankey = {
@@ -308,6 +323,7 @@ export function cashFlowSankey(
       value: row.value,
       color: row.color,
       selection: row.selection,
+      ...sankeyCategoryMeta(row),
     })),
     ...refunds.map((row) => {
       const key = `refund:${row.identity ?? row.groupKey}`
@@ -318,6 +334,7 @@ export function cashFlowSankey(
         amount: row.magnitude,
         value: -row.value,
         color: row.color,
+        ...sankeyCategoryMeta(row),
         selection: {
           // The node width and label use the magnitude, while the selection
           // and its drill-down use the signed spending amount (a net refund
@@ -336,6 +353,7 @@ export function cashFlowSankey(
     value: row.value,
     color: row.color,
     selection: row.selection,
+    ...sankeyCategoryMeta(row),
   }))
 
   const net = num(summary.net)

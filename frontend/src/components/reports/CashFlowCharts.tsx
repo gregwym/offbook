@@ -1,21 +1,50 @@
+import { useEffect, useRef } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { moneyScale, moneyText } from '../../lib/money'
 import { INTERVALS } from '../../lib/period'
 import type { CashFlowSankey, CashFlowSelection, CashFlowTrend, SankeyNode } from '../../lib/reportsCashFlow'
 import type { ReportSummary } from '../../types/reports'
 
+// A category parent and its components share one group key; the direction
+// stays in the selection prefix so income and spending never collide.
+function groupSelectionKey(node: SankeyNode): string | undefined {
+  if (node.component || !node.categoryGroupKey) return undefined
+  const direction = node.selection.direction
+  return direction === 'income' || direction === 'spending' ? `${direction}:${node.categoryGroupKey}` : undefined
+}
+
+function parentSelectionKey(node: SankeyNode): string | undefined {
+  if (!node.component || !node.categoryGroupKey) return undefined
+  const direction = node.selection.direction
+  return direction === 'income' || direction === 'spending' ? `${direction}:${node.categoryGroupKey}` : undefined
+}
+
 // CashFlowSankeyChart draws income and refunds flowing into the middle and
 // spending, Net left or Shortfall flowing out. Every node has a button label
 // for touch and keyboard; the SVG paths are the same choice for a mouse.
-export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency }: {
+// Activating a collapsed parent with children selects that direction's parent
+// and opens the group; components fill its place until the selection bar
+// collapses the group again.
+export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency, focusKey, onFocusHandled }: {
   sankey: CashFlowSankey
   selectedKey: string | null
-  onSelect: (selection: CashFlowSelection) => void
+  onSelect: (node: SankeyNode) => void
   currency: string
+  focusKey?: string | null
+  onFocusHandled?: () => void
 }) {
   const wide = useMinWidth(590)
   const narrow = !wide
   const { left, right, total, empty } = sankey
+  const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
+  useEffect(() => {
+    if (!focusKey) return
+    const match = [...left, ...right].find((node) => node.key === focusKey || groupSelectionKey(node) === focusKey)
+    const target = match ? buttonRefs.current.get(match.key) : undefined
+    if (target) target.focus()
+    onFocusHandled?.()
+  }, [focusKey, left, right, onFocusHandled])
   if (empty) {
     return <p className="note note-info mt-3">Purchases and refunds cancel out. See the amounts below.</p>
   }
@@ -62,45 +91,67 @@ export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency }:
     })
   }
   const placed = [...place(left, false), ...place(right, true)]
+  const placedNodes = placed.map((item) => item.node)
+  const selectedParentExpanded = selectedKey != null
+    && placedNodes.some((node) => parentSelectionKey(node) === selectedKey)
+  const selectedNode = (node: SankeyNode) => selectedKey != null
+    && (selectedKey === node.key || selectedKey === groupSelectionKey(node))
 
   return (
     <div className="relative mt-3" style={{ height: H }}>
       <svg viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" aria-hidden="true" className="h-full w-full overflow-visible">
         {placed.map(({ node, path, rectX, y, h }) => {
-          const selected = selectedKey === node.key
-          const opacity = selectedKey ? (selected ? 1 : 0.25) : 0.56
+          const selected = selectedNode(node)
+          const member = selectedParentExpanded && parentSelectionKey(node) === selectedKey
+          const emphasized = selected || member
+          const dim = selectedKey != null && !selectedParentExpanded && !emphasized
+          const opacity = emphasized ? 1 : dim ? 0.25 : 0.56
           return (
-            <g key={node.key} className="cursor-pointer" onClick={() => onSelect(node.selection)}>
+            <g key={node.key} data-node-key={node.key} className="cursor-pointer" onClick={() => onSelect(node)}>
               <path d={path} fill={node.color} opacity={opacity} className="transition-opacity" />
-              <rect x={rectX} y={y} width={1.15} height={h} fill={node.color} opacity={selectedKey && !selected ? 0.45 : 1} />
+              <rect x={rectX} y={y} width={1.15} height={h} fill={node.color} opacity={dim ? 0.45 : 1} />
             </g>
           )
         })}
         <rect x={M - 0.5} y={(H - total * scale) / 2} width={1} height={total * scale} fill="#475478" pointerEvents="none" />
       </svg>
       {placed.map(({ node, labelTop, isRight }) => {
-        const selected = selectedKey === node.key
-        const dim = selectedKey != null && !selected
+        const selected = selectedNode(node)
+        const member = selectedParentExpanded && parentSelectionKey(node) === selectedKey
+        const emphasized = selected || member
+        const dim = selectedKey != null && !selectedParentExpanded && !emphasized
+        // Name the transaction direction, not the side of the diagram:
+        // refunds and net-refund parents are spending even when drawn left.
+        const label = `${node.name} ${moneyText(node.amount, currency)}, ${node.selection.direction ?? 'net'}`
         return (
           <button
             key={node.key}
+            ref={(element) => {
+              if (element) buttonRefs.current.set(node.key, element)
+              else buttonRefs.current.delete(node.key)
+            }}
+            data-node-key={node.key}
             type="button"
-            aria-pressed={selected}
-            aria-label={`${node.name} ${moneyText(node.amount, currency)}`}
-            title={`${node.name} ${moneyText(node.amount, currency)}`}
-            onClick={() => onSelect(node.selection)}
+            aria-pressed={emphasized}
+            aria-expanded={node.expandable ? false : undefined}
+            aria-label={label}
+            title={label}
+            onClick={() => onSelect(node)}
             className={`absolute flex min-h-6 -translate-y-1/2 flex-col justify-center gap-0.5 rounded-md px-1 text-[11px] leading-tight text-sub transition-opacity md:text-xs ${
               isRight ? 'items-start text-left' : 'items-end text-right'
-            } ${selected ? 'bg-tint text-accent' : ''}`}
+            } ${emphasized ? 'bg-tint text-accent' : ''}`}
             style={{
               top: labelTop,
               left: isRight ? undefined : 0,
               right: isRight ? 0 : undefined,
               width: `${textWidth}%`,
-              opacity: selected ? 1 : dim ? 0.55 : 1,
+              opacity: emphasized ? 1 : dim ? 0.55 : 1,
             }}
           >
-            <span className="max-w-full truncate">{node.name}</span>
+            <span className="flex max-w-full min-w-0 items-center gap-0.5">
+              <span className="min-w-0 truncate">{node.name}</span>
+              {node.expandable && <ChevronRight size={12} aria-hidden="true" className="shrink-0" />}
+            </span>
             <b className={`text-xs font-semibold md:text-[0.8125rem] ${
               node.key === 'shortfall' ? 'text-loss' : node.key === 'net-left' ? 'text-gain' : 'text-ink'
             }`}>{moneyText(node.amount, currency)}</b>
