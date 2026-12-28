@@ -104,6 +104,7 @@ test.describe('Sankey category groups in cash flow', () => {
     await expect(spendingList.getByRole('button', { name: `Collapse ${spendingParent}` })).toHaveAttribute('aria-expanded', 'true')
     await expect(incomeList.getByRole('button', { name: `Collapse ${incomeParent}` })).toHaveAttribute('aria-expanded', 'true')
     await expectNoOverflow(page)
+    if (mobile) await page.evaluate(() => window.scrollBy(0, 60))
     await testInfo.attach(`${testInfo.project.name}-sankey-expanded`, {
       body: await page.screenshot(), contentType: 'image/png',
     })
