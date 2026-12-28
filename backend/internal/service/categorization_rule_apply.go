@@ -49,12 +49,20 @@ func (r *ApplyResult) count(d categorization.Decision, t *model.Transaction) {
 	}
 }
 
+// ApplyOptions controls a bulk rule run.
+type ApplyOptions struct {
+	// IncludeManual lets rules change rows the owner categorized by hand
+	// (#1198). The zero value keeps those rows as they are.
+	IncludeManual bool
+}
+
 // Apply re-runs the rules over the owner's transactions as one change that can
 // be undone. The scope says which rows are scanned (see the
-// repository.CategorizationScope constants). What the owner picked by hand
-// stays. A row changes only when a rule matches and decides something else
-// than it has, so applying again changes nothing.
-func (s *CategorizationRuleService) Apply(ctx context.Context, userID int64, scope string) (ApplyResult, error) {
+// repository.CategorizationScope constants). By default what the owner picked
+// by hand stays; IncludeManual lets the matching rules change it. A row
+// changes only when a rule matches and decides something else than it has, so
+// applying again changes nothing.
+func (s *CategorizationRuleService) Apply(ctx context.Context, userID int64, scope string, opts ...ApplyOptions) (ApplyResult, error) {
 	var out ApplyResult
 	if s.db == nil {
 		return out, ErrInvalidApplyScope
@@ -65,7 +73,7 @@ func (s *CategorizationRuleService) Apply(ctx context.Context, userID int64, sco
 			return err
 		}
 		var err error
-		if out, err = s.apply(ctx, repository.NewTransactionRepository(tx), userID, scope, false); err != nil {
+		if out, err = s.apply(ctx, repository.NewTransactionRepository(tx), userID, scope, false, applyOptions(opts)); err != nil {
 			return err
 		}
 		_, err = repository.CloseReceipt(ctx, tx, &receipt)
@@ -77,14 +85,25 @@ func (s *CategorizationRuleService) Apply(ctx context.Context, userID int64, sco
 
 // Preview is Apply without writes: it reports how many rows the current rule
 // set would re-categorize so the user can see the impact before committing.
-func (s *CategorizationRuleService) Preview(ctx context.Context, userID int64, scope string) (ApplyResult, error) {
+func (s *CategorizationRuleService) Preview(ctx context.Context, userID int64, scope string, opts ...ApplyOptions) (ApplyResult, error) {
 	if s.txRepo == nil {
 		return ApplyResult{}, ErrInvalidApplyScope
 	}
-	return s.apply(ctx, s.txRepo, userID, scope, true)
+	return s.apply(ctx, s.txRepo, userID, scope, true, applyOptions(opts))
 }
 
-func (s *CategorizationRuleService) apply(ctx context.Context, rows repository.TransactionRepository, userID int64, scope string, dryRun bool) (ApplyResult, error) {
+func applyOptions(opts []ApplyOptions) ApplyOptions {
+	if len(opts) > 0 {
+		return opts[0]
+	}
+	return ApplyOptions{}
+}
+
+func isManualPick(t *model.Transaction) bool {
+	return t.CategorizationMethod != nil && *t.CategorizationMethod == "manual"
+}
+
+func (s *CategorizationRuleService) apply(ctx context.Context, rows repository.TransactionRepository, userID int64, scope string, dryRun bool, opts ApplyOptions) (ApplyResult, error) {
 	result := ApplyResult{DryRun: dryRun}
 	switch scope {
 	case "", repository.CategorizationScopeAll,
@@ -105,11 +124,15 @@ func (s *CategorizationRuleService) apply(ctx context.Context, rows repository.T
 	for i := range scanned {
 		row := &scanned[i]
 		result.Scanned++
-		if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
-			result.SkippedManual++
+		d, ok := categorization.Match(rules, row)
+		if isManualPick(row) && !opts.IncludeManual {
+			// Only a manual row a rule actually matches counts as skipped; the
+			// rest of the ledger was never in the rule's path (#1198).
+			if ok {
+				result.SkippedManual++
+			}
 			continue
 		}
-		d, ok := categorization.Match(rules, row)
 		if !ok || d.SameAs(row) {
 			continue
 		}

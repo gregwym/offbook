@@ -34,17 +34,22 @@ export async function reorderRules(ruleIds: number[]): Promise<CategorizationRul
   return res.data.data
 }
 
-// Empty body defaults to scope='all' on the backend.
-// dryRun reports what would change without writing.
-export async function applyRules(scope?: ApplyScope, dryRun?: boolean): Promise<ApplyResult> {
-  const body = { ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
+// Empty body defaults to scope='all' and include_manual=false on the backend.
+// dryRun reports what would change without writing; includeManual includes
+// manual picks when set to true (#1198).
+export async function applyRules(scope?: ApplyScope, dryRun?: boolean, includeManual?: boolean): Promise<ApplyResult> {
+  const body = {
+    ...(scope ? { scope } : {}),
+    ...(dryRun ? { dry_run: true } : {}),
+    ...(includeManual !== undefined ? { include_manual: includeManual } : {}),
+  }
   const res = await apiClient.post<ApiItem<ApplyResult>>('/categorization-rules/apply', body)
   return res.data.data
 }
 
 // Impact of an unsaved rule (ruleId set when editing); writes nothing.
 export async function previewDraftRule(
-  input: CreateRuleInput,
+  input: CreateRuleInput & { include_manual?: boolean },
   ruleId?: number,
   signal?: AbortSignal,
 ): Promise<DraftPreview> {

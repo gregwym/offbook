@@ -36,6 +36,10 @@ type DraftRuleInput struct {
 	AmountMax *decimal.Decimal
 	Priority  int
 	IsActive  bool
+	// IncludeManual lets manual picks count as matches and changes (#1198).
+	// Nil defaults to true so previews show what a rule would cover; false
+	// leaves manual picks out and reports only the ones this draft wins.
+	IncludeManual *bool
 }
 
 // DraftPreview reports a draft rule's impact against the user's existing
@@ -43,7 +47,8 @@ type DraftRuleInput struct {
 type DraftPreview struct {
 	Scanned int `json:"scanned"`
 	// Matched counts rows where the draft is the winning rule (after priority
-	// ordering against the user's other rules), manual picks excluded.
+	// ordering against the user's other rules), including manual picks unless
+	// IncludeManual is explicitly false (#1198).
 	Matched int `json:"matched"`
 	// WouldChange is the subset of Matched whose stored category, rule,
 	// merchant (when the draft renames), hidden state (when it hides)
@@ -134,6 +139,7 @@ func (s *CategorizationRuleService) PreviewDraft(ctx context.Context, userID int
 	})
 	rules := categorization.Compile(merged)
 
+	includeManual := in.IncludeManual == nil || *in.IncludeManual
 	out := DraftPreview{Samples: []string{}}
 	rows, err := s.txRepo.ListForCategorizationScope(ctx, repository.ShownAccounts(userID), repository.CategorizationScopeAll)
 	if err != nil {
@@ -142,12 +148,12 @@ func (s *CategorizationRuleService) PreviewDraft(ctx context.Context, userID int
 	for i := range rows {
 		row := &rows[i]
 		out.Scanned++
-		if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
-			out.SkippedManual++
-			continue
-		}
 		d, ok := categorization.Match(rules, row)
 		if !ok || d.RuleID != draft.ID {
+			continue
+		}
+		if isManualPick(row) && !includeManual {
+			out.SkippedManual++
 			continue
 		}
 		out.Matched++

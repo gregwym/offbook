@@ -80,7 +80,7 @@ export function RulesPage() {
   return (
     <div>
       <BackLink to="/transactions" label="Transactions" />
-      <PageHeader title="Rules" sub="Rules run top to bottom; the first match wins. Manual picks always win.">
+      <PageHeader title="Rules" sub="Rules run top to bottom; the first match wins. New imports keep manual picks.">
         {runs.length > 0 && <button type="button" onClick={() => { setUndoError(null); setDialog({ kind: 'runs' }) }} className="btn"><History size={16} /> Runs</button>}
         {rules.length > 0 && <button type="button" onClick={() => setDialog({ kind: 'reapply' })} className="btn"><Repeat2 size={16} /> Re-apply</button>}
         <button type="button" onClick={() => setDialog({ kind: 'new' })} className="btn btn-primary"><Plus size={16} /> New rule</button>
@@ -193,7 +193,7 @@ export function RulesPage() {
       )}
       {dialog?.kind === 'reapply' && (
         <ReapplyDialog
-          apply={(dryRun) => apply(undefined, dryRun)}
+          apply={(dryRun, includeManual) => apply(undefined, dryRun, includeManual)}
           onClose={close}
           onApplied={(result) => {
             close()
@@ -235,29 +235,36 @@ export function RulesPage() {
 // ReapplyDialog says what the rules would change before they run on the
 // transactions that are already here.
 function ReapplyDialog({ apply, onClose, onApplied }: {
-  apply: (dryRun: boolean) => Promise<ApplyResult>
+  apply: (dryRun: boolean, includeManual: boolean) => Promise<ApplyResult>
   onClose: () => void
   onApplied: (result: ApplyResult) => void
 }) {
-  const [preview, setPreview] = useState<ApplyResult | null>(null)
+  const [includeManual, setIncludeManual] = useState(true)
+  const [loaded, setLoaded] = useState<ApplyResult | null>(null)
+  const [loadedManual, setLoadedManual] = useState<boolean | null>(null)
+  const [failedManual, setFailedManual] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   // The dialog opens on the preview; its owner stays the same while it is open.
   const [check] = useState(() => apply)
+  const preview = loadedManual === includeManual ? loaded : null
+  const failed = failedManual === includeManual
   useEffect(() => {
     let live = true
-    check(true).then((r) => { if (live) setPreview(r) }, () => { if (live) setFailed(true) })
+    check(true, includeManual).then(
+      (r) => { if (live) { setLoaded(r); setLoadedManual(includeManual); setFailedManual(null) } },
+      () => { if (live) setFailedManual(includeManual) },
+    )
     return () => { live = false }
-  }, [check, attempt])
+  }, [check, attempt, includeManual])
 
   const start = async () => {
     setBusy(true)
-    setFailed(false)
+    setFailedManual(null)
     try {
-      onApplied(await apply(false))
+      onApplied(await apply(false, includeManual))
     } catch {
-      setFailed(true)
+      setFailedManual(includeManual)
       setBusy(false)
     }
   }
@@ -265,9 +272,19 @@ function ReapplyDialog({ apply, onClose, onApplied }: {
   return (
     <ModalShell look="dialog" title="Re-apply rules" sub="To the transactions you already have" onClose={onClose} closeDisabled={busy}>
       <div className="sheet-body">
+        <label className="mb-3 flex items-start gap-2 text-sm text-body">
+          <input
+            type="checkbox"
+            className="mt-0.5 shrink-0"
+            checked={includeManual}
+            onChange={(e) => setIncludeManual(e.target.checked)}
+            disabled={busy}
+          />
+          <span className="min-w-0">Include manually categorized transactions</span>
+        </label>
         {failed && (preview
           ? <p role="alert" className="note note-error">Could not run the rules. Nothing was changed; try again.</p>
-          : <LoadFailed what="what would change" retry={() => { setFailed(false); setAttempt((n) => n + 1) }} />)}
+          : <LoadFailed what="what would change" retry={() => { setFailedManual(null); setAttempt((n) => n + 1) }} />)}
         {preview ? <p role="status">{formatApplyResult(preview)}</p> : !failed && <p role="status" className="text-sub">Checking what would change…</p>}
       </div>
       <div className="sheet-foot">

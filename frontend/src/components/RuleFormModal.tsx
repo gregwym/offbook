@@ -4,7 +4,7 @@ import { listAccounts, listHiddenAccounts } from '../api/accounts'
 import { previewDraftRule } from '../api/categorizationRules'
 import { listTransactionTags } from '../api/transactions'
 import { MAX_TAG_LENGTH, mergeTags } from '../lib/tags'
-import { describeManualPicks, describeRuleChanges } from '../lib/ruleChanges'
+import { describeDraftImpact } from '../lib/ruleChanges'
 import { useAuthStore } from '../store/authStore'
 import type { Account, HiddenAccount } from '../types/account'
 import type { TagCount } from '../types/transaction'
@@ -151,6 +151,8 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
           ...(accountID !== '' ? { account_id: accountID } : {}),
           ...(amountMin ? { amount_min: amountMin } : {}),
           ...(amountMax ? { amount_max: amountMax } : {}),
+          // Previews include manual picks by default, matching Re-apply (#1198).
+          include_manual: true,
         },
         rule?.id,
         ctrl.signal,
@@ -441,32 +443,6 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
       </div>
     </ModalShell>
   )
-}
-
-// The live impact sentence, in the same action words as the Rules page's
-// preview/apply banner (#552), plus what each action means for this draft.
-function describeDraftImpact(d: DraftPreview, draft: { rename: string; tags: string[]; keepCategory: boolean }): string {
-  if (d.matched === 0) return 'No existing transactions would use this rule.'
-  const changes = describeRuleChanges(
-    {
-      category: d.would_recategorize ?? 0,
-      renamed: d.would_rename,
-      hidden: d.would_hide,
-      tagged: d.would_tag,
-    },
-    'would',
-  )
-  let out = `Applies to ${d.matched} existing transaction${d.matched === 1 ? '' : 's'}`
-  if (changes) out += `: ${changes}.`
-  else if (d.would_change > 0) out += '; they would only record this rule as their source.'
-  else out += '; they already look like this.'
-  if (draft.rename && d.would_rename > 0) out += ` Renamed ones show merchant \u201c${draft.rename}\u201d.`
-  if (d.would_hide > 0) out += ' Hidden ones leave spending and budgets.'
-  if (draft.tags.length > 0 && d.would_tag > 0) out += ` Tags: ${draft.tags.join(', ')}.`
-  if (draft.keepCategory) out += ' Categories stay as they are.'
-  const manual = describeManualPicks(d.skipped_manual, 'would')
-  if (manual) out += ` ${manual[0].toUpperCase()}${manual.slice(1)}.`
-  return out
 }
 
 const NO_ACTION_MESSAGE =

@@ -52,10 +52,14 @@ func (h *CategorizationRuleHandler) Reorder(c *gin.Context) {
 type applyRulesRequest struct {
 	Scope  string `json:"scope"`
 	DryRun bool   `json:"dry_run"`
+	// IncludeManual lets rules change manual picks (#1198). Old clients omit
+	// it and keep the previous behavior: manual picks stay as they are.
+	IncludeManual *bool `json:"include_manual"`
 }
 
 // Apply runs the bulk re-categorize endpoint. Empty body defaults to
-// scope="all"; explicit scope ∈ {all, uncategorized, plaid_default}.
+// scope="all" and include_manual=false; explicit scope ∈ {all, uncategorized,
+// plaid_default}.
 func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 	var req applyRulesRequest
 	if c.Request.ContentLength > 0 {
@@ -68,7 +72,8 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 	if req.DryRun {
 		run = h.svc.Preview
 	}
-	result, err := run(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Scope)
+	opts := service.ApplyOptions{IncludeManual: req.IncludeManual != nil && *req.IncludeManual}
+	result, err := run(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Scope, opts)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -95,6 +100,8 @@ type previewDraftRequest struct {
 	AmountMax *decimal.Decimal `json:"amount_max"`
 	Priority  int              `json:"priority"`
 	IsActive  *bool            `json:"is_active"`
+	// IncludeManual defaults to true when omitted (#1198).
+	IncludeManual *bool `json:"include_manual"`
 }
 
 // PreviewDraft reports the impact of an unsaved rule (create or edit)
@@ -120,6 +127,7 @@ func (h *CategorizationRuleHandler) PreviewDraft(c *gin.Context) {
 		AmountMax:      req.AmountMax,
 		Priority:       req.Priority,
 		IsActive:       active,
+		IncludeManual:  req.IncludeManual,
 	})
 	if err != nil {
 		h.writeServiceError(c, err)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeManualPicks, describeRuleChanges, formatApplyResult, type RuleChangeCounts } from './ruleChanges'
+import { describeDraftImpact, describeManualPicks, describeRuleChanges, formatApplyResult, type RuleChangeCounts } from './ruleChanges'
 
 const none: RuleChangeCounts = { category: 0, renamed: 0, hidden: 0, tagged: 0 }
 
@@ -55,5 +55,29 @@ describe('formatApplyResult (#552)', () => {
     ],
   ])('%s', (_, result, want) => {
     expect(formatApplyResult(result)).toBe(want)
+  })
+})
+
+describe('describeDraftImpact (#1198)', () => {
+  const base = {
+    scanned: 28, matched: 0, would_change: 0, would_recategorize: 0,
+    would_rename: 0, would_hide: 0, would_tag: 0, skipped_manual: 0, samples: [],
+  }
+  const draft = { rename: '', tags: [], keepCategory: false }
+
+  it('names the skipped manual picks when include_manual is false and nothing else matches', () => {
+    expect(describeDraftImpact({ ...base, skipped_manual: 8 }, draft))
+      .toBe('No existing transactions would use this rule. 8 manual picks stay as they are.')
+    expect(describeDraftImpact({ ...base, skipped_manual: 1, samples: ['Bishops Haircuts'] }, draft))
+      .toBe('No existing transactions would use this rule. 1 manual pick stays as it is.')
+  })
+
+  it('includes manual picks that match by default', () => {
+    expect(describeDraftImpact({ ...base, matched: 8, would_change: 8, would_rename: 8, samples: ['Bishops Haircuts'] }, { ...draft, rename: 'Birch Tree Academy' }))
+      .toBe('Applies to 8 existing transactions: 8 would be renamed. Renamed ones show merchant “Birch Tree Academy”.')
+  })
+
+  it('keeps the plain empty sentence when nothing matches at all', () => {
+    expect(describeDraftImpact(base, draft)).toBe('No existing transactions would use this rule.')
   })
 })
