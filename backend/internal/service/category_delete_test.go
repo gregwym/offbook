@@ -105,7 +105,7 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SpendTotal: %v", err)
 		}
-		return v
+		return v.Amount
 	}
 	byCategory := func() (map[int64]decimal.Decimal, decimal.Decimal) {
 		t.Helper()
@@ -280,8 +280,8 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		}
 		from, to := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 		uncat, err := txRepo.SpendTotal(ctx, alice, repository.TransactionFilter{Spending: true, UncategorizedOnly: true, From: &from, To: &to})
-		if err != nil || !uncat.Equal(decimal.NewFromInt(50)) {
-			t.Errorf("uncategorized drill-down %s (err %v), want 50", uncat, err)
+		if err != nil || !uncat.Amount.Equal(decimal.NewFromInt(50)) {
+			t.Errorf("uncategorized drill-down %s (err %v), want 50", uncat.Amount, err)
 		}
 	})
 

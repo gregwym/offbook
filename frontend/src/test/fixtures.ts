@@ -206,6 +206,7 @@ export const dashboardSummary: DashboardSummary = {
   period: { key: 'current_month', from: '2026-07-01', to: '2026-07-31' },
   net_worth: '10000.000000000000000000',
   net_worth_complete: true,
+  net_worth_currency: 'USD',
   income: '5000.000000000000000000',
   spending: '3000.000000000000000000',
   account_count: 1,

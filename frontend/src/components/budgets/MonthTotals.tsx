@@ -35,7 +35,7 @@ export function MonthTotals({ summary, label, categoriesById, budgets, otherPeri
         <CardHeader
           title={label}
           beside={used !== null && <span className={`badge ${over ? 'badge-loss' : ''}`}>{Math.round(used * 100)}% used</span>}
-          detail={drill ? { label: `${label} spending transactions`, to: spendingHref({ start: summary.period_start, end: summary.period_end }) } : undefined}
+          detail={drill ? { label: `${label} spending transactions`, to: spendingHref({ start: summary.period_start, end: summary.period_end, currency: summary.currency }) } : undefined}
         />
         {summary.spending_complete === false && <PartialSpendingNote />}
         <div className="mt-3">
@@ -85,7 +85,7 @@ export function MonthTotals({ summary, label, categoriesById, budgets, otherPeri
                     {amount(u.spent.replace(/^-/, ''))}
                     {u.spent.startsWith('-') && <span className="block text-xs font-normal text-sub">net refund</span>}
                   </span>
-                  {drill && <RowLink to={spendingHref({ start: summary.period_start, end: summary.period_end, categoryID: u.category_id })} label={`See ${name} transactions`} />}
+                  {drill && <RowLink to={spendingHref({ start: summary.period_start, end: summary.period_end, categoryID: u.category_id, currency: summary.currency })} label={`See ${name} transactions`} />}
                 </li>
               )
             })}

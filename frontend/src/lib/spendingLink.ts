@@ -11,6 +11,9 @@ export function spendingHref(opts: {
   // With categoryID: its subcategories a group budget also counts (#596).
   subcategoryIDs?: number[]
   merchant?: string
+  // The currency of the figure behind the link. A budget that fell back to
+  // USD keeps USD here instead of the book's currency (#1187).
+  currency?: string
 }): string {
   const params = new URLSearchParams({ spending: '1' })
   if (opts.categoryID === null) params.set('category_id', 'null')
@@ -19,6 +22,7 @@ export function spendingHref(opts: {
   if (opts.merchant) params.set('merchant', opts.merchant)
   params.set('from', opts.start.slice(0, 10))
   params.set('to', dayBefore(opts.end.slice(0, 10)))
+  if (opts.currency) params.set('currency', opts.currency)
   return `/transactions?${params.toString()}`
 }
 

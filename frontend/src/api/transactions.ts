@@ -32,13 +32,16 @@ export type TransactionListFilter = {
   // With spending and category_id: more categories to match, a group
   // budget's subcategories (#596).
   subcategory_ids?: number[]
+  // With spending: the fiat currency of spend_total, such as a budget's USD
+  // fallback. The book currency when omitted (old links keep working).
+  currency?: string
   limit?: number
   offset?: number
 }
 
 export async function listTransactions(
   f: TransactionListFilter = {},
-): Promise<{ items: Transaction[]; total: number; spend_total?: string }> {
+): Promise<{ items: Transaction[]; total: number; spend_total?: string; spend_currency?: string; spend_complete?: boolean }> {
   const params: Record<string, string | number> = {}
   if (f.account_id !== undefined) params.account_id = f.account_id
   if (f.transaction_id !== undefined) params.transaction_id = f.transaction_id
@@ -56,11 +59,12 @@ export async function listTransactions(
   if (f.spending) params.spending = 'true'
   if (f.spending && f.merchant) params.merchant = f.merchant
   if (f.spending && f.category_id != null && f.subcategory_ids?.length) params.subcategory_ids = f.subcategory_ids.join(',')
+  if (f.spending && f.currency) params.currency = f.currency
   if (f.limit !== undefined) params.limit = f.limit
   if (f.offset !== undefined) params.offset = f.offset
 
-  const res = await apiClient.get<ApiList<Transaction> & { spend_total?: string }>('/transactions', { params })
-  return { items: res.data.data, total: res.data.total, spend_total: res.data.spend_total }
+  const res = await apiClient.get<ApiList<Transaction> & { spend_total?: string; spend_currency?: string; spend_complete?: boolean }>('/transactions', { params })
+  return { items: res.data.data, total: res.data.total, spend_total: res.data.spend_total, spend_currency: res.data.spend_currency, spend_complete: res.data.spend_complete }
 }
 
 // listTransactionTags returns the user's tags with row counts (#544).

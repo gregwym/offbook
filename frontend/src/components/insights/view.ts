@@ -34,7 +34,7 @@ export function categoryPeriodHref(
   if (data.scope !== 'personal') return undefined
   const present = rows?.some(({ category_id: id }) =>
     id === target.categoryID || (id != null && target.subcategoryIDs?.includes(id)))
-  return present ? spendingHref({ start: days.from, end: days.to, ...target }) : undefined
+  return present ? spendingHref({ start: days.from, end: days.to, ...target, currency: data.net_worth_currency }) : undefined
 }
 
 // whileLoading dims a card that still shows the days before the new choice.

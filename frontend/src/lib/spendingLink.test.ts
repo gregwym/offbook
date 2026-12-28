@@ -16,4 +16,13 @@ describe('spendingHref', () => {
       '/transactions?spending=1&merchant=Trader+Joe+%26+Co&from=2026-03-01&to=2026-03-31',
     )
   })
+
+  it('keeps the source currency, including a USD budget fallback', () => {
+    expect(spendingHref({ start: '2026-10-01', end: '2026-11-01', categoryID: 7, currency: 'CAD' })).toBe(
+      '/transactions?spending=1&category_id=7&from=2026-10-01&to=2026-10-31&currency=CAD',
+    )
+    expect(spendingHref({ start: '2026-10-01', end: '2026-11-01', categoryID: 7, currency: 'USD' })).toBe(
+      '/transactions?spending=1&category_id=7&from=2026-10-01&to=2026-10-31&currency=USD',
+    )
+  })
 })

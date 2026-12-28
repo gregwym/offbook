@@ -352,8 +352,9 @@ func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model
 	return &rows[0], nil
 }
 
-// SpendTotal is the spending figure behind a spending-lens List (#571).
-func (s *TransactionService) SpendTotal(ctx context.Context, userID int64, f repository.TransactionFilter) (decimal.Decimal, error) {
+// SpendTotal is the converted spending figure behind a spending-lens List
+// (#571, #1187).
+func (s *TransactionService) SpendTotal(ctx context.Context, userID int64, f repository.TransactionFilter) (repository.SpendingTotal, error) {
 	return s.repo.SpendTotal(ctx, userID, f)
 }
 

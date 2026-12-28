@@ -179,7 +179,7 @@ export function BudgetsPage() {
           // Personal only (#571): a household budget sums members' books, which
           // have no shared transaction list.
           transactions={!isHousehold && opened.spend
-            ? spendingHref({ start: opened.spend.period_start, end: opened.spend.period_end, categoryID: opened.category_id, subcategoryIDs: subcategories(opened) })
+            ? spendingHref({ start: opened.spend.period_start, end: opened.spend.period_end, categoryID: opened.category_id, subcategoryIDs: subcategories(opened), currency: opened.spend.currency })
             : undefined}
           onEdit={canMutate ? () => { setOpenID(null); setEditing(opened) } : undefined}
           onDelete={canMutate ? () => remove(opened.id) : undefined}

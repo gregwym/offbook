@@ -363,7 +363,7 @@ func TestTransactionsView(t *testing.T) {
 	}
 	w.entry(account, "Pay", "50", today())
 	c := w.connect(user)
-	contains(t, c.read("transactions", obj{"merchant": "Cafe", "spending": true, "limit": 1}), `"spend_total":"6.000000000000000002"`, `"total":2`)
+	contains(t, c.read("transactions", obj{"merchant": "Cafe", "spending": true, "limit": 1}), `"spend_total":"6.000000000000000002"`, `"spend_currency":"USD"`, `"spend_complete":true`, `"total":2`)
 	contains(t, c.read("transactions", obj{"tag": "trip", "search": "caf", "from": today().Format(time.DateOnly)}), `"total":2`, `"amount":"-3.000000000000000001"`)
 
 	c.call("change", obj{"edits": []obj{{"table": "trades", "action": "create", "fields": obj{
@@ -371,6 +371,48 @@ func TestTransactionsView(t *testing.T) {
 	contains(t, c.read("transactions", obj{"group_trades": true, "limit": 1}), `"amount":"-48"`, `"amount":"2"`, `"total":4`)
 	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: today(), Price: decimal.NewFromInt(25), Source: "manual"})
 	contains(t, c.read("prices", obj{"asset_id": stock.ID, "to": today().AddDate(0, 0, 1).Format(time.DateOnly)}), `"price":"25"`, `"total":1`)
+}
+
+func TestTransactionsView_SpendingConvertsAssetUnits(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	user := w.user("spend-priced")
+	account := w.account(user, "Broker", "investment")
+	cat := add(w, model.Category{UserID: &user, Name: "Equity tax", Slug: w.unique("equity-tax")})
+	stock := add(w, model.Asset{Symbol: w.unique("STK"), Kind: model.AssetKindEquity})
+	day := today()
+	desc := "synthetic stock tax"
+	add(w, model.Transaction{UserID: user, AccountID: account.ID, AssetID: stock.ID, CategoryID: &cat.ID, Source: "manual",
+		Kind: model.KindFlow, TransactionDate: day, Amount: decimal.RequireFromString("-10"), Description: &desc})
+	add(w, model.Transaction{UserID: user, AccountID: account.ID, AssetID: w.usd, CategoryID: &cat.ID, Source: "manual",
+		Kind: model.KindFlow, TransactionDate: day, Amount: decimal.RequireFromString("-20"), Description: &desc})
+	c := w.connect(user)
+
+	partial := c.read("transactions", obj{"spending": true, "category_id": cat.ID})
+	contains(t, partial, `"spend_total":"20"`, `"spend_currency":"USD"`, `"spend_complete":false`, `"amount":"-10"`, `"asset_id":`)
+
+	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: day, Price: decimal.RequireFromString("50"), Source: "test"})
+	full := c.read("transactions", obj{"spending": true, "category_id": cat.ID})
+	contains(t, full, `"spend_total":"520"`, `"spend_currency":"USD"`, `"spend_complete":true`)
+	lacks(t, full, `"spend_complete":false`)
+
+	contains(t, c.read("transactions", obj{"spending": true, "category_id": cat.ID, "currency": "ZZZ"}),
+		`"spend_total":"520"`, `"spend_currency":"USD"`, `"spend_complete":true`)
+	plain := c.read("transactions", obj{"currency": "USD", "category_id": cat.ID})
+	contains(t, plain, `"total":2`)
+	lacks(t, plain, `"spend_total"`, `"spend_currency"`, `"spend_complete"`)
+
+	// A non-USD book converts and labels its figure in its own currency.
+	eur := testutil.LookupAssetID(t, w.db, "EUR", model.AssetKindFiat)
+	eurUser := w.user("spend-eur")
+	if err := w.db.Model(&model.User{}).Where("id = ?", eurUser).Update("primary_currency_asset_id", eur).Error; err != nil {
+		t.Fatal(err)
+	}
+	eurAccount := add(w, model.Account{UserID: eurUser, Name: "Euro cash", InstitutionSlug: "test", AccountType: "checking", PrimaryQuoteAssetID: eur, IsActive: true})
+	add(w, model.Transaction{UserID: eurUser, AccountID: eurAccount.ID, AssetID: eur, CategoryID: &cat.ID, Source: "manual",
+		Kind: model.KindFlow, TransactionDate: day, Amount: decimal.RequireFromString("-30"), Description: &desc})
+	eurClient := w.connect(eurUser)
+	contains(t, eurClient.read("transactions", obj{"spending": true, "category_id": cat.ID}),
+		`"spend_total":"30"`, `"spend_currency":"EUR"`, `"spend_complete":true`)
 }
 
 func TestPortfolioViews(t *testing.T) {

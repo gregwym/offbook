@@ -97,7 +97,7 @@ export function CashFlowDetail({ picker, choice, onClose, ...props }: Props & { 
                 <td className="py-2 text-right"><AmountDisplay amount={p.inflow} currency={currency} /></td>
                 <td className="py-2 text-right"><AmountDisplay amount={p.outflow} currency={currency} /></td>
                 <td className="py-2 text-right text-ink"><AmountDisplay amount={p.net} currency={currency} showPlus /></td>
-                {personal && <td className="w-8.5 pl-1!"><RowLink to={spendingHref({ start: p.key, end: p.to })} label={`${p.label} spending transactions`} /></td>}
+                {personal && <td className="w-8.5 pl-1!"><RowLink to={spendingHref({ start: p.key, end: p.to, currency })} label={`${p.label} spending transactions`} /></td>}
               </tr>
             ))}
           </DetailTable>

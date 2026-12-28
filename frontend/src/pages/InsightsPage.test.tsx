@@ -468,9 +468,9 @@ describe('InsightsPage time period', () => {
 
     const spending = within(await card('Spending'))
     const days = 'from=2026-09-01&to=2026-09-30'
-    expect(spending.getByRole('link', { name: 'Travel transactions' })).toHaveAttribute('href', `/transactions?spending=1&category_id=7&${days}`)
+    expect(spending.getByRole('link', { name: 'Travel transactions' })).toHaveAttribute('href', `/transactions?spending=1&category_id=7&${days}&currency=USD`)
     fireEvent.click(spending.getByRole('button', { name: 'Merchants' }))
-    expect(spending.getByRole('link', { name: 'Air Canada transactions' })).toHaveAttribute('href', `/transactions?spending=1&merchant=Air+Canada&${days}`)
+    expect(spending.getByRole('link', { name: 'Air Canada transactions' })).toHaveAttribute('href', `/transactions?spending=1&merchant=Air+Canada&${days}&currency=USD`)
     fireEvent.click(spending.getByRole('button', { name: 'Trend' }))
     const changes = within(spending.getByRole('list', { name: 'Change from Aug 1 – Aug 31, 2026' })).getAllByRole('listitem')
     expect(changes.map((li) => li.textContent)).toEqual(['Travel$2,210.55+$2,210.55 new', 'Groceries$400.00−$100.00 ▼ 20%'])
@@ -478,7 +478,7 @@ describe('InsightsPage time period', () => {
 
     const details = await open('Spending details')
     expect(details).toHaveTextContent('Total spent$2,610.55')
-    expect(within(details).getByRole('link', { name: 'Sep 1 – Sep 30, 2026 spending transactions' })).toHaveAttribute('href', `/transactions?spending=1&${days}`)
+    expect(within(details).getByRole('link', { name: 'Sep 1 – Sep 30, 2026 spending transactions' })).toHaveAttribute('href', `/transactions?spending=1&${days}&currency=USD`)
   })
 
   it('names the days on screen until the figures of the next ones arrive', async () => {
@@ -940,15 +940,27 @@ describe('InsightsPage spending drill-down links', () => {
     const band = await card('Spending')
     expect(await within(band).findByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     fireEvent.click(within(band).getByRole('button', { name: 'Merchants' }))
     expect(within(band).getByRole('link', { name: 'Whole Foods transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&merchant=Whole+Foods&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&merchant=Whole+Foods&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     const budgets = within(await card('Budgets')).getAllByRole('link', { name: /budget transactions$/ })
     expect(budgets[0].getAttribute('href')).toMatch(/^\/transactions\?spending=1&category_id=1/)
+  })
+
+  it('keeps a non-USD report currency on spending links', async () => {
+    server.use(http.get('*/dashboard/summary', () => HttpResponse.json({
+      data: { ...fx.dashboardSummary, net_worth_currency: 'CAD' },
+    })))
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    expect(await within(band).findByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
+      'href',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30&currency=CAD',
+    )
   })
 
   it('opens the budgets past the first five in place', async () => {
@@ -1303,7 +1315,7 @@ describe('InsightsPage income and spending over time', () => {
 
     const table = within(await open('Cash flow details')).getByRole('table', { name: 'Month by month' })
     expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Oct 1 – Oct 30, 2026', 'September 2026', 'August 2026'])
-    expect(within(table).getByRole('link', { name: 'September 2026 spending transactions' })).toHaveAttribute('href', '/transactions?spending=1&from=2026-09-01&to=2026-09-30')
+    expect(within(table).getByRole('link', { name: 'September 2026 spending transactions' })).toHaveAttribute('href', '/transactions?spending=1&from=2026-09-01&to=2026-09-30&currency=USD')
   })
 
   it('lists only the days with income or spending', async () => {
@@ -1359,7 +1371,7 @@ describe('InsightsPage summary', () => {
     fireEvent.click(lines.getByRole('button', { name: /^\$200\.00 less spent.*Dining −\$250\.00 vs Sep 1 – Sep 30, 2026/ }))
     const compare = await screen.findByRole('dialog', { name: 'Dining' })
     expect(compare).toHaveTextContent(/Change in Dining−\$250\.00.*Other categories\+\$50\.00.*Total spending change−\$200\.00.*Total spending\$700\.00/)
-    expect(within(compare).getByRole('link', { name: 'View transactions' })).toHaveAttribute('href', '/transactions?spending=1&category_id=9&from=2026-10-01&to=2026-10-30')
+    expect(within(compare).getByRole('link', { name: 'View transactions' })).toHaveAttribute('href', '/transactions?spending=1&category_id=9&from=2026-10-01&to=2026-10-30&currency=USD')
     fireEvent.click(within(compare).getByRole('button', { name: 'Close' }))
 
     fireEvent.click(lines.getByRole('button', { name: /^\$15\.99 expected.*1 charge estimated/ }))
@@ -1374,7 +1386,7 @@ describe('InsightsPage summary', () => {
     renderPage(<InsightsPage />)
     fireEvent.click(await screen.findByRole('button', { name: /less spent.*Dining −\$400\.00/ }))
     const compare = within(await screen.findByRole('dialog', { name: 'Dining' }))
-    expect(compare.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/transactions?spending=1&category_id=9&from=2026-09-01&to=2026-09-30'])
+    expect(compare.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/transactions?spending=1&category_id=9&from=2026-09-01&to=2026-09-30&currency=USD'])
   })
 
   it('names a weekly budget only while its own week is going on, as the Budgets page shows it', async () => {
@@ -1538,7 +1550,7 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Food & Dining')).toHaveTextContent('$590.00')
     expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
     expect(row(list, 'Groceries')).toHaveTextContent('$380.00')
@@ -1553,24 +1565,24 @@ describe('InsightsPage category groups', () => {
     const list = await within(band).findByRole('list')
     expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     expect(within(list).getByRole('link', { name: 'Shopping transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
     expect(within(list).getByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=2&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=2&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=3&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=3&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     expect(within(list).getByRole('link', { name: 'Directly in Food & Dining transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     first.unmount()
 
@@ -1660,14 +1672,14 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Travel')).toHaveTextContent('▼ 100%')
     expect(within(list).getByRole('link', { name: 'Travel transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=8&from=2026-09-01&to=2026-09-30',
+      '/transactions?spending=1&category_id=8&from=2026-09-01&to=2026-09-30&currency=USD',
     )
     expect(row(list, 'Food & Dining')).toHaveTextContent('$410.00')
     expect(row(list, 'Food & Dining')).toHaveTextContent('+$100.00')
     expect(within(list).queryByText('Groceries')).toBeNull()
     expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
     expect(row(list, 'Groceries')).toHaveTextContent('$380.00')
@@ -1678,11 +1690,11 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('+$20.00')
     expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30',
+      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30&currency=USD',
     )
     expect(within(list).getByRole('link', { name: 'Directly in Food & Dining transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-30&currency=USD',
     )
   })
 
@@ -1690,8 +1702,8 @@ describe('InsightsPage category groups', () => {
     { category_id: 2, name: 'Groceries', amount: '100', complete: true },
     { category_id: 3, name: 'Restaurants', amount: '-100', complete: true },
   ]
-  const currentGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30'
-  const previousGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30'
+  const currentGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30&currency=USD'
+  const previousGroupHref = '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30&currency=USD'
 
   it.each([
     { situation: 'no previous rows', current: offsettingRows, previous: [], href: currentGroupHref },
@@ -1734,25 +1746,25 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Food & Dining')).toHaveTextContent('−$400.00')
     expect(within(list).getByRole('link', { name: 'Food & Dining transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30&currency=USD',
     )
     fireEvent.click(within(list).getByRole('button', { name: 'Expand Food & Dining' }))
     expect(row(list, 'Groceries')).toHaveTextContent('$0.00')
     expect(within(list).getByRole('link', { name: 'Groceries transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=2&from=2026-09-01&to=2026-09-30',
+      '/transactions?spending=1&category_id=2&from=2026-09-01&to=2026-09-30&currency=USD',
     )
     expect(row(list, 'Restaurants')).toHaveTextContent('$0.00')
     expect(within(list).getByRole('link', { name: 'Restaurants transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30',
+      '/transactions?spending=1&category_id=3&from=2026-09-01&to=2026-09-30&currency=USD',
     )
     expect(within(list).queryByText(/Directly in/)).toBeNull()
     // The parent's own link follows the same previous-only rule, and a row
     // with current spending still uses the current period.
     expect(within(list).getByRole('link', { name: 'Shopping transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=4&from=2026-10-01&to=2026-10-30&currency=USD',
     )
   })
 
@@ -1782,11 +1794,11 @@ describe('InsightsPage category groups', () => {
     expect(compare.getByText('$400.00')).toBeVisible()
     expect(compare.getByRole('link', { name: 'View transactions' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-10-01&to=2026-10-30&currency=USD',
     )
     expect(compare.getByRole('link', { name: 'Transactions of Sep 1 – Sep 30, 2026' })).toHaveAttribute(
       'href',
-      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30',
+      '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30&currency=USD',
     )
   })
 
@@ -1807,7 +1819,7 @@ describe('InsightsPage category groups', () => {
     expect(compare.getByText('$400.00')).toBeVisible()
     const links = compare.getAllByRole('link').map((a) => [a.getAttribute('aria-label') ?? a.textContent, a.getAttribute('href')])
     expect(links).toEqual([
-      ['Transactions of Sep 1 – Sep 30, 2026', '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30'],
+      ['Transactions of Sep 1 – Sep 30, 2026', '/transactions?spending=1&category_id=1&subcategory_ids=2%2C3&from=2026-09-01&to=2026-09-30&currency=USD'],
     ])
   })
 

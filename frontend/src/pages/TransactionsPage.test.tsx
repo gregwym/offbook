@@ -685,7 +685,7 @@ describe('TransactionsPage spending drill-down', () => {
         return HttpResponse.json({
           data: fx.transactions,
           total: fx.transactions.length,
-          ...(q.get('spending') === 'true' ? { spend_total: '123.45' } : {}),
+          ...(q.get('spending') === 'true' ? { spend_total: '123.45', spend_currency: 'USD', spend_complete: true } : {}),
         })
       }),
     )
@@ -693,7 +693,7 @@ describe('TransactionsPage spending drill-down', () => {
 
     const banner = await screen.findByRole('region', { name: /spending drill-down/i })
     await waitFor(() => expect(within(banner).getByText(/Groceries/)).toBeInTheDocument())
-    expect(within(banner).getByTestId('spend-total')).toHaveTextContent('123.45')
+    expect(within(banner).getByTestId('spend-total')).toHaveTextContent('$123.45')
     const last = seen[seen.length - 1]
     expect(last.get('spending')).toBe('true')
     expect(last.get('category_id')).toBe('1')
@@ -707,6 +707,36 @@ describe('TransactionsPage spending drill-down', () => {
       expect(q.get('spending')).toBeNull()
       expect(q.get('category_id')).toBeNull()
       expect(q.get('from')).toBeNull()
+    })
+  })
+
+  it('shows the total in the source currency and marks a partial total', async () => {
+    const seen: URLSearchParams[] = []
+    server.use(
+      http.get(`${API}/transactions`, ({ request }) => {
+        const q = new URL(request.url).searchParams
+        if (!q.has('unsettled')) seen.push(q)
+        return HttpResponse.json({
+          data: fx.transactions,
+          total: fx.transactions.length,
+          ...(q.get('spending') === 'true' ? { spend_total: '520', spend_currency: 'CAD', spend_complete: false } : {}),
+        })
+      }),
+    )
+    renderPage(<TransactionsPage />, '/transactions?spending=1&category_id=1&from=2026-10-01&to=2026-10-31&currency=CAD')
+
+    const banner = await screen.findByRole('region', { name: /spending drill-down/i })
+    await waitFor(() => expect(within(banner).getByTestId('spend-total')).toHaveTextContent('CA$520.00'))
+    expect(within(banner).getByText(/partial totals/i)).toBeInTheDocument()
+    const last = seen[seen.length - 1]
+    expect(last.get('currency')).toBe('CAD')
+
+    fireEvent.click(within(banner).getByRole('button', { name: /show all transactions/i }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: /spending drill-down/i })).not.toBeInTheDocument())
+    await waitFor(() => {
+      const q = seen[seen.length - 1]
+      expect(q.get('currency')).toBeNull()
+      expect(q.get('spending')).toBeNull()
     })
   })
 

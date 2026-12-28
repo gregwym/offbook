@@ -24,8 +24,9 @@ type TransactionRepository interface {
 	// ListTags returns the user's distinct tags on live rows with how many
 	// rows carry each, alphabetical (case-insensitive) (#544).
 	ListTags(ctx context.Context, userID int64) ([]TagCount, error)
-	// SpendTotal sums the spending-lens allocations of List(f)'s rows (#571).
-	SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (decimal.Decimal, error)
+	// SpendTotal converts the spending-lens allocations of List(f)'s rows with
+	// the report's historical rates and currency (#571, #1187).
+	SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (SpendingTotal, error)
 	Update(ctx context.Context, t *model.Transaction) error
 	SoftDelete(ctx context.Context, userID, id int64) error
 	// CreateTradePair inserts two paired transaction rows in one DB

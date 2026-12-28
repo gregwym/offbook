@@ -25,6 +25,9 @@ type State = {
   total: number
   // The spending figure behind a spending-lens list (#571); null otherwise.
   spendTotal: string | null
+  // Its currency and whether every matched line had a rate on its day (#1187).
+  spendCurrency: string | null
+  spendComplete: boolean
   loading: boolean
   error: string | null
   filter: TransactionListFilter
@@ -82,6 +85,8 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
   transactions: [],
   total: 0,
   spendTotal: null,
+  spendCurrency: null,
+  spendComplete: true,
   loading: scope !== undefined,
   error: null,
   filter: scope ?? {},
@@ -99,7 +104,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
       const { filter, page, pageSize } = get()
       const seen = writes
       try {
-        const { items, total, spend_total } = await listTransactions({
+        const { items, total, spend_total, spend_currency, spend_complete } = await listTransactions({
           ...filter,
           limit: pageSize,
           offset: page * pageSize,
@@ -118,6 +123,8 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
           transactions: items,
           total,
           spendTotal: spend_total ?? null,
+          spendCurrency: spend_currency ?? null,
+          spendComplete: spend_complete !== false,
           loading: false,
           appliedSearch: filter.search ?? '',
         })

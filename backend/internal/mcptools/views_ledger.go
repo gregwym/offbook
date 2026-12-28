@@ -64,6 +64,7 @@ type transactionFilter struct {
 	Spending       bool           `json:"spending,omitempty" jsonschema:"Only what spending reports count, with spend_total for all matches."`
 	Merchant       string         `json:"merchant,omitempty" jsonschema:"Exact merchant label. Needs spending."`
 	SubcategoryIDs []mcpserver.ID `json:"subcategory_ids,omitempty" jsonschema:"Also match these with category_id. Needs spending."`
+	Currency       string         `json:"currency,omitempty" jsonschema:"Fiat currency of spend_total, such as USD or CAD. Your primary currency when left out or unknown. Only with spending."`
 }
 
 type reconciliationFilter struct {
@@ -202,6 +203,9 @@ func (src Sources) transactions(ctx context.Context, userID int64, in transactio
 		From: from, To: to, Search: in.Search, Tag: in.Tag, Spending: in.Spending, Merchant: in.Merchant,
 		GroupTrades: in.GroupTrades && in.AssetID == 0 && !in.Spending, Limit: in.Size(), Offset: in.Skip(),
 	}
+	if in.Spending {
+		f.Currency = in.Currency
+	}
 	for _, id := range in.SubcategoryIDs {
 		f.SubcategoryIDs = append(f.SubcategoryIDs, int64(id))
 	}
@@ -211,8 +215,13 @@ func (src Sources) transactions(ctx context.Context, userID int64, in transactio
 		return out, err
 	}
 	spent, err := src.Transactions.SpendTotal(ctx, userID, f)
-	out.SpendTotal = new(spent.String())
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	out.SpendTotal = new(spent.Amount.String())
+	out.SpendCurrency = new(spent.Currency)
+	out.SpendComplete = new(spent.Complete)
+	return out, nil
 }
 
 func (src Sources) reconciliation(ctx context.Context, userID int64, in reconciliationFilter) (Result, error) {

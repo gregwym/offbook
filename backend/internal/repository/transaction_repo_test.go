@@ -438,8 +438,11 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 			if err != nil {
 				t.Fatalf("SpendTotal: %v", err)
 			}
-			if !spent.Equal(decimal.RequireFromString(tc.total)) {
-				t.Errorf("SpendTotal = %s, want %s", spent, tc.total)
+			if !spent.Amount.Equal(decimal.RequireFromString(tc.total)) {
+				t.Errorf("SpendTotal = %s, want %s", spent.Amount, tc.total)
+			}
+			if spent.Currency != "USD" || !spent.Complete {
+				t.Errorf("SpendTotal currency/complete = %s/%v, want USD/true", spent.Currency, spent.Complete)
 			}
 		})
 	}
@@ -452,8 +455,8 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 			t.Fatalf("other user: got %d rows (total %d, err %v)", len(got), total, err)
 		}
 		spent, err := repo.SpendTotal(ctx, other, f)
-		if err != nil || !spent.IsZero() {
-			t.Fatalf("other user SpendTotal = %s (err %v)", spent, err)
+		if err != nil || !spent.Amount.IsZero() {
+			t.Fatalf("other user SpendTotal = %s (err %v)", spent.Amount, err)
 		}
 	})
 }

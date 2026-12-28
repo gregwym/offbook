@@ -70,9 +70,14 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 //	merchant     — with spending=true, the exact Top merchants label
 //	subcategory_ids — with spending=true and category_id, comma-separated
 //	               extra categories to match: a group budget's covered set (#596)
+//	currency     — with spending=true, the fiat symbol spend_total is converted
+//	               into (a budget's USD fallback); absent or unknown uses the book currency
 //	group_trades — paginate matching trade pairs as one activity across or within accounts
 //	limit        — default 50, clamped to [1, 200]
 //	offset       — default 0, must be non-negative
+//
+// With spending=true the response also carries spend_currency and
+// spend_complete; spend_complete is false when a matched line had no rate.
 func (h *TransactionHandler) List(c *gin.Context) {
 	f := repository.TransactionFilter{}
 
@@ -171,6 +176,9 @@ func (h *TransactionHandler) List(c *gin.Context) {
 			f.SubcategoryIDs = append(f.SubcategoryIDs, id)
 		}
 	}
+	if f.Spending {
+		f.Currency = strings.TrimSpace(c.Query("currency"))
+	}
 	if v := c.Query("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
@@ -205,7 +213,9 @@ func (h *TransactionHandler) List(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 			return
 		}
-		resp["spend_total"] = spent
+		resp["spend_total"] = spent.Amount.String()
+		resp["spend_currency"] = spent.Currency
+		resp["spend_complete"] = spent.Complete
 	}
 	c.JSON(http.StatusOK, resp)
 }
