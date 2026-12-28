@@ -348,6 +348,9 @@ func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model
 		if err := repository.AttachCSVDisplayNames(ctx, s.db, t.UserID, rows); err != nil {
 			return nil, err
 		}
+		if err := repository.AttachPaymentPlatforms(ctx, s.db, t.UserID, rows); err != nil {
+			return nil, err
+		}
 	}
 	return &rows[0], nil
 }

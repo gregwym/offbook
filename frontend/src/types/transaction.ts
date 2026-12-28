@@ -30,6 +30,9 @@ export type Transaction = {
   // CSV row. A user or rule merchant name still wins; the raw description
   // stays in the drawer.
   csv_display_name?: string | null
+  // paid_through (#876): the payment app, marketplace or terminal between the
+  // owner and the merchant, as the bank reports it.
+  paid_through?: string | null
   // merchant_edited_at (#569): the user fixed the merchant by hand; sync and
   // rules keep it. Null/absent = the bank's (or a rule's) name.
   merchant_edited_at?: string | null

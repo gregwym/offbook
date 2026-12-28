@@ -207,6 +207,9 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	if err := AttachCSVDisplayNames(ctx, r.db, userID, out); err != nil {
 		return nil, 0, err
 	}
+	if err := AttachPaymentPlatforms(ctx, r.db, userID, out); err != nil {
+		return nil, 0, err
+	}
 	return out, total, nil
 }
 

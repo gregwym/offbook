@@ -117,6 +117,9 @@ type Transaction struct {
 	// a merchant, classification or matching field. Organize only joins what
 	// it shows by it.
 	CSVDisplayName *string `gorm:"-" json:"csv_display_name,omitempty"`
+	// PaidThrough is the payment app, marketplace or terminal between the owner
+	// and the merchant, as the bank reports it. Derived on read; never persisted.
+	PaidThrough *string `gorm:"-" json:"paid_through,omitempty"`
 
 	Account      *Account     `gorm:"foreignKey:AccountID" json:"-"`
 	Asset        *Asset       `gorm:"foreignKey:AssetID" json:"-"`
