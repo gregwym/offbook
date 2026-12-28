@@ -92,7 +92,9 @@ export function PreviewSummary({
               const hasDate = !!row.date && !row.date.startsWith('0001-')
               const dateCell = unreadable || !hasDate ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
               const editable = !isAI && (row.needs_activity || editing.includes(row.line))
-              const readByAI = !isAI && !editable && (row.activity_from_ai || activityReview?.[row.line] !== undefined)
+              // Every row that says what it is shows it, whoever read it.
+              const activity = !editable && row.status !== 'error' && ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)?.label
+              const readByAI = !isAI && (row.activity_from_ai || activityReview?.[row.line] !== undefined)
               const activityValue = row.needs_activity ? '' : row.activity ?? ''
               const hasOriginal = row.needs_activity && row.original_amount != null
               return (
@@ -124,10 +126,10 @@ export function PreviewSummary({
                           : <span className="text-loss">{row.error}</span>
                         : row.description || <span className="text-soft">—</span>}
                     </div>
-                    {readByAI && (
+                    {activity && (
                       <div className="mt-0.5 text-xs text-sub">
-                        {ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)?.label ?? row.activity}{' · '}
-                        <button type="button" className="link" disabled={disabled} aria-label={`Change activity for line ${row.line}`} onClick={() => setEditing([...editing, row.line])}>Change</button>
+                        {activity}{readByAI && ' · read by AI'}
+                        {!isAI && <>{' · '}<button type="button" className="link" disabled={disabled} aria-label={`Change activity for line ${row.line}`} onClick={() => setEditing([...editing, row.line])}>Change</button></>}
                       </div>
                     )}
                     {editable && (

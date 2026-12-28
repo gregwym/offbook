@@ -288,7 +288,12 @@ func investmentCategory(t *model.Transaction, bank repository.BankCategory) stri
 			return model.InterestCategorySlug
 		}
 		return ""
-	case "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
+	case "reward":
+		if arrives {
+			return model.RewardsCategorySlug
+		}
+		return ""
+	case "fee", "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
 		return "fees-and-charges"
 	}
 	if kind == splitCategory.Kind && subtype == splitCategory.Subtype {

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -404,7 +405,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, OriginalAmount: row.OriginalAmount, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: source == "csv" && row.Err != "" && row.ActivityUnresolved}
+		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: cmp.Or(row.Kind(), row.Activity), Symbol: row.Symbol, Cash: row.Cash, OriginalAmount: row.OriginalAmount, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: source == "csv" && row.Err != "" && row.ActivityUnresolved}
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
 		}

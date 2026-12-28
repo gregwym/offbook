@@ -577,7 +577,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[1].ai_mapping).toBeUndefined()
     expect(seen[1].ai_activity).toBeUndefined()
     await screen.findByText('2 new')
-    expect(screen.queryByRole('button', { name: 'Change activity for line 4' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/read by AI/)).not.toBeInTheDocument()
   })
 
   it('clears the old sample rows and chooser when another file is chosen', async () => {
@@ -755,6 +755,23 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     const sellRow = screen.getByText('Sell Example').closest('tr')!
     expect(sellRow).toHaveTextContent('-1 ABC')
     expect(sellRow).toHaveTextContent('43 USD')
+  })
+
+  it('says what every row is, who read it, and leaves plain bank money alone', async () => {
+    const plain = { line: 4, date: '2026-11-24T00:00:00Z', amount: '-12.00', description: 'Corner shop', symbol: '', activity: '', status: 'new', confidence: 1, needs_review: false }
+    const named = { ...plain, line: 5, description: 'Example Growth ETF (XYZ)', amount: '41.17', activity: 'dividend' }
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: [dividendRows[0], named, plain], total_rows: 3 }) })))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByText('2 new')
+    const row = (name: string) => screen.getByText(name).closest('tr')!
+    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).toHaveTextContent('Buy · read by AI · Change')
+    expect(row('Example Growth ETF (XYZ)')).toHaveTextContent('Dividend · Change')
+    expect(row('Corner shop')).not.toHaveTextContent('Change')
+    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 5' }))
+    expect(screen.getByLabelText('Activity for line 5')).toHaveValue('dividend')
   })
 
   it('counts a reinvested dividend’s cash leg and the separate cash dividend once each', async () => {
