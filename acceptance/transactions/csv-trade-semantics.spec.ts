@@ -141,9 +141,10 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       expect(afterPreview.count).toBe(2)
       expect(afterPreview.requests.map((r) => r.kind)).toEqual(['csv_mapping', 'csv_activity'])
       await expectNoOverflow(page)
-      await testInfo.attach(`${testInfo.project.name}-csv-semantics-preview`, {
-        body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
-      })
+      // A long amount must not push the table past the window's edge.
+      expect(await dialog.locator('table').evaluate((table) => table.getBoundingClientRect().right - table.parentElement!.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
+      await dividendRow.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: testInfo.outputPath('row-types.png') })
 
       await save.click()
       await expect(dialog.getByText('Imported 3 transactions.')).toBeVisible()
