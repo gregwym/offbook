@@ -87,6 +87,8 @@ export type PortfolioIncome = { from: string; to: string; dividends: string; int
 
 export type PortfolioActivityKind =
   | 'buy' | 'sell' | 'dividend' | 'interest' | 'reward' | 'fee' | 'deposit' | 'withdrawal'
+  // Its units change and its value does not.
+  | 'split'
   // Its history, or its first price, starts here. It was there before.
   | 'added' | 'priced'
   | 'adjustment'

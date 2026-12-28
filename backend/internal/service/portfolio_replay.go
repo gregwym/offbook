@@ -21,6 +21,9 @@ const (
 	ActivityFee        = "fee"
 	ActivityDeposit    = "deposit"
 	ActivityWithdrawal = "withdrawal"
+	// ActivitySplit changes the units of a holding and not what it is worth: the
+	// price of a unit changes the other way.
+	ActivitySplit = "split"
 	// ActivityAdded is a holding whose history starts within the period, and
 	// ActivityPriced one whose prices do. It was there already, so it is no gain.
 	ActivityAdded  = "added"
@@ -306,6 +309,10 @@ func (r *replay) run() replayed {
 			case e.ID == 0 && r.tracked(holdingKey{e.AccountID, e.AssetID}):
 				// The bank's total has awards that the ledger has not. The
 				// owned part of the difference is counted below.
+			case r.split(e):
+				key := holdingKey{e.AccountID, e.AssetID}
+				tradeUnits[key] = tradeUnits[key].Add(e.Amount)
+				record(PortfolioActivity{TransactionID: &e.ID, Kind: ActivitySplit, AccountID: e.AccountID, AssetID: e.AssetID, Quantity: e.Amount, Label: e.Label})
 			case !isTrade:
 				r.single(e, day, at, record, out.income)
 			case e.ID < partner.ID: // Each trade once.
@@ -331,8 +338,9 @@ func (r *replay) run() replayed {
 			if price, ok := r.price(key.asset, day); ok {
 				desired := countedNow.Mul(price)
 				if knownBefore[key.asset] {
-					// Trades already book their actual proceeds, so only the
-					// vested-unit change the trade does not explain is coverage.
+					// Trades already book their actual proceeds and a split is worth
+					// nothing, so only the vested-unit change that neither explains
+					// is coverage.
 					desired = tradeMoved[key].Add(countedNow.Sub(prev).Sub(tradeUnits[key]).Mul(price))
 				}
 				existing := at(key).in.Sub(inStart[key])
@@ -492,6 +500,12 @@ func (r *replay) single(e repository.PortfolioEntry, day time.Time, at func(hold
 		}
 	}
 	record(a)
+}
+
+// split reports whether a row holds the units of a stock split.
+func (r *replay) split(e repository.PortfolioEntry) bool {
+	return e.Kind == model.KindFlow && e.PairID == nil && !r.isCash(e.AssetID) &&
+		(e.Slug == model.StockSplitsCategorySlug || e.ParentSlug == model.StockSplitsCategorySlug)
 }
 
 // explicitUnpairedBuy reports whether a row is a positive, unpaired non-cash

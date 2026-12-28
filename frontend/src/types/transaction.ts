@@ -326,6 +326,8 @@ export type ImportResult = {
   review_count: number
   inserted_count: number
   rows: ImportRowResult[]
+  // Lines of the file that are no transaction. They are not among the rows.
+  notes?: { line: number; text: string }[]
   // AI-extraction fields (ADR-0019), absent for deterministic CSV:
   //   job_id     — the staged import job; pass to commitImportJob to apply.
   //   reconciled — null when no statement total was detected; else whether the

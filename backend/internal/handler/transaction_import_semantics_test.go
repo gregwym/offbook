@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -41,6 +42,7 @@ type semanticsResult struct {
 	Mapping        ingestion.ColumnMapping `json:"mapping"`
 	AssetTypes     []assetTypePreview      `json:"asset_types"`
 	Rows           []semanticsRow          `json:"rows"`
+	Notes          []ingestion.NoteLine    `json:"notes"`
 }
 
 func decodeSemanticsResult(t *testing.T, body []byte) semanticsResult {
@@ -318,8 +320,11 @@ func TestImportCSVSemantics_NoteAndDashRowsStillPreviewAndSave(t *testing.T) {
 		t.Fatalf("preview status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	preview := decodeSemanticsResult(t, rec.Body.Bytes())
-	if provider.calls() != 2 || preview.NewCount != 2 || preview.ErrorCount != 2 || len(preview.Rows) != 4 {
-		t.Fatalf("calls = %d, preview = %+v, want 2 new rows and 2 listed as skipped", provider.calls(), preview)
+	if provider.calls() != 2 || preview.NewCount != 2 || preview.ErrorCount != 1 || len(preview.Rows) != 3 {
+		t.Fatalf("calls = %d, preview = %+v, want 2 new rows and 1 listed as skipped", provider.calls(), preview)
+	}
+	if len(preview.Notes) != 1 || preview.Notes[0].Line != 8 || preview.Notes[0].Text != "Prices may be delayed, see the terms." {
+		t.Errorf("notes = %+v, want the terms below the table", preview.Notes)
 	}
 	reinvest := semanticsRowAt(t, preview.Rows, 4)
 	if reinvest.Activity != "buy" || reinvest.Amount != "0.375" || reinvest.Cash == nil || *reinvest.Cash != "-30" {
@@ -337,6 +342,45 @@ func TestImportCSVSemantics_NoteAndDashRowsStillPreviewAndSave(t *testing.T) {
 	}
 	if provider.calls() != 2 {
 		t.Errorf("saving called the provider; calls = %d", provider.calls())
+	}
+}
+
+// AI names a split that the file calls something else. A split that the file
+// names needs no AI. Both keep the units of the file, also negative ones.
+func TestImportCSVSemantics_StockSplitFromAIIsNoDeposit(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "XYZ")
+	ensureEquityAsset(t, env, "XYZ")
+	file := []byte("Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-04-22,Example Growth ETF split ratio 6:1,Misc,XYZ,50,0.00\n" +
+		"2026-04-23,Example Growth ETF combination,Reverse split,XYZ,-30,\n")
+	provider := &mappingProvider{}
+	provider.replySequence(mappingJSON(t, map[string]any{"activities": []any{map[string]any{"line": 2, "activity": "split"}}}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+	rec := env.postCSVImport(t, "splits.csv", file, map[string]string{
+		"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	if provider.calls() != 1 || preview.NewCount != 2 || preview.ErrorCount != 0 {
+		t.Fatalf("calls = %d, preview = %+v, want both splits ready", provider.calls(), preview)
+	}
+	if row := semanticsRowAt(t, preview.Rows, 2); row.Activity != "split" || row.Amount != "50" || row.Symbol != "XYZ" || !row.ActivityFromAI {
+		t.Errorf("split = %+v", row)
+	}
+	saved := env.postCSVImport(t, "splits.csv", file, commitFields(t, preview.Mapping, map[int]string{2: "split"}, preview.Version, nil))
+	if saved.Code != http.StatusOK {
+		t.Fatalf("commit status = %d body = %s", saved.Code, saved.Body.String())
+	}
+	var filed int64
+	if err := env.g.Model(&model.Transaction{}).Joins("JOIN categories c ON c.id = transactions.category_id").
+		Where("account_id = ? AND kind = ? AND c.slug = ? AND categorization_method = ?", env.accountID, model.KindFlow, model.StockSplitsCategorySlug, service.MethodBank).
+		Count(&filed).Error; err != nil || filed != 2 {
+		t.Errorf("%d entries under Stock Splits (err %v), want 2", filed, err)
 	}
 }
 

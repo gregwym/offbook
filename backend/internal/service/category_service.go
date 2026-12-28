@@ -37,7 +37,7 @@ var categoryIcons = map[string]struct{}{
 	"fuel": {}, "gift": {}, "graduation-cap": {}, "heart-pulse": {}, "home": {},
 	"percent": {}, "plane": {}, "receipt": {}, "repeat": {}, "scale": {},
 	"shield": {}, "shirt": {}, "shopping-bag": {}, "shopping-cart": {},
-	"sparkles": {}, "trending-up": {}, "utensils": {}, "zap": {},
+	"sparkles": {}, "split": {}, "trending-up": {}, "utensils": {}, "zap": {},
 }
 
 var categoryColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)

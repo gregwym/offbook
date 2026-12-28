@@ -207,8 +207,18 @@ type ParseResult struct {
 	// manual column mapper so a preview can be checked against the file.
 	Samples []SampleRow `json:"samples,omitempty"`
 	Rows    []ParsedRow `json:"rows"`
+	// Notes are the lines that are no transaction, such as the terms printed
+	// below the table.
+	Notes []NoteLine `json:"notes,omitempty"`
 	// Closing is the last balance of the file, if it shows balances.
 	Closing *runningBalance `json:"-"`
+}
+
+// NoteLine is a line above or below the transactions with neither a date nor a
+// number where the table has its dates, money and units.
+type NoteLine struct {
+	Line int    `json:"line"`
+	Text string `json:"text"`
 }
 
 // ErrNoHeader / ErrUnmappable are domain errors the handler maps to 4xx.
@@ -396,6 +406,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		res.Rows = append(res.Rows, row)
 	}
 
+	res.Rows, res.Notes = splitNotes(res.Rows, idx)
 	if len(res.Rows) == 0 {
 		return nil, ErrNoDataRows
 	}
@@ -498,6 +509,36 @@ type fieldIndex struct {
 // uses reports whether a column already has a meaning.
 func (f fieldIndex) uses(i int) bool {
 	return slices.Contains([]int{f.date, f.amount, f.debit, f.credit, f.description, f.activity, f.symbol, f.kind, f.units, f.reference, f.currency}, i)
+}
+
+// splitNotes takes the text above the first and below the last transaction out
+// of the rows. The same text between two transactions can be a damaged one, so
+// it stays. Without one transaction the columns are wrong and all rows stay.
+func splitNotes(rows []ParsedRow, idx fieldIndex) ([]ParsedRow, []NoteLine) {
+	isText := func(row ParsedRow) bool {
+		return row.Raw != nil && row.Date.IsZero() && !idx.printsNumber(row.Raw)
+	}
+	first := slices.IndexFunc(rows, func(row ParsedRow) bool { return !isText(row) })
+	if first < 0 {
+		return rows, nil
+	}
+	end := len(rows)
+	for isText(rows[end-1]) {
+		end--
+	}
+	var notes []NoteLine
+	for _, row := range slices.Concat(rows[:first], rows[end:]) {
+		notes = append(notes, NoteLine{Line: row.Line, Text: strings.Join(strings.Fields(strings.Join(row.Raw, " ")), " ")})
+	}
+	return rows[first:end], notes
+}
+
+// printsNumber reports whether a row has a number in a column of money or units.
+func (f fieldIndex) printsNumber(rec []string) bool {
+	return slices.ContainsFunc([]int{f.amount, f.debit, f.credit, f.balance, f.units}, func(i int) bool {
+		_, err := parseAmount(field(rec, i))
+		return err == nil
+	})
 }
 
 func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (ColumnMapping, fieldIndex, error) {

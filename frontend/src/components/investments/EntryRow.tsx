@@ -1,5 +1,6 @@
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CircleDashed, Coins, Gift, Landmark, Receipt, Scale, type LucideIcon } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CircleDashed, Coins, Gift, Landmark, Receipt, Scale, Split, type LucideIcon } from 'lucide-react'
 import type { Portfolio, PortfolioActivity, PortfolioActivityKind } from '../../types/portfolio'
+import { num, quantityText } from '../../lib/money'
 import { AmountDisplay } from '../AmountDisplay'
 import { IconTile } from '../CategoryIcon'
 import { DateDisplay } from '../DateDisplay'
@@ -8,7 +9,7 @@ import { accountName, entryTitle, isIncome } from './view'
 
 const ICONS: Record<PortfolioActivityKind, LucideIcon> = {
   buy: ArrowDownLeft, sell: ArrowUpRight, deposit: ArrowLeftRight, withdrawal: ArrowLeftRight, dividend: Coins, interest: Landmark,
-  reward: Gift, fee: Receipt, added: CircleDashed, priced: CircleDashed, adjustment: Scale,
+  reward: Gift, fee: Receipt, added: CircleDashed, priced: CircleDashed, adjustment: Scale, split: Split,
 }
 
 export function EntryRow({ entry, report, onOpen }: { entry: PortfolioActivity; report: Portfolio; onOpen: () => void }) {
@@ -26,6 +27,7 @@ export function EntryRow({ entry, report, onOpen }: { entry: PortfolioActivity; 
 }
 
 export function EntryValue({ entry, currency }: { entry: PortfolioActivity; currency: string }) {
+  if (entry.kind === 'split') return <>{num(entry.quantity) > 0 && '+'}{quantityText(entry.quantity)} {entry.symbol}</>
   if (entry.value == null) return <span className="badge badge-warn">No price</span>
   return <AmountDisplay amount={entry.value} currency={currency} signed={isIncome(entry)} showPlus={isIncome(entry)} />
 }

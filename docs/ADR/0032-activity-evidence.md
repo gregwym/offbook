@@ -80,3 +80,7 @@ Two trades in one account are the same trade when the asset, the signed units, t
 - An answer from the owner goes before an automatic link, and the preview keeps every link in a folded list where the owner can change it.
 
 The preview first says what the import brings, what it does to today's balances and how many answers are open. It lists only the questions. What Offbook settled is folded. See `TestAutoLinkTrades` and `csv-brokerage-overlap.spec.ts`.
+
+## Lines that are no entry (2026-12-28)
+
+An export often ends with its terms, and those lines were listed in red as rows without a date. A line of a CSV above the first or below the last transaction is a note when it has no date and no number in any column of money, units or balance. Notes are not rows: they are counted apart and folded, with their text. A line that has a number but no date is still shown as skipped, and so is a line of text between two transactions, because it can be a damaged one. When no line of the file can be read, the columns are wrong, and none is a note. See `TestParseCSV_NotesAreNoRows`.

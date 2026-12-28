@@ -81,7 +81,7 @@ export const selected = ({ accounts }: Portfolio): PortfolioAccount[] => account
 export function entryTitle(e: PortfolioActivity, currency: string): string {
   const name = {
     buy: 'Buy', sell: 'Sell', dividend: 'Dividends', interest: 'Interest', reward: 'Rewards', fee: 'Fee', deposit: 'Deposit',
-    withdrawal: 'Withdrawal', added: 'Already held', priced: 'First price', adjustment: 'Adjustment',
+    withdrawal: 'Withdrawal', split: 'Stock split', added: 'Already held', priced: 'First price', adjustment: 'Adjustment',
   }[e.kind]
   return e.symbol === currency && ['deposit', 'withdrawal', 'fee', 'adjustment'].includes(e.kind) ? name : `${name} · ${e.symbol}`
 }

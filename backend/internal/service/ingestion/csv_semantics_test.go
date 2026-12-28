@@ -208,19 +208,19 @@ func TestApplyMappingProposal_OddRowsKeepTrustedColumns(t *testing.T) {
 	for _, tc := range []struct {
 		name, header, rows, before, after string
 		proposal                          MappingProposal
-		added, unclear, skipped           int
+		added, unclear, skipped, notes    int
 	}{
 		{name: "title above the headings", before: "Activity for Example Account\n\n", header: brokerHeader, rows: brokerRows, proposal: broker},
-		{name: "closing note in one cell", header: brokerHeader, rows: brokerRows, proposal: broker, after: "\n\"Values may be delayed, see terms.\"\n", skipped: 1},
-		{name: "closing note with bare commas", header: brokerHeader, rows: brokerRows, proposal: broker, after: "Values, prices, and dates, may be delayed, by one day\n", skipped: 1},
-		{name: "closing note with the second date column", header: brokerHeader, rows: brokerRows, proposal: secondDate, after: "Values, prices, and dates, may be delayed\n", skipped: 1},
+		{name: "closing note in one cell", header: brokerHeader, rows: brokerRows, proposal: broker, after: "\n\"Values may be delayed, see terms.\"\n", notes: 1},
+		{name: "closing note with bare commas", header: brokerHeader, rows: brokerRows, proposal: broker, after: "Values, prices, and dates, may be delayed, by one day\n", notes: 1},
+		{name: "closing note with the second date column", header: brokerHeader, rows: brokerRows, proposal: secondDate, after: "Values, prices, and dates, may be delayed\n", notes: 1},
 		{name: "undated total", header: brokerHeader, rows: brokerRows, proposal: broker, after: "Total,,,,,,-160.42\n", skipped: 1},
 		{name: "dash for the date", header: brokerHeader, rows: brokerRows, proposal: broker, after: "--,12/22/2026,Pending,Example fund,XYZ,1,-80.00\n", skipped: 1},
 		{name: "dash for the amount", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,,Name change,--,--,--\n", skipped: 1},
 		{name: "text for the amount", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,,From savings,,,pending\n", skipped: 1},
 		{name: "dashes on a cash row", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,Transfer,From savings,--,--,500.00\n", added: 1},
 		{name: "stock notice without units or money", header: brokerHeader, rows: brokerRows, proposal: broker, after: "12/22/2026,12/22/2026,Notice,Name change,XYZ,--,--\n", unclear: 1},
-		{name: "bank closing note", header: bankHeader, rows: bankRows, proposal: bank, after: "End of statement,,,,\n", skipped: 1},
+		{name: "bank closing note", header: bankHeader, rows: bankRows, proposal: bank, after: "End of statement,,,,\n", notes: 1},
 		{name: "bank row without money", header: bankHeader, rows: bankRows, proposal: bank, after: "C,27/12/2026,Card replaced,,\n", skipped: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,6 +247,9 @@ func TestApplyMappingProposal_OddRowsKeepTrustedColumns(t *testing.T) {
 				}
 				read = append(read, row)
 			}
+			if len(noisy.Result.Notes) != tc.notes {
+				t.Errorf("notes = %+v, want %d", noisy.Result.Notes, tc.notes)
+			}
 			if skipped != tc.skipped || len(read) != len(clean.Result.Rows)+tc.added+tc.unclear {
 				t.Fatalf("read %d, skipped %d, want %d and %d: %+v", len(read), skipped, len(clean.Result.Rows)+tc.added+tc.unclear, tc.skipped, noisy.Result.Rows)
 			}
@@ -269,5 +272,28 @@ func TestApplyMappingProposal_OddRowsKeepTrustedColumns(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Text around the table is no transaction. A row with a number stays a problem
+// to show, and so does every row when the columns read nothing.
+func TestParseCSV_NotesAreNoRows(t *testing.T) {
+	notes := "\"Terms, as printed\",,\n,Second line,\n"
+	res, err := Parse(strings.NewReader("Date,Description,Amount\n2026-11-23,Coffee,-4.50\nbad,Damaged,bad\n,Lost date,-9.00\n"+notes), ColumnMapping{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 3 || !res.Rows[0].Valid() || res.Rows[1].Valid() || res.Rows[2].Err != "no date" {
+		t.Errorf("rows = %+v, want the coffee, the damaged row and the row without a date", res.Rows)
+	}
+	if len(res.Notes) != 2 || res.Notes[0] != (NoteLine{Line: 5, Text: "Terms, as printed"}) || res.Notes[1] != (NoteLine{Line: 6, Text: "Second line"}) {
+		t.Errorf("notes = %+v", res.Notes)
+	}
+	res, err = Parse(strings.NewReader("Date,Description,Amount\n"+notes), ColumnMapping{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 2 || len(res.Notes) != 0 {
+		t.Errorf("rows = %+v, notes = %+v, want both lines shown as unread", res.Rows, res.Notes)
 	}
 }

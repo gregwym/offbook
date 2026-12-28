@@ -11,10 +11,11 @@ const (
 	IncomeCategorySlug         = "income"
 	TransferCategorySlug       = "transfer"
 
-	// Trades, and what money earns under Income (ADR 0047).
+	// Trades and splits, and what money earns under Income (ADR 0047).
 	InvestmentsCategorySlug     = "investments"
 	InvestmentBuysCategorySlug  = "investment-buys"
 	InvestmentSellsCategorySlug = "investment-sells"
+	StockSplitsCategorySlug     = "stock-splits"
 	InterestCategorySlug        = "interest"
 	DividendsCategorySlug       = "dividends"
 	RewardsCategorySlug         = "rewards"
@@ -106,7 +107,7 @@ func inTree(cat, parent *Category, slug string) bool {
 func (c Category) IsRoleCategory() bool {
 	switch c.Slug {
 	case IncomeCategorySlug, TransferCategorySlug, ReconciliationCategorySlug,
-		InvestmentsCategorySlug, InvestmentBuysCategorySlug, InvestmentSellsCategorySlug,
+		InvestmentsCategorySlug, InvestmentBuysCategorySlug, InvestmentSellsCategorySlug, StockSplitsCategorySlug,
 		InterestCategorySlug, DividendsCategorySlug, RewardsCategorySlug:
 		return true
 	}

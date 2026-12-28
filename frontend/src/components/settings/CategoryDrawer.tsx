@@ -13,7 +13,7 @@ import { DeleteCategoryDialog } from './DeleteCategoryDialog'
 
 // Reports read these, so they keep their place in the list.
 const roleSlugs = new Set([
-  'income', 'transfer', 'reconciliation', 'investments', 'investment-buys', 'investment-sells',
+  'income', 'transfer', 'reconciliation', 'investments', 'investment-buys', 'investment-sells', 'stock-splits',
   'interest', 'dividends', 'rewards',
 ])
 

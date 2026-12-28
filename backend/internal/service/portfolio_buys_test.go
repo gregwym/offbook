@@ -308,3 +308,30 @@ func TestPortfolio_ExplicitUnpairedBuysWithPairedTradesAndStockPlan(t *testing.T
 		}
 	})
 }
+
+// A split changes the units and the price of a unit the opposite way. It is no
+// deposit, no income and no gain, and the return goes on across it.
+func TestPortfolio_StockSplit(t *testing.T) {
+	p := newPortfolio(t)
+	stock := stockAsset(t, p.g, "PSPLIT")
+	p.prices(stock, on(1, 2), "600", on(2, 2), "660", on(3, 2), "110", on(4, 2), "330", on(5, 1), "363")
+	broker := p.account("Broker", "investment")
+	p.entry(broker, stock, on(1, 2), "10", model.TransferCategorySlug)
+	split := p.entry(broker, stock, on(3, 2), "50", model.StockSplitsCategorySlug)
+	p.entry(broker, stock, on(4, 2), "-40", model.StockSplitsCategorySlug)
+	p.settle()
+	q := service.PortfolioQuery{Span: service.Span{From: on(1, 1), To: on(5, 16), Every: service.EveryDay}}
+	r := p.read(q)
+	want(t, "end", r.End, "7260")
+	want(t, "deposits", r.NetDeposits.Total, "6000")
+	want(t, "market gain", r.Gain.Market, "1260")
+	want(t, "rewards", r.Gain.Rewards, "0")
+	if r.Return == nil || !r.Return.Round(4).Equal(decimal.RequireFromString("0.21")) {
+		t.Errorf("return = %v, want 0.21", r.Return)
+	}
+	rows, n := activityOf(t, p, service.PortfolioActivityQuery{PortfolioQuery: q, Kind: service.ActivitySplit, Limit: 50})
+	if n != 2 || rows[1].TransactionID == nil || *rows[1].TransactionID != split.ID || rows[1].Value != nil ||
+		!rows[1].Quantity.Equal(decimal.NewFromInt(50)) || !rows[1].NetDeposit.IsZero() {
+		t.Errorf("splits = %+v", rows)
+	}
+}

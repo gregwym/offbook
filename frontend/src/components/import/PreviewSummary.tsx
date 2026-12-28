@@ -4,6 +4,7 @@ import { AmountDisplay } from '../AmountDisplay'
 import { CategoryPicker, type PickerCategory } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
 import type { ImportResult, ImportRowCategories } from '../../types/transaction'
+import { Fold } from '../ImportDecisions'
 import { StatusTag } from './parts'
 import { StatementHoldings } from './StatementHoldings'
 import { ACTIVITY_CHOICES } from './activityChoices'
@@ -193,7 +194,7 @@ export function PreviewSummary({
                   </td>}
                   <td className="px-2 py-1.5 sm:px-3">
                     <div className="flex items-center gap-1.5">
-                      <StatusTag status={row.status} />
+                      <StatusTag status={row.needs_activity ? 'review' : row.status} />
                       {row.needs_review && row.status !== 'error' && (
                         <span title={`low confidence: ${(row.confidence * 100).toFixed(0)}%`} className="text-warn">
                           <AlertTriangle size={13} />
@@ -212,6 +213,13 @@ export function PreviewSummary({
       </div>}
       {rows.length > sample.length && (
         <p className="text-xs text-sub">Showing {sample.length} of {rows.length} rows. <button type="button" className="link" onClick={() => setAll(true)}>Show all</button></p>
+      )}
+      {result.notes && result.notes.length > 0 && (
+        <Fold title={result.notes.length === 1 ? '1 line is a note, not a transaction' : `${result.notes.length} lines are notes, not transactions`}>
+          <ul className="space-y-1 py-2.5 text-xs">
+            {result.notes.map((note) => <li key={note.line} className="wrap-anywhere"><span className="text-soft">Line {note.line}</span> {note.text}</li>)}
+          </ul>
+        </Fold>
       )}
     </div>
   )

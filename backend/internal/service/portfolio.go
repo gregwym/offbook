@@ -256,9 +256,9 @@ func activityFilter(q PortfolioActivityQuery) (func(PortfolioActivity) bool, err
 	case "income":
 		kinds = []string{ActivityDividend, ActivityInterest, ActivityReward}
 	case ActivityBuy, ActivitySell, ActivityDividend, ActivityInterest, ActivityReward, ActivityFee,
-		ActivityDeposit, ActivityWithdrawal, ActivityAdded, ActivityPriced, ActivityAdjustment:
+		ActivityDeposit, ActivityWithdrawal, ActivitySplit, ActivityAdded, ActivityPriced, ActivityAdjustment:
 	default:
-		return nil, NewInputError("kind must be income, deposits, buy, sell, dividend, interest, reward, fee, deposit, withdrawal, added, priced or adjustment")
+		return nil, NewInputError("kind must be income, deposits, buy, sell, dividend, interest, reward, fee, deposit, withdrawal, split, added, priced or adjustment")
 	}
 	return func(a PortfolioActivity) bool {
 		if q.Day != "" && a.Date != q.Day {

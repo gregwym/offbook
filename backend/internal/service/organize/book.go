@@ -191,8 +191,9 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		b.groups = append(b.groups, g)
 	}
 	for _, c := range b.cats.order {
-		// Trades file themselves, so the model never needs their categories.
-		if c.Slug != model.InvestmentBuysCategorySlug && c.Slug != model.InvestmentSellsCategorySlug {
+		// Trades and splits file themselves, so the model never needs their
+		// categories.
+		if c.Slug != model.InvestmentBuysCategorySlug && c.Slug != model.InvestmentSellsCategorySlug && c.Slug != model.StockSplitsCategorySlug {
 			b.options = append(b.options, categorization.CategoryOption{
 				ID: c.ID, Slug: c.Slug, Name: c.Name, Parent: b.cats.byID[value(c.ParentID)].Slug, Count: counts[c.ID],
 			})
