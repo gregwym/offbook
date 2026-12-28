@@ -39,10 +39,13 @@ export function PreviewSummary({
       r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
     return [...result.rows].sort((a, b) => rank(b) - rank(a))
   }, [result.rows])
-  // Keep every skipped row and every credit picker reachable, even past the
-  // usual preview sample.
+  // Keep every skipped row, every credit picker and every row with an activity
+  // decision reachable, even past the usual preview sample. Otherwise an AI or
+  // inline choice beyond row 12 could no longer be viewed or changed.
+  const hasActivityChoice = (row: ImportResult['rows'][number]) =>
+    !!row.needs_activity || !!row.activity_from_ai || activityReview?.[row.line] !== undefined
   const sample = rows.filter((row, index) =>
-    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit),
+    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit) || hasActivityChoice(row),
   )
   const activity = rows.some((row) => row.status !== 'report')
   const paged = rows.some((row) => row.page)
@@ -99,10 +102,13 @@ export function PreviewSummary({
           </thead>
           <tbody className="divide-y divide-line">
             {sample.map((row) => {
-              const dateCell = row.status === 'error' ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
+              const unreadable = row.status === 'error' && !row.needs_activity
+              const hasDate = !!row.date && !row.date.startsWith('0001-')
+              const dateCell = unreadable || !hasDate ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
               const chosenActivity = activityReview?.[row.line]
-              const showActivity = row.needs_activity || row.activity_from_ai || chosenActivity !== undefined
+              const showActivity = !isAI && (row.needs_activity || row.activity_from_ai || chosenActivity !== undefined)
               const activityValue = chosenActivity ?? (row.needs_activity ? '' : row.activity ?? '')
+              const hasOriginal = row.needs_activity && row.original_amount != null
               return (
                 <tr
                   key={row.card_credit?.row_key ?? row.line}
@@ -122,9 +128,14 @@ export function PreviewSummary({
                     <div className="text-xs text-sub sm:hidden">{dateCell}</div>
                     <div>
                       {row.status === 'error'
-                        ? <span className={row.needs_activity ? 'text-warn' : 'text-loss'}>
-                            {row.needs_activity ? 'Choose the activity for this line.' : row.error}
-                          </span>
+                        ? row.needs_activity
+                          ? (
+                            <div className="space-y-0.5">
+                              <div className="text-body">{row.description || <span className="text-soft">—</span>}</div>
+                              <div className="text-warn">Line {row.line}: choose the activity for this row before importing.</div>
+                            </div>
+                          )
+                          : <span className="text-loss">{row.error}</span>
                         : row.description || <span className="text-soft">—</span>}
                     </div>
                     {showActivity && (
@@ -174,7 +185,11 @@ export function PreviewSummary({
                     )}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
-                    {row.status === 'error' ? '' : row.symbol ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}</> : <AmountDisplay amount={row.amount} currency={row.currency ?? currency} inflow />}
+                    {unreadable
+                      ? ''
+                      : row.symbol
+                        ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}{hasOriginal && <><br />{row.original_amount} {currency}</>}</>
+                        : <AmountDisplay amount={hasOriginal ? row.original_amount! : row.amount} currency={row.currency ?? currency} inflow />}
                   </td>
                   {paged && <td className="hidden whitespace-nowrap px-2 py-1.5 text-sub sm:table-cell sm:px-3">
                     {row.page ? (

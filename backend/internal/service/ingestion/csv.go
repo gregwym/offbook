@@ -160,7 +160,11 @@ type ParsedRow struct {
 	AssetKind string           `json:"asset_kind,omitempty"`
 	Reference string           `json:"reference,omitempty"`
 	Cash      *decimal.Decimal `json:"cash,omitempty"`
-	Raw       []string         `json:"raw,omitempty"`
+	// OriginalAmount is the signed cash parsed from the file when an unresolved
+	// activity replaced Amount with asset units, so the preview can still show
+	// the printed cash next to the pending choice.
+	OriginalAmount *decimal.Decimal `json:"original_amount,omitempty"`
+	Raw            []string         `json:"raw,omitempty"`
 	// Line is the 1-based source line number (header = line 1), for error
 	// messages the user can act on.
 	Line        int             `json:"line"`
@@ -354,6 +358,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		allowBlankAmount := idx.symbol >= 0 && field(rec, idx.symbol) != "" ||
 			idx.units >= 0 && field(rec, idx.units) != ""
 		row := parseRecord(record.line, rec, idx, allowBlankAmount)
+		rawAmount := row.Amount
 		row.Raw = rec
 		row.Confidence = 1
 		row.Reference = field(rec, idx.reference)
@@ -369,11 +374,16 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, field(rec, idx.amount), field(rec, idx.description))
 		}
-		if overridden && row.Valid() && (row.Activity == "transfer" || row.Activity == "reward") && csvRowHasCash(rec, idx) {
-			// A chosen non-cash activity must not silently swallow a printed cash
-			// amount; leave the line for another choice instead.
+		if row.Valid() && row.Symbol != "" && !row.Report() && row.Activity != "buy" && row.Activity != "sell" && csvRowHasCash(rec, idx) {
+			// Asset units alongside printed cash can only be a buy or a sell;
+			// any other activity would silently drop the cash leg. Leave the line
+			// for another choice instead.
 			row.Err = "Check signed trade units and cash"
 			row.ActivityUnresolved = true
+		}
+		if row.Err != "" && row.ActivityUnresolved && row.Symbol != "" && !rawAmount.IsZero() && !row.Amount.Equal(rawAmount) {
+			original := rawAmount
+			row.OriginalAmount = &original
 		}
 		if mapping.FlipSign && row.Valid() && row.Symbol == "" && !row.Report() {
 			row.Amount = row.Amount.Neg()

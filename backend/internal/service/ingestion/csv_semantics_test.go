@@ -32,6 +32,9 @@ func TestParseWithActivities_SameLabelDifferentMeaning(t *testing.T) {
 	if reinvest.Date.Format("2006-01-02") != "2026-11-23" || reinvest.Description != "Example Growth ETF DIVIDEND REINVESTMENT" {
 		t.Errorf("original date/description lost before interpretation: %+v", reinvest)
 	}
+	if reinvest.OriginalAmount == nil || reinvest.OriginalAmount.String() != "-30" {
+		t.Errorf("original cash amount lost before interpretation: %+v", reinvest)
+	}
 	if !dividend.Valid() || dividend.Activity != "dividend" || dividend.Symbol != "" || dividend.Cash != nil || dividend.Amount.String() != "30.08" {
 		t.Errorf("plain dividend = %+v, want valid cash dividend", dividend)
 	}
@@ -59,6 +62,8 @@ func TestParseWithActivities_InvalidChoiceStaysVisible(t *testing.T) {
 	}{
 		{"buy with positive cash", "Date,Description,Activity,Symbol,Quantity,Amount\n2026-11-23,Reinvestment,Dividend,XYZ,0.5,30.00\n", "buy", 2},
 		{"sell with positive units", "Date,Description,Activity,Symbol,Quantity,Amount\n2026-11-23,Dividend,Sell,XYZ,1,30.00\n", "sell", 2},
+		{"deposit on reinvestment with printed cash", "Date,Description,Activity,Symbol,Quantity,Amount\n2026-11-23,Dividend reinvestment,Dividend,XYZ,0.375,-30.00\n", "deposit", 2},
+		{"withdrawal on share sale with printed cash", "Date,Description,Activity,Symbol,Quantity,Amount\n2026-11-23,Dividend sale,Dividend,XYZ,-1,30.00\n", "withdrawal", 2},
 		{"unknown activity with units", "Date,Description,Activity,Symbol,Quantity,Amount\n2026-11-23,Event,Mystery,XYZ,1,-10.00\n", "mystery", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,6 +101,22 @@ func TestParseWithActivities_InvalidChoiceStaysVisible(t *testing.T) {
 				t.Errorf("transfer row = %+v", row)
 			}
 		})
+	}
+	// A cash activity stated by the file itself must not silently discard the
+	// printed trade cash either.
+	for _, activity := range []string{"Deposit", "Withdrawal"} {
+		csv := "Date,Description,Activity,Symbol,Quantity,Amount\n2026-11-23,Dividend reinvestment," + activity + ",XYZ,0.375,-30.00\n"
+		res, err := Parse(strings.NewReader(csv), ColumnMapping{})
+		if err != nil {
+			t.Fatalf("Parse with stated %s: %v", activity, err)
+		}
+		row := res.Rows[0]
+		if row.Valid() || !row.ActivityUnresolved {
+			t.Errorf("stated %s row = %+v, want unresolved activity rather than dropping cash", activity, row)
+		}
+		if row.OriginalAmount == nil || row.OriginalAmount.String() != "-30" || row.Description != "Dividend reinvestment" {
+			t.Errorf("stated %s row lost original values: %+v", activity, row)
+		}
 	}
 	// A hard date error is not an activity choice.
 	res, err := ParseWithActivities(strings.NewReader("Date,Description,Activity,Symbol,Quantity,Amount\nnot-a-date,Dividend,Dividend,XYZ,1,-10.00\n"), ColumnMapping{}, map[int]string{2: "buy"})

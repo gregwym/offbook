@@ -27,6 +27,7 @@ type semanticsRow struct {
 	Error          string  `json:"error"`
 	NeedsActivity  bool    `json:"needs_activity"`
 	ActivityFromAI bool    `json:"activity_from_ai"`
+	OriginalAmount *string `json:"original_amount"`
 }
 
 type semanticsResult struct {
@@ -176,12 +177,12 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 	if !strings.Contains(sys1, "name the columns") || !strings.Contains(sys2, "transaction activity of lines") {
 		t.Fatalf("unexpected provider call order: %q / %q", sys1, sys2)
 	}
-	for _, want := range []string{"Example Growth ETF DIVIDEND REINVESTMENT", "0.375", "-30.00", "30.08", `"needed_lines":[2]`, `"line":3`} {
+	for _, want := range []string{"Example Growth ETF DIVIDEND REINVESTMENT", "0.375", "-30.00", `"needed_lines":[2]`, `"line":2`} {
 		if !strings.Contains(user2, want) {
 			t.Errorf("activity request missing %q: %s", want, user2)
 		}
 	}
-	for _, unwanted := range []string{"Cusip", "Commission", "Category", "example-broker.csv", "stmt-account-", "synthetic-key"} {
+	for _, unwanted := range []string{"30.08", `"line":3`, "Cusip", "Commission", "Category", "example-broker.csv", "stmt-account-", "synthetic-key"} {
 		if strings.Contains(user2, unwanted) {
 			t.Errorf("activity request leaked unrelated/sensitive %q: %s", unwanted, user2)
 		}
@@ -293,8 +294,8 @@ func TestImportCSVSemantics_LocalMappingCallsAIOnceForActivityAndRedacts(t *test
 	cleanupAccountAssets(t, env, "XYZ")
 	ensureEquityAsset(t, env, "XYZ")
 	csv := "Date,Description,Activity,Symbol,Quantity,Amount,Account Number,Cusip,Contact\n" +
-		"2026-11-23,Dividend reinvestment,Dividend,XYZ,0.375,-30.00,1234567890,999999999,alice@example.com\n" +
-		"2026-11-23,Dividend paid to alice@example.com ref 1234567890,Dividend,XYZ,,30.08,1234567890,999999999,bob@example.com\n"
+		"2026-11-23,Dividend reinvestment alice@example.com ref 1234567890,Dividend,XYZ,0.375,-30.00,1234567890,999999999,alice@example.com\n" +
+		"2026-11-23,Dividend paid to bob@example.com ref 1234567890,Dividend,XYZ,,30.08,1234567890,999999999,bob@example.com\n"
 	provider := &mappingProvider{}
 	provider.reply(mappingJSON(t, map[string]any{"activities": []any{map[string]any{"line": 2, "activity": "buy"}}}))
 	srv := provider.server(t)
@@ -314,12 +315,12 @@ func TestImportCSVSemantics_LocalMappingCallsAIOnceForActivityAndRedacts(t *test
 	if !strings.Contains(sys, "transaction activity of lines") {
 		t.Fatalf("called mapping help instead of activity help: %q", sys)
 	}
-	for _, want := range []string{"Dividend reinvestment", "0.375", "-30.00", "30.08", "[redacted]", `"needed_lines":[2]`} {
+	for _, want := range []string{"Dividend reinvestment", "0.375", "-30.00", "[redacted]", `"needed_lines":[2]`, `"line":2`} {
 		if !strings.Contains(user, want) {
 			t.Errorf("activity request missing %q: %s", want, user)
 		}
 	}
-	for _, leaked := range []string{"1234567890", "alice@example.com", "bob@example.com", "999999999", "Account Number", "Cusip", "Contact"} {
+	for _, leaked := range []string{"30.08", `"line":3`, "1234567890", "alice@example.com", "bob@example.com", "999999999", "Account Number", "Cusip", "Contact"} {
 		if strings.Contains(user, leaked) {
 			t.Errorf("activity request leaked %q: %s", leaked, user)
 		}
@@ -405,9 +406,14 @@ func TestImportCSVSemantics_MixedFileFromThirdRowRecognisesSameLabelPerRow(t *te
 	}
 	bodies := provider.allBodies()
 	_, activityUser := providerRequestParts(t, bodies[1])
-	for _, want := range []string{"Opening deposit", "Monthly interest", "Growth ETF DIVIDEND REINVESTMENT", "Growth ETF DIVIDEND", "Transfer in shares", "Sell shares", `"needed_lines":[4,6]`} {
+	for _, want := range []string{"Growth ETF DIVIDEND REINVESTMENT", "Transfer in shares", `"needed_lines":[4,6]`, `"line":4`, `"line":6`} {
 		if !strings.Contains(activityUser, want) {
 			t.Errorf("activity request missed row %q: %s", want, activityUser)
+		}
+	}
+	for _, unwanted := range []string{"Opening deposit", "Monthly interest", "Sell shares", `"line":5`, `"line":7`} {
+		if strings.Contains(activityUser, unwanted) {
+			t.Errorf("activity request sent locally decided row %q: %s", unwanted, activityUser)
 		}
 	}
 	preview := decodeSemanticsResult(t, rec.Body.Bytes())
@@ -787,5 +793,93 @@ func TestImportCSVSemantics_PendingAssetTypeStillAppliesToTradeNotDividend(t *te
 	}
 	if fundLegs != 1 {
 		t.Errorf("fund legs = %d, want only the trade unit leg; dividend must be cash", fundLegs)
+	}
+}
+
+func TestImportCSVSemantics_CashActivityCannotDropPrintedTradeCash(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "SEMX")
+	ensureEquityAsset(t, env, "SEMX")
+	symbolID := assetIDBySymbolKind(t, env, "SEMX", model.AssetKindEquity)
+	csv := "Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-11-23,Dividend reinvestment,Dividend,SEMX,0.375,-30.00\n"
+
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{"activities": []any{
+		map[string]any{"line": 2, "activity": "deposit"},
+	}}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+	rec := env.postCSVImport(t, "reinvest-cash.csv", []byte(csv), map[string]string{
+		"commit": "false", "ai_activity": "true", "consent": "true", "config_version": version,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if provider.calls() != 1 {
+		t.Fatalf("provider calls = %d, want one activity call", provider.calls())
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	pending := semanticsRowAt(t, preview.Rows, 2)
+	if pending.Status != "error" || !pending.NeedsActivity || pending.ActivityFromAI || pending.Error == "" {
+		t.Fatalf("AI deposit on a reinvestment row = %+v, want it left pending", pending)
+	}
+	if pending.Description != "Dividend reinvestment" || pending.OriginalAmount == nil || *pending.OriginalAmount != "-30" {
+		t.Errorf("pending row = %+v, want original description and -30 cash visible", pending)
+	}
+	if preview.NewCount != 0 || preview.ErrorCount != 1 {
+		t.Fatalf("preview counts = %+v, want no trade accepted from cash activity", preview)
+	}
+
+	// The owner's own Deposit choice is equally contradictory and stays pending.
+	fields := previewWithActivities(t, preview.Mapping, map[int]string{2: "deposit"}, nil)
+	chosen := env.postCSVImport(t, "reinvest-cash.csv", []byte(csv), fields)
+	if chosen.Code != http.StatusOK {
+		t.Fatalf("deposit choice status = %d body = %s", chosen.Code, chosen.Body.String())
+	}
+	stillPending := decodeSemanticsResult(t, chosen.Body.Bytes())
+	if row := semanticsRowAt(t, stillPending.Rows, 2); row.Status != "error" || !row.NeedsActivity || row.Error == "" {
+		t.Fatalf("owner deposit choice = %+v, want row still pending", row)
+	}
+
+	// The matching buy keeps both legs: units in the asset and the printed cash out.
+	activities := map[int]string{2: "buy"}
+	resolvedRec := env.postCSVImport(t, "reinvest-cash.csv", []byte(csv), previewWithActivities(t, preview.Mapping, activities, nil))
+	if resolvedRec.Code != http.StatusOK {
+		t.Fatalf("resolved preview status = %d body = %s", resolvedRec.Code, resolvedRec.Body.String())
+	}
+	resolved := decodeSemanticsResult(t, resolvedRec.Body.Bytes())
+	row := semanticsRowAt(t, resolved.Rows, 2)
+	if resolved.NewCount != 1 || resolved.ErrorCount != 0 || row.Status != "new" || row.NeedsActivity ||
+		row.Activity != "buy" || row.Symbol != "SEMX" || row.Amount != "0.375" || row.Cash == nil || *row.Cash != "-30" {
+		t.Fatalf("resolved preview = %+v row=%+v, want buy 0.375 SEMX for -30 cash", resolved, row)
+	}
+	commit := env.postCSVImport(t, "reinvest-cash.csv", []byte(csv), commitFields(t, preview.Mapping, activities, resolved.Version, nil))
+	if commit.Code != http.StatusOK {
+		t.Fatalf("commit status = %d body = %s", commit.Code, commit.Body.String())
+	}
+	saved := decodeSemanticsResult(t, commit.Body.Bytes())
+	if saved.InsertedCount != 2 || saved.NewCount != 1 || saved.ErrorCount != 0 {
+		t.Fatalf("saved = %+v, want trade unit and cash legs", saved)
+	}
+	if provider.calls() != 1 {
+		t.Fatalf("inline choice/commit called provider; calls = %d", provider.calls())
+	}
+	var entries []model.Transaction
+	if err := env.g.Where("account_id = ?", env.accountID).Find(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, e := range entries {
+		if e.AssetID == symbolID {
+			got["SEMX "+e.Amount.String()] = true
+		} else {
+			got["USD "+e.Amount.String()] = true
+		}
+	}
+	if len(entries) != 2 || !got["SEMX 0.375"] || !got["USD -30"] {
+		t.Fatalf("booked entries = %+v, want SEMX 0.375 and USD -30", got)
 	}
 }

@@ -54,9 +54,13 @@ func csvUnresolvedLines(ext *ingestion.Extraction) []int {
 // csvSemanticInput builds the minimal transaction fields for AI activity
 // interpretation from the resolved column mapping. Account/card identifiers
 // and unrelated columns are never included.
-func csvSemanticInput(ext *ingestion.Extraction) []ai.CSVActivityRow {
-	if ext == nil {
+func csvSemanticInput(ext *ingestion.Extraction, needed []int) []ai.CSVActivityRow {
+	if ext == nil || len(needed) == 0 {
 		return nil
+	}
+	allowed := make(map[int]bool, len(needed))
+	for _, line := range needed {
+		allowed[line] = true
 	}
 	find := func(name string) int {
 		name = strings.TrimSpace(name)
@@ -74,9 +78,9 @@ func csvSemanticInput(ext *ingestion.Extraction) []ai.CSVActivityRow {
 	date, description := find(m.Date), find(m.Description)
 	activity, symbol, quantity := find(m.Activity), find(m.Symbol), find(m.Quantity)
 	amount, debit, credit := find(m.Amount), find(m.Debit), find(m.Credit)
-	rows := make([]ai.CSVActivityRow, 0, len(ext.Rows))
+	rows := make([]ai.CSVActivityRow, 0, len(needed))
 	for _, row := range ext.Rows {
-		if len(row.Raw) == 0 {
+		if len(row.Raw) == 0 || !allowed[row.Line] {
 			continue
 		}
 		at := func(i int) string {
@@ -169,7 +173,7 @@ func (h *TransactionHandler) interpretCSVActivities(c *gin.Context, userID, acco
 	if err != nil || resolved == nil {
 		return nil, nil
 	}
-	rows := csvSemanticInput(ext)
+	rows := csvSemanticInput(ext, needed)
 	if len(rows) == 0 {
 		return nil, nil
 	}

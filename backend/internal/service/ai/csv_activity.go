@@ -66,12 +66,27 @@ type csvActivityWire struct {
 // transaction fields. The answer is only a semantic label per original line;
 // the caller re-validates each one against the original CSV values.
 func SuggestCSVActivities(ctx context.Context, p *service.ResolvedProvider, rows []CSVActivityRow, needed []int) (map[int]string, error) {
+	// Send only the rows whose activity actually needs explaining; locally
+	// settled rows in the same file stay on the server.
+	allowed := make(map[int]bool, len(needed))
+	for _, line := range needed {
+		allowed[line] = true
+	}
+	selected := make([]CSVActivityRow, 0, len(needed))
+	for _, row := range rows {
+		if allowed[row.Line] {
+			selected = append(selected, row)
+		}
+	}
+	if len(selected) == 0 {
+		return nil, nil
+	}
 	c, err := csvMappingClient(p)
 	if err != nil {
 		return nil, err
 	}
-	safe := make([]CSVActivityRow, len(rows))
-	for i, row := range rows {
+	safe := make([]CSVActivityRow, len(selected))
+	for i, row := range selected {
 		safe[i] = CSVActivityRow{
 			Line:        row.Line,
 			Date:        ingestion.RedactSampleValue(row.Date),

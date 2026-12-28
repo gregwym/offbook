@@ -44,6 +44,9 @@ type ImportRowResult struct {
 	Symbol   string           `json:"symbol,omitempty"`
 	Activity string           `json:"activity,omitempty"`
 	Cash     *decimal.Decimal `json:"cash,omitempty"`
+	// OriginalAmount is the printed signed cash on a pending activity row whose
+	// Amount is showing asset units, kept for the preview only.
+	OriginalAmount *decimal.Decimal `json:"original_amount,omitempty"`
 	// NeedsActivity marks a row whose values are readable but whose activity
 	// still has to be chosen in the preview before it can be imported.
 	NeedsActivity bool `json:"needs_activity,omitempty"`
@@ -393,7 +396,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: row.Err != "" && row.ActivityUnresolved}
+		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, OriginalAmount: row.OriginalAmount, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: source == "csv" && row.Err != "" && row.ActivityUnresolved}
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
 		}
