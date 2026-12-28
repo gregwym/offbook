@@ -102,6 +102,8 @@ export type PortfolioActivity = {
   quantity: string
   // With the sign of the money: negative for a purchase. Null without a price.
   value: string | null
+  // True when value is a market valuation, not a recorded payment (an unpaired buy).
+  value_estimated?: boolean
   label: string
   counter_symbol?: string
   counter_quantity?: string

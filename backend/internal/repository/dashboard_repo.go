@@ -207,7 +207,9 @@ func (r *DashboardRepository) TopMerchants(ctx context.Context, book Book, from,
 }
 
 // TradeSummaryByKind counts trades over [from, to) by the kind of asset, with
-// their value at today's price. Fiat legs are excluded.
+// their value at today's price. Fiat legs are excluded. Alongside paired trades
+// it counts a positive, unpaired non-cash flow explicitly filed under
+// Investment Buys as one buy; no cash leg is assumed.
 func (r *DashboardRepository) TradeSummaryByKind(ctx context.Context, book Book, from, to time.Time) ([]TradeKindAggregate, error) {
 	db := r.db.WithContext(ctx)
 	condition, value := book.Flows.where("t.user_id", "t.account_id")
@@ -218,6 +220,8 @@ func (r *DashboardRepository) TradeSummaryByKind(ctx context.Context, book Book,
 		FROM transactions t
 		JOIN assets a ON a.id = t.asset_id
 		LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
+		LEFT JOIN categories c ON c.id = t.category_id
+		LEFT JOIN categories p ON p.id = c.parent_id
 		CROSS JOIN (?) quote
 		LEFT JOIN LATERAL (
 			SELECT p.price FROM prices p
@@ -225,13 +229,20 @@ func (r *DashboardRepository) TradeSummaryByKind(ctx context.Context, book Book,
 			ORDER BY p.as_of DESC LIMIT 1
 		) price ON TRUE
 		WHERE t.deleted_at IS NULL
-		  AND t.transfer_pair_id IS NOT NULL
 		  AND a.kind <> 'fiat'
 		  AND t.transaction_date >= ? AND t.transaction_date < ?
 		  AND `+condition+`
+		  AND (
+		    t.transfer_pair_id IS NOT NULL
+		    OR (
+		      t.kind = ? AND t.amount > 0 AND t.transfer_pair_id IS NULL
+		      AND NOT (a.kind = 'crypto' AND UPPER(a.symbol) IN ('USDC', 'USDT'))
+		      AND (c.slug = ? OR p.slug = ?)
+		    )
+		  )
 		GROUP BY a.kind
 		ORDER BY gross_value DESC
-	`, reportCurrency(db, book), from, to, value).Scan(&rows).Error
+	`, reportCurrency(db, book), from, to, value, model.KindFlow, model.InvestmentBuysCategorySlug, model.InvestmentBuysCategorySlug).Scan(&rows).Error
 	return rows, err
 }
 

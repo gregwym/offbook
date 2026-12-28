@@ -553,6 +553,8 @@ func (s *DashboardService) portfolioSteps(run *portfolioRun, steps []step) {
 	out.NetDeposits.Total = end.deposits
 	for _, a := range run.result.activity {
 		switch {
+		case a.funded && a.NetDeposit.IsPositive():
+			out.NetDeposits.Deposits = out.NetDeposits.Deposits.Add(a.NetDeposit)
 		case a.Kind != ActivityDeposit && a.Kind != ActivityWithdrawal:
 			out.NetDeposits.Other = out.NetDeposits.Other.Add(a.NetDeposit)
 		case a.NetDeposit.IsPositive():
