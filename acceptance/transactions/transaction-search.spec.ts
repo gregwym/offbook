@@ -400,9 +400,9 @@ test.describe('transaction search reasons and selection scope', () => {
 
   test('follows the rendered title width and removes the repeated hit when the title fits', async ({ page }, testInfo) => {
     test.setTimeout(120_000)
-    const term = 'household account renewal'
-    const shortTitle = 'Monthly subscription for household account renewal'
-    const longTitle = `Example unusually long ordinary merchant title with many extra words before ${term}`
+    const term = 'renewal'
+    const shortTitle = 'Monthly subscription account notices renewal'
+    const longTitle = `Example unusually long ordinary merchant title with many extra words before ${term} near the end`
     await mockApp(page, [
       tx(9001, 'groceries monthly', { merchant_name: shortTitle, amount: '-25.44' }),
       tx(9002, 'groceries long', { merchant_name: longTitle, amount: '-35.00' }),
@@ -420,6 +420,7 @@ test.describe('transaction search reasons and selection scope', () => {
       const longRow = rowByAction(page, 'groceries long')
       const title = shortRow.locator('div.truncate.font-semibold')
       await expect(title).toHaveText(shortTitle)
+      await page.evaluate(() => document.fonts.ready)
       const layout = await title.evaluate((el) => ({
         fits: el.scrollWidth <= el.clientWidth + 1,
         clientWidth: el.clientWidth,
