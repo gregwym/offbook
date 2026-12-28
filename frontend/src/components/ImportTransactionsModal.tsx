@@ -145,6 +145,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const changeColumns = (apply: () => void) => {
     runSeq.current++
     apply()
+    // Activity choices belong to the old column mapping and must be rechecked.
+    setReview((r) => {
+      if (!r.activities) return r
+      const rest = { ...r }
+      delete rest.activities
+      return rest
+    })
     if (preview && mode === 'csv') setPreview(null)
     if (busy === 'preview') setBusy(false)
   }
@@ -198,6 +205,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       : { ...base, debit: mapping.debit, credit: mapping.credit }
   }
 
+  const compactReview = (): ImportReview | undefined => {
+    const next: ImportReview = {}
+    if (review.asset_kinds && Object.keys(review.asset_kinds).length) next.asset_kinds = review.asset_kinds
+    if (review.activities && Object.keys(review.activities).length) next.activities = review.activities
+    return Object.keys(next).length ? next : undefined
+  }
+
   const runCSV = async (commit: boolean, override?: Partial<ColumnMapping>, opts?: { localOnly?: boolean }): Promise<boolean> => {
     if (!file) return false
     const mapped = !!mapping.date && !!mapping.description &&
@@ -206,10 +220,12 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       setError('Map the date, amount and description columns first.')
       return false
     }
-    // Only the first Preview click consents to AI column help; a local-only
-    // preview, a manual preview, a sign flip and every save stay off AI.
+    // Only the first Preview click consents to AI help (columns and, when
+    // needed, transaction activity). Local-only, manual, flip signs,
+    // re-preview and commit requests never ask AI again.
     const askAI = !commit && !override && !opts?.localOnly && !headers && !preview &&
       !!extractionTarget && !!aiSettings
+    const carried = !commit && (!!preview || !!override) ? compactReview() : undefined
     const seq = ++runSeq.current
     setError(null)
     setBusy(commit ? 'commit' : 'preview')
@@ -218,12 +234,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         commit,
         review: commit && preview?.version
           ? { ...review, version: preview.version }
-          : override && review.asset_kinds && Object.keys(review.asset_kinds).length
-            ? { asset_kinds: review.asset_kinds }
-            : undefined,
+          : carried,
         mapping: commit ? preview?.mapping : override ?? requestMapping(),
         rowCategories: commit ? rowCategories : undefined,
         aiMapping: askAI,
+        aiActivity: askAI,
         configVersion: askAI ? aiSettings?.version : undefined,
       })
       if (seq !== runSeq.current) return false
@@ -232,9 +247,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         return true
       }
       show(null, result)
-      if (override && review.asset_kinds && Object.keys(review.asset_kinds).length) {
-        setReview({ asset_kinds: review.asset_kinds })
-      }
+      const nextReview: ImportReview = {}
+      if (carried?.asset_kinds) nextReview.asset_kinds = carried.asset_kinds
+      const activities = { ...(carried?.activities ?? {}), ...activitiesFromResult(result) }
+      if (Object.keys(activities).length) nextReview.activities = activities
+      if (Object.keys(nextReview).length) setReview(nextReview)
       setSamples(result.samples ?? [])
       setFlipSign(!!result.mapping?.flip_sign)
       return true
@@ -263,7 +280,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         setError(err.aiStatus === 'uncertain'
           ? "AI wasn't sure about every column. Check the first two rows and choose the remaining columns below."
           : err.aiStatus === 'unavailable' || err.aiStatus === 'target_changed'
-            ? "AI column help isn't available right now. Choose the columns below using the first two rows."
+            ? "AI help isn't available right now. Choose the columns below using the first two rows; uncertain activities can be chosen in the preview."
             : "Couldn't auto-detect columns — map them below.")
       } else {
         setError(csvErrMsg(err))
@@ -403,6 +420,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const chooseAssetType = (symbol: string, kind: string) => {
     if (!kind) return
     void revise({ ...review, asset_kinds: { ...review.asset_kinds, [symbol]: kind } })
+  }
+
+  const chooseActivity = (line: number, activity: string) => {
+    if (!activity) return
+    void revise({ ...review, activities: { ...(review.activities ?? {}), [line]: activity } })
   }
 
   const runCommitJob = async () => {
@@ -618,8 +640,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             originalURL={original.url}
             categories={categories}
             rowCategories={rowCategories}
+            activityReview={review.activities}
             disabled={working}
             onCardCategoryChange={chooseRowCategory}
+            onActivityChange={chooseActivity}
           />
           {mode === 'ai' && !preview.closing_balance &&
             ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
@@ -699,6 +723,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 }
 
 const PRIMARY = 'btn btn-primary'
+
+function activitiesFromResult(result: ImportResult): Record<number, string> {
+  const out: Record<number, string> = {}
+  for (const row of result.rows ?? []) {
+    if (row.activity_from_ai && row.activity) out[row.line] = row.activity
+  }
+  return out
+}
 
 function readCount({ total_rows, positions = [] }: ImportResult): string {
   const holdings = `${positions.length} holding${positions.length === 1 ? '' : 's'}`

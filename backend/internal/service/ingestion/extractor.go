@@ -35,6 +35,10 @@ type Document struct {
 	// CSV extractor (columns are auto-detected when it is zero). Other
 	// extractors ignore it.
 	CSVMapping ColumnMapping
+	// CSVActivities maps a source line to an activity the owner confirmed or
+	// the AI explained in the preview. Only the CSV extractor reads it, and it
+	// only names the activity; all values still come from the file.
+	CSVActivities map[int]string
 	// Prepared local facts (#960): set only for the duration of one extraction
 	// request. They come from bundled poppler tools, never from the model.
 	PDF           *PDFAnalysis
@@ -233,7 +237,7 @@ func (CSVExtractor) Extract(_ context.Context, doc Document) (*Extraction, error
 			return ext, err
 		}
 	}
-	res, err := Parse(bytes.NewReader(doc.Data), doc.CSVMapping)
+	res, err := ParseWithActivities(bytes.NewReader(doc.Data), doc.CSVMapping, doc.CSVActivities)
 	if err != nil {
 		return nil, err
 	}

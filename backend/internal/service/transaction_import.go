@@ -40,17 +40,23 @@ type ImportRowResult struct {
 	// recorded, this line included.
 	Together []int `json:"together,omitempty"`
 	// Restored: the matching entry was left out before and counts again.
-	Restored    bool             `json:"restored,omitempty"`
-	Symbol      string           `json:"symbol,omitempty"`
-	Activity    string           `json:"activity,omitempty"`
-	Cash        *decimal.Decimal `json:"cash,omitempty"`
-	Early       bool             `json:"early,omitempty"`
-	Line        int              `json:"line"`
-	Date        time.Time        `json:"date"`
-	Amount      decimal.Decimal  `json:"amount"`
-	Description string           `json:"description"`
-	Status      ImportRowStatus  `json:"status"`
-	Error       string           `json:"error,omitempty"`
+	Restored bool             `json:"restored,omitempty"`
+	Symbol   string           `json:"symbol,omitempty"`
+	Activity string           `json:"activity,omitempty"`
+	Cash     *decimal.Decimal `json:"cash,omitempty"`
+	// NeedsActivity marks a row whose values are readable but whose activity
+	// still has to be chosen in the preview before it can be imported.
+	NeedsActivity bool `json:"needs_activity,omitempty"`
+	// ActivityFromAI marks an activity the AI explanation chose for this row,
+	// so the preview can replay that decision on commit without another call.
+	ActivityFromAI bool            `json:"activity_from_ai,omitempty"`
+	Early          bool            `json:"early,omitempty"`
+	Line           int             `json:"line"`
+	Date           time.Time       `json:"date"`
+	Amount         decimal.Decimal `json:"amount"`
+	Description    string          `json:"description"`
+	Status         ImportRowStatus `json:"status"`
+	Error          string          `json:"error,omitempty"`
 	// Currency is set when the row is booked in money other than the account's.
 	Currency string `json:"currency,omitempty"`
 	// Confidence is the extractor's certainty (0–1) for this row. NeedsReview is
@@ -387,7 +393,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines}
+		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: row.Err != "" && row.ActivityUnresolved}
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
 		}
@@ -749,6 +755,7 @@ replan:
 	r.receipt.Review = opt
 	r.receipt.Review.Symbols = nil    // the source records name the asset
 	r.receipt.Review.AssetKinds = nil // the source records name the asset kind
+	r.receipt.Review.Activities = nil // the source records carry the parsed row
 	if period != nil && period.proven {
 		r.receipt.Covers = period
 	}

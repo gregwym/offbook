@@ -163,9 +163,14 @@ export async function importTransactions(
     mapping?: Partial<ColumnMapping>
     rowCategories?: ImportRowCategories
     // aiMapping is set only on the first preview click, which is the owner's
-    // consent to send the headings and first two redacted rows to the AI target
-    // if local column detection fails. Commits and manual previews never set it.
+    // consent to send headings and redacted rows to the AI target if local
+    // column detection fails. Commits, manual previews and re-previews never
+    // set it or aiActivity.
     aiMapping?: boolean
+    // aiActivity expands the same Preview consent to explaining uncertain
+    // transaction activities from mapped redacted fields (including rows after
+    // the first two). Old clients omit it, keeping their two-row scope.
+    aiActivity?: boolean
     configVersion?: string
   } = {},
 ): Promise<ImportResult> {
@@ -190,6 +195,7 @@ export async function importTransactions(
   if (opts.aiMapping) {
     form.append('ai_mapping', 'true')
     form.append('consent', 'true')
+    if (opts.aiActivity) form.append('ai_activity', 'true')
     if (opts.configVersion) form.append('config_version', opts.configVersion)
   }
 

@@ -152,6 +152,16 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			continue
 		}
 		line, _ := cr.FieldPos(0)
+		// A dated column outside the known as-of or lot-symbol positions marks a
+		// transaction export with unfamiliar headings, not a holdings snapshot.
+		for j, value := range fields {
+			if j == c.asOf || j == c.symbol || strings.TrimSpace(value) == "" {
+				continue
+			}
+			if looksLikeDateValue(strings.TrimSpace(value)) {
+				return nil, false, nil
+			}
+		}
 		symbol := strings.TrimRight(field(fields, c.symbol), "*")
 		units, price, value := figure(field(fields, c.units)), figure(field(fields, c.price)), figure(field(fields, c.value))
 		name, kind := field(fields, c.name), field(fields, c.kind)

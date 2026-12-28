@@ -163,8 +163,8 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			}
 		}
 	} else if cashColumn(amount) {
-		values, ok := decimalColumn(records, amount)
-		if ok && !slices.ContainsFunc(values, decimal.Decimal.IsZero) && reconciles(values, accepted.FlipSign) {
+		values, ok := decimalColumnAllowBlank(records, amount)
+		if ok && reconciles(values, accepted.FlipSign) {
 			accepted.Amount = header[amount]
 			moneyAccepted = true
 		}
@@ -195,7 +195,8 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		}
 	}
 
-	if accepted.HasColumns() {
+	hasMoney := accepted.Amount != "" || accepted.Debit != "" || accepted.Credit != ""
+	if accepted.HasColumns() && hasMoney {
 		res, err := parseTableWith(table, accepted, false)
 		if err == nil && res != nil && parsedCleanly(res.Rows) {
 			return &SuggestedMapping{Mapping: res.Mapping, Result: res, Samples: res.Samples}, nil
@@ -250,6 +251,30 @@ func decimalColumn(records []csvRecord, col int) ([]decimal.Decimal, bool) {
 		out[i] = d
 	}
 	return out, true
+}
+
+// decimalColumnAllowBlank parses a money column that may be empty on a
+// non-cash row (for example a share transfer with no cash movement). Every
+// non-empty cell must be numeric and at least one amount must be present.
+func decimalColumnAllowBlank(records []csvRecord, col int) ([]decimal.Decimal, bool) {
+	if col < 0 || len(records) == 0 {
+		return nil, false
+	}
+	out := make([]decimal.Decimal, len(records))
+	seen := false
+	for i, r := range records {
+		v := field(r.fields, col)
+		if v == "" {
+			continue
+		}
+		d, err := parseAmount(v)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = d
+		seen = true
+	}
+	return out, seen
 }
 
 // signedSplitColumn combines separate money-out and money-in columns the same
@@ -369,21 +394,24 @@ func dateOrderAmbiguous(records []csvRecord, col int, format string) bool {
 	return true
 }
 
-// parsedCleanly reports whether a full-file parse produced rows and every
-// readable data record satisfied the existing validators. Malformed CSV lines
-// stay skipped error rows, as they do on the local path.
+// parsedCleanly reports whether a full-file parse produced readable rows and
+// every readable data record proved the column mapping. A row whose activity
+// meaning is still unclear keeps the date/amount mapping trusted; the activity
+// is settled later by AI explanation or an inline choice, so it must not wipe
+// the amount column. Malformed CSV lines stay skipped error rows, as on the
+// local path.
 func parsedCleanly(rows []ParsedRow) bool {
-	valid := 0
+	readable := 0
 	for _, row := range rows {
-		if row.Err == "" {
-			valid++
+		if row.Err == "" || row.ActivityUnresolved {
+			readable++
 			continue
 		}
 		if !strings.HasPrefix(row.Err, "malformed row:") {
 			return false
 		}
 	}
-	return valid > 0
+	return readable > 0
 }
 
 // partialSuggestion names what is still missing from the trusted part, in the

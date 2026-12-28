@@ -42,6 +42,10 @@ type ImportReview struct {
 	// AssetKinds maps a symbol whose asset kind neither the file nor an existing
 	// asset settled to the kind the owner confirmed in the preview.
 	AssetKinds map[string]string `json:"asset_kinds,omitempty"`
+	// Activities maps a source line to the transaction activity explained by
+	// AI or chosen by the owner in the preview. It only names the meaning; the
+	// original date, amounts, quantities and symbols still come from the file.
+	Activities map[int]string `json:"activities,omitempty"`
 }
 
 func (s TransactionService) Reviewing(r ImportReview) *TransactionService {

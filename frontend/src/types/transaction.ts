@@ -136,6 +136,10 @@ export type ImportReview = {
   // New symbol whose kind the file and existing assets did not settle ->
   // asset type confirmed in the preview.
   asset_kinds?: Record<string, string>
+  // Source line -> transaction activity explained by AI or chosen in the
+  // preview. Original dates, amounts, quantities and symbols still come from
+  // the uploaded file and are re-validated by the backend.
+  activities?: Record<number, string>
 }
 
 export type Candidate = {
@@ -197,6 +201,12 @@ export type ImportRowResult = {
   // The matching entry was left out before and counts again.
   restored?: boolean
   symbol?: string
+  // The values are readable, but this row's activity still needs a choice in
+  // the preview before it can be imported.
+  needs_activity?: boolean
+  // This row's activity came from AI explanation and must be carried into
+  // re-preview and commit without asking the model again.
+  activity_from_ai?: boolean
   // Set when a cash row is booked in money other than the account's.
   currency?: string
   cash?: string
