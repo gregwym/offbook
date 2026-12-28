@@ -172,7 +172,7 @@ func (r *positionRepo) Upsert(ctx context.Context, p *model.Position) error {
 }
 
 // HeldAsset is an asset in the ledger, with the days of its first and last
-// entry, counted from openingDaysSQL. Held is false once everyone sold all of it.
+// entry, counted from ledgerDaySQL. Held is false once everyone sold all of it.
 type HeldAsset struct {
 	AssetID       int64
 	PlaidSecurity bool
@@ -196,7 +196,7 @@ func (r *positionRepo) HeldAssets(ctx context.Context, accounts ...AccountSet) (
 		r.db.Table("transactions t").
 			Select(`COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id, MIN(`+ledgerDaySQL+`) AS first, MAX(t.transaction_date) AS last, SUM(t.amount) <> 0 AS held,
 				bool_or(t.source='plaid' AND t.kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=t.id AND s.current AND s.outcome='booked')) AS plaid_security`).
-			Joins(openingDaysJoin).
+			Joins(ledgerDaysJoin).
 			Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = t.account_id AND m.asset_id = t.asset_id").
 			Where("t.deleted_at IS NULL").Where(in).Group("t.user_id, COALESCE(m.chosen_asset_id, t.asset_id)"),
 	).Scan(&rows).Error

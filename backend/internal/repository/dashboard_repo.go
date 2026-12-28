@@ -319,7 +319,8 @@ func (h Holding) VestingPartial() bool {
 // (ADR-0017), whatever date it was written on. Months before a statement or a
 // connection therefore include the starting balance (#528). Before the first
 // row the history is unknown and nothing is returned (#680). See openingDaysSQL
-// for the day a holding found on a connection counts from.
+// for the day a holding found on a connection counts from, and splitDaysSQL for
+// the day a stock split does.
 func (r *DashboardRepository) HoldingsAt(ctx context.Context, accounts AccountSet, at time.Time) ([]Holding, error) {
 	days, err := r.HoldingsOn(ctx, accounts, []time.Time{at})
 	if err != nil {
@@ -412,8 +413,8 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 	err := r.db.WithContext(ctx).Raw(`
 		WITH balances AS (
 			SELECT day, t.user_id, t.account_id, t.asset_id,
-			       SUM(t.amount) FILTER (WHERE t.kind = ? OR t.transaction_date <= day) AS quantity
-			FROM transactions t `+openingDaysJoin+`, unnest(string_to_array(?, ',')::date[]) AS day
+			       SUM(t.amount) FILTER (WHERE t.kind = ? OR `+ledgerDaySQL+` <= day) AS quantity
+			FROM transactions t `+ledgerDaysJoin+`, unnest(string_to_array(?, ',')::date[]) AS day
 			WHERE t.deleted_at IS NULL AND `+condition+`
 			GROUP BY day, t.user_id, t.account_id, t.asset_id
 			HAVING MIN(`+ledgerDaySQL+`) <= day
@@ -565,7 +566,7 @@ func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, ag
 	condition, value := book.Flows.where("t.user_id", "t.account_id")
 	var date sql.NullTime
 	err := r.db.WithContext(ctx).Raw(
-		`SELECT `+aggregate+` FROM transactions t `+openingDaysJoin+` WHERE t.deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
+		`SELECT `+aggregate+` FROM transactions t `+ledgerDaysJoin+` WHERE t.deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
 	if err != nil || !date.Valid {
 		return nil, err
 	}

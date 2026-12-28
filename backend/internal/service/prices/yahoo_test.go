@@ -101,7 +101,7 @@ func TestYahoo_Closes(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	y := NewYahoo().WithBaseURL(srv.URL).WithPause(0)
-	closes, err := y.Closes(t.Context(), equityAsset(1, "NVDA"), time.Unix(1717200000, 0), time.Unix(at(7, 1), 0))
+	closes, splits, err := y.Closes(t.Context(), equityAsset(1, "NVDA"), time.Unix(1717200000, 0), time.Unix(at(7, 1), 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,10 @@ func TestYahoo_Closes(t *testing.T) {
 	if want := []string{"2024-06-07 1208.88", "2024-06-10 121.79", "2024-06-12 120.91"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	if closes, err := y.Closes(t.Context(), equityAsset(1, "GONE"), time.Unix(1717200000, 0), time.Unix(at(7, 1), 0)); err != nil || closes != nil {
+	if want := []time.Time{time.Date(2024, 6, 10, 0, 0, 0, 0, time.UTC)}; !slices.Equal(splits, want) {
+		t.Errorf("splits %v, want %v", splits, want)
+	}
+	if closes, _, err := y.Closes(t.Context(), equityAsset(1, "GONE"), time.Unix(1717200000, 0), time.Unix(at(7, 1), 0)); err != nil || closes != nil {
 		t.Errorf("unknown symbol: %v, %v", closes, err)
 	}
 }

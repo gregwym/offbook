@@ -62,20 +62,24 @@ func (y *Yahoo) fetchOne(ctx context.Context, symbol string) (Quote, bool, error
 
 // Closes returns prices as they were traded. Yahoo restates every past close
 // after a split, while the ledger keeps the shares held at the time.
-func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, error) {
+func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, []time.Time, error) {
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	case <-time.After(y.pause):
 	}
 	// The range ends now, not at until: a later split restated these closes too.
 	c, err := y.chart(ctx, a.Symbol, fmt.Sprintf("period1=%d&period2=%d&events=split", from.Unix(), time.Now().Unix()))
 	if c == nil || len(c.Indicators.Quote) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
 	closes := c.Indicators.Quote[0].Close
 	if len(closes) != len(c.Timestamp) {
-		return nil, errors.New("yahoo: closes and days do not match")
+		return nil, nil, errors.New("yahoo: closes and days do not match")
+	}
+	var splits []time.Time
+	for _, split := range c.Events.Splits {
+		splits = append(splits, time.Unix(split.Date, 0).UTC().Truncate(day))
 	}
 	out := make([]Close, 0, len(closes))
 	for i, at := range c.Timestamp {
@@ -96,7 +100,7 @@ func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time
 		}
 		out = append(out, Close{Day: time.Unix(at, 0).UTC().Truncate(day), Price: price.Round(places)})
 	}
-	return out, nil
+	return out, splits, nil
 }
 
 type yahooChart struct {

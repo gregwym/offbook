@@ -15,8 +15,9 @@ type PortfolioEntry struct {
 	ID        int64
 	AccountID int64
 	AssetID   int64
-	// Day is the day the row counts from (openingDaysSQL). An opening counts
-	// from the first row of its asset, whatever date it was written on.
+	// Day is the day the row counts from (ledgerDaySQL). An opening counts from
+	// the first row of its asset, whatever date it was written on, and a split
+	// from the day it took effect in the market.
 	Day    time.Time
 	Kind   string
 	Amount decimal.Decimal
@@ -36,11 +37,11 @@ func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts Acc
 		SELECT * FROM (
 			SELECT t.id, t.account_id, COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id,
 			       CASE WHEN t.kind = ? THEN MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, t.asset_id)
-			            ELSE t.transaction_date END AS day,
+			            ELSE `+ledgerDaySQL+` END AS day,
 			       t.kind, t.amount, COALESCE(c.slug, '') AS slug, COALESCE(parent.slug, '') AS parent_slug,
 			       t.transfer_pair_id AS pair_id,
 			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label
-			FROM transactions t `+openingDaysJoin+`
+			FROM transactions t `+ledgerDaysJoin+`
 			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 			LEFT JOIN categories c ON c.id = t.category_id
 			LEFT JOIN categories parent ON parent.id = c.parent_id
