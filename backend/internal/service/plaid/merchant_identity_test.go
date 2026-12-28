@@ -14,8 +14,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// The bank spells one merchant in several ways but gives it one ID. Its entries
-// get one name, and no entry is merged or loses a name the owner chose.
+// The bank spells one merchant in several ways, with different IDs or none. Its
+// entries get one name, and no entry is merged or loses a name the owner chose.
 func TestPlaidSync_OneNamePerMerchant(t *testing.T) {
 	g := openPlaidTestDB(t)
 	uid := seedPlaidTestUser(t, g)
@@ -44,14 +44,17 @@ func TestPlaidSync_OneNamePerMerchant(t *testing.T) {
 	ruled := record("grocer-ruled", 9, "Grocer!", "ent-grocer")
 	ruled["name"] = "GROCER 77"
 	added := []map[string]any{
-		// One merchant, two spellings; two equal purchases and a refund.
+		// One merchant, three spellings; two equal purchases and a refund.
 		record("cafe-1", 5, "Corner Cafe", "ent-cafe"),
 		record("cafe-2", 5, "Corner Cafe", "ent-cafe"),
-		record("cafe-3", 7, "Corner Cafe!", "ent-cafe"),
+		record("cafe-3", 7, "Corner Cafe!", "ent-cafe-other"),
 		record("cafe-refund", -7, "Corner Cafe!", "ent-cafe"),
 		record("cafe-4", 8, "Corner Cafe", "ent-cafe"),
-		// The same spelling without an ID proves nothing.
-		record("cafe-unknown", 5, "Corner Cafe!", nil),
+		record("cafe-spaces", 5, "CornerCafe", nil),
+		// A word more, or other letters in any script, is another name.
+		record("cafe-north", 5, "Corner Cafe North", "ent-cafe"),
+		record("tea-east", 5, "Tea 東", nil),
+		record("tea-west", 5, "Tea 西", nil),
 		// Two sellers behind one terminal.
 		record("seller-a", 5, "Seller A", "ent-a", platform("Pay Terminal", "payment_terminal", "VERY_HIGH")),
 		record("seller-b", 5, "Seller B", "ent-b", platform("Seller B", "merchant", "HIGH"), platform("Pay Terminal", "payment_terminal", "HIGH")),
@@ -112,7 +115,8 @@ func TestPlaidSync_OneNamePerMerchant(t *testing.T) {
 
 	want := map[string]shown{
 		"cafe-1": {merchant: "Corner Cafe"}, "cafe-2": {merchant: "Corner Cafe"}, "cafe-3": {merchant: "Corner Cafe"},
-		"cafe-refund": {merchant: "Corner Cafe"}, "cafe-4": {merchant: "Corner Cafe"}, "cafe-unknown": {merchant: "Corner Cafe!"},
+		"cafe-refund": {merchant: "Corner Cafe"}, "cafe-4": {merchant: "Corner Cafe"}, "cafe-spaces": {merchant: "Corner Cafe"},
+		"cafe-north": {merchant: "Corner Cafe North"}, "tea-east": {merchant: "Tea 東"}, "tea-west": {merchant: "Tea 西"},
 		"seller-a": {"Seller A", "Pay Terminal"}, "seller-b": {"Seller B", "Pay Terminal"},
 		"seller-guess": {merchant: "Seller C"}, "app-itself": {merchant: "Pay App"},
 		"grocer-1": {merchant: "Grocer"}, "grocer-ruled": {merchant: "GROCER"},
@@ -129,7 +133,7 @@ func TestPlaidSync_OneNamePerMerchant(t *testing.T) {
 		t.Fatal(err)
 	}
 	added = nil
-	modified = []map[string]any{record("cafe-3", 7.5, "Corner Cafe!", "ent-cafe")}
+	modified = []map[string]any{record("cafe-3", 7.5, "Corner Cafe!", "ent-cafe-other")}
 	want["cafe-1"] = shown{merchant: "Corner Cafe!"}
 	check("update", want)
 
