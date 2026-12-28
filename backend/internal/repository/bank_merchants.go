@@ -8,32 +8,25 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
-// bankMerchantSQL reads, for each cash flow that a bank record made, which
-// merchant the latest record names. The bank gives a merchant one stable ID,
-// but can spell its name in more than one way.
-const bankMerchantSQL = `
- SELECT DISTINCT ON (s.transaction_id) s.transaction_id, t.transaction_date,
-   s.payload::jsonb->>'merchant_entity_id' AS entity, NULLIF(s.payload::jsonb->>'merchant_name', '') AS name
- FROM source_records s JOIN transactions t ON t.id=s.transaction_id AND t.user_id=s.user_id
- WHERE s.user_id=@uid AND t.deleted_at IS NULL AND t.kind='flow'
-   AND s.source='plaid' AND s.product='bank' AND s.outcome='booked' AND s.event<>'removed' AND s.payload<>''
- ORDER BY s.transaction_id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`
-
-// AlignBankMerchants gives the entries of one merchant one name: the spelling
-// that the bank uses most, or the later one of two. It replaces only a name
-// that the bank gave this merchant. A name typed by hand and a name that a rule
-// writes stay. Without a merchant ID nothing is assumed. It returns how many
-// entries changed. Running it again changes nothing.
+// AlignBankMerchants gives the bank entries of one merchant one name when the
+// spellings differ only in case, spaces and punctuation: the spelling used
+// most, or the later one of two. The bank's own merchant ID is not used,
+// because it can differ between such spellings. A name typed by hand and a name
+// that a rule writes stay. It returns how many entries changed. Running it
+// again changes nothing.
 func AlignBankMerchants(ctx context.Context, db *gorm.DB, uid int64) (int64, error) {
 	res := db.WithContext(ctx).Exec(`
- WITH named AS (`+bankMerchantSQL+`),
+ WITH named AS (
+   SELECT t.id, t.transaction_date, t.merchant_name AS name, LOWER(REGEXP_REPLACE(t.merchant_name, '[[:space:][:punct:]]', '', 'g')) AS key
+   FROM transactions t
+   WHERE t.user_id=@uid AND t.deleted_at IS NULL AND t.kind='flow' AND t.source='plaid' AND t.merchant_edited_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM categorization_rules r WHERE r.user_id=@uid AND r.is_active AND r.rename_merchant=t.merchant_name)),
  spelled AS (
-   SELECT entity, name, FIRST_VALUE(name) OVER (PARTITION BY entity ORDER BY COUNT(*) DESC, MAX(transaction_date) DESC, name) AS best
-   FROM named WHERE entity<>'' AND name IS NOT NULL GROUP BY entity, name)
+   SELECT key, name, FIRST_VALUE(name) OVER (PARTITION BY key ORDER BY COUNT(*) DESC, MAX(transaction_date) DESC, name) AS best
+   FROM named WHERE key<>'' GROUP BY key, name)
  UPDATE transactions t SET merchant_name=spelled.best, updated_at=NOW()
- FROM named JOIN spelled ON spelled.entity=named.entity AND spelled.name<>spelled.best
- WHERE t.id=named.transaction_id AND t.user_id=@uid AND t.merchant_edited_at IS NULL AND t.merchant_name=spelled.name
-   AND NOT EXISTS (SELECT 1 FROM categorization_rules r WHERE r.user_id=@uid AND r.is_active AND r.rename_merchant=t.merchant_name)`,
+ FROM named JOIN spelled ON spelled.name=named.name AND spelled.name<>spelled.best
+ WHERE t.id=named.id`,
 		map[string]any{"uid": uid})
 	return res.RowsAffected, res.Error
 }
