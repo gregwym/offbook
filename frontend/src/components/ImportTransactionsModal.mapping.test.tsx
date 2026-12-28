@@ -146,6 +146,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     })
     expect(seen[1].ai_mapping).toBeUndefined()
     expect(await screen.findByText('2 new')).toBeInTheDocument()
+    // The locally mapped preview uses each trade's signed cash for the totals.
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
     // The mapper and samples stay available to change a choice and preview again.
     expect(screen.getByText('Map your columns')).toBeVisible()
     expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
@@ -393,6 +395,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     await screen.findByText(/headers and redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('1 need activity')).toBeInTheDocument()
+    // Pending and new cash rows follow the preview's own signed amounts.
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $5.00 (1) · Money out $0.00 (0)')
     // The pending row keeps its original description and printed values so the
     // owner can judge the activity without opening the CSV again.
     const pendingRow = screen.getByText('Dividend reinvestment').closest('tr')!
@@ -411,6 +415,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[1].ai_activity).toBeUndefined()
     expect(JSON.parse(seen[1].review)).toEqual({ activities: { '2': 'buy' } })
     expect(await screen.findByText('2 new')).toBeInTheDocument()
+    // The new trade's signed cash is counted once next to the cash dividend.
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $5.00 (1) · Money out $20.00 (1)')
 
     // The chosen row stays editable; changing it re-previews only that choice.
     const editable = screen.getByLabelText('Activity for line 2') as HTMLSelectElement
@@ -656,5 +662,154 @@ describe('CSV new symbol asset type confirmation', () => {
     pickFile(container, 'Date,Description,Amount\n', 'other.csv')
     expect(screen.queryByRole('region', { name: 'Asset type for new symbols' })).not.toBeInTheDocument()
     expect(screen.queryByText('2 new')).not.toBeInTheDocument()
+  })
+})
+
+describe('CSV notice stays one sentence with expandable details (batch 4)', () => {
+  it('shows one sentence with model, host and notes in a closed disclosure, and returns to the PDF notice for a PDF', async () => {
+    const { container } = renderModal()
+    // Before choosing a file, the File hint still covers CSV, PDF and photos.
+    expect(await screen.findByText(/A CSV can list transactions or holdings/)).toBeInTheDocument()
+    pickFile(container)
+
+    const notice = await screen.findByRole('region', { name: /column help/i })
+    const sentence = within(notice).getByText(/If needed, Preview sends headers and redacted transaction details/i)
+    expect(sentence).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and trades.')
+    // Model, host and notes are folded away behind the disclosure summary.
+    const details = notice.querySelector('details')!
+    expect(details).not.toHaveAttribute('open')
+    const summary = within(notice).getByText('Model, host and privacy notes')
+    expect(summary.tagName).toBe('SUMMARY')
+    expect(details).toHaveTextContent('gpt-6-luna')
+    expect(details).toHaveTextContent('api.openai.com')
+    expect(details).toHaveTextContent(/identifying values are removed before sending/i)
+    expect(details).toHaveTextContent(/Clicking Preview is your consent for this file/i)
+    expect(details).toHaveTextContent(/nothing is posted to your ledger/i)
+    expect(details).toHaveTextContent(/Use Map columns locally to keep the file from going to AI/i)
+    // With a CSV chosen no PDF or photo wording remains anywhere in the modal.
+    expect(screen.queryByText(/PDF|photo/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Map columns locally' })).toBeInTheDocument()
+
+    // Choosing a PDF brings back its own destination notice and File hint.
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['%PDF-1.4'], 'statement.pdf', { type: 'application/pdf' })] },
+    })
+    expect(await screen.findByRole('region', { name: 'Destination and document scope' })).toHaveTextContent(/original PDF will be sent to api\.openai\.com/i)
+    expect(screen.getByText('PDF and photos leave this app only after your explicit click below.')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: /column help/i })).not.toBeInTheDocument()
+
+    // Choosing another CSV restores the single sentence, collapsed again.
+    pickFile(container, 'Date,Description,Amount\n', 'bank.csv')
+    const csvAgain = await screen.findByRole('region', { name: /column help/i })
+    expect(csvAgain).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and trades.')
+    expect(csvAgain.querySelector('details')).not.toHaveAttribute('open')
+    expect(screen.queryByText(/original PDF will be sent/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('PDF and photos leave this app only after your explicit click below.')).not.toBeInTheDocument()
+  })
+
+  it('collapses the details again on a newly chosen CSV and keeps PDF wording out of the mapping stage', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData(), { status: 400 })))
+    const { container } = renderModal()
+    pickFile(container)
+    const notice = await screen.findByRole('region', { name: /column help/i })
+    ;(notice.querySelector('details') as HTMLDetailsElement).open = true
+    pickFile(container, 'When,Memo,Amount\n', 'bank.csv')
+    const fresh = await screen.findByRole('region', { name: /column help/i })
+    expect(fresh.querySelector('details')).not.toHaveAttribute('open')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Map columns locally' }))
+    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.queryByText(/PDF|photo/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/gpt-6-luna|api\.openai\.com/)).not.toBeInTheDocument()
+  })
+})
+
+describe('CSV preview money in and out totals use effective signed cash (batch 4)', () => {
+  const sellBuyRows = [
+    { line: 4, date: '2026-12-15T00:00:00Z', amount: '2', cash: '-81', description: 'Buy Example, Inc.', symbol: 'ABC', activity: 'buy', status: 'new', confidence: 1, needs_review: false },
+    { line: 5, date: '2026-12-17T00:00:00Z', amount: '-1', cash: '43', description: 'Sell Example', symbol: 'ABC', activity: 'sell', status: 'new', confidence: 1, needs_review: false },
+  ]
+  const dividendRows = [
+    { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.375', cash: '-30.00', description: 'Example Growth ETF DIVIDEND REINVESTMENT', symbol: 'XYZ', activity: 'buy', status: 'new', activity_from_ai: true, confidence: 1, needs_review: false },
+    { line: 3, date: '2026-11-23T00:00:00Z', amount: '30.08', description: 'Example Growth ETF DIVIDEND (XYZ)', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
+  ]
+
+  it('counts each trade row’s signed cash, not its units, and leaves the detail values as printed', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: sellBuyRows }) })))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
+    const buyRow = screen.getByText('Buy Example, Inc.').closest('tr')!
+    expect(buyRow).toHaveTextContent('2 ABC')
+    expect(buyRow).toHaveTextContent('-81 USD')
+    const sellRow = screen.getByText('Sell Example').closest('tr')!
+    expect(sellRow).toHaveTextContent('-1 ABC')
+    expect(sellRow).toHaveTextContent('43 USD')
+  })
+
+  it('counts a reinvested dividend’s cash leg and the separate cash dividend once each', async () => {
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: dividendRows, total_rows: 2 }) })))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('2 new')).toBeInTheDocument()
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $30.08 (1) · Money out $30.00 (1)')
+  })
+
+  it('leaves stock-only transfers, duplicates, skipped and pending rows out while keeping ordinary cash rows', async () => {
+    const rows = [
+      { line: 2, date: '2026-12-01T00:00:00Z', amount: '100.00', description: 'Salary', status: 'new', confidence: 1, needs_review: false },
+      { line: 3, date: '2026-12-02T00:00:00Z', amount: '-40.00', description: 'Rent', status: 'new', confidence: 1, needs_review: false },
+      { line: 4, date: '2026-12-03T00:00:00Z', amount: '5', description: 'Transfer in', symbol: 'ABC', activity: 'transfer', status: 'new', confidence: 1, needs_review: false },
+      { line: 5, date: '2026-12-04T00:00:00Z', amount: '0.1', description: 'Reward', symbol: 'ABC', activity: 'reward', status: 'new', confidence: 1, needs_review: false },
+      { line: 6, date: '2026-12-05T00:00:00Z', amount: '2', cash: '-81', description: 'Duplicate trade', symbol: 'ABC', activity: 'buy', status: 'duplicate', confidence: 1, needs_review: false },
+      { line: 7, date: '2026-12-06T00:00:00Z', amount: '3', cash: '-99', description: 'Skipped trade', symbol: 'ABC', activity: 'buy', status: 'error', error: 'Check signed trade units and cash', confidence: 1, needs_review: false },
+      { line: 8, date: '2026-12-07T00:00:00Z', amount: '0.375', original_amount: '-55', description: 'Pending trade', symbol: 'ABC', activity: '', status: 'error', needs_activity: true, confidence: 1, needs_review: false },
+    ]
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({
+      rows, total_rows: 7, new_count: 4, duplicate_count: 1, error_count: 2,
+    }) })))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText('4 new')).toBeInTheDocument()
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $100.00 (1) · Money out $40.00 (1)')
+  })
+
+  it('recounts from the latest preview after choosing an asset type, without adding the trades twice', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string> }
+      const kind = review.asset_kinds?.ABC
+      return HttpResponse.json({ data: previewData({
+        version: kind ? `preview-${kind}` : 'preview-pending',
+        rows: sellBuyRows,
+        asset_types: [{ symbol: 'ABC', ...(kind ? { kind } : {}) }],
+      }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByRole('region', { name: 'Asset type for new symbols' })).toBeVisible()
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
+
+    fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'equity' } })
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1].ai_mapping).toBeUndefined()
+    await waitFor(() => expect(screen.getByLabelText('Asset type for ABC')).toHaveValue('equity'))
+    expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
+
+    // A newly chosen file never keeps the previous preview's totals.
+    pickFile(container, 'Date,Description,Amount\n', 'other.csv')
+    expect(screen.queryByText(/Money in/)).not.toBeInTheDocument()
   })
 })

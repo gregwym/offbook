@@ -482,6 +482,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     runSeq.current++
     onClose()
   }
+  // A CSV keeps the File field free of PDF/photo wording; once picked, the CSV
+  // notice is the only pre-Preview message. PDF and photos keep their hint.
+  const fileHint = !file
+    ? 'A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.'
+    : mode === 'ai'
+      ? 'PDF and photos leave this app only after your explicit click below.'
+      : null
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) &&
@@ -553,18 +560,28 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
           <Field
             label="File"
-            after={
+            after={fileHint && (
               <p id="import-file-hint" className="mt-1 text-xs text-sub">
-                A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.
+                {fileHint}
               </p>
-            }
+            )}
           >
-            <FileChooser file={file} disabled={!accountID || working} onChoose={startOver} />
+            <FileChooser
+              file={file}
+              disabled={!accountID || working}
+              describedBy={fileHint ? 'import-file-hint' : undefined}
+              onChoose={startOver}
+            />
           </Field>
         </>}
 
         {mode === 'csv' && !preview && file && !duplicate && !headers && (
-          <CsvColumnHelp target={extractionTarget} settings={aiSettings} loading={aiSettingsLoading} />
+          <CsvColumnHelp
+            key={`${file.name}:${file.size}:${file.lastModified}`}
+            target={extractionTarget}
+            settings={aiSettings}
+            loading={aiSettingsLoading}
+          />
         )}
         {mode === 'ai' && !preview && file && !duplicate && (
           <SendDestination

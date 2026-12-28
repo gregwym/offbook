@@ -3,9 +3,10 @@ import { useEffect, useRef } from 'react'
 // FileChooser is the browser's own file box, kept to the file the form has. It
 // also shows a file that was handed over from an earlier try, and it reports
 // the same file when that is chosen again.
-export function FileChooser({ file, disabled, onChoose }: {
+export function FileChooser({ file, disabled, describedBy, onChoose }: {
   file: File | null
   disabled: boolean
+  describedBy?: string
   onChoose: (file: File | null) => void
 }) {
   const ref = useRef<HTMLInputElement>(null)
@@ -32,7 +33,7 @@ export function FileChooser({ file, disabled, onChoose }: {
     <input
       ref={ref}
       type="file"
-      aria-describedby="import-file-hint"
+      aria-describedby={describedBy}
       disabled={disabled}
       accept=".csv,text/csv,application/pdf,image/png,image/jpeg,image/gif,image/webp"
       className="block w-full cursor-pointer rounded-xl border border-dashed border-stroke bg-canvas px-4 py-5 text-sm text-body file:mr-3 file:rounded-md file:border-0 file:bg-tint file:px-3 file:py-2 file:font-semibold file:text-accent hover:border-accent disabled:cursor-default disabled:opacity-50 disabled:hover:border-stroke"
