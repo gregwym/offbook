@@ -17,11 +17,11 @@ test.describe('Sankey category groups in cash flow', () => {
     const incomeParent = 'Income'
     const salary = `Salary & Wages ${token}`
     const freelance = `Freelance & Side Projects ${token}`
-    const spendingParent = `Food & Dining & Household Essentials ${token}`
-    const groceries = `Groceries & Market Runs ${token}`
-    const restaurants = `Restaurants & Takeaway Evenings ${token}`
-    const extras = `Shopping & Home Furnishings ${token}`
-    const bills = `Utilities & Monthly Bills ${token}`
+    const spendingParent = `Household Kitchen & Pantry Essentials ${token}`
+    const groceries = `Market Runs & Fresh Produce ${token}`
+    const restaurants = `Evening Takeaways & Noodles ${token}`
+    const extras = `Home Furnishings & Extras ${token}`
+    const bills = `Monthly Household Bills ${token}`
     const category = async (name: string, parent?: number) =>
       (await call(cookie, 'POST', '/categories', { name, parent_id: parent ?? null })).data.id as number
     const all = (await call(cookie, 'GET', '/categories')).data as Array<{ id: number; slug: string }>
