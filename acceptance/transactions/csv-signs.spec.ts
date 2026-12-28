@@ -99,8 +99,10 @@ test.describe('CSV amount signs', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
     await page.getByRole('button', { name: 'Preview' }).click()
-    await expect(page.getByText('“Out” as money out and “In” as money in')).toBeVisible()
     await expect(page.getByText('Money in $2,100.00 (1) · Money out $18.40 (1)')).toBeVisible()
+    // How the columns were read waits in the fold at the end.
+    await page.getByText('Something read wrong?', { exact: true }).click()
+    await expect(page.getByText('“Out” as money out and “In” as money in')).toBeVisible()
     await page.getByRole('button', { name: 'Import 2 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
     expect(await amounts(cookie, checking.data.id)).toEqual({ 'Sign Pharmacy': -18.4, 'Sign Payroll': 2100 })
@@ -110,7 +112,7 @@ test.describe('CSV amount signs', () => {
     await chooseStatement(page, 'visa.csv', visa)
     await page.getByRole('button', { name: 'Preview' }).click()
     await page.getByRole('checkbox', { name: 'Flip signs' }).check()
-    await expect(page.getByText('3 duplicate', { exact: true })).toBeVisible()
+    await expect(page.getByText('3 in your ledger already', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Import 0 new', exact: true })).toBeDisabled()
   })
 })

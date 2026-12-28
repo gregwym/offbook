@@ -302,9 +302,9 @@ describe('ImportTransactionsModal import history (#376)', () => {
     await read('right.pdf')
     expect(await screen.findByText('✓ The opening plus every change equals the closing: ACME 5 → 69, Cash 0 → 0.')).toBeVisible()
     expect(screen.getByText(/Can’t be checked, .*: Example Holdings\./)).toBeVisible()
-    expect(screen.queryByRole('checkbox', { name: /I verified the entire period/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /The file lists everything that happened in its period/ })).not.toBeInTheDocument()
     await read('blocked.pdf')
-    expect(await screen.findByRole('checkbox', { name: /I verified the entire period/ })).toBeVisible()
+    expect(await screen.findByRole('checkbox', { name: /The file lists everything that happened in its period/ })).toBeVisible()
     await read('wrong.pdf')
     expect(await screen.findByText(/a difference of 1\./)).toBeVisible()
     expect(screen.queryByText(/opening plus every change equals/)).not.toBeInTheDocument()
@@ -948,9 +948,9 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     fireEvent.change(await screen.findByLabelText('Handle line 3'), { target: { value: '19' } })
     await waitFor(() => expect(screen.getByLabelText('Handle line 3')).toHaveValue('19'))
     fireEvent.change(screen.getByLabelText('Adjustment #33'), { target: { value: 'related' } })
-    expect(await screen.findByText(/100 → 40/)).toBeVisible()
+    expect((await screen.findAllByText(/100 → 40/))[0]).toBeVisible()
     expect(saved).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm changes together' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ version: 'revised', matches: { 3: 19 }, related: [33] })))
   })
 
@@ -974,8 +974,8 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     const choice = await screen.findByLabelText('Handle lines 3, 4')
-    expect(screen.getAllByText('The bank may have recorded this already, so choose here.')).toHaveLength(1)
-    expect(choice).toHaveTextContent('Link #19 · plaid · Distribution · 20 shares on 2025-03-09')
+    expect(screen.getAllByText('Your ledger may have this already. Is it the same transaction?')).toHaveLength(1)
+    expect(choice).toHaveTextContent('Same as #19 · Your bank · Distribution · 20 shares on 2025-03-09')
     fireEvent.change(choice, { target: { value: '21' } })
     expect(await screen.findByText(/which the bank already recorded on/)).toHaveTextContent('These lines add up to 20 ACME, which the bank already recorded on Mar 11, 2025. The shares count once.')
     expect(asked).toHaveBeenLastCalledWith({ 3: 21, 4: 21 })
@@ -1007,7 +1007,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     expect(all).toBeChecked()
     expect(screen.getByRole('button', { name: 'Import 1 new, leave out 2' })).toBeEnabled()
     // Lines that found their entry ask for nothing.
-    expect(screen.queryByText('Check overlapping activity')).toBeNull()
+    expect(screen.queryByText('Already in your ledger?')).toBeNull()
     expect(screen.getByText('1 line is in your ledger already')).toBeVisible()
     const mystery = screen.getByRole('checkbox', { name: /Mystery.*No similar line/ })
     expect(mystery).not.toBeChecked()
@@ -1031,15 +1031,15 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
       return HttpResponse.json({ data: { source: 'csv', total_rows: 3, new_count: 2, duplicate_count: 0, version: 'v', mapping: {}, rows: [
         { date: '2026-03-01', line: 2, amount: '300', description: 'Deposit', status: 'new', early: true },
         { date: '2026-04-01', line: 3, amount: '200', description: 'Another deposit', status: 'new', early: true },
-        { date: '2026-05-10', line: 4, amount: '10', description: 'Same day', status: 'review', early: true, error: 'Check the matching entry or cutoff' },
+        { date: '2026-05-10', line: 4, amount: '10', description: 'Same day', status: 'review', early: true, same_day: true, error: 'Same-day coverage is unknown' },
       ] } })
     }))
     const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    const covered = (await screen.findByText('2 lines are part of the opening already')).closest('details')!
+    const covered = (await screen.findByText('2 lines fill in the past')).closest('details')!
     expect(covered).not.toHaveAttribute('open')
-    const asked = screen.getByText('Check overlapping activity').closest('div')!
+    const asked = screen.getByRole('region', { name: 'Already in your ledger?' })
     expect(within(asked).getByText(/Same day/)).toBeVisible()
     expect(within(asked).queryByText(/Deposit/i)).toBeNull()
     // One that the opening missed can still change the balance.

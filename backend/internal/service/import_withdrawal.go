@@ -258,7 +258,7 @@ func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]boo
 		if o.Kind != model.KindOpeningBalance {
 			continue
 		}
-		v := OpeningChange{Revision: revision(o), AssetID: o.AssetID}
+		v := OpeningChange{Revision: revision(o), AssetID: o.AssetID, Symbol: b.Symbols[o.AssetID]}
 		_, anchor, protected := b.opening(o.AssetID)
 		v.Start, v.Anchor = b.openedOn(o), anchor
 		changed := false

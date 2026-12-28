@@ -52,14 +52,16 @@ type ImportRowResult struct {
 	NeedsActivity bool `json:"needs_activity,omitempty"`
 	// ActivityFromAI marks an activity the AI explanation chose for this row,
 	// so the preview can replay that decision on commit without another call.
-	ActivityFromAI bool            `json:"activity_from_ai,omitempty"`
-	Early          bool            `json:"early,omitempty"`
-	Line           int             `json:"line"`
-	Date           time.Time       `json:"date"`
-	Amount         decimal.Decimal `json:"amount"`
-	Description    string          `json:"description"`
-	Status         ImportRowStatus `json:"status"`
-	Error          string          `json:"error,omitempty"`
+	ActivityFromAI bool `json:"activity_from_ai,omitempty"`
+	Early          bool `json:"early,omitempty"`
+	// SameDay: the bank reported a balance that day, before or after this line.
+	SameDay     bool            `json:"same_day,omitempty"`
+	Line        int             `json:"line"`
+	Date        time.Time       `json:"date"`
+	Amount      decimal.Decimal `json:"amount"`
+	Description string          `json:"description"`
+	Status      ImportRowStatus `json:"status"`
+	Error       string          `json:"error,omitempty"`
 	// Currency is set when the row is booked in money other than the account's.
 	Currency string `json:"currency,omitempty"`
 	// Confidence is the extractor's certainty (0–1) for this row. NeedsReview is
@@ -130,9 +132,12 @@ type ImportResult struct {
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
-	Balance             *BalanceChange `json:"balance,omitempty"`
-	PositionsReconciled int            `json:"positions_reconciled,omitempty"`
-	AdjustmentsWritten  int            `json:"adjustments_written,omitempty"`
+	Balance *BalanceChange `json:"balance,omitempty"`
+	// Moved are the current holdings and cash of an investment account that
+	// the import changes. Entries that the opening has already move nothing.
+	Moved               []AssetMove `json:"moved,omitempty"`
+	PositionsReconciled int         `json:"positions_reconciled,omitempty"`
+	AdjustmentsWritten  int         `json:"adjustments_written,omitempty"`
 	// Statement is the preview metadata/source checks for AI extraction
 	// (#960).
 	Statement *ingestion.StatementMetadata `json:"statement,omitempty"`
@@ -471,7 +476,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				used[rr.Match] = true
 			}
 			if prior.Digest != e.Digest {
-				rr.Status, rr.Error = ImportError, "Different extraction for an existing source line"
+				rr.Status, rr.Error = ImportError, "This line is in your ledger with different details"
 			}
 			continue
 		}
@@ -517,7 +522,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			if i := slices.IndexFunc(b.Aside, func(t model.Transaction) bool { return t.ID == choice }); i >= 0 {
 				t = &b.Aside[i]
 			}
-			if !used[choice] && slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == choice && !c.Pending }) && sameTrade(b, t, row.Cash) {
+			if !used[choice] && slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == choice && !c.Pending }) && linkable(b, t, row.Cash) {
 				used[choice] = true
 				l.matchEntry(*t)
 				continue
@@ -528,7 +533,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 		rest = append(rest, i)
-		if !explicit && row.Cash == nil {
+		if !explicit {
 			free = append(free, i)
 		}
 	}
@@ -543,7 +548,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for n, i := range free {
 		names[n] = lines[i].row.Description
 		for _, c := range lines[i].result.Candidates {
-			if !c.Pending && !used[c.ID] && !chosen[c.ID] && sameTrade(b, b.row(c.ID), nil) {
+			if !c.Pending && !used[c.ID] && !chosen[c.ID] && sameTrade(b, b.row(c.ID), lines[i].row.Cash) {
 				available[n] = append(available[n], c)
 			}
 		}
@@ -556,6 +561,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				l := &lines[free[n]]
 				l.result.Status, l.result.Match = ImportDuplicate, id
 				l.evidence.TransactionID = &l.result.Match
+				used[id] = true
 			}
 		}
 	}
@@ -572,7 +578,8 @@ replan:
 			continue
 		}
 		choice, explicit := opt.Matches[row.Line]
-		reviewCandidates := choice == 0 && (explicit || row.Cash != nil)
+		// Units with different cash can be the same trade. Only the owner knows.
+		reviewCandidates := choice == 0 && (explicit || row.Cash != nil && slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return !used[c.ID] }))
 		if settled {
 			rr.Status = ImportNew
 			if reviewCandidates && len(rr.Candidates) > 0 {
@@ -597,6 +604,7 @@ replan:
 				sameDay = true
 			}
 		}
+		rr.SameDay = sameDay
 		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
 			rr.Error = "Check the matching entry or cutoff"
@@ -681,6 +689,9 @@ replan:
 		if rr := &lines[i].result; whole[lines[i].asset] != nil && rr.Status == ImportNew && !slices.Contains(opt.Excluded, rr.Line) {
 			rr.Early = false
 		}
+	}
+	if !settled {
+		r.Moved = b.moved(legs, r.Changes, a)
 	}
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
@@ -784,6 +795,62 @@ replan:
 	return r, nil
 }
 
+// AssetMove is what an account holds of an asset now and after an import. The
+// account's own cash has no symbol.
+type AssetMove struct {
+	Symbol string          `json:"symbol,omitempty"`
+	Before decimal.Decimal `json:"before"`
+	After  decimal.Decimal `json:"after"`
+}
+
+// moved lists each asset whose current amount the lines and the openings change.
+func (b accountBook) moved(legs []importLine, changes []OpeningChange, a *model.Account) []AssetMove {
+	type key struct {
+		asset  int64
+		symbol string // for a security that is not known yet
+	}
+	var order []key
+	names, delta := map[key]string{}, map[key]decimal.Decimal{}
+	for _, l := range legs {
+		name := l.row.Symbol
+		if l.asset == a.PrimaryQuoteAssetID {
+			name = ""
+		} else if name == "" {
+			name = strings.ToUpper(l.row.Currency)
+		}
+		k := key{asset: l.asset}
+		if l.asset == 0 {
+			k.symbol = name
+		}
+		if _, ok := names[k]; !ok {
+			names[k], order = name, append(order, k)
+		}
+		if l.result.Status == ImportNew {
+			delta[k] = delta[k].Add(l.tx.Amount)
+		}
+	}
+	var out []AssetMove
+	for _, k := range order {
+		m := AssetMove{Symbol: names[k]}
+		for _, t := range b.byAsset(k.asset) {
+			m.Before = m.Before.Add(t.Amount)
+		}
+		m.After = m.Before.Add(delta[k])
+		for _, c := range changes {
+			if c.AssetID == k.asset && c.Blocked == "" {
+				m.After = m.After.Add(c.After.Sub(c.Before))
+				for _, adj := range c.Adjustments {
+					m.After = m.After.Add(adj.After.Sub(adj.Before))
+				}
+			}
+		}
+		if !m.After.Equal(m.Before) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // periodEnds are the opening and the closing of each asset whose rows explain
 // the change between them, by asset. The entries of such a period belong to it
 // as a whole, also when the ledger starts later.
@@ -874,6 +941,17 @@ func sameTrade(b accountBook, t *model.Transaction, cash *decimal.Decimal) bool 
 	}
 	other := b.row(*t.TransferPairID)
 	return other != nil && other.Amount.Equal(*cash)
+}
+
+// linkable: the owner can say that a line is this entry. Sources can give one
+// trade different cash, such as with and without a fee, and the entry keeps
+// its own. Units without cash are not a trade.
+func linkable(b accountBook, t *model.Transaction, cash *decimal.Decimal) bool {
+	if t == nil || cash == nil || t.TransferPairID == nil {
+		return sameTrade(b, t, cash)
+	}
+	other := b.row(*t.TransferPairID)
+	return t.Kind == model.KindTradeLeg && other != nil && other.Amount.Sign() == cash.Sign()
 }
 
 // Confirmation of a deferred occurrence uses the same posting path as an

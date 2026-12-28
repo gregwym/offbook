@@ -1,10 +1,10 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryPicker, type PickerCategory } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
 import type { ImportResult, ImportRowCategories } from '../../types/transaction'
-import { Pill, StatusTag } from './parts'
+import { StatusTag } from './parts'
 import { StatementHoldings } from './StatementHoldings'
 import { ACTIVITY_CHOICES } from './activityChoices'
 import { inputClass } from '../fieldStyles'
@@ -30,24 +30,23 @@ export function PreviewSummary({
   onCardCategoryChange: (rowKey: string, value: string) => void
   onActivityChange?: (line: number, activity: string) => void
 }) {
-  // Unreadable rows first, then low-confidence ones, then new before
-  // duplicates, so the user sees what is skipped, what to review and what a
+  // Rows that need an activity first, then unreadable and low-confidence ones,
+  // then new before duplicates, so the user sees what is skipped, what to review and what a
   // re-import adds (ADR-0019 §4). Every skipped row stays listed whatever its
   // line, or the user can't find it to fix the file (#639).
   const rows = useMemo(() => {
     const rank = (r: ImportResult['rows'][number]) =>
-      r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
+      r.needs_activity ? 4 : r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
     return [...result.rows].sort((a, b) => rank(b) - rank(a))
   }, [result.rows])
-  // Keep every skipped row, every credit picker and every row with an activity
-  // decision reachable, even past the usual preview sample. Otherwise an AI or
-  // inline choice beyond row 12 could no longer be viewed or changed.
-  const hasActivityChoice = (row: ImportResult['rows'][number]) =>
-    !!row.needs_activity || !!row.activity_from_ai || activityReview?.[row.line] !== undefined
+  // Rows whose activity the owner opened or chose here. They keep their field.
+  const [editing, setEditing] = useState<number[]>([])
+  const [all, setAll] = useState(false)
+  // Keep every row that is skipped or asks for something reachable, even past
+  // the usual preview sample.
   const sample = rows.filter((row, index) =>
-    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit) || hasActivityChoice(row),
+    all || index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit) || editing.includes(row.line),
   )
-  const activity = rows.some((row) => row.status !== 'report')
   const paged = rows.some((row) => row.page)
   const issues = result.statement?.issues ?? []
   const isAI = result.source === 'pdf' || result.source === 'photo'
@@ -56,20 +55,6 @@ export function PreviewSummary({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2 text-xs empty:hidden">
-        {activity && <Pill className="border-gain/30 bg-gain-wash text-gain">{result.new_count} new</Pill>}
-        {activity && <Pill className="border-stroke bg-muted text-sub">{result.duplicate_count} duplicate</Pill>}
-        {skipped > 0 && (
-          <Pill className="border-loss/30 bg-loss-wash text-loss">{skipped} skipped</Pill>
-        )}
-        {needsActivity > 0 && (
-          <Pill className="border-warn/30 bg-warn-wash text-warn">{needsActivity} need activity</Pill>
-        )}
-        {(result.review_count ?? 0) > 0 && (
-          <Pill className="border-warn/30 bg-warn-wash text-warn">{result.review_count} needs review</Pill>
-        )}
-      </div>
-
       {needsActivity > 0 && (
         <p role="status" className="rounded-lg border border-warn/30 bg-surface px-3 py-2 text-sm text-warn">
           {needsActivity === 1 ? '1 row needs an activity chosen below' : `${needsActivity} rows need an activity chosen below`}
@@ -105,9 +90,9 @@ export function PreviewSummary({
               const unreadable = row.status === 'error' && !row.needs_activity
               const hasDate = !!row.date && !row.date.startsWith('0001-')
               const dateCell = unreadable || !hasDate ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
-              const chosenActivity = activityReview?.[row.line]
-              const showActivity = !isAI && (row.needs_activity || row.activity_from_ai || chosenActivity !== undefined)
-              const activityValue = chosenActivity ?? (row.needs_activity ? '' : row.activity ?? '')
+              const editable = !isAI && (row.needs_activity || editing.includes(row.line))
+              const readByAI = !isAI && !editable && (row.activity_from_ai || activityReview?.[row.line] !== undefined)
+              const activityValue = row.needs_activity ? '' : row.activity ?? ''
               const hasOriginal = row.needs_activity && row.original_amount != null
               return (
                 <tr
@@ -138,7 +123,13 @@ export function PreviewSummary({
                           : <span className="text-loss">{row.error}</span>
                         : row.description || <span className="text-soft">—</span>}
                     </div>
-                    {showActivity && (
+                    {readByAI && (
+                      <div className="mt-0.5 text-xs text-sub">
+                        {ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)?.label ?? row.activity}{' · '}
+                        <button type="button" className="link" disabled={disabled} aria-label={`Change activity for line ${row.line}`} onClick={() => setEditing([...editing, row.line])}>Change</button>
+                      </div>
+                    )}
+                    {editable && (
                       <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <label htmlFor={`row-activity-${row.line}`} className="text-xs text-sub">Activity</label>
                         <select
@@ -148,7 +139,9 @@ export function PreviewSummary({
                           disabled={disabled}
                           value={activityValue}
                           onChange={(e) => {
-                            if (e.target.value) onActivityChange?.(row.line, e.target.value)
+                            if (!e.target.value) return
+                            setEditing([...editing.filter((line) => line !== row.line), row.line])
+                            onActivityChange?.(row.line, e.target.value)
                           }}
                         >
                           <option value="">Choose…</option>
@@ -218,7 +211,7 @@ export function PreviewSummary({
         </table>
       </div>}
       {rows.length > sample.length && (
-        <p className="text-xs text-sub">Showing {sample.length} of {rows.length} rows.</p>
+        <p className="text-xs text-sub">Showing {sample.length} of {rows.length} rows. <button type="button" className="link" onClick={() => setAll(true)}>Show all</button></p>
       )}
     </div>
   )

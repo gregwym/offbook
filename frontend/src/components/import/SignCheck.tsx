@@ -1,75 +1,49 @@
 import { AmountDisplay } from '../AmountDisplay'
-import { absDecimal, addDecimal } from '../../lib/decimal'
 import type { ImportResult } from '../../types/transaction'
+import type { signTotals } from './signTotals'
 
-// SignCheck shows a CSV preview's money in / money out totals and lets the
-// user flip every amount's sign (#542). Some card exports list purchases as
-// positive; imported as-is they'd count as income. On a credit card or loan,
-// where most rows should be money out, a money-in majority is called out.
-export function SignCheck({
-  result,
-  currency,
-  liability,
-  flipped,
-  disabled,
-  onFlip,
-}: {
-  result: ImportResult
-  currency?: string
-  liability: boolean
+// MoneyTotals adds up the signed cash of the new rows of a CSV preview.
+export function MoneyTotals({ totals: t, currency }: { totals: ReturnType<typeof signTotals>; currency?: string }) {
+  return (
+    <p>
+      Money in <AmountDisplay amount={t.moneyIn} currency={currency} /> ({t.inCount}) · Money out{' '}
+      <AmountDisplay amount={t.moneyOut} currency={currency} /> ({t.outCount})
+    </p>
+  )
+}
+
+// FlipSigns turns every amount of a CSV around (#542). Some card exports list
+// purchases as positive; imported as-is they'd count as income.
+export function FlipSigns({ flipped, disabled, onFlip }: {
   // flipped is the user's choice, shown at once while the re-preview loads;
   // the totals and warning follow the preview the server actually parsed.
   flipped: boolean
   disabled: boolean
   onFlip: (flip: boolean) => void
 }) {
-  let moneyIn = '0'
-  let moneyOut = '0'
-  let inCount = 0
-  let outCount = 0
-  let potentialIn = 0
-  let potentialOut = 0
-  for (const row of result.rows) {
-    // Duplicates, excluded/review rows, invalid rows and non-flow rows never
-    // count. A trade row's effective cash is the signed trade cash the detail
-    // shows next to its units, never its units or quantity × price; a stock
-    // row without cash moves no money. Ordinary cash rows keep their amount.
-    if (row.status !== 'new') continue
-    if (['opening', 'closing', 'position'].includes(row.activity ?? '')) continue
-    const cash = (row.symbol ? row.cash : row.amount)?.trim() ?? ''
-    if (!cash) continue
-    const negative = cash.startsWith('-')
-    // Money in that already has a category is a known repayment, refund or
-    // reward, not a purchase exported backwards. Trades do not vote on the
-    // statement direction; their cash only adds to the totals.
-    const identified = row.card_credit?.category_id != null || !!row.symbol
-    if (negative) {
-      moneyOut = addDecimal(moneyOut, absDecimal(cash))
-      outCount++
-      if (!identified) potentialOut++
-    } else {
-      moneyIn = addDecimal(moneyIn, cash)
-      inCount++
-      if (!identified) potentialIn++
-    }
-  }
-  const suspicious = liability && !result.mapping.flip_sign && potentialIn > potentialOut
-  const split = !!(result.mapping.debit || result.mapping.credit)
+  return (
+    <label className="flex items-center gap-1.5 text-sm font-medium">
+      <input type="checkbox" checked={flipped} disabled={disabled} onChange={(e) => onFlip(e.target.checked)} />
+      Flip signs
+    </label>
+  )
+}
 
+// SignCheck is open while a card file reads backwards or was turned around.
+// Otherwise nobody has to think about signs.
+export function SignCheck({ totals, currency, suspicious, ...flip }: {
+  totals: ReturnType<typeof signTotals>
+  currency?: string
+  suspicious: boolean
+} & Parameters<typeof FlipSigns>[0]) {
   return (
     <div
       role={suspicious ? 'alert' : undefined}
       className={`rounded-md border px-3 py-2 text-sm ${suspicious ? 'border-warn/30 bg-warn-wash text-warn' : 'border-line bg-muted text-body'}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p>
-          Money in <AmountDisplay amount={moneyIn} currency={currency} /> ({inCount}) · Money out{' '}
-          <AmountDisplay amount={moneyOut} currency={currency} /> ({outCount})
-        </p>
-        <label className="flex items-center gap-1.5 text-sm font-medium">
-          <input type="checkbox" checked={flipped} disabled={disabled} onChange={(e) => onFlip(e.target.checked)} />
-          Flip signs
-        </label>
+        <MoneyTotals totals={totals} currency={currency} />
+        <FlipSigns {...flip} />
       </div>
       {suspicious && (
         <p className="mt-1">
@@ -77,13 +51,18 @@ export function SignCheck({
           flip the signs before importing.
         </p>
       )}
-      {split && (
-        <p className="mt-1 text-xs text-sub">
-          Amounts read from {result.mapping.debit ? `“${result.mapping.debit}” as money out` : ''}
-          {result.mapping.debit && result.mapping.credit ? ' and ' : ''}
-          {result.mapping.credit ? `“${result.mapping.credit}” as money in` : ''}.
-        </p>
-      )}
     </div>
+  )
+}
+
+// AmountColumns names the two columns that a CSV splits its amounts over.
+export function AmountColumns({ mapping }: { mapping: ImportResult['mapping'] }) {
+  if (!mapping.debit && !mapping.credit) return null
+  return (
+    <p className="text-xs text-sub">
+      Amounts read from {mapping.debit ? `“${mapping.debit}” as money out` : ''}
+      {mapping.debit && mapping.credit ? ' and ' : ''}
+      {mapping.credit ? `“${mapping.credit}” as money in` : ''}.
+    </p>
   )
 }

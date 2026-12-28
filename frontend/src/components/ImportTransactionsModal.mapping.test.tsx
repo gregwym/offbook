@@ -394,7 +394,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(await screen.findByText('1 need activity')).toBeInTheDocument()
+    expect(await screen.findByText('1 waiting for you')).toBeInTheDocument()
+    expect(screen.getByText(/1 thing to decide below/)).toBeVisible()
     // Pending and new cash rows follow the preview's own signed amounts.
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $5.00 (1) · Money out $0.00 (0)')
     // The pending row keeps its original description and printed values so the
@@ -465,8 +466,9 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true' })
-    // The AI-decided activity is shown and editable but already applied.
-    expect(screen.getByLabelText('Activity for line 4')).toHaveValue('buy')
+    // The AI-decided activity is applied and shown as text, and can be changed.
+    expect(screen.queryByLabelText('Activity for line 4')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change activity for line 4' })).toBeVisible()
     expect(screen.queryByLabelText('Activity for line 5')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
@@ -527,20 +529,24 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     pickFile(container, 'Activity,Quantity\n', 'long.csv')
     await screen.findByText(/headers and redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await screen.findByText('1 need activity')
-    // Row 15 is past the first 12 but carries an AI decision; row 16 is pending.
-    expect(screen.getByLabelText('Activity for line 15')).toHaveValue('buy')
+    await screen.findByText('1 waiting for you')
+    // Row 16 is past the first 12 but pending, so it comes first. The rest,
+    // with what AI decided, opens on request.
+    expect(screen.queryByText('Row 15')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Activity for line 16')).toHaveValue('')
-    expect(screen.getByText('Showing 13 of 15 rows.')).toBeInTheDocument()
+    expect(screen.getByText(/Showing 12 of 15 rows\./)).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Activity for line 16'), { target: { value: 'buy' } })
     await waitFor(() => expect(seen).toHaveLength(2))
     expect(JSON.parse(seen[1].review)).toEqual({ activities: { '15': 'buy', '16': 'buy' } })
     await screen.findByText('15 new')
-    // Both the AI-decided row and the just-resolved row stay reachable.
-    expect(screen.getByLabelText('Activity for line 15')).toHaveValue('buy')
+    // The row just answered keeps its field.
     expect(screen.getByLabelText('Activity for line 16')).toHaveValue('buy')
-    expect(screen.getByText('Showing 14 of 15 rows.')).toBeInTheDocument()
+    expect(screen.getByText(/Showing 13 of 15 rows\./)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 15' }))
+    expect(screen.getByLabelText('Activity for line 15')).toHaveValue('buy')
+    expect(screen.queryByText(/Showing/)).not.toBeInTheDocument()
   })
 
   it('drops AI activity choices when columns or the file change', async () => {
@@ -561,7 +567,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     await screen.findByText(/headers and redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
-    expect(screen.getByLabelText('Activity for line 4')).toHaveValue('buy')
+    expect(screen.getByRole('button', { name: 'Change activity for line 4' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
     fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
@@ -571,7 +577,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[1].ai_mapping).toBeUndefined()
     expect(seen[1].ai_activity).toBeUndefined()
     await screen.findByText('2 new')
-    expect(screen.queryByLabelText('Activity for line 4')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change activity for line 4' })).not.toBeInTheDocument()
   })
 
   it('clears the old sample rows and chooser when another file is chosen', async () => {

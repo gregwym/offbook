@@ -147,6 +147,8 @@ export type Candidate = {
   // Set when the shares of a whole day are the match: how many moved, and when.
   total?: string
   day?: string
+  // The other side of a trade.
+  cash?: string
 }
 
 export type ActivityEvidence = {
@@ -168,6 +170,7 @@ export type ActivityEvidence = {
 type Revision = { id: number; day: string; before: string; after: string }
 export type OpeningChange = Revision & {
   asset_id: number
+  symbol?: string
   start: string
   anchor: string
   proof?: string
@@ -214,6 +217,8 @@ export type ImportRowResult = {
   currency?: string
   cash?: string
   early?: boolean
+  // The bank first reported a balance that day, before or after this line.
+  same_day?: boolean
   activity?: string
   line: number
   date: string
@@ -347,6 +352,9 @@ export type ImportResult = {
   closing_balance?: BalancePreview
   // Set for bank and card accounts, which statements settle by themselves.
   balance?: BalanceChange
+  // Current holdings and cash of an investment account that the import
+  // changes. The account's own cash has no symbol.
+  moved?: { symbol?: string; before: string; after: string }[]
   positions_reconciled?: number
   adjustments_written?: number
   statement?: StatementMetadata

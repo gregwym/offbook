@@ -72,7 +72,7 @@ test('a card statement takes out what the bank sent twice', async ({ page }, tes
     const group = missing.getByRole('checkbox', { name: 'Leave out all 2 repeated entries · −$155.00' })
     await expect(group).toBeChecked()
     await expect(missing.getByRole('checkbox', { name: /Kiosk.*No similar line/ })).not.toBeChecked()
-    await expect(dialog.getByText('Check overlapping activity')).toHaveCount(0)
+    await expect(dialog.getByRole('region', { name: 'Already in your ledger?' })).toHaveCount(0)
     await expect(dialog.getByText('1 new')).toBeVisible()
     await expectNoOverflow(page)
     await missing.scrollIntoViewIfNeeded()

@@ -9,7 +9,7 @@ import { isLiabilityType, type Account } from '../types/account'
 import type { GlobalAISettings } from '../types/aiSettings'
 import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow } from '../types/transaction'
 import type { PickerCategory } from './CategoryPicker'
-import { ImportDecisions } from './ImportDecisions'
+import { Fold, ImportDecisions, ImportDetails } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
 import { AssetTypeChooser } from './import/AssetTypeChooser'
@@ -22,13 +22,16 @@ import { ImportOutcome } from './import/ImportOutcome'
 import { ImportProgress } from './import/ImportProgress'
 import { NotOnStatement } from './import/NotOnStatement'
 import { OriginalDocument } from './import/OriginalDocument'
+import { PreviewResult } from './import/PreviewResult'
 import { PreviewSummary } from './import/PreviewSummary'
 import { SendDestination } from './import/SendDestination'
-import { SignCheck } from './import/SignCheck'
+import { AmountColumns, FlipSigns, SignCheck } from './import/SignCheck'
 import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
 import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, jobPhase, sendErrMsg } from './import/importFile'
+import { openDecisions } from './import/decisions'
+import { signTotals } from './import/signTotals'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
 import { keptOriginal, useOriginalDocument } from './import/useOriginalDocument'
@@ -493,10 +496,25 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) &&
     !preview.asset_types?.some((a) => !a.kind) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
+  const canEditColumns = !headers && (preview?.headers?.length ?? 0) > 0 && (preview?.samples?.length ?? 0) > 0
+  const totals = preview && mode === 'csv' && !holdingsFile ? signTotals(preview) : undefined
+  const suspicious = !!totals?.mostlyIn && !!account && isLiabilityType(account.account_type)
+  const checkSigns = suspicious || flipSign
+  const flip = {
+    flipped: flipSign,
+    disabled: working,
+    onFlip: (next: boolean) => {
+      setFlipSign(next)
+      setRowCategories({})
+      void runCSV(false, { ...preview?.mapping, flip_sign: next }).then((ok) => {
+        if (!ok) setFlipSign(!next)
+      })
+    },
+  }
   const leftOut = preview?.not_listed?.entries.filter((e) => e.leave_out).length ?? 0
   const importLabel = busy === 'commit' ? 'Importing…'
-    : preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
-      : !preview ? 'Import'
+    : !preview ? 'Import'
+      : !preview.new_count && preview.changes?.some((change) => !change.blocked) ? 'Save changes'
         : !preview.new_count && !hasObservations && preview.evidence_count ? 'Save evidence'
           : mode === 'ai' && hasObservations ? 'Save statement'
             : holdingsFile ? (preview.positions?.length ? 'Save holdings' : 'Save balance')
@@ -616,33 +634,20 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
         {preview && <>
           {preview.duplicate_of && <MatchesEarlierImport prior={preview.duplicate_of} />}
-          {mode === 'csv' && !headers && (preview.headers?.length ?? 0) > 0 && (preview.samples?.length ?? 0) > 0 && (
-            <div className="flex justify-end">
-              <button type="button" onClick={() => editMapping(preview)} disabled={working} className="btn">Edit columns</button>
-            </div>
-          )}
-          <AssetTypeChooser types={preview.asset_types ?? []} busy={working} onChoose={chooseAssetType} />
-          {mode === 'csv' && !holdingsFile && (
-            <SignCheck
-              result={preview}
-              currency={account?.currency}
-              liability={!!account && isLiabilityType(account.account_type)}
-              flipped={flipSign}
-              disabled={working}
-              onFlip={(flip) => {
-                setFlipSign(flip)
-                setRowCategories({})
-                void runCSV(false, { ...preview.mapping, flip_sign: flip }).then((ok) => {
-                  if (!ok) setFlipSign(!flip)
-                })
-              }}
-            />
-          )}
           {mode === 'ai' && <>
             <StatementPreviewHeader result={preview} account={account} />
             {job?.content_hash && <OriginalDocument source={preview.source} url={original.url} error={original.error} onChoose={original.choose} />}
             <StatementChecks issues={preview.statement?.issues ?? []} />
           </>}
+          <PreviewResult
+            result={preview}
+            currency={account?.currency}
+            portfolio={!!account && isBrokerage(account)}
+            open={openDecisions(preview, review) + (suspicious ? 1 : 0)}
+            totals={totals && !checkSigns ? totals : undefined}
+          />
+          {totals && checkSigns && <SignCheck totals={totals} currency={account?.currency} suspicious={suspicious} {...flip} />}
+          <AssetTypeChooser types={preview.asset_types ?? []} busy={working} onChoose={chooseAssetType} />
           <StatementAssets result={preview} review={review} busy={working} revise={revise} />
           <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />
           {preview.not_listed && (
@@ -662,6 +667,19 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             onCardCategoryChange={chooseRowCategory}
             onActivityChange={chooseActivity}
           />
+          <ImportDetails result={preview} review={review} account={account} busy={working} revise={revise}>
+            {mode === 'csv' && (canEditColumns || (totals && !checkSigns)) && (
+              <Fold title="Something read wrong?" open={!preview.new_count && preview.error_count > 0}>
+                <div className="space-y-2 py-2.5">
+                  <AmountColumns mapping={preview.mapping} />
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    {canEditColumns && <button type="button" onClick={() => editMapping(preview)} className="btn">Edit columns</button>}
+                    {totals && !checkSigns && <FlipSigns {...flip} />}
+                  </div>
+                </div>
+              </Fold>
+            )}
+          </ImportDetails>
           {mode === 'ai' && !preview.closing_balance &&
             ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
               <p className="text-sm text-body">

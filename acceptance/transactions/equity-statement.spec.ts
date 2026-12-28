@@ -285,6 +285,8 @@ test('releases that add up to one bank entry count once', async ({ page }, testI
     await dialog.getByLabel('File', { exact: true }).setInputFiles(plan('ACME', '15', '35.000000', [15, 9, 6]))
     await dialog.getByRole('button', { name: 'Send & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
+    // Offbook settled it, so it is folded.
+    await dialog.getByText('3 lines are in your ledger already', { exact: true }).click()
     const total = dialog.getByText(/^These lines add up to 30 ACME, which the bank already recorded on Jul 15, 2025\. The shares count once\.$/)
     await expect(total).toBeVisible()
     await expect(dialog.getByText('6 new', { exact: true })).toBeVisible()
@@ -325,7 +327,7 @@ test('releases that fit two bank entries wait until the owner chooses', async ({
     await dialog.getByLabel('File', { exact: true }).setInputFiles(plan('ACME', '15', '35.000000', [15, 9, 6]))
     await dialog.getByRole('button', { name: 'Send & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
-    const question = dialog.getByText('The bank may have recorded this already, so choose here.')
+    const question = dialog.getByRole('region', { name: 'Already in your ledger?' }).getByRole('combobox')
     await expect(question).toHaveCount(1)
     await question.scrollIntoViewIfNeeded()
     await expectNoOverflow(page)

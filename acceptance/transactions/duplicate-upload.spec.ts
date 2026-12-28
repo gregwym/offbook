@@ -29,7 +29,7 @@ test.describe('duplicate statement upload', () => {
     await chooseStatement(page, 'march.csv', march)
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('2 new', { exact: true })).toBeVisible()
-    await expect(page.getByText('0 duplicate', { exact: true })).toBeVisible()
+    await expect(page.getByText(/in your ledger already/)).toHaveCount(0)
     await page.getByRole('button', { name: 'Import 2 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 
@@ -38,7 +38,7 @@ test.describe('duplicate statement upload', () => {
     await chooseStatement(page, 'march.csv', march)
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('0 new', { exact: true })).toBeVisible()
-    await expect(page.getByText('2 duplicate', { exact: true })).toBeVisible()
+    await expect(page.getByText('2 in your ledger already', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Import 0 new', exact: true })).toBeDisabled()
     await expectNoOverflow(page)
 
@@ -46,8 +46,9 @@ test.describe('duplicate statement upload', () => {
     await chooseStatement(page, 'overlap.csv', overlap)
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('1 new', { exact: true })).toBeVisible()
-    await expect(page.getByText('2 duplicate', { exact: true })).toBeVisible()
-    // The owner can still override an automatic link from the overlap list.
+    await expect(page.getByText('2 in your ledger already', { exact: true })).toBeVisible()
+    // The owner can still override an automatic link from the folded list.
+    await page.getByText('2 lines are in your ledger already', { exact: true }).click()
     await expect(page.getByRole('combobox', { name: /Handle line/ })).toHaveCount(2)
     await page.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()

@@ -269,9 +269,9 @@ func TestImport_LeavesAConfirmedOpeningAlone(t *testing.T) {
 	b.want("after the import", "2026-02-01 150")
 }
 
-// Shares follow the rule of cash, and purchases the bank reported already wait
-// for the owner. Saying that one is another purchase takes both of its sides
-// out of the openings.
+// Shares follow the rule of cash. A purchase that the bank reported already can
+// wait for the owner. Saying that it is another one takes both of its sides out
+// of the openings.
 func TestImport_SharesAndAnswersFollowTheSameRule(t *testing.T) {
 	b := newRedrawBook(t, 100)
 	shares := func(when, want string) {
@@ -283,7 +283,7 @@ func TestImport_SharesAndAnswersFollowTheSameRule(t *testing.T) {
 	shares("before", "2026-02-01 40")
 	in := ingestion.ParsedRow{Line: 4, Date: may2026(3, 15), Amount: decimal.NewFromInt(4), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Received", Confidence: 1}
 	before := b.entries()
-	res := b.bring("export", service.ImportReview{}, deposit(2, may2026(3, 1), 300), purchase(3, may2026(3, 10), 30, 300), in)
+	res := b.bring("export", service.ImportReview{Matches: map[int]int64{3: 0}}, deposit(2, may2026(3, 1), 300), purchase(3, may2026(3, 10), 30, 300), in)
 	b.want("with the purchase waiting", "2026-02-01 350")
 	shares("with the purchase waiting", "2026-02-01 36")
 	if n := b.entries(); n != before+2 {
@@ -338,7 +338,7 @@ func TestImport_BankActivityTheOwnerAnswersFor(t *testing.T) {
 // opening first. Its own day is still the one to go back to.
 func TestImport_UndoFindsTheDayAnOpeningHad(t *testing.T) {
 	b := newRedrawBook(t, 100)
-	first := b.bring("purchase", service.ImportReview{}, purchase(2, may2026(3, 10), 30, 300))
+	first := b.bring("purchase", service.ImportReview{Matches: map[int]int64{2: 0}}, purchase(2, may2026(3, 10), 30, 300))
 	second := b.bring("deposit", service.ImportReview{}, deposit(2, may2026(1, 5), 40))
 	b.want("after the deposit", "2026-01-05 610")
 	b.answerSeparately()

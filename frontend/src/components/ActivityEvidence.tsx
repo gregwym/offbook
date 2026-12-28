@@ -65,7 +65,7 @@ export function ActivityEvidence({ accountId, imports, unit, changed }: Props) {
                 if (match && match !== e.transaction_id) void fetchRows({ id: e.id, version: e.version, match })
               }}>
                 <select required aria-label={`Match evidence #${e.id}`} name="match" className="input input-sm min-w-0 flex-1" defaultValue={e.transaction_id ?? 0}>
-                  <MatchOptions candidates={e.candidates} distinct={e.outcome !== 'linked'} />
+                  <MatchOptions candidates={e.candidates} cash={e.original.cash} distinct={e.outcome !== 'linked'} />
                 </select>
                 <button type="submit" disabled={busy} className="btn btn-sm">Confirm choice</button>
               </form>
