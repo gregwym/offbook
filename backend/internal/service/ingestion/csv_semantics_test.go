@@ -128,6 +128,19 @@ func TestParseWithActivities_InvalidChoiceStaysVisible(t *testing.T) {
 	}
 }
 
+func TestParseCSV_RewardValueColumnStaysValid(t *testing.T) {
+	csv := "Date,Description,Asset,Quantity,Amount\n2025-03-04,Staking reward,SIM,0.0125,8.25\n"
+	res, err := Parse(strings.NewReader(csv), ColumnMapping{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	row := res.Rows[0]
+	if !row.Valid() || row.ActivityUnresolved || row.Activity != "reward" || row.Symbol != "SIM" ||
+		row.Amount.String() != "0.0125" || row.Cash != nil {
+		t.Errorf("reward row = %+v, want valid 0.0125 SIM reward without a cash leg", row)
+	}
+}
+
 func TestApplyMappingProposal_ActivityFailureKeepsTrustedMoneyMapping(t *testing.T) {
 	csv := "Trade Dt,Action,Symbol,Quantity,Price,Security Description,Net Cash\n" +
 		"12/15/2026,Dividend,XYZ,0.375,80.01,Dividend reinvestment,-30.00\n" +

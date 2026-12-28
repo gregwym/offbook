@@ -374,10 +374,13 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, field(rec, idx.amount), field(rec, idx.description))
 		}
-		if row.Valid() && row.Symbol != "" && !row.Report() && row.Activity != "buy" && row.Activity != "sell" && csvRowHasCash(rec, idx) {
-			// Asset units alongside printed cash can only be a buy or a sell;
-			// any other activity would silently drop the cash leg. Leave the line
-			// for another choice instead.
+		if row.Valid() && row.Symbol != "" && !row.Report() && csvRowHasCash(rec, idx) &&
+			row.Activity != "buy" && row.Activity != "sell" &&
+			(overridden || row.Activity == "deposit" || row.Activity == "withdrawal") {
+			// A chosen activity (or a stated cash deposit/withdrawal) must not
+			// silently drop the printed cash leg on an asset-units row. A file's
+			// own reward/transfer row may print a value column there instead, so
+			// those stay unchanged unless the activity was overridden.
 			row.Err = "Check signed trade units and cash"
 			row.ActivityUnresolved = true
 		}
