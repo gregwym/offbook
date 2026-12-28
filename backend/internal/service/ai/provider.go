@@ -5,8 +5,16 @@
 package ai
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
+	"sync/atomic"
+	"time"
 )
 
 const (
@@ -16,7 +24,57 @@ const (
 	DefaultOllamaBaseURL  = "http://localhost:11434"
 	defaultClaudeEndpoint = "https://api.anthropic.com/v1/messages"
 	anthropicVersion      = "2023-06-01"
+	// clientUserAgent identifies Offbook itself on AI requests instead of
+	// letting Go's default client name through.
+	clientUserAgent = "offbook/1.0"
+	// sessionHeader is required by gateways that route requests by session.
+	sessionHeader = "x-opencode-session"
 )
+
+func setClientUserAgent(header http.Header) {
+	header.Set("User-Agent", clientUserAgent)
+}
+
+func setSessionID(header http.Header, session string) {
+	header.Set(sessionHeader, session)
+}
+
+var fallbackSession atomic.Uint64
+
+// newSessionID identifies one AI task without carrying any account or
+// statement data.
+func newSessionID() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Sprintf("offbook-%x-%x", time.Now().UnixNano(), fallbackSession.Add(1))
+	}
+	return "offbook-" + hex.EncodeToString(raw[:])
+}
+
+// jobSessionID gives every batch of one analysis job the same identifier
+// without exposing its number.
+func jobSessionID(jobID int64) string {
+	sum := sha256.Sum256([]byte("offbook-session:" + strconv.FormatInt(jobID, 10)))
+	return "offbook-" + hex.EncodeToString(sum[:16])
+}
+
+type taskSessionKey struct{}
+
+// withTaskSession ties every request made under ctx to one session.
+func withTaskSession(ctx context.Context, session string) context.Context {
+	return context.WithValue(ctx, taskSessionKey{}, session)
+}
+
+// taskSession returns the session of the surrounding extraction, or a new one
+// when no caller set it.
+func taskSession(ctx context.Context) string {
+	if ctx != nil {
+		if session, _ := ctx.Value(taskSessionKey{}).(string); session != "" {
+			return session
+		}
+	}
+	return newSessionID()
+}
 
 // Failure classes shown to the owner. The provider's own reply is never
 // attached: proxies can echo keys, headers or statement text.

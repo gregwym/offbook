@@ -42,12 +42,35 @@ type partServer struct {
 	skims                  bool   // reads only a page asked for alone completely
 	unreadable             int    // the page that it never reads completely
 	repeats                string // the answer about the rows of all parts
+	claude                 bool   // answer in the Messages API shape
 
 	mu     sync.Mutex
 	asked  []string
 	limits []int
+	reqs   []recordedRequest
 	// compared counts the requests about the rows of all parts.
 	compared int
+}
+
+func (s *partServer) recorded() []recordedRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]recordedRequest(nil), s.reqs...)
+}
+
+func writePartReply(w io.Writer, claude bool, reason, text string) {
+	if claude {
+		stop := "end_turn"
+		if reason == "length" {
+			stop = "max_tokens"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"stop_reason": stop,
+			"content":     []map[string]any{{"type": "text", "text": text}},
+		})
+		return
+	}
+	writeOpenAIReply(w, reason, text)
 }
 
 var askedPages = regexp.MustCompile(`cover only pages? (\d+)(?: to (\d+))?`)
@@ -55,13 +78,22 @@ var askedPages = regexp.MustCompile(`cover only pages? (\d+)(?: to (\d+))?`)
 func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	var body struct {
-		Limit    int `json:"max_completion_tokens"`
-		Messages []struct{ Content json.RawMessage }
+		Limit     int `json:"max_completion_tokens"`
+		MaxTokens int `json:"max_tokens"`
+		Messages  []struct{ Content json.RawMessage }
 	}
 	_ = json.Unmarshal(raw, &body)
-	var parts []struct{ Text string }
-	_ = json.Unmarshal(body.Messages[1].Content, &parts)
-	prompt := parts[len(parts)-1].Text
+	limit, message := body.Limit, 1
+	if s.claude {
+		limit, message = body.MaxTokens, 0
+	}
+	prompt := ""
+	if message < len(body.Messages) {
+		var parts []struct{ Text string }
+		if json.Unmarshal(body.Messages[message].Content, &parts) == nil && len(parts) > 0 {
+			prompt = parts[len(parts)-1].Text
+		}
+	}
 	first, last := 1, s.pages
 	if m := askedPages.FindStringSubmatch(prompt); m != nil {
 		first, _ = strconv.Atoi(m[1])
@@ -72,10 +104,14 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.limits = append(s.limits, body.Limit)
-	if s.max > 0 && body.Limit > s.max {
+	s.limits = append(s.limits, limit)
+	s.reqs = append(s.reqs, recordedRequest{
+		userAgent: r.Header.Get("User-Agent"),
+		session:   r.Header.Get(wantSessionHeader),
+	})
+	if s.max > 0 && limit > s.max {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprintf(w, `{"error":{"message":"max_completion_tokens is too large: %d"}}`, body.Limit)
+		_, _ = fmt.Fprintf(w, `{"error":{"message":"max_tokens is too large: %d"}}`, limit)
 		return
 	}
 	if first > 1 && s.busy > 0 {
@@ -85,12 +121,12 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.Contains(prompt, `"repeats"`) {
 		s.compared++
-		writeOpenAIReply(w, "stop", cmp.Or(s.repeats, `{"repeats":[]}`))
+		writePartReply(w, s.claude, "stop", cmp.Or(s.repeats, `{"repeats":[]}`))
 		return
 	}
 	s.asked = append(s.asked, fmt.Sprintf("%d-%d", first, last))
 	if (last-first+1)*s.rows > s.fits {
-		writeOpenAIReply(w, "length", `{"rows":[`)
+		writePartReply(w, s.claude, "length", `{"rows":[`)
 		return
 	}
 	answer := documentExtraction{}
@@ -111,7 +147,7 @@ func (s *partServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	text, _ := json.Marshal(answer)
-	writeOpenAIReply(w, "stop", string(text))
+	writePartReply(w, s.claude, "stop", string(text))
 }
 
 func writeOpenAIReply(w io.Writer, reason, text string) {

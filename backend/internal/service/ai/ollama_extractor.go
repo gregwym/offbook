@@ -221,6 +221,7 @@ func (e *OllamaExtractor) ask(ctx context.Context, doc ingestion.Document, q sta
 		return nil, ErrRejected
 	}
 	req.Header.Set("Content-Type", "application/json")
+	setClientUserAgent(req.Header)
 	resp, err := e.http.Do(req)
 	if err != nil {
 		return nil, classifyProviderTransport(err)

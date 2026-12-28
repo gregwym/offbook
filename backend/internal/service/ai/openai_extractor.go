@@ -172,6 +172,8 @@ func (e *OpenAIExtractor) ask(ctx context.Context, doc ingestion.Document, q sta
 		return nil, ErrRejected
 	}
 	req.Header.Set("Content-Type", "application/json")
+	setClientUserAgent(req.Header)
+	setSessionID(req.Header, taskSession(ctx))
 	if e.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.apiKey)
 	}

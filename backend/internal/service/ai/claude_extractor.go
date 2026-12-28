@@ -148,6 +148,8 @@ func (e *ClaudeExtractor) ask(ctx context.Context, docBlock claudeContentBlock, 
 		return nil, fmt.Errorf("ai: build extract request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	setClientUserAgent(httpReq.Header)
+	setSessionID(httpReq.Header, taskSession(ctx))
 	httpReq.Header.Set("x-api-key", e.apiKey)
 	httpReq.Header.Set("anthropic-version", anthropicVersion)
 
