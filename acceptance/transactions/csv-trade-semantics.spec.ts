@@ -62,7 +62,7 @@ async function releaseAI(lock: pg.Client, suite: string) {
 }
 
 test.describe('CSV trade semantics and inline activity choice', () => {
-  test('one Preview identifies columns and trades, shows both rows and saves three entries with one consent', async ({ page }, testInfo) => {
+  test('one Preview identifies columns and trades despite a title, a dash row and a closing note, and saves three entries with one consent', async ({ page }, testInfo) => {
     test.setTimeout(180_000)
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const suite = `csv-semantics-${testInfo.project.name}`
@@ -91,9 +91,14 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       })
       const accountID = account.data.id
       const csv = [
+        'Activity for Example Account',
+        '',
         'Activity/Trade Date,Transaction Date,Settlement Date,Activity Type,Description,Symbol,Cusip,Quantity #,Price $,Amount $,Commission,Category,Note',
         `11/23/2026,11/23/2026,11/24/2026,Dividend,Example Growth ETF DIVIDEND REINVESTMENT,${symbol},--,0.375,80.01,-30.00,0.0,--,--`,
         `11/23/2026,11/23/2026,11/23/2026,Dividend,Example Growth ETF DIVIDEND,${symbol},--,,,30.08,0.0,--,--`,
+        '11/24/2026,11/24/2026,--,--,Example fund renamed,--,--,--,--,--,--,--,--',
+        '',
+        '"Prices may be delayed, see the terms."',
       ].join('\n')
       await configureMock({
         csv_mapping: {
@@ -101,7 +106,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
           amount: 'Amount $', debit: '', credit: '', activity: 'Activity Type', symbol: 'Symbol',
           quantity: 'Quantity #', balance: '', flip_sign: false,
         },
-        csv_activities: [{ line: 2, activity: 'buy' }, { line: 3, activity: 'dividend' }],
+        csv_activities: [{ line: 4, activity: 'buy' }, { line: 5, activity: 'dividend' }],
       })
 
       await signIn(page, user.email, user.password)
@@ -117,6 +122,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
 
       await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
       await expect(dialog.getByText('2 new', { exact: true })).toBeVisible({ timeout: 20_000 })
+      await expect(dialog.getByText('2 skipped', { exact: true })).toBeVisible()
       const buyRow = dialog.locator('tbody tr').filter({ hasText: 'DIVIDEND REINVESTMENT' })
       await expect(buyRow).toContainText(`0.375 ${symbol}`)
       await expect(buyRow).toContainText('-30 USD')
@@ -135,6 +141,10 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       })
 
       await save.click()
+      await expect(dialog.getByText('Imported 3 transactions.')).toBeVisible()
+      await expect(dialog.getByText('Line 6 · no amount')).toBeVisible()
+      await expect(dialog.getByText('Line 8 · no date')).toBeVisible()
+      await dialog.getByRole('button', { name: 'Done' }).click()
       await expect(dialog).toBeHidden()
       const entries = (await get(cookie, `/transactions?account_id=${accountID}&limit=50`)).data as Array<{ amount: string; asset_id: number }>
       expect(entries).toHaveLength(3)

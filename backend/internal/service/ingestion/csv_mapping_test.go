@@ -289,7 +289,7 @@ func TestApplyMappingProposal_RejectsUnknownDateFormat(t *testing.T) {
 	}
 }
 
-func TestApplyMappingProposal_SplitWithEmptyBothSidesDropsSplit(t *testing.T) {
+func TestApplyMappingProposal_SplitRowWithoutMoneyIsSkipped(t *testing.T) {
 	file := "Booked,Particulars,Out,In\n25/12/2026,Coffee,6.40,\n26/12/2026,Nothing,,\n"
 	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
 		Date: "Booked", DateFormat: "DD/MM/YYYY", Debit: "Out", Credit: "In", Description: "Particulars",
@@ -297,14 +297,91 @@ func TestApplyMappingProposal_SplitWithEmptyBothSidesDropsSplit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMappingProposal: %v", err)
 	}
-	if s.Result != nil {
-		t.Fatalf("result = %+v, want manual amount", s.Result)
+	if s.Result == nil || len(s.Result.Rows) != 2 || !s.Result.Rows[0].Valid() || s.Result.Rows[1].Err == "" {
+		t.Fatalf("suggestion = %+v, want the payment read and the empty row skipped", s)
 	}
-	if s.Mapping.Debit != "" || s.Mapping.Credit != "" || !slices.Contains(s.Missing, FieldAmount) {
-		t.Errorf("mapping = %+v missing = %v", s.Mapping, s.Missing)
+	if s.Mapping.Debit != "Out" || s.Mapping.Credit != "In" {
+		t.Errorf("mapping = %+v, want both money columns", s.Mapping)
 	}
-	if s.Mapping.Date != "Booked" || s.Mapping.Description != "Particulars" {
-		t.Errorf("trusted fields lost: %+v", s.Mapping)
+}
+
+// Rows with money only in a column that the proposal left out are not skipped
+// one by one: the money column was not understood.
+func TestApplyMappingProposal_MoneyInUnnamedColumnNeedsAPerson(t *testing.T) {
+	file := "Booked,Particulars,Out,In\n25/12/2026,Coffee,6.40,\n26/12/2026,Salary,,2500.00\nEnd of statement,,,\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "Booked", DateFormat: "DD/MM/YYYY", Credit: "In", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || !slices.Contains(s.Missing, FieldAmount) {
+		t.Fatalf("suggestion = %+v, want manual amount", s)
+	}
+	if s.Mapping.Credit != "" || s.Mapping.Date != "Booked" || s.Mapping.Description != "Particulars" {
+		t.Errorf("mapping = %+v, want only the trusted fields", s.Mapping)
+	}
+}
+
+// A row without a balance must not make a running balance look like the amount.
+func TestApplyMappingProposal_BalanceWithGapIsStillNotTheAmount(t *testing.T) {
+	file := "Booked,Particulars,Out,In,Left\n25/12/2026,Coffee,6.40,,993.60\n26/12/2026,Card replaced,,,\n" +
+		"27/12/2026,Salary,,2500.00,3493.60\n28/12/2026,Rent,900.00,,2593.60\n"
+	p := MappingProposal{Date: "Booked", DateFormat: "DD/MM/YYYY", Amount: "Left", Description: "Particulars"}
+	s, err := ApplyMappingProposal([]byte(file), p)
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || s.Mapping.Amount != "" || !slices.Contains(s.Missing, FieldAmount) {
+		t.Errorf("suggestion = %+v, want manual amount", s)
+	}
+	p.Amount, p.Debit, p.Credit, p.Balance = "", "Out", "In", "Left"
+	s, err = ApplyMappingProposal([]byte(file), p)
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result == nil || s.Mapping.Debit != "Out" || s.Mapping.Credit != "In" || s.Mapping.Balance != "Left" {
+		t.Errorf("suggestion = %+v, want the split and its balance", s)
+	}
+}
+
+// A date column that is empty on most payments does not date them.
+func TestApplyMappingProposal_MostlyEmptyDateColumnNeedsAPerson(t *testing.T) {
+	file := "Booked,Cleared,Particulars,Net\n2026-12-25,2026-12-26,Coffee,-6.40\n2026-12-26,,Salary,2500.00\n2026-12-27,--,Rent,-900.00\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "Cleared", DateFormat: "YYYY-MM-DD", Amount: "Net", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || !slices.Contains(s.Missing, FieldDate) {
+		t.Errorf("suggestion = %+v, want manual date", s)
+	}
+}
+
+func TestApplyMappingProposal_TextColumnIsNotTheAmount(t *testing.T) {
+	file := "Booked,Particulars,Memo,Net\n2026-12-25,Coffee,12,-6.40\n2026-12-26,Salary,December,2500.00\n2026-12-27,Rent,January,-900.00\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "Booked", DateFormat: "YYYY-MM-DD", Amount: "Memo", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || !slices.Contains(s.Missing, FieldAmount) {
+		t.Errorf("suggestion = %+v, want manual amount", s)
+	}
+}
+
+func TestApplyMappingProposal_ClosingNoteDoesNotHideWrongDateOrder(t *testing.T) {
+	file := "Booked,Particulars,Net\n25/12/2026,Coffee,-6.40\n26/12/2026,Salary,2500.00\nEnd of statement,,\n"
+	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
+		Date: "Booked", DateFormat: "MM/DD/YYYY", Amount: "Net", Description: "Particulars",
+	})
+	if err != nil {
+		t.Fatalf("ApplyMappingProposal: %v", err)
+	}
+	if s.Result != nil || s.Mapping.Date != "" || !slices.Contains(s.Missing, FieldDate) {
+		t.Errorf("suggestion = %+v, want manual date", s)
 	}
 }
 

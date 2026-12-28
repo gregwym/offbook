@@ -313,7 +313,9 @@ func (t *statementTable) samples() []SampleRow {
 		}
 		values := make([]string, len(t.header))
 		for i := range values {
-			values[i] = field(record.fields, i)
+			if i < len(record.fields) {
+				values[i] = strings.TrimSpace(record.fields[i])
+			}
 		}
 		out = append(out, SampleRow{Line: record.line, Values: values})
 	}
@@ -632,6 +634,9 @@ func parseRecord(line int, rec []string, idx fieldIndex, allowBlankAmount bool) 
 	d, err := parseDateLayout(dateStr, idx.dateFormat)
 	if err != nil {
 		row.Err = fmt.Sprintf("unparseable date %q", dateStr)
+		if dateStr == "" {
+			row.Err = "no date"
+		}
 		return row
 	}
 	row.Date = d
@@ -646,6 +651,9 @@ func parseRecord(line int, rec []string, idx fieldIndex, allowBlankAmount bool) 
 			amt, err = parseAmount(amtStr)
 			if err != nil {
 				row.Err = fmt.Sprintf("unparseable amount %q", amtStr)
+				if amtStr == "" {
+					row.Err = "no amount"
+				}
 				return row
 			}
 		}
@@ -808,9 +816,15 @@ func isBlank(rec []string) bool {
 	return true
 }
 
+// field returns the cell at i. A dash or "N/A" printed for "nothing here" is an
+// empty cell.
 func field(rec []string, i int) string {
 	if i < 0 || i >= len(rec) {
 		return ""
 	}
-	return strings.TrimSpace(rec[i])
+	value := strings.TrimSpace(rec[i])
+	if strings.Trim(value, "-–—") == "" || strings.EqualFold(value, "n/a") {
+		return ""
+	}
+	return value
 }
