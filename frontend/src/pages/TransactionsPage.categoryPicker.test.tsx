@@ -262,7 +262,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
     renderPage(<TransactionsPage />)
     await screen.findByText('Shop 1')
     startSelecting()
-    fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
+    fireEvent.click(screen.getByLabelText(/select all \d+ selectable transactions on this page/i))
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
     fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
     pickOption('Set category for selected', 'Uncategorized')

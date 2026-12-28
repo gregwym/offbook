@@ -37,7 +37,7 @@ test.describe('transaction bulk edit', () => {
 
     // Select the filtered page and set one category.
     await page.getByRole('button', { name: 'Select', exact: true }).click()
-    await page.getByLabel('Select all transactions on this page').check()
+    await page.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
     await expect(bar).toContainText('3 selected')
     await expectNoClipping(page, 'bulk bar')

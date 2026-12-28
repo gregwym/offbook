@@ -156,7 +156,7 @@ test.describe('nested category picker everywhere (#959)', () => {
 
     // 2. Bulk action bar picker.
     await page.getByRole('button', { name: 'Select', exact: true }).click()
-    await page.getByLabel('Select all transactions on this page').check()
+    await page.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
     await expect(bar).toContainText('1 selected')
     await verifyPicker(page, bar, 'Set category for selected', width, 'bulk', testInfo)
@@ -216,7 +216,7 @@ test.describe('nested category picker everywhere (#959)', () => {
       await open(page, 'Account menu', page.getByRole('menu'))
       if (width < 768) await open(page, 'More', page.getByRole('menu'))
       await page.getByRole('button', { name: 'Select', exact: true }).click()
-      await page.getByLabel('Select all transactions on this page').check()
+      await page.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()
       await open(page.getByRole('region', { name: 'Bulk actions' }), 'Set category for selected', page.getByRole('listbox'))
       await txAction(page, txLabel, `Split ${txLabel}`)
       const split = page.getByRole('dialog', { name: `Split ${txLabel}` })
@@ -239,7 +239,7 @@ test.describe('nested category picker everywhere (#959)', () => {
       await page.goto('/transactions')
       await expect(txRow(page, txLabel)).toBeVisible()
       await page.getByRole('button', { name: 'Select', exact: true }).click()
-      await page.getByLabel('Select all transactions on this page').check()
+      await page.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()
       const trigger = page.getByRole('region', { name: 'Bulk actions' }).getByRole('button', { name: 'Set category for selected' })
       await trigger.click()
       const box = page.getByRole('combobox', { name: 'Search categories' })
