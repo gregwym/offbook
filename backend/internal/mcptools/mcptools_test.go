@@ -159,9 +159,9 @@ func contains(t *testing.T, text string, want ...string) {
 
 func lacks(t *testing.T, text string, unwanted ...string) {
 	t.Helper()
-	for _, u := range unwanted {
+	for i, u := range unwanted {
 		if strings.Contains(text, u) {
-			t.Errorf("found %s in %s", u, text)
+			t.Errorf("unexpected text #%d found", i+1)
 		}
 	}
 }
@@ -482,7 +482,7 @@ func TestKeySettings(t *testing.T) {
 		raw, out := send(http.MethodGet, "/me/mcp-keys", "", "Cookie", cookie, http.StatusOK)
 		rows, ok := out["data"].([]any)
 		if !ok || out["total"] != float64(len(rows)) {
-			t.Fatalf("list envelope: %s", raw)
+			t.Fatalf("list envelope: data is a list %t, total matches %t", ok, ok && out["total"] == float64(len(rows)))
 		}
 		found := make([]obj, 0, len(rows))
 		for _, row := range rows {
@@ -513,12 +513,12 @@ func TestKeySettings(t *testing.T) {
 		w.ok(err)
 		defer func() { _ = session.Close() }()
 		if got := (client{w, session}).read("accounts", obj{}); !strings.Contains(got, "Owner checking") {
-			t.Fatalf("accounts: %s", got)
+			t.Fatal("accounts: owner's record missing")
 		}
 	}
 
 	if _, found := list(cookie); len(found) != 0 {
-		t.Fatalf("a new user has keys: %v", found)
+		t.Fatalf("a new user has %d keys, want 0", len(found))
 	}
 	first, firstPath := create(cookie, `{"name":"Assistant A"}`)
 	second, _ := create(cookie, `{}`)
@@ -528,11 +528,22 @@ func TestKeySettings(t *testing.T) {
 	raw, found := list(cookie)
 	if len(found) != 2 || found[0]["name"] != "Assistant A" || found[1]["name"] == "" || found[0]["created_at"] == nil ||
 		found[0]["last_used_at"] == nil || found[1]["last_used_at"] != nil {
-		t.Fatalf("after using the first key: %s", raw)
+		got := fmt.Sprintf("after using the first key: %d keys", len(found))
+		if len(found) == 2 {
+			got += fmt.Sprintf(", first name matches %t, second named %t, first created %t, first used %t, second unused %t",
+				found[0]["name"] == "Assistant A", found[1]["name"] != "", found[0]["created_at"] != nil,
+				found[0]["last_used_at"] != nil, found[1]["last_used_at"] == nil)
+		}
+		t.Fatal(got)
 	}
 	for _, row := range found {
 		if len(row) != 4 {
-			t.Fatalf("a key shows more than its name and times: %s", raw)
+			fields := make([]string, 0, len(row))
+			for field := range row {
+				fields = append(fields, field)
+			}
+			slices.Sort(fields)
+			t.Fatalf("a key shows %d fields, want name and times; fields %v", len(row), fields)
 		}
 	}
 	lacks(t, raw, first, second, "hash", auth.HashToken(first, secret), auth.HashToken(second, secret))
@@ -543,8 +554,8 @@ func TestKeySettings(t *testing.T) {
 		send(method, path, "{}", "Authorization", "Bearer "+first, http.StatusUnauthorized)
 	}
 	// Another user neither sees nor revokes it.
-	if raw, theirs := list(otherCookie); len(theirs) != 1 || theirs[0]["last_used_at"] != nil {
-		t.Fatalf("another user sees: %s", raw)
+	if _, theirs := list(otherCookie); len(theirs) != 1 || theirs[0]["last_used_at"] != nil {
+		t.Fatalf("another user sees %d keys, first unused %t", len(theirs), len(theirs) == 1 && theirs[0]["last_used_at"] == nil)
 	}
 	send(http.MethodDelete, firstPath, "", "Cookie", otherCookie, http.StatusNotFound)
 	send(http.MethodDelete, "/me/mcp-keys/none", "", "Cookie", cookie, http.StatusBadRequest)
@@ -577,6 +588,6 @@ func TestKeySettings(t *testing.T) {
 		t.Fatalf("plain text create: HTTP %d", res.StatusCode)
 	}
 	if _, found := list(cookie); len(found) != 2 {
-		t.Fatalf("keys after the refused create: %v", found)
+		t.Fatalf("keys after the refused create: %d keys, want 2", len(found))
 	}
 }

@@ -71,13 +71,15 @@ func TestMCPKey(t *testing.T) {
 	fourth, fourthKey := create(user, "   ")
 	theirs, theirKey := create(other, "Assistant A")
 	if firstKey.Name != "Assistant A" || secondKey.Name != "Assistant A" || firstKey.ID == secondKey.ID {
-		t.Fatalf("named keys: %+v %+v", firstKey, secondKey)
+		t.Fatalf("named keys: names %q and %q, distinct ids %t", firstKey.Name, secondKey.Name, firstKey.ID != secondKey.ID)
 	}
 	if thirdKey.Name == "" || fourthKey.Name == "" || thirdKey.Name == fourthKey.Name {
-		t.Fatalf("default names %q and %q", thirdKey.Name, fourthKey.Name)
+		t.Fatalf("default names: both named %t, distinct %t", thirdKey.Name != "" && fourthKey.Name != "", thirdKey.Name != fourthKey.Name)
 	}
-	if found := list(user); len(found) != 4 || found[0].ID != firstKey.ID || found[0].CreatedAt == nil || found[0].LastUsedAt != nil {
-		t.Fatalf("list: %+v", found)
+	if found := list(user); len(found) != 4 {
+		t.Fatalf("list: %d keys, want 4", len(found))
+	} else if found[0].ID != firstKey.ID || found[0].CreatedAt == nil || found[0].LastUsedAt != nil {
+		t.Fatalf("list: first id matches %t, created set %t, last used set %t", found[0].ID == firstKey.ID, found[0].CreatedAt != nil, found[0].LastUsedAt != nil)
 	}
 
 	// Each key works, and a use belongs to that key alone.
