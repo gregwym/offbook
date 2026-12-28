@@ -122,7 +122,8 @@ test.describe('CSV trade semantics and inline activity choice', () => {
 
       await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
       await expect(dialog.getByText('2 new', { exact: true })).toBeVisible({ timeout: 20_000 })
-      await expect(dialog.getByText('2 skipped', { exact: true })).toBeVisible()
+      await expect(dialog.getByText('1 skipped', { exact: true })).toBeVisible()
+      await expect(dialog.getByText('1 line is a note, not a transaction')).toBeVisible()
       const buyRow = dialog.locator('tbody tr').filter({ hasText: 'DIVIDEND REINVESTMENT' })
       await expect(buyRow).toContainText(`0.375 ${symbol}`)
       await expect(buyRow).toContainText('-30 USD')
@@ -143,7 +144,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       await save.click()
       await expect(dialog.getByText('Imported 3 transactions.')).toBeVisible()
       await expect(dialog.getByText('Line 6 · no amount')).toBeVisible()
-      await expect(dialog.getByText('Line 8 · no date')).toBeVisible()
+      await expect(dialog.getByText('Line 8 · no date')).toHaveCount(0)
       await dialog.getByRole('button', { name: 'Done' }).click()
       await expect(dialog).toBeHidden()
       const entries = (await get(cookie, `/transactions?account_id=${accountID}&limit=50`)).data as Array<{ amount: string; asset_id: number }>
