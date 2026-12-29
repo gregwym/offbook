@@ -77,6 +77,9 @@ func TestParseCSV_SeparatorsAndDecimalMarks(t *testing.T) {
 		{name: "three digits after the comma are decimals between semicolons",
 			csv:  "Date;Description;Amount\n2026-03-02;A;-1,250\n",
 			want: []string{"2 2026-03-02 -1.25"}},
+		{name: "three digits after the comma are thousands between tabs",
+			csv:  "Date\tDescription\tAmount\n2026-03-02\tA\t-1,250\n",
+			want: []string{"2 2026-03-02 -1250"}},
 		{name: "one decimal point keeps each comma a thousands mark",
 			csv:  "Date,Description,Amount\n2026-03-02,A,\"-1,234.50\"\n2026-03-03,B,\"12,34\"\n",
 			want: []string{"2 2026-03-02 -1234.5", "3 2026-03-03 refused:"}},
@@ -103,6 +106,9 @@ func TestParseCSV_DateCells(t *testing.T) {
 			want: []string{"2 2026-03-02 -1.5", "3 2026-03-03 -1.5"}},
 		{name: "another text makes it no date",
 			csv:  file("03/02/2026", "03/03/2026 pending", "03/04/2026"),
+			want: []string{"2 2026-03-02 -1.5", "3 refused:", "4 2026-03-04 -1.5"}},
+		{name: "a number between two dates",
+			csv:  file("03/02/2026", "03/03/2026 12345678 03/04/2026", "03/04/2026"),
 			want: []string{"2 2026-03-02 -1.5", "3 refused:", "4 2026-03-04 -1.5"}},
 		{name: "one day above 12 gives the order of all",
 			csv:  file("09/08/2026", "24/08/2026"),
@@ -141,13 +147,30 @@ func TestParseCSV_UnitsThatDoNotMove(t *testing.T) {
 			csv:     securityHead + "2026-03-02,Paid,Event,XYZ,40,0.25,10.00\n2026-03-02,Withheld,Event,XYZ,40,,-1.50\n",
 			choices: map[int]string{2: "dividend", 3: "fee"},
 			want:    []string{"2 2026-03-02 dividend 10", "3 2026-03-02 fee -1.5"}},
-		{name: "units that came in for money are no dividend",
-			csv:     securityHead + "2026-03-02,Reinvested,Event,XYZ,0.25,40,-10.00\n",
-			choices: map[int]string{2: "dividend"},
-			want:    []string{"2 2026-03-02 refused:"}},
+		{name: "units that came in for money are no income",
+			csv:     securityHead + "2026-03-02,Reinvested,Event,XYZ,0.25,40,-10.00\n2026-03-02,Reinvested,Event,XYZ,0.25,40,-10.00\n",
+			choices: map[int]string{2: "dividend", 3: "interest"},
+			want:    []string{"2 2026-03-02 refused:", "3 2026-03-02 refused:"}},
 		{name: "a trade whose units are not in their column",
 			csv:  securityHead + "2026-03-02,Buy 3 units,buy,XYZ,,40,-120.00\n",
 			want: []string{"2 2026-03-02 refused: The file prints no units for this trade"}},
+	})
+}
+
+func TestParseCSV_DirectionOfUnitsWithoutASign(t *testing.T) {
+	const sale = "2026-03-02,Sold,sell,ABC,5,2.00,10.00\n"
+	const refused = " refused: This file prints units without a sign"
+	moves := "2026-03-03,Name change,Event,XYZ,30,,\n2026-03-03,Name change,Event,QRS,30,,\n"
+	runCSVCases(t, []csvCase{
+		{name: "the word says it",
+			csv: securityHead + sale + moves, choices: map[int]string{3: "withdrawal", 4: "deposit"},
+			want: []string{"2 2026-03-02 sell ABC -5 for 10", "3 2026-03-03 withdrawal XYZ -30", "4 2026-03-03 deposit QRS 30"}},
+		{name: "a word that does not say it leaves the line open",
+			csv: securityHead + sale + moves, choices: map[int]string{3: "transfer", 4: "transfer"},
+			want: []string{"2 2026-03-02 sell ABC -5 for 10", "3 2026-03-03" + refused, "4 2026-03-03" + refused}},
+		{name: "units with signs need no word",
+			csv: securityHead + "2026-03-02,Sold,sell,ABC,-5,2.00,10.00\n" + moves, choices: map[int]string{3: "transfer", 4: "transfer"},
+			want: []string{"2 2026-03-02 sell ABC -5 for 10", "3 2026-03-03 transfer XYZ 30", "4 2026-03-03 transfer QRS 30"}},
 	})
 }
 
@@ -159,6 +182,13 @@ func TestParseCSV_ContractsAreNotTheirSecurity(t *testing.T) {
 				"2026-03-03,CALL Example Corp 04/17/26 55,sell,XYZ,-2,1.25,249.10\n" +
 				"2026-03-04,CALL Example Corp 04/17/26 55,buy,XYZ,1,,0.00\n",
 			want: []string{"2 2026-03-02 buy XYZ 10 for -500", "3 2026-03-03" + refused, "4 2026-03-04" + refused}},
+		{name: "the only trade of the file",
+			csv:  securityHead + "2026-03-03,CALL Example Corp 04/17/26 55,sell,XYZ,-2,1.25,249.10\n",
+			want: []string{"2 2026-03-03" + refused}},
+		{name: "a commission at a hundredth of the price",
+			csv: "Date,Description,Activity,Symbol,Quantity,Price,Commission,Amount\n" +
+				"2026-03-02,Target 2045 Fund 500,buy,XYZ,10,50.00,0.50,-500.50\n",
+			want: []string{"2 2026-03-02 buy XYZ 10 for -500.5"}},
 		{name: "a security with numbers in its name",
 			csv:  securityHead + "2026-03-02,Target 2045 Fund 500,buy,XYZ,10,50.00,-500.00\n2026-03-03,Target 2045 Fund 500,sell,XYZ,-2,51.00,102.00\n",
 			want: []string{"2 2026-03-02 buy XYZ 10 for -500", "3 2026-03-03 sell XYZ -2 for 102"}},
@@ -221,5 +251,18 @@ func TestColumnMapping_Completed(t *testing.T) {
 	got := m.Completed(ColumnMapping{Date: "Other", Activity: "Kind", Symbol: "Name", Debit: "Out", Credit: "In"})
 	if want := (ColumnMapping{Date: "Date", Quantity: "Quantity", Symbol: "Symbol", Activity: "Kind", Debit: "Out", Credit: "In"}); got != want {
 		t.Errorf("completed = %+v, want %+v", got, want)
+	}
+}
+
+// A position, a balance and a line of a document have no place for a currency.
+func TestCurrencyCodeOutsideTransactions(t *testing.T) {
+	if r := NewRow(1, "2026-03-02", "EUR 500.00", "A", 1); r.Valid() {
+		t.Errorf("row = %+v", r)
+	}
+	if r := cashLine(1, "", "EUR 500.00"); r.Err == "" {
+		t.Errorf("cash = %+v", r)
+	}
+	if _, _, ok := ParseClosingBalance("EUR 500.00", "2026-03-02"); ok {
+		t.Error("closing balance in another currency accepted")
 	}
 }

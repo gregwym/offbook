@@ -104,8 +104,8 @@ var (
 
 // decimalComma reports whether the numbers of a file have a decimal comma. Some
 // of them must read in no other way and none may need a decimal point. "1,234"
-// alone reads both ways: it has a decimal comma only if the cells are separated
-// with something else, which is what files with a decimal comma do.
+// alone reads both ways: it has a decimal comma only between semicolons, which are
+// there because the comma was taken.
 func decimalComma(records []csvRecord, separator rune) bool {
 	comma, either := false, false
 	for _, r := range records {
@@ -122,7 +122,7 @@ func decimalComma(records []csvRecord, separator rune) bool {
 			}
 		}
 	}
-	return comma || either && separator != ','
+	return comma || either && separator == ';'
 }
 
 // pointDecimal writes a number with a decimal comma the way the parser reads it.
@@ -150,6 +150,10 @@ func cutCurrency(s string) (code, amount string) {
 
 // clockTime is a time of day after a date. It does not change the day.
 var clockTime = regexp.MustCompile(`(?:T|\s+)\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*(?:[AaPp][Mm])?\s*(?:Z|[+-]\d{2}:?\d{2}|[A-Z]{2,4})?$`)
+
+// joinsDates is a word or a mark between two dates, such as "as of" or "-". A
+// number there, or an address, says something else.
+var joinsDates = regexp.MustCompile(`^(?:\pL+|[^\pL\d@]+)$`)
 
 // readDay reads a date with one of the layouts. A cell can also print a time of
 // day, or a second date for when the entry counts. The first date is the one
@@ -179,6 +183,9 @@ func readDay(s string, layouts []string) (time.Time, bool) {
 		for j := i; j < len(words) && j <= i+2; j++ {
 			if _, ok := parse(strings.Join(words[j:], " ")); ok {
 				return day, true
+			}
+			if !joinsDates.MatchString(words[j]) {
+				break
 			}
 		}
 	}
@@ -219,7 +226,8 @@ var digitGroups = regexp.MustCompile(`\d+`)
 // security whose symbol they print. For a security, units times the price is the
 // money. A contract is for 100 units and priced per unit, so its money is 100
 // times that, and its text prints an expiry date and a strike price. The price
-// is the column that fits the money on the other lines, whatever its heading.
+// is the column that fits the money on most lines, whatever its heading. A line
+// whose money any column explains without the 100 trades the security.
 func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
 	if f.units < 0 {
 		return nil
@@ -232,12 +240,13 @@ func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
 	within := func(v decimal.Decimal, low, high float64) bool {
 		return v.GreaterThan(decimal.NewFromFloat(low)) && v.LessThan(decimal.NewFromFloat(high))
 	}
-	out, names := map[int]bool{}, map[string]bool{}
+	out, names, plain := map[int]bool{}, map[string]bool{}, map[int]bool{}
+	var contracts []csvRecord
 	for column := range width {
 		if f.uses(column) {
 			continue
 		}
-		plain, other := 0, 0
+		fits, other := 0, 0
 		var priced []csvRecord
 		for _, r := range records {
 			cost, cash := number(field(r.fields, f.units)).Mul(number(field(r.fields, column))), number(f.cash(r.fields))
@@ -246,17 +255,20 @@ func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
 			}
 			switch times := cash.Div(cost); {
 			case within(times, 0.8, 1.25):
-				plain++
+				plain[r.line] = true
+				fits++
 			case within(times, 80, 125) && len(digitGroups.FindAllString(text(r), 2)) == 2:
 				priced = append(priced, r)
 			default:
 				other++
 			}
 		}
-		if plain+len(priced) <= other || plain == 0 && len(priced) < 2 {
-			continue
+		if fits+len(priced) > other {
+			contracts = append(contracts, priced...)
 		}
-		for _, r := range priced {
+	}
+	for _, r := range contracts {
+		if !plain[r.line] {
 			out[r.line], names[text(r)] = true, true
 		}
 	}

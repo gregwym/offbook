@@ -205,6 +205,44 @@ func TestImportCSVSymbols_LedgerHasTheOldTicker(t *testing.T) {
 	}
 }
 
+// A bank lists an old buy under the new ticker. The file has it under the old
+// one, and neither symbol is short, but the buy must not count twice.
+func TestImportCSVSymbols_LedgerHasTheNewTicker(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		units  int64
+		merged bool
+		dup    int
+	}{
+		{"the ledger has the trade", 35, true, 1},
+		{"the ledger has another trade", 20, false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env := newCSVMappingEnv(t, "investment")
+			cleanupAccountAssets(t, env, "SYMOLD", "SYMNEW")
+			ensureEquityAsset(t, env, "SYMNEW")
+			leg := func(symbol, kind string, amount int64) *model.Transaction {
+				return &model.Transaction{UserID: env.userID, AccountID: env.accountID, AssetID: assetIDBySymbolKind(t, env, symbol, kind), Kind: model.KindTradeLeg,
+					Amount: decimal.NewFromInt(amount), Source: model.SourcePlaid, TransactionDate: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)}
+			}
+			if err := repository.NewTransactionRepository(env.g).CreateTradePair(t.Context(), leg("SYMNEW", "equity", c.units), leg("USD", "currency", -10*c.units)); err != nil {
+				t.Fatal(err)
+			}
+			provider := &mappingProvider{}
+			provider.reply(mappingJSON(t, map[string]any{"assets": []any{map[string]any{"symbol": "SYMOLD", "kind": "equity"}, map[string]any{"symbol": "SYMNEW", "kind": "equity"}},
+				"same_security": []any{map[string]any{"old": "SYMOLD", "now": "SYMNEW"}}}))
+			srv := provider.server(t)
+			defer srv.Close()
+			_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+			got := previewSymbols(t, env, "old.csv", "Date,Description,Activity,Symbol,Quantity,Amount\n2026-05-01,Bought,Buy,SYMOLD,35,-350\n2026-05-20,Bought,Buy,SYMNEW,5,-55\n",
+				map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version})
+			if len(got.Renames) != 1 || got.Renames[0].Merged != c.merged || got.Duplicates != c.dup {
+				t.Errorf("renames = %+v, duplicates = %d", got.Renames, got.Duplicates)
+			}
+		})
+	}
+}
+
 // The date is the first column, so a text of one cell stands in it. Neither the
 // text below the table nor one between its lines goes to AI.
 func TestImportCSVSymbols_TextIsNotSent(t *testing.T) {

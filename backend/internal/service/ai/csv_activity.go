@@ -64,6 +64,8 @@ activities: one entry for each line in "needed_lines" that you can determine. Th
 - dividend: cash income from a holding, with no units. transfer: units or money moved in or out. reward: positive units earned without cash, or cash that the institution gives away, such as a bonus. split: units added by a stock split or taken away by a reverse split, without cash.
 - fee, interest: cash lines with no units.
 - A line can print the units that its money was counted on, such as the shares that paid a dividend. That moves no units: it is still dividend, interest or fee, and a tax that was withheld on such a line is fee.
+- Units that move without cash are deposit when they came in and withdrawal when they went out, if the file prints the units of its sales without a sign. That includes the two lines of a ticker change, and a reverse split. Otherwise transfer or split is enough, because the sign says it.
+- Units that moved between two custodians or branches of the institution stay in this account and change nothing: leave such a line out.
 - A purchase or a sale is still buy or sell when no line of the file prints its units. The owner must know that they are missing.
 - Units of an option or another contract on a symbol, such as an assignment or an expiry, are not units of that symbol: leave such a line out.
 - deposit, withdrawal, and transfer of money: the owner's own money that went in or out of this account, with no units. They count as neither income nor spending. Money paid to a shop or another person, a bill, a salary and a tax are none of the activities: leave such a line out.

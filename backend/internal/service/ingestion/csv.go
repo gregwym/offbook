@@ -404,7 +404,15 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			if overridden && countsUnits(activity, units, cash) {
 				units = ""
 			}
+			directed := true
+			if symbol != "" && !csvRowHasCash(rec, idx) {
+				units, directed = signs.moved(activity, units)
+			}
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, cash, field(rec, idx.description))
+			if !directed && row.Valid() {
+				row.Err = "This file prints units without a sign. Choose Deposit if these came in or Withdrawal if they went out. Leave the line out if the holding did not change"
+				row.ActivityUnresolved = true
+			}
 		}
 		if row.Valid() && row.Symbol != "" && !row.Report() && csvRowHasCash(rec, idx) &&
 			row.Activity != "buy" && row.Activity != "sell" &&
@@ -800,7 +808,8 @@ func (f fieldIndex) printedCurrency(rec []string) string {
 // countsUnits reports whether the units of a line are what its money was counted
 // on, such as the shares that paid a dividend. Income, a fee and interest move
 // money only. Units that came in for money that went out are a purchase, and
-// that is no dividend, whoever says so.
+// that is no income, whoever says so. A tax on a dividend looks the same, so for
+// a fee the word decides.
 func countsUnits(activity, units, cash string) bool {
 	u, err := parseAmount(units)
 	if err != nil {
@@ -811,9 +820,9 @@ func countsUnits(activity, units, cash string) bool {
 		return false
 	}
 	switch NormalizeActivityChoice(activity) {
-	case "fee", "interest":
+	case "fee":
 		return true
-	case "dividend":
+	case "dividend", "interest":
 		return !u.Mul(c).IsNegative()
 	}
 	return false
@@ -838,6 +847,7 @@ func (f fieldIndex) activityOf(rec []string, chosen string) string {
 type tradeSigns struct {
 	units, cash bool // some units are negative, or some cash has the other sign
 	both        bool // buys and sells alike have units and cash of one sign
+	unsigned    bool // a sale has positive units, so no units say which way they went
 }
 
 func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (s tradeSigns) {
@@ -854,12 +864,29 @@ func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (
 		}
 		s.cash = s.cash || units.Mul(cash).IsNegative()
 		if units.Mul(cash).IsPositive() {
-			activity := f.activityOf(r.fields, activities[r.line])
+			activity := NormalizeActivityChoice(f.activityOf(r.fields, activities[r.line]))
 			bought, sold = bought || activity == "buy", sold || activity == "sell"
 		}
 	}
 	s.both = bought && sold
+	s.unsigned = sold && !s.units
 	return s
+}
+
+// moved gives units that move without money their direction. The word says it
+// where the units have no sign. ok is false if neither does.
+func (s tradeSigns) moved(activity, units string) (signed string, ok bool) {
+	u, err := parseAmount(units)
+	if err != nil || !u.IsPositive() || s.units {
+		return units, true
+	}
+	switch NormalizeActivityChoice(activity) {
+	case "withdrawal":
+		return u.Neg().String(), true
+	case "transfer":
+		return units, !s.unsigned
+	}
+	return units, true
 }
 
 // settle gives the units and the cash of a trade their signs, where the file
@@ -964,7 +991,7 @@ func NewRow(line int, dateStr, amountStr, description string, confidence float64
 		return row
 	}
 	row.Date = d
-	amt, err := parseAmount(amountStr)
+	amt, err := parseBareAmount(amountStr)
 	if err != nil {
 		row.Err = fmt.Sprintf("unparseable amount %q", amountStr)
 		return row
@@ -1050,6 +1077,16 @@ func parseAmount(s string) (decimal.Decimal, error) {
 		d = d.Neg()
 	}
 	return d, nil
+}
+
+// parseBareAmount refuses an amount with a currency code. A position, a balance
+// and a line of a document have no place for the currency, and without it the
+// money would count as the account's.
+func parseBareAmount(s string) (decimal.Decimal, error) {
+	if code, _ := cutCurrency(s); code != "" {
+		return decimal.Zero, fmt.Errorf("amount in %s", code)
+	}
+	return parseAmount(s)
 }
 
 func trimAll(ss []string) []string {

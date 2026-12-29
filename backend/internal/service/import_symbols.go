@@ -135,8 +135,9 @@ func (b accountBook) oversold(moved []AssetMove, lines []importLine, choices map
 }
 
 // PreviewSymbols previews a file with what AI read about its securities. Two
-// symbols become one only if one of them would end below zero alone and none
-// does together; other pairs are listed for the owner. A type is used only for
+// symbols become one only if none ends below zero together, and either one of
+// them would alone or trades that the ledger has under the other symbol are
+// found; other pairs are listed for the owner. A type is used only for
 // a symbol that nothing else settles.
 func (s *TransactionService) PreviewSymbols(ctx context.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction, categories map[string]int64, kinds map[string]string, same []SameSecurity) (*ImportResult, error) {
 	review := s.review
@@ -161,20 +162,18 @@ func (s *TransactionService) PreviewSymbols(ctx context.Context, userID, account
 			continue
 		}
 		m.FromAI, m.Merged = true, false
-		if below(res, m.Symbol, m.To) {
-			next := review
-			next.Symbols = maps.Clone(review.Symbols)
-			if next.Symbols == nil {
-				next.Symbols = map[string]string{}
-			}
-			next.Symbols[m.Symbol] = m.To
-			together, err := look(next)
-			if err != nil {
-				return nil, err
-			}
-			if !below(together, m.Symbol, m.To) {
-				review, res, m.Merged = next, together, true
-			}
+		next := review
+		next.Symbols = maps.Clone(review.Symbols)
+		if next.Symbols == nil {
+			next.Symbols = map[string]string{}
+		}
+		next.Symbols[m.Symbol] = m.To
+		together, err := look(next)
+		if err != nil {
+			return nil, err
+		}
+		if !below(together, m.Symbol, m.To) && (below(res, m.Symbol, m.To) || together.DuplicateCount > res.DuplicateCount) {
+			review, res, m.Merged = next, together, true
 		}
 		pairs = append(pairs, m)
 	}

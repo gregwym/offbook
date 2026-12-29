@@ -246,7 +246,7 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 // cashLine is the account's reported cash, never money that came in.
 func cashLine(line int, asOf, value string) ParsedRow {
 	r := ParsedRow{Line: line, Activity: "closing", Description: "Cash", Confidence: 1}
-	amount, err := parseAmount(value)
+	amount, err := parseBareAmount(value)
 	if err != nil {
 		r.Err = fmt.Sprintf("unparseable amount %q", value)
 		return r
