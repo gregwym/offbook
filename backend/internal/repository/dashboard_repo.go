@@ -404,17 +404,21 @@ func holdingsOf(rows []dayHolding) []Holding {
 // holdings reads the holdings of each day, comma-separated YYYY-MM-DD. An open
 // day is read on its own.
 func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
+	join, err := ledgerDays(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
 	args := []any{model.KindOpeningBalance, days, value}
 	positions := trendPositions(open, days, accounts, &args)
 	// Keep accounts separate until vesting is applied: one account's unvested
 	// units must never be deducted from another account's holding.
 	var rows []dayHolding
-	err := r.db.WithContext(ctx).Raw(`
+	err = r.db.WithContext(ctx).Raw(`
 		WITH balances AS (
 			SELECT day, t.user_id, t.account_id, t.asset_id,
-			       SUM(t.amount) FILTER (WHERE t.kind = ? OR `+ledgerDaySQL+` <= day) AS quantity
-			FROM transactions t `+ledgerDaysJoin+`, unnest(string_to_array(?, ',')::date[]) AS day
+			       SUM(`+ledgerAmountSQL+`) FILTER (WHERE (t.kind = ? AND began.amount IS NULL) OR `+ledgerDaySQL+` <= day) AS quantity
+			FROM transactions t `+join+`, unnest(string_to_array(?, ',')::date[]) AS day
 			WHERE t.deleted_at IS NULL AND `+condition+`
 			GROUP BY day, t.user_id, t.account_id, t.asset_id
 			HAVING MIN(`+ledgerDaySQL+`) <= day
@@ -564,9 +568,16 @@ func (r *DashboardRepository) LatestTransactionDate(ctx context.Context, book Bo
 
 func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, aggregate string) (*time.Time, error) {
 	condition, value := book.Flows.where("t.user_id", "t.account_id")
+	join := ""
+	if strings.Contains(aggregate, "began") {
+		var err error
+		if join, err = ledgerDays(ctx, r.db, book.Flows); err != nil {
+			return nil, err
+		}
+	}
 	var date sql.NullTime
 	err := r.db.WithContext(ctx).Raw(
-		`SELECT `+aggregate+` FROM transactions t `+ledgerDaysJoin+` WHERE t.deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
+		`SELECT `+aggregate+` FROM transactions t `+join+` WHERE t.deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
 	if err != nil || !date.Valid {
 		return nil, err
 	}

@@ -2,9 +2,13 @@ package repository
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -17,23 +21,37 @@ import (
 // it was first reported, although it was there all along: dated so, everything
 // bought before the connection would look like money made on the day of the
 // connection. It therefore counts from the first activity of the connection,
-// where the history of its accounts starts. For an account that is not hidden
-// only accounts like it say so. A holding that is first reported
-// later without any trade did arrive later, and keeps its day, as does an
-// opening the owner set.
-const openingDaysSQL = `SELECT o.id, LEAST(o.transaction_date, CASE WHEN a.is_active THEN history.shown_day ELSE history.day END) AS counts_from
+// where the history of its accounts starts. An imported file of the same
+// account can start that history earlier. For an account that is not hidden
+// only accounts like it say so. A holding that is first reported later without
+// any trade did arrive later, and keeps its day, as does an opening the owner
+// set. Cash openings with evidence of a bank-paid buy are split by ruleAPieces
+// and left out here.
+func openingDaysSQL(excluded []int64) string {
+	exclude := ""
+	if len(excluded) > 0 {
+		ids := make([]string, len(excluded))
+		for i, id := range excluded {
+			ids[i] = fmt.Sprint(id)
+		}
+		exclude = " AND o.id NOT IN (" + strings.Join(ids, ",") + ")"
+	}
+	return `SELECT o.id, LEAST(o.transaction_date, CASE WHEN a.is_active THEN history.shown_day ELSE history.day END, imported.day) AS counts_from
  FROM transactions o
  JOIN accounts a ON a.id=o.account_id AND a.account_type IN ('investment','crypto')
  JOIN account_balance_observations report ON report.id=o.caused_by_observation_id AND report.source='plaid'
  JOIN (SELECT account_id, MIN(as_of) AS as_of FROM account_balance_observations WHERE source='plaid' GROUP BY account_id) connected
    ON connected.account_id=o.account_id
- JOIN (SELECT ` + connectionSQL + ` AS connection, MIN(t.transaction_date) AS day,
+ LEFT JOIN (SELECT ` + connectionSQL + ` AS connection, MIN(t.transaction_date) AS day,
    MIN(t.transaction_date) FILTER (WHERE a.is_active) AS shown_day
    FROM transactions t JOIN accounts a ON a.id=t.account_id
    WHERE t.deleted_at IS NULL AND t.source='plaid' AND a.account_type IN ('investment','crypto')
    GROUP BY 1) history ON history.connection=` + connectionSQL + `
+ LEFT JOIN (SELECT account_id, MIN(transaction_date) AS day FROM transactions
+   WHERE deleted_at IS NULL AND source IN ('csv','pdf','photo') GROUP BY account_id) imported ON imported.account_id=o.account_id
  WHERE o.deleted_at IS NULL AND o.kind='opening_balance' AND o.source='system' AND o.acknowledged_at IS NULL
-   AND NOT (report.report_kind='holding' AND report.as_of >= connected.as_of + INTERVAL '1 day')`
+   AND NOT (report.report_kind='holding' AND report.as_of >= connected.as_of + INTERVAL '1 day')` + exclude
+}
 
 // connectionSQL tells the connections of accounts `a` apart. An account that is
 // no longer linked stands alone.
@@ -56,11 +74,333 @@ const splitDaysSQL = `SELECT DISTINCT ON (s.id) s.id, market.effective_on AS cou
  ORDER BY s.id, ABS(market.effective_on - s.transaction_date), market.effective_on`
 
 // ledgerDaySQL is the day a row `t` counts from in the history of its account,
-// with ledgerDaysJoin. The row keeps its own date.
+// with the join from ledgerDays. The row keeps its own date.
+// ledgerAmountSQL is the amount that counts on that day: one piece of a split
+// opening, or the row's own amount.
 const (
-	ledgerDaysJoin = `LEFT JOIN (` + openingDaysSQL + ` UNION ALL (` + splitDaysSQL + `)) began ON began.id = t.id`
-	ledgerDaySQL   = `COALESCE(began.counts_from, t.transaction_date)`
+	ledgerDaySQL    = `COALESCE(began.counts_from, t.transaction_date)`
+	ledgerAmountSQL = `COALESCE(began.amount, t.amount)`
 )
+
+type openingPiece struct {
+	ID     int64
+	Day    time.Time
+	Amount decimal.Decimal
+}
+
+func piecesSQL(pieces []openingPiece) string {
+	if len(pieces) == 0 {
+		return `SELECT NULL::bigint AS id, NULL::date AS counts_from, NULL::numeric AS amount WHERE FALSE`
+	}
+	rows := make([]string, len(pieces))
+	for i, p := range pieces {
+		rows[i] = fmt.Sprintf("(%d, DATE '%s', '%s'::numeric)", p.ID, p.Day.UTC().Format(time.DateOnly), p.Amount.String())
+	}
+	return `SELECT * FROM (VALUES ` + strings.Join(rows, ",") + `) AS piece(id, counts_from, amount)`
+}
+
+// ledgerDays returns the join that puts `began` beside transaction `t`, with
+// every opening adjusted by the one rule: openingDaysSQL for dates, and the
+// split cash openings of rule A for dates and amounts.
+func ledgerDays(ctx context.Context, db *gorm.DB, sets ...AccountSet) (string, error) {
+	pieces, excluded, err := ruleAPieces(ctx, db, sets...)
+	if err != nil {
+		return "", err
+	}
+	return `LEFT JOIN (
+ SELECT id, counts_from, NULL::numeric AS amount FROM (` + openingDaysSQL(excluded) + `) opening_days
+ UNION ALL
+ SELECT id, counts_from, NULL::numeric AS amount FROM (` + splitDaysSQL + `) split_days
+ UNION ALL
+ ` + piecesSQL(pieces) + `
+) began ON began.id = t.id`, nil
+}
+
+// accountSetsWhere joins several account sets into one condition.
+func accountSetsWhere(ownerColumn, accountColumn string, sets []AccountSet) (string, []any) {
+	var parts []string
+	var args []any
+	for _, set := range sets {
+		cond, value := set.where(ownerColumn, accountColumn)
+		if set.owner == 0 && len(set.ids) == 0 {
+			continue
+		}
+		parts = append(parts, "("+cond+")")
+		args = append(args, value)
+	}
+	if len(parts) == 0 {
+		return "FALSE", nil
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args
+}
+
+// ruleAPieces finds cash openings of connected investment and crypto accounts
+// whose source did not report the deposits that paid buys, and splits their
+// opening into pieces that arrive on the days the money did. It returns the
+// pieces and the opening ids they replace. Openings without evidence stay with
+// openingDaysSQL.
+func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openingPiece, []int64, error) {
+	where, whereArgs := accountSetsWhere("a.user_id", "a.id", sets)
+	if where == "FALSE" {
+		return nil, nil, nil
+	}
+	var candidates []struct {
+		ID        int64
+		UserID    int64
+		AccountID int64
+		AssetID   int64
+		Amount    string
+		BaseDay   time.Time
+	}
+	err := db.WithContext(ctx).Raw(`
+		SELECT o.id, o.user_id, o.account_id, o.asset_id, o.amount::text AS amount,
+		       LEAST(o.transaction_date,
+		             CASE WHEN a.is_active THEN history.shown_day ELSE history.day END,
+		             imported.day) AS base_day
+		FROM transactions o
+		JOIN accounts a ON a.id=o.account_id AND a.account_type IN ('investment','crypto')
+		JOIN assets cash ON cash.id=o.asset_id AND cash.kind='fiat'
+		JOIN account_balance_observations report ON report.id=o.caused_by_observation_id AND report.source='plaid'
+		JOIN (SELECT account_id, MIN(as_of) AS as_of FROM account_balance_observations WHERE source='plaid' GROUP BY account_id) connected
+		  ON connected.account_id=o.account_id
+		LEFT JOIN (SELECT `+connectionSQL+` AS connection, MIN(t.transaction_date) AS day,
+		  MIN(t.transaction_date) FILTER (WHERE a.is_active) AS shown_day
+		  FROM transactions t JOIN accounts a ON a.id=t.account_id
+		  WHERE t.deleted_at IS NULL AND t.source='plaid' AND a.account_type IN ('investment','crypto')
+		  GROUP BY 1) history ON history.connection=`+connectionSQL+`
+		LEFT JOIN (SELECT account_id, MIN(transaction_date) AS day FROM transactions
+		  WHERE deleted_at IS NULL AND source IN ('csv','pdf','photo') GROUP BY account_id) imported ON imported.account_id=o.account_id
+		WHERE o.deleted_at IS NULL AND o.kind='opening_balance' AND o.source='system' AND o.acknowledged_at IS NULL
+		  AND o.amount > 0
+		  AND NOT (report.report_kind='holding' AND report.as_of >= connected.as_of + INTERVAL '1 day')
+		  AND `+where+`
+		ORDER BY o.id
+	`, whereArgs...).Scan(&candidates).Error
+	if err != nil || len(candidates) == 0 {
+		return nil, nil, err
+	}
+	usedTransfers := map[int64]bool{}
+	usedBuys := map[int64]bool{}
+	var pieces []openingPiece
+	var excluded []int64
+	for _, c := range candidates {
+		openingAmount, err := decimal.NewFromString(c.Amount)
+		if err != nil {
+			return nil, nil, err
+		}
+		var rows []struct {
+			ID             int64
+			AssetID        int64
+			Kind           string
+			Amount         string
+			Day            time.Time
+			TransferPairID *int64
+		}
+		if err := db.WithContext(ctx).Raw(`
+			SELECT id, asset_id, kind, amount::text AS amount, transaction_date AS day, transfer_pair_id
+			FROM transactions
+			WHERE deleted_at IS NULL AND account_id = ?
+			ORDER BY transaction_date, id
+		`, c.AccountID).Scan(&rows).Error; err != nil {
+			return nil, nil, err
+		}
+		byID := make(map[int64]int, len(rows))
+		cash := make([]struct {
+			ID     int64
+			Amount decimal.Decimal
+			Day    time.Time
+			Kind   string
+		}, 0, len(rows))
+		for i, row := range rows {
+			byID[row.ID] = i
+			if row.AssetID != c.AssetID {
+				continue
+			}
+			amount, err := decimal.NewFromString(row.Amount)
+			if err != nil {
+				return nil, nil, err
+			}
+			cash = append(cash, struct {
+				ID     int64
+				Amount decimal.Decimal
+				Day    time.Time
+				Kind   string
+			}{row.ID, amount, row.Day, row.Kind})
+		}
+		type buy struct {
+			ID   int64
+			Cost decimal.Decimal
+			Day  time.Time
+		}
+		var buys []buy
+		for _, row := range rows {
+			if row.AssetID != c.AssetID || row.Kind != model.KindTradeLeg || row.TransferPairID == nil {
+				continue
+			}
+			amount, err := decimal.NewFromString(row.Amount)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !amount.IsNegative() {
+				continue
+			}
+			partner, ok := byID[*row.TransferPairID]
+			if !ok || rows[partner].Kind != model.KindTradeLeg || rows[partner].AssetID == c.AssetID {
+				continue
+			}
+			partnerAmount, err := decimal.NewFromString(rows[partner].Amount)
+			if err != nil {
+				return nil, nil, err
+			}
+			if partnerAmount.IsPositive() && !usedBuys[row.ID] {
+				buys = append(buys, buy{row.ID, amount.Neg(), row.Day})
+			}
+		}
+		var transfers []struct {
+			ID     int64
+			Amount decimal.Decimal
+			Day    time.Time
+		}
+		var transferRows []struct {
+			ID     int64
+			Amount string
+			Day    time.Time
+		}
+		if err := db.WithContext(ctx).Raw(`
+			SELECT t.id, t.amount::text AS amount, t.transaction_date AS day
+			FROM transactions t
+			JOIN accounts ta ON ta.id=t.account_id AND ta.user_id=? AND ta.is_active AND ta.deleted_at IS NULL
+			WHERE t.account_id <> ? AND t.asset_id = ? AND t.deleted_at IS NULL AND t.hidden_at IS NULL
+			  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND txn_in_transfer_category(t.category_id)
+			  AND `+noMatchingTransferSQL("t")+`
+			ORDER BY t.transaction_date, t.id
+		`, c.UserID, c.AccountID, c.AssetID, unmatchedTransferWindowDays).Scan(&transferRows).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, row := range transferRows {
+			amount, err := decimal.NewFromString(row.Amount)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !usedTransfers[row.ID] {
+				transfers = append(transfers, struct {
+					ID     int64
+					Amount decimal.Decimal
+					Day    time.Time
+				}{row.ID, amount.Neg(), row.Day})
+			}
+		}
+		type match struct {
+			BuyID, TransferID int64
+			Amount            decimal.Decimal
+			Day               time.Time
+		}
+		var matched []match
+		matchedBuys := map[int64]bool{}
+		for _, b := range buys {
+			best := -1
+			var bestDiff int
+			for i, t := range transfers {
+				if usedTransfers[t.ID] || !t.Amount.Equal(b.Cost) {
+					continue
+				}
+				diff := int(t.Day.Sub(b.Day).Hours() / 24)
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > unmatchedTransferWindowDays {
+					continue
+				}
+				if best < 0 || diff < bestDiff {
+					best, bestDiff = i, diff
+				}
+			}
+			if best < 0 {
+				continue
+			}
+			t := transfers[best]
+			usedTransfers[t.ID] = true
+			usedBuys[b.ID] = true
+			matchedBuys[b.ID] = true
+			matched = append(matched, match{BuyID: b.ID, TransferID: t.ID, Amount: t.Amount, Day: t.Day})
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		sort.SliceStable(matched, func(i, j int) bool {
+			if !matched[i].Day.Equal(matched[j].Day) {
+				return matched[i].Day.Before(matched[j].Day)
+			}
+			if matched[i].TransferID != matched[j].TransferID {
+				return matched[i].TransferID < matched[j].TransferID
+			}
+			return matched[i].BuyID < matched[j].BuyID
+		})
+		var opening []openingPiece
+		remaining := openingAmount
+		for _, m := range matched {
+			if !remaining.IsPositive() {
+				break
+			}
+			amount := m.Amount
+			if amount.GreaterThan(remaining) {
+				amount = remaining
+			}
+			opening = append(opening, openingPiece{ID: c.ID, Day: m.Day, Amount: amount})
+			remaining = remaining.Sub(amount)
+		}
+		if remaining.IsPositive() {
+			net := map[string]decimal.Decimal{}
+			days := map[string]time.Time{}
+			for _, row := range cash {
+				if row.Kind == model.KindOpeningBalance || matchedBuys[row.ID] {
+					continue
+				}
+				key := row.Day.UTC().Format(time.DateOnly)
+				net[key] = net[key].Add(row.Amount)
+				days[key] = row.Day.UTC()
+			}
+			unmatchedBuyDay := map[string]bool{}
+			for _, b := range buys {
+				if !matchedBuys[b.ID] {
+					unmatchedBuyDay[b.Day.UTC().Format(time.DateOnly)] = true
+					days[b.Day.UTC().Format(time.DateOnly)] = b.Day.UTC()
+				}
+			}
+			keys := make([]string, 0, len(days))
+			for key := range days {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			balance := decimal.Zero
+			for _, key := range keys {
+				balance = balance.Add(net[key])
+				if !unmatchedBuyDay[key] || !balance.IsNegative() || !remaining.IsPositive() {
+					continue
+				}
+				amount := balance.Neg()
+				if amount.GreaterThan(remaining) {
+					amount = remaining
+				}
+				opening = append(opening, openingPiece{ID: c.ID, Day: days[key], Amount: amount})
+				remaining = remaining.Sub(amount)
+				balance = balance.Add(amount)
+			}
+		}
+		if remaining.IsPositive() {
+			opening = append(opening, openingPiece{ID: c.ID, Day: c.BaseDay.UTC(), Amount: remaining})
+		}
+		sort.SliceStable(opening, func(i, j int) bool {
+			if !opening[i].Day.Equal(opening[j].Day) {
+				return opening[i].Day.Before(opening[j].Day)
+			}
+			return opening[i].Amount.LessThan(opening[j].Amount)
+		})
+		pieces = append(pieces, opening...)
+		excluded = append(excluded, c.ID)
+	}
+	return pieces, excluded, nil
+}
 
 // Opening is what an account already held of one asset on the first day the
 // ledger knows about.
@@ -76,28 +416,43 @@ type Opening struct {
 
 // Openings lists the openings whose first day is not after
 // `through`, oldest first. The history of an asset can start before the day
-// its opening was written on.
+// its opening was written on. Only the pieces of a split opening that existed
+// on the history's first day are listed; later arrivals are deposits.
 func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet, through time.Time) ([]Opening, error) {
+	join, err := ledgerDays(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
 	var rows []Opening
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT a.id AS account_id, a.name AS account_name, held.id AS asset_id, held.kind, held.symbol,
-		       SUM(t.amount) FILTER (WHERE t.kind = 'opening_balance') AS quantity, MIN(`+ledgerDaySQL+`) AS day
-		FROM transactions t `+ledgerDaysJoin+`
-		JOIN accounts a ON a.id = t.account_id
-		LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
-		JOIN assets held ON held.id = COALESCE(m.chosen_asset_id, t.asset_id)
-		WHERE t.deleted_at IS NULL AND `+condition+`
-		GROUP BY a.id, held.id, t.asset_id
-		HAVING SUM(t.amount) FILTER (WHERE t.kind = 'opening_balance') <> 0
-		   AND MIN(`+ledgerDaySQL+`) <= ?::date
-		ORDER BY day, a.id, held.symbol, held.id
+	err = r.db.WithContext(ctx).Raw(`
+		SELECT account_id, account_name, asset_id, kind, symbol, SUM(qty) AS quantity, MIN(row_day) AS day
+		FROM (
+			SELECT a.id AS account_id, a.name AS account_name, held.id AS asset_id, held.kind AS kind, held.symbol AS symbol,
+			       t.asset_id AS raw_asset,
+			       `+ledgerDaySQL+` AS row_day,
+			       CASE
+			         WHEN t.kind = '`+model.KindOpeningBalance+`' AND began.amount IS NULL THEN t.amount
+			         WHEN t.kind = '`+model.KindOpeningBalance+`' AND `+ledgerDaySQL+` = MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, held.id, t.asset_id) THEN began.amount
+			         ELSE 0 END AS qty
+			FROM transactions t `+join+`
+			JOIN accounts a ON a.id = t.account_id
+			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
+			JOIN assets held ON held.id = COALESCE(m.chosen_asset_id, t.asset_id)
+			WHERE t.deleted_at IS NULL AND `+condition+`
+		) opening_rows
+		GROUP BY account_id, account_name, asset_id, kind, symbol, raw_asset
+		HAVING SUM(qty) <> 0 AND MIN(row_day) <= ?::date
+		ORDER BY day, account_id, symbol, asset_id
 	`, value, through.Format(time.DateOnly)).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
 	for i := range rows {
 		rows[i].Day = rows[i].Day.UTC()
 	}
 	if len(rows) == 0 {
-		return rows, err
+		return rows, nil
 	}
 	timeline, err := LoadVestingTimeline(ctx, r.db, accounts)
 	if err != nil {

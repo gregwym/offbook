@@ -21,21 +21,28 @@ func (r *transactionRepo) ListUnmatchedTransfers(ctx context.Context, userID, ac
 	if after != nil {
 		q = q.Where("transaction_date > ?", after.UTC().Format(time.DateOnly))
 	}
-	err := q.Where(`NOT EXISTS (
-			SELECT 1 FROM transactions other
-			WHERE other.user_id = transactions.user_id
-			  AND other.account_id <> transactions.account_id
-			  AND other.asset_id = transactions.asset_id
-			  AND other.amount = -transactions.amount
-			  AND other.transfer_pair_id IS NULL
-			  AND other.deleted_at IS NULL
-			  AND `+Shown("other.account_id")+`
-			  AND ABS(other.transaction_date - transactions.transaction_date) <= ?
-		)`, unmatchedTransferWindowDays).
+	err := q.Where(noMatchingTransferSQL("transactions"), unmatchedTransferWindowDays).
 		Order("transaction_date ASC, id ASC").
 		Find(&out).Error
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// noMatchingTransferSQL is the condition that a transfer row `alias` has no
+// opposite, unpaired row in another shown account of the same person within
+// unmatchedTransferWindowDays.
+func noMatchingTransferSQL(alias string) string {
+	return `NOT EXISTS (
+			SELECT 1 FROM transactions other
+			WHERE other.user_id = ` + alias + `.user_id
+			  AND other.account_id <> ` + alias + `.account_id
+			  AND other.asset_id = ` + alias + `.asset_id
+			  AND other.amount = -` + alias + `.amount
+			  AND other.transfer_pair_id IS NULL
+			  AND other.deleted_at IS NULL
+			  AND ` + Shown("other.account_id") + `
+			  AND ABS(other.transaction_date - ` + alias + `.transaction_date) <= ?
+		)`
 }

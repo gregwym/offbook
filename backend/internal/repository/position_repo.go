@@ -184,19 +184,23 @@ type HeldAsset struct {
 // HeldAssets lists everything these accounts hold or ever held. A matched code
 // counts as the asset it belongs to.
 func (r *positionRepo) HeldAssets(ctx context.Context, accounts ...AccountSet) ([]HeldAsset, error) {
+	join, err := ledgerDays(ctx, r.db, accounts...)
+	if err != nil {
+		return nil, err
+	}
 	in := r.db.Where("FALSE")
 	for _, set := range accounts {
 		where, arg := set.where("t.user_id", "t.account_id")
 		in = in.Or(where, arg)
 	}
 	var rows []HeldAsset
-	err := r.db.WithContext(ctx).Raw(`
+	err = r.db.WithContext(ctx).Raw(`
 		SELECT asset_id, bool_or(plaid_security) AS plaid_security, MIN(first) AS first, MAX(last) AS last, bool_or(held) AS held
 		FROM (?) AS each_person GROUP BY asset_id ORDER BY asset_id`,
 		r.db.Table("transactions t").
-			Select(`COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id, MIN(`+ledgerDaySQL+`) AS first, MAX(t.transaction_date) AS last, SUM(t.amount) <> 0 AS held,
+			Select(`COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id, MIN(`+ledgerDaySQL+`) AS first, MAX(t.transaction_date) AS last, SUM(`+ledgerAmountSQL+`) <> 0 AS held,
 				bool_or(t.source='plaid' AND t.kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=t.id AND s.current AND s.outcome='booked')) AS plaid_security`).
-			Joins(ledgerDaysJoin).
+			Joins(join).
 			Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = t.account_id AND m.asset_id = t.asset_id").
 			Where("t.deleted_at IS NULL").Where(in).Group("t.user_id, COALESCE(m.chosen_asset_id, t.asset_id)"),
 	).Scan(&rows).Error

@@ -31,17 +31,23 @@ type PortfolioEntry struct {
 // PortfolioEntries lists every ledger row of the accounts up to a day, oldest
 // first.
 func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts AccountSet, through time.Time) ([]PortfolioEntry, error) {
+	join, err := ledgerDays(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
 	var rows []PortfolioEntry
-	err := r.db.WithContext(ctx).Raw(`
+	err = r.db.WithContext(ctx).Raw(`
 		SELECT * FROM (
 			SELECT t.id, t.account_id, COALESCE(m.chosen_asset_id, t.asset_id) AS asset_id,
-			       CASE WHEN t.kind = ? THEN MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, t.asset_id)
+			       CASE WHEN t.kind = ? THEN
+			            CASE WHEN began.amount IS NOT NULL THEN began.counts_from
+			                 ELSE MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, t.asset_id) END
 			            ELSE `+ledgerDaySQL+` END AS day,
-			       t.kind, t.amount, COALESCE(c.slug, '') AS slug, COALESCE(parent.slug, '') AS parent_slug,
+			       t.kind, `+ledgerAmountSQL+` AS amount, COALESCE(c.slug, '') AS slug, COALESCE(parent.slug, '') AS parent_slug,
 			       t.transfer_pair_id AS pair_id,
 			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label
-			FROM transactions t `+ledgerDaysJoin+`
+			FROM transactions t `+join+`
 			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 			LEFT JOIN categories c ON c.id = t.category_id
 			LEFT JOIN categories parent ON parent.id = c.parent_id
