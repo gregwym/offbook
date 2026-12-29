@@ -45,7 +45,7 @@ func (r *transactionRepo) CountLiveByImportJobs(ctx context.Context, userID int6
 		Where(`NOT EXISTS (SELECT FROM source_records s
         WHERE s.transaction_id=transactions.id AND s.current AND s.job_id IS DISTINCT FROM transactions.import_job_id)`).
 		Where(`id NOT IN (SELECT jsonb_array_elements(total_of)::bigint FROM source_records
-        WHERE user_id = ? AND source = 'plaid' AND current AND total_of IS NOT NULL)`, userID).
+        WHERE user_id = ? AND current AND total_of IS NOT NULL)`, userID).
 		Group("import_job_id").
 		Scan(&rows).Error; err != nil {
 		return nil, err

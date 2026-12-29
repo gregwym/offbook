@@ -2,8 +2,10 @@ package handler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -67,50 +69,59 @@ func csvUnresolvedLines(ext *ingestion.Extraction, portfolio bool) ([]int, map[i
 	return needed, alike
 }
 
-// csvSemanticInput builds the minimal transaction fields for AI activity
-// interpretation from the resolved column mapping. Account/card identifiers
-// and unrelated columns are never included.
-func csvSemanticInput(ext *ingestion.Extraction, needed []int) []ai.CSVActivityRow {
-	if ext == nil || len(needed) == 0 {
-		return nil
-	}
-	allowed := make(map[int]bool, len(needed))
-	for _, line := range needed {
-		allowed[line] = true
-	}
+// csvFileInput builds what AI reads of a file from the resolved column mapping:
+// the transaction fields of every line with a date, also of a note that moves
+// nothing, and each symbol with its name. Account and card identifiers,
+// unrelated columns and a text without a date are never included, although its
+// words can stand in the date column.
+func csvFileInput(ext *ingestion.Extraction, needed []int) ai.CSVFile {
 	find := func(name string) int {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return -1
 		}
-		for i, header := range ext.Headers {
-			if strings.EqualFold(strings.TrimSpace(header), name) {
-				return i
-			}
-		}
-		return -1
+		return slices.IndexFunc(ext.Headers, func(header string) bool { return strings.EqualFold(strings.TrimSpace(header), name) })
 	}
 	m := ext.Mapping
 	date, description := find(m.Date), find(m.Description)
 	activity, symbol, quantity := find(m.Activity), find(m.Symbol), find(m.Quantity)
 	amount, debit, credit := find(m.Amount), find(m.Debit), find(m.Credit)
-	rows := make([]ai.CSVActivityRow, 0, len(needed))
-	for _, row := range ext.Rows {
-		if len(row.Raw) == 0 || !allowed[row.Line] {
-			continue
-		}
+	file := ai.CSVFile{Needed: needed}
+	read := func(n int, raw []string) ai.CSVRow {
 		at := func(i int) string {
-			if i < 0 || i >= len(row.Raw) {
+			if i < 0 || i >= len(raw) {
 				return ""
 			}
-			return strings.TrimSpace(row.Raw[i])
+			return strings.TrimSpace(raw[i])
 		}
-		rows = append(rows, ai.CSVActivityRow{
-			Line: row.Line, Date: at(date), Description: at(description), Activity: at(activity),
+		return ai.CSVRow{
+			Line: n, Date: at(date), Description: at(description), Activity: at(activity),
 			Symbol: at(symbol), Quantity: at(quantity), Amount: at(amount), Debit: at(debit), Credit: at(credit),
-		})
+		}
 	}
-	return rows
+	for _, note := range ext.Notes {
+		if note.Raw != nil {
+			file.Rows = append(file.Rows, read(note.Line, note.Raw))
+		}
+	}
+	for _, row := range ext.Rows {
+		if len(row.Raw) == 0 || row.Date.IsZero() {
+			continue
+		}
+		line := read(row.Line, row.Raw)
+		file.Rows = append(file.Rows, line)
+		if code := strings.ToUpper(line.Symbol); code != "" && !slices.ContainsFunc(file.Securities, func(s ai.CSVSecurity) bool { return s.Symbol == code }) {
+			file.Securities = append(file.Securities, ai.CSVSecurity{Symbol: code, Name: cmp.Or(ext.Names[code], line.Description)})
+		}
+	}
+	slices.SortFunc(file.Rows, func(a, b ai.CSVRow) int { return a.Line - b.Line })
+	return file
+}
+
+// readsBetterWithAI: the preview leaves a question that the words of the file
+// can answer, or takes a security below zero.
+func readsBetterWithAI(res *service.ImportResult) bool {
+	return len(res.Oversold) > 0 || slices.ContainsFunc(res.AssetTypes, func(t service.AssetTypePreview) bool { return t.Kind == "" })
 }
 
 // applyCSVActivityDecisions re-parses the original bytes with the validated
@@ -173,12 +184,12 @@ func applyCSVActivityDecisions(data []byte, mapping ingestion.ColumnMapping, exi
 	return base, nil, nil
 }
 
-// interpretCSVActivities asks the configured Statement extraction target to
-// explain the requested lines. It records the same consent and dispatch audit
-// before sending. Any unavailable or invalid answer leaves the valid preview
-// result intact and its uncertain rows visible.
-func (h *TransactionHandler) interpretCSVActivities(c *gin.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction, needed []int) (map[int]string, error) {
-	if h.globalAI == nil || ext == nil || len(needed) == 0 {
+// readCSVWithAI asks the configured Statement extraction target what the file
+// means. It records the same consent and dispatch audit before sending. Any
+// unavailable or invalid answer leaves the valid preview result intact and its
+// questions visible.
+func (h *TransactionHandler) readCSVWithAI(c *gin.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction, needed []int) (*ai.CSVReading, error) {
+	if h.globalAI == nil {
 		return nil, nil
 	}
 	version := strings.TrimSpace(c.PostForm("config_version"))
@@ -186,8 +197,8 @@ func (h *TransactionHandler) interpretCSVActivities(c *gin.Context, userID, acco
 	if err != nil || resolved == nil {
 		return nil, nil
 	}
-	rows := csvSemanticInput(ext, needed)
-	if len(rows) == 0 {
+	file := csvFileInput(ext, needed)
+	if len(file.Rows) == 0 {
 		return nil, nil
 	}
 	audit, err := h.svc.StartCSVMappingAudit(c.Request.Context(), userID, accountID, resolved.ConnectionID, resolved.Provider, version, sanitizeUploadName(doc.Filename))
@@ -202,10 +213,10 @@ func (h *TransactionHandler) interpretCSVActivities(c *gin.Context, userID, acco
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), csvMappingTimeout)
 	defer cancel()
-	decisions, err := ai.SuggestCSVActivities(ctx, resolved, rows, needed)
+	reading, err := ai.ReadCSVFile(ctx, resolved, file)
 	if err != nil {
 		return nil, nil
 	}
 	_, _ = h.svc.MarkCSVMappingAnswered(c.Request.Context(), userID, audit.ID)
-	return decisions, nil
+	return reading, nil
 }

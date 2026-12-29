@@ -120,7 +120,7 @@ test.describe('CSV money with an unknown activity word', () => {
       // Nobody knows this one: the file's own word stays, and nothing is asked.
       await expect(row('Example Shop')).toContainText('“Card Activity” in the file · Change')
       await expect(dialog.getByText(/waiting for you|need an activity/)).toHaveCount(0)
-      expect((await mockStats()).requests.map((r) => r.kind)).toEqual(['csv_activity'])
+      expect((await mockStats()).requests.map((r) => r.kind)).toEqual(['csv_file'])
       await expectNoOverflow(page)
       await row('Example Shop').scrollIntoViewIfNeeded()
       await page.screenshot({ path: testInfo.outputPath('money-kinds.png') })
@@ -136,7 +136,7 @@ test.describe('CSV money with an unknown activity word', () => {
 
       await dialog.getByRole('button', { name: 'Import 5 new' }).click()
       await expect(dialog).toBeHidden()
-      expect((await mockStats()).requests.filter((r) => r.kind === 'csv_activity')).toHaveLength(1)
+      expect((await mockStats()).requests.filter((r) => r.kind === 'csv_file')).toHaveLength(1)
 
       const categories = (await get(cookie, '/categories')).data as Array<{ id: number; slug: string }>
       const entries = (await get(cookie, `/transactions?account_id=${account.data.id}&limit=50`)).data as Array<{ amount: string; category_id: number | null; csv_display_name?: string }>

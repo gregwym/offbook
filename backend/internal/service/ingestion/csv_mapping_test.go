@@ -289,7 +289,7 @@ func TestApplyMappingProposal_RejectsUnknownDateFormat(t *testing.T) {
 	}
 }
 
-func TestApplyMappingProposal_SplitRowWithoutMoneyIsSkipped(t *testing.T) {
+func TestApplyMappingProposal_SplitRowWithoutMoneyIsANote(t *testing.T) {
 	file := "Booked,Particulars,Out,In\n25/12/2026,Coffee,6.40,\n26/12/2026,Nothing,,\n"
 	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
 		Date: "Booked", DateFormat: "DD/MM/YYYY", Debit: "Out", Credit: "In", Description: "Particulars",
@@ -297,8 +297,8 @@ func TestApplyMappingProposal_SplitRowWithoutMoneyIsSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyMappingProposal: %v", err)
 	}
-	if s.Result == nil || len(s.Result.Rows) != 2 || !s.Result.Rows[0].Valid() || s.Result.Rows[1].Err == "" {
-		t.Fatalf("suggestion = %+v, want the payment read and the empty row skipped", s)
+	if s.Result == nil || len(s.Result.Rows) != 1 || !s.Result.Rows[0].Valid() || len(s.Result.Notes) != 1 {
+		t.Fatalf("suggestion = %+v, want the payment read and the empty row as a note", s)
 	}
 	if s.Mapping.Debit != "Out" || s.Mapping.Credit != "In" {
 		t.Errorf("mapping = %+v, want both money columns", s.Mapping)

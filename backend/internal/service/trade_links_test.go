@@ -186,3 +186,118 @@ func TestAutoLinkTrades(t *testing.T) {
 		b.legs(2)
 	})
 }
+
+// A file can round what the bank reports in full, and list as one trade what
+// the bank reports in parts, or the other way round.
+func TestTradeTotalsOfAFile(t *testing.T) {
+	line := func(units, cash string) string {
+		return fmt.Sprintf("2026-05-08,Buy Synthetic Index,buy,SIM,equity,%s,%s\n", units, cash)
+	}
+	for _, c := range []struct {
+		name  string
+		bank  [][2]string
+		file  string
+		moved string
+		legs  int64
+	}{
+		{"rounded cash", [][2]string{{"3.127", "-41.98654"}}, line("3.127", "-41.99"), "", 2},
+		{"one line for two bank trades", [][2]string{{"7.25", "-290.004"}, {"3.5", "-140.001"}}, line("10.75", "-430.01"), "", 4},
+		{"two lines for one bank trade", [][2]string{{"10.75", "-430"}}, line("7.25", "-290") + line("3.5", "-140"), "", 2},
+		{"next to a trade of its own", [][2]string{{"7.25", "-290"}, {"3.5", "-140"}}, line("10.75", "-430") + line("2", "-82"), "12.75", 6},
+		{"two trades of the same day and units", [][2]string{{"2", "-80"}}, line("2", "-80") + line("2", "-80"), "4", 4},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newTradeBook(t)
+			for i, trade := range c.bank {
+				b.deliver(fmt.Sprint("t", i), trade[0], trade[1])
+			}
+			file := mustExtract(t, tradeFileHead+c.file)
+			preview, _ := previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "parts.csv", file, service.ImportReview{})
+			moved := ""
+			if len(preview.Moved) > 0 {
+				moved = preview.Moved[0].After.String()
+			}
+			if moved != c.moved || preview.ErrorCount != 0 {
+				t.Fatalf("moved to %q, want %q: %+v", moved, c.moved, preview.Rows)
+			}
+			b.legs(c.legs)
+			again := importAutoLinkFile(t, b.svc, b.uid, b.aid, "parts.csv", "parts.csv-synthetic", file, false, service.ImportReview{})
+			if again.NewCount != 0 || again.ErrorCount != 0 || again.DuplicateCount != len(again.Rows) {
+				t.Fatalf("again %+v", again.Rows)
+			}
+			// The bank says the same again.
+			for i, trade := range c.bank {
+				if got := b.deliver(fmt.Sprint("t", i), trade[0], trade[1]); got == model.SourceReview {
+					t.Fatalf("trade %d waits", i)
+				}
+			}
+		})
+	}
+
+	fee := line("10.75", "-435")
+	t.Run("a fee asks once, and the owner can say it is the same", func(t *testing.T) {
+		b := newTradeBook(t)
+		b.deliver("a", "7.25", "-290")
+		b.deliver("b", "3.5", "-140")
+		file := mustExtract(t, tradeFileHead+fee)
+		preview := importAutoLinkFile(t, b.svc, b.uid, b.aid, "fee.csv", "fee", file, false, service.ImportReview{})
+		row := preview.Rows[0]
+		if row.Status != service.ImportReviewRow || len(row.Candidates) != 1 || len(row.Candidates[0].Entries) != 2 || row.Candidates[0].Cash.String() != "-430" {
+			t.Fatalf("row %+v", row)
+		}
+		_, committed := previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "fee.csv", file, service.ImportReview{Matches: map[int]int64{row.Line: row.Candidates[0].ID}})
+		if committed.InsertedCount != 0 || committed.DuplicateCount != 1 {
+			t.Fatalf("inserted=%d duplicate=%d", committed.InsertedCount, committed.DuplicateCount)
+		}
+		b.legs(4)
+	})
+	t.Run("or that it is another trade", func(t *testing.T) {
+		b := newTradeBook(t)
+		b.deliver("a", "7.25", "-290")
+		b.deliver("b", "3.5", "-140")
+		file := mustExtract(t, tradeFileHead+fee)
+		_, committed := previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "fee.csv", file, service.ImportReview{Matches: map[int]int64{2: -1}})
+		if committed.InsertedCount != 2 {
+			t.Fatalf("inserted=%d", committed.InsertedCount)
+		}
+		b.legs(6)
+	})
+	for _, same := range []bool{true, false} {
+		t.Run(fmt.Sprintf("or decide after the import, same=%v", same), func(t *testing.T) {
+			b := newTradeBook(t)
+			b.deliver("a", "10.75", "-435")
+			file := mustExtract(t, tradeFileHead+line("7.25", "-290")+line("3.5", "-140"))
+			_, committed := previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "fee.csv", file, service.ImportReview{Matches: map[int]int64{2: 0, 3: 0}})
+			if committed.InsertedCount != 0 {
+				t.Fatalf("inserted=%d", committed.InsertedCount)
+			}
+			waiting := func() (out []service.ActivityEvidence) {
+				evidence, err := b.svc.Evidence(t.Context(), b.uid, b.aid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range evidence {
+					if e.Outcome == model.SourceReview {
+						out = append(out, e)
+					}
+				}
+				return out
+			}
+			open := waiting()
+			if len(open) != 2 || len(open[0].Candidates) != 1 || open[0].Candidates[0].Total.String() != "10.75" {
+				t.Fatalf("waiting %+v", open)
+			}
+			match, legs := open[0].Candidates[0].ID, int64(2)
+			if !same {
+				match, legs = -1, 6
+			}
+			if err := b.svc.ChooseEvidence(t.Context(), b.uid, b.aid, service.EvidenceChoice{ID: open[0].ID, Match: match, Version: open[0].Version}); err != nil {
+				t.Fatal(err)
+			}
+			if left := waiting(); len(left) != 0 {
+				t.Fatalf("one answer decides for both lines, %d wait", len(left))
+			}
+			b.legs(legs)
+		})
+	}
+}

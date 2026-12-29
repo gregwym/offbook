@@ -76,6 +76,7 @@ A file and a bank connection often list the same trades. Offbook linked matching
 Two trades in one account are the same trade when the asset, the signed units, the signed cash and the day are the same. They now link one-to-one like cash entries, whichever source comes first. The number of equal trades is the larger of the two sources, so two equal purchases on one day stay two.
 
 - Same asset, units and day with different cash: Offbook asks. A fee can be the reason, or it is another trade. The owner can link the two or keep both.
+- A source can round the cash of a trade to the cent while another keeps units times price. Two amounts that differ by less than one cent are the same cash. The ledger keeps the amount it has.
 - Units without cash on one side: these are never linked to a trade.
 - An answer from the owner goes before an automatic link, and the preview keeps every link in a folded list where the owner can change it.
 
@@ -84,3 +85,23 @@ The preview first says what the import brings, what it does to today's balances 
 ## Lines that are no entry (2026-12-28)
 
 An export often ends with its terms, and those lines were listed in red as rows without a date. A line of a CSV above the first or below the last transaction is a note when it has no date and no number in any column of money, units or balance. Notes are not rows: they are counted apart and folded, with their text. A line that has a number but no date is still shown as skipped, and so is a line of text between two transactions, because it can be a damaged one. When no line of the file can be read, the columns are wrong, and none is a note. See `TestParseCSV_NotesAreNoRows`.
+
+A dated line whose money and units are all empty or 0 is a note too, whatever its words are, because importing it would change nothing. Such a line used to ask for an activity that no answer could settle. A line that ends before its amount, or that has a number in a column without a meaning, stays a question. See `TestParseCSV_LinesThatMoveNothing`.
+
+## Trades that add up (2026-12-28)
+
+An order can fill in parts. A bank then lists each part and a file one line, or the other way round, and the trade counted twice. When no single trade fits, the trades of one asset, day and direction are compared as totals: all lines with all entries, then one line with all entries, then all lines with one entry. When the units are equal, and the cash is equal within half a cent for each amount added, they are the same trades and link by themselves, whichever source came first. When only the units are equal, Offbook asks once for the whole group. It never searches for a selection that happens to fit, as with [shares without cash](0057-stock-plan-statements.md).
+
+Known limits: a group in which one source also has another trade of that asset, day and direction is not found, and both sources count. The same goes for parts that arrive in two different syncs. See `TestTradeTotalsOfAFile` and `TestBankTradesThatAddUpToAFile`.
+
+## AI reads a whole CSV, the numbers decide (2026-12-28)
+
+AI used to read only the lines whose activity no rule knew. It could not see how a file words its other lines, and other questions that the words answer went to the owner. Now one request holds the mapped fields of every line with a date, and each symbol with its name. A text without a date stays on the server, also when it stands in the date column. It returns the activity of the open lines, the asset type of each symbol, and pairs of symbols that are one security under an old and a new ticker. It is sent only on a preview that the owner consented to, and only if the preview leaves an open activity, an unknown asset type or a security below zero. A file with more than 300 lines goes in parts, and each part lists the securities of the whole file. Two different answers about one symbol leave it to the owner. An import never asks AI.
+
+- Dates, units and amounts come from the file. A line that the file explains itself is not overruled.
+- A type that AI read is used only for a symbol that neither the file nor one existing asset settles.
+- Two symbols become one asset only if one of them would end below zero alone and neither does together. The symbol of today is used, or the old one if only that has entries, because an import moves no entry to another asset. Two symbols that both have entries stay apart. A later file follows what the first import did.
+- A security that ends below zero is a question for the owner in any case. It does not hold back the import, because an earlier purchase can be missing from the file.
+- Some files print the units or the cash of a trade without a sign, or the cost of a purchase as a positive amount. The word then gives the direction, if no other trade of the file has the sign that is missing. For an activity that AI or the owner chose, the other lines also have to show it.
+
+The checks cannot find a wrong type, a wrong pair that happens to add up, or a line whose activity AI misread and whose signs fit all the same. The preview marks what AI read, and the owner can change each answer. See `TestImportCSVSymbols_*`, `TestReadCSVFile_Parts`, `TestParseCSV_TradeSigns` and `csv-whole-file.spec.ts`.

@@ -74,6 +74,8 @@ type Extraction struct {
 	Repeats []RepeatedRow `json:"repeats,omitempty"`
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
+	// Names are what a CSV calls each symbol.
+	Names map[string]string `json:"names,omitempty"`
 	// Samples are the first two data records aligned to the headers, for the
 	// manual column mapper.
 	Samples []SampleRow `json:"samples,omitempty"`
@@ -254,6 +256,7 @@ func (res *ParseResult) Extraction() *Extraction {
 		Notes:   res.Notes,
 		Mapping: res.Mapping,
 		Headers: res.Headers,
+		Names:   res.Names,
 		Samples: res.Samples,
 	}
 	if b := res.Closing; b != nil {

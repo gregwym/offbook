@@ -134,7 +134,8 @@ export type ImportReview = {
   // Entries a card statement does not list that stop counting. Absent takes
   // what the preview selected.
   leave_out?: number[]
-  // Statement symbol or printed company name -> confirmed account ticker.
+  // Statement symbol or printed company name -> confirmed account ticker. In a
+  // CSV, a symbol that stands for itself is a security of its own.
   symbols?: Record<string, string>
   // New symbol whose kind the file and existing assets did not settle ->
   // asset type confirmed in the preview.
@@ -150,6 +151,8 @@ export type Candidate = {
   // Set when the shares of a whole day are the match: how many moved, and when.
   total?: string
   day?: string
+  // The entries of a total that has several.
+  entries?: number[]
   // The other side of a trade.
   cash?: string
 }
@@ -353,6 +356,9 @@ export type ImportResult = {
   account_assets?: AccountAssetChoice[]
   // Symbols whose asset kind the owner chooses once; kind is set after choosing.
   asset_types?: ImportAssetType[]
+  // Symbols of a CSV that are one security, and those it takes below zero.
+  renames?: SymbolRename[]
+  oversold?: Oversold[]
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
   // Entries the ledger has and a card statement leaves out (ADR 0052).
@@ -406,6 +412,27 @@ export type ImportAssetType = {
   symbol: string
   name?: string
   kind?: string
+  from_ai?: boolean
+}
+
+// The lines of symbol go to the asset to. old and now say which of the two the
+// security goes by today, if AI read it.
+export type SymbolRename = {
+  symbol: string
+  to: string
+  old?: string
+  now?: string
+  merged: boolean
+  from_ai?: boolean
+}
+
+export type Oversold = {
+  symbol: string
+  after: string
+  // The owner said that this is right.
+  settled?: boolean
+  // Symbols that hold enough to be the same security.
+  same?: SymbolRename[]
 }
 
 // ── Statement positions + closing balance (#375) — mirrors backend service ──

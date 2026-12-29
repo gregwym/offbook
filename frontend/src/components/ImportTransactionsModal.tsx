@@ -7,7 +7,7 @@ import { listCategories } from '../api/categories'
 import { isBrokerage } from '../lib/accountActions'
 import { isLiabilityType, type Account } from '../types/account'
 import type { GlobalAISettings } from '../types/aiSettings'
-import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow } from '../types/transaction'
+import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow, SymbolRename } from '../types/transaction'
 import type { PickerCategory } from './CategoryPicker'
 import { Fold, ImportDecisions, ImportDetails } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
@@ -29,6 +29,7 @@ import { AmountColumns, FlipSigns, SignCheck } from './import/SignCheck'
 import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
+import { SymbolChanges } from './import/SymbolChanges'
 import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, jobPhase, sendErrMsg } from './import/importFile'
 import { openDecisions } from './import/decisions'
 import { signTotals } from './import/signTotals'
@@ -61,8 +62,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [preview, setPreview] = useState<ImportResult | null>(initialJob?.preview ?? null)
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
-  // What AI chose, by line. review.activities also holds the owner's choices.
-  const [aiActivities, setAIActivities] = useState<Record<number, string>>({})
+  // What AI chose. The review also holds the owner's choices.
+  const [aiRead, setAIRead] = useState<AIRead>(NOT_READ)
   const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
   const [categories, setCategories] = useState<PickerCategory[]>([])
   const [categoriesFailed, setCategoriesFailed] = useState(false)
@@ -157,7 +158,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       delete rest.activities
       return rest
     })
-    setAIActivities({})
+    setAIRead((read) => ({ ...read, activities: {} }))
     if (preview && mode === 'csv') setPreview(null)
     if (busy === 'preview') setBusy(false)
   }
@@ -167,7 +168,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setJob(nextJob)
     setPreview(nextPreview)
     setReview({})
-    setAIActivities({})
+    setAIRead(NOT_READ)
     setRowCategories({})
   }
   const clearMessages = () => {
@@ -214,6 +215,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
   const compactReview = (): ImportReview | undefined => {
     const next: ImportReview = {}
+    if (review.symbols && Object.keys(review.symbols).length) next.symbols = review.symbols
     if (review.asset_kinds && Object.keys(review.asset_kinds).length) next.asset_kinds = review.asset_kinds
     if (review.activities && Object.keys(review.activities).length) next.activities = review.activities
     return Object.keys(next).length ? next : undefined
@@ -228,7 +230,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       return false
     }
     // Only the first Preview click consents to AI help (columns and, when
-    // needed, transaction activity). Local-only, manual, flip signs,
+    // needed, what the lines and symbols mean). Local-only, manual, flip signs,
     // re-preview and commit requests never ask AI again.
     const askAI = !commit && !override && !opts?.localOnly && !headers && !preview &&
       !!extractionTarget && !!aiSettings
@@ -254,13 +256,21 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         return true
       }
       show(null, result)
+      // The preview counts what AI chose, so the review has to say it too.
+      const read = readFromResult(result)
+      setAIRead(carried ? {
+        activities: { ...aiRead.activities, ...read.activities },
+        kinds: { ...aiRead.kinds, ...read.kinds },
+        renames: read.renames.length ? read.renames : aiRead.renames,
+      } : read)
       const nextReview: ImportReview = {}
-      if (carried?.asset_kinds) nextReview.asset_kinds = carried.asset_kinds
-      const chosenByAI = activitiesFromResult(result)
-      setAIActivities({ ...(carried ? aiActivities : {}), ...chosenByAI })
-      const activities = { ...(carried?.activities ?? {}), ...chosenByAI }
+      const symbols = { ...carried?.symbols, ...Object.fromEntries(read.renames.filter((r) => r.merged).map((r) => [r.symbol, r.to])) }
+      const kinds = { ...carried?.asset_kinds, ...read.kinds }
+      const activities = { ...carried?.activities, ...read.activities }
+      if (Object.keys(symbols).length) nextReview.symbols = symbols
+      if (Object.keys(kinds).length) nextReview.asset_kinds = kinds
       if (Object.keys(activities).length) nextReview.activities = activities
-      if (Object.keys(nextReview).length) setReview(nextReview)
+      setReview(nextReview)
       setSamples(result.samples ?? [])
       setFlipSign(!!result.mapping?.flip_sign)
       return true
@@ -653,7 +663,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             totals={totals && !checkSigns ? totals : undefined}
           />
           {totals && checkSigns && <SignCheck totals={totals} currency={account?.currency} suspicious={suspicious} {...flip} />}
-          <AssetTypeChooser types={preview.asset_types ?? []} busy={working} onChoose={chooseAssetType} />
+          <SymbolChanges result={preview} review={review} pairs={aiRead.renames} busy={working} revise={(next) => void revise(next)} />
+          <AssetTypeChooser types={preview.asset_types ?? []} fromAI={aiRead.kinds} busy={working} onChoose={chooseAssetType} />
           <StatementAssets result={preview} review={review} busy={working} revise={revise} />
           <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />
           {preview.not_listed && (
@@ -668,7 +679,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             originalURL={original.url}
             categories={categories}
             rowCategories={rowCategories}
-            aiActivities={aiActivities}
+            aiActivities={aiRead.activities}
             disabled={working}
             onCardCategoryChange={chooseRowCategory}
             onActivityChange={chooseActivity}
@@ -765,12 +776,21 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
 const PRIMARY = 'btn btn-primary'
 
-function activitiesFromResult(result: ImportResult): Record<number, string> {
-  const out: Record<number, string> = {}
+// AIRead is what AI read of a CSV: activities by line, asset types by symbol
+// and the symbols that are one security.
+type AIRead = { activities: Record<number, string>; kinds: Record<string, string>; renames: SymbolRename[] }
+
+const NOT_READ: AIRead = { activities: {}, kinds: {}, renames: [] }
+
+function readFromResult(result: ImportResult): AIRead {
+  const read: AIRead = { activities: {}, kinds: {}, renames: (result.renames ?? []).filter((r) => r.from_ai) }
   for (const row of result.rows ?? []) {
-    if (row.activity_from_ai && row.activity) out[row.line] = row.activity
+    if (row.activity_from_ai && row.activity) read.activities[row.line] = row.activity
   }
-  return out
+  for (const asset of result.asset_types ?? []) {
+    if (asset.from_ai && asset.kind) read.kinds[asset.symbol] = asset.kind
+  }
+  return read
 }
 
 function readCount({ total_rows, positions = [] }: ImportResult): string {

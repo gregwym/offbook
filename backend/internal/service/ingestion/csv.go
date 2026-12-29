@@ -3,6 +3,7 @@ package ingestion
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -211,17 +212,21 @@ type ParseResult struct {
 	Samples []SampleRow `json:"samples,omitempty"`
 	Rows    []ParsedRow `json:"rows"`
 	// Notes are the lines that are no transaction, such as the terms printed
-	// below the table.
+	// below the table or a line that only tells how much tax was paid.
 	Notes []NoteLine `json:"notes,omitempty"`
+	// Names are what the file calls each symbol, if a column does that.
+	Names map[string]string `json:"names,omitempty"`
 	// Closing is the last balance of the file, if it shows balances.
 	Closing *runningBalance `json:"-"`
 }
 
-// NoteLine is a line above or below the transactions with neither a date nor a
-// number where the table has its dates, money and units.
+// NoteLine is a line that moves nothing, or a text above or below the
+// transactions.
 type NoteLine struct {
 	Line int    `json:"line"`
 	Text string `json:"text"`
+	// Raw holds the cells of a line with a date. A text around the table has none.
+	Raw []string `json:"-"`
 }
 
 // ErrNoHeader / ErrUnmappable are domain errors the handler maps to 4xx.
@@ -364,6 +369,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		return nil, err
 	}
 	res := &ParseResult{Mapping: mapping, Headers: header, Samples: samples}
+	signs := idx.tradeSigns(records, activities)
 	for _, record := range records {
 		if record.err != nil {
 			res.Rows = append(res.Rows, ParsedRow{Line: record.line, Err: fmt.Sprintf("malformed row: %v", record.err)})
@@ -388,7 +394,8 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		}
 		symbol, units := field(rec, idx.symbol), field(rec, idx.units)
 		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
-			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, field(rec, idx.amount), field(rec, idx.description))
+			units, cash := signs.settle(idx.activityOf(rec, activities[record.line]), idx.activityOf(rec, ""), units, idx.cash(rec))
+			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, cash, field(rec, idx.description))
 		}
 		if row.Valid() && row.Symbol != "" && !row.Report() && csvRowHasCash(rec, idx) &&
 			row.Activity != "buy" && row.Activity != "sell" &&
@@ -420,6 +427,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			free = append(free, i)
 		}
 	}
+	res.Names = securityNames(res.Rows, idx.symbol, free)
 	res.Closing = readRunningBalance(res.Rows, idx.balance, free)
 	if res.Closing == nil {
 		res.Mapping.Balance = ""
@@ -515,26 +523,76 @@ func (f fieldIndex) uses(i int) bool {
 	return slices.Contains([]int{f.date, f.amount, f.debit, f.credit, f.description, f.activity, f.symbol, f.kind, f.units, f.reference, f.currency}, i)
 }
 
-// splitNotes takes the text above the first and below the last transaction out
-// of the rows. The same text between two transactions can be a damaged one, so
-// it stays. Without one transaction the columns are wrong and all rows stay.
+// splitNotes takes the lines that are no transaction out of the rows: those
+// that move neither money nor units, and the text above the first and below the
+// last transaction. Text without a date between two transactions can be a
+// damaged one, so it stays. Without one transaction the columns are wrong and
+// all rows stay.
 func splitNotes(rows []ParsedRow, idx fieldIndex) ([]ParsedRow, []NoteLine) {
 	isText := func(row ParsedRow) bool {
 		return row.Raw != nil && row.Date.IsZero() && !idx.printsNumber(row.Raw)
 	}
-	first := slices.IndexFunc(rows, func(row ParsedRow) bool { return !isText(row) })
+	idle := func(row ParsedRow) bool {
+		return row.Raw != nil && !row.Report() && !isText(row) && idx.movesNothing(row.Raw)
+	}
+	kept := slices.DeleteFunc(slices.Clone(rows), idle)
+	first := slices.IndexFunc(kept, func(row ParsedRow) bool { return !isText(row) })
 	if first < 0 {
 		return rows, nil
 	}
-	end := len(rows)
-	for isText(rows[end-1]) {
+	end := len(kept)
+	for isText(kept[end-1]) {
 		end--
 	}
-	var notes []NoteLine
-	for _, row := range slices.Concat(rows[:first], rows[end:]) {
-		notes = append(notes, NoteLine{Line: row.Line, Text: strings.Join(strings.Fields(strings.Join(row.Raw, " ")), " ")})
+	kept = kept[first:end]
+	stays := map[int]bool{}
+	for _, row := range kept {
+		stays[row.Line] = true
 	}
-	return rows[first:end], notes
+	var notes []NoteLine
+	for _, row := range rows {
+		if !stays[row.Line] {
+			note := NoteLine{Line: row.Line, Text: strings.Join(strings.Fields(strings.Join(row.Raw, " ")), " ")}
+			if !row.Date.IsZero() {
+				note.Raw = row.Raw
+			}
+			notes = append(notes, note)
+		}
+	}
+	return kept, notes
+}
+
+// movesNothing reports whether every column of money and units is empty or 0.
+// A line that ends before such a column is cut off. A number in a column
+// without a meaning can be the one that is missing, unless the line prints a 0
+// and the file has a column of units.
+func (f fieldIndex) movesNothing(rec []string) bool {
+	zero := false
+	for _, i := range []int{f.amount, f.debit, f.credit, f.units} {
+		if i >= len(rec) {
+			return false
+		}
+		cell := field(rec, i)
+		if cell == "" {
+			continue
+		}
+		if v, err := parseAmount(cell); err != nil || !v.IsZero() {
+			return false
+		}
+		zero = true
+	}
+	if zero && f.units >= 0 {
+		return true
+	}
+	for i := range rec {
+		if f.uses(i) || zero && i == f.balance {
+			continue
+		}
+		if v, err := parseAmount(field(rec, i)); err == nil && !v.IsZero() {
+			return false
+		}
+	}
+	return true
 }
 
 // printsNumber reports whether a row has a number in a column of money or units.
@@ -670,6 +728,72 @@ func csvRowHasCash(rec []string, idx fieldIndex) bool {
 	}
 	amount, err := splitAmount(field(rec, idx.debit), field(rec, idx.credit))
 	return err == "" && !amount.IsZero()
+}
+
+// cash is the money of a line as one signed amount.
+func (f fieldIndex) cash(rec []string) string {
+	if f.amount >= 0 || !csvRowHasCash(rec, f) {
+		return field(rec, f.amount)
+	}
+	amount, _ := splitAmount(field(rec, f.debit), field(rec, f.credit))
+	return amount.String()
+}
+
+// activityOf is the activity of a line: the choice, or else what the file says.
+func (f fieldIndex) activityOf(rec []string, chosen string) string {
+	return activityAlias(cmp.Or(strings.TrimSpace(chosen), field(rec, f.activity), field(rec, f.description)))
+}
+
+// tradeSigns says how a file prints the direction of a trade. Some files print
+// units or cash without a sign, or the cost of a purchase as a positive amount.
+type tradeSigns struct {
+	units, cash bool // some units are negative, or some cash has the other sign
+	both        bool // buys and sells alike have units and cash of one sign
+}
+
+func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (s tradeSigns) {
+	var bought, sold bool
+	for _, r := range records {
+		units, err := parseAmount(field(r.fields, f.units))
+		if err != nil {
+			continue
+		}
+		s.units = s.units || units.IsNegative()
+		cash, err := parseAmount(f.cash(r.fields))
+		if err != nil {
+			continue
+		}
+		s.cash = s.cash || units.Mul(cash).IsNegative()
+		if units.Mul(cash).IsPositive() {
+			activity := f.activityOf(r.fields, activities[r.line])
+			bought, sold = bought || activity == "buy", sold || activity == "sell"
+		}
+	}
+	s.both = bought && sold
+	return s
+}
+
+// settle gives the units and the cash of a trade their signs, where the file
+// has none that say it. The file's own word is enough. An activity that somebody
+// chose instead also needs the other lines to show that signs say nothing,
+// because a dividend can print the units that it was paid on.
+func (s tradeSigns) settle(activity, stated, units, cash string) (string, string) {
+	u, err := parseAmount(units)
+	if err != nil {
+		return units, cash
+	}
+	c, err := parseAmount(cash)
+	if err != nil || !u.Mul(c).IsPositive() {
+		return units, cash
+	}
+	known := activity == stated || s.both
+	switch {
+	case activity == "sell" && u.IsPositive() && !s.units && (known || s.cash):
+		units = u.Neg().String()
+	case !s.cash && known && (activity == "buy" && u.IsPositive() || activity == "sell" && u.IsNegative()):
+		cash = c.Neg().String()
+	}
+	return units, cash
 }
 
 func parseRecord(line int, rec []string, idx fieldIndex, allowBlankAmount bool) ParsedRow {

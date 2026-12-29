@@ -4,11 +4,14 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // A brokerage account that a bank connection keeps, and the owner's CSV of the
 // same account (#1203). The bank has the recent trades and dividends already.
 // The preview gives the result first, asks nothing that it can settle, and
 // asks about a trade only when its cash differs. Desktop and a narrow phone.
+
+withoutAI(test)
 
 type Client = { query: (sql: string, values: unknown[]) => Promise<{ rows: { id: string }[] }> }
 

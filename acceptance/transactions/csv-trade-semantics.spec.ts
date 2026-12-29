@@ -62,7 +62,7 @@ async function releaseAI(lock: pg.Client, suite: string) {
 }
 
 test.describe('CSV trade semantics and inline activity choice', () => {
-  test('one Preview identifies columns and trades despite a title, a dash row and a closing note, and saves three entries with one consent', async ({ page }, testInfo) => {
+  test('one Preview identifies columns and trades despite a title, a notice and a closing note, and saves three entries with one consent', async ({ page }, testInfo) => {
     test.setTimeout(180_000)
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const suite = `csv-semantics-${testInfo.project.name}`
@@ -113,7 +113,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       const dialog = await openImport(page, accountName)
       await chooseStatement(page, 'synthetic-semantics.csv', csv)
       const disclosure = dialog.getByRole('region', { name: /column help/i })
-      await expect(disclosure).toContainText('If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and activities.')
+      await expect(disclosure).toContainText('If needed, Preview sends the headers and the redacted transaction details of every line to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
       await expect(disclosure).not.toContainText(/first 2 data rows/i)
       await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toBeVisible()
@@ -122,8 +122,8 @@ test.describe('CSV trade semantics and inline activity choice', () => {
 
       await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
       await expect(dialog.getByText('2 new', { exact: true })).toBeVisible({ timeout: 20_000 })
-      await expect(dialog.getByText('1 skipped', { exact: true })).toBeVisible()
-      await expect(dialog.getByText('1 line is a note, not a transaction')).toBeVisible()
+      await expect(dialog.getByText('2 lines are notes, not transactions')).toBeVisible()
+      await expect(dialog.getByText('Nothing to decide.')).toBeVisible()
       const buyRow = dialog.locator('tbody tr').filter({ hasText: 'DIVIDEND REINVESTMENT' })
       await expect(buyRow).toContainText(`0.375 ${symbol}`)
       await expect(buyRow).toContainText('-30 USD')
@@ -139,7 +139,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       await expect(save).toBeEnabled()
       const afterPreview = await mockStats()
       expect(afterPreview.count).toBe(2)
-      expect(afterPreview.requests.map((r) => r.kind)).toEqual(['csv_mapping', 'csv_activity'])
+      expect(afterPreview.requests.map((r) => r.kind)).toEqual(['csv_mapping', 'csv_file'])
       await expectNoOverflow(page)
       // A long amount must not push the table past the window's edge.
       expect(await dialog.locator('table').evaluate((table) => table.getBoundingClientRect().right - table.parentElement!.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
@@ -147,10 +147,6 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       await page.screenshot({ path: testInfo.outputPath('row-types.png') })
 
       await save.click()
-      await expect(dialog.getByText('Imported 3 transactions.')).toBeVisible()
-      await expect(dialog.getByText('Line 6 · no amount')).toBeVisible()
-      await expect(dialog.getByText('Line 8 · no date')).toHaveCount(0)
-      await dialog.getByRole('button', { name: 'Done' }).click()
       await expect(dialog).toBeHidden()
       const entries = (await get(cookie, `/transactions?account_id=${accountID}&limit=50`)).data as Array<{ amount: string; asset_id: number; category_id: number | null }>
       expect(entries).toHaveLength(3)
