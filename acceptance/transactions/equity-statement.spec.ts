@@ -274,8 +274,8 @@ test('releases that add up to one bank entry count once', async ({ page }, testI
     // The bank reported all shares of the day at once.
     const bank = await withQAClient(async (client) => {
       const { rows } = await client.query(
-        `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description)
-         SELECT $1, $2, id, 'flow', 30, '2025-07-15', 'plaid', 'Distribution' FROM assets WHERE symbol = 'ACME' AND kind = 'equity' RETURNING id`,
+        `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description, description_clean)
+         SELECT $1, $2, id, 'flow', 30, '2025-07-15', 'plaid', 'Distribution', 'Distribution' FROM assets WHERE symbol = 'ACME' AND kind = 'equity' RETURNING id`,
         [user.id, accountID])
       return Number(rows[0].id)
     })
@@ -318,8 +318,8 @@ test('releases that fit two bank entries wait until the owner chooses', async ({
     })
     const accountID = account.data.id as number
     await withQAClient((client) => client.query(
-      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description)
-       SELECT $1, $2, id, 'flow', 30, day, 'plaid', 'Distribution' FROM assets, (VALUES (DATE '2025-07-14'), ('2025-07-16')) days (day)
+      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description, description_clean)
+       SELECT $1, $2, id, 'flow', 30, day, 'plaid', 'Distribution', 'Distribution' FROM assets, (VALUES (DATE '2025-07-14'), ('2025-07-16')) days (day)
        WHERE symbol = 'ACME' AND kind = 'equity'`, [user.id, accountID]))
     await signIn(page, user.email, user.password)
 
@@ -370,8 +370,8 @@ test('an event that a long statement prints twice counts once, without a questio
     const accountID = account.data.id as number
     // The bank reported the second release as the shares that were left after tax.
     await withQAClient((client) => client.query(
-      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description)
-       SELECT $1, $2, id, 'flow', shares, day, 'plaid', 'Distribution' FROM assets, (VALUES (100, DATE '2025-12-01'), (19, '2026-06-10')) held (shares, day)
+      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description, description_clean)
+       SELECT $1, $2, id, 'flow', shares, day, 'plaid', 'Distribution', 'Distribution' FROM assets, (VALUES (100, DATE '2025-12-01'), (19, '2026-06-10')) held (shares, day)
        WHERE symbol = 'EXRB' AND kind = 'equity'`, [user.id, accountID]))
     await withQAClient((client) => client.query(
       `INSERT INTO positions (user_id, account_id, asset_id, quantity)
