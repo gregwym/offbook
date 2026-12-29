@@ -739,13 +739,37 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     fireEvent.change(currency, { target: { value: `all:${fx.account1.currency}` } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ amount_col: 'Net Cash', currency_code: fx.account1.currency })
+    // The first preview stopped before the lines, so this one lets AI read them.
+    expect(seen[1]).toMatchObject({ amount_col: 'Net Cash', currency_code: fx.account1.currency, ai_activity: 'true', consent: 'true' })
+    expect(seen[1].ai_mapping).toBeUndefined()
     expect(seen[1].currency_col).toBeUndefined()
 
     // Saving repeats the choice, so the money cannot turn into another currency.
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(3))
     expect(seen[2]).toMatchObject({ commit: 'true', currency_code: fx.account1.currency })
+    expect(seen[2].ai_activity).toBeUndefined()
+  })
+
+  it('previews chosen columns without AI when the owner says so', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      seen.push(await formFields(request))
+      return seen.length === 1
+        ? HttpResponse.json(unmappableData({ missing: ['currency'], mapping: brokerageMapping, ai_status: 'uncertain' }), { status: 400 })
+        : HttpResponse.json({ data: previewData() })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/headers and every redacted line/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByText('Map your columns')
+    expect(screen.getByText(/headers and every redacted line/i)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview without AI' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ amount_col: 'Net Cash' })
+    expect(seen[1].ai_activity).toBeUndefined()
+    expect(seen[1].consent).toBeUndefined()
   })
 
   it('collapses the details again on a newly chosen CSV and keeps PDF wording out of the mapping stage', async () => {

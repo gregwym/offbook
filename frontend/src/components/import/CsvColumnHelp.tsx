@@ -7,10 +7,11 @@ import type { GlobalAISettings, GlobalAIUseCase } from '../../types/aiSettings'
 // to a few rows. The default view keeps
 // one sentence; the model, host, redaction and consent notes fold open on
 // demand so a narrow screen stays compact.
-export function CsvColumnHelp({ target, settings, loading }: {
+export function CsvColumnHelp({ target, settings, loading, localAction }: {
   target?: GlobalAIUseCase
   settings: GlobalAISettings | null
   loading: boolean
+  localAction: string
 }) {
   if (loading) {
     return (
@@ -44,7 +45,7 @@ export function CsvColumnHelp({ target, settings, loading }: {
           <p>Model: {model} · Host: {target.host}</p>
           <p>A line goes with all of its columns, because any of them can say what happened, such as a separate column with Buy or Sell.</p>
           <p>Columns with account numbers, card numbers or contact details are left out, and long numbers and email addresses in other columns are removed before sending.</p>
-          <p>Clicking Preview is your consent for this file; nothing is posted to your ledger. Use Map columns locally to keep the file from going to AI.</p>
+          <p>Clicking Preview is your consent for this file; nothing is posted to your ledger. Use {localAction} to keep the file from going to AI.</p>
         </div>
       </details>
     </section>
