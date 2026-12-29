@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import type { Account } from '../../types/account'
 import type { ImportResult } from '../../types/transaction'
 import { ImportDetails } from '../ImportDecisions'
 import { PreviewResult } from './PreviewResult'
@@ -80,7 +81,25 @@ describe('PreviewResult (#1203)', () => {
   })
 
   it('warns when past bank reports stop matching', () => {
-    const effects = [{ before_difference: '0', difference: '-5' }, { before_difference: '5', difference: '0' }]
-    expect(show(result({ changes: [{ asset_id: 5, effects }] }))).toHaveTextContent('1 balance that the bank reported will no longer match.')
+    const effect = (id: number, day: string, reported: string, before_difference: string, difference: string) => ({ id, day: `2026-05-${day}T1${id}:00:00Z`, reported, before_difference, difference })
+    const change = { day: '2026-05-01', start: '2026-04-01', before: '7.50', after: '5' }
+    const r = result({ changes: [
+      { ...change, asset_id: 5, symbol: 'SIM', effects: [effect(1, '02', '9', '0', '-5'), effect(2, '03', '9', '0', '-5'), effect(3, '04', '9', '1', '1')] },
+      { ...change, asset_id: 6, symbol: 'USD', effects: [effect(1, '02', '9.1', '-1', '-1.01'), effect(2, '02', '8', '-1', '-1.01')] },
+      { ...change, asset_id: 7, symbol: 'OK', effects: [effect(1, '02', '9', '5', '0')] },
+    ] })
+    expect(show(r)).toHaveTextContent('The ledger will be further from what the bank reported for SIM and cash. See Past balances below.')
+    render(<ImportDetails result={r} review={{}} busy={false} revise={() => {}} />)
+    const past = screen.getByText('Past balances').parentElement
+    // Reports in a row that change the same way share a line, in one format.
+    expect(past).toHaveTextContent('Starting balance: 7.5 SIM on May 1 → 5 SIM on Apr 1May 2 to May 3 · bank reported 9 SIM · gap 0 SIM → −5 SIM1 past report is not affected.')
+    expect(past).toHaveTextContent('Starting balance: $7.50 on May 1 → $5.00 on Apr 1May 2 · gap −$1.00 → −$1.01')
+  })
+
+  it('shows each line in one format, and says when the ledger has a part of it', () => {
+    const r = result({ rows: [row(2, { status: 'new', early: true, symbol: 'SIM', amount: '45', cash: '-1369.759', listed: '54' })] })
+    render(<ImportDetails result={r} account={{ currency: 'USD' } as Account} review={{}} busy={false} revise={() => {}} />)
+    const line = screen.getByText('1 line fills in the past').parentElement
+    expect(line).toHaveTextContent('Row 2 · 45 SIM · cash −$1,369.759 (line 2)The file has 54. Your ledger has 9 of them already, so this adds the rest.')
   })
 })

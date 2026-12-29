@@ -1,3 +1,4 @@
+import { moneyText } from '../../lib/money'
 import type { Account } from '../../types/account'
 import type { ImportResult } from '../../types/transaction'
 
@@ -5,6 +6,11 @@ export function StatementPreviewHeader({ result, account }: { result: ImportResu
   const s = result.statement
   if (!s) return null
   const cc = s.credit_card
+  // The figures come as the statement prints them. What is not a plain number stays as it is.
+  const money = (printed: string) => {
+    const amount = printed.replace(/,/g, '')
+    return /^-?\d+(\.\d+)?$/.test(amount) ? moneyText(amount, s.currency || account?.currency) : printed
+  }
   return (
     <section aria-label="Statement summary" className="note">
       <h3 className="eyebrow">Statement preview</h3>
@@ -21,18 +27,18 @@ export function StatementPreviewHeader({ result, account }: { result: ImportResu
       {(s.summary?.opening || s.summary?.closing || s.summary?.debits || s.summary?.credits) && (
         <p className="mt-2 text-xs text-body">
           Statement figures:
-          {s.summary.opening && <> opening {s.summary.opening}</>}
-          {s.summary.debits && <> · debits {s.summary.debits}</>}
-          {s.summary.credits && <> · credits {s.summary.credits}</>}
-          {s.summary.net && <> · net {s.summary.net}</>}
-          {s.summary.closing && <> · closing {s.summary.closing}</>}
+          {s.summary.opening && <> opening {money(s.summary.opening)}</>}
+          {s.summary.debits && <> · debits {money(s.summary.debits)}</>}
+          {s.summary.credits && <> · credits {money(s.summary.credits)}</>}
+          {s.summary.net && <> · net {money(s.summary.net)}</>}
+          {s.summary.closing && <> · closing {money(s.summary.closing)}</>}
         </p>
       )}
       {cc && (cc.statement_balance || cc.minimum_payment || cc.due_date) && (
         <p className="mt-1 text-xs text-body">
           Credit card details from the statement (not saved to the account):
-          {cc.statement_balance && <> balance due {cc.statement_balance}</>}
-          {cc.minimum_payment && <> · minimum {cc.minimum_payment}</>}
+          {cc.statement_balance && <> balance due {money(cc.statement_balance)}</>}
+          {cc.minimum_payment && <> · minimum {money(cc.minimum_payment)}</>}
           {cc.due_date && <> · due {cc.due_date}</>}
         </p>
       )}

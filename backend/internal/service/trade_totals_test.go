@@ -66,6 +66,29 @@ func TestMatchTradeTotals(t *testing.T) {
 	}
 }
 
+func TestPartTrades(t *testing.T) {
+	for _, c := range []struct{ name, lines, entries, want string }{
+		{"one part of an order", "1:10@-100", "11:4@-40", "[1]=[11]"},
+		{"two parts, with the cash of the order rounded", "1:54@-1643.71", "11:5@-152.195 12:4@-121.756", "[1]=[11 12]"},
+		{"of a sale", "1:-10@100", "11:-4@40", "[1]=[11]"},
+		{"another price", "1:10@-100", "11:4@-41", ""},
+		{"more than the order", "1:10@-100", "11:12@-120", ""},
+		{"another day", "1:10@-100", "11:4@-40/9", ""},
+		{"the other direction", "1:10@-100", "11:-4@40", ""},
+		{"two lines, and nothing says which", "1:10@-100 2:20@-200", "11:4@-40", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := ""
+			for _, f := range partTrades(tradeMoves(t, c.lines), tradeMoves(t, c.entries)) {
+				got += fmt.Sprintf("%v=%v", tradeIDs(f.lines), tradeIDs(f.entries))
+			}
+			if got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestSameCash(t *testing.T) {
 	for _, c := range []struct {
 		a, b string

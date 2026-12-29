@@ -164,6 +164,36 @@ test('a trade with different cash is the only question, and one answer settles i
   expect(await held()).toEqual(before)
 })
 
+test('an order that the bank has only a part of adds the rest', async ({ page }, testInfo) => {
+  const { user, two, file, held } = await brokerage(`overlap-part-${testInfo.project.name}`)
+  const before = await held()
+  await signIn(page, user.email, user.password)
+  await page.goto('/accounts')
+  const whole = file().replace(`Buy B,Buy,${two},3,-150.00`, `Buy B,Buy,${two},5,-250.00`)
+  const dialog = await preview(page, whole)
+
+  const result = dialog.getByRole('region', { name: 'Import result' })
+  await expect(result).toContainText('4 new')
+  await expect(result).toContainText('8 in your ledger already')
+  await expect(result).toContainText('Today’s balances stay the same.')
+  await expect(result).toContainText('Nothing to decide.')
+  const line = dialog.getByRole('row').filter({ hasText: 'Buy B' })
+  await expect(line).toContainText('The file has 5. Your ledger has 3 of them already, so this adds the rest.')
+  await expect(line).toContainText(`2 ${two}`)
+  await expect(line).toContainText('−$100.00')
+  await line.scrollIntoViewIfNeeded()
+  await expectNoOverflow(page)
+  await page.screenshot({ path: testInfo.outputPath('overlap-part.png'), fullPage: true })
+  await dialog.getByRole('button', { name: 'Import 4 new' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await held()).toEqual(before)
+
+  await preview(page, whole)
+  await readAgain(page)
+  await expect(result).toContainText('0 new')
+  await expect(result).toContainText('12 in your ledger already')
+})
+
 test('a stock split keeps the balances and the text below the table is no error', async ({ page }, testInfo) => {
   const { user, cookie, account, two, file, held } = await brokerage(`overlap-split-${testInfo.project.name}`)
   const before = await held()

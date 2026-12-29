@@ -1,5 +1,4 @@
 import { absDecimal } from '../../lib/decimal'
-import { exactDigits } from '../../lib/money'
 import { AmountDisplay } from '../AmountDisplay'
 
 export type QuantityAsset = { symbol: string; kind: string }
@@ -23,5 +22,5 @@ export function Quantity({ value, asset, vested, signed, showPlus }: {
 }) {
   if (value == null) return <AmountDisplay amount={value} />
   const unit = unitOf(asset, value)
-  return <AmountDisplay amount={value} currency={vested ? `vested ${unit}` : unit} fractionDigits={exactDigits(value, unit)} signed={signed} showPlus={showPlus} />
+  return <AmountDisplay amount={value} currency={vested ? `vested ${unit}` : unit} exact signed={signed} showPlus={showPlus} />
 }

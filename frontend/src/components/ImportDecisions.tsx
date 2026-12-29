@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react'
+import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
-import { furtherOff, openAdjustments, sortLines } from './import/decisions'
+import { ListedNote } from './import/parts'
+import { assetName, effectRuns, furtherOff, openAdjustments, sortLines } from './import/decisions'
 import { isZero } from '../lib/decimal'
 import { sourceLabel } from '../lib/balanceSource'
+import { exactDigits, moneyText, quantityText } from '../lib/money'
 import type { Account } from '../types/account'
 import type { Candidate, ImportReview, ImportResult, ImportRowResult, OpeningChange } from '../types/transaction'
 
@@ -11,12 +14,12 @@ function include(ids: number[] = [], id: number, enabled: boolean) {
   return enabled ? [...others, id] : others
 }
 
-export function MatchOptions({ candidates, distinct, cash }: { candidates?: Candidate[]; distinct: boolean; cash?: string }) {
+export function MatchOptions({ candidates, distinct, cash, currency = 'USD' }: { candidates?: Candidate[]; distinct: boolean; cash?: string; currency?: string }) {
   return <>
     <option value={0}>Not sure yet</option>
     {/* A trade and units without cash are never the same entry. */}
     {candidates?.map((c) => <option key={c.id} value={c.id} disabled={c.pending || (!!c.cash && !cash)}>
-      Same as #{(c.entries ?? [c.id]).join(' + #')} · {sourceLabel(c.source)} · {c.description}{c.total && ` · ${c.total} shares on ${c.day}`}{c.cash && ` · cash ${c.cash}`}{c.pending && ' (pending)'}
+      Same as #{(c.entries ?? [c.id]).join(' + #')} · {sourceLabel(c.source)} · {c.description}{c.total && ` · ${quantityText(c.total)} shares on ${c.day}`}{c.cash && ` · cash ${moneyText(c.cash, currency, exactDigits(c.cash, currency))}`}{c.pending && ' (pending)'}
     </option>)}
     {distinct && <option value={-1}>A different transaction, add it</option>}
   </>
@@ -38,12 +41,10 @@ const reported = (result: ImportResult, activity: 'opening' | 'closing') =>
   !result.balance && (result.rows.some((r) => r.status === 'report' && r.activity === activity) ||
     (activity === 'opening' ? !!result.checks?.some((c) => c.state === 'matched') : !!result.closing_balance))
 
-const assetName = (v: OpeningChange) => v.symbol ?? `Asset #${v.asset_id}`
-
 function LineText({ row, account }: { row: ImportRowResult; account?: Account }) {
   return <p className="wrap-anywhere">
-    <DateDisplay value={row.date} /> · {row.description} · <strong className="text-ink">{row.amount} {row.symbol || row.currency || account?.currency}</strong>
-    {row.cash && <> · cash {row.cash}</>} <span className="text-xs text-sub">(line {row.line})</span>
+    <DateDisplay value={row.date} /> · {row.description} · <strong className="text-ink"><AmountDisplay amount={row.amount} currency={row.symbol || row.currency || account?.currency} exact /></strong>
+    {row.cash && <> · cash <AmountDisplay amount={row.cash} currency={account?.currency} exact /></>} <span className="text-xs text-sub">(line {row.line})</span>
   </p>
 }
 
@@ -55,8 +56,9 @@ function Line({ row: r, result, review, account, revise }: Omit<Props, 'busy'> &
   const added = !!review.not_covered?.includes(r.line)
   return <div className="space-y-1 py-2">
     {result.rows.filter((row) => lines.includes(row.line)).map((row) => <LineText key={row.line} row={row} account={account} />)}
+    <ListedNote row={r} />
     {match?.total && <p className="text-ink">
-      {lines.length > 1 ? 'These lines add up to' : 'This line is'} <strong>{match.total} {r.symbol}</strong>, which the bank already recorded{match.entries && ` as ${match.entries.length} entries`} on <DateDisplay value={match.day} />. The shares count once.
+      {lines.length > 1 ? 'These lines add up to' : 'This line is'} <strong><AmountDisplay amount={match.total} currency={r.symbol} exact /></strong>, which the bank already recorded{match.entries && ` as ${match.entries.length} entries`} on <DateDisplay value={match.day} />. The shares count once.
     </p>}
     {!r.conflict && !!r.candidates?.length && <>
       {!match && <p className="text-ink">{r.cash
@@ -64,7 +66,7 @@ function Line({ row: r, result, review, account, revise }: Omit<Props, 'busy'> &
         : 'Your ledger may have this already. Is it the same transaction?'}</p>}
       <select aria-label={`Handle ${lines.length > 1 ? 'lines' : 'line'} ${lines.join(', ')}`} className="input w-full" value={choice}
         onChange={(e) => revise({ ...review, matches: { ...review.matches, ...Object.fromEntries(lines.map((n) => [n, Number(e.target.value)])) } })}>
-        <MatchOptions candidates={r.candidates} cash={r.cash} distinct />
+        <MatchOptions candidates={r.candidates} cash={r.cash} currency={account?.currency} distinct />
       </select>
     </>}
     {r.same_day && !r.match && (!r.candidates?.length || choice < 0) && <>
@@ -103,7 +105,7 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
       <h3 className="font-semibold">Starting balance of {assetName(v)}</h3>
       {v.blocked && <p>{v.blocked}. {held.length > 0 ? `${plural(held.length, 'line is', 'lines are')} not imported until this is settled.` : 'It stays as it is.'}</p>}
       {openAdjustments(v).map((a) => <div key={a.id}>
-        <p><DateDisplay value={a.day} /> · Adjustment #{a.id} · {a.before} → {a.after}{isZero(a.after) && ' (withdrawn)'}</p>
+        <p><DateDisplay value={a.day} /> · Adjustment #{a.id} · <Move of={v} from={a.before} to={a.after} />{isZero(a.after) && ' (withdrawn)'}</p>
         <p className="text-xs">{a.reason}</p>
         <select aria-label={`Adjustment #${a.id}`} className="input mt-1 w-full"
           value={review.related?.includes(a.id) ? 'related' : review.independent?.includes(a.id) ? 'independent' : ''}
@@ -118,7 +120,7 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
       onChange={(e) => revise({ ...review, complete: e.target.checked })} /> The file lists everything that happened in its period.</label>}
     {result.absent && <section aria-label="Holdings not in this file" className="space-y-2 rounded-lg border border-line p-3 text-body">
       <h3 className="font-medium text-ink">Not in this file</h3>
-      <p className="break-words">{result.absent.map((h) => `${h.symbol} (${h.quantity})`).join(', ')}</p>
+      <p className="break-words">{result.absent.map((h) => `${h.symbol} (${quantityText(h.quantity)})`).join(', ')}</p>
       <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 shrink-0" checked={!!review.absent_sold}
         onChange={(e) => revise({ ...review, absent_sold: e.target.checked })} /><span>The file lists everything this account holds, so {result.absent.length === 1 ? 'this was' : 'these were'} sold. Save {result.absent.length === 1 ? 'it' : 'them'} as 0.</span></label>
       {!review.absent_sold && <p className="text-xs text-sub">If the file is only part of the account, leave this unchecked and nothing changes for {result.absent.length === 1 ? 'it' : 'them'}.</p>}
@@ -160,20 +162,25 @@ export function Fold({ title, open, children }: { title: string; open?: boolean;
   </details>
 }
 
+const Exact = ({ of, amount }: { of: OpeningChange; amount: string }) => <AmountDisplay amount={amount} currency={of.symbol ?? ''} exact />
+
+const Move = ({ of, from, to }: { of: OpeningChange; from: string; to: string }) => <><Exact of={of} amount={from} /> → <Exact of={of} amount={to} /></>
+
 // OpeningEffects says how starting balances move. A past report is only worth a
-// line when its gap to the ledger changes.
+// line when its gap to the ledger changes. Reports in a row with the same gap
+// share one.
 export function OpeningEffects({ changes }: { changes?: OpeningChange[] }) {
   return changes?.map((v) => {
-    const moved = (v.effects ?? []).filter((p) => p.before_difference !== p.difference)
-    const same = (v.effects?.length ?? 0) - moved.length
+    const { moved, same } = effectRuns(v)
     return <section key={v.asset_id} className="w-full space-y-1 py-2 text-xs tabular-nums">
       <h3 className="font-semibold text-ink">{assetName(v)}</h3>
       {v.blocked
-        ? <p>The starting balance stays {v.before}.</p>
-        : <p>Starting balance: {v.before} on <DateDisplay value={v.day} /> → {v.after} on <DateDisplay value={v.start} /></p>}
-      {v.adjustments?.filter((a) => a.before !== a.after).map((a) => <p key={a.id}><DateDisplay value={a.day} /> · Adjustment #{a.id} · {a.before} → {a.after}{isZero(a.after) && ' (withdrawn)'}</p>)}
-      {moved.map((p) => <p key={p.id} className={furtherOff(p) ? 'text-warn' : undefined}>
-        <DateDisplay value={p.day} /> · bank reported {p.reported} · gap {p.before_difference} → {p.difference}
+        ? <p>The starting balance stays <Exact of={v} amount={v.before} />.</p>
+        : <p>Starting balance: <Exact of={v} amount={v.before} /> on <DateDisplay value={v.day} /> → <Exact of={v} amount={v.after} /> on <DateDisplay value={v.start} /></p>}
+      {v.adjustments?.filter((a) => a.before !== a.after).map((a) => <p key={a.id}><DateDisplay value={a.day} /> · Adjustment #{a.id} · <Move of={v} from={a.before} to={a.after} />{isZero(a.after) && ' (withdrawn)'}</p>)}
+      {moved.map(({ first, last, reported }) => <p key={first.id} className={furtherOff(first) ? 'text-warn' : undefined}>
+        <DateDisplay value={first.day} />{first.day.slice(0, 10) !== last.day.slice(0, 10) && <> to <DateDisplay value={last.day} /></>}
+        {reported && <> · bank reported <Exact of={v} amount={reported} /></>} · gap <Move of={v} from={first.before_difference} to={first.difference} />
       </p>)}
       {same > 0 && <p className="text-sub">{same === 1 ? '1 past report is' : `${same} past reports are`} not affected.</p>}
     </section>

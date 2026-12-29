@@ -130,6 +130,25 @@ func matchTradeTotals(lines, entries []tradeMove) (sure, open []tradeFit) {
 	return sure, open
 }
 
+// partTrades finds the lines of which the entries are only some of the parts: a
+// source can start in the middle of an order. A day has to have one line and
+// some entries left, and those have to be at the price of the line.
+func partTrades(lines, entries []tradeMove) []tradeFit {
+	var out []tradeFit
+	for i, l := range lines {
+		beside := func(o tradeMove) bool { return l.beside(o) }
+		if slices.ContainsFunc(lines[:i], beside) || slices.ContainsFunc(lines[i+1:], beside) {
+			continue
+		}
+		parts := slices.DeleteFunc(slices.Clone(entries), func(o tradeMove) bool { return !l.beside(o) })
+		units, cash := tradeTotal(parts)
+		if len(parts) > 0 && units.Abs().LessThan(l.units.Abs()) && sameCash(l.cash.Mul(units).Div(l.units), cash, 1+len(parts)) {
+			out = append(out, tradeFit{[]tradeMove{l}, parts})
+		}
+	}
+	return out
+}
+
 // trades lists the trades of an asset that are in the ledger, by security leg.
 func (b accountBook) trades(asset int64, keep func(model.Transaction) bool) []tradeMove {
 	var out []tradeMove
@@ -224,6 +243,9 @@ func (b accountBook) matchTrades(lines []importLine, which []int, used map[int64
 		sure, open := matchTradeTotals(rest, b.trades(asset, free))
 		waits := func(f tradeFit) {
 			show(f)
+			for _, m := range f.entries {
+				single[m.id] = true
+			}
 			for _, m := range f.lines {
 				lines[m.id].result.Status, lines[m.id].result.Error = ImportReviewRow, "Check the matching entry"
 			}
@@ -239,7 +261,30 @@ func (b accountBook) matchTrades(lines []importLine, which []int, used map[int64
 		for _, f := range open {
 			waits(f)
 		}
+		rest = slices.DeleteFunc(rest, func(m tradeMove) bool {
+			return lines[m.id].result.Match > 0 || lines[m.id].result.Status == ImportReviewRow
+		})
+		for _, f := range partTrades(rest, b.trades(asset, free)) {
+			if _, ok := choice(f.lines[0]); ok {
+				continue
+			}
+			for _, m := range f.entries {
+				used[m.id] = true
+			}
+			lines[f.lines[0].id].addRest(f.entries)
+		}
 	}
+}
+
+// addRest leaves of a trade what the ledger does not have yet. The record of
+// the line keeps what the file says.
+func (l *importLine) addRest(entries []tradeMove) {
+	units, cash := tradeTotal(entries)
+	listed := l.row.Amount
+	units, cash = listed.Sub(units), l.row.Cash.Sub(cash)
+	l.row.Amount, l.row.Cash, l.tx.Amount = units, &cash, units
+	l.result.Amount, l.result.Cash, l.result.Listed = units, &cash, &listed
+	l.evidence.Reason, l.evidence.TotalOf = model.SourceTotal, tradeIDs(entries)
 }
 
 // tradeChoices lists the totals that a trade of a source that waits, or is

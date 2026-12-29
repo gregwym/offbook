@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import { quantityText } from '../../lib/money'
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { BalancePlan } from './BalancePlan'
@@ -18,13 +19,13 @@ function describeEffect(effect: ReconcileEffect, money?: { currency?: string }):
       </>
     )
   }
-  return `${label} ${Number(effect.adjustment) > 0 ? '+' : ''}${effect.adjustment}`
+  return `${label} ${Number(effect.adjustment) > 0 ? '+' : ''}${quantityText(effect.adjustment)}`
 }
 
 function effectCell(p: NonNullable<ImportResult['positions']>[number]) {
   if (p.error) return <span className="text-loss">{p.error} — skipped</span>
   if (p.unvested_explained && p.unvested_quantity) {
-    return `Includes ${p.unvested_quantity} unvested units from this statement — not a difference`
+    return `Includes ${quantityText(p.unvested_quantity)} unvested units from this statement — not a difference`
   }
   return p.effect ? describeEffect(p.effect) : ''
 }
@@ -70,7 +71,7 @@ export function StatementHoldings({ result, currency }: { result: ImportResult; 
                       </span>
                     )}
                     {p.unvested_quantity && Number(p.unvested_quantity) !== 0 && (
-                      <span className="ml-2 text-xs text-sub">Unvested {p.unvested_quantity}</span>
+                      <span className="ml-2 text-xs text-sub">Unvested {quantityText(p.unvested_quantity)}</span>
                     )}
                     {p.needs_review && !p.error && (
                       <span title={`low confidence: ${(p.confidence * 100).toFixed(0)}%`} className="ml-1.5 text-warn">
@@ -78,12 +79,12 @@ export function StatementHoldings({ result, currency }: { result: ImportResult; 
                       </span>
                     )}
                     <div className="mt-0.5 break-words text-xs text-sub sm:hidden">
-                      {!p.error && <span className="tabular-nums text-body">Qty {p.quantity} · </span>}
+                      {!p.error && <span className="tabular-nums text-body">Qty {quantityText(p.quantity)} · </span>}
                       {effectCell(p)}
                     </div>
                   </td>
                   <td className="hidden whitespace-nowrap py-1 pr-3 text-right tabular-nums text-body sm:table-cell">
-                    {p.error ? '' : p.quantity}
+                    {p.error ? '' : quantityText(p.quantity)}
                   </td>
                   <td className="hidden py-1 text-sub sm:table-cell">{effectCell(p)}</td>
                 </tr>

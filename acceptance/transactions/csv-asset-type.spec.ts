@@ -44,9 +44,9 @@ test('a new trade symbol asks for its asset type once and saves both trades', as
   const buyRow = dialog.locator('tbody tr').filter({ hasText: 'Buy Example' })
   const sellRow = dialog.locator('tbody tr').filter({ hasText: 'Sell Example' })
   await expect(buyRow).toContainText('2 ' + symbol)
-  await expect(buyRow).toContainText('-81 USD')
-  await expect(sellRow).toContainText('-1 ' + symbol)
-  await expect(sellRow).toContainText('43 USD')
+  await expect(buyRow).toContainText('−$81.00')
+  await expect(sellRow).toContainText('−1 ' + symbol)
+  await expect(sellRow).toContainText('$43.00')
   const save = dialog.getByRole('button', { name: 'Import 2 new' })
   await expect(save).toBeDisabled()
   await expectInViewport(page, select)
@@ -61,7 +61,7 @@ test('a new trade symbol asks for its asset type once and saves both trades', as
   await expect(save).toBeEnabled()
   await expect(dialog.getByText('2 new', { exact: true })).toBeVisible()
   await expect(buyRow).toContainText('2 ' + symbol)
-  await expect(buyRow).toContainText('-81 USD')
+  await expect(buyRow).toContainText('−$81.00')
   await expectNoOverflow(page)
   await testInfo.attach(`${testInfo.project.name}-asset-type-chosen`, {
     body: await page.screenshot({ fullPage: true }), contentType: 'image/png',

@@ -243,6 +243,49 @@ func TestTradeTotalsOfAFile(t *testing.T) {
 		})
 	}
 
+	t.Run("the bank has a part of an order", func(t *testing.T) {
+		b := newTradeBook(t)
+		b.deliver("whole", "4", "-40.4")
+		b.deliver("part", "3", "-30.303")
+		file := mustExtract(t, tradeFileHead+line("4", "-40.40")+line("10", "-101.01"))
+		preview, committed := previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "parts.csv", file, service.ImportReview{})
+		row := preview.Rows[1]
+		if row.Status != service.ImportNew || row.Listed == nil || row.Listed.String() != "10" || row.Amount.String() != "7" || row.Cash.String() != "-70.707" ||
+			preview.Moved[0].After.String() != "14" || preview.Moved[1].After.String() != "-141.41" || committed.InsertedCount != 2 {
+			t.Fatalf("row %+v moved %+v inserted %d", row, preview.Moved, committed.InsertedCount)
+		}
+		b.legs(6)
+		again := importAutoLinkFile(t, b.svc, b.uid, b.aid, "parts.csv", "parts.csv-synthetic", file, false, service.ImportReview{})
+		if again.NewCount != 0 || again.DuplicateCount != 2 {
+			t.Fatalf("again %+v", again.Rows)
+		}
+		// Another file with the same trades finds all parts of the order.
+		other := importAutoLinkFile(t, b.svc, b.uid, b.aid, "other.csv", "other", file, false, service.ImportReview{})
+		if other.NewCount != 0 || other.DuplicateCount != 2 {
+			t.Fatalf("other %+v", other.Rows)
+		}
+		// The bank sends the rest later.
+		if got := b.deliver("rest", "7", "-70.707"); got != model.SourceLinked {
+			t.Fatalf("the rest is %s", got)
+		}
+		b.legs(6)
+	})
+	t.Run("undo takes back only what the import added", func(t *testing.T) {
+		b := newTradeBook(t)
+		b.deliver("part", "3", "-30.303")
+		_, r := previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "parts.csv", mustExtract(t, tradeFileHead+line("10", "-101.01")), service.ImportReview{})
+		b.legs(4)
+		live, err := repository.NewTransactionRepository(b.g).CountLiveByImportJobs(t.Context(), b.uid, []int64{*r.JobID})
+		if err != nil || live[*r.JobID] != 2 {
+			t.Fatalf("live %v: %v", live, err)
+		}
+		undone, err := b.svc.UndoImport(t.Context(), b.uid, *r.JobID)
+		if err != nil || undone.RowsUndone != 2 {
+			t.Fatalf("undone %+v: %v", undone, err)
+		}
+		b.legs(2)
+	})
+
 	fee := line("10.75", "-435")
 	t.Run("a fee asks once, and the owner can say it is the same", func(t *testing.T) {
 		b := newTradeBook(t)

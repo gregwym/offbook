@@ -380,7 +380,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     // owner can judge the activity without opening the CSV again.
     const pendingRow = screen.getByText('Dividend reinvestment').closest('tr')!
     expect(pendingRow).toHaveTextContent('0.5 ABC')
-    expect(pendingRow).toHaveTextContent('-20 USD')
+    expect(pendingRow).toHaveTextContent('−$20.00')
     expect(pendingRow).toHaveTextContent(/choose the activity/i)
     expect(pendingRow).toHaveTextContent('The file does not say what moved these units.')
     expect(screen.getByText(/AI didn’t answer for part of this file/)).toBeVisible()
@@ -594,10 +594,10 @@ describe('CSV new symbol asset type confirmation', () => {
     expect(screen.getByText('2 new')).toBeInTheDocument()
     const buyRow = screen.getByText('Buy Example, Inc.').closest('tr')!
     expect(buyRow).toHaveTextContent('2 ABC')
-    expect(buyRow).toHaveTextContent('-81 USD')
+    expect(buyRow).toHaveTextContent('−$81.00')
     const sellRow = screen.getByText('Sell Example').closest('tr')!
-    expect(sellRow).toHaveTextContent('-1 ABC')
-    expect(sellRow).toHaveTextContent('43 USD')
+    expect(sellRow).toHaveTextContent('−1 ABC')
+    expect(sellRow).toHaveTextContent('$43.00')
     expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeDisabled()
 
     fireEvent.change(select, { target: { value: 'equity' } })
@@ -745,10 +745,10 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
     const buyRow = screen.getByText('Buy Example, Inc.').closest('tr')!
     expect(buyRow).toHaveTextContent('2 ABC')
-    expect(buyRow).toHaveTextContent('-81 USD')
+    expect(buyRow).toHaveTextContent('−$81.00')
     const sellRow = screen.getByText('Sell Example').closest('tr')!
-    expect(sellRow).toHaveTextContent('-1 ABC')
-    expect(sellRow).toHaveTextContent('43 USD')
+    expect(sellRow).toHaveTextContent('−1 ABC')
+    expect(sellRow).toHaveTextContent('$43.00')
   })
 
   it('says what every row is, who read it, and leaves plain bank money alone', async () => {
@@ -883,7 +883,7 @@ describe('what AI read about the symbols of a CSV', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep OLDA and NEWA apart' }))
     const below = await screen.findByRole('region', { name: 'Below zero' })
-    expect(below).toHaveTextContent('After this import, NEWA is at -35.')
+    expect(below).toHaveTextContent('After this import, NEWA is at −35.')
     expect(screen.getByText(/1 thing to decide below/)).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Renamed securities' })).toHaveTextContent('OLDA may now be NEWA · read by AI · saved as two securities')
     // It is a warning. Import does not wait for it.

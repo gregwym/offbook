@@ -1,11 +1,11 @@
 import { CheckCircle2 } from 'lucide-react'
 import { isZero } from '../../lib/decimal'
-import { exactDigits } from '../../lib/money'
+import { quantityText } from '../../lib/money'
 import type { ImportResult } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
 import { Pill } from './parts'
 import { MoneyTotals } from './SignCheck'
-import { brokenReports, sortLines } from './decisions'
+import { driftingAssets, sortLines } from './decisions'
 import type { signTotals } from './signTotals'
 
 // PreviewResult opens a preview: what the import brings, what it does to
@@ -24,7 +24,7 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
   const waiting = result.rows.filter((row) => row.status === 'review').length - stuck
   // Holdings that a statement opens are new balances too. They have their own list.
   const opens = [result.closing_balance, ...(result.positions ?? [])].some((v) => v?.effect?.kind === 'opening_balance' && !isZero(v.effect.adjustment))
-  const broken = brokenReports(result)
+  const drifting = driftingAssets(result, currency)
   const unread = result.review_count ?? 0
   // A file that brings nothing but skipped rows, a failed statement check or an
   // open suggestion speaks for itself.
@@ -43,14 +43,16 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
           <ul className="tabular-nums">
             {result.moved.map((m) => <li key={m.symbol ?? ''} className="wrap-anywhere">
               <span className="font-medium text-ink">{m.symbol || 'Cash'}</span>{' '}
-              {m.symbol ? <>{m.before} → {m.after}</> : <>
-                <AmountDisplay amount={m.before} currency={currency} signed fractionDigits={exactDigits(m.before, currency)} /> → <AmountDisplay amount={m.after} currency={currency} signed fractionDigits={exactDigits(m.after, currency)} />
+              {m.symbol ? <>{quantityText(m.before)} → {quantityText(m.after)}</> : <>
+                <AmountDisplay amount={m.before} currency={currency} signed exact /> → <AmountDisplay amount={m.after} currency={currency} signed exact />
               </>}
             </li>)}
           </ul>
         </div>
         : !opens && <p>Today’s balances stay the same.</p>)}
-      {broken > 0 && <p className="text-warn">{broken === 1 ? '1 balance that the bank reported' : `${broken} balances that the bank reported`} will no longer match. See Past balances below.</p>}
+      {drifting.length > 0 && <p className="text-warn">
+        The ledger will be further from what the bank reported for {new Intl.ListFormat('en-US').format(drifting)}. See Past balances below.
+      </p>}
       {totals && <MoneyTotals totals={totals} currency={currency} />}
       {open > 0 || unread > 0
         ? <p className="font-medium text-warn">

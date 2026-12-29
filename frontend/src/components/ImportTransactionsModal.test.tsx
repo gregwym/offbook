@@ -301,7 +301,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Send & preview' }))
     }
     await read('right.pdf')
-    expect(await screen.findByText('✓ The opening plus every change equals the closing: ACME 5 → 69, Cash 0 → 0.')).toBeVisible()
+    expect(await screen.findByText('✓ The opening plus every change equals the closing: ACME 5 → 69, Cash $0.00 → $0.00.')).toBeVisible()
     expect(screen.getByText(/Can’t be checked, .*: Example Holdings\./)).toBeVisible()
     expect(screen.queryByRole('checkbox', { name: /The file lists everything that happened in its period/ })).not.toBeInTheDocument()
     await read('blocked.pdf')
@@ -919,7 +919,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     fireEvent.change(await screen.findByLabelText('Handle line 3'), { target: { value: '19' } })
     await waitFor(() => expect(screen.getByLabelText('Handle line 3')).toHaveValue('19'))
     fireEvent.change(screen.getByLabelText('Adjustment #33'), { target: { value: 'related' } })
-    expect((await screen.findAllByText(/100 → 40/))[0]).toBeVisible()
+    await waitFor(() => expect(document.body).toHaveTextContent(/100( [A-Z]+)? → 40/))
     expect(saved).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ version: 'revised', matches: { 3: 19 }, related: [33] })))

@@ -126,7 +126,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       await expect(dialog.getByText('Nothing to decide.')).toBeVisible()
       const buyRow = dialog.locator('tbody tr').filter({ hasText: 'DIVIDEND REINVESTMENT' })
       await expect(buyRow).toContainText(`0.375 ${symbol}`)
-      await expect(buyRow).toContainText('-30 USD')
+      await expect(buyRow).toContainText('−$30.00')
       await expect(buyRow).toContainText('Buy · read by AI · Change')
       // The name does not say dividend. The file's own type does.
       const dividendRow = dialog.locator('tbody tr').filter({ hasText: `Example Growth ETF (${symbol})` })

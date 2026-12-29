@@ -19,8 +19,8 @@ export function moneyParts(amount: string, currency = 'USD', fractionDigits?: nu
 }
 
 // moneyText is an amount where only text can go, such as an accessible name.
-export function moneyText(amount: string, currency?: string): string {
-  const { negative, whole, rest } = moneyParts(amount, currency)
+export function moneyText(amount: string, currency?: string, fractionDigits?: number): string {
+  const { negative, whole, rest } = moneyParts(amount, currency, fractionDigits)
   return (negative ? '−' : '') + whole + rest
 }
 

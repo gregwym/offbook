@@ -212,8 +212,9 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		}
 		return r
 	}
-	r.Description = description
-	r.Symbol = symbol
+	// Until its units are read, the amount of the line is money.
+	r.Description = describeWithAsset(description, symbol)
+	r.Symbol = ""
 	if symbol != "" && strings.TrimSpace(units) == "" && (activity == "buy" || activity == "sell") {
 		r.Err = errNoUnits
 		r.ActivityUnresolved = true
@@ -241,6 +242,7 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		r.ActivityUnresolved = true
 		return r
 	}
+	r.Description, r.Symbol = description, symbol
 	r.Amount = q
 	r.Err = ""
 

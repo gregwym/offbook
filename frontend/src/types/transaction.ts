@@ -216,6 +216,9 @@ export type ImportRowResult = {
   together?: number[]
   // The matching entry was left out before and counts again.
   restored?: boolean
+  // How many units the line of the file has when the ledger has some of them
+  // already. amount and cash are then what is added.
+  listed?: string
   symbol?: string
   // The values are readable, but this row's activity still needs a choice in
   // the preview before it can be imported.
