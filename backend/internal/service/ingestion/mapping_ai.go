@@ -158,15 +158,17 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	if accepted.Currency != "" {
 		currencyAt = slices.Index(header, accepted.Currency)
 	}
-	reconciles := func(values []decimal.Decimal, flip bool) bool {
-		if !balanceAvailable {
-			return true
-		}
+	// countLinks counts the lines with a balance on the line before, and how many
+	// of these the amount explains. With either, it can go in or out.
+	countLinks := func(values []decimal.Decimal, flip, either bool) (held, links int) {
 		// Each currency has a balance of its own. Gaps in the export break some
 		// links, and most of the others still have to hold.
 		type line struct{ balance, amount decimal.Decimal }
 		last := map[string]line{}
-		oldestFirst, newestFirst, links := 0, 0, 0
+		oldestFirst, newestFirst := 0, 0
+		fits := func(moved, amount decimal.Decimal) bool {
+			return moved.Equal(amount) || either && moved.Equal(amount.Neg())
+		}
 		for i, r := range records {
 			d, err := parseAmount(field(r.fields, proposedBalance))
 			if err != nil {
@@ -179,16 +181,20 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			currency := strings.ToUpper(field(r.fields, currencyAt))
 			if before, ok := last[currency]; ok {
 				links++
-				if order <= 0 && now.balance.Sub(before.balance).Equal(now.amount) {
+				if order <= 0 && fits(now.balance.Sub(before.balance), now.amount) {
 					oldestFirst++
 				}
-				if order >= 0 && before.balance.Sub(now.balance).Equal(before.amount) {
+				if order >= 0 && fits(before.balance.Sub(now.balance), before.amount) {
 					newestFirst++
 				}
 			}
 			last[currency] = now
 		}
-		return max(oldestFirst, newestFirst)*2 > links
+		return max(oldestFirst, newestFirst), links
+	}
+	reconciles := func(values []decimal.Decimal, flip bool) bool {
+		held, links := countLinks(values, flip, false)
+		return !balanceAvailable || held*2 > links
 	}
 	moneyAccepted := false
 	if proposesSplit {
@@ -206,14 +212,22 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		}
 	} else if cashColumn(amount) {
 		values, amounts, ok := moneyColumn(records, amount)
-		flip := printsMoneyOutPositive(values, p, accepted.Activity != "")
+		flip, unsigned := moneySigns(values, p, accepted.Activity != "")
 		if ok && amounts > 0 && !reconciles(values, flip) {
 			// The balance of the file says more than two examples.
 			flip = !flip
 			ok = reconciles(values, flip)
 		}
+		if unsigned && balanceAvailable {
+			// A balance that fits more lines when some go the other way shows
+			// that the column has no signs. One that does not, shows that it has.
+			signed, _ := countLinks(values, flip, false)
+			held, links := countLinks(values, false, true)
+			unsigned = held > signed && held*2 > links
+			ok = ok || unsigned
+		}
 		if ok && amounts > 0 {
-			accepted.Amount, accepted.FlipSign = header[amount], flip
+			accepted.Amount, accepted.FlipSign, accepted.Unsigned = header[amount], flip && !unsigned, unsigned
 			moneyAccepted = true
 		}
 	}
@@ -259,18 +273,18 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		// money column was not understood. Keep the rest and ask for money.
 		if accepted.Amount != "" || accepted.Debit != "" || accepted.Credit != "" {
 			accepted.Amount, accepted.Debit, accepted.Credit = "", "", ""
-			accepted.FlipSign = false
+			accepted.FlipSign, accepted.Unsigned = false, false
 		}
 	}
 
 	return partialSuggestion(accepted, table, currencyOpen), nil
 }
 
-// printsMoneyOutPositive reports whether an amount column has money out without a
-// minus sign and money in with one, as a card statement does. A column without
-// any sign says nothing about the direction, so its activity column does. If it
-// has none, all of its lines go the way of the example.
-func printsMoneyOutPositive(values []decimal.Decimal, p MappingProposal, activity bool) bool {
+// moneySigns reads which way the money of an amount column goes from the cells
+// that AI quotes. flip: money out has no minus sign and money in has one, as on
+// a card statement, or all lines go the way of the one example. unsigned: money
+// out and money in are printed alike, so the activity of each line has to say it.
+func moneySigns(values []decimal.Decimal, p MappingProposal, activity bool) (flip, unsigned bool) {
 	sign := func(example string) int {
 		d, err := parseAmount(example)
 		if err != nil || !slices.ContainsFunc(values, d.Equal) {
@@ -278,8 +292,14 @@ func printsMoneyOutPositive(values []decimal.Decimal, p MappingProposal, activit
 		}
 		return d.Sign()
 	}
-	return sign(p.MoneyOut) > 0 && sign(p.MoneyIn) <= 0 &&
-		(!activity || slices.ContainsFunc(values, decimal.Decimal.IsNegative))
+	if sign(p.MoneyOut) <= 0 {
+		return false, false
+	}
+	in := sign(p.MoneyIn) > 0
+	if slices.ContainsFunc(values, decimal.Decimal.IsNegative) {
+		return !in, false
+	}
+	return !in && !activity, in || activity
 }
 
 // dateColumn is the proposed date column. If half of the lines of money have no

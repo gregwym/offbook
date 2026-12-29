@@ -52,6 +52,9 @@ type ColumnMapping struct {
 	Description string `json:"description"`
 	Balance     string `json:"balance,omitempty"`
 	FlipSign    bool   `json:"flip_sign,omitempty"`
+	// Unsigned: the Amount column prints money in and money out alike, so what
+	// each line was says which way its money went.
+	Unsigned bool `json:"unsigned,omitempty"`
 	// DateFormat names an explicit date order (for example DD/MM/YYYY) for
 	// files whose dates do not read as the default US order. Empty keeps the
 	// existing auto-detected layouts.
@@ -84,6 +87,7 @@ func (m ColumnMapping) Completed(with ColumnMapping) ColumnMapping {
 	if m.Amount == "" && !m.split() {
 		m.Amount, m.Debit, m.Credit, m.FlipSign = with.Amount, with.Debit, with.Credit, with.FlipSign
 	}
+	m.Unsigned = m.Unsigned || with.Unsigned && m.Amount == with.Amount
 	m.Activity = cmp.Or(m.Activity, with.Activity)
 	m.Symbol = cmp.Or(m.Symbol, with.Symbol)
 	if m.Currency == "" && m.CurrencyCode == "" {
@@ -415,8 +419,15 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		mapping.DateFormat = dateOrder(records, idx.date)
 		idx.dateFormat = mapping.DateFormat
 	}
+	mapping.Unsigned = requested.Unsigned && idx.amount >= 0 && !slices.ContainsFunc(records, func(r csvRecord) bool {
+		amount, err := parseAmount(field(r.fields, idx.amount))
+		return err == nil && amount.IsNegative()
+	})
 	res := &ParseResult{Mapping: mapping, Headers: header, Samples: samples}
 	signs := idx.tradeSigns(records, activities)
+	if mapping.Unsigned {
+		signs.cash, signs.both = false, true
+	}
 	contracts, atPrice := idx.contracts(records, len(header))
 	for _, record := range records {
 		if record.err != nil {
@@ -482,6 +493,15 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		if row.Err != "" && row.ActivityUnresolved && row.Symbol != "" && !rawAmount.IsZero() && !row.Amount.Equal(rawAmount) {
 			original := rawAmount
 			row.OriginalAmount = &original
+		}
+		if mapping.Unsigned && row.Valid() && row.Symbol == "" && !row.Report() {
+			switch way := moneyDirection(idx.activityOf(rec, activities[record.line]), overridden); way {
+			case 0:
+				row.Err = "This file prints money without a sign. Choose Deposit if this came in, Withdrawal if it went out, or what else it was"
+				row.ActivityUnresolved = true
+			default:
+				row.Amount = row.Amount.Mul(decimal.NewFromInt(way))
+			}
 		}
 		if mapping.FlipSign && row.Valid() && row.Symbol == "" && !row.Report() {
 			row.Amount = row.Amount.Neg()
@@ -931,6 +951,23 @@ func (f fieldIndex) cash(rec []string) string {
 // activityOf is the activity of a line: the choice, or else what the file says.
 func (f fieldIndex) activityOf(rec []string, chosen string) string {
 	return activityAlias(cmp.Or(strings.TrimSpace(chosen), field(rec, f.activity), field(rec, f.description)))
+}
+
+// moneyDirection is the way money of an activity goes: 1 in, -1 out, or 0 if it
+// can be either. Interest is received or paid, so only a choice says which: who
+// paid it chooses a fee.
+func moneyDirection(activity string, chosen bool) int64 {
+	switch NormalizeActivityChoice(activity) {
+	case "dividend", "deposit", "reward":
+		return 1
+	case "fee", "withdrawal":
+		return -1
+	case "interest":
+		if chosen {
+			return 1
+		}
+	}
+	return 0
 }
 
 // tradeSigns says how a file prints the direction of a trade. Some files print

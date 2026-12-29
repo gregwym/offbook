@@ -124,7 +124,7 @@ func columnsOf(fields map[string]string) *ingestion.ColumnMapping {
 		Amount: fields["amount_col"], Debit: fields["debit_col"], Credit: fields["credit_col"],
 		Activity: fields["activity_col"], Symbol: fields["symbol_col"], Quantity: fields["quantity_col"],
 		Balance: fields["balance_col"], Currency: fields["currency_col"], CurrencyCode: fields["currency_code"],
-		FlipSign: fields["flip_sign"] == "true",
+		FlipSign: fields["flip_sign"] == "true", Unsigned: fields["unsigned"] == "true",
 	}
 	if reflect.DeepEqual(m, ingestion.ColumnMapping{}) {
 		return nil

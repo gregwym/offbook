@@ -96,6 +96,9 @@ func mappingForm(m ingestion.ColumnMapping) map[string]string {
 	if m.FlipSign {
 		out["flip_sign"] = "true"
 	}
+	if m.Unsigned {
+		out["unsigned"] = "true"
+	}
 	return out
 }
 

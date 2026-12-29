@@ -187,7 +187,7 @@ export function PreviewSummary({
                       ? ''
                       : row.symbol
                         ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}{hasOriginal && <><br />{row.original_amount} {currency}</>}</>
-                        : <AmountDisplay amount={hasOriginal ? row.original_amount! : row.amount} currency={row.currency ?? currency} inflow />}
+                        : <AmountDisplay amount={hasOriginal ? row.original_amount! : row.amount} currency={row.currency ?? currency} inflow={!(row.needs_activity && result.mapping.unsigned)} />}
                   </td>
                   {paged && <td className="hidden whitespace-nowrap px-2 py-1.5 text-sub sm:table-cell sm:px-3">
                     {row.page ? (

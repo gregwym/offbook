@@ -34,6 +34,9 @@ type CSVFile struct {
 	Rows       []CSVRow
 	Securities []CSVSecurity
 	Needed     []int
+	// Unsigned: money in and money out look alike in this file. Portfolio: it is
+	// of an investment account, where a deposit is the owner's own money.
+	Unsigned, Portfolio bool
 }
 
 // csvQuestion is one part of a file as a request states it: the open lines apart
@@ -101,6 +104,23 @@ activities: exactly one entry for each line of "open_lines", in their order, wit
 - Give "" for units that moved between two custodians or branches of the institution, for an option or another contract on a security, for an exchange of one currency for another, for money paid to a shop or another person, and for a bill, a salary or an income tax.
 assets: one entry for each symbol in "securities" whose kind you know from its name, its symbol or a type column. equity: shares of one company, also as a depositary receipt or a real estate trust. fund: an exchange-traded, mutual, index or money market fund. crypto: a coin or token. bond: a bond, note or bill. commodity: a metal or another good itself. other: anything else, such as an option. Leave out what you do not know.
 same_security: two symbols in "securities" that are one security, because the company or the fund changed its name, ticker or number. "old" is the former symbol and "now" is the symbol of today. Say so only if you know of the change or lines of the file show it. Similar names, share classes, a company that was bought or split off, and amounts that happen to match are not enough. Most files have none.`
+
+// csvUnsignedPrompt follows for a file that prints all of its money without a
+// sign. At a bank, a deposit or a withdrawal says nothing more than the way.
+const csvUnsignedPrompt = `
+The money of this file has no signs, so your answer alone says which way it went: dividend, interest, reward, sell and deposit are money in; fee, buy and withdrawal are money out. Here interest is only interest received, and interest paid is a fee. Never answer transfer for money: say deposit or withdrawal if the line shows which one it is, or else "".`
+
+const csvUnsignedBankPrompt = ` In this file, deposit also covers any other money received, such as a salary or a refund, and withdrawal any other payment, such as a bill, a tax or a purchase in a shop. Do not give "" for those.`
+
+func (f CSVFile) systemPrompt() string {
+	switch {
+	case f.Unsigned && f.Portfolio:
+		return csvFileSystemPrompt + csvUnsignedPrompt
+	case f.Unsigned:
+		return csvFileSystemPrompt + csvUnsignedPrompt + csvUnsignedBankPrompt
+	}
+	return csvFileSystemPrompt
+}
 
 // csvFileFormat is Ollama's JSON schema constraint for the answer.
 var csvFileFormat = func() map[string]any {
@@ -192,6 +212,7 @@ func (r *CSVReader) Lines(ctx context.Context, file CSVFile) (*CSVReading, error
 	finished(0)
 	answers, err := inParts(ctx, parts, func(ctx context.Context, part CSVFile) ([]csvFileWire, error) {
 		part.Columns, part.Mapping, part.Securities = file.Columns, file.Mapping, securities
+		part.Unsigned, part.Portfolio = file.Unsigned, file.Portfolio
 		answers, err := r.readPart(ctx, part)
 		if err != nil {
 			mu.Lock()
@@ -249,7 +270,7 @@ func (r *CSVReader) readPart(ctx context.Context, part CSVFile) ([]csvFileWire, 
 	}
 	var wire csvFileWire
 	err = r.answer(ctx, question{
-		kind: "csv file", system: csvFileSystemPrompt, user: "The redacted lines of the file:\n" + string(payload),
+		kind: "csv file", system: part.systemPrompt(), user: "The redacted lines of the file:\n" + string(payload),
 		format: csvFileFormat, waits: retryWaits,
 	}, &wire)
 	if errors.Is(err, errCutOff) && len(part.Needed) > 1 {

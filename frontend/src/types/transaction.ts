@@ -104,6 +104,9 @@ export type ColumnMapping = {
   // The balance after each line, when the file shows one.
   balance?: string
   flip_sign?: boolean
+  // The amount column prints money in and money out alike, so what each line was
+  // says which way its money went.
+  unsigned?: boolean
   // Explicit date order (for example DD/MM/YYYY) when the default order fails.
   date_format?: string
   // Optional security activity columns with unfamiliar headings.

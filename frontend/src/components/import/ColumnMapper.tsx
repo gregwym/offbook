@@ -60,7 +60,7 @@ export function ColumnMapper({ headers, samples = [], shape, mapping, accountCur
               className={inputClass}
               disabled={disabled}
               value={mapping[f.key] ?? ''}
-              onChange={(e) => onMapping({ ...mapping, [f.key]: e.target.value })}
+              onChange={(e) => onMapping({ ...mapping, ...(f.key === 'amount' && { unsigned: undefined }), [f.key]: e.target.value })}
             >
               <option value="">(column)</option>
               {headers.map((h, i) => <option key={`${i}-${h}`} value={h}>{h}</option>)}

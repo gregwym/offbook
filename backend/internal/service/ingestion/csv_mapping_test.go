@@ -216,6 +216,91 @@ func TestApplyMappingProposal_SignNeedsEvidence(t *testing.T) {
 	}
 }
 
+// An amount column without any sign does not say which way money went, if AI
+// quotes a positive cell for both ways. The activity of each line does, and a
+// line whose activity can be either one stays a question.
+func TestApplyMappingProposal_MoneyWithoutSigns(t *testing.T) {
+	const file = "When,What,Charged,Left\n" +
+		"2026-12-01,Dividend,2.00,102.00\n2026-12-02,Fee,1.00,101.00\n2026-12-03,Transfer,40.00,61.00\n2026-12-04,Interest,3.00,64.00\n2026-12-05,Payslip,50.00,114.00\n"
+	const open = "open"
+	for _, tc := range []struct {
+		name, file string
+		p          MappingProposal
+		want       []string
+	}{
+		{"AI quotes both ways", file, MappingProposal{Description: "What", MoneyOut: "1.00", MoneyIn: "50.00"}, []string{"2", "-1", open, open, open}},
+		{"one column is description and activity", file, MappingProposal{Description: "What", Activity: "What", MoneyOut: "1.00", MoneyIn: "2.00"}, []string{"2", "-1", open, open, open}},
+		{"an activity column and one way", file, MappingProposal{Activity: "What", MoneyOut: "1.00"}, []string{"2", "-1", open, open, open}},
+		{"with a balance", file, MappingProposal{Description: "What", Balance: "Left", MoneyOut: "1.00", MoneyIn: "50.00"}, []string{"2", "-1", open, open, open}},
+		{"a sign on one line", strings.Replace(file, "Fee,1.00", "Fee,-1.00", 1), MappingProposal{Description: "What", MoneyOut: "40.00", MoneyIn: "50.00"}, []string{"2", "-1", "40", "3", "50"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.p.Date, tc.p.Amount = "When", "Charged"
+			s, err := ApplyMappingProposal([]byte(tc.file), tc.p)
+			if err != nil || s.Result == nil {
+				t.Fatalf("suggestion = %+v, %v", s, err)
+			}
+			var got []string
+			for _, row := range s.Result.Rows {
+				if row.ActivityUnresolved {
+					got = append(got, open)
+				} else {
+					got = append(got, row.Amount.String())
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("amounts = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// The same column of a brokerage file: a purchase goes out and a sale comes in,
+// also if somebody chose that, and what a person chooses gives cash its way. A
+// column with a minus sign somewhere is never read like this.
+func TestParseWithActivities_MoneyWithoutSigns(t *testing.T) {
+	const file = "Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-12-01,Example Fund,Buy,XYZ,4,20.00\n2026-12-02,Example Fund,Order,XYZ,2,10.00\n2026-12-03,Example Fund,Order,XYZ,-1,6.00\n" +
+		"2026-12-04,Interest,Interest,,,1.00\n2026-12-05,Moved,Transfer,,,9.00\n2026-12-06,Total,Closing balance,,,30.00\n"
+	chosen := map[int]string{3: "buy", 4: "sell", 5: "interest", 6: "withdrawal"}
+	for name, tc := range map[string]struct {
+		file     string
+		mapping  ColumnMapping
+		unsigned bool
+		want     []string
+	}{
+		"no sign":        {file, ColumnMapping{Unsigned: true}, true, []string{"-20", "-10", "6", "1", "-9", "30"}},
+		"flipped":        {file, ColumnMapping{Unsigned: true, FlipSign: true}, true, []string{"-20", "-10", "6", "-1", "9", "30"}},
+		"one minus sign": {strings.Replace(file, ",9.00", ",-9.00", 1), ColumnMapping{Unsigned: true}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := ParseWithActivities(strings.NewReader(tc.file), tc.mapping, chosen)
+			if err != nil || res.Mapping.Unsigned != tc.unsigned {
+				t.Fatalf("mapping = %+v, %v", res.Mapping, err)
+			}
+			for i, want := range tc.want {
+				row := res.Rows[i]
+				got := row.Amount
+				if row.Cash != nil {
+					got = *row.Cash
+				}
+				if !row.Valid() || got.String() != want {
+					t.Errorf("line %d = %+v, want %s", row.Line, row, want)
+				}
+			}
+		})
+	}
+}
+
+func TestColumnMapping_CompletedKeepsUnsigned(t *testing.T) {
+	with := ColumnMapping{Amount: "Sum", Unsigned: true, Currency: "Code"}
+	for amount, want := range map[string]bool{"": true, "Sum": true, "Other": false} {
+		if got := (ColumnMapping{Amount: amount}).Completed(with); got.Unsigned != want {
+			t.Errorf("amount %q: %+v, want unsigned %t", amount, got, want)
+		}
+	}
+}
+
 // The currency of the money is never guessed. AI names a column of codes or the
 // code that the file states, and the file must not contradict it.
 func TestApplyMappingProposal_Currency(t *testing.T) {

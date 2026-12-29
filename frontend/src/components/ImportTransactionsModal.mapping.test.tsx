@@ -520,6 +520,40 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[4]).toEqual({ step: 'preview', review: { asset_kinds: { ABC: 'fund' } } })
   })
 
+  it('keeps that a column has no signs until the owner takes another amount column', async () => {
+    const rows = [
+      { line: 4, date: '2026-12-15T00:00:00Z', amount: '-1', description: 'Upkeep', activity: 'fee', activity_from_ai: true, status: 'new', confidence: 1, needs_review: false },
+      { line: 5, date: '2026-12-17T00:00:00Z', amount: '5', description: 'Correction', status: 'error', needs_activity: true, error: 'This file prints money without a sign', confidence: 1, needs_review: false },
+    ]
+    let unsigned = true
+    const seen = csvImports(({ columns }) => {
+      if (columns) unsigned = columns.unsigned === true
+      return { preview: previewData({ rows, new_count: 1, error_count: 1, mapping: { ...brokerageMapping, unsigned } }) }
+    })
+    const columns = () => seen.flatMap((step) => step.columns ?? [])
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/headers and every redacted line/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    // Green would say that the money came in.
+    expect(await screen.findByText('$5.00')).not.toHaveClass('text-gain')
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit columns' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
+    fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(columns()).toHaveLength(1))
+    expect(columns()[0]).toMatchObject({ unsigned: true, amount: 'Net Cash' })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit columns' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Price' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(columns()).toHaveLength(2))
+    expect(columns()[1]).toMatchObject({ amount: 'Price' })
+    expect(columns()[1]).not.toHaveProperty('unsigned')
+  })
+
   it('clears the old sample rows and chooser when another file is chosen', async () => {
     csvImports(() => openColumns())
     const { container } = renderModal()
