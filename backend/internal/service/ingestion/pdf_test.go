@@ -18,32 +18,23 @@ func writeTestPDF(t *testing.T, data []byte) string {
 	return path
 }
 
-// toolShim puts executable scripts named like the poppler tools first on PATH.
-// A nil script hides that tool from PATH.
-func toolShim(t *testing.T, scripts map[string]*string) {
+// toolShim puts executable scripts named like the poppler tools first and only
+// on PATH. A nil script hides that tool. It returns the shim directory so a
+// test can place payload files next to a script.
+func toolShim(t *testing.T, scripts map[string]*string) string {
 	t.Helper()
 	dir := t.TempDir()
-	realDir := os.Getenv("PATH")
-	for _, tool := range []string{"pdfinfo", "pdftotext", "pdftoppm"} {
-		if body, ok := scripts[tool]; ok {
-			if body == nil {
-				continue
-			}
-			path := filepath.Join(dir, tool)
-			if err := os.WriteFile(path, []byte("#!/bin/sh\n"+*body+"\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+	for tool, body := range scripts {
+		if body == nil {
 			continue
 		}
-		real, err := lookPathIn(realDir, tool)
-		if err != nil {
-			t.Skipf("%s is not installed: %v", tool, err)
-		}
-		if err := os.Symlink(real, filepath.Join(dir, tool)); err != nil {
+		path := filepath.Join(dir, tool)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+*body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", dir)
+	return dir
 }
 
 func lookPathIn(path, name string) (string, error) {
@@ -56,20 +47,96 @@ func lookPathIn(path, name string) (string, error) {
 	return "", os.ErrNotExist
 }
 
+func requireRealPoppler(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"pdfinfo", "pdftotext", "pdftoppm"} {
+		if _, err := lookPathIn(os.Getenv("PATH"), tool); err != nil {
+			t.Skipf("%s is not installed; the real poppler fixture check runs where poppler exists", tool)
+		}
+	}
+}
+
 func script(s string) *string { return &s }
 
+const badLayerBBox = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><doc>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="101.348000" yMax="64.277000">` + "\x03\x03\x03\x03" + `</word>
+    <word xMin="104.406000" yMin="54.102000" xMax="123.975000" yMax="64.277000">Bad</word>
+    <word xMin="72.000000" yMin="72.102000" xMax="99.522000" yMax="82.277000">05/15</word>
+    <word xMin="102.580000" yMin="72.102000" xMax="134.986000" yMax="82.277000">Coffee</word>
+    <word xMin="138.044000" yMin="72.102000" xMax="163.113000" yMax="82.277000">-4.50</word>
+  </page>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="101.348000" yMax="64.277000">BBBB</word>
+    <word xMin="104.406000" yMin="54.102000" xMax="131.312000" yMax="64.277000">Good</word>
+    <word xMin="134.370000" yMin="54.102000" xMax="160.055000" yMax="64.277000">page</word>
+    <word xMin="72.000000" yMin="72.102000" xMax="99.522000" yMax="82.277000">05/16</word>
+    <word xMin="102.580000" yMin="72.102000" xMax="133.149000" yMax="82.277000">Books</word>
+    <word xMin="136.207000" yMin="72.102000" xMax="167.392000" yMax="82.277000">-12.00</word>
+  </page>
+</doc></body></html>
+`
+
+const normalBBox = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><doc>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="114.790000" yMax="64.277000">Example</word>
+    <word xMin="117.848000" yMin="54.102000" xMax="142.917000" yMax="64.277000">Bank</word>
+    <word xMin="145.975000" yMin="54.102000" xMax="196.113000" yMax="64.277000">Statement</word>
+    <word xMin="72.000000" yMin="72.102000" xMax="99.522000" yMax="82.277000">05/15</word>
+    <word xMin="102.580000" yMin="72.102000" xMax="134.986000" yMax="82.277000">Coffee</word>
+    <word xMin="138.044000" yMin="72.102000" xMax="163.113000" yMax="82.277000">-4.50</word>
+    <word xMin="166.171000" yMin="72.102000" xMax="205.914000" yMax="82.277000">Balance</word>
+    <word xMin="208.972000" yMin="72.102000" xMax="236.494000" yMax="82.277000">95.50</word>
+  </page>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="108.674000" yMax="64.277000">Closing</word>
+    <word xMin="111.732000" yMin="54.102000" xMax="139.254000" yMax="64.277000">balance</word>
+    <word xMin="142.312000" yMin="54.102000" xMax="169.834000" yMax="64.277000">95.50</word>
+  </page>
+</doc></body></html>
+`
+
+func normalExpectedPages() []PDFPage {
+	return []PDFPage{
+		{Number: 1, Width: 612, Height: 792, Text: "Example Bank Statement\n05/15 Coffee -4.50 Balance 95.50", Lines: []PDFLine{
+			{Y: 54.102, Text: "Example Bank Statement"},
+			{Y: 72.102, Text: "05/15 Coffee -4.50 Balance 95.50"},
+		}},
+		{Number: 2, Width: 612, Height: 792, Text: "Closing balance 95.50", Lines: []PDFLine{
+			{Y: 54.102, Text: "Closing balance 95.50"},
+		}},
+	}
+}
+
+func shimBadLayerTools(t *testing.T) string {
+	t.Helper()
+	dir := toolShim(t, map[string]*string{
+		"pdfinfo":   script("echo 'Pages: 2'"),
+		"pdftotext": script(`exec /bin/cat "${0%/*}/bbox.xml"`),
+		"pdftoppm":  script("for last; do :; done\nprintf 'png-bytes' > \"$last.png\""),
+	})
+	if err := os.WriteFile(filepath.Join(dir, "bbox.xml"), []byte(badLayerBBox), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // Acceptance 1: one page with an illegal XML character in its text layer is
-// treated as image-only, and the other page keeps its text.
+// treated as image-only, and the other page keeps its text. This drives the
+// analyzer with synthetic poppler output, so it runs without poppler installed.
 func TestAnalyzePDF_BadTextLayerPageKeepsOtherPages(t *testing.T) {
-	out, err := AnalyzePDF(writeTestPDF(t, badTextLayerPDF()))
+	shimBadLayerTools(t)
+	out, err := AnalyzePDF(writeTestPDF(t, []byte("%PDF-1.4 synthetic")))
 	if err != nil {
 		t.Fatalf("AnalyzePDF: %v", err)
 	}
 	if len(out.Pages) != 2 {
 		t.Fatalf("pages = %d, want 2", len(out.Pages))
 	}
-	if got := out.Pages[0]; got.Number != 1 || got.Text != "" || len(got.Lines) != 0 {
-		t.Fatalf("page 1 = %+v, want no text layer", got)
+	if got := out.Pages[0]; got.Number != 1 || got.Text != "" || len(got.Lines) != 0 || got.Width != 612 || got.Height != 792 {
+		t.Fatalf("page 1 = %+v, want no text layer with its page size", got)
 	}
 	want := PDFPage{Number: 2, Width: 612, Height: 792, Text: "BBBB Good page\n05/16 Books -12.00", Lines: []PDFLine{
 		{Y: 54.102, Text: "BBBB Good page"},
@@ -80,30 +147,52 @@ func TestAnalyzePDF_BadTextLayerPageKeepsOtherPages(t *testing.T) {
 	}
 }
 
-// Acceptance 4: an ordinary PDF keeps exactly the text and line positions it
-// had before the text layer became forgiving.
-func TestAnalyzePDF_NormalPDFKeepsTextAndLines(t *testing.T) {
-	out, err := AnalyzePDF(writeTestPDF(t, normalTwoPagePDF()))
-	if err != nil {
-		t.Fatalf("AnalyzePDF: %v", err)
+// Acceptance 4: parsing ordinary bbox output keeps every line, word and Y
+// position unchanged. The real-poppler twin below checks the same fixture.
+func TestParseBBoxPages_NormalTextAndLinePositions(t *testing.T) {
+	out, degraded, err := parseBBoxPages([]byte(normalBBox), 2)
+	if err != nil || len(degraded) != 0 {
+		t.Fatalf("parseBBoxPages: %v, degraded %v", err, degraded)
 	}
-	want := []PDFPage{
-		{Number: 1, Width: 612, Height: 792, Text: "Example Bank Statement\n05/15 Coffee -4.50 Balance 95.50", Lines: []PDFLine{
-			{Y: 54.102, Text: "Example Bank Statement"},
-			{Y: 72.102, Text: "05/15 Coffee -4.50 Balance 95.50"},
-		}},
-		{Number: 2, Width: 612, Height: 792, Text: "Closing balance 95.50", Lines: []PDFLine{
-			{Y: 54.102, Text: "Closing balance 95.50"},
-		}},
-	}
-	if !reflect.DeepEqual(out.Pages, want) {
-		t.Fatalf("pages = %#v, want %#v", out.Pages, want)
+	if want := normalExpectedPages(); !reflect.DeepEqual(out, want) {
+		t.Fatalf("pages = %#v, want %#v", out, want)
 	}
 }
 
-// Acceptance 2: when pdftotext fails, prints broken XML, or disagrees with
-// pdfinfo about the page count, the document still opens with pdfinfo's pages
-// and no text layer.
+// Acceptance 1 and 3 with the real poppler commands: a synthetic PDF whose font
+// maps A to U+0003, a normal PDF's exact output, and a broken PDF. Skipped only
+// where the test runner has no poppler tools.
+func TestAnalyzePDF_RealPopplerFixtures(t *testing.T) {
+	requireRealPoppler(t)
+	bad, err := AnalyzePDF(writeTestPDF(t, badTextLayerPDF()))
+	if err != nil {
+		t.Fatalf("bad text layer PDF: %v", err)
+	}
+	if len(bad.Pages) != 2 || bad.Pages[0].Text != "" || len(bad.Pages[0].Lines) != 0 || !strings.Contains(bad.Pages[1].Text, "BBBB Good page") {
+		t.Fatalf("bad text layer pages = %+v", bad.Pages)
+	}
+	normal, err := AnalyzePDF(writeTestPDF(t, normalTwoPagePDF()))
+	if err != nil {
+		t.Fatalf("normal PDF: %v", err)
+	}
+	if want := normalExpectedPages(); !reflect.DeepEqual(normal.Pages, want) {
+		t.Fatalf("normal pages = %#v, want %#v", normal.Pages, want)
+	}
+	if _, err := AnalyzePDF(writeTestPDF(t, []byte("%PDF-1.4 this is not a real pdf"))); !errors.Is(err, ErrInvalidPDF) {
+		t.Fatalf("broken pdf error = %v, want ErrInvalidPDF", err)
+	}
+	doc := Document{Filename: "native.pdf", MIME: "application/pdf", Data: badTextLayerPDF()}
+	if err := doc.Prepare(false); err != nil {
+		t.Fatalf("Prepare native PDF: %v", err)
+	}
+	if doc.PDF == nil || len(doc.PDF.Pages) != 2 || len(doc.PageImages) != 0 {
+		t.Fatalf("native Prepare = %+v images %d", doc.PDF, len(doc.PageImages))
+	}
+}
+
+// Acceptance 2: when pdftotext fails, prints broken XML, disagrees with pdfinfo
+// about page count, or is missing, the document still opens with pdfinfo's
+// pages and no text layer.
 func TestAnalyzePDF_TextLayerFailureFallsBackToPageImages(t *testing.T) {
 	onePage := `<?xml version="1.0" encoding="UTF-8"?><html><body><doc><page width="612" height="792"><word xMin="1" yMin="1" xMax="2" yMax="2">Only</word></page></doc></body></html>`
 	for _, tc := range []struct {
@@ -116,8 +205,11 @@ func TestAnalyzePDF_TextLayerFailureFallsBackToPageImages(t *testing.T) {
 		{"pdftotext is missing", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			toolShim(t, map[string]*string{"pdftotext": tc.script})
-			out, err := AnalyzePDF(writeTestPDF(t, normalTwoPagePDF()))
+			toolShim(t, map[string]*string{
+				"pdfinfo":   script("echo 'Pages: 2'"),
+				"pdftotext": tc.script,
+			})
+			out, err := AnalyzePDF(writeTestPDF(t, []byte("%PDF-1.4 synthetic")))
 			if err != nil {
 				t.Fatalf("AnalyzePDF: %v", err)
 			}
@@ -134,16 +226,19 @@ func TestAnalyzePDF_TextLayerFailureFallsBackToPageImages(t *testing.T) {
 }
 
 // Acceptance 3: content that is not a PDF and password-protected PDFs keep
-// their existing errors and messages.
+// their existing errors.
 func TestAnalyzePDF_InvalidAndEncryptedStayErrors(t *testing.T) {
-	if _, err := AnalyzePDF(writeTestPDF(t, []byte("%PDF-1.4 this is not a real pdf"))); !errors.Is(err, ErrInvalidPDF) {
-		t.Fatalf("broken pdf error = %v, want ErrInvalidPDF", err)
-	}
-	toolShim(t, map[string]*string{
-		"pdfinfo":   script("echo 'Command Line Error: Incorrect password' >&2\nexit 1"),
+	dir := toolShim(t, map[string]*string{
+		"pdfinfo":   script("echo 'Syntax Error: Could not find trailer dictionary' >&2\nexit 1"),
 		"pdftotext": script("exit 1"),
 	})
-	if _, err := AnalyzePDF(writeTestPDF(t, normalTwoPagePDF())); !errors.Is(err, ErrEncryptedPDF) {
+	if _, err := AnalyzePDF(writeTestPDF(t, []byte("%PDF-1.4 broken"))); !errors.Is(err, ErrInvalidPDF) {
+		t.Fatalf("broken pdf error = %v, want ErrInvalidPDF", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pdfinfo"), []byte("#!/bin/sh\necho 'Command Line Error: Incorrect password' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AnalyzePDF(writeTestPDF(t, []byte("%PDF-1.4 synthetic"))); !errors.Is(err, ErrEncryptedPDF) {
 		t.Fatalf("encrypted pdf error = %v, want ErrEncryptedPDF", err)
 	}
 }
@@ -151,7 +246,8 @@ func TestAnalyzePDF_InvalidAndEncryptedStayErrors(t *testing.T) {
 // Acceptance 1 and 2 at the Prepare step: a readable PDF with a broken text
 // layer still has its pages rendered as images when the model asks for images.
 func TestPrepare_BadTextLayerStillRendersPages(t *testing.T) {
-	doc := Document{Filename: "private-statement.pdf", MIME: "application/pdf", Data: badTextLayerPDF()}
+	shimBadLayerTools(t)
+	doc := Document{Filename: "private-statement.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic")}
 	if err := doc.Prepare(true); err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -162,8 +258,8 @@ func TestPrepare_BadTextLayerStillRendersPages(t *testing.T) {
 		t.Fatalf("rendered pages = %d, want 2", len(doc.PageImages))
 	}
 	for i, img := range doc.PageImages {
-		if !strings.HasPrefix(string(img), "\x89PNG") {
-			t.Errorf("page %d is not a PNG", i+1)
+		if len(img) == 0 {
+			t.Errorf("page %d rendered no image", i+1)
 		}
 	}
 }
@@ -183,7 +279,8 @@ func TestPrepare_NotAPDFStaysInvalid(t *testing.T) {
 // A direct-PDF model still receives the original file when the text layer is
 // degraded, because Prepare only fails when pdfinfo cannot read the PDF.
 func TestPrepare_NativePDFSurvivesBadTextLayer(t *testing.T) {
-	doc := Document{Filename: "native.pdf", MIME: "application/pdf", Data: badTextLayerPDF()}
+	shimBadLayerTools(t)
+	doc := Document{Filename: "native.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic")}
 	if err := doc.Prepare(false); err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -195,8 +292,9 @@ func TestPrepare_NativePDFSurvivesBadTextLayer(t *testing.T) {
 // The local log receives the step and error kind for a degraded text layer,
 // and nothing from the document itself.
 func TestPrepare_LocalLogNamesStepAndKindOnly(t *testing.T) {
+	shimBadLayerTools(t)
 	var notes []string
-	doc := Document{Filename: "private-secret-name.pdf", MIME: "application/pdf", Data: badTextLayerPDF()}
+	doc := Document{Filename: "private-secret-name.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic")}
 	doc.LocalLog = func(step, kind string) { notes = append(notes, step+":"+kind) }
 	if err := doc.Prepare(true); err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -207,6 +305,23 @@ func TestPrepare_LocalLogNamesStepAndKindOnly(t *testing.T) {
 	for _, n := range notes {
 		if strings.Contains(n, "private-secret-name") || strings.Contains(n, "Secret") || strings.Contains(n, "Good page") {
 			t.Fatalf("local note leaked document data: %q", n)
+		}
+	}
+}
+
+// The real poppler path renders the bad-text-layer PDF too, where installed.
+func TestPrepare_RealPopplerRendersBadTextLayer(t *testing.T) {
+	requireRealPoppler(t)
+	doc := Document{Filename: "private-statement.pdf", MIME: "application/pdf", Data: badTextLayerPDF()}
+	if err := doc.Prepare(true); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if len(doc.PageImages) != 2 {
+		t.Fatalf("rendered pages = %d, want 2", len(doc.PageImages))
+	}
+	for i, img := range doc.PageImages {
+		if !strings.HasPrefix(string(img), "\x89PNG") {
+			t.Errorf("page %d is not a PNG", i+1)
 		}
 	}
 }

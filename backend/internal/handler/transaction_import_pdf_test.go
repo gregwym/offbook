@@ -96,6 +96,53 @@ func catalogPDFAnswer() []byte {
 	return reply
 }
 
+const handlerBadLayerBBox = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><doc>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="101.348000" yMax="64.277000">` + "\x03\x03\x03\x03" + `</word>
+    <word xMin="104.406000" yMin="54.102000" xMax="123.975000" yMax="64.277000">Secret</word>
+    <word xMin="127.033000" yMin="54.102000" xMax="152.718000" yMax="64.277000">text</word>
+  </page>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="101.348000" yMax="64.277000">BBBB</word>
+    <word xMin="104.406000" yMin="54.102000" xMax="131.312000" yMax="64.277000">Good</word>
+    <word xMin="134.370000" yMin="54.102000" xMax="160.055000" yMax="64.277000">page</word>
+    <word xMin="72.000000" yMin="72.102000" xMax="99.522000" yMax="82.277000">05/16</word>
+    <word xMin="102.580000" yMin="72.102000" xMax="133.149000" yMax="82.277000">Books</word>
+    <word xMin="136.207000" yMin="72.102000" xMax="167.392000" yMax="82.277000">-12.00</word>
+  </page>
+</doc></body></html>
+`
+
+// installPDFTools puts small shell shims first on PATH so the handler tests do
+// not depend on poppler being installed in the test runner.
+func installPDFTools(t *testing.T, pdfinfo, pdftotext, pdftoppm string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for tool, body := range map[string]string{"pdfinfo": pdfinfo, "pdftotext": pdftotext, "pdftoppm": pdftoppm} {
+		if body == "" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bbox.xml"), []byte(handlerBadLayerBBox), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	return dir
+}
+
+func installBadLayerTools(t *testing.T) {
+	t.Helper()
+	installPDFTools(t,
+		"echo 'Pages: 2'",
+		`exec /bin/cat "${0%/*}/bbox.xml"`,
+		"for last; do :; done\nprintf 'png-bytes' > \"$last.png\"",
+	)
+}
+
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -119,6 +166,7 @@ func logLineWith(buf *bytes.Buffer, marker string) string {
 // step and error kind, never the file name or extracted text.
 func TestImportPDF_BadTextLayerReadsWithImagesAndLogsReason(t *testing.T) {
 	env := newStatementTestEnv(t)
+	installBadLayerTools(t)
 	var calls atomic.Int32
 	reply := catalogPDFAnswer()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +230,7 @@ func TestImportPDF_InvalidAndEncryptedKeepMessagesAndSendNothing(t *testing.T) {
 
 	t.Run("broken pdf body", func(t *testing.T) {
 		env := newStatementTestEnv(t)
+		installPDFTools(t, "echo 'Syntax Error: Could not find trailer dictionary' >&2\nexit 1", "exit 1", "")
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
@@ -222,16 +271,7 @@ func TestImportPDF_InvalidAndEncryptedKeepMessagesAndSendNothing(t *testing.T) {
 		defer srv.Close()
 		_, version := env.bindExtraction(t, srv.URL, "mock-vision")
 
-		bin := t.TempDir()
-		for tool, body := range map[string]string{
-			"pdfinfo":   "#!/bin/sh\necho 'Command Line Error: Incorrect password' >&2\nexit 1\n",
-			"pdftotext": "#!/bin/sh\nexit 1\n",
-		} {
-			if err := os.WriteFile(filepath.Join(bin, tool), []byte(body), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		t.Setenv("PATH", bin)
+		installPDFTools(t, "echo 'Command Line Error: Incorrect password' >&2\nexit 1", "exit 1", "")
 		logs := captureLogs(t)
 		code, jobID, _ := env.postExtractJSON(t, "locked.pdf", syntheticHandlerPDF(false), version)
 		if code != http.StatusAccepted || jobID == 0 {
@@ -257,6 +297,7 @@ func TestImportPDF_InvalidAndEncryptedKeepMessagesAndSendNothing(t *testing.T) {
 // rules from the same bytes, and the old failure stops asking for attention.
 func TestImportPDF_OldFailureRetriedWithNewRules(t *testing.T) {
 	env := newStatementTestEnv(t)
+	installBadLayerTools(t)
 	var calls atomic.Int32
 	reply := catalogPDFAnswer()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
