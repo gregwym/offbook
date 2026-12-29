@@ -375,7 +375,8 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		idx.dateFormat = mapping.DateFormat
 	}
 	res := &ParseResult{Mapping: mapping, Headers: header, Samples: samples}
-	signs, contracts := idx.tradeSigns(records, activities), idx.contracts(records, len(header))
+	signs := idx.tradeSigns(records, activities)
+	contracts, atPrice := idx.contracts(records, len(header))
 	for _, record := range records {
 		if record.err != nil {
 			res.Rows = append(res.Rows, ParsedRow{Line: record.line, Err: fmt.Sprintf("malformed row: %v", record.err)})
@@ -401,7 +402,8 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		symbol, units := field(rec, idx.symbol), field(rec, idx.units)
 		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
 			units, cash := signs.settle(idx.activityOf(rec, activities[record.line]), idx.activityOf(rec, ""), units, idx.cash(rec))
-			if overridden && countsUnits(activity, units, cash) {
+			trade := overridden && atPrice[record.line] && symbol != "" && NormalizeActivityChoice(activity) == "fee"
+			if overridden && !trade && countsUnits(activity, units, cash) {
 				units = ""
 			}
 			directed := true
@@ -409,6 +411,10 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 				units, directed = signs.moved(activity, units)
 			}
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, cash, field(rec, idx.description))
+			if trade && !row.Date.IsZero() {
+				row.Err = "The units times the price are the money, so this is a trade and not a fee. Choose Buy or Sell"
+				row.ActivityUnresolved = true
+			}
 			if !directed && row.Valid() {
 				row.Err = "This file prints units without a sign. Choose Deposit if these came in or Withdrawal if they went out. Leave the line out if the holding did not change"
 				row.ActivityUnresolved = true
@@ -809,7 +815,7 @@ func (f fieldIndex) printedCurrency(rec []string) string {
 // on, such as the shares that paid a dividend. Income, a fee and interest move
 // money only. Units that came in for money that went out are a purchase, and
 // that is no income, whoever says so. A tax on a dividend looks the same, so for
-// a fee the word decides.
+// a fee the word decides, unless the units times the price are the money.
 func countsUnits(activity, units, cash string) bool {
 	u, err := parseAmount(units)
 	if err != nil {

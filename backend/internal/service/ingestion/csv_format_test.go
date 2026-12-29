@@ -151,6 +151,11 @@ func TestParseCSV_UnitsThatDoNotMove(t *testing.T) {
 			csv:     securityHead + "2026-03-02,Reinvested,Event,XYZ,0.25,40,-10.00\n2026-03-02,Reinvested,Event,XYZ,0.25,40,-10.00\n",
 			choices: map[int]string{2: "dividend", 3: "interest"},
 			want:    []string{"2 2026-03-02 refused:", "3 2026-03-02 refused:"}},
+		{name: "units at the price of the file are a trade, not what a fee was counted on",
+			csv: securityHead + "2026-03-02,Example Corp,buy,XYZ,10,50.00,-500.00\n2026-03-03,Reinvested,Event,XYZ,0.25,40,-10.00\n" +
+				"2026-03-04,Withheld,Event,XYZ,40,,-1.50\n2026-03-05,Custody,Event,,1,50.00,-50.00\n",
+			choices: map[int]string{3: "fee", 4: "fee", 5: "fee"},
+			want:    []string{"2 2026-03-02 buy XYZ 10 for -500", "3 2026-03-03 refused: The units times the price are the money", "4 2026-03-04 fee -1.5", "5 2026-03-05 fee -50"}},
 		{name: "a trade whose units are not in their column",
 			csv:  securityHead + "2026-03-02,Buy 3 units,buy,XYZ,,40,-120.00\n",
 			want: []string{"2 2026-03-02 refused: The file prints no units for this trade"}},
@@ -237,6 +242,18 @@ func TestRedactSampleValue_KeepsTheNumberOfASecurity(t *testing.T) {
 	}
 	if got := redactSampleValue("ZZ1234567890"); strings.Contains(got, "1234567890") {
 		t.Errorf("identifier = %q, want it redacted", got)
+	}
+}
+
+// Dates stay as they are. A number between two of them can be an account.
+func TestRedactSampleValue_NumberBetweenDates(t *testing.T) {
+	if got := redactSampleValue("03/03/2026 as of 03/04/2026"); got != "03/03/2026 as of 03/04/2026" {
+		t.Errorf("dates = %q", got)
+	}
+	for _, cell := range []string{"03/03/2026 987654321 03/04/2026", "03/03/2026 account 987654321 03/04/2026", "03/03/2026 a1@example.com 03/04/2026"} {
+		if got := redactSampleValue(cell); strings.Contains(got, "987654321") || strings.Contains(got, "@") {
+			t.Errorf("%q went out as %q", cell, got)
+		}
 	}
 }
 
