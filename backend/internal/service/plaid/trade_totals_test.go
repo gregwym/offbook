@@ -28,7 +28,7 @@ func TestBankTradesThatAddUpToAFile(t *testing.T) {
 		{"one trade of two lines", []part{{"7.25", "290"}, {"3.5", "140"}}, []part{{"10.75", "430"}}, 0, 4},
 		{"parts and a trade the file has not", []part{{"10.75", "430"}}, []part{{"14", "560"}}, 0, 4},
 		{"three whole parts of one line", []part{{"19", "760"}}, []part{{"4", "160"}, {"9", "360"}, {"6", "240"}}, 0, 2},
-		{"three parts of one sale", []part{{"-15.5", "-620"}}, []part{{"-2.4", "-96"}, {"-5.1", "-204"}, {"-8", "-320"}}, 0, 2},
+		{"three parts of one sale", []part{{"-16.8", "-672"}}, []part{{"-2.4", "-96"}, {"-5.1", "-204"}, {"-9.3", "-372"}}, 0, 2},
 		{"rounded cash", []part{{"3.127", "41.99"}}, []part{{"3.127", "41.98654"}}, 0, 2},
 		{"parts with a fee wait", []part{{"10.75", "435"}}, []part{{"7.25", "290"}, {"3.5", "140"}}, 2, 2},
 	} {
