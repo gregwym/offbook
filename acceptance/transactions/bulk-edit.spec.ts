@@ -32,8 +32,9 @@ test.describe('transaction bulk edit', () => {
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
     await page.getByLabel('Search').fill('Corner Shop')
-    await expect(page.getByText('Salary Deposit')).toHaveCount(0)
+    // Rows first: before the list loads, no row is there either.
     for (const d of shop) await expect(txRow(page, d)).toBeVisible()
+    await expect(page.getByText('Salary Deposit')).toHaveCount(0)
 
     // Select the filtered page and set one category.
     await page.getByRole('button', { name: 'Select', exact: true }).click()
