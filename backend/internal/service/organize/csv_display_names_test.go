@@ -562,19 +562,75 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 	})
 }
 
+// A name that an earlier release gave is made again for a row that is already in
+// the ledger: at once from the old name, then in one request. Nothing else moves.
+func TestCSVDisplayNamesOfEarlierImports(t *testing.T) {
+	w := newWorld(t)
+	broker := w.newAccount("investment")
+	for day, amount := range []string{"3.00", "4.00", "40.00"} {
+		category := "interest"
+		if amount == "40.00" {
+			category = "transfer"
+		}
+		w.spend("", amount, inAccount(broker), onDay(day+13), described("TRANSFER FROM EXAMPLE BANK"), filed(w.category(category), "user"),
+			func(row *model.Transaction) { row.Source = "csv" })
+	}
+	w.spend("My own name", "5.00", inAccount(broker), onDay(16), described("TRANSFER FROM EXAMPLE BANK"), filed(w.category("interest"), "user"),
+		func(row *model.Transaction) { row.Source = "csv" })
+	oldKey := csvmerchant.CSVDisplayKey("TRANSFER FROM EXAMPLE BANK", false)
+	w.ok(w.db.Exec(`INSERT INTO csv_display_names (user_id, transaction_id, input_key, display_name, ai_name)
+		SELECT user_id, id, ?, 'Transfer from Example Bank', 'Transfer from Example Bank' FROM transactions WHERE account_id = ?`, oldKey, broker).Error)
+	ledger := func() (out string) {
+		w.ok(w.db.Raw("SELECT string_agg(to_jsonb(t)::text, ',' ORDER BY id) FROM transactions t WHERE account_id = ?", broker).Scan(&out).Error)
+		return out
+	}
+	before := ledger()
+	check := func(when, interest string) {
+		t.Helper()
+		names, _, rows := listNames(t, w, w.user, repository.TransactionFilter{Limit: 10})
+		for _, row := range rows {
+			want := interest
+			if row.Amount.String() == "40" {
+				want = "Transfer from Example Bank"
+			}
+			if names[row.ID] != want {
+				t.Errorf("%s: %s is called %q, want %q", when, row.Amount, names[row.ID], want)
+			}
+		}
+		if len(rows) != 4 || ledger() != before {
+			t.Errorf("%s: the ledger changed", when)
+		}
+	}
+
+	target := w.target
+	w.target = nil
+	w.pass()
+	check("without a model", "Interest from Example Bank")
+	w.target = target
+	w.model.nameHook = func(_ int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+		return []categorization.NameVerdict{{Ref: asked[0].Ref, Name: "Example Bank interest"}}, nil
+	}
+	w.pass()
+	w.pass()
+	check("named by the model", "Example Bank interest")
+	if len(w.model.nameCalls) != 1 || w.model.nameQuestions() != 1 {
+		t.Errorf("%d requests with %d questions, want one question for the three rows", len(w.model.nameCalls), w.model.nameQuestions())
+	}
+}
+
 // A row is named with what its file says it earned, also when the description
 // calls it a transfer. The same description without that word stays a transfer.
 func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	w := newWorld(t)
+	broker := w.newAccount("investment")
 	file := "Date,Description,Activity,Amount\n" +
 		"2026-06-13,TRANSFER FROM EXAMPLE BANK,Interest,3.00\n" +
 		"2026-06-14,TRANSFER FROM EXAMPLE BANK,Deposit,40.00\n" +
 		"2026-06-15,Example Growth ETF,Dividend,5.00\n" +
 		"2026-06-16,INTEREST PAID,Interest,6.00\n" +
 		"2026-06-17,TRANSFER TO EXAMPLE BANK,Interest,-7.00\n" +
-		"2026-06-18,Example Bank,Interest Income,8.00\n"
-	res, err := worldTxService(w).ImportDocumentWithChoices(context.Background(), w.user, w.account,
-		ingestion.Document{MIME: "text/csv", Data: []byte(file)}, extractCSV(t, file), true, nil)
+		"2026-06-18,Transfer from Other Bank,Interest Income,8.00\n"
+	res, err := worldTxService(w).ImportStatement(context.Background(), w.user, broker, extractCSV(t, file), true)
 	if err != nil || res.InsertedCount != 6 {
 		t.Fatalf("import = %+v, %v", res, err)
 	}
@@ -592,7 +648,7 @@ func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	}
 	local := map[string]string{
 		"3": "Interest From Example Bank", "40": "Transfer From Example Bank", "5": "Dividend from Example Growth ETF",
-		"6": "Interest Paid", "-7": "Transfer To Example Bank", "8": "Example Bank",
+		"6": "Interest Paid", "-7": "Transfer To Example Bank", "8": "Transfer from Other Bank",
 	}
 	check("before the first pass", local)
 	var asked []string
@@ -617,4 +673,10 @@ func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	if len(asked) != before {
 		t.Errorf("asked again: %q", asked[before:])
 	}
+
+	// The owner says later what the unknown word meant.
+	w.ok(w.db.Exec("UPDATE transactions SET category_id = ?, categorization_method = 'user' WHERE account_id = ? AND amount = 8", w.category("interest"), broker).Error)
+	w.pass()
+	local["8"] = "AI Interest from Other Bank"
+	check("filed by the owner", local)
 }

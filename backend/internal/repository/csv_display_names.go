@@ -9,18 +9,12 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// csvActivityJoin gives a CSV row the activity it was imported as, as a.activity.
-const csvActivityJoin = ` LEFT JOIN LATERAL (
-	SELECT COALESCE(NULLIF(s.original, '')::jsonb->>'activity', '') AS activity FROM source_records s
-	WHERE s.transaction_id = t.id AND s.user_id = t.user_id AND s.source = 'csv' AND s.outcome = 'booked'
-	ORDER BY s.id LIMIT 1) a ON TRUE `
-
-func csvNameText(description, activity string, debit bool) string {
-	return merchant.CSVNameText(description, ingestion.NormalizeActivityChoice(activity), debit)
-}
+// csvEarned is the category of an entry in an investment or crypto account, from
+// which merchant.CSVNameText tells what the money was.
+const csvEarned = `COALESCE((SELECT c.slug FROM categories c JOIN accounts a ON a.id = t.account_id
+	WHERE c.id = t.category_id AND a.account_type IN ('investment', 'crypto')), '')`
 
 // CSVDisplayGroup is one distinct CSV template and direction waiting for a
 // readable name. Rows in a group share one model question.
@@ -62,11 +56,11 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	type cacheRow struct {
 		TransactionID int64
 		DisplayName   string
-		Activity      string
+		Earned        string
 	}
 	var stored []cacheRow
-	if err := db.WithContext(ctx).Raw(`SELECT t.id AS transaction_id, d.display_name, a.activity
-		FROM transactions t LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id`+csvActivityJoin+`
+	if err := db.WithContext(ctx).Raw(`SELECT t.id AS transaction_id, d.display_name, `+csvEarned+` AS earned
+		FROM transactions t LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id
 		WHERE t.user_id = ? AND t.id IN ?`, uid, ids).Scan(&stored).Error; err != nil {
 		return err
 	}
@@ -80,7 +74,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	for _, i := range eligible {
 		t := &rows[i]
 		debit := t.Amount.IsNegative()
-		texts[i] = csvNameText(*t.Description, byTx[t.ID].Activity, debit)
+		texts[i] = merchant.CSVNameText(*t.Description, byTx[t.ID].Earned, debit)
 		rowKeys[i] = merchant.CSVDisplayKey(texts[i], debit)
 		keys = append(keys, rowKeys[i])
 	}
@@ -160,7 +154,7 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 			TXID        int64
 			UserID      int64
 			Description string
-			Activity    string
+			Earned      string
 			Amount      string
 			CacheID     *int64
 			CacheKey    *string
@@ -169,10 +163,10 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 		}
 		var rows []txRow
 		query := `
-			SELECT t.id AS tx_id, t.user_id, t.description, a.activity, t.amount::text AS amount,
+			SELECT t.id AS tx_id, t.user_id, t.description, ` + csvEarned + ` AS earned, t.amount::text AS amount,
 			       d.id AS cache_id, d.input_key AS cache_key, d.display_name AS cache_name, d.ai_name AS cache_ai_name
 			FROM transactions t
-			LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id` + csvActivityJoin + `
+			LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id
 			WHERE t.id > ? AND t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
 			  AND t.description IS NOT NULL AND btrim(t.description) <> ''`
 		args := []any{afterID}
@@ -200,7 +194,7 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 		keys := make([]string, 0, len(rows))
 		for _, r := range rows {
 			debit := strings.HasPrefix(strings.TrimSpace(r.Amount), "-")
-			text := csvNameText(r.Description, r.Activity, debit)
+			text := merchant.CSVNameText(r.Description, r.Earned, debit)
 			key := merchant.CSVDisplayKey(text, debit)
 			wanted = append(wanted, desired{row: r, key: key, input: merchant.CSVDisplayInput(text), local: merchant.LocalCSVDisplayName(text)})
 			keys = append(keys, key)
@@ -260,10 +254,11 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 					}
 					total += res.RowsAffected
 				case r.CacheKey == nil || *r.CacheKey != w.key || old != "" && !merchant.KeepsCSVName(w.input, old):
-					// The cleaning or the checks became better: ask again, but
-					// show the old name until the new answer is there.
+					// The cleaning, the checks or the category changed: ask
+					// again, but show the old name until the new answer is
+					// there. What the money was goes into it at once.
 					if reuse == "" && old != "" {
-						display = old
+						display = merchant.CSVNameText(old, r.Earned, strings.HasPrefix(strings.TrimSpace(r.Amount), "-"))
 					}
 					res := tx.Exec(`UPDATE csv_display_names
 						SET input_key = ?, display_name = ?, ai_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
@@ -322,16 +317,16 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		UserID      int64
 		InputKey    string
 		Description string
-		Activity    string
+		Earned      string
 		Debit       bool
 	}
 	err := db.WithContext(ctx).Raw(`
 		SELECT d.user_id, d.input_key,
 		       (ARRAY_AGG(t.description ORDER BY d.id))[1] AS description,
-		       (ARRAY_AGG(a.activity ORDER BY d.id))[1] AS activity,
+		       (ARRAY_AGG(`+csvEarned+` ORDER BY d.id))[1] AS earned,
 		       BOOL_AND(t.amount < 0) AS debit
 		FROM csv_display_names d
-		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id`+csvActivityJoin+`
+		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id
 		WHERE t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
 		  AND `+Shown("t.account_id")+`
 		  AND t.description IS NOT NULL AND btrim(t.description) <> ''
@@ -345,7 +340,7 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 	}
 	out := make([]CSVDisplayGroup, len(rows))
 	for i, r := range rows {
-		out[i] = CSVDisplayGroup{UserID: r.UserID, InputKey: r.InputKey, Description: csvNameText(r.Description, r.Activity, r.Debit), Debit: r.Debit}
+		out[i] = CSVDisplayGroup{UserID: r.UserID, InputKey: r.InputKey, Description: merchant.CSVNameText(r.Description, r.Earned, r.Debit), Debit: r.Debit}
 	}
 	return out, nil
 }
