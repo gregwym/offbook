@@ -671,8 +671,8 @@ func runPortfolioOpeningLateActivityCases(t *testing.T) {
 		l := build(t, now, "2026-12-14", 100)
 		openings := openingRows(t, l.f.db, l.account.ID)
 		booked, err := json.Marshal(map[string]any{"booked": []map[string]any{
-			{"id": openings[l.stock].ID, "opening_id": openings[l.stock].ID, "anchor": "2026-12-15"},
-			{"id": openings[l.cash].ID, "opening_id": openings[l.cash].ID, "anchor": "2026-12-15"},
+			{"id": openings[l.stock].ID, "opening_id": openings[l.stock].ID, "anchor": "2026-12-15T00:00:00Z"},
+			{"id": openings[l.cash].ID, "opening_id": openings[l.cash].ID, "anchor": "2026-12-15T00:00:00Z"},
 		}})
 		if err != nil {
 			t.Fatal(err)

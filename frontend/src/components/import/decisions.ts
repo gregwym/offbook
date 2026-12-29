@@ -29,6 +29,7 @@ export function sortLines(result: ImportResult, review: ImportReview) {
 export function openDecisions(result: ImportResult, review: ImportReview): number {
   const { asked } = sortLines(result, review)
   return (result.asset_types ?? []).filter((a) => !a.kind).length
+    + (result.oversold ?? []).filter((o) => !o.settled).length
     + (result.assets ?? []).filter((a) => a.needs_confirmation).length
     + result.rows.filter((r) => r.needs_activity || (r.status === 'new' && r.card_credit?.needs_category)).length
     // One answer settles all the lines of a total.

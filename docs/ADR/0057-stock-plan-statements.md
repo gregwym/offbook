@@ -35,7 +35,7 @@ A stock plan statement tells one event in several places: a list of releases, a 
 - Two trades that have each other's date, units or amount are not noticed while the totals stay the same.
 - Money whose day, amount and description are not on one line gets a notice, also when it was read correctly.
 - A security that was sold out before the bank first reported it has no opening in the ledger, so the preview shows its sold units as a difference.
-- Offbook does not search for a selection of lines that happens to add up. When a bank splits one line into several movements, both count and the preview shows the difference.
+- Offbook does not search for a selection of lines that happens to add up. When a bank splits one line into several movements, both count and the preview shows the difference. Trades with cash are compared as totals too, in both directions ([ADR 0032](0032-activity-evidence.md)).
 - When all lines of a day are matched, a further movement a day or two later is booked although it could be one of them.
 - A matched line waits for the owner again when a total arrives that could include it. A waiting bank record keeps waiting after an import is undone.
 - Choosing a file again opens its waiting preview. To have it read again, discard the preview first.

@@ -77,8 +77,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     // Choosing a file sends nothing and offers the disclosure before any click.
     expect(seen).toHaveLength(0)
     const disclosure = await screen.findByRole('region', { name: /column help/i })
-    expect(disclosure).toHaveTextContent(/If needed, Preview sends headers and redacted transaction details/i)
-    expect(disclosure).toHaveTextContent(/to identify columns and activities/i)
+    expect(disclosure).toHaveTextContent(/If needed, Preview sends the headers and the redacted transaction details/i)
+    expect(disclosure).toHaveTextContent(/to identify columns, activities, asset types and renamed securities/i)
     expect(disclosure).toHaveTextContent(/identifying values are removed before sending/i)
     expect(disclosure).not.toHaveTextContent(/first 2 data rows/i)
     expect(disclosure).toHaveTextContent(/OpenAI primary/)
@@ -394,7 +394,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('1 waiting for you')).toBeInTheDocument()
     expect(screen.getByText(/1 thing to decide below/)).toBeVisible()
@@ -464,7 +464,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true' })
@@ -529,7 +529,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'long.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('1 waiting for you')
     // Row 16 is past the first 12 but pending, so it comes first. The rest,
@@ -566,7 +566,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     expect(screen.getByRole('button', { name: 'Change activity for line 4' })).toBeVisible()
@@ -681,8 +681,8 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     pickFile(container)
 
     const notice = await screen.findByRole('region', { name: /column help/i })
-    const sentence = within(notice).getByText(/If needed, Preview sends headers and redacted transaction details/i)
-    expect(sentence).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and activities.')
+    const sentence = within(notice).getByText(/If needed, Preview sends the headers and the redacted transaction details/i)
+    expect(sentence).toHaveTextContent('If needed, Preview sends the headers and the redacted transaction details of every line to OpenAI primary to identify columns, activities, asset types and renamed securities.')
     // Model, host and notes are folded away behind the disclosure summary.
     const details = notice.querySelector('details')!
     expect(details).not.toHaveAttribute('open')
@@ -709,7 +709,7 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     // Choosing another CSV restores the single sentence, collapsed again.
     pickFile(container, 'Date,Description,Amount\n', 'bank.csv')
     const csvAgain = await screen.findByRole('region', { name: /column help/i })
-    expect(csvAgain).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and activities.')
+    expect(csvAgain).toHaveTextContent('If needed, Preview sends the headers and the redacted transaction details of every line to OpenAI primary to identify columns, activities, asset types and renamed securities.')
     expect(csvAgain.querySelector('details')).not.toHaveAttribute('open')
     expect(screen.queryByText(/original PDF will be sent/i)).not.toBeInTheDocument()
     expect(screen.queryByText('PDF and photos leave this app only after your explicit click below.')).not.toBeInTheDocument()
@@ -747,7 +747,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: sellBuyRows }) })))
     const { container } = renderModal()
     pickFile(container)
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
@@ -765,7 +765,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: [dividendRows[0], named, plain], total_rows: 3 }) })))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     const row = (name: string) => screen.getByText(name).closest('tr')!
@@ -795,7 +795,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('Stated payout')
     fireEvent.change(screen.getByLabelText('Activity for line 6'), { target: { value: 'buy' } })
@@ -869,7 +869,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: dividendRows, total_rows: 2 }) })))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $30.08 (1) · Money out $30.00 (1)')
@@ -890,7 +890,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     }) })))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('4 new')).toBeInTheDocument()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $100.00 (1) · Money out $40.00 (1)')
@@ -911,7 +911,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     }))
     const { container } = renderModal()
     pickFile(container)
-    await screen.findByText(/headers and redacted transaction details/i)
+    await screen.findByText(/headers and the redacted transaction details/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByRole('region', { name: 'Asset type for new symbols' })).toBeVisible()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
@@ -925,5 +925,68 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     // A newly chosen file never keeps the previous preview's totals.
     pickFile(container, 'Date,Description,Amount\n', 'other.csv')
     expect(screen.queryByText(/Money in/)).not.toBeInTheDocument()
+  })
+})
+
+describe('what AI read about the symbols of a CSV', () => {
+  const rename = { symbol: 'OLDA', to: 'NEWA', old: 'OLDA', now: 'NEWA', merged: true, from_ai: true }
+  const oversold = (settled = false) => [{ symbol: 'NEWA', after: '-35', settled, same: [{ symbol: 'OLDA', to: 'NEWA', merged: true }] }]
+
+  it('fills the types and the new symbol, keeps both in later requests and lets the owner undo them', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string>; symbols?: Record<string, string> }
+      if (fields.ai_mapping === 'true') {
+        return HttpResponse.json({ data: previewData({ renames: [rename], asset_types: [{ symbol: 'NEWA', name: 'New Harbor Inc', kind: 'equity', from_ai: true }, { symbol: 'FNDA', kind: 'fund', from_ai: true }] }) })
+      }
+      const apart = review.symbols?.OLDA === 'OLDA'
+      return HttpResponse.json({ data: previewData({
+        version: 'preview-v2', committed: fields.commit === 'true', inserted_count: fields.commit === 'true' ? 4 : 0,
+        renames: apart ? [] : [{ symbol: 'OLDA', to: 'NEWA', merged: true }],
+        oversold: apart ? oversold(review.symbols?.NEWA === 'NEWA') : undefined,
+        asset_types: Object.entries(review.asset_kinds ?? {}).map(([symbol, kind]) => ({ symbol, kind })),
+      }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const renamed = await screen.findByRole('region', { name: 'Renamed securities' })
+    expect(renamed).toHaveTextContent('OLDA is now NEWA · read by AI · saved as NEWA')
+    expect(screen.getByText('2 new symbols have their asset type · read by AI')).toBeInTheDocument()
+    expect(screen.getByLabelText('Asset type for NEWA')).toHaveValue('equity')
+    expect(screen.getByText('Nothing to decide.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+
+    // The owner corrects a type. The rest that AI read stays.
+    fireEvent.change(screen.getByLabelText('Asset type for FNDA'), { target: { value: 'equity' } })
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(JSON.parse(seen[1].review)).toEqual({ symbols: { OLDA: 'NEWA' }, asset_kinds: { NEWA: 'equity', FNDA: 'equity' } })
+    expect(seen[1].ai_mapping).toBeUndefined()
+    await waitFor(() => expect(screen.getByLabelText('Asset type for FNDA')).toHaveValue('equity'))
+    expect(screen.getAllByText('Asset type · read by AI')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep OLDA and NEWA apart' }))
+    const below = await screen.findByRole('region', { name: 'Below zero' })
+    expect(below).toHaveTextContent('After this import, NEWA is at -35.')
+    expect(screen.getByText(/1 thing to decide below/)).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Renamed securities' })).toHaveTextContent('OLDA may now be NEWA · read by AI · saved as two securities')
+    // It is a warning. Import does not wait for it.
+    expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+
+    fireEvent.change(within(below).getByLabelText('Why NEWA is below zero'), { target: { value: 'NEWA' } })
+    await waitFor(() => expect(screen.getByText('Nothing to decide.')).toBeInTheDocument())
+    expect(JSON.parse(seen[3].review).symbols).toEqual({ OLDA: 'OLDA', NEWA: 'NEWA' })
+
+    fireEvent.change(screen.getByLabelText('Why NEWA is below zero'), { target: { value: 'OLDA' } })
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Below zero' })).not.toBeInTheDocument())
+    expect(JSON.parse(seen[4].review).symbols).toEqual({ OLDA: 'NEWA', NEWA: 'NEWA' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(6))
+    expect(JSON.parse(seen[5].review)).toEqual({ symbols: { OLDA: 'NEWA', NEWA: 'NEWA' }, asset_kinds: { NEWA: 'equity', FNDA: 'equity' }, version: 'preview-v2' })
   })
 })

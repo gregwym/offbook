@@ -136,6 +136,11 @@ type ImportResult struct {
 	// file or from one existing asset, once per symbol. Kind is set once the
 	// owner chooses it; rows wait as new until then and commit is refused.
 	AssetTypes []AssetTypePreview `json:"asset_types,omitempty"`
+	// Renames are the symbols of a file that stand for another one, or could.
+	Renames []SymbolRename `json:"renames,omitempty"`
+	// Oversold are the securities that the import would take below zero. It
+	// does not hold back the import.
+	Oversold []Oversold `json:"oversold,omitempty"`
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
@@ -317,7 +322,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if i := slices.IndexFunc(assetViews, func(v ImportAssetPreview) bool { return v.Symbol == symbol && v.Name != "" }); i >= 0 {
 			return assetViews[i].Name
 		}
-		return ""
+		return ext.Names[symbol]
+	}
+	var renames map[string]string
+	if source == "csv" {
+		r.Renames, renames = b.renames(ext, s.review.Symbols)
 	}
 	// Asset kinds are settled for the whole file before any asset is created:
 	// a kind named on one row must not silently settle another row that needs
@@ -362,27 +371,28 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				// than one kind to choose from.
 				l.asset = prior.AssetID
 			} else {
+				symbol := cmp.Or(renames[row.Symbol], row.Symbol)
 				sourceKind := row.AssetKind
 				if !slices.Contains(positionAssetKinds, sourceKind) {
 					sourceKind = ""
 				}
 				kind := sourceKind
 				if kind == "" {
-					kind = assetKindChoice(s.review.AssetKinds, row.Symbol)
+					kind = assetKindChoice(s.review.AssetKinds, symbol)
 				}
 				var asset *model.Asset
 				var err error
 				needsChoice := false
 				if kind != "" {
-					asset, err = s.resolveAsset(ctx, row.Symbol, kind)
+					asset, err = s.resolveAsset(ctx, symbol, kind)
 					if err != nil {
 						return nil, err
 					}
 					if sourceKind == "" {
-						recordAssetType(row.Symbol, assetName(row.Symbol), kind)
+						recordAssetType(symbol, assetName(symbol), kind)
 					}
 				} else {
-					asset, err = s.resolveAsset(ctx, row.Symbol, "")
+					asset, err = s.resolveAsset(ctx, symbol, "")
 					if errors.Is(err, errAmbiguousAsset) {
 						// Several existing assets share this symbol; the owner
 						// chooses which one this file means.
@@ -393,20 +403,16 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 					}
 					if asset == nil {
 						needsChoice = true
-						recordAssetType(row.Symbol, assetName(row.Symbol), "")
+						recordAssetType(symbol, assetName(symbol), "")
 					}
 				}
 				if !needsChoice && asset == nil && commit {
 					// Create assets only after every row has been checked for a
 					// pending kind, so row order cannot change the outcome.
-					key := row.Symbol + "\x00" + kind
+					key := symbol + "\x00" + kind
 					idx, ok := creations[key]
 					if !ok {
-						display := row.Symbol
-						if name := assetName(row.Symbol); name != "" {
-							display = name
-						}
-						pendingAssets = append(pendingAssets, pendingAsset{row.Symbol, kind, display})
+						pendingAssets = append(pendingAssets, pendingAsset{symbol, kind, cmp.Or(assetName(symbol), symbol)})
 						idx = len(pendingAssets) - 1
 						creations[key] = idx
 					}
@@ -422,6 +428,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: cmp.Or(row.Kind(), row.Activity), Symbol: row.Symbol, Cash: row.Cash, OriginalAmount: row.OriginalAmount, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: source == "csv" && row.Err != "" && row.ActivityUnresolved}
 		if model.IsPortfolioAccountType(a.AccountType) && l.row.Undecided() {
 			l.result.StatedActivity = row.Stated
+		}
+		if to := renames[row.Symbol]; to != "" && l.result.Symbol != "" && b.link(source, sourceKey) == nil {
+			l.result.Symbol = to
 		}
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
@@ -550,7 +559,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				continue
 			}
 			// It can still be part of a total.
-			if settled || !b.Stocks[l.asset] || row.Cash != nil {
+			if settled || !b.Stocks[l.asset] && row.Cash == nil {
 				return nil, ErrDifferenceChanged
 			}
 		}
@@ -586,6 +595,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				used[id] = true
 			}
 		}
+	}
+	if !settled {
+		b.matchTrades(lines, rest, used, opt.Matches)
 	}
 	whole := s.periodEnds(ext, lines, a.PrimaryQuoteAssetID)
 	var legs []importLine
@@ -714,6 +726,7 @@ replan:
 	}
 	if !settled {
 		r.Moved = b.moved(legs, r.Changes, a)
+		r.Oversold = b.oversold(r.Moved, lines, s.review.Symbols)
 	}
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
@@ -834,7 +847,7 @@ func (b accountBook) moved(legs []importLine, changes []OpeningChange, a *model.
 	var order []key
 	names, delta := map[key]string{}, map[key]decimal.Decimal{}
 	for _, l := range legs {
-		name := l.row.Symbol
+		name := cmp.Or(l.result.Symbol, l.row.Symbol)
 		if l.asset == a.PrimaryQuoteAssetID {
 			name = ""
 		} else if name == "" {
@@ -962,7 +975,7 @@ func sameTrade(b accountBook, t *model.Transaction, cash *decimal.Decimal) bool 
 		return false
 	}
 	other := b.row(*t.TransferPairID)
-	return other != nil && other.Amount.Equal(*cash)
+	return other != nil && sameCash(other.Amount, *cash, 2)
 }
 
 // linkable: the owner can say that a line is this entry. Sources can give one

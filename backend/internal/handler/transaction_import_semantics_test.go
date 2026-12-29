@@ -177,7 +177,7 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 	if strings.Contains(user1, "Cusip") {
 		t.Errorf("mapping request should redact Cusip: %s", user1)
 	}
-	if !strings.Contains(sys1, "name the columns") || !strings.Contains(sys2, "transaction activity of lines") {
+	if !strings.Contains(sys1, "name the columns") || !strings.Contains(sys2, "lines of a personal finance CSV") {
 		t.Fatalf("unexpected provider call order: %q / %q", sys1, sys2)
 	}
 	for _, want := range []string{"Example Growth ETF DIVIDEND REINVESTMENT", "0.375", "-30.00", `"needed_lines":[2]`, `"line":2`} {
@@ -185,7 +185,7 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 			t.Errorf("activity request missing %q: %s", want, user2)
 		}
 	}
-	for _, unwanted := range []string{"30.08", `"line":3`, "Cusip", "Commission", "Category", "example-broker.csv", "stmt-account-", "synthetic-key"} {
+	for _, unwanted := range []string{"Cusip", "Commission", "Category", "example-broker.csv", "stmt-account-", "synthetic-key"} {
 		if strings.Contains(user2, unwanted) {
 			t.Errorf("activity request leaked unrelated/sensitive %q: %s", unwanted, user2)
 		}
@@ -321,11 +321,15 @@ func TestImportCSVSemantics_NoteAndDashRowsStillPreviewAndSave(t *testing.T) {
 		t.Fatalf("preview status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	preview := decodeSemanticsResult(t, rec.Body.Bytes())
-	if provider.calls() != 2 || preview.NewCount != 2 || preview.ErrorCount != 1 || len(preview.Rows) != 3 {
-		t.Fatalf("calls = %d, preview = %+v, want 2 new rows and 1 listed as skipped", provider.calls(), preview)
+	if provider.calls() != 2 || preview.NewCount != 2 || preview.ErrorCount != 0 || len(preview.Rows) != 2 {
+		t.Fatalf("calls = %d, preview = %+v, want 2 new rows and no question", provider.calls(), preview)
 	}
-	if len(preview.Notes) != 1 || preview.Notes[0].Line != 8 || preview.Notes[0].Text != "Prices may be delayed, see the terms." {
-		t.Errorf("notes = %+v, want the terms below the table", preview.Notes)
+	if len(preview.Notes) != 2 || preview.Notes[0].Line != 6 || preview.Notes[1].Line != 8 || preview.Notes[1].Text != "Prices may be delayed, see the terms." {
+		t.Errorf("notes = %+v, want the notice and the terms below the table", preview.Notes)
+	}
+	// The notice can say what became of a security. The terms are no line of the table.
+	if _, user := providerRequestParts(t, provider.allBodies()[1]); !strings.Contains(user, "Example Growth ETF name change") || strings.Contains(user, "see the terms") {
+		t.Errorf("request = %s, want the notice and not the terms", user)
 	}
 	reinvest := semanticsRowAt(t, preview.Rows, 4)
 	if reinvest.Activity != "buy" || reinvest.Amount != "0.375" || reinvest.Cash == nil || *reinvest.Cash != "-30" {
@@ -408,15 +412,15 @@ func TestImportCSVSemantics_LocalMappingCallsAIOnceForActivityAndRedacts(t *test
 		t.Fatalf("provider calls = %d, want one activity call (columns were local)", provider.calls())
 	}
 	sys, user := providerRequestParts(t, provider.allBodies()[0])
-	if !strings.Contains(sys, "transaction activity of lines") {
+	if !strings.Contains(sys, "lines of a personal finance CSV") {
 		t.Fatalf("called mapping help instead of activity help: %q", sys)
 	}
-	for _, want := range []string{"Dividend reinvestment", "0.375", "-30.00", "[redacted]", `"needed_lines":[2]`, `"line":2`} {
+	for _, want := range []string{"Dividend reinvestment", "0.375", "-30.00", "[redacted]", `"needed_lines":[2]`, `"line":2`, "30.08", `"line":3`, `"securities":[{"symbol":"XYZ"`} {
 		if !strings.Contains(user, want) {
 			t.Errorf("activity request missing %q: %s", want, user)
 		}
 	}
-	for _, leaked := range []string{"30.08", `"line":3`, "1234567890", "alice@example.com", "bob@example.com", "999999999", "Account Number", "Cusip", "Contact"} {
+	for _, leaked := range []string{"1234567890", "alice@example.com", "bob@example.com", "999999999", "Account Number", "Cusip", "Contact"} {
 		if strings.Contains(user, leaked) {
 			t.Errorf("activity request leaked %q: %s", leaked, user)
 		}
@@ -507,9 +511,9 @@ func TestImportCSVSemantics_MixedFileFromThirdRowRecognisesSameLabelPerRow(t *te
 			t.Errorf("activity request missed row %q: %s", want, activityUser)
 		}
 	}
-	for _, unwanted := range []string{"Opening deposit", "Monthly interest", "Sell shares", `"line":5`, `"line":7`} {
-		if strings.Contains(activityUser, unwanted) {
-			t.Errorf("activity request sent locally decided row %q: %s", unwanted, activityUser)
+	for _, context := range []string{"Opening deposit", "Monthly interest", "Sell shares", `"line":5`, `"line":7`} {
+		if !strings.Contains(activityUser, context) {
+			t.Errorf("activity request missed the context row %q: %s", context, activityUser)
 		}
 	}
 	preview := decodeSemanticsResult(t, rec.Body.Bytes())
@@ -1018,8 +1022,8 @@ func TestImportCSVSemantics_MoneyWithAnUnknownWord(t *testing.T) {
 	if provider.calls() != 1 || preview.NewCount != 8 || preview.ErrorCount != 0 {
 		t.Fatalf("calls = %d, preview = %+v, want one request and every line ready", provider.calls(), preview)
 	}
-	if _, user := providerRequestParts(t, provider.allBodies()[0]); !strings.Contains(user, `"needed_lines":[2,3,4,5,6,7]`) || strings.Contains(user, `"line":8`) {
-		t.Errorf("request = %s, want each wording once and no settled line", user)
+	if _, user := providerRequestParts(t, provider.allBodies()[0]); !strings.Contains(user, `"needed_lines":[2,3,4,5,6,7]`) || !strings.Contains(user, `"line":8`) {
+		t.Errorf("request = %s, want every line and a question for each wording", user)
 	}
 	activities := map[int]string{}
 	for line, want := range map[int]string{2: "buy", 3: "interest", 4: "withdrawal", 5: "deposit", 6: "reward", 8: "interest"} {

@@ -344,8 +344,8 @@ func applyInvestmentHistory(
 		row  PlaidInvestmentTransaction
 		plan InvestmentPlan
 	}
-	var shares []service.ShareArrival
-	var later []arrival
+	var shares, trades []service.ShareArrival
+	var later, traded []arrival
 	repeated := map[sources.Key]bool{}
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
@@ -458,6 +458,17 @@ func applyInvestmentHistory(
 			}
 			continue
 		}
+		if cashLeg != nil {
+			if repeated[key] {
+				row.source.outcome(model.SourceSkipped, sources.DuplicateAdded)
+				continue
+			}
+			repeated[key] = true
+			// An order can fill in parts that a file lists as one trade.
+			trades = append(trades, service.ShareArrival{Record: &row.source.row, Entry: primary, Cash: cashLeg})
+			traded = append(traded, arrival{row, plan})
+			continue
+		}
 		if err := book(row, plan); err != nil {
 			return result, err
 		}
@@ -470,6 +481,16 @@ func applyInvestmentHistory(
 	}
 	for _, i := range own {
 		if err := book(later[i].row, later[i].plan); err != nil {
+			return result, err
+		}
+	}
+	if own, err = service.ReviewTradeArrivals(ctx, tx, trades, func(i int, held *ingestion.ParsedRow) error {
+		return traded[i].row.source.hold(ctx, tx, held)
+	}); err != nil {
+		return result, err
+	}
+	for _, i := range own {
+		if err := book(traded[i].row, traded[i].plan); err != nil {
 			return result, err
 		}
 	}

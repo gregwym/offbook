@@ -124,7 +124,7 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			if c.PostForm("consent") != "true" {
 				message := "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection"
 				if c.PostForm("ai_activity") == "true" {
-					message = "consent is required: help sends the column headings and redacted transaction details for this file to the selected AI connection"
+					message = "consent is required: help sends the column headings and the redacted transaction details of every line to the selected AI connection"
 				}
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error": message,
@@ -147,49 +147,58 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			return
 		}
 	}
-	// The expanded consent also covers interpreting unresolved activities on a
-	// preview. Old clients never send ai_activity, so their two-row column-help
-	// scope stays unchanged. A commit never calls AI.
+	uid := auth.MustUserID(c.Request.Context())
+	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), uid, id, doc, ext, commit, rowCategories)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	// The expanded consent also covers reading the whole file when the preview
+	// leaves a question that its words can answer. Old clients never send
+	// ai_activity, so their two-row column-help scope stays unchanged. A commit
+	// never calls AI.
 	var acceptedActivities map[int]string
 	if !commit && c.PostForm("ai_activity") == "true" {
-		account, err := h.svc.ImportAccount(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
+		account, err := h.svc.ImportAccount(c.Request.Context(), uid, id)
 		if err != nil {
 			h.writeImportError(c, err)
 			return
 		}
-		if needed, alike := csvUnresolvedLines(ext, model.IsPortfolioAccountType(account.AccountType)); len(needed) > 0 {
+		needed, alike := csvUnresolvedLines(ext, model.IsPortfolioAccountType(account.AccountType))
+		if len(needed) > 0 || readsBetterWithAI(res) {
 			if c.PostForm("consent") != "true" {
 				c.JSON(http.StatusBadRequest, gin.H{
-					"error": "consent is required: activity help sends the column headings and redacted transaction details for this file to the selected AI connection",
+					"error": "consent is required: help with a file sends the column headings and the redacted transaction details of every line to the selected AI connection",
 					"code":  "IMPORT_CONSENT_REQUIRED",
 				})
 				return
 			}
-			decisions, err := h.interpretCSVActivities(c, auth.MustUserID(c.Request.Context()), id, doc, ext, needed)
+			reading, err := h.readCSVWithAI(c, uid, id, doc, ext, needed)
 			if err != nil {
 				h.writeImportError(c, err)
 				return
 			}
-			for first, lines := range alike {
-				if activity, ok := decisions[first]; ok {
-					for _, line := range lines {
-						decisions[line] = activity
-						needed = append(needed, line)
+			if reading != nil {
+				for first, lines := range alike {
+					if activity, ok := reading.Activities[first]; ok {
+						for _, line := range lines {
+							reading.Activities[line] = activity
+							needed = append(needed, line)
+						}
 					}
 				}
-			}
-			chosen, parsed, accepted := applyCSVActivityDecisions(doc.Data, ext.Mapping, review.Activities, decisions, needed)
-			if parsed != nil {
-				ext = parsed.Extraction()
-				review.Activities = chosen
-				acceptedActivities = accepted
+				chosen, parsed, accepted := applyCSVActivityDecisions(doc.Data, ext.Mapping, review.Activities, reading.Activities, needed)
+				if parsed != nil {
+					ext = parsed.Extraction()
+					review.Activities = chosen
+					acceptedActivities = accepted
+				}
+				if res, err = h.svc.Reviewing(review).PreviewSymbols(c.Request.Context(), uid, id, doc, ext, rowCategories, reading.Kinds, reading.Same); err != nil {
+					h.writeImportError(c, err)
+					return
+				}
 			}
 		}
-	}
-	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, doc, ext, commit, rowCategories)
-	if err != nil {
-		h.writeImportError(c, err)
-		return
 	}
 	for i := range res.Rows {
 		if _, ok := acceptedActivities[res.Rows[i].Line]; ok && res.Rows[i].Status != service.ImportError && res.Rows[i].Status != service.ImportReport {

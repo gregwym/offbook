@@ -14,6 +14,8 @@ let long = null
 let repeats = []
 let csvMapping = null
 let csvActivities = null
+let csvAssets = null
+let csvSame = null
 let requests = []
 
 function sendJSON(res, status, body) {
@@ -170,6 +172,8 @@ const server = http.createServer((req, res) => {
     repeats = []
     csvMapping = null
     csvActivities = null
+    csvAssets = null
+    csvSame = null
     sendJSON(res, 200, { ok: true })
     return
   }
@@ -185,6 +189,8 @@ const server = http.createServer((req, res) => {
         if (parsed.repeats) repeats = parsed.repeats
         if (parsed.csv_mapping) csvMapping = parsed.csv_mapping
         if (parsed.csv_activities) csvActivities = parsed.csv_activities
+        if (parsed.csv_assets) csvAssets = parsed.csv_assets
+        if (parsed.csv_same) csvSame = parsed.csv_same
         sendJSON(res, 200, { ok: true, delay_ms: delayMs })
       } catch {
         sendJSON(res, 400, { error: 'invalid json' })
@@ -210,13 +216,13 @@ const server = http.createServer((req, res) => {
       const isNames = typeof system === 'string' && system.includes('short, readable names for a household')
       const isCategorize = typeof system === 'string' && system.includes("You sort a household's bank")
       const isCsvMapping = typeof system === 'string' && system.includes('You name the columns of a CSV')
-      const isCsvActivity = typeof system === 'string' && system.includes('You identify the transaction activity of lines')
+      const isCsvFile = typeof system === 'string' && system.includes('You read the lines of a personal finance CSV')
       requests.push({
         path: url.pathname,
         model: body?.model ?? '',
         effort: body?.reasoning_effort ?? '',
         pages,
-        kind: isNames ? 'csv_names' : isCategorize ? 'categorize' : isCsvMapping ? 'csv_mapping' : isCsvActivity ? 'csv_activity' : 'statement',
+        kind: isNames ? 'csv_names' : isCategorize ? 'categorize' : isCsvMapping ? 'csv_mapping' : isCsvFile ? 'csv_file' : 'statement',
         has_pdf_file: Array.isArray(content) && content.some((part) => part?.type === 'file'),
         has_image: Array.isArray(content) && content.some((part) => part?.type === 'image_url'),
         content_chars: typeof content === 'string' ? content.length : JSON.stringify(content ?? '').length,
@@ -225,7 +231,7 @@ const server = http.createServer((req, res) => {
       const reply = () => {
         if (res.writableEnded || res.destroyed) return
         if (isCsvMapping) return sendJSON(res, 200, csvReply(csvMapping ?? {}))
-        if (isCsvActivity) return sendJSON(res, 200, csvReply({ activities: csvActivities ?? [] }))
+        if (isCsvFile) return sendJSON(res, 200, csvReply({ activities: csvActivities ?? [], assets: csvAssets ?? [], same_security: csvSame ?? [] }))
         sendJSON(res, 200, isNames ? csvNamesReply(body) : isCategorize ? categorizeReply(body) : extractionReply(body))
       }
       if (delayMs > 0) setTimeout(reply, delayMs)

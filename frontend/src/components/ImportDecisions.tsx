@@ -16,7 +16,7 @@ export function MatchOptions({ candidates, distinct, cash }: { candidates?: Cand
     <option value={0}>Not sure yet</option>
     {/* A trade and units without cash are never the same entry. */}
     {candidates?.map((c) => <option key={c.id} value={c.id} disabled={c.pending || (!!c.cash && !cash)}>
-      Same as #{c.id} · {sourceLabel(c.source)} · {c.description}{c.total && ` · ${c.total} shares on ${c.day}`}{c.cash && ` · cash ${c.cash}`}{c.pending && ' (pending)'}
+      Same as #{(c.entries ?? [c.id]).join(' + #')} · {sourceLabel(c.source)} · {c.description}{c.total && ` · ${c.total} shares on ${c.day}`}{c.cash && ` · cash ${c.cash}`}{c.pending && ' (pending)'}
     </option>)}
     {distinct && <option value={-1}>A different transaction, add it</option>}
   </>
@@ -56,7 +56,7 @@ function Line({ row: r, result, review, account, revise }: Omit<Props, 'busy'> &
   return <div className="space-y-1 py-2">
     {result.rows.filter((row) => lines.includes(row.line)).map((row) => <LineText key={row.line} row={row} account={account} />)}
     {match?.total && <p className="text-ink">
-      {lines.length > 1 ? 'These lines add up to' : 'This line is'} <strong>{match.total} {r.symbol}</strong>, which the bank already recorded on <DateDisplay value={match.day} />. The shares count once.
+      {lines.length > 1 ? 'These lines add up to' : 'This line is'} <strong>{match.total} {r.symbol}</strong>, which the bank already recorded{match.entries && ` as ${match.entries.length} entries`} on <DateDisplay value={match.day} />. The shares count once.
     </p>}
     {!r.conflict && !!r.candidates?.length && <>
       {!match && <p className="text-ink">{r.cash

@@ -4,11 +4,14 @@ import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // A CSV trade whose symbol Offbook does not know yet stays visible in the
 // preview. The owner chooses its asset type once, then saves both trades and
 // importing the same file again adds nothing. Runs on desktop and a narrow
 // mobile viewport.
+
+withoutAI(test)
 
 test('a new trade symbol asks for its asset type once and saves both trades', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'

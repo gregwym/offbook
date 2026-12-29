@@ -37,7 +37,8 @@ type ImportReview struct {
 	// should stop counting. Without it the suggestion of the preview applies.
 	LeaveOut []int64 `json:"leave_out,omitzero"`
 	// Symbols maps a symbol or stock name printed on a statement to the
-	// symbol the owner confirmed in the preview.
+	// symbol the owner confirmed in the preview, or that AI says is the same
+	// security. A symbol that maps to itself is a security of its own.
 	Symbols map[string]string `json:"symbols,omitempty"`
 	// AssetKinds maps a symbol whose asset kind neither the file nor an existing
 	// asset settled to the kind the owner confirmed in the preview.
@@ -69,8 +70,8 @@ type Candidate struct {
 	Pending     bool    `json:"pending"`
 	// Cash is the other side of a trade.
 	Cash *decimal.Decimal `json:"cash,omitempty"`
-	// Day and Total are set when the entry was found by the shares of a whole
-	// day, and Entries when those are several.
+	// Day and Total are set when the entry was found by the units of a whole
+	// day, and Entries when those are several. Cash is then their total too.
 	Day     string           `json:"day,omitempty"`
 	Total   *decimal.Decimal `json:"total,omitempty"`
 	Entries []int64          `json:"entries,omitempty"`
@@ -202,11 +203,12 @@ type accountBook struct {
 	Protected map[int64]bool
 	// Stocks are the assets here that are shares of a company.
 	Stocks  map[int64]bool   `json:"-"`
+	Money   map[int64]bool   `json:"-"`
 	Symbols map[int64]string `json:"-"`
 }
 
 func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (accountBook, error) {
-	b := accountBook{Protected: map[int64]bool{}, Stocks: map[int64]bool{}, Symbols: map[int64]string{}}
+	b := accountBook{Protected: map[int64]bool{}, Stocks: map[int64]bool{}, Money: map[int64]bool{}, Symbols: map[int64]string{}}
 	if db == nil {
 		return b, nil
 	}
@@ -263,9 +265,7 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 	}
 	for _, a := range assets {
 		b.Symbols[a.ID] = a.Symbol
-		if a.Kind == model.AssetKindEquity {
-			b.Stocks[a.ID] = true
-		}
+		b.Stocks[a.ID], b.Money[a.ID] = a.Kind == model.AssetKindEquity, a.Kind == model.AssetKindFiat
 	}
 	for _, o := range b.Reports {
 		b.Decisions = append(b.Decisions, o.CardResolution)
@@ -397,7 +397,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 	input := arrivalRow(rec, row, cash)
 	e := ActivityEvidence{SourceRecord: model.SourceRecord{BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
 	held := func(outcome, reason string, entry *model.Transaction) (*ingestion.ParsedRow, error) {
-		ShareArrival{rec, row}.hold(input, outcome, reason, entry)
+		ShareArrival{Record: rec, Entry: row}.hold(input, outcome, reason, entry)
 		return &input, nil
 	}
 	q := tx.WithContext(ctx)
@@ -491,7 +491,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 // bank that takes it back or changes it does not decide alone.
 func HasSupportingEvidence(tx *gorm.DB, uid, id int64) (bool, error) {
 	var n int64
-	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND transaction_id=? AND source<>'plaid' AND current", uid, id).Count(&n).Error
+	err := tx.Model(&model.SourceRecord{}).Where("user_id=? AND (transaction_id=? OR total_of @> to_jsonb(?::bigint)) AND source<>'plaid' AND current", uid, id, id).Count(&n).Error
 	return n > 0, err
 }
 
@@ -532,7 +532,11 @@ func (e *ActivityEvidence) describe(b accountBook, version string) {
 			fits = fitsOf(fits, e.ID)
 		}
 		e.Candidates = b.shareCandidates(fits, e.Source == model.SourcePlaid)
-		for _, c := range e.candidates(b.Rows) {
+		more := e.candidates(b.Rows)
+		for _, f := range b.tradeChoices(*e) {
+			more = append(more, b.tradeCandidate(f))
+		}
+		for _, c := range more {
 			if !slices.ContainsFunc(e.Candidates, func(o Candidate) bool { return o.ID == c.ID }) {
 				e.Candidates = append(e.Candidates, c)
 			}
@@ -588,6 +592,13 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 					}
 				} else if i := slices.IndexFunc(fits, func(f shareFit) bool { return f.bank.id == in.Match && f.has(e.ID) }); i >= 0 {
 					addMoves(group, fits[i].lines)
+				}
+			}
+			for _, f := range b.tradeChoices(e) {
+				if in.Match < 0 || in.Match == f.entries[0].id {
+					for _, m := range f.lines {
+						group[m.id] = true
+					}
 				}
 			}
 			if in.Match > 0 {

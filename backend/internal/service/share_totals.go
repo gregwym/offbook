@@ -407,10 +407,12 @@ func (f shareFit) first() int64 {
 	return f.lines[slices.IndexFunc(f.lines, func(m shareMove) bool { return m.amount.Sign() == f.bank.amount.Sign() })].id
 }
 
-// ShareArrival is stock that a bank record moved without cash.
+// ShareArrival is a security that a bank record moved. Cash is the other side
+// of a trade.
 type ShareArrival struct {
 	Record *model.SourceRecord
 	Entry  *model.Transaction
+	Cash   *model.Transaction
 }
 
 // ReviewShareArrivals looks for the entries of files that the arrivals of one

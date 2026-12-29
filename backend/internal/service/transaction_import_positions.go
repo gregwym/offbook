@@ -119,6 +119,7 @@ type AssetTypePreview struct {
 	Symbol string `json:"symbol"`
 	Name   string `json:"name,omitempty"`
 	Kind   string `json:"kind,omitempty"`
+	FromAI bool   `json:"from_ai,omitempty"`
 }
 
 // ErrAssetKindRequired refuses a commit that would drop trades whose symbol
