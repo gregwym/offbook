@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { account1, transaction1 } from '../test/fixtures'
@@ -275,17 +275,26 @@ it('shows on every view how a statement is being read, until it can be reviewed'
     total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
     rows: [{ line: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
   }
+  // The list never answers a second time: a reading that ends must not wait for it.
+  const longer = { ...job, id: 7, file_name: 'longer.csv', source: 'csv', statement: undefined }
   let current: Record<string, unknown> = job
+  let lists = 0
   server.use(
     http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })),
-    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [current], failed: [] })),
+    http.get('/api/v1/imports', async () => {
+      if (lists++) await delay('infinite')
+      return HttpResponse.json({ data: [], total: 0, active: [longer, job], failed: [] })
+    }),
     http.get('/api/v1/imports/5', () => HttpResponse.json({ data: current })),
+    http.get('/api/v1/imports/7', () => HttpResponse.json({ data: longer })),
   )
   openAccount('/accounts/1/holdings/22')
   expect(await screen.findByText('Reading “plan.pdf”…')).toBeVisible()
   expect(screen.getByText('2 of 6 pages')).toBeVisible()
   current = { ...job, status: 'extracted', phase: 'preview', preview }
   expect(await screen.findByText('“plan.pdf” is ready to review', undefined, { timeout: 4000 })).toBeVisible()
+  expect(screen.getByText('Reading “longer.csv”…')).toBeVisible()
+  expect(lists).toBe(1)
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
 })
