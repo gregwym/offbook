@@ -3,6 +3,7 @@ package plaid_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,8 @@ func TestBankTradesThatAddUpToAFile(t *testing.T) {
 		{"parts of one line", []part{{"10.75", "430.01"}}, []part{{"7.25", "290.004"}, {"3.5", "140.001"}}, 0, 2},
 		{"one trade of two lines", []part{{"7.25", "290"}, {"3.5", "140"}}, []part{{"10.75", "430"}}, 0, 4},
 		{"parts and a trade the file has not", []part{{"10.75", "430"}}, []part{{"14", "560"}}, 0, 4},
+		{"three whole parts of one line", []part{{"19", "760"}}, []part{{"4", "160"}, {"9", "360"}, {"6", "240"}}, 0, 2},
+		{"three parts of one sale", []part{{"-15.5", "-620"}}, []part{{"-2.4", "-96"}, {"-5.1", "-204"}, {"-8", "-320"}}, 0, 2},
 		{"rounded cash", []part{{"3.127", "41.99"}}, []part{{"3.127", "41.98654"}}, 0, 2},
 		{"parts with a fee wait", []part{{"10.75", "435"}}, []part{{"7.25", "290"}, {"3.5", "140"}}, 2, 2},
 	} {
@@ -45,13 +48,20 @@ func TestBankTradesThatAddUpToAFile(t *testing.T) {
 				row := purchase(i+2, day, 0, 0)
 				paid := decimal.RequireFromString(p.cash).Neg()
 				row.Amount, row.Cash = decimal.RequireFromString(p.units), &paid
+				if row.Amount.IsNegative() {
+					row.Activity = "sell"
+				}
 				rows = append(rows, row)
 			}
 			b.bring("parts", service.ImportReview{}, rows...)
 			reported := slices.Clone(b.f.transactions)
 			for i, p := range c.bank {
-				reported = append(reported, map[string]any{"investment_transaction_id": fmt.Sprint("p", i), "account_id": "sharetotal-account", "security_id": "st-stock", "date": day.Format(time.DateOnly), "name": "Buy",
-					"type": "buy", "subtype": "buy", "quantity": decimal.RequireFromString(p.units).InexactFloat64(), "amount": decimal.RequireFromString(p.cash).InexactFloat64(), "price": 40, "fees": 0, "iso_currency_code": "USD"})
+				kind := "buy"
+				if strings.HasPrefix(p.units, "-") {
+					kind = "sell"
+				}
+				reported = append(reported, map[string]any{"investment_transaction_id": fmt.Sprint("p", i), "account_id": "sharetotal-account", "security_id": "st-stock", "date": day.Format(time.DateOnly), "name": "Trade",
+					"type": kind, "subtype": kind, "quantity": decimal.RequireFromString(p.units).InexactFloat64(), "amount": decimal.RequireFromString(p.cash).InexactFloat64(), "price": 40, "fees": 0, "iso_currency_code": "USD"})
 			}
 			b.f.setTransactions(reported...)
 			for range 2 { // a later poll says the same

@@ -3,6 +3,7 @@ package service_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -191,7 +192,11 @@ func TestAutoLinkTrades(t *testing.T) {
 // the bank reports in parts, or the other way round.
 func TestTradeTotalsOfAFile(t *testing.T) {
 	line := func(units, cash string) string {
-		return fmt.Sprintf("2026-05-08,Buy Synthetic Index,buy,SIM,equity,%s,%s\n", units, cash)
+		activity := "buy"
+		if strings.HasPrefix(units, "-") {
+			activity = "sell"
+		}
+		return fmt.Sprintf("2026-05-08,Synthetic Index,%s,SIM,equity,%s,%s\n", activity, units, cash)
 	}
 	for _, c := range []struct {
 		name  string
@@ -203,6 +208,10 @@ func TestTradeTotalsOfAFile(t *testing.T) {
 		{"rounded cash", [][2]string{{"3.127", "-41.98654"}}, line("3.127", "-41.99"), "", 2},
 		{"one line for two bank trades", [][2]string{{"7.25", "-290.004"}, {"3.5", "-140.001"}}, line("10.75", "-430.01"), "", 4},
 		{"two lines for one bank trade", [][2]string{{"10.75", "-430"}}, line("7.25", "-290") + line("3.5", "-140"), "", 2},
+		{"one line for three bank trades of whole units", [][2]string{{"4", "-88"}, {"9", "-198"}, {"6", "-132"}}, line("19", "-418"), "", 6},
+		{"one line for two bank sales", [][2]string{{"-8", "264"}, {"-17", "561"}}, line("-25", "825"), "", 4},
+		{"three lines for one bank sale", [][2]string{{"-15.5", "139.5"}}, line("-2.4", "21.6") + line("-5.1", "45.9") + line("-8", "72"), "", 2},
+		{"a purchase and a sale do not add up to a line", [][2]string{{"30", "-660"}, {"-11", "242"}}, line("19", "-418"), "38", 6},
 		{"next to a trade of its own", [][2]string{{"7.25", "-290"}, {"3.5", "-140"}}, line("10.75", "-430") + line("2", "-82"), "12.75", 6},
 		{"two trades of the same day and units", [][2]string{{"2", "-80"}}, line("2", "-80") + line("2", "-80"), "4", 4},
 	} {
