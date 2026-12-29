@@ -44,4 +44,4 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Migration 90 moves Dividends to Income, adds Interest and Rewards, and files the interest, dividends and rewards already in the book, except what the owner, a rule or a model decided. Migration 102 adds Stock Splits. It changes no entry.
 
-See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory` `TestPortfolio_StockSplit` and `TestImportFiling_StatedActivity`.
+See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory`, `TestPortfolio_StockSplit` and `TestImportFiling_StatedActivity`.

@@ -774,6 +774,49 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     expect(screen.getByLabelText('Activity for line 5')).toHaveValue('dividend')
   })
 
+  it('never says AI read a row the owner chose', async () => {
+    const stated = { ...dividendRows[1], line: 5, description: 'Stated payout' }
+    const unclear = { line: 6, date: '2026-11-25T00:00:00Z', amount: '0.5', description: 'Unclear units', symbol: 'XYZ', activity: '', status: 'error', error: 'Specify buy, sell, transfer, reward or position for asset units', needs_activity: true, confidence: 1, needs_review: false }
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      const chosen = (JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }).activities ?? {}
+      const rows = [dividendRows[0], stated, unclear].map((row) => {
+        const activity = chosen[row.line]
+        // Only the reading that asked AI says so.
+        const read = seen.length === 1 ? row : { ...row, activity_from_ai: undefined }
+        return activity ? { ...read, activity, status: 'new', error: undefined, needs_activity: false } : read
+      })
+      return HttpResponse.json({ data: previewData({ rows, total_rows: 3 }) })
+    }))
+    const { container } = renderModal()
+    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
+    await screen.findByText(/headers and redacted transaction details/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByText('Stated payout')
+    fireEvent.change(screen.getByLabelText('Activity for line 6'), { target: { value: 'buy' } })
+    await waitFor(() => expect(seen).toHaveLength(2))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change activity for line 5' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 5' }))
+    fireEvent.change(screen.getByLabelText('Activity for line 5'), { target: { value: 'interest' } })
+    await waitFor(() => expect(seen).toHaveLength(3))
+    await waitFor(() => expect(screen.getByLabelText('Activity for line 5')).toHaveValue('interest'))
+    const row = (name: string) => screen.getByText(name).closest('tr')!
+    expect(row('Stated payout')).not.toHaveTextContent('read by AI')
+    expect(row('Unclear units')).not.toHaveTextContent('read by AI')
+    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).toHaveTextContent('Buy · read by AI · Change')
+
+    // Opening the columns and going back to the preview reads the file again.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(4))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change activity for line 2' })).toBeEnabled())
+    expect(row('Stated payout')).not.toHaveTextContent('read by AI')
+    expect(row('Unclear units')).not.toHaveTextContent('read by AI')
+    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).toHaveTextContent('Buy · read by AI · Change')
+  })
+
   it('counts a reinvested dividend’s cash leg and the separate cash dividend once each', async () => {
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: dividendRows, total_rows: 2 }) })))
     const { container } = renderModal()

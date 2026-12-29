@@ -16,7 +16,7 @@ export function PreviewSummary({
   originalURL,
   categories,
   rowCategories,
-  activityReview,
+  aiActivities,
   disabled,
   onCardCategoryChange,
   onActivityChange,
@@ -26,7 +26,7 @@ export function PreviewSummary({
   originalURL?: string | null
   categories: PickerCategory[]
   rowCategories: ImportRowCategories
-  activityReview?: Record<number, string>
+  aiActivities?: Record<number, string>
   disabled: boolean
   onCardCategoryChange: (rowKey: string, value: string) => void
   onActivityChange?: (line: number, activity: string) => void
@@ -94,7 +94,7 @@ export function PreviewSummary({
               const editable = !isAI && (row.needs_activity || editing.includes(row.line))
               // Every row that says what it is shows it, whoever read it.
               const activity = !editable && row.status !== 'error' && ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)?.label
-              const readByAI = !isAI && (row.activity_from_ai || activityReview?.[row.line] !== undefined)
+              const readByAI = !isAI && !!row.activity && aiActivities?.[row.line] === row.activity
               const activityValue = row.needs_activity ? '' : row.activity ?? ''
               const hasOriginal = row.needs_activity && row.original_amount != null
               return (
