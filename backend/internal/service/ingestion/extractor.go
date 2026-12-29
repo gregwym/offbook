@@ -87,6 +87,8 @@ type Extraction struct {
 	// Currencies are the codes a CSV prints without saying whether one of them
 	// is the currency of the money.
 	Currencies []string `json:"-"`
+	// OnlyIn: no amount of a CSV says that money went out.
+	OnlyIn bool `json:"-"`
 	// DocTotals are statement totals an extractor detected (e.g. a closing
 	// balance or "total debits") used to reconcile the row sum (ADR-0019 §3).
 	// Empty for CSV, which carries no document-level total. decimal strings.
@@ -297,6 +299,7 @@ func (res *ParseResult) Extraction() *Extraction {
 		Samples: res.Samples,
 
 		Currencies: res.Currencies,
+		OnlyIn:     res.OnlyIn,
 	}
 	if b := res.Closing; b != nil {
 		ext.ClosingBalance, ext.ClosingBalanceAt, ext.ClosingBalanceUnsigned = &b.closing, &b.at, b.unsigned

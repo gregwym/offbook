@@ -57,7 +57,8 @@ func (r csvImport) Extract(ctx context.Context, doc ingestion.Document) (*ingest
 
 // columns finds the columns of a file, and reports whether AI was asked. Those
 // that the owner chose stay as they are. Without a column that a file of units
-// needs, a sale would look like a purchase, so AI is asked about that one too.
+// needs, a sale would look like a purchase, so AI is asked about that one too. It
+// also says whether a file with money in only is one that prints no signs.
 func (r csvImport) columns(ctx context.Context, reader *ai.CSVReader, doc ingestion.Document, src *ingestion.CSVSource) (asked bool, err error) {
 	parse := func(mapping ingestion.ColumnMapping) (*ingestion.Extraction, error) {
 		doc := doc
@@ -78,7 +79,7 @@ func (r csvImport) columns(ctx context.Context, reader *ai.CSVReader, doc ingest
 			return false, err
 		}
 	}
-	if reader != nil && !doc.CSVMapping.HasColumns() && (open != nil || foreign || ext.Mapping.LacksTradeColumn()) {
+	if reader != nil && !doc.CSVMapping.HasColumns() && (open != nil || foreign || ext.OnlyIn || ext.Mapping.LacksTradeColumn()) {
 		seen := open
 		if seen == nil {
 			seen = &ingestion.UnmappableError{Headers: ext.Headers, Samples: ext.Samples}

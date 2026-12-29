@@ -269,6 +269,30 @@ func TestColumnMapping_Completed(t *testing.T) {
 	if want := (ColumnMapping{Date: "Date", Quantity: "Quantity", Symbol: "Symbol", Activity: "Kind", Debit: "Out", Credit: "In"}); got != want {
 		t.Errorf("completed = %+v, want %+v", got, want)
 	}
+	// What a file says about the direction of its money is about one column.
+	m = ColumnMapping{Date: "Date", Amount: "Amount"}
+	for amount, want := range map[string]ColumnMapping{
+		"Amount": {Date: "Date", Amount: "Amount", FlipSign: true},
+		"Price":  m,
+	} {
+		if got := m.Completed(ColumnMapping{Amount: amount, FlipSign: true}); got != want {
+			t.Errorf("completed with %s = %+v, want %+v", amount, got, want)
+		}
+	}
+}
+
+func TestParse_OnlyIn(t *testing.T) {
+	const head = "Date,Description,Symbol,Quantity,Amount\n"
+	for file, want := range map[string]bool{
+		"2026-12-01,Pay,,,5.00\n2026-12-02,Upkeep,,,1.00\n":         true,
+		"2026-12-01,Pay,,,5.00\n2026-12-02,Upkeep,,,-1.00\n":        false,
+		"2026-12-01,Bought,XYZ,1,5.00\n2026-12-02,Bought,XYZ,1,6\n": false,
+	} {
+		res, err := Parse(strings.NewReader(head+file), ColumnMapping{})
+		if err != nil || res.OnlyIn != want {
+			t.Errorf("%q: %+v, %v", file, res, err)
+		}
+	}
 }
 
 // A position, a balance and a line of a document have no place for a currency.
