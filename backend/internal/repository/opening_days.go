@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -116,22 +117,38 @@ func ledgerDays(ctx context.Context, db *gorm.DB, sets ...AccountSet) (string, e
 ) began ON began.id = t.id`, nil
 }
 
-// accountSetsWhere joins several account sets into one condition.
-func accountSetsWhere(ownerColumn, accountColumn string, sets []AccountSet) (string, []any) {
+// accountSetUsers finds the users an account set names, so rule A matches
+// transfers across all of a person's accounts whichever view asks.
+func accountSetUsers(sets []AccountSet) (string, []any) {
 	var parts []string
 	var args []any
 	for _, set := range sets {
-		cond, value := set.where(ownerColumn, accountColumn)
-		if set.owner == 0 && len(set.ids) == 0 {
-			continue
+		switch {
+		case set.owner != 0:
+			parts = append(parts, "a.user_id = ?")
+			args = append(args, set.owner)
+		case len(set.ids) != 0:
+			parts = append(parts, "a.user_id IN (SELECT user_id FROM accounts WHERE id IN ?)")
+			args = append(args, set.ids)
 		}
-		parts = append(parts, "("+cond+")")
-		args = append(args, value)
 	}
 	if len(parts) == 0 {
 		return "FALSE", nil
 	}
 	return "(" + strings.Join(parts, " OR ") + ")", args
+}
+
+func setIncludesAccount(set AccountSet, accountID, userID int64, active bool) bool {
+	switch {
+	case set.owner == 0:
+		return slices.Contains(set.ids, accountID)
+	case set.owner != userID:
+		return false
+	case set.withHidden:
+		return true
+	default:
+		return active
+	}
 }
 
 // ruleAPieces finds cash openings of connected investment and crypto accounts
@@ -140,8 +157,8 @@ func accountSetsWhere(ownerColumn, accountColumn string, sets []AccountSet) (str
 // pieces and the opening ids they replace. Openings without evidence stay with
 // openingDaysSQL.
 func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openingPiece, []int64, error) {
-	where, whereArgs := accountSetsWhere("a.user_id", "a.id", sets)
-	if where == "FALSE" {
+	users, userArgs := accountSetUsers(sets)
+	if users == "FALSE" {
 		return nil, nil, nil
 	}
 	var candidates []struct {
@@ -151,12 +168,14 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 		AssetID   int64
 		Amount    string
 		BaseDay   time.Time
+		Active    bool
 	}
 	err := db.WithContext(ctx).Raw(`
 		SELECT o.id, o.user_id, o.account_id, o.asset_id, o.amount::text AS amount,
 		       LEAST(o.transaction_date,
 		             CASE WHEN a.is_active THEN history.shown_day ELSE history.day END,
-		             imported.day) AS base_day
+		             imported.day) AS base_day,
+		       a.is_active AS active
 		FROM transactions o
 		JOIN accounts a ON a.id=o.account_id AND a.account_type IN ('investment','crypto')
 		JOIN assets cash ON cash.id=o.asset_id AND cash.kind='fiat'
@@ -173,9 +192,9 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 		WHERE o.deleted_at IS NULL AND o.kind='opening_balance' AND o.source='system' AND o.acknowledged_at IS NULL
 		  AND o.amount > 0
 		  AND NOT (report.report_kind='holding' AND report.as_of >= connected.as_of + INTERVAL '1 day')
-		  AND `+where+`
+		  AND `+users+`
 		ORDER BY o.id
-	`, whereArgs...).Scan(&candidates).Error
+	`, userArgs...).Scan(&candidates).Error
 	if err != nil || len(candidates) == 0 {
 		return nil, nil, err
 	}
@@ -184,6 +203,16 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 	var pieces []openingPiece
 	var excluded []int64
 	for _, c := range candidates {
+		inScope := false
+		for _, set := range sets {
+			if setIncludesAccount(set, c.AccountID, c.UserID, c.Active) {
+				inScope = true
+				break
+			}
+		}
+		if !c.Active && !inScope {
+			continue
+		}
 		openingAmount, err := decimal.NewFromString(c.Amount)
 		if err != nil {
 			return nil, nil, err
@@ -231,6 +260,15 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 			ID   int64
 			Cost decimal.Decimal
 			Day  time.Time
+		}
+		before := map[int64]decimal.Decimal{}
+		running := decimal.Zero
+		for _, row := range cash {
+			if row.Kind == model.KindOpeningBalance {
+				continue
+			}
+			before[row.ID] = running
+			running = running.Add(row.Amount)
 		}
 		var buys []buy
 		for _, row := range rows {
@@ -297,7 +335,19 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 		}
 		var matched []match
 		matchedBuys := map[int64]bool{}
+		var matchedArrivals []openingPiece
 		for _, b := range buys {
+			available := before[b.ID]
+			for _, arrival := range matchedArrivals {
+				if !arrival.Day.After(b.Day) {
+					available = available.Add(arrival.Amount)
+				}
+			}
+			// The opening may only explain a buy that the account's own cash
+			// could not pay without it.
+			if available.GreaterThanOrEqual(b.Cost) {
+				continue
+			}
 			best := -1
 			var bestDiff int
 			for i, t := range transfers {
@@ -323,6 +373,7 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 			usedBuys[b.ID] = true
 			matchedBuys[b.ID] = true
 			matched = append(matched, match{BuyID: b.ID, TransferID: t.ID, Amount: t.Amount, Day: t.Day})
+			matchedArrivals = append(matchedArrivals, openingPiece{Day: t.Day, Amount: t.Amount})
 		}
 		if len(matched) == 0 {
 			continue
@@ -396,8 +447,10 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 			}
 			return opening[i].Amount.LessThan(opening[j].Amount)
 		})
-		pieces = append(pieces, opening...)
-		excluded = append(excluded, c.ID)
+		if inScope {
+			pieces = append(pieces, opening...)
+			excluded = append(excluded, c.ID)
+		}
 	}
 	return pieces, excluded, nil
 }

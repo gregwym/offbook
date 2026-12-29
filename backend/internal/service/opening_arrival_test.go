@@ -264,6 +264,75 @@ func TestOpeningArrival_NoEvidenceKeepsHistoryStart(t *testing.T) {
 		b.transferOut(b.checking, b.usd, "-30000", arrivalDay(16))
 		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(9), "50000")
 	})
+	t.Run("buy paid from account cash keeps the old rule", func(t *testing.T) {
+		b := newArrivalBroker(t, "50000", nil, false)
+		seedNetWorthTxn(t, b.g, b.user, b.broker, b.usd, model.KindFlow, arrivalDay(5), "30000")
+		b.buy(10, "3000", "-30000")
+		b.transferOut(b.checking, b.usd, "-30000", arrivalDay(11))
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(9), "80000")
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(10), "50000")
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(11), "50000")
+		entries, err := repository.NewDashboardRepository(b.g).PortfolioEntries(t.Context(), repository.Accounts(b.broker), arrivalDay(20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var openingRows []repository.PortfolioEntry
+		for _, e := range entries {
+			if e.Kind == model.KindOpeningBalance && e.AssetID == b.usd {
+				openingRows = append(openingRows, e)
+			}
+		}
+		if len(openingRows) != 1 || openingRows[0].Amount.String() != "50000" || openingRows[0].Day != arrivalDay(1) {
+			t.Errorf("opening rows without evidence = %+v, want one 50000 from day 1", openingRows)
+		}
+	})
+	t.Run("arrived matched part counts for a later buy", func(t *testing.T) {
+		b := newArrivalBroker(t, "50000", nil, false)
+		b.buy(10, "3000", "-30000")
+		b.transferOut(b.checking, b.usd, "-30000", arrivalDay(11))
+		seedNetWorthTxn(t, b.g, b.user, b.broker, b.usd, model.KindFlow, arrivalDay(12), "35000")
+		b.buy(14, "3000", "-30000")
+		b.transferOut(b.checking, b.usd, "-30000", arrivalDay(15))
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(9), "20000")
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(10), "-10000")
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(11), "20000")
+		requireQuantity(t, b.g, b.broker, b.usd, arrivalDay(14), "25000")
+	})
+}
+
+func TestOpeningArrival_MatchesSamePersonAcrossAccountViews(t *testing.T) {
+	svc, userID, checking, g := newDashboardSvc(t)
+	_ = svc
+	usd := testutil.LookupUSDAssetID(t, g)
+	seedNetWorthTxn(t, g, userID, checking, usd, model.KindOpeningBalance, arrivalDay(1), "100000")
+	secA, secB := uniqueArrivalAsset(t, g, model.AssetKindFund), uniqueArrivalAsset(t, g, model.AssetKindFund)
+	priceIt(t, g, secA, usd, "10", arrivalDay(1))
+	priceIt(t, g, secB, usd, "10", arrivalDay(1))
+	first := linkedBrokerage(t, g, userID, "First", "shared-transfer")
+	second := linkedBrokerage(t, g, userID, "Second", "shared-transfer")
+	for _, account := range []struct {
+		id, security int64
+	}{{first, secA}, {second, secB}} {
+		reportedOpening(t, g, userID, account.id, usd, "30000", arrivalDay(1), arrivalDay(1).Add(15*time.Hour), "")
+		plaidTrade(t, g, userID, account.id, account.security, usd, "3000", "-30000", arrivalDay(10))
+	}
+	transferRow(t, g, userID, checking, usd, "-30000", arrivalDay(11), "plaid")
+
+	requireQuantity(t, g, first, usd, arrivalDay(9), "0")
+	requireQuantity(t, g, second, usd, arrivalDay(9), "30000")
+	combined, err := repository.NewDashboardRepository(g).HoldingsAt(t.Context(), repository.Accounts(first, second), arrivalDay(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cash := decimal.Zero
+	for _, row := range combined {
+		if row.AssetID == usd {
+			cash = cash.Add(row.Quantity)
+		}
+	}
+	if !cash.Equal(decimal.RequireFromString("30000")) {
+		t.Errorf("combined view cash = %s, want 30000", cash)
+	}
 }
 
 func TestOpeningArrival_LeftoverStartsAtHistoryAndReportsCountArrivalAsDeposit(t *testing.T) {
