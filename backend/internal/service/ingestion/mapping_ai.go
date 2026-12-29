@@ -23,7 +23,14 @@ type MappingProposal struct {
 	Symbol      string
 	Quantity    string
 	Balance     string
-	FlipSign    *bool
+	// MoneyOut and MoneyIn are cells of the amount column on a line that took
+	// money out of the account and on one that brought it in.
+	MoneyOut string
+	MoneyIn  string
+	// Currency is the column with the currency of the money, and CurrencyCode
+	// the one currency that the file states for all of it.
+	Currency     string
+	CurrencyCode string
 }
 
 // SuggestedMapping is the validated part of a MappingProposal. When Result is
@@ -66,27 +73,19 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		}
 		return -1
 	}
-	records = datedRecords(records, find(p.Date), find(p.Amount), find(p.Debit), find(p.Credit))
+	date := dateColumn(records, len(header), find(p.Date), canonicalDateFormat(p.DateFormat), find(p.Amount), find(p.Debit), find(p.Credit))
+	records = datedRecords(records, date, find(p.Amount), find(p.Debit), find(p.Credit))
 	used := map[int]bool{}
-	accepted := ColumnMapping{FlipSign: p.FlipSign != nil && *p.FlipSign}
+	accepted := ColumnMapping{}
 
-	// Date: the column and a named date order must parse every dated record.
-	// A numeric day/month format is refused when every value also reads with
-	// the day and month swapped; that order is for a person to choose.
-	if i := find(p.Date); i >= 0 {
-		format := canonicalDateFormat(p.DateFormat)
-		if format != "" && len(records) > 0 {
-			ok := true
-			for _, r := range records {
-				if _, err := parseDateLayout(field(r.fields, i), format); err != nil {
-					ok = false
-					break
-				}
-			}
-			if ok && !dateOrderAmbiguous(records, i, format) {
-				accepted.Date, accepted.DateFormat = header[i], format
-				used[i] = true
-			}
+	// Date: one order of day and month must read every dated record. AI saw
+	// only a few of them, so the whole file decides. An order is refused when
+	// every value also reads with the day and month swapped; that is for a
+	// person to choose.
+	if i := date; i >= 0 {
+		if format := provenDateFormat(records, i, canonicalDateFormat(p.DateFormat)); format != "" {
+			accepted.Date, accepted.DateFormat = header[i], format
+			used[i] = true
 		}
 	}
 
@@ -105,6 +104,26 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		if i := find(extra.name); i >= 0 && !used[i] {
 			*extra.target = header[i]
 			used[i] = true
+		}
+	}
+
+	// Currency: a column of ISO codes, or one code for the whole file, which no
+	// column may contradict on every line.
+	currencyOpen := false
+	if named := strings.TrimSpace(p.Currency) + strings.TrimSpace(p.CurrencyCode); named != "" {
+		i := slices.IndexFunc(header, func(h string) bool { return strings.EqualFold(strings.TrimSpace(h), strings.TrimSpace(p.Currency)) })
+		code := currencyCode(p.CurrencyCode)
+		denied := code == "" || slices.ContainsFunc(header, func(h string) bool {
+			codes, full := currencyCells(records, slices.Index(header, h))
+			return full && !slices.Contains(codes, code)
+		})
+		if codes, _ := currencyCells(records, i); len(codes) > 0 && !used[i] {
+			accepted.Currency = header[i]
+			used[i] = true
+		} else if !denied {
+			accepted.CurrencyCode = code
+		} else {
+			currencyOpen = strings.TrimSpace(p.Currency) != ""
 		}
 	}
 
@@ -130,6 +149,10 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		return !containsHeaderWord(h, "price") && !slices.Contains(holdingUnits, h) &&
 			!isBalanceHeader(header[i]) && !looksLikeRunningBalance(records, i, header, used, order)
 	}
+	currencyAt := currencyColumn(header)
+	if accepted.Currency != "" {
+		currencyAt = slices.Index(header, accepted.Currency)
+	}
 	reconciles := func(values []decimal.Decimal, flip bool) bool {
 		if !balanceAvailable {
 			return true
@@ -148,7 +171,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 			if flip {
 				now.amount = now.amount.Neg()
 			}
-			currency := strings.ToUpper(field(r.fields, currencyColumn(header)))
+			currency := strings.ToUpper(field(r.fields, currencyAt))
 			if before, ok := last[currency]; ok {
 				links++
 				if order <= 0 && now.balance.Sub(before.balance).Equal(now.amount) {
@@ -173,14 +196,19 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 				if credit >= 0 {
 					accepted.Credit = header[credit]
 				}
-				accepted.FlipSign = false
 				moneyAccepted = true
 			}
 		}
 	} else if cashColumn(amount) {
 		values, amounts, ok := moneyColumn(records, amount)
-		if ok && amounts > 0 && reconciles(values, accepted.FlipSign) {
-			accepted.Amount = header[amount]
+		flip := printsMoneyOutPositive(values, p, accepted.Activity != "")
+		if ok && amounts > 0 && !reconciles(values, flip) {
+			// The balance of the file says more than two examples.
+			flip = !flip
+			ok = reconciles(values, flip)
+		}
+		if ok && amounts > 0 {
+			accepted.Amount, accepted.FlipSign = header[amount], flip
 			moneyAccepted = true
 		}
 	}
@@ -188,7 +216,6 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		accepted.Balance = header[proposedBalance]
 	}
 	if !moneyAccepted {
-		accepted.FlipSign = false
 		// A proposal that names only a balance column keeps that trusted hint;
 		// when an amount/debit/credit was proposed and rejected as ambiguous,
 		// no money column is trusted.
@@ -211,7 +238,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	}
 
 	hasMoney := accepted.Amount != "" || accepted.Debit != "" || accepted.Credit != ""
-	if accepted.HasColumns() && hasMoney {
+	if accepted.HasColumns() && hasMoney && !currencyOpen {
 		res, err := parseTableWith(table, accepted, false)
 		if err == nil && res != nil && provesMoney(res.Rows, func(i int) bool {
 			return i != amount && i != debit && i != credit && cashColumn(i)
@@ -221,7 +248,7 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		var ue *UnmappableError
 		if errors.As(err, &ue) {
 			// Some required columns are still missing; keep every trusted one.
-			return partialSuggestion(accepted, table), nil
+			return partialSuggestion(accepted, table, false), nil
 		}
 		// No readable row, or money printed in a column nobody named, means the
 		// money column was not understood. Keep the rest and ask for money.
@@ -231,7 +258,67 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		}
 	}
 
-	return partialSuggestion(accepted, table), nil
+	return partialSuggestion(accepted, table, currencyOpen), nil
+}
+
+// printsMoneyOutPositive reports whether an amount column has money out without a
+// minus sign and money in with one, as a card statement does. A column without
+// any sign says nothing about the direction, so its activity column does. If it
+// has none, all of its lines go the way of the example.
+func printsMoneyOutPositive(values []decimal.Decimal, p MappingProposal, activity bool) bool {
+	sign := func(example string) int {
+		d, err := parseAmount(example)
+		if err != nil || !slices.ContainsFunc(values, d.Equal) {
+			return 0
+		}
+		return d.Sign()
+	}
+	return sign(p.MoneyOut) > 0 && sign(p.MoneyIn) <= 0 &&
+		(!activity || slices.ContainsFunc(values, decimal.Decimal.IsNegative))
+}
+
+// dateColumn is the proposed date column. If half of the lines of money have no
+// date there, and one other column dates all of them, it is that column.
+func dateColumn(records []csvRecord, columns, proposed int, format string, money ...int) int {
+	paid := slices.DeleteFunc(slices.Clone(records), func(r csvRecord) bool {
+		return !slices.ContainsFunc(money, func(i int) bool { _, err := parseAmount(field(r.fields, i)); return err == nil })
+	})
+	dated := slices.DeleteFunc(slices.Clone(paid), func(r csvRecord) bool { return !looksLikeDateValue(field(r.fields, proposed)) })
+	if proposed < 0 || len(dated)*2 > len(paid) {
+		return proposed
+	}
+	found := proposed
+	for i := range columns {
+		if i != proposed && provenDateFormat(paid, i, format) != "" {
+			if found != proposed {
+				return proposed
+			}
+			found = i
+		}
+	}
+	return found
+}
+
+// provenDateFormat names the order of the dates of a column: the proposed one if
+// it reads them all, or else the only one that does.
+func provenDateFormat(records []csvRecord, col int, proposed string) string {
+	reads := func(format string) bool {
+		return len(records) > 0 && !dateOrderAmbiguous(records, col, format) &&
+			!slices.ContainsFunc(records, func(r csvRecord) bool { _, err := parseDateLayout(field(r.fields, col), format); return err != nil })
+	}
+	if proposed != "" && reads(proposed) {
+		return proposed
+	}
+	found := ""
+	for format := range dateFormatLayouts {
+		if reads(format) {
+			if found != "" {
+				return ""
+			}
+			found = format
+		}
+	}
+	return found
 }
 
 // isBalanceHeader refuses a column whose own heading names a balance; the
@@ -447,7 +534,7 @@ func provesMoney(rows []ParsedRow, otherCash func(int) bool) bool {
 
 // partialSuggestion names what is still missing from the trusted part, in the
 // same order resolveMapping uses for a manual request.
-func partialSuggestion(accepted ColumnMapping, table *statementTable) *SuggestedMapping {
+func partialSuggestion(accepted ColumnMapping, table *statementTable, currencyOpen bool) *SuggestedMapping {
 	out := &SuggestedMapping{Mapping: accepted, Samples: table.samples()}
 	if accepted.Date == "" {
 		out.Missing = append(out.Missing, FieldDate)
@@ -457,6 +544,9 @@ func partialSuggestion(accepted ColumnMapping, table *statementTable) *Suggested
 	}
 	if accepted.Description == "" && accepted.Activity == "" {
 		out.Missing = append(out.Missing, FieldDescription)
+	}
+	if currencyOpen {
+		out.Missing = append(out.Missing, FieldCurrency)
 	}
 	return out
 }

@@ -63,7 +63,7 @@ async function preview(page: Page, body: string) {
   await accountAction(page, 'Import transactions', 'Whole File Brokerage')
   const dialog = page.getByRole('dialog')
   await dialog.locator('input[type=file]').setInputFiles({ name: 'whole.csv', mimeType: 'text/csv', buffer: Buffer.from(body) })
-  await expect(dialog.getByRole('region', { name: /column help/i })).toContainText('the redacted transaction details of every line')
+  await expect(dialog.getByRole('region', { name: /column help/i })).toContainText('every redacted line of this file')
   await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
   return dialog
 }
@@ -107,7 +107,7 @@ const styles: Record<string, Style> = {
       '',
       'Questions? Write to us.',
     ],
-    mapping: { date: 'Trade Dt', date_format: 'MM/DD/YYYY', description: 'Security', amount: 'Net Cash', debit: '', credit: '', activity: 'What happened', symbol: 'Ticker', quantity: 'Units', balance: '', flip_sign: false },
+    mapping: { date: 'Trade Dt', date_format: 'MM/DD/YYYY', description: 'Security', amount: 'Net Cash', debit: '', credit: '', activity: 'What happened', symbol: 'Ticker', quantity: 'Units', balance: '' },
     activities: [4, 6, 7, 8, 9].map((line) => ({ line, activity: 'buy' })).concat({ line: 5, activity: 'sell' }),
   },
   // Another language, day first, and one column for money out and one for in.
@@ -125,7 +125,7 @@ const styles: Record<string, Style> = {
       '06/11/2026,Aviso,,Fecha de registro,,,',
       'Fin del extracto,,,,,,',
     ],
-    mapping: { date: 'Fecha', date_format: 'DD/MM/YYYY', description: 'Nombre del valor', amount: '', debit: 'Cargo', credit: 'Abono', activity: 'Concepto', symbol: 'Valor', quantity: 'Titulos', balance: '', flip_sign: false },
+    mapping: { date: 'Fecha', date_format: 'DD/MM/YYYY', description: 'Nombre del valor', amount: '', debit: 'Cargo', credit: 'Abono', activity: 'Concepto', symbol: 'Valor', quantity: 'Titulos', balance: '' },
     activities: [2, 4, 5, 6, 7].map((line) => ({ line, activity: 'buy' })).concat({ line: 3, activity: 'sell' }),
   },
 }
@@ -214,5 +214,44 @@ test('a sale of units that the account never had is a warning, and the owner say
     await dialog.getByRole('button', { name: 'Import 2 new' }).click()
     await expect(dialog).toBeHidden()
     expect(await held()).toEqual(before)
+  })
+})
+
+test('money in a currency that nobody can place is a question, not money of the account', async ({ page }, testInfo) => {
+  test.setTimeout(180_000)
+  const suite = `whole-currency-${testInfo.project.name}`
+  const { user, cookie, codes, held } = await brokerage(suite, [7.25])
+  await withStatementAI(suite, cookie, async (ai) => {
+    // AI sees the column with the codes and cannot say what they are about.
+    await ai.answer({
+      csv_mapping: { date: 'Date', date_format: 'YYYY-MM-DD', description: 'Description', amount: 'Amount', activity: 'Activity', symbol: 'Symbol', quantity: 'Quantity' },
+      csv_assets: [{ symbol: codes.fund, kind: 'fund' }],
+    })
+    const before = await held()
+    await signIn(page, user.email, user.password)
+    await page.goto('/accounts')
+    const dialog = await preview(page, [
+      'Date,Description,Activity,Symbol,Quantity,Amount,Listed in',
+      `2026-09-11,Quiet Lake Index Fund,Buy,${codes.fund},4.25,-85.00,EUR`,
+    ].join('\n'))
+    await expect(dialog.getByText('Choose below which currency its amounts are in.')).toBeVisible()
+    await expect(dialog.getByRole('combobox', { name: 'Amount', exact: true })).toHaveValue('Amount')
+    const currency = dialog.getByLabel('Currency of the amounts (optional)')
+    await currency.scrollIntoViewIfNeeded()
+    await expectNoOverflow(page)
+    await page.screenshot({ path: testInfo.outputPath('currency-question.png'), fullPage: true })
+
+    await currency.selectOption({ label: 'Listed in' })
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+    await expect(dialog.getByRole('button', { name: 'Import 0 new', exact: true })).toBeDisabled()
+
+    await currency.selectOption({ label: 'All in USD' })
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+    const type = dialog.getByLabel(`Asset type for ${codes.fund}`)
+    await type.selectOption('fund')
+    await dialog.getByRole('button', { name: 'Import 1 new' }).click()
+    await expect(dialog).toBeHidden()
+    expect(await held()).toEqual({ ...before, [codes.fund]: 4.25 })
+    expect(await ai.asked()).toEqual(['csv_mapping'])
   })
 })

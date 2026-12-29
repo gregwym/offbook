@@ -104,7 +104,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
         csv_mapping: {
           date: 'Transaction Date', date_format: 'MM/DD/YYYY', description: 'Description',
           amount: 'Amount $', debit: '', credit: '', activity: 'Activity Type', symbol: 'Symbol',
-          quantity: 'Quantity #', balance: '', flip_sign: false,
+          quantity: 'Quantity #', balance: '',
         },
         csv_activities: [{ line: 4, activity: 'buy' }, { line: 5, activity: 'dividend' }],
       })
@@ -113,7 +113,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       const dialog = await openImport(page, accountName)
       await chooseStatement(page, 'synthetic-semantics.csv', csv)
       const disclosure = dialog.getByRole('region', { name: /column help/i })
-      await expect(disclosure).toContainText('If needed, Preview sends the headers and the redacted transaction details of every line to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
+      await expect(disclosure).toContainText('If needed, Preview sends the headers and every redacted line of this file to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
       await expect(disclosure).not.toContainText(/first 2 data rows/i)
       await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toBeVisible()

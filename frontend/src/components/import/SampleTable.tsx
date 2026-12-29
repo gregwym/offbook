@@ -1,7 +1,7 @@
 import type { SampleRow } from '../../types/transaction'
 
-// SampleTable shows the first one or two data records under their column
-// headings before any column is chosen. Values keep their original column
+// SampleTable shows the one or two data records that say most about the file
+// under their column headings before any column is chosen. Values keep their original column
 // position, including empty cells, quoted commas and line breaks. Narrow
 // screens scroll inside the table only, so the column names stay beside the
 // samples and the dialog itself never overflows.
@@ -10,10 +10,10 @@ export function SampleTable({ headers, samples }: { headers: string[]; samples: 
   if (headers.length === 0 || rows.length === 0) return null
   return (
     <div className="mb-3">
-      <p className="mb-1 text-xs text-body">First rows from your file, before you choose any columns:</p>
+      <p className="mb-1 text-xs text-body">Rows from your file, before you choose any columns:</p>
       <div
         role="region"
-        aria-label="First rows from your file"
+        aria-label="Rows from your file"
         tabIndex={0}
         className="overflow-x-auto rounded border border-line bg-surface"
       >
@@ -23,9 +23,9 @@ export function SampleTable({ headers, samples }: { headers: string[]; samples: 
               <th scope="col" className="sticky left-0 z-10 whitespace-nowrap bg-surface px-2 py-1.5 font-medium text-sub">
                 Column
               </th>
-              {rows.map((row, index) => (
+              {rows.map((row) => (
                 <th key={row.line} scope="col" className="whitespace-nowrap px-2 py-1.5 font-medium text-sub">
-                  Row {index + 1}
+                  Line {row.line}
                 </th>
               ))}
             </tr>

@@ -87,6 +87,12 @@ func mappingForm(m ingestion.ColumnMapping) map[string]string {
 	if m.Balance != "" {
 		out["balance_col"] = m.Balance
 	}
+	if m.Currency != "" {
+		out["currency_col"] = m.Currency
+	}
+	if m.CurrencyCode != "" {
+		out["currency_code"] = m.CurrencyCode
+	}
 	if m.FlipSign {
 		out["flip_sign"] = "true"
 	}
@@ -148,7 +154,7 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 		mappingJSON(t, map[string]any{
 			"date": "Transaction Date", "date_format": "MM/DD/YYYY", "description": "Description",
 			"amount": "Amount $", "debit": "", "credit": "", "activity": "Activity Type",
-			"symbol": "Symbol", "quantity": "Quantity #", "balance": "", "flip_sign": false,
+			"symbol": "Symbol", "quantity": "Quantity #", "balance": "",
 		}),
 		mappingJSON(t, map[string]any{"activities": []any{
 			map[string]any{"line": 2, "activity": "buy"},
@@ -181,12 +187,12 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 	if !strings.Contains(sys1, "name the columns") || !strings.Contains(sys2, "lines of a personal finance CSV") {
 		t.Fatalf("unexpected provider call order: %q / %q", sys1, sys2)
 	}
-	for _, want := range []string{"Example Growth ETF DIVIDEND REINVESTMENT", "0.375", "-30.00", `"needed_lines":[2]`, `"line":2`} {
+	for _, want := range []string{"Example Growth ETF DIVIDEND REINVESTMENT", "0.375", "-30.00", `"open_lines":[{"line":2,`, `"Category"`} {
 		if !strings.Contains(user2, want) {
 			t.Errorf("activity request missing %q: %s", want, user2)
 		}
 	}
-	for _, unwanted := range []string{"Cusip", "Commission", "Category", "example-broker.csv", "stmt-account-", "synthetic-key"} {
+	for _, unwanted := range []string{"Cusip", "example-broker.csv", "stmt-account-", "synthetic-key"} {
 		if strings.Contains(user2, unwanted) {
 			t.Errorf("activity request leaked unrelated/sensitive %q: %s", unwanted, user2)
 		}
@@ -306,7 +312,7 @@ func TestImportCSVSemantics_NoteAndDashRowsStillPreviewAndSave(t *testing.T) {
 		mappingJSON(t, map[string]any{
 			"date": "Transaction Date", "date_format": "MM/DD/YYYY", "description": "Description",
 			"amount": "Amount $", "debit": "", "credit": "", "activity": "Activity Type",
-			"symbol": "Symbol", "quantity": "Quantity #", "balance": "", "flip_sign": false,
+			"symbol": "Symbol", "quantity": "Quantity #", "balance": "",
 		}),
 		mappingJSON(t, map[string]any{"activities": []any{map[string]any{"line": 4, "activity": "buy"}}}),
 	)
@@ -416,7 +422,7 @@ func TestImportCSVSemantics_LocalMappingCallsAIOnceForActivityAndRedacts(t *test
 	if !strings.Contains(sys, "lines of a personal finance CSV") {
 		t.Fatalf("called mapping help instead of activity help: %q", sys)
 	}
-	for _, want := range []string{"Dividend reinvestment", "0.375", "-30.00", "[redacted]", `"needed_lines":[2]`, `"line":2`, "30.08", `"line":3`, `"securities":[{"symbol":"XYZ"`} {
+	for _, want := range []string{"Dividend reinvestment", "0.375", "-30.00", "[redacted]", `"open_lines":[{"line":2,`, "30.08", `"line":3`, `"securities":[{"symbol":"XYZ"`} {
 		if !strings.Contains(user, want) {
 			t.Errorf("activity request missing %q: %s", want, user)
 		}
@@ -484,7 +490,7 @@ func TestImportCSVSemantics_MixedFileFromThirdRowRecognisesSameLabelPerRow(t *te
 		mappingJSON(t, map[string]any{
 			"date": "When", "date_format": "YYYY-MM-DD", "description": "Story",
 			"amount": "Cash Move", "debit": "", "credit": "", "activity": "Event",
-			"symbol": "Ticker", "quantity": "Units", "balance": "", "flip_sign": false,
+			"symbol": "Ticker", "quantity": "Units", "balance": "",
 		}),
 		mappingJSON(t, map[string]any{"activities": []any{
 			map[string]any{"line": 4, "activity": "buy"},
@@ -507,7 +513,7 @@ func TestImportCSVSemantics_MixedFileFromThirdRowRecognisesSameLabelPerRow(t *te
 	}
 	bodies := provider.allBodies()
 	_, activityUser := providerRequestParts(t, bodies[1])
-	for _, want := range []string{"Growth ETF DIVIDEND REINVESTMENT", "Transfer in shares", `"needed_lines":[4,6]`, `"line":4`, `"line":6`} {
+	for _, want := range []string{"Growth ETF DIVIDEND REINVESTMENT", "Transfer in shares", `"open_lines":[{"line":4,`, `{"line":6,`} {
 		if !strings.Contains(activityUser, want) {
 			t.Errorf("activity request missed row %q: %s", want, activityUser)
 		}
@@ -573,7 +579,7 @@ func TestImportCSVSemantics_InvalidAIAnswersStayUnresolvedThenInlineChoiceSavesW
 		mappingJSON(t, map[string]any{
 			"date": "When", "date_format": "YYYY-MM-DD", "description": "Story",
 			"amount": "Cash Move", "debit": "", "credit": "", "activity": "Kind",
-			"symbol": "Ticker", "quantity": "Units", "balance": "", "flip_sign": false,
+			"symbol": "Ticker", "quantity": "Units", "balance": "",
 		}),
 		mappingJSON(t, map[string]any{"activities": []any{
 			map[string]any{"line": 2, "activity": "buy"},
@@ -820,7 +826,7 @@ func TestImportCSVSemantics_PendingAssetTypeStillAppliesToTradeNotDividend(t *te
 		mappingJSON(t, map[string]any{
 			"date": "Transaction Date", "date_format": "MM/DD/YYYY", "description": "Description",
 			"amount": "Amount $", "debit": "", "credit": "", "activity": "Activity Type",
-			"symbol": "Symbol", "quantity": "Quantity #", "balance": "", "flip_sign": false,
+			"symbol": "Symbol", "quantity": "Quantity #", "balance": "",
 		}),
 		mappingJSON(t, map[string]any{"activities": []any{
 			map[string]any{"line": 2, "activity": "buy"},
@@ -1023,7 +1029,7 @@ func TestImportCSVSemantics_MoneyWithAnUnknownWord(t *testing.T) {
 	if provider.calls() != 1 || preview.NewCount != 8 || preview.ErrorCount != 0 {
 		t.Fatalf("calls = %d, preview = %+v, want one request and every line ready", provider.calls(), preview)
 	}
-	if _, user := providerRequestParts(t, provider.allBodies()[0]); !strings.Contains(user, `"needed_lines":[2,3,4,5,6,7]`) || !strings.Contains(user, `"line":8`) {
+	if _, user := providerRequestParts(t, provider.allBodies()[0]); strings.Count(user[strings.Index(user, `"open_lines"`):], `"line":`) != 6 || !strings.Contains(user, `"line":8`) {
 		t.Errorf("request = %s, want every line and a question for each wording", user)
 	}
 	activities := map[int]string{}

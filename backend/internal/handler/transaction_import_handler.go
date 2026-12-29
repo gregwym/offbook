@@ -53,6 +53,8 @@ func importAccount(c *gin.Context) (int64, bool) {
 //	debit_col       — optional money-out column, with credit_col: split-column
 //	credit_col        statements instead of one signed amount (CSV, #542)
 //	balance_col     — optional column with the balance after each line (CSV)
+//	currency_col    — optional column with the currency code of the money (CSV)
+//	currency_code   — the currency of all the money, if no column has it (CSV)
 //	flip_sign       — "true" negates every amount, for exports that list
 //	                  purchases as positive (CSV, #542)
 //
@@ -106,6 +108,9 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		Activity:    c.PostForm("activity_col"),
 		Symbol:      c.PostForm("symbol_col"),
 		Quantity:    c.PostForm("quantity_col"),
+
+		Currency:     c.PostForm("currency_col"),
+		CurrencyCode: c.PostForm("currency_code"),
 	}
 	doc := ingestion.Document{
 		Filename:      fileHeader.Filename,
@@ -124,7 +129,7 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		var unmappable *ingestion.UnmappableError
 		if errors.As(err, &unmappable) && columnHelp {
 			if c.PostForm("consent") != "true" {
-				message := "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection"
+				message := "consent is required: column help sends the column headings and a few redacted data rows to the selected AI connection"
 				if c.PostForm("ai_activity") == "true" {
 					message = "consent is required: help sends the column headings and the redacted transaction details of every line to the selected AI connection"
 				}
@@ -148,11 +153,24 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			h.writeImportParseError(c, err)
 			return
 		}
-	} else if columnHelp && c.PostForm("consent") == "true" && ext.Mapping.LacksTradeColumn() {
-		if ext, err = h.completeCSVMapping(c, uid, id, doc, ext); err != nil {
+	} else {
+		unclear, err := h.moneyInOtherCurrency(c.Request.Context(), uid, id, ext)
+		if err == nil && columnHelp && c.PostForm("consent") == "true" && (unclear || ext.Mapping.LacksTradeColumn()) {
+			ext, err = h.completeCSVMapping(c, uid, id, doc, ext)
+		}
+		if err != nil {
 			h.writeImportError(c, err)
 			return
 		}
+	}
+	// No answer says which currency the money is in, so the owner does.
+	if unclear, err := h.moneyInOtherCurrency(c.Request.Context(), uid, id, ext); err != nil {
+		h.writeImportError(c, err)
+		return
+	} else if unclear {
+		mapping := ext.Mapping
+		h.writeImportParseError(c, &ingestion.UnmappableError{Missing: []string{ingestion.FieldCurrency}, Headers: ext.Headers, Samples: ext.Samples, Suggestion: &mapping})
+		return
 	}
 	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), uid, id, doc, ext, commit, rowCategories)
 	if err != nil {
@@ -161,7 +179,7 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 	}
 	// The expanded consent also covers reading the whole file when the preview
 	// leaves a question that its words can answer. Old clients never send
-	// ai_activity, so their two-row column-help scope stays unchanged. A commit
+	// ai_activity, so their column-help scope stays a few rows. A commit
 	// never calls AI.
 	var acceptedActivities map[int]string
 	if !commit && c.PostForm("ai_activity") == "true" {

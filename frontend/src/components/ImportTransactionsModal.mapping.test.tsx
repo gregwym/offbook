@@ -77,9 +77,9 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     // Choosing a file sends nothing and offers the disclosure before any click.
     expect(seen).toHaveLength(0)
     const disclosure = await screen.findByRole('region', { name: /column help/i })
-    expect(disclosure).toHaveTextContent(/If needed, Preview sends the headers and the redacted transaction details/i)
+    expect(disclosure).toHaveTextContent(/If needed, Preview sends the headers and every redacted line/i)
     expect(disclosure).toHaveTextContent(/to identify columns, activities, asset types and renamed securities/i)
-    expect(disclosure).toHaveTextContent(/identifying values are removed before sending/i)
+    expect(disclosure).toHaveTextContent(/account numbers, card numbers or contact details are left out/i)
     expect(disclosure).not.toHaveTextContent(/first 2 data rows/i)
     expect(disclosure).toHaveTextContent(/OpenAI primary/)
     expect(disclosure).toHaveTextContent(/gpt-6-luna/)
@@ -93,7 +93,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     // The mapped file shows the ordinary preview directly, with no mapper step.
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'First rows from your file' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Rows from your file' })).not.toBeInTheDocument()
   })
 
   it('keeps a local-only path that never sends ai_mapping and shows two aligned sample rows for manual mapping', async () => {
@@ -115,10 +115,10 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[0].consent).toBeUndefined()
     expect(seen[0].config_version).toBeUndefined()
 
-    const table = screen.getByRole('region', { name: 'First rows from your file' })
+    const table = screen.getByRole('region', { name: 'Rows from your file' })
     expect(table).toHaveClass('overflow-x-auto')
     const columnHeaders = within(table).getAllByRole('columnheader').map((h) => h.textContent)
-    expect(columnHeaders).toEqual(['Column', 'Row 1', 'Row 2'])
+    expect(columnHeaders).toEqual(['Column', 'Line 4', 'Line 5'])
     const tradeDt = within(table).getByRole('rowheader', { name: 'Trade Dt' }).closest('tr')!
     expect(within(tradeDt).getByText('12/15/2026')).toBeVisible()
     expect(within(tradeDt).getByText('12/17/2026')).toBeVisible()
@@ -137,7 +137,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: 'Action' } })
     fireEvent.change(screen.getByLabelText('Symbol (optional)'), { target: { value: 'Symbol' } })
     fireEvent.change(screen.getByLabelText('Quantity (optional)'), { target: { value: 'Quantity' } })
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
     expect(within(table).getByText('Buy Example, Inc.')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -152,7 +152,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
     // The mapper and samples stay available to change a choice and preview again.
     expect(screen.getByText('Map your columns')).toBeVisible()
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(3))
@@ -173,9 +173,9 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     pickFile(container)
     fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
     await screen.findByText('Match the numbered columns from left to right in your file, then preview the first transaction.')
-    let table = screen.getByRole('region', { name: 'First rows from your file' })
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Column', 'Row 1'])
-    expect(within(table).queryByRole('columnheader', { name: 'Row 2' })).not.toBeInTheDocument()
+    let table = screen.getByRole('region', { name: 'Rows from your file' })
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Column', 'Line 1'])
+    expect(within(table).queryByRole('columnheader', { name: 'Line 2' })).not.toBeInTheDocument()
     expect(within(table).getByRole('rowheader', { name: 'Column 1' }).closest('tr')).toHaveTextContent('2026-12-01')
     unmount()
 
@@ -189,7 +189,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     const second = renderModal()
     pickFile(second.container, 'When,Memo,Out,In\n', 'bank.csv')
     fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
-    table = await screen.findByRole('region', { name: 'First rows from your file' })
+    table = await screen.findByRole('region', { name: 'Rows from your file' })
     const memo = within(table).getByRole('rowheader', { name: 'Memo' }).closest('tr')!
     expect(within(memo).getByText(new RegExp('Line one'))).toHaveTextContent(longText)
     const out = within(table).getByRole('rowheader', { name: 'Out' }).closest('tr')!
@@ -231,7 +231,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.getByLabelText('Symbol (optional)')).toHaveValue('Symbol')
     expect(screen.getByLabelText('Quantity (optional)')).toHaveValue('Quantity')
     expect(screen.getByLabelText('Amount')).toHaveValue('')
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
 
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -255,7 +255,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(/AI help isn.t available right now/i)
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
     expect(calls).toBe(1)
     unmount()
 
@@ -282,7 +282,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.queryByRole('button', { name: 'Map columns locally' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
   })
 
   it('lets the user edit columns after an AI-mapped preview and re-preview without AI', async () => {
@@ -301,7 +301,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.getByLabelText('Date')).toHaveValue('Trade Dt')
     expect(screen.getByLabelText('How dates are written (optional)')).toHaveValue('MM/DD/YYYY')
     expect(screen.getByLabelText('Amount')).toHaveValue('Net Cash')
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
 
     fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -394,7 +394,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('1 waiting for you')).toBeInTheDocument()
     expect(screen.getByText(/1 thing to decide below/)).toBeVisible()
@@ -468,7 +468,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true' })
@@ -533,7 +533,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'long.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('1 waiting for you')
     // Row 16 is past the first 12 but pending, so it comes first. The rest,
@@ -570,7 +570,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     expect(screen.getByRole('button', { name: 'Change activity for line 4' })).toBeVisible()
@@ -591,10 +591,10 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     const { container } = renderModal()
     pickFile(container)
     fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
-    expect(await screen.findByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Rows from your file' })).toBeVisible()
     pickFile(container, 'When,What,How much\n', 'other.csv')
     expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'First rows from your file' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Rows from your file' })).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
@@ -685,8 +685,8 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     pickFile(container)
 
     const notice = await screen.findByRole('region', { name: /column help/i })
-    const sentence = within(notice).getByText(/If needed, Preview sends the headers and the redacted transaction details/i)
-    expect(sentence).toHaveTextContent('If needed, Preview sends the headers and the redacted transaction details of every line to OpenAI primary to identify columns, activities, asset types and renamed securities.')
+    const sentence = within(notice).getByText(/If needed, Preview sends the headers and every redacted line/i)
+    expect(sentence).toHaveTextContent('If needed, Preview sends the headers and every redacted line of this file to OpenAI primary to identify columns, activities, asset types and renamed securities.')
     // Model, host and notes are folded away behind the disclosure summary.
     const details = notice.querySelector('details')!
     expect(details).not.toHaveAttribute('open')
@@ -694,7 +694,7 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     expect(summary.tagName).toBe('SUMMARY')
     expect(details).toHaveTextContent('gpt-6-luna')
     expect(details).toHaveTextContent('api.openai.com')
-    expect(details).toHaveTextContent(/identifying values are removed before sending/i)
+    expect(details).toHaveTextContent(/account numbers, card numbers or contact details are left out/i)
     expect(details).toHaveTextContent(/Clicking Preview is your consent for this file/i)
     expect(details).toHaveTextContent(/nothing is posted to your ledger/i)
     expect(details).toHaveTextContent(/Use Map columns locally to keep the file from going to AI/i)
@@ -713,10 +713,39 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     // Choosing another CSV restores the single sentence, collapsed again.
     pickFile(container, 'Date,Description,Amount\n', 'bank.csv')
     const csvAgain = await screen.findByRole('region', { name: /column help/i })
-    expect(csvAgain).toHaveTextContent('If needed, Preview sends the headers and the redacted transaction details of every line to OpenAI primary to identify columns, activities, asset types and renamed securities.')
+    expect(csvAgain).toHaveTextContent('If needed, Preview sends the headers and every redacted line of this file to OpenAI primary to identify columns, activities, asset types and renamed securities.')
     expect(csvAgain.querySelector('details')).not.toHaveAttribute('open')
     expect(screen.queryByText(/original PDF will be sent/i)).not.toBeInTheDocument()
     expect(screen.queryByText('PDF and photos leave this app only after your explicit click below.')).not.toBeInTheDocument()
+  })
+
+  it('asks which currency the amounts are in, and keeps the other columns', async () => {
+    const seen: Record<string, string>[] = []
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
+      const fields = await formFields(request)
+      seen.push(fields)
+      return fields.currency_col || fields.currency_code
+        ? HttpResponse.json({ data: previewData({ mapping: { ...brokerageMapping, currency: fields.currency_col, currency_code: fields.currency_code } }) })
+        : HttpResponse.json(unmappableData({ missing: ['currency'], mapping: brokerageMapping, ai_status: 'uncertain' }), { status: 400 })
+    }))
+    const { container } = renderModal()
+    pickFile(container)
+    await screen.findByText(/headers and every redacted line/i)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Choose below which currency its amounts are in/)).toBeVisible()
+    expect(screen.getByLabelText('Amount')).toHaveValue('Net Cash')
+    const currency = screen.getByLabelText('Currency of the amounts (optional)')
+    fireEvent.change(currency, { target: { value: 'column:Price' } })
+    fireEvent.change(currency, { target: { value: `all:${fx.account1.currency}` } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1]).toMatchObject({ amount_col: 'Net Cash', currency_code: fx.account1.currency })
+    expect(seen[1].currency_col).toBeUndefined()
+
+    // Saving repeats the choice, so the money cannot turn into another currency.
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 new' }))
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(seen[2]).toMatchObject({ commit: 'true', currency_code: fx.account1.currency })
   })
 
   it('collapses the details again on a newly chosen CSV and keeps PDF wording out of the mapping stage', async () => {
@@ -731,7 +760,7 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
 
     fireEvent.click(screen.getByRole('button', { name: 'Map columns locally' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
     expect(screen.queryByText(/PDF|photo/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/gpt-6-luna|api\.openai\.com/)).not.toBeInTheDocument()
   })
@@ -751,7 +780,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: sellBuyRows }) })))
     const { container } = renderModal()
     pickFile(container)
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
@@ -769,7 +798,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: [dividendRows[0], named, plain], total_rows: 3 }) })))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
     const row = (name: string) => screen.getByText(name).closest('tr')!
@@ -799,7 +828,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('Stated payout')
     fireEvent.change(screen.getByLabelText('Activity for line 6'), { target: { value: 'buy' } })
@@ -873,7 +902,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: dividendRows, total_rows: 2 }) })))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $30.08 (1) · Money out $30.00 (1)')
@@ -894,7 +923,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     }) })))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('4 new')).toBeInTheDocument()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $100.00 (1) · Money out $40.00 (1)')
@@ -915,7 +944,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     }))
     const { container } = renderModal()
     pickFile(container)
-    await screen.findByText(/headers and the redacted transaction details/i)
+    await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByRole('region', { name: 'Asset type for new symbols' })).toBeVisible()
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')

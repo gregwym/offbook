@@ -201,10 +201,24 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     }
   }
 
+  const fillMapping = (next: Partial<ColumnMapping>) => {
+    setMapping({
+      date: next.date ?? '', amount: next.amount ?? '',
+      debit: next.debit || undefined, credit: next.credit || undefined,
+      description: next.description ?? '', balance: next.balance || undefined,
+      date_format: next.date_format || undefined,
+      activity: next.activity || undefined, symbol: next.symbol || undefined, quantity: next.quantity || undefined,
+      currency: next.currency || undefined, currency_code: next.currency_code || undefined,
+    })
+    setAmountShape(next.debit || next.credit ? 'split' : 'single')
+    setFlipSign(!!next.flip_sign)
+  }
+
   const requestMapping = (): Partial<ColumnMapping> | undefined => {
     const base = {
       date: mapping.date, description: mapping.description, balance: mapping.balance,
       date_format: mapping.date_format, activity: mapping.activity, symbol: mapping.symbol, quantity: mapping.quantity,
+      currency: mapping.currency, currency_code: mapping.currency_code,
       flip_sign: flipSign,
     }
     if (!headers) return flipSign ? { ...base, flip_sign: true } : undefined
@@ -282,25 +296,18 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         setHeaders(err.headers)
         setSamples(err.samples)
         if (err.mapping) {
-          const next = err.mapping
-          setMapping({
-            date: next.date ?? '', amount: next.amount ?? '',
-            debit: next.debit || undefined, credit: next.credit || undefined,
-            description: next.description ?? '', balance: next.balance || undefined,
-            date_format: next.date_format || undefined,
-            activity: next.activity || undefined, symbol: next.symbol || undefined, quantity: next.quantity || undefined,
-          })
-          setAmountShape(next.debit || next.credit ? 'split' : 'single')
-          setFlipSign(!!next.flip_sign)
+          fillMapping(err.mapping)
         } else if (!headers) {
           setMapping({})
           setAmountShape('single')
           setFlipSign(false)
         }
-        setError(err.aiStatus === 'uncertain'
-          ? "AI wasn't sure about every column. Check the first two rows and choose the remaining columns below."
+        setError(err.missing.length === 1 && err.missing[0] === 'currency'
+          ? 'This file shows more than one currency, or another one than the account. Choose below which currency its amounts are in.'
+          : err.aiStatus === 'uncertain'
+          ? "AI wasn't sure about every column. Check the rows from your file and choose the remaining columns below."
           : err.aiStatus === 'unavailable' || err.aiStatus === 'target_changed'
-            ? "AI help isn't available right now. Choose the columns below using the first two rows; uncertain activities can be chosen in the preview."
+            ? "AI help isn't available right now. Choose the columns below using the rows from your file; uncertain activities can be chosen in the preview."
             : "Couldn't auto-detect columns — map them below.")
       } else {
         setError(csvErrMsg(err))
@@ -312,21 +319,12 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }
 
   // editMapping opens the column chooser on the preview the owner is looking
-  // at, with the first rows still visible to compare against.
+  // at, with rows of the file still visible to compare against.
   const editMapping = (result: ImportResult) => {
     if (!result.headers?.length) return
     setHeaders(result.headers)
     setSamples(result.samples ?? [])
-    setMapping({
-      date: result.mapping.date ?? '', amount: result.mapping.amount ?? '',
-      debit: result.mapping.debit || undefined, credit: result.mapping.credit || undefined,
-      description: result.mapping.description ?? '', balance: result.mapping.balance || undefined,
-      date_format: result.mapping.date_format || undefined,
-      activity: result.mapping.activity || undefined, symbol: result.mapping.symbol || undefined,
-      quantity: result.mapping.quantity || undefined,
-    })
-    setAmountShape(result.mapping.debit || result.mapping.credit ? 'split' : 'single')
-    setFlipSign(!!result.mapping.flip_sign)
+    fillMapping(result.mapping)
   }
 
   const receiveJob = useCallback((next: ImportJob) => {
@@ -635,6 +633,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             samples={samples}
             shape={amountShape}
             mapping={mapping}
+            accountCurrency={account?.currency}
             disabled={busy === 'commit' || busy === 'discard'}
             onShape={(shape) => changeColumns(() => setAmountShape(shape))}
             onMapping={(next) => changeColumns(() => setMapping(next))}

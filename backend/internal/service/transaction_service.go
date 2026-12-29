@@ -662,6 +662,22 @@ func (s *TransactionService) ImportAccount(ctx context.Context, userID, accountI
 	return s.shownAccount(ctx, userID, accountID)
 }
 
+// ImportCurrency is the currency of an account that takes an import.
+func (s *TransactionService) ImportCurrency(ctx context.Context, userID, accountID int64) (string, error) {
+	account, err := s.shownAccount(ctx, userID, accountID)
+	if err != nil {
+		return "", err
+	}
+	if account.Currency != "" || s.assetRepo == nil {
+		return account.Currency, nil
+	}
+	quote, err := s.assetRepo.GetByID(ctx, account.PrimaryQuoteAssetID)
+	if err != nil {
+		return "", err
+	}
+	return quote.Symbol, nil
+}
+
 // accountWithHidden is for work on what an account already holds, which goes
 // on while it is hidden.
 func (s *TransactionService) accountWithHidden(ctx context.Context, userID, accountID int64) (*model.Account, error) {

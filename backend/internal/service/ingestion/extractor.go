@@ -76,9 +76,12 @@ type Extraction struct {
 	Headers []string      `json:"headers"`
 	// Names are what a CSV calls each symbol.
 	Names map[string]string `json:"names,omitempty"`
-	// Samples are the first two data records aligned to the headers, for the
-	// manual column mapper.
+	// Samples are a few data records aligned to the headers, for the manual
+	// column mapper and for AI.
 	Samples []SampleRow `json:"samples,omitempty"`
+	// Currencies are the codes a CSV prints without saying whether one of them
+	// is the currency of the money.
+	Currencies []string `json:"-"`
 	// DocTotals are statement totals an extractor detected (e.g. a closing
 	// balance or "total debits") used to reconcile the row sum (ADR-0019 §3).
 	// Empty for CSV, which carries no document-level total. decimal strings.
@@ -258,6 +261,8 @@ func (res *ParseResult) Extraction() *Extraction {
 		Headers: res.Headers,
 		Names:   res.Names,
 		Samples: res.Samples,
+
+		Currencies: res.Currencies,
 	}
 	if b := res.Closing; b != nil {
 		ext.ClosingBalance, ext.ClosingBalanceAt, ext.ClosingBalanceUnsigned = &b.closing, &b.at, b.unsigned

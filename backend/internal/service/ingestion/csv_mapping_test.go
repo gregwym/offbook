@@ -15,11 +15,9 @@ Trade Dt,Action,Symbol,Quantity,Price,Security Description,Net Cash
 12/18/2026,Buy,ABC,1,41,Buy Third Example,-42.00
 `
 
-func boolPtr(v bool) *bool { return &v }
-
-// The manual mapping UI needs the first two data records under the headings,
-// aligned by original column, without the statement preamble or a third row.
-func TestParse_UnmappableProvidesTwoAlignedSampleRows(t *testing.T) {
+// The manual mapping UI needs records under the headings, aligned by original
+// column, without the statement preamble.
+func TestParse_UnmappableProvidesAlignedSampleRows(t *testing.T) {
 	_, err := Parse(strings.NewReader(brokerageActivity), ColumnMapping{})
 	var ue *UnmappableError
 	if !errors.As(err, &ue) {
@@ -29,8 +27,8 @@ func TestParse_UnmappableProvidesTwoAlignedSampleRows(t *testing.T) {
 	if !slices.Equal(ue.Headers, wantHeaders) {
 		t.Fatalf("headers = %v, want %v", ue.Headers, wantHeaders)
 	}
-	if len(ue.Samples) != 2 {
-		t.Fatalf("samples = %+v, want 2 rows", ue.Samples)
+	if len(ue.Samples) != 3 {
+		t.Fatalf("samples = %+v, want 3 rows", ue.Samples)
 	}
 	if ue.Samples[0].Line != 4 || ue.Samples[1].Line != 5 {
 		t.Errorf("sample lines = %d,%d, want 4,5", ue.Samples[0].Line, ue.Samples[1].Line)
@@ -77,7 +75,7 @@ func TestParse_UnmappableSamplesNumberedHeadlessColumnsKeepFirstRow(t *testing.T
 	if !slices.Equal(ue.Headers, []string{"Column 1", "Column 2", "Column 3"}) {
 		t.Fatalf("headers = %v", ue.Headers)
 	}
-	if len(ue.Samples) != 2 || ue.Samples[0].Line != 1 || ue.Samples[0].Values[0] != "2026-12-01" || ue.Samples[0].Values[2] != "Coffee" || ue.Samples[1].Values[1] != "20" {
+	if len(ue.Samples) != 3 || ue.Samples[0].Line != 1 || ue.Samples[0].Values[0] != "2026-12-01" || ue.Samples[0].Values[2] != "Coffee" || ue.Samples[1].Values[1] != "20" {
 		t.Fatalf("samples = %+v", ue.Samples)
 	}
 }
@@ -171,7 +169,7 @@ func TestApplyMappingProposal_BankSplitWithDayMonthDates(t *testing.T) {
 func TestApplyMappingProposal_SignFlippedOnce(t *testing.T) {
 	file := "When,What,Charged\n2026-12-01,Coffee,12.50\n2026-12-02,Refund,-40.00\n"
 	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
-		Date: "When", DateFormat: "YYYY-MM-DD", Amount: "Charged", Description: "What", FlipSign: boolPtr(true),
+		Date: "When", DateFormat: "YYYY-MM-DD", Amount: "Charged", Description: "What", MoneyOut: "12.50", MoneyIn: "-40.00",
 	})
 	if err != nil {
 		t.Fatalf("ApplyMappingProposal: %v", err)
@@ -187,6 +185,69 @@ func TestApplyMappingProposal_SignFlippedOnce(t *testing.T) {
 	}
 	if got := s.Result.Rows[1].Amount.String(); got != "40" {
 		t.Errorf("second amount = %s, want 40 (flipped once)", got)
+	}
+}
+
+// Two cells that AI quotes say which way money goes. A quote that is not in the
+// file says nothing, and neither does one of a column without any sign if the
+// activity of each line gives the direction.
+func TestApplyMappingProposal_SignNeedsEvidence(t *testing.T) {
+	const card = "When,Kind,What,Charged\n2026-12-01,A,Coffee,12.50\n2026-12-02,B,Refund,-40.00\n"
+	const unsigned = "When,Kind,What,Charged\n2026-12-01,A,Coffee,12.50\n2026-12-02,B,Refund,40.00\n"
+	for _, tc := range []struct {
+		name, file, out, in, activity string
+		flip                          bool
+	}{
+		{"money out is positive", card, "12.50", "-40.00", "Kind", true},
+		{"one example", card, "12.50", "", "Kind", true},
+		{"money in is positive too", card, "12.50", "12.50", "", false},
+		{"money out is negative", card, "-40.00", "12.50", "", false},
+		{"not in the file", card, "99.00", "", "", false},
+		{"no example", card, "", "", "", false},
+		{"no sign, but an activity", unsigned, "12.50", "", "Kind", false},
+		{"no sign and only purchases", unsigned, "12.50", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := ApplyMappingProposal([]byte(tc.file), MappingProposal{Date: "When", Amount: "Charged", Description: "What", Activity: tc.activity, MoneyOut: tc.out, MoneyIn: tc.in})
+			if err != nil || s.Result == nil || s.Mapping.FlipSign != tc.flip {
+				t.Errorf("suggestion = %+v, %v, want flip %t", s, err, tc.flip)
+			}
+		})
+	}
+}
+
+// The currency of the money is never guessed. AI names a column of codes or the
+// code that the file states, and the file must not contradict it.
+func TestApplyMappingProposal_Currency(t *testing.T) {
+	const two = "When,What,Net,Money kind,Priced in\n2026-12-01,Coffee,-6.40,SEK,USD\n2026-12-02,Salary,40.00,SEK,EUR\n"
+	const odd = "When,What,Net,Money kind\n2026-12-01,Coffee,-6.40,Kronor\n2026-12-02,Salary,40.00,Kronor\n"
+	for _, tc := range []struct {
+		name, file, column, code string
+		currency                 string
+		missing                  []string
+	}{
+		{"column", two, "Money kind", "", "SEK", nil},
+		{"column that is not codes, with its code", odd, "Money kind", "SEK", "SEK", nil},
+		{"column that is not codes", odd, "Money kind", "", "", []string{FieldCurrency}},
+		{"code against a full column", two, "", "GBP", "", nil},
+		{"nothing", two, "", "", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := ApplyMappingProposal([]byte(tc.file), MappingProposal{Date: "When", Amount: "Net", Description: "What", Currency: tc.column, CurrencyCode: tc.code})
+			if err != nil || !slices.Equal(s.Missing, tc.missing) {
+				t.Fatalf("suggestion = %+v, %v, want missing %v", s, err, tc.missing)
+			}
+			if tc.missing != nil {
+				return
+			}
+			if got := s.Result.Rows[0].Currency; got != tc.currency {
+				t.Errorf("currency = %q, want %q", got, tc.currency)
+			}
+			// Without an answer, the import hears which currencies the file prints.
+			if want := tc.currency == ""; (len(s.Result.Currencies) > 0) != want {
+				t.Errorf("currencies = %v", s.Result.Currencies)
+			}
+		})
 	}
 }
 
@@ -209,8 +270,8 @@ func TestApplyMappingProposal_RejectsPriceAsAmount(t *testing.T) {
 	if s.Mapping.Amount != "" {
 		t.Errorf("amount = %q, want empty", s.Mapping.Amount)
 	}
-	if len(s.Samples) != 2 {
-		t.Errorf("samples = %+v, want 2", s.Samples)
+	if len(s.Samples) != 3 {
+		t.Errorf("samples = %+v, want 3", s.Samples)
 	}
 }
 
@@ -244,48 +305,21 @@ func TestApplyMappingProposal_IgnoresColumnsNotInFile(t *testing.T) {
 	}
 }
 
-func TestApplyMappingProposal_DateFormatMustFitValues(t *testing.T) {
-	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
-		Date: "Trade Dt", DateFormat: "DD/MM/YYYY", Amount: "Net Cash", Description: "Security Description",
-	})
-	if err != nil {
-		t.Fatalf("ApplyMappingProposal: %v", err)
-	}
-	if s.Result != nil || !slices.Contains(s.Missing, FieldDate) {
-		t.Fatalf("result=%v missing=%v, want missing date", s.Result, s.Missing)
-	}
-	if s.Mapping.Date != "" || s.Mapping.DateFormat != "" || s.Mapping.Amount != "Net Cash" {
-		t.Errorf("mapping = %+v", s.Mapping)
-	}
-}
-
-func TestApplyMappingProposal_RequiresNamedDateFormat(t *testing.T) {
-	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
-		Date: "Trade Dt", Amount: "Net Cash", Description: "Security Description", Activity: "Action",
-	})
-	if err != nil {
-		t.Fatalf("ApplyMappingProposal: %v", err)
-	}
-	if s.Result != nil || s.Mapping.Date != "" || s.Mapping.DateFormat != "" || !slices.Contains(s.Missing, FieldDate) {
-		t.Fatalf("date without a clear format was accepted: result=%v mapping=%+v missing=%v", s.Result, s.Mapping, s.Missing)
-	}
-	if s.Mapping.Amount != "Net Cash" {
-		t.Errorf("trusted amount lost: %+v", s.Mapping)
-	}
-}
-
-func TestApplyMappingProposal_RejectsUnknownDateFormat(t *testing.T) {
-	s, err := ApplyMappingProposal([]byte(brokerageActivity), MappingProposal{
-		Date: "Trade Dt", DateFormat: "YYYY-DD-MM", Amount: "Net Cash", Description: "Security Description",
-	})
-	if err != nil {
-		t.Fatalf("ApplyMappingProposal: %v", err)
-	}
-	if s.Result != nil || s.Mapping.Date != "" {
-		t.Fatalf("unknown format accepted: result=%v mapping=%+v", s.Result, s.Mapping)
-	}
-	if !slices.Contains(s.Missing, FieldDate) {
-		t.Errorf("missing = %v, want date", s.Missing)
+// AI sees a few dates and the file has them all. Whatever it says about the order
+// of day and month, the only order that reads every line is used.
+func TestApplyMappingProposal_FileDecidesDateOrder(t *testing.T) {
+	const proven = "Booked,Particulars,Net\n03/04/2026,Coffee,-6.40\n25/12/2026,Salary,2500.00\nEnd of statement,,\n"
+	const open = "Booked,Particulars,Net\n03/04/2026,Coffee,-6.40\n05/06/2026,Salary,2500.00\n"
+	for _, said := range []string{"DD/MM/YYYY", "MM/DD/YYYY", "YYYY-DD-MM", ""} {
+		p := MappingProposal{Date: "Booked", DateFormat: said, Amount: "Net", Description: "Particulars"}
+		s, err := ApplyMappingProposal([]byte(proven), p)
+		if err != nil || s.Result == nil || s.Mapping.DateFormat != "DD/MM/YYYY" || s.Result.Rows[0].Date.Month() != 4 {
+			t.Errorf("%q: suggestion = %+v, %v, want the day first", said, s, err)
+		}
+		s, err = ApplyMappingProposal([]byte(open), p)
+		if err != nil || s.Result != nil || s.Mapping.Date != "" || !slices.Equal(s.Missing, []string{FieldDate}) || s.Mapping.Amount != "Net" {
+			t.Errorf("%q: suggestion = %+v, %v, want a person to choose the date", said, s, err)
+		}
 	}
 }
 
@@ -345,17 +379,21 @@ func TestApplyMappingProposal_BalanceWithGapIsStillNotTheAmount(t *testing.T) {
 	}
 }
 
-// A date column that is empty on most payments does not date them.
-func TestApplyMappingProposal_MostlyEmptyDateColumnNeedsAPerson(t *testing.T) {
-	file := "Booked,Cleared,Particulars,Net\n2026-12-25,2026-12-26,Coffee,-6.40\n2026-12-26,,Salary,2500.00\n2026-12-27,--,Rent,-900.00\n"
-	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
-		Date: "Cleared", DateFormat: "YYYY-MM-DD", Amount: "Net", Description: "Particulars",
-	})
-	if err != nil {
-		t.Fatalf("ApplyMappingProposal: %v", err)
-	}
-	if s.Result != nil || !slices.Contains(s.Missing, FieldDate) {
-		t.Errorf("suggestion = %+v, want manual date", s)
+// A date column that is empty on most payments does not date them. The one that
+// has a date on all of them does. Two such columns are for a person to choose.
+func TestApplyMappingProposal_MostlyEmptyDateColumn(t *testing.T) {
+	p := MappingProposal{Date: "Cleared", DateFormat: "YYYY-MM-DD", Amount: "Net", Description: "Particulars"}
+	for _, tc := range []struct{ file, date string }{
+		{"Booked,Cleared,Particulars,Net\n2026-12-25,2026-12-26,Coffee,-6.40\n2026-12-26,,Salary,2500.00\n2026-12-27,--,Rent,-900.00\n", "Booked"},
+		{"Booked,Cleared,Particulars,Net,Seen\n2026-12-25,2026-12-26,Coffee,-6.40,2026-12-26\n2026-12-26,,Salary,2500.00,2026-12-27\n2026-12-27,--,Rent,-900.00,2026-12-28\n", ""},
+	} {
+		s, err := ApplyMappingProposal([]byte(tc.file), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Mapping.Date != tc.date || (s.Result != nil) != (tc.date != "") {
+			t.Errorf("suggestion = %+v, want date column %q", s, tc.date)
+		}
 	}
 }
 
@@ -369,19 +407,6 @@ func TestApplyMappingProposal_TextColumnIsNotTheAmount(t *testing.T) {
 	}
 	if s.Result != nil || !slices.Contains(s.Missing, FieldAmount) {
 		t.Errorf("suggestion = %+v, want manual amount", s)
-	}
-}
-
-func TestApplyMappingProposal_ClosingNoteDoesNotHideWrongDateOrder(t *testing.T) {
-	file := "Booked,Particulars,Net\n25/12/2026,Coffee,-6.40\n26/12/2026,Salary,2500.00\nEnd of statement,,\n"
-	s, err := ApplyMappingProposal([]byte(file), MappingProposal{
-		Date: "Booked", DateFormat: "MM/DD/YYYY", Amount: "Net", Description: "Particulars",
-	})
-	if err != nil {
-		t.Fatalf("ApplyMappingProposal: %v", err)
-	}
-	if s.Result != nil || s.Mapping.Date != "" || !slices.Contains(s.Missing, FieldDate) {
-		t.Errorf("suggestion = %+v, want manual date", s)
 	}
 }
 
@@ -573,10 +598,10 @@ func TestApplyMappingProposal_BalanceOrder(t *testing.T) {
 			if err != nil || s.Result == nil || s.Mapping.Amount != p.Amount || s.Mapping.Balance != p.Balance {
 				t.Errorf("reconciled flow rejected: %+v, %v", s, err)
 			}
-			p.FlipSign = boolPtr(true)
+			p.MoneyOut, p.MoneyIn = "2000", "-5"
 			s, err = ApplyMappingProposal(file, p)
-			if err != nil || s.Result != nil || s.Mapping.Amount != "" {
-				t.Errorf("wrong sign accepted: %+v, %v", s, err)
+			if err != nil || s.Result == nil || s.Mapping.FlipSign {
+				t.Errorf("wrong examples beat the balance: %+v, %v", s, err)
 			}
 		})
 	}
@@ -612,5 +637,43 @@ func TestApplyMappingProposal_NewestFirstSplit(t *testing.T) {
 	s, err = ApplyMappingProposal([]byte(file), p)
 	if err != nil || s.Result == nil || s.Mapping.Balance != p.Balance || s.Result.Rows[0].Amount.String() != "-1500" {
 		t.Fatalf("reconciled split rejected: %+v, %v", s, err)
+	}
+}
+
+// The rows that AI and the owner see fill every column that has a value
+// somewhere, and rows that repeat what is shown wait for the ones that do not.
+func TestParse_SamplesShowWhatTheFileHas(t *testing.T) {
+	var file strings.Builder
+	file.WriteString("Traded,Settled,Event,Side,Memo\n")
+	for range 20 {
+		file.WriteString("-,2026-12-01,Income,,\n")
+	}
+	file.WriteString("2026-12-02,2026-12-03,Order,IN,First\n2026-12-04,2026-12-05,Order,OUT,\nThis list may be incomplete,,,,\n")
+	_, err := Parse(strings.NewReader(file.String()), ColumnMapping{})
+	var ue *UnmappableError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want UnmappableError", err)
+	}
+	if len(ue.Samples) != sampleRows || !slices.Equal(ue.Samples[0].Values, []string{"2026-12-02", "2026-12-03", "Order", "IN", "First"}) {
+		t.Fatalf("samples = %+v, want the fullest row first", ue.Samples)
+	}
+	var words []string
+	for _, row := range ue.Samples {
+		words = append(words, row.Values...)
+	}
+	if !slices.Contains(words, "OUT") || !slices.Contains(words, "Income") || slices.Contains(words, "This list may be incomplete") {
+		t.Errorf("samples = %+v", ue.Samples)
+	}
+}
+
+// Chosen by AI or a person, a split of money alone cannot be right.
+func TestParseWithActivities_SplitNeedsUnits(t *testing.T) {
+	file := "Date,Activity,Symbol,Quantity,Amount,Description\n2026-12-01,Reorganisation,ABC,,21.68,Example\n2026-12-02,Reorganisation,ABC,3,,Example\n"
+	res, err := ParseWithActivities(strings.NewReader(file), ColumnMapping{}, map[int]string{2: "split", 3: "split"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if money, units := res.Rows[0], res.Rows[1]; !money.ActivityUnresolved || !units.Valid() || units.Activity != ActivitySplit {
+		t.Errorf("rows = %+v", res.Rows)
 	}
 }

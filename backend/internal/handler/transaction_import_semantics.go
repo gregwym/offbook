@@ -7,7 +7,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -70,55 +69,70 @@ func csvUnresolvedLines(ext *ingestion.Extraction, portfolio bool) ([]int, map[i
 	return needed, alike
 }
 
-// csvFileInput builds what AI reads of a file from the resolved column mapping:
-// the transaction fields of every line with a date, also of a note that moves
-// nothing, and each symbol with its name. Account and card identifiers,
-// unrelated columns and a text without a date are never included, although its
-// words can stand in the date column.
+// csvFileInput builds what AI reads of a file: every line with a date, also of a
+// note that moves nothing, with all of its cells, and each symbol with its name.
+// A column that identifies a person or an account is never included, and neither
+// is a text without a date, although its words can stand in the date column.
 func csvFileInput(ext *ingestion.Extraction, needed []int) ai.CSVFile {
-	find := func(name string) int {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return -1
-		}
-		return slices.IndexFunc(ext.Headers, func(header string) bool { return strings.EqualFold(strings.TrimSpace(header), name) })
-	}
 	m := ext.Mapping
-	description := find(m.Description)
-	activity, symbol, quantity := find(m.Activity), find(m.Symbol), find(m.Quantity)
-	amount, debit, credit := find(m.Amount), find(m.Debit), find(m.Credit)
-	file := ai.CSVFile{Needed: needed}
-	read := func(n int, day time.Time, raw []string) ai.CSVRow {
-		at := func(i int) string {
-			if i < 0 || i >= len(raw) {
-				return ""
-			}
-			return strings.TrimSpace(raw[i])
-		}
-		return ai.CSVRow{
-			Line: n, Date: day.Format(time.DateOnly), Description: at(description), Activity: at(activity),
-			Symbol: at(symbol), Quantity: at(quantity), Amount: at(amount), Debit: at(debit), Credit: at(credit),
+	file := ai.CSVFile{Needed: needed, Mapping: map[string]string{}}
+	for meaning, name := range map[string]string{
+		"date": m.Date, "description": m.Description, "activity": m.Activity, "symbol": m.Symbol, "units": m.Quantity,
+		"amount": m.Amount, "money out": m.Debit, "money in": m.Credit, "balance": m.Balance, "currency": m.Currency,
+	} {
+		if name != "" {
+			file.Mapping[meaning] = name
 		}
 	}
+	var lines []ingestion.ParsedRow
 	for _, note := range ext.Notes {
 		if note.Raw != nil {
-			file.Rows = append(file.Rows, read(note.Line, note.Date, note.Raw))
+			lines = append(lines, ingestion.ParsedRow{Line: note.Line, Date: note.Date, Raw: note.Raw})
 		}
 	}
 	for _, row := range ext.Rows {
-		if len(row.Raw) == 0 || row.Date.IsZero() {
-			continue
-		}
-		line := read(row.Line, row.Date, row.Raw)
-		file.Rows = append(file.Rows, line)
-		if !row.Valid() && !row.ActivityUnresolved {
-			continue // it names no security that this import can bring in
-		}
-		if code := strings.ToUpper(line.Symbol); code != "" && !slices.ContainsFunc(file.Securities, func(s ai.CSVSecurity) bool { return s.Symbol == code }) {
-			file.Securities = append(file.Securities, ai.CSVSecurity{Symbol: code, Name: cmp.Or(ext.Names[code], line.Description)})
+		if len(row.Raw) > 0 && !row.Date.IsZero() {
+			lines = append(lines, row)
 		}
 	}
-	slices.SortFunc(file.Rows, func(a, b ai.CSVRow) int { return a.Line - b.Line })
+	slices.SortFunc(lines, func(a, b ingestion.ParsedRow) int { return a.Line - b.Line })
+	cells := make([][]string, len(lines))
+	for i, line := range lines {
+		cells[i] = line.Raw
+	}
+	var kept []int
+	for i, header := range ext.Headers {
+		if !ingestion.SensitiveColumn(header, cells, i) {
+			kept = append(kept, i)
+			file.Columns = append(file.Columns, header)
+		}
+	}
+	at := func(raw []string, name string) string {
+		i := slices.IndexFunc(ext.Headers, func(h string) bool {
+			return name != "" && strings.EqualFold(strings.TrimSpace(h), strings.TrimSpace(name))
+		})
+		if i < 0 || i >= len(raw) {
+			return ""
+		}
+		return strings.TrimSpace(raw[i])
+	}
+	for _, line := range lines {
+		row := ai.CSVRow{Line: line.Line, Cells: make([]string, len(kept))}
+		for to, from := range kept {
+			if from < len(line.Raw) {
+				row.Cells[to] = strings.TrimSpace(line.Raw[from])
+			}
+		}
+		file.Rows = append(file.Rows, row)
+	}
+	for _, row := range ext.Rows {
+		if len(row.Raw) == 0 || row.Date.IsZero() || !row.Valid() && !row.ActivityUnresolved {
+			continue // it names no security that this import can bring in
+		}
+		if code := strings.ToUpper(at(row.Raw, m.Symbol)); code != "" && !slices.ContainsFunc(file.Securities, func(s ai.CSVSecurity) bool { return s.Symbol == code }) {
+			file.Securities = append(file.Securities, ai.CSVSecurity{Symbol: code, Name: cmp.Or(ext.Names[code], at(row.Raw, m.Description))})
+		}
+	}
 	return file
 }
 

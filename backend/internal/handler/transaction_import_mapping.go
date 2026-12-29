@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ const csvFileTimeout = 100 * time.Second
 // mapping when local detection failed on a preview, or left out a column that a
 // file of units needs. Before anything leaves Offbook, the account must still be
 // visible to its owner and the consent is recorded in ingestion_jobs; the
-// outbound request contains only the headings and first two redacted rows. The
+// outbound request contains only the headings and a few redacted rows. The
 // answer is checked against the original CSV by ingestion. Any problem leaves
 // the manual mapper with its samples.
 func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, userID, accountID int64, doc ingestion.Document, ue *ingestion.UnmappableError) (*ingestion.Extraction, error) {
@@ -91,9 +92,24 @@ func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, userID, accountID int6
 	return nil, ue
 }
 
-// completeCSVMapping asks for the columns that a file of units lacks after the
-// familiar headings are matched: what a line did, or its money. Without them a
-// sale would look like a purchase. The columns that were matched stay.
+// moneyInOtherCurrency reports whether a file prints currencies, one of them not
+// the account's, without a word on which is the currency of its money. That money
+// would silently count as the account's.
+func (h *TransactionHandler) moneyInOtherCurrency(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction) (bool, error) {
+	if len(ext.Currencies) == 0 {
+		return false, nil
+	}
+	own, err := h.svc.ImportCurrency(ctx, userID, accountID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(ext.Currencies, func(code string) bool { return !strings.EqualFold(code, own) }), nil
+}
+
+// completeCSVMapping asks for the columns that a file lacks after the familiar
+// headings are matched: what a line of units did, its money, or the currency of
+// that. Without them a sale would look like a purchase. The columns that were
+// matched stay.
 func (h *TransactionHandler) completeCSVMapping(c *gin.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction) (*ingestion.Extraction, error) {
 	unmappable := &ingestion.UnmappableError{Headers: ext.Headers, Samples: ext.Samples}
 	mapped, err := h.mapCSVWithAI(c, userID, accountID, doc, unmappable)

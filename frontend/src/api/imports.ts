@@ -12,7 +12,7 @@ import type {
 
 // ImportUnmappableError is thrown when the backend couldn't auto-detect the
 // required columns (code IMPORT_UNMAPPABLE). It carries the source headers,
-// the unmatched fields and the first two aligned data records so the UI can
+// the unmatched fields and a few aligned data records so the UI can
 // render manual column pickers beside the original values.
 export class ImportUnmappableError extends Error {
   headers: string[]
@@ -168,8 +168,8 @@ export async function importTransactions(
     // set it or aiActivity.
     aiMapping?: boolean
     // aiActivity expands the same Preview consent to explaining uncertain
-    // transaction activities from mapped redacted fields (including rows after
-    // the first two). Old clients omit it, keeping their two-row scope.
+    // transaction activities from the redacted lines of the whole file. Old
+    // clients omit it, keeping their scope of a few rows.
     aiActivity?: boolean
     configVersion?: string
   } = {},
@@ -191,6 +191,8 @@ export async function importTransactions(
   if (opts.mapping?.activity) form.append('activity_col', opts.mapping.activity)
   if (opts.mapping?.symbol) form.append('symbol_col', opts.mapping.symbol)
   if (opts.mapping?.quantity) form.append('quantity_col', opts.mapping.quantity)
+  if (opts.mapping?.currency) form.append('currency_col', opts.mapping.currency)
+  if (opts.mapping?.currency_code) form.append('currency_code', opts.mapping.currency_code)
   if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
   if (opts.aiMapping) {
     form.append('ai_mapping', 'true')

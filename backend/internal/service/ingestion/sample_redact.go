@@ -11,6 +11,7 @@ import (
 const redactedSample = "[redacted]"
 
 var sampleEmailRE = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+var sampleWordRE, digitRE = regexp.MustCompile(`\S+`), regexp.MustCompile(`[0-9]`)
 var sampleIdentifierRE = regexp.MustCompile(`[0-9]([ -]?[0-9]){7,}`)
 
 // RedactCSVSamples prepares the column headings and first sample rows for an
@@ -22,7 +23,7 @@ func RedactCSVSamples(headers []string, rows [][]string) ([]string, [][]string) 
 	keep := make([]int, 0, len(headers))
 	outHeaders := make([]string, 0, len(headers))
 	for i, h := range headers {
-		if sensitiveSampleHeader(h) {
+		if SensitiveColumn(h, rows, i) {
 			continue
 		}
 		keep = append(keep, i)
@@ -40,6 +41,36 @@ func RedactCSVSamples(headers []string, rows [][]string) ([]string, [][]string) 
 		outRows = append(outRows, out)
 	}
 	return outHeaders, outRows
+}
+
+// SensitiveColumn reports whether a column says who someone is instead of what
+// happened. A column of currency codes, such as "Account currency", does not.
+func SensitiveColumn(header string, rows [][]string, col int) bool {
+	if !sensitiveSampleHeader(header) {
+		return false
+	}
+	records := make([]csvRecord, len(rows))
+	for i, row := range rows {
+		records[i].fields = row
+	}
+	codes, _ := currencyCells(records, col)
+	return len(codes) == 0
+}
+
+// RedactOtherValue is RedactSampleValue for a column without a known meaning.
+// There a word or a number with five digits or more, which is no date, price or
+// security number, can be an account or an order, so it is masked too.
+func RedactOtherValue(value string) string {
+	value = redactSampleValue(value)
+	if looksLikeDateValue(value) {
+		return value
+	}
+	return sampleWordRE.ReplaceAllStringFunc(value, func(word string) string {
+		if len(digitRE.FindAllString(word, 5)) < 5 || looksLikeDateValue(word) || looksLikeFormattedMoney(word) || isISIN(word) {
+			return word
+		}
+		return redactedSample
+	})
 }
 
 func normalizeSampleHeader(header string) string {

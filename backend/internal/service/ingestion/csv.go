@@ -31,6 +31,9 @@ const (
 	FieldCredit = "credit"
 	// FieldBalance is the balance after each line. Most exports have none.
 	FieldBalance = "balance"
+	// FieldCurrency is the currency of the money. It is missing only when the
+	// file prints currencies and nothing says which one the money is in.
+	FieldCurrency = "currency"
 )
 
 // ColumnMapping ties logical fields to source-CSV header names (matched
@@ -60,6 +63,11 @@ type ColumnMapping struct {
 	Activity string `json:"activity,omitempty"`
 	Symbol   string `json:"symbol,omitempty"`
 	Quantity string `json:"quantity,omitempty"`
+	// Currency names the column with the ISO code of the money. CurrencyCode is
+	// the one currency of a file whose lines do not print it. Without both, the
+	// money is in the currency of the account.
+	Currency     string `json:"currency,omitempty"`
+	CurrencyCode string `json:"currency_code,omitempty"`
 }
 
 // split reports whether the mapping reads money from Debit/Credit columns.
@@ -78,6 +86,9 @@ func (m ColumnMapping) Completed(with ColumnMapping) ColumnMapping {
 	}
 	m.Activity = cmp.Or(m.Activity, with.Activity)
 	m.Symbol = cmp.Or(m.Symbol, with.Symbol)
+	if m.Currency == "" && m.CurrencyCode == "" {
+		m.Currency, m.CurrencyCode = with.Currency, with.CurrencyCode
+	}
 	return m
 }
 
@@ -215,8 +226,8 @@ func (r ParsedRow) Valid() bool { return r.Err == "" }
 type ParseResult struct {
 	Mapping ColumnMapping `json:"mapping"`
 	Headers []string      `json:"headers"`
-	// Samples are the first two data records aligned to Headers, kept for the
-	// manual column mapper so a preview can be checked against the file.
+	// Samples are a few data records aligned to Headers that show what the file
+	// has, for the manual column mapper and for AI.
 	Samples []SampleRow `json:"samples,omitempty"`
 	Rows    []ParsedRow `json:"rows"`
 	// Notes are the lines that are no transaction, such as the terms printed
@@ -224,6 +235,9 @@ type ParseResult struct {
 	Notes []NoteLine `json:"notes,omitempty"`
 	// Names are what the file calls each symbol, if a column does that.
 	Names map[string]string `json:"names,omitempty"`
+	// Currencies are the codes that the file prints in other columns when no
+	// column and no answer says which currency the money is in.
+	Currencies []string `json:"-"`
 	// Closing is the last balance of the file, if it shows balances.
 	Closing *runningBalance `json:"-"`
 }
@@ -250,7 +264,7 @@ var (
 type UnmappableError struct {
 	Missing []string
 	Headers []string
-	// Samples are the first two data records aligned to Headers.
+	// Samples are a few data records aligned to Headers.
 	Samples []SampleRow
 	// Suggestion is the trusted part of an AI mapping proposal, when one was
 	// tried; AIStatus says how that attempt ended.
@@ -320,19 +334,46 @@ func readTable(r io.Reader) (*statementTable, error) {
 	return &statementTable{header: header, records: records, headless: headless}, nil
 }
 
-// samples returns the first two data records in their original column
-// positions. Empty cells keep their place; malformed records are skipped.
+// sampleRows is how many records show what a file has. The first two are for
+// the owner, all of them for AI.
+const sampleRows = 8
+
+// samples returns the records that together show the most of the file, the best
+// one first: those that fill columns that the ones before leave empty, then those
+// with words that are new. A text without a date is no example of a transaction,
+// so it is left out if any record has a date. Cells keep their column positions.
 func (t *statementTable) samples() []SampleRow {
+	usable := slices.DeleteFunc(slices.Clone(t.records), func(r csvRecord) bool { return r.err != nil })
+	dated := slices.DeleteFunc(slices.Clone(usable), func(r csvRecord) bool { return !slices.ContainsFunc(r.fields, looksLikeDateValue) })
+	if len(dated) > 0 {
+		usable = dated
+	}
 	var out []SampleRow
-	for _, record := range t.records {
-		if len(out) == 2 {
-			break
+	filled, words := map[int]bool{}, map[string]bool{}
+	for len(out) < sampleRows && len(usable) > 0 {
+		best, most := 0, -1
+		for at, r := range usable {
+			score := 0
+			for i := range t.header {
+				switch cell := field(r.fields, i); {
+				case cell == "":
+				case !filled[i]:
+					score += len(t.header)
+				case !strings.ContainsAny(cell, "0123456789") && !words[cell]:
+					score++
+				}
+			}
+			if score > most {
+				best, most = at, score
+			}
 		}
-		if record.err != nil {
-			continue
-		}
+		record := usable[best]
+		usable = slices.Delete(usable, best, best+1)
 		values := make([]string, len(t.header))
 		for i := range values {
+			if cell := field(record.fields, i); cell != "" {
+				filled[i], words[cell] = true, true
+			}
 			if i < len(record.fields) {
 				values[i] = strings.TrimSpace(record.fields[i])
 			}
@@ -390,7 +431,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		row.Raw = rec
 		row.Confidence = 1
 		row.Reference = field(rec, idx.reference)
-		row.Currency = strings.ToUpper(cmp.Or(field(rec, idx.currency), idx.printedCurrency(rec)))
+		row.Currency = strings.ToUpper(cmp.Or(field(rec, idx.currency), idx.printedCurrency(rec), mapping.CurrencyCode))
 		activity := field(rec, idx.activity)
 		row.Stated = strings.TrimSpace(activity)
 		chosen, overridden := activities[record.line]
@@ -413,6 +454,10 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, cash, field(rec, idx.description))
 			if trade && !row.Date.IsZero() {
 				row.Err = "The units times the price are the money, so this is a trade and not a fee. Choose Buy or Sell"
+				row.ActivityUnresolved = true
+			}
+			if overridden && row.Valid() && row.Activity == ActivitySplit && row.Symbol == "" {
+				row.Err = "This line moves money, and a split only changes units. Choose what the money was for"
 				row.ActivityUnresolved = true
 			}
 			if !directed && row.Valid() {
@@ -456,6 +501,16 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		}
 	}
 	res.Names = securityNames(res.Rows, idx.symbol, free)
+	if idx.currency < 0 && mapping.CurrencyCode == "" && slices.ContainsFunc(res.Rows, func(r ParsedRow) bool { return !r.Date.IsZero() && r.Currency == "" }) {
+		for _, i := range free {
+			codes, _ := currencyCells(records, i)
+			for _, code := range codes {
+				if !slices.Contains(res.Currencies, code) {
+					res.Currencies = append(res.Currencies, code)
+				}
+			}
+		}
+	}
 	res.Closing = readRunningBalance(res.Rows, idx.balance, free)
 	if res.Closing == nil {
 		res.Mapping.Balance = ""
@@ -668,6 +723,27 @@ func (f fieldIndex) printsNumber(rec []string) bool {
 	})
 }
 
+// currencyCells returns the currency codes that a column prints. It has none if
+// any cell says something else. full tells that every line has one.
+func currencyCells(records []csvRecord, col int) (codes []string, full bool) {
+	full = true
+	for _, r := range records {
+		cell := field(r.fields, col)
+		if cell == "" {
+			full = false
+			continue
+		}
+		code := currencyCode(cell)
+		if code == "" {
+			return nil, false
+		}
+		if !slices.Contains(codes, code) {
+			codes = append(codes, code)
+		}
+	}
+	return codes, full
+}
+
 func currencyColumn(header []string) int {
 	return slices.IndexFunc(header, func(h string) bool {
 		return slices.Contains([]string{"currency", "currency code", "iso_currency_code"}, strings.ToLower(strings.TrimSpace(h)))
@@ -727,7 +803,13 @@ func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (
 	idx.kind = column("asset kind", "asset_kind")
 	out.Symbol, idx.symbol = pick(requested.Symbol, "asset", "symbol", "ticker")
 	out.Quantity, idx.units = pick(requested.Quantity, "quantity", "units", "shares")
-	idx.currency = currencyColumn(header)
+	if idx.currency = -1; requested.Currency != "" {
+		out.Currency, idx.currency = pick(requested.Currency)
+	} else if out.CurrencyCode = currencyCode(requested.CurrencyCode); out.CurrencyCode == "" {
+		if idx.currency = currencyColumn(header); idx.currency >= 0 {
+			out.Currency = header[idx.currency]
+		}
+	}
 	idx.reference = column("transaction id", "transaction_id", "reference")
 	var missing []string
 
@@ -782,6 +864,9 @@ func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (
 		missing = append(missing, FieldBalance)
 	}
 
+	if requested.Currency != "" && idx.currency < 0 {
+		missing = append(missing, FieldCurrency)
+	}
 	if len(missing) > 0 {
 		return out, idx, &UnmappableError{Missing: missing, Headers: header}
 	}
