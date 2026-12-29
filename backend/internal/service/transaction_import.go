@@ -81,7 +81,7 @@ type ImportRowResult struct {
 	SourceText    string    `json:"source_text,omitempty"`
 	SourceLocator string    `json:"source_locator,omitempty"`
 	MemoLines     []string  `json:"memo_lines,omitempty"`
-	// CardCredit is set for new money in on a card or loan.
+	// CardCredit is set for new money in on a credit card.
 	CardCredit *CardCreditInfo `json:"card_credit,omitempty"`
 }
 

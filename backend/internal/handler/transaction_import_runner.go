@@ -31,6 +31,9 @@ func (h *TransactionHandler) runImport(target *service.ResolvedProvider, userID,
 	ctx, cancel := context.WithTimeout(context.Background(), extractionTime)
 	defer cancel()
 
+	doc.LocalLog = func(step, kind string) {
+		log.Printf("import: job %d local pdf step=%s error=%s", jobID, step, kind)
+	}
 	if err := doc.Prepare(target != nil && ai.ExtractionUsesPageImages(target)); err != nil {
 		code, msg := localFileFailure(err)
 		h.failJob(userID, jobID, code, msg, "not_sent")

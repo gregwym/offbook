@@ -194,7 +194,7 @@ export type OpeningChange = Revision & {
   proposed: string
 }
 
-// CardCreditInfo explains new money in on a card or loan. It counts as nothing
+// CardCreditInfo explains new money in on a credit card. It counts as nothing
 // until it has a category. RowKey names the row in a request that chooses one.
 export type CardCreditInfo = {
   row_key: string

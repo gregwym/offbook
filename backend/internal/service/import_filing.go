@@ -12,7 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// CardCreditInfo explains new money in on a card or loan. It can be a
+// CardCreditInfo explains new money in on a credit card. It can be a
 // repayment, a refund or a reward, so it counts as nothing until it has a
 // category. RowKey names the row in a request that chooses one.
 type CardCreditInfo struct {
@@ -60,6 +60,13 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			continue
 		}
 		if model.IsLiabilityAccountType(a.AccountType) && l.row.Symbol == "" && l.row.Amount.IsPositive() {
+			if a.AccountType == "loan" {
+				// Money in on a loan reduces the principal owed: it is a transfer,
+				// not income, and the owner is not asked for a category. The
+				// owner's rules still go first inside File.
+				filer.File(&l.tx, loanPaymentCategory)
+				continue
+			}
 			filer.File(&l.tx, repository.BankCategory{})
 			credits[cardCreditRowKey(l.row)] = l
 			continue
