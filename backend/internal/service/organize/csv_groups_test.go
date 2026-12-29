@@ -11,6 +11,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // names answers naming requests by a part of the bank's text.
@@ -321,8 +322,7 @@ func TestOneNameAcrossAccountsAndImports(t *testing.T) {
 	w.names(map[string]string{"FABRIKAM": "Fabrikam rent payment", "CONTOSO": "Contoso"})
 	load := func(account int64, desc, amount string) *model.Transaction {
 		t.Helper()
-		res, err := worldTxService(w).ImportStatement(t.Context(), w.user, account,
-			extractCSV(t, "Date,Description,Amount\n2026-06-15,"+desc+","+amount+"\n"), true)
+		res, err := statementfile.Rows(t.Context(), worldTxService(w), service.ImportReview{}, w.user, account, extractCSV(t, "Date,Description,Amount\n2026-06-15,"+desc+","+amount+"\n"), true)
 		if err != nil || res.InsertedCount != 1 {
 			t.Fatalf("import: %+v, %v", res, err)
 		}

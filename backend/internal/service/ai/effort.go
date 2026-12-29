@@ -1,33 +1,16 @@
 package ai
 
-import (
-	"encoding/json"
+import "github.com/gregwym/offbook/backend/internal/service/categorization"
 
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
-)
-
-// ollamaThinkValue preserves Ollama's /api/chat and /api/show ability to use
-// either JSON booleans or named strings for "think". Model default is a nil
-// pointer, so the field is omitted entirely.
-type ollamaThinkValue struct {
-	value any
-}
-
-func (v ollamaThinkValue) MarshalJSON() ([]byte, error) {
-	return json.Marshal(v.value)
-}
-
-func newOllamaThinkValue(effort string) *ollamaThinkValue {
+// ollamaThink is what /api/chat takes for a depth: a boolean or a named level.
+func ollamaThink(effort string) any {
 	switch effort {
-	case "":
-		return nil
 	case categorization.OllamaThinkTrue:
-		return &ollamaThinkValue{value: true}
+		return true
 	case categorization.OllamaThinkFalse:
-		return &ollamaThinkValue{value: false}
-	default:
-		return &ollamaThinkValue{value: effort}
+		return false
 	}
+	return effort
 }
 
 // claudeThinkingFor pairs a depth with the thinking mode Claude expects.

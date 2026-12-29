@@ -13,6 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func stmtExtraction(closing string) *ingestion.Extraction {
@@ -67,7 +68,7 @@ func TestUndoImport_TakesTheAdjustmentAlong(t *testing.T) {
 	}
 	doc := csvDoc("may.pdf", "statement-bytes")
 
-	res, err := svc.ImportDocument(ctx, userID, accountID, doc, stmtExtraction("900.00"), true)
+	res, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, doc, stmtExtraction("900.00"), true, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -126,7 +127,7 @@ func TestUndoImport_RevertsStatementPositions(t *testing.T) {
 	t.Cleanup(func() { g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}) })
 	t.Cleanup(func() { g.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{}) })
 
-	res, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("b.pdf", "brokerage-bytes"), brokerageExtraction(symbol, "12.5", "1100.00"), true)
+	res, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("b.pdf", "brokerage-bytes"), brokerageExtraction(symbol, "12.5", "1100.00"), true, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -176,7 +177,7 @@ func TestUndoImport_AnyOrder(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	res1, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("may.pdf", "may-bytes"), stmtExtraction("900.00"), true)
+	res1, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("may.pdf", "may-bytes"), stmtExtraction("900.00"), true, nil)
 	if err != nil {
 		t.Fatalf("import 1: %v", err)
 	}
@@ -187,7 +188,7 @@ func TestUndoImport_AnyOrder(t *testing.T) {
 		ClosingBalance:   &bal,
 		ClosingBalanceAt: &at,
 	}
-	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("jun.pdf", "jun-bytes"), ex2, true); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("jun.pdf", "jun-bytes"), ex2, true, nil); err != nil {
 		t.Fatalf("import 2: %v", err)
 	}
 	txRepo := repository.NewTransactionRepository(g)

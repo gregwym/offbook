@@ -4,6 +4,7 @@ import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { readAgain } from '../fixtures/importFile.mjs'
 import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // A CSV trade whose symbol Offbook does not know yet stays visible in the
@@ -79,6 +80,7 @@ test('a new trade symbol asks for its asset type once and saves both trades', as
   await openImport(page, 'Type Checking')
   await chooseStatement(page, 'activity.csv', csv)
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await readAgain(page)
   await expect(dialog.getByText('2 in your ledger already', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('region', { name: 'Asset type for new symbols' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Import 0 new' })).toBeDisabled()

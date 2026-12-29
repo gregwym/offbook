@@ -23,6 +23,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 type csvLedgerFields struct {
@@ -94,7 +95,7 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 		"2026-05-03,INTEREST PAID FROM 01/01/2026 TO 01/31/2026,1.25\n" +
 		"2026-05-04,CARD TRANSFER 555000001,-40.00\n" +
 		"2026-05-04,CARD TRANSFER 555000002,40.00\n"
-	first, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("may.csv", csv), mustExtract(t, csv), true)
+	first, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("may.csv", csv), mustExtract(t, csv), true, nil)
 	if err != nil || first.JobID == nil || first.InsertedCount != 5 {
 		t.Fatalf("import: %+v, %v", first, err)
 	}
@@ -254,7 +255,7 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 	}
 
 	// Dedup: importing the same file again changes nothing.
-	again, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("may.csv", csv), mustExtract(t, csv), true)
+	again, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("may.csv", csv), mustExtract(t, csv), true, nil)
 	if err != nil || again.InsertedCount != 0 || again.DuplicateCount != 5 {
 		t.Fatalf("reimport duplicate: %+v, %v", again, err)
 	}
@@ -275,7 +276,7 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 	if err := g.Model(&model.Transaction{}).Where("user_id = ? AND source = 'csv' AND deleted_at IS NULL", userID).Count(&csvLive).Error; err != nil || csvLive != 1 {
 		t.Fatalf("only the older historical CSV row should remain: %d %v", csvLive, err)
 	}
-	reimport, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("may.csv", csv), mustExtract(t, csv), true)
+	reimport, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("may.csv", csv), mustExtract(t, csv), true, nil)
 	if err != nil || reimport.InsertedCount != 5 || reimport.JobID == nil {
 		t.Fatalf("reimport after undo: %+v, %v", reimport, err)
 	}

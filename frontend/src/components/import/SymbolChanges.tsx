@@ -4,8 +4,6 @@ import { inputClass } from '../fieldStyles'
 type Props = {
   result: ImportResult
   review: ImportReview
-  // The pairs that AI read. A later preview does not list them again.
-  pairs: SymbolRename[]
   busy: boolean
   revise: (review: ImportReview) => void
 }
@@ -18,10 +16,8 @@ const other = (pair: SymbolRename, symbol: string) => (pair.symbol === symbol ? 
 // SymbolChanges is about the symbols of a CSV. It shows which of them are one
 // security, and asks about each one that the file sells below zero. A symbol
 // that stands for itself in review.symbols is a security of its own.
-export function SymbolChanges({ result, review, pairs, busy, revise }: Props) {
-  const merged = result.renames?.filter((r) => r.merged) ?? []
-  const known = new Map([...(result.renames ?? []), ...pairs].map((r) => [r.symbol, r]))
-  const renames = [...known.values()]
+export function SymbolChanges({ result, review, busy, revise }: Props) {
+  const renames = result.renames ?? []
   const oversold = result.oversold ?? []
   if (!renames.length && !oversold.length) return null
   const stand = (symbol: string, to: string) => revise({ ...review, symbols: { ...review.symbols, [symbol]: to } })
@@ -59,14 +55,13 @@ export function SymbolChanges({ result, review, pairs, busy, revise }: Props) {
         <h3 className="font-medium text-ink">Renamed securities</h3>
         <ul className="space-y-1.5">
           {renames.map((r) => {
-            const together = merged.some((m) => m.symbol === r.symbol)
-            const byAI = pairs.some((p) => p.symbol === r.symbol)
+            const together = r.merged
             return (
               <li key={r.symbol} className="wrap-anywhere">
                 {r.old && r.now
                   ? <><strong className="text-ink">{r.old}</strong> {together ? 'is now' : 'may now be'} <strong className="text-ink">{r.now}</strong></>
                   : <><strong className="text-ink">{r.symbol}</strong> is the same security as <strong className="text-ink">{r.to}</strong></>}
-                {byAI && ' · read by AI'}
+                {r.from_ai && ' · read by AI'}
                 {' · '}{together ? `saved as ${r.to}` : 'saved as two securities'}
                 {' · '}
                 <button type="button" className="link" disabled={busy} aria-label={together ? `Keep ${r.symbol} and ${r.to} apart` : `${r.symbol} and ${r.to} are one security`}

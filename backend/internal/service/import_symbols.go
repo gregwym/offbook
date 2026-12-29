@@ -16,9 +16,6 @@ import (
 // bought under another, and the two are one asset. Only the names tell that, so
 // AI reads them; the numbers decide whether to follow it (ADR 0032).
 
-// SameSecurity is a security that a file prints under two symbols.
-type SameSecurity struct{ Old, Now string }
-
 // SymbolRename is a symbol of a file whose lines go to another symbol.
 type SymbolRename struct {
 	Symbol string `json:"symbol"`
@@ -134,64 +131,62 @@ func (b accountBook) oversold(moved []AssetMove, lines []importLine, choices map
 	return out
 }
 
-// PreviewSymbols previews a file with what AI read about its securities. Two
-// symbols become one only if none ends below zero together, and either one of
-// them would alone or trades that the ledger has under the other symbol are
-// found; other pairs are listed for the owner. A type is used only for
-// a symbol that nothing else settles.
-func (s *TransactionService) PreviewSymbols(ctx context.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction, categories map[string]int64, kinds map[string]string, same []SameSecurity) (*ImportResult, error) {
+// previewSymbols previews a file with what AI read about its securities, and
+// returns the review that says so. Two symbols become one only if none ends below
+// zero together, and either one of them would alone or trades that the ledger has
+// under the other symbol are found; other pairs are listed for the owner. A type
+// is used only for a symbol that nothing else settles.
+func (s *TransactionService) previewSymbols(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, categories map[string]int64, kinds map[string]string, same []ingestion.SameSecurity) (*ImportResult, ImportReview, error) {
 	review := s.review
 	look := func(r ImportReview) (*ImportResult, error) {
-		return s.Reviewing(r).ImportDocumentWithChoices(ctx, userID, accountID, doc, ext, false, categories)
+		return s.Reviewing(r).importStatement(ctx, userID, accountID, ext, false, nil, categories)
 	}
 	res, err := look(review)
 	if err != nil {
-		return nil, err
+		return nil, review, err
 	}
 	below := func(r *ImportResult, symbols ...string) bool {
 		return slices.ContainsFunc(r.Oversold, func(o Oversold) bool { return slices.Contains(symbols, o.Symbol) })
 	}
-	b, err := readBook(ctx, s.db, userID, accountID, false)
-	if err != nil {
-		return nil, err
-	}
 	var pairs []SymbolRename
-	for _, p := range same {
-		m, ok := b.merge(p.Old, p.Now)
-		if _, chosen := review.Symbols[m.Symbol]; !ok || chosen {
-			continue
-		}
-		m.FromAI, m.Merged = true, false
-		next := review
-		next.Symbols = maps.Clone(review.Symbols)
-		if next.Symbols == nil {
-			next.Symbols = map[string]string{}
-		}
-		next.Symbols[m.Symbol] = m.To
-		together, err := look(next)
+	if len(same) > 0 {
+		b, err := readBook(ctx, s.db, userID, accountID, false)
 		if err != nil {
-			return nil, err
+			return nil, review, err
 		}
-		if !below(together, m.Symbol, m.To) && (below(res, m.Symbol, m.To) || together.DuplicateCount > res.DuplicateCount) {
-			review, res, m.Merged = next, together, true
+		for _, p := range same {
+			m, ok := b.merge(p.Old, p.Now)
+			if !ok {
+				continue
+			}
+			m.FromAI, m.Merged = true, false
+			if to, chosen := review.Symbols[m.Symbol]; chosen {
+				m.Merged = to == m.To
+				pairs = append(pairs, m)
+				continue
+			}
+			next := review
+			next.Symbols = with(review.Symbols, m.Symbol, m.To)
+			together, err := look(next)
+			if err != nil {
+				return nil, review, err
+			}
+			if !below(together, m.Symbol, m.To) && (below(res, m.Symbol, m.To) || together.DuplicateCount > res.DuplicateCount) {
+				review, res, m.Merged = next, together, true
+			}
+			pairs = append(pairs, m)
 		}
-		pairs = append(pairs, m)
 	}
 	fromAI := map[string]bool{}
 	for _, t := range res.AssetTypes {
 		if kind := assetKindChoice(kinds, t.Symbol); t.Kind == "" && kind != "" {
-			if len(fromAI) == 0 {
-				review.AssetKinds = maps.Clone(review.AssetKinds)
-				if review.AssetKinds == nil {
-					review.AssetKinds = map[string]string{}
-				}
-			}
-			review.AssetKinds[t.Symbol], fromAI[t.Symbol] = kind, true
+			review.AssetKinds = with(review.AssetKinds, t.Symbol, kind)
+			fromAI[t.Symbol] = true
 		}
 	}
 	if len(fromAI) > 0 {
 		if res, err = look(review); err != nil {
-			return nil, err
+			return nil, review, err
 		}
 	}
 	for i := range res.AssetTypes {
@@ -201,5 +196,13 @@ func (s *TransactionService) PreviewSymbols(ctx context.Context, userID, account
 		return slices.ContainsFunc(pairs, func(p SymbolRename) bool { return p.Symbol == r.Symbol })
 	})
 	res.Renames = append(res.Renames, pairs...)
-	return res, nil
+	return res, review, nil
+}
+
+// with is a copy of m that also has the value of key.
+func with[K comparable, V any](m map[K]V, key K, value V) map[K]V {
+	out := make(map[K]V, len(m)+1)
+	maps.Copy(out, m)
+	out[key] = value
+	return out
 }

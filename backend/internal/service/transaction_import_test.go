@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // newImportSvc builds a TransactionService plus an account whose primary quote
@@ -74,7 +75,7 @@ func TestImportStatement_PreviewWritesNothing(t *testing.T) {
 	ctx := context.Background()
 	csv := "Date,Description,Amount\n2026-05-15,Coffee,-4.50\n2026-05-16,Paycheck,2000.00\n"
 
-	res, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), false)
+	res, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), false)
 	if err != nil {
 		t.Fatalf("ImportStatement preview: %v", err)
 	}
@@ -114,7 +115,7 @@ func TestImportStatement_CommitThenReimportIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	csv := "Date,Description,Amount\n2026-05-15,Coffee,-4.50\n2026-05-16,Paycheck,2000.00\n"
 
-	first, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), true)
+	first, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), true)
 	if err != nil {
 		t.Fatalf("first commit: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestImportStatement_CommitThenReimportIsIdempotent(t *testing.T) {
 
 	// Re-import the identical file: every row should now be a duplicate and
 	// nothing new is written.
-	second, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), true)
+	second, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), true)
 	if err != nil {
 		t.Fatalf("second commit: %v", err)
 	}
@@ -166,7 +167,7 @@ func TestImportStatement_KnownNameKeepsItsEntry(t *testing.T) {
 		for _, name := range tc.lines {
 			csv += "2026-05-15," + name + ",-4.50\n"
 		}
-		res, err := svc.ImportStatement(t.Context(), userID, accountID, mustExtract(t, csv), true)
+		res, err := statementfile.Rows(t.Context(), svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +188,7 @@ func TestImportStatement_IdenticalRowsInFileBothSurvive(t *testing.T) {
 	// import.
 	csv := "Date,Description,Amount\n2026-05-15,Coffee,-4.50\n2026-05-15,Coffee,-4.50\n"
 
-	res, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), true)
+	res, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), true)
 	if err != nil {
 		t.Fatalf("ImportStatement: %v", err)
 	}
@@ -199,7 +200,7 @@ func TestImportStatement_IdenticalRowsInFileBothSurvive(t *testing.T) {
 	}
 
 	// And re-importing that same two-line file stays idempotent.
-	again, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), true)
+	again, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), true)
 	if err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
@@ -213,7 +214,7 @@ func TestImportStatement_ErrorRowsSkipped(t *testing.T) {
 	ctx := context.Background()
 	csv := "Date,Description,Amount\nnot-a-date,Bad,-1.00\n2026-05-16,Good,-2.00\n"
 
-	res, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), true)
+	res, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), true)
 	if err != nil {
 		t.Fatalf("ImportStatement: %v", err)
 	}
@@ -232,7 +233,7 @@ func TestImportStatement_RejectsForeignAccount(t *testing.T) {
 
 	// A different user importing into the first user's account must be rejected.
 	otherUser := int64(-1) // no such user owns accountID
-	_, err := svc.ImportStatement(ctx, otherUser, accountID, mustExtract(t, csv), true)
+	_, err := statementfile.Rows(ctx, svc, service.ImportReview{}, otherUser, accountID, mustExtract(t, csv), true)
 	if err == nil {
 		t.Fatal("expected error importing into a non-owned account, got nil")
 	}

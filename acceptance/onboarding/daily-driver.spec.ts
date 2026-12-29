@@ -5,6 +5,7 @@ import { expectNoClipping } from '../fixtures/layout.mjs'
 import { categoryTrigger, chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 import { closeTx, txAction } from '../fixtures/transactionRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // Daily Driver gate 1 as ONE journey (#623): a brand-new user goes from an
 // empty book to a trusted month using only the UI — add an account, import a
@@ -19,6 +20,8 @@ const PAYROLL = 'Daily Payroll'
 const SUPERSTORE = 'Daily Superstore'
 const FUEL = 'Daily Fuel Stop'
 const GROCER = 'Daily Grocer'
+
+withoutAI(test)
 
 test.describe('daily driver journey', () => {
   test('empty book → import → categorize/split → spending → budget → net worth', async ({ page }, testInfo) => {
@@ -61,7 +64,7 @@ test.describe('daily driver journey', () => {
     const dialog = page.getByRole('dialog', { name: 'Import transactions' })
     await expect(dialog).toBeVisible()
     await dialog.locator('input[type=file]').setInputFiles({ name: 'month.csv', mimeType: 'text/csv', buffer: Buffer.from(statement) })
-    await dialog.getByRole('button', { name: 'Preview' }).click()
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
     // The typed balance already counts these rows, so they move the opening.
     await expect(dialog.getByText('4 new', { exact: true })).toBeVisible()
     await expect(dialog).toContainText('Account balance$4,301.20 (unchanged)')

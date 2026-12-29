@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -23,10 +25,87 @@ var (
 	ErrImportAccountHidden      = errors.New("the account was hidden while its file was read")
 )
 
+// opened is a staged import as this request reviews it: the service that saves
+// it, what the file says and what importing that would do.
+type opened struct {
+	svc     *TransactionService
+	ext     *ingestion.Extraction
+	preview *ImportResult
+}
+
+// open reads what a job has staged. choices are this request's per-row
+// categories; they are never stored with the job.
+func (s *TransactionService) open(ctx context.Context, job *model.IngestionJob, choices map[string]int64) (*opened, error) {
+	scoped := *s
+	if job.ContentHash != nil {
+		scoped.documentHash = *job.ContentHash
+	}
+	var ext ingestion.Extraction
+	if err := json.Unmarshal(job.Extraction, &ext); err != nil {
+		return nil, fmt.Errorf("rehydrate staged extraction: %w", err)
+	}
+	o := &opened{svc: &scoped, ext: &ext}
+	var err error
+	if ext.CSV != nil {
+		o, err = scoped.openCSV(ctx, job.UserID, *job.AccountID, ext.CSV, choices)
+	} else {
+		o.preview, err = scoped.importStatement(ctx, job.UserID, *job.AccountID, &ext, false, nil, choices)
+	}
+	if err != nil {
+		return nil, err
+	}
+	reconcile(o.preview, o.ext)
+	o.preview.JobID = &job.ID
+	return o, nil
+}
+
+// PreviewCSV shows what importing a CSV would do, and what its lines say.
+func (s *TransactionService) PreviewCSV(ctx context.Context, userID, accountID int64, src *ingestion.CSVSource) (*ImportResult, *ingestion.Extraction, error) {
+	scoped := *s
+	scoped.documentHash = contentHash(src.Data)
+	o, err := scoped.openCSV(ctx, userID, accountID, src, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return o.preview, o.ext, nil
+}
+
+// openCSV reads the original values again with what AI and the owner say about
+// them. The owner's word goes first.
+func (s *TransactionService) openCSV(ctx context.Context, userID, accountID int64, src *ingestion.CSVSource, choices map[string]int64) (*opened, error) {
+	if src.Open != nil {
+		return nil, ErrImportJobNotPending
+	}
+	review := s.review
+	mapping := src.Mapping
+	if mapping.HasColumns() {
+		mapping.FlipSign = mapping.FlipSign != review.FlipSigns
+	}
+	owners := review.Activities
+	review.Activities = maps.Clone(src.Activities)
+	for line, activity := range owners {
+		review.Activities = with(review.Activities, line, activity)
+	}
+	ext, err := ingestion.CSVExtractor{}.Extract(ctx, ingestion.Document{Data: src.Data, ChosenAt: src.ChosenAt, CSVMapping: mapping, CSVActivities: review.Activities})
+	if err != nil {
+		return nil, err
+	}
+	res, review, err := s.Reviewing(review).previewSymbols(ctx, userID, accountID, ext, choices, src.Kinds, src.Same)
+	if err != nil {
+		return nil, err
+	}
+	for i, row := range res.Rows {
+		_, chosen := owners[row.Line]
+		_, read := src.Activities[row.Line]
+		res.Rows[i].ActivityFromAI = read && !chosen && row.Status != ImportError && row.Status != ImportReport
+	}
+	res.AIFailed, res.AIFailure = src.AIFailed, src.AIFailure
+	return &opened{svc: s.Reviewing(review), ext: ext, preview: res}, nil
+}
+
 // CommitJob applies the rows staged by an extraction. It re-validates and
-// dedups exactly like any import, inserts the new rows, and marks the job
-// completed without a second extractor call. choices are this request's
-// per-row categories; they are never stored with the job.
+// dedups, inserts the new rows, and marks the job completed without a second
+// extractor call.
 func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64, choices map[string]int64) (*ImportResult, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
@@ -44,6 +123,17 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	if job.AccountID == nil {
 		return nil, fmt.Errorf("staged job %d has no account", jobID)
 	}
+	// The commit applies exactly the preview the owner saw.
+	if !s.review.Preview && s.review.Version == "" {
+		return nil, ErrDifferenceChanged
+	}
+	o, err := s.open(ctx, job, choices)
+	if err != nil {
+		return nil, err
+	}
+	if s.review.Preview {
+		return o.preview, nil
+	}
 
 	// The claim, every ledger/position/observation write and the job's
 	// "completed" mark share one DB transaction (#651): a commit that fails at
@@ -53,31 +143,9 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	// Claiming first (#649) makes a concurrent commit of the same job block on
 	// the row lock and then see it no longer "extracted", so it is refused
 	// instead of re-running the import and overwriting the audit row.
-	scoped := *s
-	if job.ContentHash != nil {
-		scoped.documentHash = *job.ContentHash
-	}
-	s = &scoped
-	if s.review.Preview {
-		var ext ingestion.Extraction
-		if err := json.Unmarshal(job.Extraction, &ext); err != nil {
-			return nil, err
-		}
-		r, err := s.importStatement(ctx, userID, *job.AccountID, &ext, false, nil, choices)
-		if err != nil {
-			return nil, err
-		}
-		reconcile(r, &ext)
-		r.JobID = &jobID
-		return r, nil
-	}
-	// The commit applies exactly the preview the owner saw.
-	if s.review.Version == "" {
-		return nil, ErrDifferenceChanged
-	}
 	var res *ImportResult
 	claimed := false
-	err = s.inTx(ctx, func(ts *TransactionService) error {
+	err = o.svc.inTx(ctx, func(ts *TransactionService) error {
 		if err := lockBook(ts.db, userID); err != nil {
 			return err
 		}
@@ -91,20 +159,19 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 		claimed = true
 		job.Status = "processing"
 
-		var ext ingestion.Extraction
-		if err := json.Unmarshal(job.Extraction, &ext); err != nil {
-			return fmt.Errorf("rehydrate staged extraction: %w", err)
-		}
-		r, err := ts.importStatement(ctx, userID, *job.AccountID, &ext, true, &jobID, choices)
+		r, err := ts.importStatement(ctx, userID, *job.AccountID, o.ext, true, &jobID, choices)
 		if err != nil {
 			return err
 		}
 		// Carry statement-total reconciliation onto the commit result and the
-		// audit row; ImportStatement alone doesn't compute it.
-		reconcile(r, &ext)
+		// audit row; importStatement alone doesn't compute it.
+		reconcile(r, o.ext)
 
 		now := time.Now()
 		job.Status = "completed"
+		if job.Source == "csv" {
+			job.Extraction = nil // the file is needed no longer
+		}
 		applyResultToJob(job, r)
 		job.CompletedAt = &now
 		if err := ts.jobRepo.Update(ctx, job); err != nil {
@@ -131,8 +198,8 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 // reconcile compares the signed sum of valid (importable) rows to statement
 // evidence and records the result on the preview for the UI. Structured AI
 // statements use their signed opening/closing, breakdown, counts and running
-// balances; arbitrary absolute totals never count as a match. Legacy
-// non-structured imports (CSV and older jobs) keep the existing behaviour.
+// balances; arbitrary absolute totals never count as a match. A CSV has only
+// absolute totals.
 func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 	net := ingestion.CashMovement(ext.Rows).Net
 	res.RowSum = net.String()

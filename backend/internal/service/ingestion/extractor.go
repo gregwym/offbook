@@ -31,6 +31,9 @@ type Document struct {
 	Filename string
 	MIME     string
 	Data     []byte
+	// ChosenAt is when the owner chose the file. A list of holdings without a
+	// date of its own is of that day.
+	ChosenAt time.Time
 	// CSVMapping is an optional per-import column override, honored only by the
 	// CSV extractor (columns are auto-detected when it is zero). Other
 	// extractors ignore it.
@@ -41,14 +44,13 @@ type Document struct {
 	CSVActivities map[int]string
 	// Prepared local facts (#960): set only for the duration of one extraction
 	// request. They come from bundled poppler tools, never from the model.
-	PDF           *PDFAnalysis
-	PageImages    [][]byte
-	Method        string // native_pdf | page_images | photo
-	TargetHost    string
-	Model         string
-	Effort        string
-	TargetVersion string
-	// Progress, when set, hears how many pages of the document were read.
+	PDF        *PDFAnalysis
+	PageImages [][]byte
+	TargetHost string
+	Model      string
+	Effort     string
+	// Progress, when set, hears how many pages of the document were read, or how
+	// many lines of a CSV.
 	Progress func(done, total int)
 	// BeforeSend, when set, runs ahead of every request about the document. An
 	// error ends the reading.
@@ -63,6 +65,9 @@ type Document struct {
 // fallback UI. Source is the value written to transactions.source.
 type Extraction struct {
 	Source string `json:"source"`
+	// CSV is the file itself, for a CSV that waits for its owner. Its rows are
+	// read again from there for every look, so they are not kept.
+	CSV *CSVSource `json:"csv,omitempty"`
 	// Rows serializes: the AI import path stages an Extraction as JSONB in
 	// ingestion_jobs and rehydrates it on commit (ADR-0019 §7). Extraction is
 	// an internal type — the API surface is ImportResult, not this.
@@ -107,6 +112,33 @@ type Extraction struct {
 	// Statement carries non-ledger metadata and source checks for the preview
 	// (#960). It never writes account profile fields.
 	Statement *StatementMetadata `json:"statement,omitempty"`
+}
+
+// CSVSource is a CSV and what is known about it apart from its values.
+type CSVSource struct {
+	Data     []byte    `json:"data"`
+	ChosenAt time.Time `json:"chosen_at"`
+	// Chosen are the columns that the owner chose. Mapping are those in use.
+	Chosen  ColumnMapping `json:"chosen"`
+	Mapping ColumnMapping `json:"mapping"`
+	// Open is set while the owner has to choose columns. There is no preview yet.
+	Open *UnmappableError `json:"open,omitempty"`
+	// Activities, Kinds and Same are what AI read: the activity of a line, the
+	// asset type of a symbol and the symbols that are one security. None of them
+	// is a value of the file.
+	Activities map[int]string    `json:"activities,omitempty"`
+	Kinds      map[string]string `json:"kinds,omitempty"`
+	Same       []SameSecurity    `json:"same,omitempty"`
+	// AIFailed says that AI gave no answer for "all" or "part" of the file, and
+	// AIFailure why.
+	AIFailed  string `json:"ai_failed,omitempty"`
+	AIFailure string `json:"ai_failure,omitempty"`
+}
+
+// SameSecurity is a security that a file prints under two symbols.
+type SameSecurity struct {
+	Old string `json:"old"`
+	Now string `json:"now"`
 }
 
 // Lines are all rows that were read, the repeats last.
@@ -203,9 +235,7 @@ type StatementMetadata struct {
 	Effort             string              `json:"effort,omitempty"`
 }
 
-// Extractor turns a Document into a neutral Extraction. The deterministic CSV
-// extractor is the only implementation today; the AI extractor (ADR-0019
-// phase 2) joins the registry for PDF/photo and unmappable-CSV fallback.
+// Extractor turns a Document into a neutral Extraction.
 type Extractor interface {
 	// Extract parses the document into rows. It returns the same domain errors
 	// the underlying parser does (e.g. *UnmappableError) so the handler can map
@@ -239,7 +269,11 @@ func (CSVExtractor) Handles(mime string) bool {
 // transactions. doc.CSVMapping (when non-empty) names the columns of the latter.
 func (CSVExtractor) Extract(_ context.Context, doc Document) (*Extraction, error) {
 	if doc.CSVMapping == (ColumnMapping{}) {
-		year, month, day := time.Now().Date()
+		chosen := doc.ChosenAt
+		if chosen.IsZero() {
+			chosen = time.Now()
+		}
+		year, month, day := chosen.Date()
 		if ext, ok, err := readHoldings(doc.Data, time.Date(year, month, day, 0, 0, 0, 0, time.UTC)); ok {
 			return ext, err
 		}
@@ -268,36 +302,4 @@ func (res *ParseResult) Extraction() *Extraction {
 		ext.ClosingBalance, ext.ClosingBalanceAt, ext.ClosingBalanceUnsigned = &b.closing, &b.at, b.unsigned
 	}
 	return ext
-}
-
-// Registry routes a Document to the Extractor that handles its MIME type. The
-// fallback handles anything no registered extractor claims — in phase 1 that is
-// the CSV extractor, preserving the pre-registry behavior of attempting a CSV
-// parse on any upload.
-type Registry struct {
-	extractors []Extractor
-	fallback   Extractor
-}
-
-// NewRegistry builds a registry with the given fallback (required) and any
-// number of MIME-specific extractors tried ahead of it.
-func NewRegistry(fallback Extractor, others ...Extractor) *Registry {
-	return &Registry{extractors: others, fallback: fallback}
-}
-
-// NewDefaultRegistry returns the phase-1 registry: CSV only, as both the sole
-// extractor and the fallback. ADR-0019 phase 2 will register the AI extractor
-// for application/pdf and image/* ahead of this fallback.
-func NewDefaultRegistry() *Registry {
-	return NewRegistry(CSVExtractor{})
-}
-
-// For returns the extractor that handles mime, or the fallback when none does.
-func (r *Registry) For(mime string) Extractor {
-	for _, e := range r.extractors {
-		if e.Handles(mime) {
-			return e
-		}
-	}
-	return r.fallback
 }

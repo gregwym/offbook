@@ -10,6 +10,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // previewRowsWire decodes just enough of a preview JSON payload to inspect the
@@ -165,7 +166,7 @@ func TestImportPreviewPostedDate(t *testing.T) {
 	t.Run("csv preview omits absent posting date", func(t *testing.T) {
 		svc, userID, accountID, _ := newImportSvc(t)
 		csv := "Date,Description,Amount\n2026-05-15,Coffee,-4.50\n"
-		preview, err := svc.ImportStatement(context.Background(), userID, accountID, mustExtract(t, csv), false)
+		preview, err := statementfile.Rows(context.Background(), svc, service.ImportReview{}, userID, accountID, mustExtract(t, csv), false)
 		if err != nil {
 			t.Fatalf("ImportStatement preview: %v", err)
 		}

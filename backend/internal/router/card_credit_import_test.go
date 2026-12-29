@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 type cardCreditHarness struct {
@@ -34,8 +34,7 @@ type cardCreditHarness struct {
 func newCardCreditHarness(t *testing.T) *cardCreditHarness {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	db := openTestDB(t).Begin()
-	t.Cleanup(func() { db.Rollback() })
+	db := openTestDB(t) // no transaction: a file is read next to the requests
 	app := router.New(config.Config{SessionSecret: "synthetic-card-credit-session"}, db)
 	hash, err := testutil.PasswordHash("synthetic-card-credit-fixture")
 	if err != nil {
@@ -97,21 +96,6 @@ func (h *cardCreditHarness) newAccount(name, kind, balance string) model.Account
 
 func (h *cardCreditHarness) uploadReq(a model.Account, file, data string, commit bool, review string, choices map[string]int64, rawChoices string) *httptest.ResponseRecorder {
 	h.t.Helper()
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	f, err := w.CreateFormFile("file", file)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if _, err := f.Write([]byte(data)); err != nil {
-		h.t.Fatal(err)
-	}
-	if err := w.WriteField("commit", fmt.Sprint(commit)); err != nil {
-		h.t.Fatal(err)
-	}
-	if err := w.WriteField("review", review); err != nil {
-		h.t.Fatal(err)
-	}
 	if choices != nil {
 		raw, err := json.Marshal(choices)
 		if err != nil {
@@ -119,20 +103,15 @@ func (h *cardCreditHarness) uploadReq(a model.Account, file, data string, commit
 		}
 		rawChoices = string(raw)
 	}
-	if rawChoices != "" {
-		if err := w.WriteField("row_categories", rawChoices); err != nil {
-			h.t.Fatal(err)
-		}
+	do := func(req *http.Request) *httptest.ResponseRecorder {
+		req.AddCookie(h.session)
+		rec := httptest.NewRecorder()
+		h.app.ServeHTTP(rec, req)
+		return rec
 	}
-	if err := w.Close(); err != nil {
-		h.t.Fatal(err)
-	}
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/imports?account_id=%d", a.ID), &body)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	req.AddCookie(h.session)
-	rec := httptest.NewRecorder()
-	h.app.ServeHTTP(rec, req)
-	return rec
+	return statementfile.Upload(h.t, do, a.ID, file, []byte(data), map[string]string{
+		"commit": fmt.Sprint(commit), "review": review, "row_categories": rawChoices,
+	})
 }
 
 func (h *cardCreditHarness) upload(a model.Account, file, data string, commit bool, review string, choices map[string]int64) service.ImportResult {

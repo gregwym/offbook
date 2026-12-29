@@ -47,6 +47,8 @@ type ImportReview struct {
 	// AI or chosen by the owner in the preview. It only names the meaning; the
 	// original date, amounts, quantities and symbols still come from the file.
 	Activities map[int]string `json:"activities,omitempty"`
+	// FlipSigns counts the amounts of a CSV the other way.
+	FlipSigns bool `json:"flip_signs,omitempty"`
 }
 
 func (s TransactionService) Reviewing(r ImportReview) *TransactionService {

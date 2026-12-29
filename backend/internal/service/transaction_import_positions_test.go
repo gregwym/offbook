@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func brokerageExtraction(symbol, qty, closing string) *ingestion.Extraction {
@@ -51,7 +52,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	t.Cleanup(func() { g.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{}) })
 
 	// Preview: nothing written, new asset flagged, effects computed.
-	prev, err := svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "12.5", "1100.00"), false)
+	prev, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, brokerageExtraction(symbol, "12.5", "1100.00"), false)
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
@@ -76,7 +77,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	}
 
 	// Commit.
-	res, err := svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "12.5", "1100.00"), true)
+	res, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, brokerageExtraction(symbol, "12.5", "1100.00"), true)
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
@@ -96,7 +97,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	}
 
 	// Re-import identical: no new reconciling rows, no duplicate flows.
-	res, err = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "12.5", "1100.00"), true)
+	res, err = statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, brokerageExtraction(symbol, "12.5", "1100.00"), true)
 	if err != nil {
 		t.Fatalf("re-commit: %v", err)
 	}
@@ -109,21 +110,21 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	// The existing fund is enough evidence that its total is not cash.
 	summary := brokerageExtraction(symbol, "12.5", "2000")
 	summary.Positions, summary.Rows = nil, nil
-	preview, err := svc.ImportStatement(ctx, userID, accountID, summary, false)
+	preview, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, summary, false)
 	if err != nil || preview.ClosingBalance != nil || preview.Rows == nil {
 		t.Fatalf("summary preview = %+v, err = %v", preview, err)
 	}
-	if _, err := svc.ImportStatement(ctx, userID, accountID, summary, true); err != nil {
+	if _, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, summary, true); err != nil {
 		t.Fatal(err)
 	}
 	assertFold(t, txRepo, userID, accountID, usdID(t, g, accountID), "100")
 
 	// A later statement reports a different quantity without altering the ledger.
-	prev, _ = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), false)
+	prev, _ = statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), false)
 	if e := prev.Positions[0].Effect; prev.Positions[0].AssetStatus != service.AssetExisting || e.Kind != "pending" || !e.Adjustment.Equal(decimal.RequireFromString("15")) {
 		t.Errorf("drift preview effect = %+v", e)
 	}
-	if _, err = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), true); err != nil {
+	if _, err = statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), true); err != nil {
 		t.Fatal(err)
 	}
 	assertFold(t, txRepo, userID, accountID, asset.ID, "0")
@@ -308,7 +309,7 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 				ClosingBalance:   &bal,
 				ClosingBalanceAt: &at,
 			}
-			prev, err := svc.ImportStatement(ctx, userID, accountID, ext, false)
+			prev, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, ext, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -318,7 +319,7 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 			txRepo := repository.NewTransactionRepository(g)
 			cash := usdID(t, g, accountID)
 			for range 2 {
-				if _, err := svc.ImportStatement(ctx, userID, accountID, ext, true); err != nil {
+				if _, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, ext, true); err != nil {
 					t.Fatal(err)
 				}
 				assertFold(t, txRepo, userID, accountID, cash, tc.closing)
@@ -368,14 +369,14 @@ func TestImportHoldingsExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+	preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, userID, accountID, doc, ext, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p := preview.Positions; len(p) != 1 || p[0].AssetKind != model.AssetKindCrypto || p[0].Effect == nil || preview.NewCount != 0 {
 		t.Fatalf("preview = %+v", preview)
 	}
-	if _, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, true); err != nil {
+	if _, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, userID, accountID, doc, ext, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	reports := func() string {
@@ -454,7 +455,7 @@ func TestImportHoldingsSameSymbolShareAndCoin(t *testing.T) {
 				}
 			}
 			doc, ext := holdingsFile(t, symbol+",10,2026-05-31\n")
-			preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+			preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, userID, accountID, doc, ext, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -465,7 +466,7 @@ func TestImportHoldingsSameSymbolShareAndCoin(t *testing.T) {
 			if tc.want == "" {
 				return
 			}
-			if _, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, true); err != nil {
+			if _, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, userID, accountID, doc, ext, true, nil); err != nil {
 				t.Fatal(err)
 			}
 			var kinds []string
@@ -530,7 +531,7 @@ func TestImportHoldingsLeftOut(t *testing.T) {
 	}
 	run := func(review service.ImportReview, commit bool) *service.ImportResult {
 		t.Helper()
-		res, err := svc.Reviewing(review).ImportDocument(t.Context(), userID, accountID, doc, ext, commit)
+		res, err := statementfile.Import(t.Context(), svc, review, userID, accountID, doc, ext, commit, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -560,7 +561,7 @@ func TestImportHoldingsLeftOut(t *testing.T) {
 
 	// Nothing is reported as sold from a preview the ledger has moved past.
 	hold("NEW", 2)
-	if _, err := svc.Reviewing(whole).ImportDocument(t.Context(), userID, accountID, doc, ext, true); !errors.Is(err, service.ErrDifferenceChanged) {
+	if _, err := statementfile.Import(t.Context(), svc, whole, userID, accountID, doc, ext, true, nil); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("stale preview: %v", err)
 	}
 }
@@ -591,7 +592,7 @@ func TestImportHoldingsKeepTheirDay(t *testing.T) {
 		symbol + "X,1,2026-05-31\nCash,25.50,\n": 1,
 	} {
 		doc, ext := holdingsFile(t, file)
-		preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+		preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, userID, accountID, doc, ext, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

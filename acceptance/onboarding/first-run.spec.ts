@@ -2,12 +2,15 @@ import { expect, test } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
 import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // First-run journey (ONB-01, Goal #423 gate 1, #520): a brand-new user with no
 // data goes from the empty Insights page to their first imported transactions
 // and spending using only the UI — add a manual account, follow the
 // "import transactions" next step, import a CSV statement, see it on
 // Transactions and Insights. Throwaway user; desktop and narrow mobile.
+
+withoutAI(test)
 
 test.describe('first run', () => {
   test('empty Insights → manual account → import statement → spending', async ({ page }, testInfo) => {
@@ -61,7 +64,7 @@ test.describe('first run', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('select').first().locator('option:checked')).toHaveText(/First Checking/)
     await dialog.locator('input[type=file]').setInputFiles({ name: 'first.csv', mimeType: 'text/csv', buffer: Buffer.from(statement) })
-    await dialog.getByRole('button', { name: 'Preview' }).click()
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
     // The typed balance already counts these rows, so they move the opening.
     await expect(dialog.getByText('3 new', { exact: true })).toBeVisible()
     await expect(dialog).toContainText('Account balance$2,143.40 (unchanged)')

@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func newCardImportSvc(t *testing.T, accountType string) (*service.TransactionService, int64, int64, *gorm.DB) {
@@ -78,7 +79,7 @@ func TestImportFiling_CardCredits(t *testing.T) {
 		"2026-05-15,Mystery credit,10\n2026-05-15,Payment received,500\n2026-05-15,Cashback,5\n2026-05-15,Cashback,5\n"
 	doc := csvDoc("card.csv", csv)
 
-	preview, err := svc.ImportDocument(ctx, uid, acct, doc, mustExtract(t, csv), false)
+	preview, err := statementfile.Import(ctx, svc, service.ImportReview{}, uid, acct, doc, mustExtract(t, csv), false, nil)
 	if err != nil || preview.NewCount != 7 {
 		t.Fatalf("preview = %+v, %v", preview, err)
 	}
@@ -102,7 +103,7 @@ func TestImportFiling_CardCredits(t *testing.T) {
 		rowCredit(t, preview, 6).CardCredit.RowKey: transfer,
 		rowCredit(t, preview, 7).CardCredit.RowKey: shopping,
 	}
-	chosen, err := svc.ImportDocumentWithChoices(ctx, uid, acct, doc, mustExtract(t, csv), false, choices)
+	chosen, err := statementfile.Import(ctx, svc, service.ImportReview{}, uid, acct, doc, mustExtract(t, csv), false, choices)
 	if err != nil || chosen.Version != preview.Version {
 		t.Fatalf("preview with choices = %+v, %v", chosen, err)
 	}
@@ -112,7 +113,7 @@ func TestImportFiling_CardCredits(t *testing.T) {
 	if n := liveTxnCount(t, g, acct); n != 1 {
 		t.Fatalf("a preview wrote rows: %d", n)
 	}
-	saved, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocumentWithChoices(ctx, uid, acct, doc, mustExtract(t, csv), true, choices)
+	saved, err := statementfile.Import(ctx, svc, service.ImportReview{Version: preview.Version}, uid, acct, doc, mustExtract(t, csv), true, choices)
 	if err != nil || saved.InsertedCount != 7 {
 		t.Fatalf("import = %+v, %v", saved, err)
 	}
@@ -167,7 +168,7 @@ func TestImportFiling_CreditsOnOtherAccounts(t *testing.T) {
 	for kind, explained := range map[string]bool{"checking": false, "loan": true} {
 		t.Run(kind, func(t *testing.T) {
 			svc, uid, acct, _ := newCardImportSvc(t, kind)
-			preview, err := svc.ImportDocument(t.Context(), uid, acct, csvDoc("plain.csv", csv), mustExtract(t, csv), false)
+			preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, uid, acct, csvDoc("plain.csv", csv), mustExtract(t, csv), false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -231,7 +232,7 @@ func TestImportFiling_StatedActivity(t *testing.T) {
 			if account != "investment" {
 				body = strings.Replace(csv, "2026-05-15,Example Coin,Reward,ZZCOIN,0.5,\n", "", 1)
 			}
-			preview, err := svc.ImportDocument(t.Context(), uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), false)
+			preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -251,7 +252,7 @@ func TestImportFiling_StatedActivity(t *testing.T) {
 					t.Errorf("%s shows the file's own word %q, want %q", row.Description, row.StatedActivity, want)
 				}
 			}
-			saved, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), true)
+			saved, err := statementfile.Import(t.Context(), svc, service.ImportReview{Version: preview.Version}, uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), true, nil)
 			if err != nil || saved.InsertedCount != len(want) {
 				t.Fatalf("import = %+v, %v", saved, err)
 			}
@@ -297,11 +298,11 @@ func TestImportFiling_MovedMoneyWithAnEarnedName(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			preview, err := svc.ImportDocument(t.Context(), uid, acct, csvDoc("moved.csv", body), mustExtract(t, body), false)
+			preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, uid, acct, csvDoc("moved.csv", body), mustExtract(t, body), false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), uid, acct, csvDoc("moved.csv", body), mustExtract(t, body), true); err != nil {
+			if _, err := statementfile.Import(t.Context(), svc, service.ImportReview{Version: preview.Version}, uid, acct, csvDoc("moved.csv", body), mustExtract(t, body), true, nil); err != nil {
 				t.Fatal(err)
 			}
 			var rows []model.Transaction
@@ -350,23 +351,23 @@ func TestImportFiling_RejectedChoicesWriteNothing(t *testing.T) {
 	shopping := categorySlugID(t, g, "shopping")
 	csvA := "Date,Description,Amount\n2026-05-15,Shop refund,20\n"
 	docA := csvDoc("a.csv", csvA)
-	prevA, err := svc.ImportDocument(ctx, uid, acct, docA, mustExtract(t, csvA), false)
+	prevA, err := statementfile.Import(ctx, svc, service.ImportReview{}, uid, acct, docA, mustExtract(t, csvA), false, nil)
 	if err != nil {
 		t.Fatalf("preview A: %v", err)
 	}
 	keyA := rowCredit(t, prevA, 2).CardCredit.RowKey
 
 	// Stale version on commit.
-	if _, err := svc.Reviewing(service.ImportReview{Version: "stale"}).ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{Version: "stale"}, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("stale version err = %v, want ErrDifferenceChanged", err)
 	}
 	// Key from a different amount in the same line position.
 	csvB := "Date,Description,Amount\n2026-05-15,Shop refund,21\n"
-	if _, err := svc.Reviewing(service.ImportReview{Version: prevA.Version}).ImportDocumentWithChoices(ctx, uid, acct, csvDoc("b.csv", csvB), mustExtract(t, csvB), true, map[string]int64{keyA: shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{Version: prevA.Version}, uid, acct, csvDoc("b.csv", csvB), mustExtract(t, csvB), true, map[string]int64{keyA: shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("mismatched row key err = %v, want ErrDifferenceChanged", err)
 	}
 	// Unknown key.
-	if _, err := svc.ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), false, map[string]int64{"unknown-row-key": shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, uid, acct, docA, mustExtract(t, csvA), false, map[string]int64{"unknown-row-key": shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("unknown key preview err = %v, want ErrDifferenceChanged", err)
 	}
 	// A deleted category is not selectable even if the id exists.
@@ -378,25 +379,25 @@ func TestImportFiling_RejectedChoicesWriteNothing(t *testing.T) {
 	if err := g.Delete(foreignCat).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Reviewing(service.ImportReview{Version: prevA.Version}).ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: foreignCat.ID}); !errors.Is(err, service.ErrInvalidCategory) {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{Version: prevA.Version}, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: foreignCat.ID}); !errors.Is(err, service.ErrInvalidCategory) {
 		t.Fatalf("deleted category err = %v, want ErrInvalidCategory", err)
 	}
 	// Nonexistent category id.
-	if _, err := svc.ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), false, map[string]int64{keyA: -1}); !errors.Is(err, service.ErrInvalidCategory) {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, uid, acct, docA, mustExtract(t, csvA), false, map[string]int64{keyA: -1}); !errors.Is(err, service.ErrInvalidCategory) {
 		t.Fatalf("negative category err = %v, want ErrInvalidCategory", err)
 	}
 	if n := liveTxnCount(t, g, acct); n != 0 {
 		t.Fatalf("rejected requests wrote %d rows", n)
 	}
 	// A selection key on a duplicate row is not a new-row selection.
-	if _, err := svc.Reviewing(service.ImportReview{Version: prevA.Version}).ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: shopping}); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{Version: prevA.Version}, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: shopping}); err != nil {
 		t.Fatalf("valid commit: %v", err)
 	}
-	repeat, err := svc.ImportDocument(ctx, uid, acct, docA, mustExtract(t, csvA), false)
+	repeat, err := statementfile.Import(ctx, svc, service.ImportReview{}, uid, acct, docA, mustExtract(t, csvA), false, nil)
 	if err != nil {
 		t.Fatalf("repeat preview: %v", err)
 	}
-	if _, err := svc.Reviewing(service.ImportReview{Version: repeat.Version}).ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{Version: repeat.Version}, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("duplicate row selection err = %v, want ErrDifferenceChanged", err)
 	}
 	if n := liveTxnCount(t, g, acct); n != 1 {

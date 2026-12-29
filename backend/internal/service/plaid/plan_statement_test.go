@@ -26,7 +26,7 @@ type planBook struct {
 	*shareBook
 	statement *planstatement.Statement
 	model     *planstatement.Model
-	extractor *ai.OpenAIExtractor
+	extractor ingestion.Extractor
 	reported  []map[string]any
 	closing   map[int64]string // by asset
 	// soldOut left the account before the bank first reported it, so the ledger
@@ -43,7 +43,11 @@ func newPlanBook(t *testing.T, s *planstatement.Statement, bankFirst bool, ticke
 	b.model = &planstatement.Model{Statement: s}
 	server := httptest.NewServer(b.model)
 	t.Cleanup(server.Close)
-	b.extractor = ai.NewOpenAIExtractor(ai.OpenAIConfig{BaseURL: server.URL}, "invented", nil, true)
+	extractor, err := ai.NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Endpoint: server.URL, Model: "invented"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.extractor = extractor
 	var securities, holdings []map[string]any
 	hold := func(id, symbol, kind, name, quantity string) {
 		security := portfolioSecurity(id, symbol, kind)

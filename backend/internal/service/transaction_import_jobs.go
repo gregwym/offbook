@@ -23,8 +23,8 @@ var (
 	ErrImportConsentMissing = errors.New("explicit consent for the shown destination and document scope is required")
 )
 
-// ImportJobView is what the modal polls and resumes. Processing has no preview;
-// extracted has the same deterministic preview shape as a synchronous import.
+// ImportJobView is what the modal polls and resumes. Processing has no preview.
+// Extracted has one, or else the columns that the owner has to choose first.
 type ImportJobView struct {
 	ID            int64                        `json:"id"`
 	AccountID     int64                        `json:"account_id,omitempty"`
@@ -38,6 +38,7 @@ type ImportJobView struct {
 	RowsTotal     int                          `json:"rows_total"`
 	ContentHash   string                       `json:"content_hash,omitempty"`
 	Preview       *ImportResult                `json:"preview,omitempty"`
+	Columns       *OpenColumns                 `json:"columns,omitempty"`
 	Statement     *ingestion.StatementMetadata `json:"statement,omitempty"`
 	CreatedAt     time.Time                    `json:"created_at"`
 	UpdatedAt     time.Time                    `json:"updated_at"`
@@ -45,6 +46,14 @@ type ImportJobView struct {
 	// Attention is set on a recent failure that the owner has neither
 	// dismissed nor followed with another attempt at the same file.
 	Attention bool `json:"attention,omitempty"`
+}
+
+// OpenColumns is a CSV whose columns are not known yet. AIFailure says why AI
+// could not help, if it was asked and gave no answer.
+type OpenColumns struct {
+	*ingestion.UnmappableError
+	AskedAI   bool   `json:"asked_ai,omitempty"`
+	AIFailure string `json:"ai_failure,omitempty"`
 }
 
 func jobErrorCode(j *model.IngestionJob) string {
@@ -101,21 +110,20 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 		}
 	}
 	if includePreview && job.Status == "extracted" && job.AccountID != nil && len(job.Extraction) > 0 {
-		var ext ingestion.Extraction
-		if err := json.Unmarshal(job.Extraction, &ext); err != nil {
-			return nil, err
-		}
-		scoped := *s
-		if job.ContentHash != nil {
-			scoped.documentHash = *job.ContentHash
-		}
-		preview, err := scoped.ImportStatement(ctx, userID, *job.AccountID, &ext, false)
+		src, err := stagedCSV(job)
 		if err != nil {
 			return nil, err
 		}
-		reconcile(preview, &ext)
-		id := job.ID
-		preview.JobID = &id
+		if src != nil && src.Open != nil {
+			v.Phase = "columns"
+			v.Columns = &OpenColumns{UnmappableError: src.Open, AskedAI: job.DispatchState != "not_sent", AIFailure: src.AIFailure}
+			return v, nil
+		}
+		o, err := s.open(ctx, job, nil)
+		if err != nil {
+			return nil, err
+		}
+		preview := o.preview
 		v.Preview = preview
 		if preview.Statement == nil {
 			preview.Statement = v.Statement
@@ -126,9 +134,22 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 	return v, nil
 }
 
+// stagedCSV is the file of a job that waits with a CSV, or else nil.
+func stagedCSV(job *model.IngestionJob) (*ingestion.CSVSource, error) {
+	if job.Source != "csv" {
+		return nil, nil
+	}
+	var staged struct {
+		CSV *ingestion.CSVSource `json:"csv"`
+	}
+	err := json.Unmarshal(job.Extraction, &staged)
+	return staged.CSV, err
+}
+
 // StartStatementExtraction validates ownership, target version and local
 // duplicate state, then creates a processing job. No model request happens
-// here; the caller runs the returned job with the frozen target.
+// here; the caller runs the returned job with the frozen target. Only a CSV can be
+// read without AI, and so without a consent.
 func (s *TransactionService) StartStatementExtraction(
 	ctx context.Context,
 	userID, accountID, connectionID int64,
@@ -143,15 +164,15 @@ func (s *TransactionService) StartStatementExtraction(
 	if len(doc.Data) > MaxStatementUploadBytes {
 		return nil, false, ErrImportFileTooLarge
 	}
-	if consentedAt == nil {
-		return nil, false, ErrImportConsentMissing
-	}
 	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
 		return nil, false, err
 	}
 	source, err := ingestion.StatementKind(doc)
 	if err != nil {
 		return nil, false, err
+	}
+	if consentedAt == nil && source != "csv" {
+		return nil, false, ErrImportConsentMissing
 	}
 	hash := contentHash(doc.Data)
 	if active, err := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); err == nil && active != nil {
@@ -172,6 +193,9 @@ func (s *TransactionService) StartStatementExtraction(
 	}
 
 	extractorKind, provider := "ai", ""
+	if source == "csv" {
+		extractorKind = "deterministic" // AI only explains it
+	}
 	total := 0
 	fn := doc.Filename
 	job := &model.IngestionJob{
@@ -195,75 +219,57 @@ func (s *TransactionService) StartStatementExtraction(
 	return v, true, err
 }
 
-// StartCSVMappingAudit records the owner's consent before a CSV's headings and
-// redacted sample rows go to the statement extraction target. It is an
-// audit-only ingestion_jobs row with status pending, so it never appears as an
-// import preview or history entry while consent, target version, connection
-// and dispatch state are stored in the same columns as AI statement imports.
-func (s *TransactionService) StartCSVMappingAudit(
-	ctx context.Context,
-	userID, accountID, connectionID int64,
-	provider, version, fileName string,
-) (*model.IngestionJob, error) {
+// ReadCSVAgain takes the file of a waiting CSV back to be read once more. columns
+// are what the owner chooses now; without them an earlier choice stays. The job holds nothing
+// while the caller reads the returned document.
+func (s *TransactionService) ReadCSVAgain(ctx context.Context, userID, jobID, connectionID int64, columns *ingestion.ColumnMapping, consentedAt *time.Time, targetVersion string) (*ImportJobView, ingestion.Document, error) {
+	var doc ingestion.Document
 	if s.jobRepo == nil {
-		return nil, ErrImportStagingUnavailable
+		return nil, doc, ErrImportStagingUnavailable
 	}
-	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
-		return nil, err
-	}
-	now := time.Now().UTC()
-	extractor := "ai"
-	job := &model.IngestionJob{
-		UserID: userID, Source: "csv", Extractor: &extractor, Provider: &provider,
-		ConsentedAt: &now, AccountID: &accountID, Status: "pending",
-		DispatchState: "not_sent", TargetConfigHash: &version, TargetConnection: &connectionID,
-	}
-	if fileName != "" {
-		job.FileName = &fileName
-	}
-	if err := s.jobRepo.Create(ctx, job); err != nil {
-		return nil, err
-	}
-	return job, nil
-}
-
-// MarkCSVMappingDispatched moves the consent row to may-have-sent immediately
-// before the provider request. The caller sends nothing unless this succeeds.
-func (s *TransactionService) MarkCSVMappingDispatched(ctx context.Context, userID, jobID int64) error {
-	if s.jobRepo == nil {
-		return ErrImportStagingUnavailable
-	}
-	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	job, err := s.shownJob(ctx, userID, jobID)
 	if err != nil {
-		return err
+		return nil, doc, err
 	}
-	if job.Status != "pending" || job.ConsentedAt == nil || job.DispatchState != "not_sent" {
-		return ErrImportJobNotPending
+	if job.DiscardedAt != nil {
+		return nil, doc, ErrImportJobDiscarded
 	}
-	job.DispatchState = "may_have_sent"
-	job.UpdatedAt = time.Now().UTC()
-	return s.jobRepo.Update(ctx, job)
-}
-
-// MarkCSVMappingAnswered records that the provider answered the mapping
-// request. Transport failures stay may_have_sent.
-func (s *TransactionService) MarkCSVMappingAnswered(ctx context.Context, userID, jobID int64) (*model.IngestionJob, error) {
-	if s.jobRepo == nil {
-		return nil, ErrImportStagingUnavailable
+	if job.Status != "extracted" {
+		return nil, doc, ErrImportJobNotPending
 	}
-	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	src, err := stagedCSV(job)
 	if err != nil {
-		return nil, err
+		return nil, doc, err
 	}
-	if job.Status != "pending" || job.DispatchState != "may_have_sent" {
-		return job, nil
+	if src == nil {
+		return nil, doc, ErrImportJobNotPending
 	}
-	job.DispatchState = "received"
-	job.UpdatedAt = time.Now().UTC()
-	if err := s.jobRepo.Update(ctx, job); err != nil {
-		return nil, err
+	doc = ingestion.Document{MIME: "text/csv", Data: src.Data, ChosenAt: src.ChosenAt, CSVMapping: src.Chosen}
+	if job.FileName != nil {
+		doc.Filename = *job.FileName
 	}
-	return job, nil
+	if columns != nil {
+		doc.CSVMapping = *columns
+	}
+	err = s.inTx(ctx, func(ts *TransactionService) error {
+		ok, err := ts.jobRepo.TransitionStatus(ctx, userID, jobID, "extracted", "processing")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrImportJobNotPending
+		}
+		job.Status, job.Extraction, job.StatementMeta, job.UpdatedAt = "processing", nil, nil, time.Now().UTC()
+		if consentedAt != nil {
+			job.DispatchState, job.ConsentedAt, job.TargetConnection, job.TargetConfigHash = "not_sent", consentedAt, &connectionID, &targetVersion
+		}
+		return ts.jobRepo.Update(ctx, job)
+	})
+	if err != nil {
+		return nil, doc, err
+	}
+	v, err := s.jobView(ctx, userID, job, false)
+	return v, doc, err
 }
 
 func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int64) (*ImportJobView, error) {
@@ -341,7 +347,8 @@ func (s *TransactionService) ListFailedImports(ctx context.Context, userID, acco
 	return out, nil
 }
 
-// RecordImportProgress stores how many pages of a running extraction were read.
+// RecordImportProgress stores how many pages of a running extraction were read,
+// or how many lines of a CSV.
 func (s *TransactionService) RecordImportProgress(ctx context.Context, userID, jobID int64, done, total int) error {
 	meta, err := json.Marshal(ingestion.StatementMetadata{PageCount: total, ProcessedPages: done})
 	if err != nil {
@@ -423,10 +430,14 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 			log.Printf("import: store the check of job %d: %v", jobID, err)
 		}
 	}
+	claim := doc.BeforeSend
 	doc.BeforeSend = func(ctx context.Context) error {
 		_, err := s.shownAccount(ctx, userID, *job.AccountID)
 		if errors.Is(err, ErrAccountNotFound) {
 			return ErrImportAccountHidden
+		}
+		if err == nil && claim != nil {
+			err = claim(ctx)
 		}
 		return err
 	}
@@ -434,8 +445,9 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 	if err != nil {
 		return nil, err
 	}
-	// From this point the recipient answered. Record it even if local staging
-	// fails, because a retry must not call the provider again.
+	if ext.CSV != nil {
+		return s.stageCSV(ctx, userID, jobID, ext.CSV)
+	}
 	job.DispatchState = "received"
 	account, err := s.accountWithHidden(ctx, userID, *job.AccountID)
 	if err != nil {
@@ -461,34 +473,40 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 			})
 		}
 	}
-	scoped := *s
-	if job.ContentHash != nil {
-		scoped.documentHash = *job.ContentHash
-	}
-	preview, err := scoped.ImportStatement(ctx, userID, *job.AccountID, ext, false)
+	job.StatementMeta, _ = json.Marshal(ext.Statement)
+	job.Provider = new(extractor.Name())
+	return job, s.stage(ctx, job, ext)
+}
+
+// stageCSV keeps a CSV that was read. AI can have been asked about it or not, so
+// the job already says what was sent.
+func (s *TransactionService) stageCSV(ctx context.Context, userID, jobID int64, src *ingestion.CSVSource) (*model.IngestionJob, error) {
+	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
 	if err != nil {
 		return nil, err
 	}
-	reconcile(preview, ext)
-	staged, err := json.Marshal(ext)
-	if err != nil {
-		return nil, err
+	job.StatementMeta = nil // it only held the progress
+	return job, s.stage(ctx, job, &ingestion.Extraction{Source: job.Source, CSV: src})
+}
+
+// stage stores what was read, for the owner to review.
+func (s *TransactionService) stage(ctx context.Context, job *model.IngestionJob, ext *ingestion.Extraction) error {
+	var err error
+	if job.Extraction, err = json.Marshal(ext); err != nil {
+		return err
 	}
-	metaJSON, _ := json.Marshal(ext.Statement)
-	providerName := extractor.Name()
-	now := time.Now().UTC()
-	job.Provider = &providerName
+	if ext.CSV == nil || ext.CSV.Open == nil {
+		o, err := s.open(ctx, job, nil)
+		if err != nil {
+			return err
+		}
+		applyResultToJob(job, o.preview)
+		job.RowsImported = nil
+	}
 	job.Status = "extracted"
-	job.Extraction = staged
-	job.StatementMeta = metaJSON
 	job.ErrorCode, job.ErrorMessage = nil, nil
-	job.UpdatedAt = now
-	applyResultToJob(job, preview)
-	job.RowsImported = nil
-	if err := s.jobRepo.Update(ctx, job); err != nil {
-		return nil, err
-	}
-	return job, nil
+	job.UpdatedAt = time.Now().UTC()
+	return s.jobRepo.Update(ctx, job)
 }
 
 // FailImportJob records a fixed, non-sensitive diagnosis. Until the dispatch

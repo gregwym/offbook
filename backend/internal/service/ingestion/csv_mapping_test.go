@@ -221,6 +221,7 @@ func TestApplyMappingProposal_SignNeedsEvidence(t *testing.T) {
 func TestApplyMappingProposal_Currency(t *testing.T) {
 	const two = "When,What,Net,Money kind,Priced in\n2026-12-01,Coffee,-6.40,SEK,USD\n2026-12-02,Salary,40.00,SEK,EUR\n"
 	const odd = "When,What,Net,Money kind\n2026-12-01,Coffee,-6.40,Kronor\n2026-12-02,Salary,40.00,Kronor\n"
+	const mixed = "When,What,Net,Money kind\n2026-12-01,Coffee,-6.40,USD\n2026-12-02,Salary,40.00,EUR\n"
 	for _, tc := range []struct {
 		name, file, column, code string
 		currency                 string
@@ -230,12 +231,14 @@ func TestApplyMappingProposal_Currency(t *testing.T) {
 		{"column that is not codes, with its code", odd, "Money kind", "SEK", "SEK", nil},
 		{"column that is not codes", odd, "Money kind", "", "", []string{FieldCurrency}},
 		{"code against a full column", two, "", "GBP", "", nil},
-		{"code from a column with others", two, "", "USD", "", nil},
-		{"code in a heading, next to other codes", "When,What,Net (SEK),Priced in\n2026-12-01,Coffee,-6.40,SEK\n2026-12-02,Salary,40.00,EUR\n", "", "SEK", "SEK", nil},
+		{"code against a column with several", mixed, "", "USD", "", nil},
+		{"code against a column with several, in the heading", strings.Replace(mixed, "Net", "Net (USD)", 1), "", "USD", "USD", nil},
+		{"code in the heading of a price only", "When,What,Net,Money kind,Price (USD)\n2026-12-01,Coffee,-6.40,USD,3.20\n2026-12-02,Salary,40.00,EUR,4.10\n", "", "USD", "", nil},
 		{"nothing", two, "", "", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := ApplyMappingProposal([]byte(tc.file), MappingProposal{Date: "When", Amount: strings.Split(tc.file, ",")[2], Description: "What", Currency: tc.column, CurrencyCode: tc.code})
+			amount := strings.Split(tc.file, ",")[2]
+			s, err := ApplyMappingProposal([]byte(tc.file), MappingProposal{Date: "When", Amount: amount, Description: "What", Currency: tc.column, CurrencyCode: tc.code})
 			if err != nil || !slices.Equal(s.Missing, tc.missing) {
 				t.Fatalf("suggestion = %+v, %v, want missing %v", s, err, tc.missing)
 			}
@@ -451,6 +454,14 @@ func TestRedactCSVSamplesDropsIdentifiersAndKeepsMappingValues(t *testing.T) {
 func TestRedactCSVSamples_TrailingPeriodDoesNotIdentifyMoney(t *testing.T) {
 	_, rows := RedactCSVSamples([]string{"Memo", "Flow", "When"}, [][]string{{"9876543210.", "12345678.90", "2026-12-15"}})
 	if !slices.Equal(rows[0], []string{"[redacted].", "12345678.90", "2026-12-15"}) {
+		t.Fatalf("redacted samples = %v", rows)
+	}
+}
+
+// A column whose heading no rule knows can hold a short account number.
+func TestRedactCSVSamples_ShortNumberWithoutKnownMeaning(t *testing.T) {
+	_, rows := RedactCSVSamples([]string{"Konto", "Pieces", "Flow", "When"}, [][]string{{"48213", "1200", "-12345.00", "2026-12-15"}})
+	if !slices.Equal(rows[0], []string{"[redacted]", "1200", "-12345.00", "2026-12-15"}) {
 		t.Fatalf("redacted samples = %v", rows)
 	}
 }

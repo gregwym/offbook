@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -19,7 +20,7 @@ import (
 // JSON object response (wrapped in a markdown fence, to exercise the tolerant
 // parser) is re-validated into a neutral ingestion.Extraction.
 func TestClaudeExtractor_PDFRoundtrip(t *testing.T) {
-	var gotReq claudeExtractRequest
+	var gotReq claudeRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got, want := r.Header.Get("x-api-key"), "sk-test"; got != want {
 			t.Errorf("x-api-key = %q, want %q", got, want)
@@ -40,9 +41,9 @@ func TestClaudeExtractor_PDFRoundtrip(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ex, err := NewClaudeExtractor(ClaudeConfig{APIKey: "sk-test", Endpoint: srv.URL})
+	ex, err := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "sk-test", Endpoint: srv.URL})
 	if err != nil {
-		t.Fatalf("NewClaudeExtractor: %v", err)
+		t.Fatalf("NewDocumentExtractor: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -98,7 +99,7 @@ func TestClaudeExtractor_HallucinatedAmountBecomesErrorRow(t *testing.T) {
 		writeExtractText(t, w, `{"rows":[{"date":"2026-05-15","amount":"lots of money","description":"x","confidence":0.9}]}`)
 	}))
 	defer srv.Close()
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k", Endpoint: srv.URL})
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k", Endpoint: srv.URL})
 	out, err := ex.Extract(context.Background(), ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF")})
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
@@ -109,7 +110,7 @@ func TestClaudeExtractor_HallucinatedAmountBecomesErrorRow(t *testing.T) {
 }
 
 func TestClaudeExtractor_ImageBlock(t *testing.T) {
-	var gotReq claudeExtractRequest
+	var gotReq claudeRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &gotReq)
@@ -117,7 +118,7 @@ func TestClaudeExtractor_ImageBlock(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k", Endpoint: srv.URL})
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k", Endpoint: srv.URL})
 	out, err := ex.Extract(context.Background(), ingestion.Document{MIME: "image/png", Data: []byte("\x89PNG")})
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
@@ -131,7 +132,7 @@ func TestClaudeExtractor_ImageBlock(t *testing.T) {
 }
 
 func TestClaudeExtractor_UnsupportedMediaType(t *testing.T) {
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k", Endpoint: "http://unused"})
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k", Endpoint: "http://unused"})
 	_, err := ex.Extract(context.Background(), ingestion.Document{MIME: "application/zip", Data: []byte("PK")})
 	if !errors.Is(err, ingestion.ErrUnsupportedMediaType) {
 		t.Fatalf("err = %v, want ErrUnsupportedMediaType", err)
@@ -143,7 +144,7 @@ func TestClaudeExtractor_EmptyRowsIsError(t *testing.T) {
 		writeExtractText(t, w, `{"rows":[]}`)
 	}))
 	defer srv.Close()
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k", Endpoint: srv.URL})
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k", Endpoint: srv.URL})
 	_, err := ex.Extract(context.Background(), ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF")})
 	if !errors.Is(err, ingestion.ErrEmptyExtraction) {
 		t.Fatalf("err = %v, want ErrEmptyExtraction", err)
@@ -151,14 +152,16 @@ func TestClaudeExtractor_EmptyRowsIsError(t *testing.T) {
 }
 
 func TestClaudeExtractor_Handles(t *testing.T) {
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k"})
-	for _, m := range []string{"application/pdf", "image/png", "image/jpeg", "text/csv"} {
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k"})
+	for _, m := range []string{"application/pdf", "image/png", "image/jpeg"} {
 		if !ex.Handles(m) {
 			t.Errorf("Handles(%q) = false, want true", m)
 		}
 	}
-	if ex.Handles("application/zip") {
-		t.Error("Handles(application/zip) = true, want false")
+	for _, m := range []string{"application/zip", "text/csv"} {
+		if ex.Handles(m) {
+			t.Errorf("Handles(%q) = true, want false", m)
+		}
 	}
 }
 
@@ -191,7 +194,7 @@ func TestClaudeExtractor_Unauthorized(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":"bad key"}`)
 	}))
 	defer srv.Close()
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k", Endpoint: srv.URL})
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k", Endpoint: srv.URL})
 	_, err := ex.Extract(context.Background(), ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF")})
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("err = %v, want ErrUnauthorized", err)
@@ -206,7 +209,7 @@ func TestClaudeExtractor_TruncatedStatement(t *testing.T) {
 				writeExtractResult(t, w, inner, reason)
 			}))
 			defer srv.Close()
-			ex, err := NewClaudeExtractor(ClaudeConfig{APIKey: "test", Endpoint: srv.URL})
+			ex, err := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "test", Endpoint: srv.URL})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -227,7 +230,7 @@ func writeExtractText(t *testing.T, w http.ResponseWriter, text string) {
 
 func writeExtractResult(t *testing.T, w http.ResponseWriter, text, reason string) {
 	t.Helper()
-	resp := claudeExtractResponse{StopReason: reason}
+	resp := claudeReply{StopReason: reason}
 	resp.Content = append(resp.Content, struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
@@ -250,7 +253,7 @@ func TestClaudeExtractor_BrokeragePositions(t *testing.T) {
 			`"closing_balance":"15,234.56","statement_date":"2026-05-31"}`)
 	}))
 	defer srv.Close()
-	ex, _ := NewClaudeExtractor(ClaudeConfig{APIKey: "k", Endpoint: srv.URL})
+	ex, _ := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "k", Endpoint: srv.URL})
 	out, err := ex.Extract(context.Background(), ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF")})
 	if err != nil {
 		t.Fatalf("positions-only statement must not be an empty extraction: %v", err)

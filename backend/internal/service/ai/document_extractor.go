@@ -1,19 +1,127 @@
 package ai
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// This file holds the wire shape the document extractors parse provider
-// responses into. The extractor *interface* is ingestion.Extractor (shared with
-// the deterministic CSV extractor) — keeping it in ingestion avoids an import
-// cycle, since service depends on ingestion but ai depends on service.
-//
-// The extractors send a whole statement to the provider. That is gated by
-// per-import consent and audited at the call site (ADR-0019).
+// DocumentExtractor has a model read a PDF or a photo of a statement. It sends
+// the whole document, which is gated by per-import consent and audited at the
+// call site (ADR-0019). The importer re-parses every row that a model proposes,
+// so the deterministic validators decide what is admitted.
+type DocumentExtractor struct{ target service.ResolvedProvider }
+
+func NewDocumentExtractor(p *service.ResolvedProvider) (ingestion.Extractor, error) {
+	if p == nil {
+		return nil, nil
+	}
+	if p.Provider == "claude" && p.Token == "" {
+		return nil, errors.New("claude connection has no usable key")
+	}
+	if _, err := newFileClient(p, ingestion.Document{}); err != nil {
+		return nil, err
+	}
+	return &DocumentExtractor{*p}, nil
+}
+
+// Name is persisted in ingestion_jobs.provider.
+func (e *DocumentExtractor) Name() string { return e.target.Provider }
+
+func (e *DocumentExtractor) Handles(mime string) bool {
+	switch ingestion.MediaType(mime, "") {
+	case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	}
+	return false
+}
+
+// Extract reads the document in as many requests as its length needs.
+func (e *DocumentExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
+	mime := ingestion.MediaType(doc.MIME, "")
+	if !e.Handles(mime) {
+		return nil, fmt.Errorf("%w: %q", ingestion.ErrUnsupportedMediaType, doc.MIME)
+	}
+	source, method := "photo", "photo"
+	files := []content{{mime: mime, data: doc.Data}}
+	if mime == "application/pdf" {
+		source, method = "pdf", "native_pdf"
+		if len(doc.PageImages) > 0 {
+			method, files = "page_images", pageImages(doc)
+		} else if e.target.Provider == "ollama" {
+			return nil, ingestion.ErrUnsupportedMediaType // it takes no PDF
+		}
+	}
+	c, err := newFileClient(&e.target, doc)
+	if err != nil {
+		return nil, err
+	}
+	r := &statementReader{client: c, files: files, progress: doc.Progress}
+	return r.statement(ctx, doc, source, method)
+}
+
+// pageImages shows every page next to its readable text.
+func pageImages(doc ingestion.Document) []content {
+	var out []content
+	for i, img := range doc.PageImages {
+		text := ""
+		if doc.PDF != nil && i < len(doc.PDF.Pages) {
+			text = strings.TrimSpace(doc.PDF.Pages[i].Text)
+		}
+		label := fmt.Sprintf("Page %d image. ", i+1)
+		if text != "" {
+			label += "Readable text from this page:\n" + text
+		} else {
+			label += "This page has no readable text layer; read the image and mark it image-only."
+		}
+		out = append(out, content{text: label}, content{mime: "image/png", data: img})
+	}
+	return out
+}
+
+func isOfficialOpenAIEndpoint(endpoint string) bool {
+	ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if ep == "" {
+		return true
+	}
+	u, err := url.Parse(ep)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "api.openai.com") && (u.Path == "" || u.Path == "/v1")
+}
+
+// ExtractionUsesPageImages reports whether PDF pages have to be turned into
+// images on this server first. Official OpenAI and Claude take the original PDF.
+func ExtractionUsesPageImages(p *service.ResolvedProvider) bool {
+	switch p.Provider {
+	case "claude":
+		return false
+	case "openai":
+		return !isOfficialOpenAIEndpoint(p.Endpoint)
+	}
+	return true
+}
+
+// parseExtractionJSON tolerates a Markdown fence and stray prose around the
+// answer.
+func parseExtractionJSON(text string) (*documentExtraction, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, ingestion.ErrEmptyExtraction
+	}
+	var out documentExtraction
+	if err := json.Unmarshal([]byte(object(unfence(text))), &out); err != nil {
+		return nil, fmt.Errorf("ai: extractor returned non-JSON: %w", err)
+	}
+	return &out, nil
+}
 
 // extractedRow is one candidate transaction the model proposes. Every field is
 // a raw string: the extractor re-parses Date/Amount through ingestion's

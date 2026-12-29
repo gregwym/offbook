@@ -87,3 +87,11 @@ func TestDocumentExtractorEffortSerialization(t *testing.T) {
 		})
 	}
 }
+
+// reader is a document reader that must exist.
+func reader(ex ingestion.Extractor, err error) ingestion.Extractor {
+	if err != nil {
+		panic(err)
+	}
+	return ex
+}

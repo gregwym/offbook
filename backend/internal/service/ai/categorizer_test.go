@@ -77,7 +77,7 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 	// Payload minimization: no account/user identifiers should ever appear —
 	// the request body should only reference merchant text,
 	// amount-sign words, category slugs, and the JSON schema/prompt text.
-	var req claudeExtractRequest
+	var req claudeRequest
 	if err := json.Unmarshal(gotBody, &req); err != nil || req.Model != "demo" {
 		t.Fatal("wrong Claude model", err)
 	}
@@ -136,7 +136,7 @@ func TestPatternOpenAI(t *testing.T) {
 		var req struct {
 			Model    string
 			Effort   *string `json:"reasoning_effort"`
-			Messages []openAIMessage
+			Messages []struct{ Content string }
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "selected" || req.Effort != nil || len(req.Messages) != 2 {
 			t.Error("unexpected model or format", err)
@@ -201,7 +201,7 @@ func TestPatternProviderFailures(t *testing.T) {
 			}
 		})
 	}
-	if transportFailure(context.DeadlineExceeded) != service.AnalysisTimeout {
+	if !errors.Is(transportFailure(context.DeadlineExceeded), ErrTimeout) {
 		t.Fatal("lost client timeout")
 	}
 }

@@ -5,7 +5,6 @@
 package ai
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -58,24 +57,6 @@ func jobSessionID(jobID int64) string {
 	return "offbook-" + hex.EncodeToString(sum[:16])
 }
 
-type taskSessionKey struct{}
-
-// withTaskSession ties every request made under ctx to one session.
-func withTaskSession(ctx context.Context, session string) context.Context {
-	return context.WithValue(ctx, taskSessionKey{}, session)
-}
-
-// taskSession returns the session of the surrounding extraction, or a new one
-// when no caller set it.
-func taskSession(ctx context.Context) string {
-	if ctx != nil {
-		if session, _ := ctx.Value(taskSessionKey{}).(string); session != "" {
-			return session
-		}
-	}
-	return newSessionID()
-}
-
 // Failure classes shown to the owner. The provider's own reply is never
 // attached: proxies can echo keys, headers or statement text.
 var (
@@ -90,13 +71,3 @@ var (
 
 // noRedirect keeps the saved key from being forwarded to another address.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
-type openAIMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-type ollamaMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}

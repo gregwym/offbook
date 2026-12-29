@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react'
 import type { ImportJob } from '../../types/transaction'
-import { PHASE_LABEL, pagesRead, type ExtractionPhase } from './importFile'
+import { PHASE_LABEL, partRead, type ExtractionPhase } from './importFile'
 
 const STEPS: ExtractionPhase[] = ['uploading', 'reading', 'checking']
 const STEP_NAME: Record<ExtractionPhase, string> = { uploading: 'Upload', reading: 'Read', checking: 'Check' }
@@ -15,9 +15,9 @@ export function ImportProgress({ phase, fileName, job, leavable }: {
   leavable: boolean
 }) {
   const at = STEPS.indexOf(phase)
-  const pages = pagesRead(job)
+  const part = partRead(job)
   const { processed_pages: done = 0, page_count: total = 0 } = job?.statement ?? {}
-  const share = pages && phase === 'reading' ? Math.round(100 * done / total) : 50
+  const share = part && phase === 'reading' ? Math.round(100 * done / total) : 50
   return (
     <div className="mt-3">
       <ol aria-label="Import progress" className="grid grid-cols-3 gap-2 text-xs">
@@ -32,7 +32,7 @@ export function ImportProgress({ phase, fileName, job, leavable }: {
         ))}
       </ol>
       <p role="status" className="mt-2 text-[0.8125rem] text-body">
-        {PHASE_LABEL[phase]} “{fileName}”{pages && ` · ${pages}`}…
+        {PHASE_LABEL[phase]} “{fileName}”{part && ` · ${part}`}…
         {leavable && ' You can close this window. The account’s page shows how it goes.'}
       </p>
     </div>

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -20,6 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 	"github.com/shopspring/decimal"
 )
 
@@ -33,8 +33,7 @@ func (f statementFixture) Handles(string) bool { return true }
 
 func TestReconcileSources_HTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db := openTestDB(t).Begin()
-	t.Cleanup(func() { db.Rollback() })
+	db := openTestDB(t) // no transaction: a file is read next to the requests
 	var rowsLater, firstProvider, fileFirst atomic.Bool
 	itemID, acctID := "probe-item", "probe-id"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -139,20 +138,17 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			check(err)
 			return *view.Preview
 		}
-		var body bytes.Buffer
-		w := multipart.NewWriter(&body)
-		f, err := w.CreateFormFile("file", file)
-		check(err)
-		_, err = f.Write([]byte(data))
-		check(err)
-		check(w.WriteField("commit", fmt.Sprint(commit)))
-		check(w.WriteField("review", review))
-		if rowCategories != "" {
-			check(w.WriteField("row_categories", rowCategories))
+		rec := statementfile.Upload(t, func(req *http.Request) *httptest.ResponseRecorder {
+			req.AddCookie(session)
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			return rec
+		}, a.ID, file, []byte(data), map[string]string{"commit": fmt.Sprint(commit), "review": review, "row_categories": rowCategories})
+		if rec.Code != wantUpload {
+			t.Fatalf("import %s = %d, want %d: %s", file, rec.Code, wantUpload, rec.Body)
 		}
-		check(w.Close())
 		var res service.ImportResult
-		call(app, "POST", fmt.Sprintf("/imports?account_id=%d", a.ID), &body, w.FormDataContentType(), wantUpload, &res)
+		check(json.Unmarshal(rec.Body.Bytes(), &struct{ Data any }{&res}))
 		return res
 	}
 

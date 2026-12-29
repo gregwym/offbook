@@ -14,7 +14,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 // PriorImport identifies an earlier committed import of byte-identical
@@ -25,8 +24,7 @@ type PriorImport struct {
 	ImportedAt *time.Time `json:"imported_at,omitempty"`
 }
 
-// DuplicateStatementError is returned by the AI extract path, before any
-// provider egress, when the same document was already committed. Row-level
+// DuplicateStatementError is returned before a file is read, when the same document was already committed. Row-level
 // dedup remains the backstop if the caller overrides it.
 type DuplicateStatementError struct{ Prior PriorImport }
 
@@ -99,112 +97,6 @@ func (s *TransactionService) findPrior(ctx context.Context, userID, accountID in
 		p.FileName = *j.FileName
 	}
 	return p, nil
-}
-
-// ImportDocument is ImportStatement plus the #376 audit behaviour: it flags a
-// byte-identical earlier import (DuplicateOf, non-blocking — row dedup still
-// guarantees idempotence), surfaces statement-total reconciliation, and on
-// commit records a completed ingestion_jobs row for the account's history.
-func (s *TransactionService) ImportDocument(
-	ctx context.Context,
-	userID, accountID int64,
-	doc ingestion.Document,
-	ext *ingestion.Extraction,
-	commit bool,
-) (*ImportResult, error) {
-	return s.ImportDocumentWithChoices(ctx, userID, accountID, doc, ext, commit, nil)
-}
-
-// ImportDocumentWithChoices applies optional request-only row category choices
-// without putting them in ImportReview, the receipt or the staged extraction.
-func (s *TransactionService) ImportDocumentWithChoices(
-	ctx context.Context,
-	userID, accountID int64,
-	doc ingestion.Document,
-	ext *ingestion.Extraction,
-	commit bool,
-	choices map[string]int64,
-) (*ImportResult, error) {
-	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
-		return nil, err
-	}
-	scoped := *s
-	s = &scoped
-	hash := contentHash(doc.Data)
-	s.documentHash = hash
-	prior, err := s.findPrior(ctx, userID, accountID, hash)
-	if err != nil {
-		return nil, err
-	}
-	if !commit || s.jobRepo == nil {
-		res, err := s.importStatement(ctx, userID, accountID, ext, commit, nil, choices)
-		if err != nil {
-			return nil, err
-		}
-		reconcile(res, ext)
-		res.DuplicateOf = prior
-		return res, nil
-	}
-
-	extractorKind := "deterministic"
-	source := ext.Source
-	if source == "" {
-		source = "csv"
-	}
-	// The job exists before the rows so every row, adjustment and observation
-	// is linked to it at insert time (#483); it only becomes "completed" once
-	// the import succeeded. Job, rows, positions and the completion mark share
-	// one DB transaction (#651), so a failed import leaves neither rows nor an
-	// orphan job behind.
-	job := &model.IngestionJob{
-		UserID:      userID,
-		Source:      source,
-		Extractor:   &extractorKind,
-		AccountID:   &accountID,
-		Status:      "processing",
-		ContentHash: &hash,
-	}
-	if doc.Filename != "" {
-		fn := doc.Filename
-		job.FileName = &fn
-	}
-	var res *ImportResult
-	err = s.inTx(ctx, func(ts *TransactionService) error {
-		if err := lockBook(ts.db, userID); err != nil {
-			return err
-		}
-		if err := ts.jobRepo.Create(ctx, job); err != nil {
-			return fmt.Errorf("record import job: %w", err)
-		}
-		r, err := ts.importStatement(ctx, userID, accountID, ext, true, &job.ID, choices)
-		if err != nil {
-			if ts.db == nil {
-				// No transaction to roll back (unit wiring): keep the
-				// audit trail honest instead.
-				job.Status = "failed"
-				_ = ts.jobRepo.Update(ctx, job)
-			}
-			return err
-		}
-		reconcile(r, ext)
-		now := time.Now()
-		job.Status, job.CompletedAt = "completed", &now
-		applyResultToJob(job, r)
-		if err := ts.jobRepo.Update(ctx, job); err != nil {
-			return fmt.Errorf("record import job: %w", err)
-		}
-		res = r
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	res.DuplicateOf = prior
-	res.JobID = &job.ID
-	if res.InsertedCount > 0 {
-		NotifyClassificationWork()
-	}
-	return res, nil
 }
 
 // ErrImportNotUndoable is returned when the job is not a completed, not yet

@@ -4,12 +4,15 @@ import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { closeTx, openTx, txRow } from '../fixtures/transactionRow.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // Cleaned merchant names (#588). A statement CSV lists one café under two
 // store numbers. After import both rows lead with the same readable name
 // (the bank string stays visible), and Insights → Spending → Merchants shows the
 // café once with both amounts summed. Throwaway user; runs under both the
 // desktop and the narrow mobile project.
+
+withoutAI(test)
 
 test.describe('cleaned merchant names', () => {
   test('one café under two store numbers is one merchant', async ({ page }, testInfo) => {
@@ -34,7 +37,7 @@ test.describe('cleaned merchant names', () => {
     await accountAction(page, 'Import transactions')
     await page.locator('select').first().selectOption({ label: 'Clean Checking' })
     await page.locator('input[type=file]').setInputFiles({ name: 'cafe.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
-    await page.getByRole('button', { name: 'Preview' }).click()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
     await page.getByRole('button', { name: 'Import 3 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 

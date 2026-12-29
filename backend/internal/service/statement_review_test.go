@@ -13,6 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func newCardBook(t *testing.T) *statementBook {
@@ -364,17 +365,11 @@ func TestCardStatement_OwnerDecides(t *testing.T) {
 
 	// Only what the statement leaves out can be left out.
 	for _, id := range []int64{b.entry("-100").ID - 1, repeat + 1000} {
-		_, err := b.svc.Reviewing(service.ImportReview{LeaveOut: []int64{id}}).ImportStatement(t.Context(), b.uid, b.aid, f.extraction(), false)
+		_, err := statementfile.Rows(t.Context(), b.svc, service.ImportReview{LeaveOut: []int64{id}}, b.uid, b.aid, f.extraction(), false)
 		if !errors.Is(err, service.ErrDifferenceChanged) {
 			t.Errorf("leaving out %d: %v", id, err)
 		}
 	}
-	// Nobody saw this one.
-	ext := f.extraction()
-	res, err := b.svc.ImportDocument(t.Context(), b.uid, b.aid, ingestion.Document{Filename: "blind", MIME: "application/pdf", Data: []byte("blind")}, ext, true)
-	b.ok(err)
-	b.offers(res, "[ ] 03-06 -100 Shoe Shop like 03-02", "[ ] 03-10 -7 Mystery")
-	b.shows("03-02 -100 Shoe Shop", "03-06 -100 Shoe Shop", "03-10 -7 Mystery")
 }
 
 // The ledger changed after the preview, so the preview does not count.
@@ -384,7 +379,7 @@ func TestCardStatement_ChangedSincePreview(t *testing.T) {
 	f := cardFile{"2026-03-01", "2026-03-31", "-100", []string{"2026-03-02 -100 Shoe Shop"}}
 	version := b.preview("march", f.extraction(), service.ImportReview{}).Version
 	b.bank("2026-03-08 -100 Shoe Shop")
-	_, err := b.svc.Reviewing(service.ImportReview{Version: version}).ImportDocument(t.Context(), b.uid, b.aid, ingestion.Document{Filename: "march", MIME: "application/pdf", Data: []byte("march-synthetic")}, f.extraction(), true)
+	_, err := statementfile.Import(t.Context(), b.svc, service.ImportReview{Version: version}, b.uid, b.aid, ingestion.Document{Filename: "march", MIME: "application/pdf", Data: []byte("march-synthetic")}, f.extraction(), true, nil)
 	if !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Errorf("commit after a change: %v", err)
 	}

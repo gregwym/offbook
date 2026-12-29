@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"path/filepath"
 	"strings"
@@ -24,62 +25,20 @@ func (h *TransactionHandler) failJob(userID, jobID int64, code, message, dispatc
 // read in several requests, and each of them has its own shorter limit.
 const extractionTime = 30 * time.Minute
 
-// runStatementExtraction prepares local PDF facts/images, rechecks the
-// persisted configuration version and target immediately before sending, and
-// reads the statement once. Every request goes to that one target.
-func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProvider, userID, accountID, jobID int64, doc ingestion.Document) {
+// runImport reads one file in the background and stages its preview. Every
+// request goes to the one target; it is nil for a CSV that is read without AI.
+func (h *TransactionHandler) runImport(target *service.ResolvedProvider, userID, accountID, jobID int64, doc ingestion.Document) {
 	ctx, cancel := context.WithTimeout(context.Background(), extractionTime)
 	defer cancel()
 
-	if err := doc.Prepare(ai.ExtractionUsesPageImages(target)); err != nil {
+	if err := doc.Prepare(target != nil && ai.ExtractionUsesPageImages(target)); err != nil {
 		code, msg := localFileFailure(err)
 		h.failJob(userID, jobID, code, msg, "not_sent")
 		return
 	}
-
 	if h.beforeDispatchRecheck != nil {
 		h.beforeDispatchRecheck()
 	}
-
-	// Recheck the version the user confirmed and the persisted target in one
-	// configuration snapshot immediately before claiming the send. A changed
-	// or unconfigured target fails as not sent, so neither the old nor the new
-	// destination receives a request and the user must confirm again.
-	persistedVersion, persistedConnection, active, jerr := h.svc.ImportJobTarget(ctx, userID, jobID)
-	if jerr != nil {
-		if errors.Is(jerr, service.ErrImportJobNotFound) || errors.Is(jerr, service.ErrImportJobNotPending) {
-			return
-		}
-		h.failJob(userID, jobID, "unavailable", "Could not verify this extraction job. Nothing was sent.", "not_sent")
-		return
-	}
-	if !active {
-		// Another caller already claimed dispatch, or the job is no longer
-		// awaiting its first send: exit without side effects.
-		return
-	}
-	reconfirm := func() {
-		h.failJob(userID, jobID, "target_changed", "The AI settings changed before sending. Nothing was sent; review the new destination and click Send & preview again.", "not_sent")
-	}
-	if h.globalAI == nil || persistedVersion == "" || persistedConnection == 0 {
-		reconfirm()
-		return
-	}
-	// An unchanged version means the same connection, address, model and key.
-	current, rerr := h.globalAI.ResolveVersion(ctx, model.AIUseCaseStatementExtraction, persistedVersion)
-	if errors.Is(rerr, service.ErrAISettingsChanged) || (rerr == nil && current == nil) {
-		reconfirm()
-		return
-	}
-	if rerr != nil {
-		h.failJob(userID, jobID, "unavailable", "Could not verify the statement extraction settings. Nothing was sent; review the destination and click Send & preview again.", "not_sent")
-		return
-	}
-	doc.Method = ai.ExtractionMethod(current, doc.MIME)
-	doc.TargetHost = current.Host
-	doc.Model = current.Model
-	doc.Effort = current.Effort
-	doc.TargetVersion = persistedVersion
 	doc.Filename = sanitizeUploadName(doc.Filename)
 	doc.Progress = func(done, total int) {
 		// Progress is only shown. The reading goes on when it cannot be stored.
@@ -87,24 +46,77 @@ func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProv
 			log.Printf("import: store progress of job %d: %v", jobID, err)
 		}
 	}
-
-	extractor, err := ai.NewDocumentExtractor(current)
-	if err != nil || extractor == nil {
-		h.failJob(userID, jobID, "unauthorized", "The selected connection is not usable. Ask an administrator to update it in Settings. Nothing was sent.", "not_sent")
-		return
+	if target != nil {
+		doc.TargetHost, doc.Model, doc.Effort = target.Host, target.Model, target.Effort
+		claimed := false // the first request goes alone
+		doc.BeforeSend = func(ctx context.Context) error {
+			if claimed {
+				return nil
+			}
+			if err := h.claimDispatch(ctx, userID, jobID, target.Provider); err != nil {
+				return err
+			}
+			claimed = true
+			return nil
+		}
 	}
-	if _, err := h.svc.BeginExtractionDispatch(ctx, userID, jobID, current.Provider); err != nil {
-		if errors.Is(err, service.ErrImportJobNotPending) || errors.Is(err, service.ErrImportJobNotFound) {
+
+	var extractor ingestion.Extractor = csvImport{h.svc, target, userID, accountID}
+	if kind, _ := ingestion.StatementKind(doc); kind != "csv" {
+		var err error
+		if extractor, err = ai.NewDocumentExtractor(target); err != nil {
+			h.failJob(userID, jobID, "unauthorized", "The selected connection is not usable. Ask an administrator to update it in Settings. Nothing was sent.", "not_sent")
 			return
 		}
-		h.failJob(userID, jobID, "unavailable", "Could not start the extraction. Nothing was sent.", "not_sent")
-		return
 	}
 	if _, err := h.svc.CompleteExtraction(ctx, userID, jobID, doc, extractor); err != nil {
+		if errors.Is(err, service.ErrImportJobNotPending) || errors.Is(err, service.ErrImportJobNotFound) {
+			return // another caller has the job, or it waits for nothing any more
+		}
 		code, msg, dispatch := extractionFailure(err)
 		h.failJob(userID, jobID, code, msg, dispatch)
-		return
 	}
+}
+
+// errNotVerified: it could not be checked whether the first request may go out.
+var errNotVerified = errors.New("the import could not be verified before sending")
+
+// claimDispatch rechecks the version the user confirmed and the persisted target
+// in one configuration snapshot immediately before the first request, and then
+// claims the send. A changed or unconfigured target fails as not sent, so neither
+// the old nor the new destination receives a request and the user must confirm
+// again.
+func (h *TransactionHandler) claimDispatch(ctx context.Context, userID, jobID int64, provider string) error {
+	version, connection, active, err := h.svc.ImportJobTarget(ctx, userID, jobID)
+	if err != nil && !errors.Is(err, service.ErrImportJobNotFound) {
+		return fmt.Errorf("%w: %w", errNotVerified, err)
+	}
+	if err != nil {
+		return err
+	}
+	if !active {
+		// Another caller already claimed dispatch, or the job is no longer
+		// awaiting its first send: exit without side effects.
+		return service.ErrImportJobNotPending
+	}
+	if h.globalAI == nil || version == "" || connection == 0 {
+		return service.ErrImportTargetChanged
+	}
+	// An unchanged version means the same connection, address, model and key.
+	current, err := h.globalAI.ResolveVersion(ctx, model.AIUseCaseStatementExtraction, version)
+	if errors.Is(err, service.ErrAISettingsChanged) || err == nil && current == nil {
+		return service.ErrImportTargetChanged
+	}
+	if err == nil {
+		_, err = h.svc.BeginExtractionDispatch(ctx, userID, jobID, provider)
+		if errors.Is(err, service.ErrImportJobNotPending) || errors.Is(err, service.ErrImportJobNotFound) {
+			return err
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errNotVerified, err)
+	}
+	return nil
 }
 
 func sanitizeUploadName(name string) string {
@@ -127,16 +139,28 @@ func localFileFailure(err error) (string, string) {
 	case errors.Is(err, ingestion.ErrInvalidPDF):
 		return "invalid_file", "This PDF could not be read. Check that it opens in a PDF viewer and choose it again. Nothing was sent."
 	case errors.Is(err, ingestion.ErrUnsupportedMediaType):
-		return "unsupported", "This file type is not supported. Choose a PDF or a PNG, JPEG, GIF or WebP photo. Nothing was sent."
+		return "unsupported", "This file type is not supported. Choose a CSV, a PDF or a PNG, JPEG, GIF or WebP photo. Nothing was sent."
 	default:
 		return "unavailable", "Could not prepare the statement on this server. Nothing was sent."
 	}
 }
 
+// extractionFailure names why a reading ended. An empty dispatch keeps what the
+// job says about whether something was sent.
 func extractionFailure(err error) (code, message, dispatch string) {
 	switch {
-	case errors.Is(err, service.ErrImportAccountHidden):
-		return "account_hidden", "The account was hidden before this file was read completely, so the rest was not sent. Nothing was saved. Choose the file again.", "may_have_sent"
+	case errors.Is(err, service.ErrImportAccountHidden), errors.Is(err, service.ErrAccountNotFound):
+		return "account_hidden", "The account was hidden before this file was read completely, so the rest was not sent. Nothing was saved. Choose the file again.", ""
+	case errors.Is(err, service.ErrImportTargetChanged):
+		return "target_changed", "The AI settings changed before sending. Nothing was sent; review the new destination and try again.", "not_sent"
+	case errors.Is(err, errNotVerified):
+		return "unavailable", "Could not verify the statement extraction settings. Nothing was sent; review the destination and try again.", "not_sent"
+	case errors.Is(err, ingestion.ErrEmptyFile), errors.Is(err, ingestion.ErrNoDataRows):
+		return "empty", "This file has no transactions in it. Check you exported the right statement, then choose it again.", ""
+	case errors.Is(err, ingestion.ErrSeveralAccounts):
+		return "several_accounts", "This file has more than one list of holdings, usually one per account. Export one account at a time, then choose that file.", ""
+	case errors.Is(err, ingestion.ErrUnreadableCSV):
+		return "invalid_file", "This file couldn’t be read as a CSV. Export the statement from your bank as CSV, then choose it again.", ""
 	case errors.Is(err, ai.ErrUnauthorized):
 		return "unauthorized", "The selected connection rejected its saved key. Ask an administrator to update the connection in Settings. Nothing was saved.", "received"
 	case errors.Is(err, ai.ErrQuota):

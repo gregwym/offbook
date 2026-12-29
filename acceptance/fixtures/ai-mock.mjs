@@ -107,6 +107,13 @@ function extractionReply(body) {
   }
 }
 
+// A model answers for every open line, with "" when it cannot tell.
+function csvLineAnswers(content) {
+  const given = csvActivities ?? []
+  const { open_lines: open } = JSON.parse(content.slice(content.indexOf('{')))
+  return [...given, ...open.filter(({ line }) => !given.some((a) => a.line === line)).map(({ line }) => ({ line, activity: '' }))]
+}
+
 function csvNamesReply(body) {
   const user = body?.messages?.find((m) => m.role === 'user')?.content ?? ''
   const lines = String(user).split('\n')
@@ -231,7 +238,7 @@ const server = http.createServer((req, res) => {
       const reply = () => {
         if (res.writableEnded || res.destroyed) return
         if (isCsvMapping) return sendJSON(res, 200, csvReply(csvMapping ?? {}))
-        if (isCsvFile) return sendJSON(res, 200, csvReply({ activities: csvActivities ?? [], assets: csvAssets ?? [], same_security: csvSame ?? [] }))
+        if (isCsvFile) return sendJSON(res, 200, csvReply({ activities: csvLineAnswers(content), assets: csvAssets ?? [], same_security: csvSame ?? [] }))
         sendJSON(res, 200, isNames ? csvNamesReply(body) : isCategorize ? categorizeReply(body) : extractionReply(body))
       }
       if (delayMs > 0) setTimeout(reply, delayMs)

@@ -18,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // The statement is imported first, and the bank reports the same shares later
@@ -211,11 +212,11 @@ func (b *shareBook) load(lines []int64, proven bool, days ...int) int64 {
 		ext.Rows = append(ext.Rows, ingestion.ParsedRow{Line: i + 2, Date: time.Date(2026, 3, day, 0, 0, 0, 0, time.UTC), Amount: decimal.NewFromInt(shares), Symbol: "STKTOTAL", AssetKind: model.AssetKindEquity, Activity: "transfer", Description: "Release", Confidence: 1})
 	}
 	doc := ingestion.Document{Filename: "releases.csv", Data: []byte("synthetic releases")}
-	look, err := b.svc.Reviewing(service.ImportReview{Complete: true}).ImportDocument(t.Context(), b.uid, b.account.ID, doc, ext, false)
+	look, err := statementfile.Import(t.Context(), b.svc, service.ImportReview{Complete: true}, b.uid, b.account.ID, doc, ext, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := b.svc.Reviewing(service.ImportReview{Complete: true, Version: look.Version}).ImportDocument(t.Context(), b.uid, b.account.ID, doc, ext, true)
+	res, err := statementfile.Import(t.Context(), b.svc, service.ImportReview{Complete: true, Version: look.Version}, b.uid, b.account.ID, doc, ext, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

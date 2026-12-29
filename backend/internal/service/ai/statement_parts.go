@@ -2,18 +2,14 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -24,66 +20,10 @@ const (
 	partRows = 40
 	// imagePageRows is the assumed length of a page without readable text.
 	imagePageRows = 25
-	// partsAtOnce are read side by side once the first part answered.
-	partsAtOnce = 3
-	// minReplyTokens is the smallest limit tried when a model refuses more. It
-	// is the smallest one a statement was ever read with.
-	minReplyTokens = 2048
 	// savingTime is kept back from the time of the whole reading, so that the
 	// comparison of the rows cannot take what is needed to store them.
 	savingTime = time.Minute
 )
-
-// partRetryWaits is how long a part waits when the provider asks to slow down.
-// Giving up at once would throw away the parts that were already read.
-var partRetryWaits = []time.Duration{20 * time.Second, 40 * time.Second}
-
-// replyTokens is the output limit of one statement request. Thinking counts
-// against it too: OpenAI advises to keep at least 25,000 tokens for both.
-func replyTokens(effort string) int {
-	switch effort {
-	case "", categorization.EffortNone, categorization.OllamaThinkFalse, categorization.EffortMinimal,
-		categorization.EffortLow, categorization.EffortMedium:
-		return 32768
-	}
-	return 65536
-}
-
-// statementTimeout leaves one request time to fill its longer reply.
-func statementTimeout(effort string) time.Duration {
-	return max(5*time.Minute, 2*replyTimeout(effort))
-}
-
-var (
-	errCutOff     = fmt.Errorf("%w: the reply reached its limit", ingestion.ErrIncompleteExtraction)
-	errCapRefused = fmt.Errorf("%w: the output limit is above what the model allows", ErrRejected)
-)
-
-// statementStatus maps a refused statement request to its cause.
-func statementStatus(status int, body []byte) error {
-	switch status {
-	case http.StatusOK:
-		return nil
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return ErrUnauthorized
-	case http.StatusTooManyRequests:
-		var env struct{ Error struct{ Code string } }
-		if json.Unmarshal(body, &env) == nil && env.Error.Code == "insufficient_quota" {
-			return ErrQuota
-		}
-		return ErrRateLimited
-	case http.StatusBadRequest:
-		if text := string(body); strings.Contains(text, "max_tokens") || strings.Contains(text, "max_completion_tokens") {
-			return errCapRefused
-		}
-		return ErrRejected
-	case http.StatusNotFound, http.StatusUnprocessableEntity:
-		return ErrRejected
-	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-		return ErrTimeout
-	}
-	return ErrUnavailable
-}
 
 // statementPart is a run of pages that one request lists the lines of.
 type statementPart struct {
@@ -97,7 +37,7 @@ func (p statementPart) whole() bool { return p.facts && p.first <= 1 && p.last >
 
 func (p statementPart) prompt() string {
 	if p.whole() {
-		return extractUserPrompt
+		return statementUserPrompt
 	}
 	pages := fmt.Sprintf("pages %d to %d", p.first, p.last)
 	if p.first == p.last {
@@ -148,68 +88,34 @@ func statementParts(doc ingestion.Document) []statementPart {
 	return parts
 }
 
-// statementQuestion is what one request asks about a statement: to list a part
-// of it, or which of the listed rows are repeats.
-type statementQuestion struct {
-	text    string
-	repeats bool
-}
-
 // statementReader reads one statement in as many requests as its length needs.
-// ask sends one request to the one destination that the owner confirmed.
 type statementReader struct {
-	ask func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error)
-	cap atomic.Int64
+	*client
+	files []content
 
 	mu       sync.Mutex
 	done     int
 	progress func(done, total int)
-	before   func(ctx context.Context) error
 }
 
-// readStatement asks for every part, joins the answers and then checks the
-// joined statement once, so the printed totals still cover all of its lines.
-// When there were several answers, one more request compares their rows.
-func readStatement(ctx context.Context, doc ingestion.Document, effort, source, method string,
-	ask func(ctx context.Context, q statementQuestion, maxTokens int) (*documentExtraction, error),
-) (*ingestion.Extraction, error) {
-	ctx = withTaskSession(ctx, newSessionID())
-	parts := statementParts(doc)
-	r := &statementReader{ask: ask, progress: doc.Progress, before: doc.BeforeSend}
-	r.cap.Store(int64(replyTokens(effort)))
-	r.finished(parts[0], 0)
-
-	// The first part goes alone: it finds out whether the model accepts the
-	// request at all, and a provider can reuse its copy of the document.
-	answers := make([][]*documentExtraction, len(parts))
-	var err error
-	if answers[0], err = r.read(ctx, parts[0]); err != nil {
+// request asks about the whole document.
+func (r *statementReader) request(ctx context.Context, prompt string, format map[string]any, waits []time.Duration) (*documentExtraction, error) {
+	text, err := r.ask(ctx, question{kind: "statement", system: statementSystemPrompt, files: r.files, user: prompt, format: format, waits: waits})
+	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, partsAtOnce)
-	for i := 1; i < len(parts); i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			if ctx.Err() != nil {
-				return
-			}
-			answer, err := r.read(ctx, parts[i])
-			if err != nil {
-				cancel(err)
-				return
-			}
-			answers[i] = answer
-		}()
-	}
-	wg.Wait()
-	if ctx.Err() != nil {
-		return nil, context.Cause(ctx)
+	return parseExtractionJSON(text)
+}
+
+// statement asks for every part, joins the answers and then checks the joined
+// statement once, so the printed totals still cover all of its lines. When there
+// were several answers, one more request compares their rows.
+func (r *statementReader) statement(ctx context.Context, doc ingestion.Document, source, method string) (*ingestion.Extraction, error) {
+	parts := statementParts(doc)
+	r.finished(parts[0], 0)
+	answers, err := inParts(ctx, parts, r.read)
+	if err != nil {
+		return nil, err
 	}
 
 	if doc.Answered != nil {
@@ -238,7 +144,7 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 		ctx, stop = context.WithDeadline(ctx, end.Add(-savingTime))
 		defer stop()
 	}
-	answer, err := r.request(ctx, statementQuestion{text: repeatsPrompt(ext, joined.Rows), repeats: true}, partRetryWaits)
+	answer, err := r.request(ctx, repeatsPrompt(ext, joined.Rows), repeatsFormat, retryWaits)
 	if err != nil || answer.Repeats == nil {
 		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{Code: "repeats_unchecked",
 			Message: "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."})
@@ -262,11 +168,11 @@ func readStatement(ctx context.Context, doc ingestion.Document, effort, source, 
 // halves. A single page that is cut off fails the read. One that the model
 // still cannot read completely is named in the preview, as in a short statement.
 func (r *statementReader) read(ctx context.Context, part statementPart) ([]*documentExtraction, error) {
-	waits := partRetryWaits
+	waits := retryWaits
 	if part.facts {
 		waits = nil
 	}
-	answer, err := r.request(ctx, statementQuestion{text: part.prompt()}, waits)
+	answer, err := r.request(ctx, part.prompt(), statementFormat(), waits)
 	if part.first < part.last && (errors.Is(err, errCutOff) || err == nil && part.leftOpen(answer)) {
 		a, b := part.halves()
 		first, err := r.read(ctx, a)
@@ -284,33 +190,6 @@ func (r *statementReader) read(ctx context.Context, part statementPart) ([]*docu
 	}
 	r.finished(part, part.last-part.first+1)
 	return []*documentExtraction{answer}, nil
-}
-
-// request asks once, and again after each of waits while the provider asks to
-// slow down.
-func (r *statementReader) request(ctx context.Context, q statementQuestion, waits []time.Duration) (*documentExtraction, error) {
-	for {
-		if r.before != nil {
-			if err := r.before(ctx); err != nil {
-				return nil, err
-			}
-		}
-		limit := r.cap.Load()
-		answer, err := r.ask(ctx, q, int(limit))
-		switch {
-		case errors.Is(err, errCapRefused) && limit > minReplyTokens:
-			r.cap.CompareAndSwap(limit, max(limit/2, minReplyTokens))
-		case errors.Is(err, ErrRateLimited) && len(waits) > 0:
-			select {
-			case <-time.After(waits[0]):
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			waits = waits[1:]
-		default:
-			return answer, err
-		}
-	}
 }
 
 // leftOpen reports whether the model says that a page of this part was not read

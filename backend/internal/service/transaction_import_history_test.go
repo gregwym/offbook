@@ -9,6 +9,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 const historyCSV = "Date,Amount,Description\n2026-05-15,-4.50,Coffee\n2026-05-16,2000.00,Paycheck\n"
@@ -20,7 +21,7 @@ func csvDoc(name, csv string) ingestion.Document {
 func TestImportDocument_PreviewWritesNoHistory(t *testing.T) {
 	svc, userID, accountID, _ := newImportSvc(t)
 	ctx := context.Background()
-	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("may.csv", historyCSV), mustExtract(t, historyCSV), false); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("may.csv", historyCSV), mustExtract(t, historyCSV), false, nil); err != nil {
 		t.Fatalf("preview: %v", err)
 	}
 	h, err := svc.ListImportHistory(ctx, userID, accountID)
@@ -37,12 +38,12 @@ func TestImportDocument_CommitRecordsHistoryAndFlagsReupload(t *testing.T) {
 	ctx := context.Background()
 	doc := csvDoc("may.csv", historyCSV)
 
-	res, err := svc.ImportDocument(ctx, userID, accountID, doc, mustExtract(t, historyCSV), true)
+	res, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, doc, mustExtract(t, historyCSV), true, nil)
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	if res.DuplicateOf != nil {
-		t.Errorf("first import flagged as duplicate: %+v", res.DuplicateOf)
+	if res.InsertedCount != 2 {
+		t.Errorf("first import = %+v", res)
 	}
 	h, err := svc.ListImportHistory(ctx, userID, accountID)
 	if err != nil || len(h) != 1 {
@@ -59,16 +60,14 @@ func TestImportDocument_CommitRecordsHistoryAndFlagsReupload(t *testing.T) {
 		t.Errorf("row_sum = %q, want 1995.5", e.RowSum)
 	}
 
-	// Same bytes again: preview warns with the prior import; commit adds a
-	// second history row showing 2 duplicates, zero new (row dedup backstop).
-	pre, err := svc.ImportDocument(ctx, userID, accountID, doc, mustExtract(t, historyCSV), false)
-	if err != nil {
-		t.Fatalf("re-preview: %v", err)
+	// Same bytes again: the upload names the prior import; a commit in spite of it
+	// adds a second history row showing 2 duplicates, zero new (row dedup backstop).
+	_, _, err = svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, nil, "", false)
+	var dup *service.DuplicateStatementError
+	if !errors.As(err, &dup) || dup.Prior.JobID != e.JobID || dup.Prior.FileName != "may.csv" {
+		t.Errorf("second upload = %v, want prior job %d", err, e.JobID)
 	}
-	if pre.DuplicateOf == nil || pre.DuplicateOf.JobID != e.JobID || pre.DuplicateOf.FileName != "may.csv" {
-		t.Errorf("duplicate_of = %+v, want prior job %d", pre.DuplicateOf, e.JobID)
-	}
-	if _, err := svc.ImportDocument(ctx, userID, accountID, doc, mustExtract(t, historyCSV), true); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, doc, mustExtract(t, historyCSV), true, nil); err != nil {
 		t.Fatalf("re-commit: %v", err)
 	}
 	h, _ = svc.ListImportHistory(ctx, userID, accountID)
@@ -120,10 +119,10 @@ func TestUndoImport_RemovesOnlyThatImportsRowsAndAllowsReimport(t *testing.T) {
 	const csvA = "Date,Amount,Description\n2026-05-15,-4.50,Coffee\n2026-05-16,2000.00,Paycheck\n"
 	const csvB = "Date,Amount,Description\n2026-06-01,-10.00,Lunch\n"
 
-	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("a.csv", csvA), mustExtract(t, csvA), true); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("a.csv", csvA), mustExtract(t, csvA), true, nil); err != nil {
 		t.Fatalf("import A: %v", err)
 	}
-	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("b.csv", csvB), mustExtract(t, csvB), true); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("b.csv", csvB), mustExtract(t, csvB), true, nil); err != nil {
 		t.Fatalf("import B: %v", err)
 	}
 	h, err := svc.ListImportHistory(ctx, userID, accountID)
@@ -149,11 +148,14 @@ func TestUndoImport_RemovesOnlyThatImportsRowsAndAllowsReimport(t *testing.T) {
 	if _, err := svc.UndoImport(ctx, userID, jobA); !errors.Is(err, service.ErrImportNotUndoable) {
 		t.Errorf("repeat undo err = %v, want ErrImportNotUndoable", err)
 	}
-	pre, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("a.csv", csvA), mustExtract(t, csvA), false)
-	if err != nil || pre.DuplicateOf != nil || pre.NewCount != 2 {
-		t.Errorf("preview after undo: dup=%v new=%d err=%v, want no duplicate and 2 new", pre.DuplicateOf, pre.NewCount, err)
+	job, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, csvDoc("a.csv", csvA), nil, "", false)
+	if err != nil {
+		t.Fatalf("upload after undo: %v, want no duplicate", err)
 	}
-	re, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("a.csv", csvA), mustExtract(t, csvA), true)
+	if err := svc.FailImportJob(ctx, userID, job.ID, "failed", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	re, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("a.csv", csvA), mustExtract(t, csvA), true, nil)
 	if err != nil || re.InsertedCount != 2 {
 		t.Fatalf("re-import inserted=%v err=%v, want 2", re, err)
 	}
@@ -162,7 +164,7 @@ func TestUndoImport_RemovesOnlyThatImportsRowsAndAllowsReimport(t *testing.T) {
 func TestUndoImport_RejectsForeignUser(t *testing.T) {
 	svc, userID, accountID, g := newImportSvc(t)
 	ctx := context.Background()
-	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("a.csv", historyCSV), mustExtract(t, historyCSV), true); err != nil {
+	if _, err := statementfile.Import(ctx, svc, service.ImportReview{}, userID, accountID, csvDoc("a.csv", historyCSV), mustExtract(t, historyCSV), true, nil); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	h, _ := svc.ListImportHistory(ctx, userID, accountID)

@@ -114,7 +114,7 @@ test.describe('CSV preview notice and cash totals', () => {
       expect(collapsed).not.toContain('Clicking Preview is your consent')
       // No PDF/photo wording anywhere while a CSV is selected.
       expect(await dialog.innerText()).not.toMatch(/PDF|photo/i)
-      await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Preview without AI' })).toBeVisible()
       await expect(dialog.getByRole('button', { name: 'Preview', exact: true })).toBeVisible()
       await expectInViewport(page, disclosure)
       await expectNoOverflow(page)
@@ -122,7 +122,7 @@ test.describe('CSV preview notice and cash totals', () => {
       // Reading order: File, then the one CSV sentence with details, then the buttons.
       const fileBox = (await dialog.locator('input[type=file]').boundingBox())!
       const noticeBox = (await disclosure.boundingBox())!
-      const localBox = (await dialog.getByRole('button', { name: 'Map columns locally' }).boundingBox())!
+      const localBox = (await dialog.getByRole('button', { name: 'Preview without AI' }).boundingBox())!
       const previewBox = (await dialog.getByRole('button', { name: 'Preview', exact: true }).boundingBox())!
       expect(fileBox.y).toBeLessThan(noticeBox.y)
       expect(noticeBox.y).toBeLessThan(localBox.y)
@@ -133,7 +133,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await expect(details).toHaveAttribute('open', '')
       await expect(disclosure).toContainText('Model: gpt-6-luna · Host: ai-mock:8099')
       await expect(disclosure).toContainText('Columns with account numbers, card numbers or contact details are left out')
-      await expect(disclosure).toContainText('Clicking Preview is your consent for this file; nothing is posted to your ledger. Use Map columns locally to keep the file from going to AI.')
+      await expect(disclosure).toContainText('Clicking Preview is your consent for this file; nothing is posted to your ledger. Use Preview without AI to keep the file from going to AI.')
       await expectInViewport(page, dialog.getByRole('button', { name: 'Preview', exact: true }))
       await expectNoOverflow(page)
       await testInfo.attach(`${testInfo.project.name}-csv-notice`, {
@@ -145,7 +145,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await expect(dialog.getByRole('region', { name: /column help/i })).toHaveCount(0)
       await expect(dialog.getByRole('region', { name: 'Destination and document scope' })).toContainText(/will be sent to ai-mock:8099/i)
       await expect(dialog.getByText('PDF and photos leave this app only after your explicit click below.')).toBeVisible()
-      await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toHaveCount(0)
+      await expect(dialog.getByRole('button', { name: 'Preview without AI' })).toHaveCount(0)
       await expectNoOverflow(page)
 
       // A newly chosen CSV shows the single sentence again, folded and without PDF wording.
@@ -155,7 +155,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await expect(again.locator('details')).not.toHaveAttribute('open', '')
       expect(await again.innerText()).not.toContain('gpt-6-luna')
       expect(await dialog.innerText()).not.toMatch(/PDF|photo/i)
-      await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Preview without AI' })).toBeVisible()
       expect(await mockCount()).toBe(0)
       await expectNoOverflow(page)
     } finally {
@@ -188,7 +188,7 @@ test.describe('CSV preview notice and cash totals', () => {
       const disclosure = dialog.getByRole('region', { name: /column help/i })
       await expect(disclosure).toContainText('If needed, Preview sends the headers and every redacted line of this file to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
-      await dialog.getByRole('button', { name: 'Map columns locally' }).click()
+      await dialog.getByRole('button', { name: 'Preview without AI' }).click()
       await expect(dialog.getByText('Map your columns')).toBeVisible()
       await expect(dialog.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
       expect(await dialog.innerText()).not.toMatch(/PDF|photo/i)
@@ -202,7 +202,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await dialog.getByRole('combobox', { name: 'Activity (optional)' }).selectOption('Action')
       await dialog.getByRole('combobox', { name: 'Symbol (optional)' }).selectOption('Symbol')
       await dialog.getByRole('combobox', { name: 'Quantity (optional)' }).selectOption('Quantity')
-      await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Preview without AI' }).click()
 
       await expect(dialog.getByText('2 new', { exact: true })).toBeVisible({ timeout: 20_000 })
       const chooser = dialog.getByRole('region', { name: 'Asset type for new symbols' })

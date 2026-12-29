@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 const autoLinkFile = "Date,Description,Amount\n2025-03-10,Coffee,-4.50\n2025-03-10,Coffee,-4.50\n2025-03-10,Refund,20\n"
@@ -76,9 +77,9 @@ func autoLinkFlows(t *testing.T, g *gorm.DB, aid int64) int64 {
 func importAutoLinkFile(t *testing.T, svc *service.TransactionService, uid, aid int64, name, data string, ext *ingestion.Extraction, commit bool, review service.ImportReview) *service.ImportResult {
 	t.Helper()
 	extCopy := *ext
-	res, err := svc.Reviewing(review).ImportDocument(context.Background(), uid, aid, ingestion.Document{
+	res, err := statementfile.Import(context.Background(), svc, review, uid, aid, ingestion.Document{
 		Filename: name, MIME: "application/pdf", Data: []byte(data),
-	}, &extCopy, commit)
+	}, &extCopy, commit, nil)
 	if err != nil {
 		t.Fatalf("import %s commit=%t: %v", name, commit, err)
 	}

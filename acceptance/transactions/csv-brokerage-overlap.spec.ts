@@ -5,6 +5,7 @@ import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 import { withoutAI } from '../fixtures/statementAI.mjs'
+import { readAgain } from '../fixtures/importFile.mjs'
 
 // A brokerage account that a bank connection keeps, and the owner's CSV of the
 // same account (#1203). The bank has the recent trades and dividends already.
@@ -119,11 +120,12 @@ test('a CSV that overlaps the bank asks nothing and keeps the balances', async (
   expect(await held()).toEqual(before)
 
   await preview(page, file())
+  await readAgain(page)
   await expect(result).toContainText('0 new')
   await expect(result).toContainText('12 in your ledger already')
   await expect(dialog.getByRole('button', { name: 'Import 0 new', exact: true })).toBeDisabled()
 
-  const entry = dialog.getByRole('region', { name: 'Import history' }).getByRole('listitem').filter({ hasText: 'activity.csv' })
+  const entry = dialog.getByRole('region', { name: 'Import history' }).getByRole('listitem').filter({ hasText: 'activity.csv', hasNotText: 'Preview ready' })
   await entry.getByRole('button', { name: 'Undo import' }).click()
   await entry.getByRole('button', { name: 'Yes, undo import' }).click()
   await expect(entry).toContainText(/Undone/)

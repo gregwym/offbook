@@ -3,6 +3,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // Failed-import recovery journey (#639): a statement with one unreadable row
 // past the first screen of the preview shows that row and says it is skipped;
@@ -17,6 +18,8 @@ const fixedLine = '2026-09-20,Recov Broken Date,-42.00'
 // Header is line 1, so the bad row sits on line 18 — well past the 12-row sample.
 const withBad = [header, ...good.slice(0, 16), badLine, ...good.slice(16)].join('\n')
 const fixed = [header, ...good.slice(0, 16), fixedLine, ...good.slice(16)].join('\n')
+
+withoutAI(test)
 
 test.describe('import recovery', () => {
   test('unreadable row is shown and skipped; fixed file adds only it; empty file recovers', async ({ page }, testInfo) => {
@@ -33,14 +36,14 @@ test.describe('import recovery', () => {
     // Empty file: plain-language error, and a valid file recovers.
     await openImport(page)
     await chooseStatement(page, 'empty.csv', '')
-    await page.getByRole('button', { name: 'Preview' }).click()
-    await expect(page.getByText(/This file has no transactions in it\./)).toBeVisible()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('This file has no transactions in it.')
     await expect(page.getByText('file is empty', { exact: true })).toHaveCount(0)
     await testInfo.attach('import-empty-file', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     await chooseStatement(page, 'september.csv', withBad)
-    await expect(page.getByText(/This file has no transactions in it\./)).toHaveCount(0)
-    await page.getByRole('button', { name: 'Preview' }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
     await expect(page.getByText('19 new', { exact: true })).toBeVisible()
     await expect(page.getByText('1 skipped', { exact: true })).toBeVisible()
     await expect(page.getByText(/1 row can’t be read and will be skipped/)).toBeVisible()
@@ -58,7 +61,7 @@ test.describe('import recovery', () => {
     // Fixed file: only the repaired row is new.
     await openImport(page)
     await chooseStatement(page, 'september-fixed.csv', fixed)
-    await page.getByRole('button', { name: 'Preview' }).click()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
     await expect(page.getByText('1 new', { exact: true })).toBeVisible()
     await expect(page.getByText('19 in your ledger already', { exact: true })).toBeVisible()
     // The existing rows link automatically; the owner can still override each one.

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
+import { csvImports, type Step } from '../test/csvImports'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { ImportTransactionsModal } from './ImportTransactionsModal'
@@ -29,7 +30,7 @@ describe('ImportTransactionsModal file field accessibility', () => {
     renderModal()
     const input = await screen.findByLabelText('File', { selector: 'input[type="file"]' })
     expect(input).toHaveAccessibleName('File')
-    expect(input).toHaveAccessibleDescription('A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.')
+    expect(input).toHaveAccessibleDescription('A CSV can list transactions or holdings and is read on the Offbook server. PDF and photos leave this app only after your explicit click below.')
     expect(screen.queryByLabelText(/A CSV can list/)).not.toBeInTheDocument()
   })
 })
@@ -224,7 +225,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
   it('blocks a duplicate AI extraction with an explicit override', async () => {
     let calls = 0
     server.use(
-      http.post(`${API}/imports/extract`, async ({ request }) => {
+      http.post(`${API}/imports`, async ({ request }) => {
         calls++
         const form = await request.formData()
         if (form.get('allow_duplicate') !== 'true') {
@@ -247,11 +248,11 @@ describe('ImportTransactionsModal import history (#376)', () => {
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
     expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
-    expect(await screen.findByText(/already imported this exact statement/)).toBeInTheDocument()
-    fireEvent.click(screen.getByText('Extract again', { selector: 'summary' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Extract again' }))
+    expect(await screen.findByText(/already imported this exact file/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Read it again', { selector: 'summary' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Read again' }))
     await waitFor(() => expect(calls).toBe(2))
-    await waitFor(() => expect(screen.queryByText(/already imported this exact statement/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/already imported this exact file/)).not.toBeInTheDocument())
   })
 
   it('says to connect AI in Settings first when none is connected, and sends nothing', async () => {
@@ -260,7 +261,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       http.get(`${API}/ai/settings`, () =>
         HttpResponse.json({ data: { can_manage: true, version: 'v0', connections: [], use_cases: [] } }),
       ),
-      http.post(`${API}/imports/extract`, () => { sent++; return HttpResponse.json({}, { status: 500 }) }),
+      http.post(`${API}/imports`, () => { sent++; return HttpResponse.json({}, { status: 500 }) }),
     )
     const { container } = render(
       <MemoryRouter><ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} /></MemoryRouter>,
@@ -293,7 +294,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       },
     })
     const jobs = [preview('matched'), preview('matched', 'Verify the entire interval back to this opening'), preview('different')]
-    server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(jobs.shift()!, 15) })))
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(jobs.shift()!, 15) })))
     const { container } = renderModal()
     const read = async (name: string) => {
       fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['%PDF'], name, { type: 'application/pdf' })] } })
@@ -322,7 +323,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       }],
       statement: { page_count: 1, processed_pages: 1, issues: [{ code: 'incomplete', message: 'Page 2 could not be read completely: 3 of its rows were read and 1 skipped.' }] },
     }
-    server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 15) })))
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(preview, 15) })))
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
@@ -351,7 +352,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     }
     const bodies: Array<Record<string, unknown>> = []
     server.use(
-      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 12) })),
+      http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(preview, 12) })),
       http.post(`${API}/imports/12/commit`, async ({ request }) => {
         const body = await request.json() as Record<string, unknown>
         bodies.push(body)
@@ -390,7 +391,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     }
     const bodies: Array<Record<string, unknown>> = []
     server.use(
-      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 12) })),
+      http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(preview, 12) })),
       http.post(`${API}/imports/12/commit`, async ({ request }) => {
         bodies.push(await request.json() as Record<string, unknown>)
         return HttpResponse.json({ data: { ...preview, version: 'v2', assets: [{ ...preview.assets[0], needs_confirmation: false }] } })
@@ -414,7 +415,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         historyCalls++
         return HttpResponse.json({ data: [], total: 0 })
       }),
-      http.post(`${API}/imports/extract`, () =>
+      http.post(`${API}/imports`, () =>
         HttpResponse.json({
           data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
@@ -450,7 +451,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         ? { effect: { current_quantity: '0', adjustment: quantity, kind: 'opening_balance' } }
         : { error: 'unreadable quantity' }),
     }
-    server.use(http.post(`${API}/imports/extract`, () =>
+    server.use(http.post(`${API}/imports`, () =>
       HttpResponse.json({ data: aiJob({
         committed: false, source: 'pdf', mapping: {}, headers: [], total_rows: 0, new_count: 0,
         duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
@@ -483,7 +484,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     } }))
     server.use(
       http.post(`${API}/imports/11/commit`, commit),
-      http.post(`${API}/imports/extract`, () =>
+      http.post(`${API}/imports`, () =>
         HttpResponse.json({
           data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
@@ -530,7 +531,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       },
     }
     server.use(
-      http.post(`${API}/imports/extract`, async ({ request }) => {
+      http.post(`${API}/imports`, async ({ request }) => {
         const form = await request.formData()
         form.forEach((v, k) => { if (k !== 'file') formSeen[k] = String(v) })
         return HttpResponse.json({ data: {
@@ -569,7 +570,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     let release = () => {}
     const upload = new Promise<void>((resolve) => { release = resolve })
     server.use(
-      http.post(`${API}/imports/extract`, async () => {
+      http.post(`${API}/imports`, async () => {
         await upload
         return HttpResponse.json({ data: reading }, { status: 202 })
       }),
@@ -607,7 +608,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     // Answers with these in turn and counts the requests.
     const answer = (...jobs: Record<string, unknown>[]) => {
       const sent = { count: 0 }
-      server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: jobs[sent.count++] })))
+      server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: jobs[sent.count++] })))
       return sent
     }
 
@@ -681,7 +682,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
 
     it('says so when the chosen file changed on the disk', async () => {
       const file = pdf('july.pdf')
-      server.use(http.post(`${API}/imports/extract`, () => HttpResponse.error()))
+      server.use(http.post(`${API}/imports`, () => HttpResponse.error()))
       renderModal()
       fireEvent.change(fileInput(), { target: { files: [file] } })
       await screen.findByText('Send to this destination')
@@ -732,7 +733,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       ],
     }
     server.use(
-      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 51) })),
+      http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(preview, 51) })),
     )
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
@@ -771,7 +772,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       },
     }
     server.use(
-      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 45) })),
+      http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(preview, 45) })),
       http.post(`${API}/imports/45/commit`, async ({ request }) => {
         bodies.push(await request.json() as Record<string, unknown>)
         return HttpResponse.json({ data: { committed: true, source: 'pdf', total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 1, rows: [] } })
@@ -803,7 +804,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         issues: [{ code: 'page_missing', message: 'Page 2 is missing from the extraction.', page: 2 }],
       },
     }
-    server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 44) })))
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: aiJob(preview, 44) })))
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
@@ -817,19 +818,14 @@ describe('ImportTransactionsModal import history (#376)', () => {
 
 describe('ImportTransactionsModal holdings file (#720)', () => {
   it('shows only the holdings and saves them', async () => {
-    const commits: boolean[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const committed = (await request.formData()).get('commit') === 'true'
-      commits.push(committed)
-      return HttpResponse.json({ data: {
-        committed, source: 'csv', mapping: { date: '', amount: '', description: '' }, headers: ['Symbol', 'Quantity'],
+    const seen = csvImports(() => ({ preview: {
+        source: 'csv', mapping: { date: '', amount: '', description: '' }, headers: ['Symbol', 'Quantity'],
         total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
         positions: [{
           line: 2, symbol: 'VTI', asset_kind: 'fund', quantity: '12.5', as_of: '2026-05-31T00:00:00Z', confidence: 1, needs_review: false,
           asset_status: 'existing', effect: { current_quantity: '10', adjustment: '2.5', kind: 'pending' },
         }],
-      } })
-    }))
+    } }))
     const { container } = renderModal()
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['Symbol,Quantity\nVTI,12.5\n'], 'positions.csv', { type: 'text/csv' })] } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -838,7 +834,7 @@ describe('ImportTransactionsModal holdings file (#720)', () => {
     expect(screen.queryByText('Flip signs')).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Description and source' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save holdings' }))
-    await waitFor(() => expect(commits).toEqual([false, true]))
+    await waitFor(() => expect(seen.map((s) => s.step)).toEqual(['read', 'import']))
   })
 
   const choose = (container: HTMLElement) => {
@@ -847,13 +843,8 @@ describe('ImportTransactionsModal holdings file (#720)', () => {
   }
 
   it('reports what the file leaves out as sold only when the owner says so', async () => {
-    const reviews: unknown[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const form = await request.formData()
-      const review = JSON.parse(String(form.get('review') ?? '{}'))
-      reviews.push(review)
-      return HttpResponse.json({ data: {
-        committed: form.get('commit') === 'true', source: 'csv', mapping: { date: '', amount: '', description: '' }, headers: ['Symbol', 'Quantity'],
+    const seen = csvImports(({ review }) => ({ preview: {
+        source: 'csv', mapping: { date: '', amount: '', description: '' }, headers: ['Symbol', 'Quantity'],
         version: review.absent_sold ? 'whole' : 'part',
         total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
         positions: [{
@@ -861,8 +852,7 @@ describe('ImportTransactionsModal holdings file (#720)', () => {
           asset_status: 'existing', effect: { current_quantity: '12.5', adjustment: '0', kind: '' },
         }],
         absent: [{ symbol: 'OLD', quantity: '3' }],
-      } })
-    }))
+    } }))
     const { container } = renderModal()
     choose(container)
     const left = await screen.findByRole('region', { name: 'Holdings not in this file' })
@@ -872,50 +862,30 @@ describe('ImportTransactionsModal holdings file (#720)', () => {
     fireEvent.click(sold)
     await waitFor(() => expect(screen.getByRole('checkbox', { name: /this was sold/ })).toBeChecked())
     fireEvent.click(await screen.findByRole('button', { name: 'Save holdings' }))
-    await waitFor(() => expect(reviews).toEqual([{}, { absent_sold: true }, { absent_sold: true, version: 'whole' }]))
-  })
-
-  it('says why a file with several accounts is refused', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ error: 'x', code: 'IMPORT_SEVERAL_ACCOUNTS' }, { status: 400 })))
-    const { container } = renderModal()
-    choose(container)
-    expect(await screen.findByText(/Export one account at a time/)).toBeInTheDocument()
+    await waitFor(() => expect(seen.map((s) => s.review)).toEqual([{}, { absent_sold: true }, { absent_sold: true, version: 'whole' }]))
   })
 })
 
 describe('ImportTransactionsModal CSV amount signs (#542)', () => {
   const card = { ...fx.account1, id: 77, name: 'Visa', account_type: 'credit_card' as const }
-  type Seen = Record<string, string>
 
-  // csvImport echoes the form fields it received and returns rows whose sign
-  // follows flip_sign, like the backend parser.
-  async function respond(request: Request, seen: Seen[]) {
-      const form = await request.formData()
-      const f: Seen = {}
-      form.forEach((v, k) => { if (k !== 'file') f[k] = String(v) })
-      seen.push(f)
-      const split = !!f.debit_col
-      const flip = f.flip_sign === 'true'
+  // cardFile answers with rows whose sign follows the owner's choice, and with
+  // the columns that were chosen.
+  function cardFile(columns: Record<string, string> = { date: 'Date', amount: 'Amount', description: 'Description' }) {
+    return ({ review }: Step) => {
+      const flip = !!review.flip_signs
       const sign = (v: string) => (flip ? (v.startsWith('-') ? v.slice(1) : `-${v}`) : v)
-      const rows = [
-        { line: 2, date: '2026-05-15', description: 'Restaurant', amount: sign('54.2'), status: 'new', confidence: 1, needs_review: false },
-        { line: 3, date: '2026-05-16', description: 'Groceries', amount: sign('120.35'), status: 'new', confidence: 1, needs_review: false },
-        { line: 4, date: '2026-05-20', description: 'Payment thank you', amount: sign('-500'), status: 'new', confidence: 1, needs_review: false },
-      ]
-      return HttpResponse.json({
-        data: {
-          committed: f.commit === 'true', source: 'csv',
-          mapping: split
-            ? { date: f.date_col, amount: '', debit: f.debit_col, credit: f.credit_col, description: f.description_col, flip_sign: flip || undefined }
-            : { date: 'Date', amount: 'Amount', description: 'Description', flip_sign: flip || undefined },
-          headers: ['Date', 'Description', 'Amount'],
-          total_rows: 3, new_count: 3, duplicate_count: 0, error_count: 0, review_count: 0,
-          inserted_count: f.commit === 'true' ? 3 : 0, rows,
-        },
-      })
+      return { preview: {
+        source: 'csv', mapping: { ...columns, flip_sign: flip || undefined }, headers: ['Date', 'Description', 'Amount'],
+        total_rows: 3, new_count: 3, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+        rows: [
+          { line: 2, date: '2026-05-15', description: 'Restaurant', amount: sign('54.2'), status: 'new', confidence: 1, needs_review: false },
+          { line: 3, date: '2026-05-16', description: 'Groceries', amount: sign('120.35'), status: 'new', confidence: 1, needs_review: false },
+          { line: 4, date: '2026-05-20', description: 'Payment thank you', amount: sign('-500'), status: 'new', confidence: 1, needs_review: false },
+        ],
+      } }
+    }
   }
-  const csvImport = (seen: Seen[]) =>
-    http.post(`${API}/imports`, ({ request }) => respond(request, seen))
 
   function pickCSV(container: HTMLElement) {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
@@ -924,10 +894,8 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
 
   it('checks a candidate and the previous adjustment together before saving the revised preview', async () => {
     const saved = vi.fn()
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const form = await request.formData()
-      const review = JSON.parse(String(form.get('review') ?? '{}'))
-      if (form.get('commit') === 'true') saved(review)
+    csvImports(({ step, review }) => {
+      if (step === 'import') saved(review)
       const linked = review.matches?.[3] === 19
       const related = review.related?.[0] === 33
       const day = '2026-04-01'
@@ -936,12 +904,12 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
         blocked: related && linked ? '' : 'Check supporting entries', current: '1030', proposed: related ? '1030' : '1090',
         adjustments: [{ day: '2026-04-30', id: 33, observation_id: 9, reason: 'Check the statement', before: '100', after: related ? '40' : '100' }],
       }]
-      return HttpResponse.json({ data: { source: 'csv', total_rows: 2, new_count: 0, duplicate_count: linked ? 1 : 0,
+      return { preview: { source: 'csv', total_rows: 2, new_count: 0, duplicate_count: linked ? 1 : 0,
         version: related ? 'revised' : 'initial', changes, evidence_count: 2, mapping: {}, rows: [
           { date: day, line: 2, amount: '1060', description: 'Opening balance', status: 'report', activity: 'opening' },
           { date: day, line: 3, amount: '-10', description: 'Lunch', status: linked ? 'duplicate' : 'review', candidates: [{ id: 19, source: 'plaid' }] },
-        ] } })
-    }))
+        ] } }
+    })
     const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -960,16 +928,15 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
       { id: 19, source: 'plaid', description: 'Distribution', day: '2025-03-09', total: '20' },
       { id: 21, source: 'plaid', description: 'Distribution', day: '2025-03-11', total: '20' },
     ]
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const review = JSON.parse(String((await request.formData()).get('review') ?? '{}'))
+    csvImports(({ review }) => {
       asked(review.matches)
       const match = review.matches?.[3]
-      return HttpResponse.json({ data: { source: 'csv', total_rows: 2, new_count: 0, duplicate_count: 0, version: 'v', mapping: {},
+      return { preview: { source: 'csv', total_rows: 2, new_count: 0, duplicate_count: 0, version: 'v', mapping: {},
         rows: [[3, '12'], [4, '8']].map(([line, amount]) => ({
           date: '2025-03-10', line, amount, symbol: 'ACME', description: `Release ${line}`, together: [3, 4], candidates: fits,
           ...(match ? { status: 'duplicate', match } : { status: 'review', error: 'Check the matching entry' }),
-        })) } })
-    }))
+        })) } }
+    })
     const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -989,17 +956,15 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
       { id: 13, date: '2026-03-10', amount: '-7', description: 'Mystery', on: false },
       { id: 14, date: '2026-03-30', amount: '-9', description: 'Tea', like: { date: '2026-03-28', description: 'TEA' }, open: true, on: false },
     ]
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const form = await request.formData()
-      const review = JSON.parse(String(form.get('review') ?? '{}'))
-      if (form.get('commit') === 'true') saved(review)
-      return HttpResponse.json({ data: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
+    csvImports(({ step, review }) => {
+      if (step === 'import') saved(review)
+      return { preview: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
         rows: [
           { date: '2026-03-12', line: 2, amount: '-20', description: 'Books', status: 'new' },
           { date: '2026-03-02', line: 3, amount: '-100', description: 'SHOES', status: 'duplicate', match: 10, candidates: [{ id: 10, source: 'plaid' }] },
         ],
-        not_listed: { verified: true, entries: entries.map(({ on, ...e }) => ({ ...e, leave_out: review.leave_out?.includes(e.id) ?? on })) } } })
-    }))
+        not_listed: { verified: true, entries: entries.map(({ on, ...e }) => ({ ...e, leave_out: review.leave_out?.includes(e.id) ?? on })) } } }
+    })
     const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1024,16 +989,14 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
 
   it('asks nothing about lines that the opening has already', async () => {
     const saved = vi.fn()
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const form = await request.formData()
-      const review = JSON.parse(String(form.get('review') ?? '{}'))
-      if (form.get('commit') === 'true') saved(review)
-      return HttpResponse.json({ data: { source: 'csv', total_rows: 3, new_count: 2, duplicate_count: 0, version: 'v', mapping: {}, rows: [
+    csvImports(({ step, review }) => {
+      if (step === 'import') saved(review)
+      return { preview: { source: 'csv', total_rows: 3, new_count: 2, duplicate_count: 0, version: 'v', mapping: {}, rows: [
         { date: '2026-03-01', line: 2, amount: '300', description: 'Deposit', status: 'new', early: true },
         { date: '2026-04-01', line: 3, amount: '200', description: 'Another deposit', status: 'new', early: true },
         { date: '2026-05-10', line: 4, amount: '10', description: 'Same day', status: 'review', early: true, same_day: true, error: 'Same-day coverage is unknown' },
-      ] } })
-    }))
+      ] } }
+    })
     const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1048,9 +1011,9 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
   })
 
   it('selects nothing when a card file does not prove its lines', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
+    csvImports(() => ({ preview: { source: 'csv', total_rows: 1, new_count: 1, duplicate_count: 0, version: 'v', mapping: {},
       rows: [{ date: '2026-03-12', line: 2, amount: '-20', description: 'Books', status: 'new' }],
-      not_listed: { verified: false, entries: [{ id: 11, date: '2026-03-06', amount: '-100', description: 'Shoe Shop', like: { date: '2026-03-02', description: 'SHOES' }, leave_out: false }] } } })))
+      not_listed: { verified: false, entries: [{ id: 11, date: '2026-03-06', amount: '-100', description: 'Shoe Shop', like: { date: '2026-03-02', description: 'SHOES' }, leave_out: false }] } } }))
     const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1060,8 +1023,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
   })
 
   it('warns when a card statement reads as money in, and flipping re-previews and commits flipped', async () => {
-    const seen: Seen[] = []
-    server.use(csvImport(seen))
+    const seen = csvImports(cardFile())
     const onImported = vi.fn()
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={onImported} />,
@@ -1073,36 +1035,48 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     expect(alert).toHaveTextContent('Most rows are money in')
     expect(alert).toHaveTextContent('Money in $174.55 (2)')
     expect(alert).toHaveTextContent('Money out $500.00 (1)')
-    expect(seen[0].flip_sign).toBeUndefined()
+    expect(seen[0].review).toEqual({})
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1].flip_sign).toBe('true')
-    expect(seen[1].commit).toBe('false')
+    expect(seen[1]).toEqual({ step: 'preview', review: { flip_signs: true } })
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $500.00 (1) · Money out $174.55 (2)')
     expect(screen.getByRole('checkbox', { name: 'Flip signs' })).toBeChecked()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
     await waitFor(() => expect(onImported).toHaveBeenCalled())
-    expect(seen[2]).toMatchObject({ commit: 'true', flip_sign: 'true', date_col: 'Date', amount_col: 'Amount' })
+    expect(seen[2]).toEqual({ step: 'import', review: { flip_signs: true } })
   })
 
-  it('maps separate debit and credit columns and commits with the same mapping', async () => {
-    const seen: Seen[] = []
-    let first = true
-    server.use(
-      http.post(`${API}/imports`, async ({ request }) => {
-        if (first) {
-          first = false
-          return HttpResponse.json(
-            { error: 'could not auto-detect', code: 'IMPORT_UNMAPPABLE', headers: ['Posted', 'Payee', 'Out', 'In'], missing: ['amount'] },
-            { status: 400 },
-          )
-        }
-        return respond(request, seen)
-      }),
+  it('keeps flipped signs when the owner then changes a column', async () => {
+    let columnsFlip = false
+    const seen = csvImports((step) => {
+      if (step.columns) columnsFlip = step.columns.flip_sign === true
+      const { preview } = cardFile()({ ...step, review: { flip_signs: columnsFlip !== !!step.review.flip_signs } })
+      return { preview: { ...preview, samples: [{ line: 2, values: ['2026-05-15', 'Restaurant', '54.20'] }] } }
+    })
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
     )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Flip signs' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Flip signs' })).toBeEnabled())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit columns', hidden: true }))
+    fireEvent.change(screen.getByLabelText('Balance after each line (optional)'), { target: { value: 'Amount' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Money in/)).toHaveTextContent('Money in $500.00 (1) · Money out $174.55 (2)')
+    expect(seen).toHaveLength(3)
+    expect(seen[2].columns).toMatchObject({ flip_sign: true })
+  })
+
+  it('maps separate debit and credit columns and imports that reading', async () => {
+    const seen = csvImports((step) => step.columns
+      ? cardFile(step.columns as Record<string, string>)(step)
+      : { columns: { headers: ['Posted', 'Payee', 'Out', 'In'], missing: ['amount'] } })
     const onImported = vi.fn()
     const { container } = render(
       <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={onImported} />,
@@ -1119,16 +1093,15 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     expect(screen.getByLabelText('Balance after each line (optional)')).toHaveValue('')
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 
-    await waitFor(() => expect(seen).toHaveLength(1))
-    expect(seen[0]).toMatchObject({ date_col: 'Posted', debit_col: 'Out', credit_col: 'In', description_col: 'Payee' })
-    expect(seen[0].amount_col).toBeUndefined()
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1].columns).toEqual({ date: 'Posted', debit: 'Out', credit: 'In', description: 'Payee' })
     expect(await screen.findByText(/“Out” as money out and “In” as money in/)).toBeInTheDocument()
     // A checking account with a money-in majority isn't flagged.
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
     await waitFor(() => expect(onImported).toHaveBeenCalled())
-    expect(seen[1]).toMatchObject({ commit: 'true', date_col: 'Posted', debit_col: 'Out', credit_col: 'In', description_col: 'Payee' })
+    expect(seen[2].step).toBe('import')
   })
 })
 
@@ -1137,19 +1110,12 @@ describe('ImportTransactionsModal balances from the file', () => {
   const mapping = { date: 'Date', amount: 'Amount', description: 'Description', balance: 'Balance' }
 
   it('shows what the balance column settles and asks nothing', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const f: Record<string, string> = {}
-      const form = await request.formData()
-      form.forEach((v, k) => { if (k !== 'file') f[k] = String(v) })
-      seen.push(f)
-      return HttpResponse.json({ data: {
-        committed: f.commit === 'true', source: 'csv', version: 'v1', mapping, headers: [], total_rows: 1, new_count: 0, duplicate_count: 1,
+    const seen = csvImports(() => ({ preview: {
+        source: 'csv', version: 'v1', mapping, headers: [], total_rows: 1, new_count: 0, duplicate_count: 1,
         error_count: 0, review_count: 0, inserted_count: 0, evidence_count: 1, rows,
         closing_balance: { symbol: 'USD', reported: '1100', as_of: '2026-06-30T00:00:00Z', effect: { current_quantity: '580', adjustment: '-10', kind: 'adjustment' } },
         balance: { before: '580', after: '1100', opening: { day: '2026-05-09T00:00:00Z', before: '0', after: '530' }, adjustments: [{ day: '2026-06-30T00:00:00Z', before: '0', after: '-10' }] },
-      } })
-    }))
+    } }))
     const { container } = renderModal()
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['Date\n'], 'june.csv', { type: 'text/csv' })] } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1160,7 +1126,7 @@ describe('ImportTransactionsModal balances from the file', () => {
     expect(screen.queryByRole('checkbox', { name: /closing balance|entire period/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ commit: 'true', balance_col: 'Balance' })
+    expect(seen[1].step).toBe('import')
   })
 })
 
@@ -1174,10 +1140,7 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
       committed: false, source: 'csv', version: 'v1', mapping: { date: 'Date', amount: 'Amount', description: 'Description' }, headers: ['Date', 'Amount', 'Description'],
       total_rows: 2, new_count: 1, duplicate_count: 0, error_count: 1, review_count: 0, inserted_count: 0, rows,
     }
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const committed = (await request.formData()).get('commit') === 'true'
-      return HttpResponse.json({ data: { ...result, committed, inserted_count: committed ? 1 : 0 } })
-    }))
+    csvImports(({ step }) => ({ preview: { ...result, inserted_count: step === 'import' ? 1 : 0 } }))
     const onImported = vi.fn()
     const onClose = vi.fn()
     const { container } = render(
@@ -1202,12 +1165,12 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
   }
 
   it('keeps a row that waits for an activity apart from a skipped one, and the notes of the file folded away', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: {
-      committed: false, source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' }, headers: ['Date', 'Description', 'Amount'],
+    csvImports(() => ({ preview: {
+      source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' }, headers: ['Date', 'Description', 'Amount'],
       total_rows: 1, new_count: 0, duplicate_count: 0, error_count: 1, review_count: 0, inserted_count: 0,
       rows: [{ line: 2, date: '2026-04-22', description: 'Example fund split 6:1', amount: '50', symbol: 'ABC', status: 'error', needs_activity: true, error: 'x', confidence: 1, needs_review: false }],
       notes: [{ line: 84, text: 'Prices may be delayed.' }, { line: 86, text: 'See the terms.' }],
-    } })))
+    } }))
     const { container } = renderModal()
     pick(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1225,17 +1188,11 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
       line: i + 2, date: '2026-09-01', description: `Row ${i + 2}`, amount: '-1.00', status: 'new', confidence: 1, needs_review: false,
     })) as Record<string, unknown>[]
     rows[16] = { line: 18, date: '', description: '', amount: '0', status: 'error', confidence: 0, needs_review: false, error: 'unparseable date "13/45/2026"' }
-    server.use(
-      http.post(`${API}/imports`, () =>
-        HttpResponse.json({
-          data: {
-            committed: false, source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
+    csvImports(() => ({ preview: {
+            source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
             headers: ['Date', 'Description', 'Amount'],
             total_rows: 20, new_count: 19, duplicate_count: 0, error_count: 1, review_count: 0, inserted_count: 0, rows,
-          },
-        }),
-      ),
-    )
+    } }))
     const { container } = renderModal()
     pick(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1255,17 +1212,11 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
       line: i + 2, date: '2026-09-01', description: `Row ${i + 2}`, amount: '-1.00',
       status: i === 16 ? 'new' : 'duplicate', confidence: 1, needs_review: false,
     }))
-    server.use(
-      http.post(`${API}/imports`, () =>
-        HttpResponse.json({
-          data: {
-            committed: false, source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
+    csvImports(() => ({ preview: {
+            source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
             headers: ['Date', 'Description', 'Amount'],
             total_rows: 20, new_count: 1, duplicate_count: 19, error_count: 0, review_count: 0, inserted_count: 0, rows,
-          },
-        }),
-      ),
-    )
+    } }))
     const { container } = renderModal()
     pick(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
@@ -1273,22 +1224,22 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
     expect(container.querySelectorAll('tbody tr')[0]).toHaveTextContent('Row 18')
   })
 
-  it.each([
-    ['IMPORT_EMPTY', 'file is empty', 'This file has no transactions in it.'],
-    ['IMPORT_PARSE_ERROR', 'read header: bare " in non-quoted field', 'couldn’t be read as a CSV'],
-  ])('replaces the raw %s parser text with a next step', async (code, raw, friendly) => {
-    server.use(
-      http.post(`${API}/imports`, () => HttpResponse.json({ error: raw, code }, { status: 400 })),
-    )
+  it('says why a CSV could not be read until another file is chosen', async () => {
+    const seen = csvImports(() => ({ failed: { error_code: 'several_accounts', error_message: 'This file has more than one account. Export one account at a time.' } }))
     const { container } = renderModal()
     pick(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(await screen.findByText(new RegExp(friendly))).toBeInTheDocument()
-    expect(screen.queryByText(raw)).not.toBeInTheDocument()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('“statement.csv” is still here. Read it again with the button below, or choose another file.')
+    expect(alert).toHaveTextContent(/Export one account at a time/)
+    // The next click uploads the file once more: a failed reading left nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(seen[1].columns).toBeUndefined()
 
-    // Choosing another file clears the error so the user can retry.
+    await screen.findByRole('alert')
     pick(container)
-    expect(screen.queryByText(new RegExp(friendly))).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 
@@ -1300,16 +1251,15 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     { id: 10, name: 'Shopping', slug: 'shopping', parent_id: null, is_system: true, created_at: '', updated_at: '' },
     { id: 11, name: 'Transfer', slug: 'transfer', parent_id: null, is_system: true, created_at: '', updated_at: '' },
   ]
-  type Seen = Record<string, string>
 
   function categoriesHandler() {
     return http.get(`${API}/categories`, () => HttpResponse.json({ data: cardCategories, total: cardCategories.length }))
   }
 
   function previewResponse(rows: Record<string, unknown>[], overrides: Record<string, unknown> = {}) {
-    return HttpResponse.json({
-      data: {
-        committed: false, source: 'csv', version: 'v1',
+    return {
+      preview: {
+        source: 'csv', version: 'v1',
         mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
         headers: ['Date', 'Description', 'Amount'],
         total_rows: rows.length, new_count: rows.filter((r) => r.status === 'new').length,
@@ -1317,7 +1267,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
         error_count: 0, review_count: 0, inserted_count: 0,
         rows, ...overrides,
       },
-    })
+    }
   }
 
   const notCounted = 'Not counted until it has a category.'
@@ -1352,25 +1302,16 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const refundLine = purchases.length + 2
     const pickerName = `Category for Shop refund (line ${refundLine})`
     const importName = `Import ${purchases.length + 2} new`
-    const seen: Seen[] = []
-    server.use(
-      categoriesHandler(),
-      http.post(`${API}/imports`, async ({ request }) => {
-        const form = await request.formData()
-        const fields: Seen = {}
-        form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
-        seen.push(fields)
-        const choices = JSON.parse(fields.row_categories ?? '{}') as Record<string, number>
-        const selected = choices['refund-key'] === 10
+    server.use(categoriesHandler())
+    const seen = csvImports(({ row_categories }) => {
+        const selected = row_categories?.['refund-key'] === 10
         const rows = [
           ...purchases,
           { ...(selected ? refundSelected : refundNeeds), line: refundLine },
           { ...paymentCredit, line: refundLine + 1 },
         ]
-        if (fields.commit === 'true') return HttpResponse.json({ data: { ...(await previewResponse(rows).json()).data, committed: true, inserted_count: rows.length } })
         return previewResponse(rows)
-      }),
-    )
+    })
     const onImported = vi.fn()
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={onImported} />,
@@ -1388,19 +1329,14 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     fireEvent.click(screen.getByRole('button', { name: pickerName }))
     fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(JSON.parse(seen[1].row_categories)).toEqual({ 'refund-key': 10 })
-    expect(JSON.parse(seen[1].review)).toEqual({})
+    expect(seen[1]).toEqual({ step: 'preview', review: {}, row_categories: { 'refund-key': 10 } })
     expect(await screen.findByText('Shopping: a refund that reduces spending in Shopping.')).toBeVisible()
     expect(screen.getByRole('button', { name: importName })).toBeEnabled()
 
     fireEvent.click(screen.getByRole('button', { name: importName }))
     await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
     expect(seen).toHaveLength(3)
-    expect(seen[2].commit).toBe('true')
-    expect(JSON.parse(seen[2].row_categories)).toEqual({ 'refund-key': 10 })
-    const review = JSON.parse(seen[2].review) as Record<string, unknown>
-    expect(review.version).toBe('v1')
-    expect(review.row_categories).toBeUndefined()
+    expect(seen[2]).toEqual({ step: 'import', review: { version: 'v1' }, row_categories: { 'refund-key': 10 } })
   })
 
   it('says when the categories could not be read and offers them after a retry', async () => {
@@ -1409,8 +1345,8 @@ describe('ImportTransactionsModal card credits (#721)', () => {
       http.get(`${API}/categories`, () => down
         ? new HttpResponse(null, { status: 500 })
         : HttpResponse.json({ data: cardCategories, total: cardCategories.length })),
-      http.post(`${API}/imports`, () => previewResponse([coffeePurchase, refundNeeds])),
     )
+    csvImports(() => previewResponse([coffeePurchase, refundNeeds]))
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
     )
@@ -1425,21 +1361,12 @@ describe('ImportTransactionsModal card credits (#721)', () => {
   })
 
   it('imports money in without a category when none is chosen', async () => {
-    const seen: Seen[] = []
     const cashback = {
       line: 2, date: '2026-05-15', description: 'Cashback', amount: '5', status: 'new', confidence: 1, needs_review: false,
       card_credit: { row_key: 'cash-key', detail: notCounted, needs_category: true },
     }
-    server.use(
-      categoriesHandler(),
-      http.post(`${API}/imports`, async ({ request }) => {
-        const form = await request.formData()
-        const fields: Seen = {}
-        form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
-        seen.push(fields)
-        return previewResponse([cashback])
-      }),
-    )
+    server.use(categoriesHandler())
+    const seen = csvImports(() => previewResponse([cashback]))
     const onImported = vi.fn()
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={onImported} />,
@@ -1453,8 +1380,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     expect(submit).toBeEnabled()
     fireEvent.click(submit)
     await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
-    expect(seen[1].commit).toBe('true')
-    expect(seen[1].row_categories).toBeUndefined()
+    expect(seen[1]).toEqual({ step: 'import', review: { version: 'v1' } })
   })
 
   it('does not warn to flip signs when all rows are duplicates', async () => {
@@ -1463,10 +1389,8 @@ describe('ImportTransactionsModal card credits (#721)', () => {
       { ...refundNeeds, status: 'duplicate', card_credit: undefined },
       { ...paymentCredit, status: 'duplicate', card_credit: undefined },
     ]
-    server.use(
-      categoriesHandler(),
-      http.post(`${API}/imports`, () => previewResponse(rows, { new_count: 0, duplicate_count: 3 })),
-    )
+    server.use(categoriesHandler())
+    csvImports(() => previewResponse(rows, { new_count: 0, duplicate_count: 3 }))
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
     )
@@ -1485,10 +1409,8 @@ describe('ImportTransactionsModal card credits (#721)', () => {
       card_credit: { row_key: 'reversed-key', detail: notCounted, needs_category: true },
     }
     const rows = [reversedPurchase, refundSelected, paymentCredit]
-    server.use(
-      categoriesHandler(),
-      http.post(`${API}/imports`, () => previewResponse(rows)),
-    )
+    server.use(categoriesHandler())
+    csvImports(() => previewResponse(rows))
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
     )
@@ -1501,27 +1423,19 @@ describe('ImportTransactionsModal card credits (#721)', () => {
   })
 
   it('clears a row category selection when signs are flipped and re-previews without it', async () => {
-    const seen: Seen[] = []
     const flippedRefund = {
       ...refundNeeds,
       amount: '-20',
       card_credit: { ...refundNeeds.card_credit, row_key: 'refund-key-flipped' },
     }
-    server.use(
-      categoriesHandler(),
-      http.post(`${API}/imports`, async ({ request }) => {
-        const form = await request.formData()
-        const fields: Seen = {}
-        form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
-        seen.push(fields)
-        if (fields.flip_sign === 'true') {
+    server.use(categoriesHandler())
+    const seen = csvImports(({ review, row_categories }) => {
+        if (review.flip_signs) {
           return previewResponse([{ ...coffeePurchase, amount: '4.50' }, flippedRefund, { ...paymentCredit, amount: '-500' }])
         }
-        const choices = JSON.parse(fields.row_categories ?? '{}') as Record<string, number>
-        const selected = choices['refund-key'] === 10
+        const selected = row_categories?.['refund-key'] === 10
         return previewResponse([coffeePurchase, selected ? refundSelected : refundNeeds, paymentCredit])
-      }),
-    )
+    })
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
     )
@@ -1534,8 +1448,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
     await waitFor(() => expect(seen).toHaveLength(3))
-    expect(seen[2].flip_sign).toBe('true')
-    expect(seen[2].row_categories).toBeUndefined()
+    expect(seen[2]).toEqual({ step: 'preview', review: { flip_signs: true } })
     expect(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' })).toHaveTextContent('Choose a category…')
     expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeEnabled()
   })
@@ -1554,7 +1467,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const bodies: Array<Record<string, unknown>> = []
     server.use(
       categoriesHandler(),
-      http.post(`${API}/imports/extract`, () =>
+      http.post(`${API}/imports`, () =>
         HttpResponse.json({ data: { ...aiJob(preview, 41), account_id: card.id } }),
       ),
       http.post(`${API}/imports/41/commit`, async ({ request }) => {
