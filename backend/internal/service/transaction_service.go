@@ -656,11 +656,10 @@ func (s *TransactionService) shownAccount(ctx context.Context, userID, accountID
 	return ownedAccount(s.accountRepo.GetByID(ctx, userID, accountID))
 }
 
-// CheckImportAccount confirms the account is visible to the owner before an
-// import preview or an AI column-help request.
-func (s *TransactionService) CheckImportAccount(ctx context.Context, userID, accountID int64) error {
-	_, err := s.shownAccount(ctx, userID, accountID)
-	return err
+// ImportAccount returns the account of an import preview or an AI help request,
+// when the owner can see it.
+func (s *TransactionService) ImportAccount(ctx context.Context, userID, accountID int64) (*model.Account, error) {
+	return s.shownAccount(ctx, userID, accountID)
 }
 
 // accountWithHidden is for work on what an account already holds, which goes

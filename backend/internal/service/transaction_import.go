@@ -54,7 +54,10 @@ type ImportRowResult struct {
 	// ActivityFromAI marks an activity the AI explanation chose for this row,
 	// so the preview can replay that decision on commit without another call.
 	ActivityFromAI bool `json:"activity_from_ai,omitempty"`
-	Early          bool `json:"early,omitempty"`
+	// StatedActivity is the file's own word for a line of money when nothing
+	// could tell which activity it means. It does not hold back the import.
+	StatedActivity string `json:"stated_activity,omitempty"`
+	Early          bool   `json:"early,omitempty"`
 	// SameDay: the bank reported a balance that day, before or after this line.
 	SameDay     bool            `json:"same_day,omitempty"`
 	Line        int             `json:"line"`
@@ -148,12 +151,23 @@ type ImportResult struct {
 }
 
 type importLine struct {
-	row      ingestion.ParsedRow
+	row ingestion.ParsedRow
+	// read is the row that the digest covers.
+	read     ingestion.ParsedRow
 	result   ImportRowResult
 	asset    int64
 	tx       model.Transaction
 	evidence ActivityEvidence
 	repeat   bool
+}
+
+// renamed reports whether a line differs from its record only in what it is
+// called. AI can read the same words differently the next time, and a line that
+// is in the ledger keeps what it was imported as.
+func (l importLine) renamed(prior *ActivityEvidence) bool {
+	row := l.read
+	row.Activity = prior.Original.Activity
+	return checksum(row) == prior.Digest
 }
 
 func (s *TransactionService) ImportStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool) (*ImportResult, error) {
@@ -406,9 +420,13 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: cmp.Or(row.Kind(), row.Activity), Symbol: row.Symbol, Cash: row.Cash, OriginalAmount: row.OriginalAmount, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines, NeedsActivity: source == "csv" && row.Err != "" && row.ActivityUnresolved}
+		if model.IsPortfolioAccountType(a.AccountType) && l.row.Undecided() {
+			l.result.StatedActivity = row.Stated
+		}
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
 		}
+		l.read = row
 		l.tx = buildImportTxn(uid, a, source, row, jobID)
 		l.tx.AssetID = l.asset
 		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
@@ -479,7 +497,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				rr.Match = *prior.TransactionID
 				used[rr.Match] = true
 			}
-			if prior.Digest != e.Digest {
+			if prior.Digest != e.Digest && !l.renamed(prior) {
 				rr.Status, rr.Error = ImportError, "This line is in your ledger with different details"
 			}
 			continue

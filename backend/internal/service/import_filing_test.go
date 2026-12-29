@@ -191,18 +191,31 @@ func TestImportFiling_StatedActivity(t *testing.T) {
 		"2026-05-15,Example Growth ETF,Dividend,XYZ,,-1.17\n" +
 		"2026-05-15,Outgoing,Withdrawal,,,-50\n" +
 		"2026-05-15,Ruled ETF,Dividend,XYZ,,2\n" +
-		"2026-05-15,Chosen ETF,Dividend,,,4\n"
-	kinds := map[int]string{2: "dividend", 3: "dividend", 4: "interest", 5: "fee", 6: "reward", 7: "dividend", 8: "withdrawal", 9: "dividend", 10: "dividend"}
+		"2026-05-15,Chosen ETF,Dividend,,,4\n" +
+		"2026-05-15,Dividend sweep,Deposit,,,60\n" +
+		"2026-05-15,Moved out,Transfer,,,-70\n" +
+		"2026-05-15,New account,Reward,,,80\n" +
+		"2026-05-15,Odd word,Miscellaneous,,,-6\n"
+	kinds := map[int]string{2: "dividend", 3: "dividend", 4: "interest", 5: "fee", 6: "reward", 7: "dividend", 8: "withdrawal", 9: "dividend", 10: "dividend", 11: "deposit", 12: "transfer", 13: "reward", 14: "miscellaneous"}
 	for account, want := range map[string]map[string]string{
 		"investment": {
 			"Example Growth ETF (XYZ) 41.17": "dividends", "Example Bond ETF (XYZ) 7.1": "dividends", "Cash sweep 3.2": "interest",
-			"Advisory -9": "fees-and-charges", "Example Coin 0.5": "rewards", "Example Growth ETF (XYZ) -1.17": "", "Outgoing -50": "",
+			"Advisory -9": "fees-and-charges", "Example Coin 0.5": "rewards", "Example Growth ETF (XYZ) -1.17": "", "Outgoing -50": "transfer",
 			"Ruled ETF (XYZ) 2": "groceries", "Chosen ETF 4": "shopping",
+			"Dividend sweep 60": "transfer", "Moved out -70": "transfer", "New account 80": "rewards", "Odd word -6": "",
+		},
+		// A bank uses the same words for pay and for cash that is spent.
+		"checking": {
+			"Example Growth ETF (XYZ) 41.17": "dividends", "Example Bond ETF (XYZ) 7.1": "dividends", "Cash sweep 3.2": "interest",
+			"Advisory -9": "fees-and-charges", "Example Growth ETF (XYZ) -1.17": "", "Outgoing -50": "",
+			"Ruled ETF (XYZ) 2": "groceries", "Chosen ETF 4": "shopping",
+			"Dividend sweep 60": "", "Moved out -70": "", "New account 80": "rewards", "Odd word -6": "",
 		},
 		"credit_card": {
 			"Example Growth ETF (XYZ) 41.17": "", "Example Bond ETF (XYZ) 7.1": "", "Cash sweep 3.2": "",
 			"Advisory -9": "fees-and-charges", "Example Growth ETF (XYZ) -1.17": "", "Outgoing -50": "",
 			"Ruled ETF (XYZ) 2": "groceries", "Chosen ETF 4": "shopping",
+			"Dividend sweep 60": "", "Moved out -70": "", "New account 80": "", "Odd word -6": "",
 		},
 	} {
 		t.Run(account, func(t *testing.T) {
@@ -214,7 +227,7 @@ func TestImportFiling_StatedActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := csv
-			if account == "credit_card" {
+			if account != "investment" {
 				body = strings.Replace(csv, "2026-05-15,Example Coin,Reward,ZZCOIN,0.5,\n", "", 1)
 			}
 			preview, err := svc.ImportDocument(t.Context(), uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), false)
@@ -226,6 +239,15 @@ func TestImportFiling_StatedActivity(t *testing.T) {
 					if got := rowCredit(t, preview, line); got.Activity != kind {
 						t.Errorf("line %d is %q in the preview, want %q", line, got.Activity, kind)
 					}
+				}
+			}
+			for _, row := range preview.Rows {
+				want := ""
+				if account == "investment" && row.Description == "Odd word" {
+					want = "Miscellaneous"
+				}
+				if row.StatedActivity != want {
+					t.Errorf("%s shows the file's own word %q, want %q", row.Description, row.StatedActivity, want)
 				}
 			}
 			saved, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), true)

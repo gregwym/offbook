@@ -152,7 +152,12 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 	// scope stays unchanged. A commit never calls AI.
 	var acceptedActivities map[int]string
 	if !commit && c.PostForm("ai_activity") == "true" {
-		if needed := csvUnresolvedLines(ext); len(needed) > 0 {
+		account, err := h.svc.ImportAccount(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
+		if err != nil {
+			h.writeImportError(c, err)
+			return
+		}
+		if needed, alike := csvUnresolvedLines(ext, model.IsPortfolioAccountType(account.AccountType)); len(needed) > 0 {
 			if c.PostForm("consent") != "true" {
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error": "consent is required: activity help sends the column headings and redacted transaction details for this file to the selected AI connection",
@@ -164,6 +169,14 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			if err != nil {
 				h.writeImportError(c, err)
 				return
+			}
+			for first, lines := range alike {
+				if activity, ok := decisions[first]; ok {
+					for _, line := range lines {
+						decisions[line] = activity
+						needed = append(needed, line)
+					}
+				}
 			}
 			chosen, parsed, accepted := applyCSVActivityDecisions(doc.Data, ext.Mapping, review.Activities, decisions, needed)
 			if parsed != nil {

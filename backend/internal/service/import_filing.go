@@ -64,7 +64,7 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			credits[cardCreditRowKey(l.row)] = l
 			continue
 		}
-		filer.File(&l.tx, statedCategory(l.row))
+		filer.File(&l.tx, statedCategory(l.row, model.IsPortfolioAccountType(a.AccountType)))
 	}
 	for key, id := range choices {
 		l, ok := credits[key]
@@ -84,8 +84,10 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 }
 
 // statedCategory is what a file says a line is, in the words an institution
-// uses for its own activity. Money that only moved stays without a category.
-func statedCategory(row ingestion.ParsedRow) repository.BankCategory {
+// uses for its own activity. Money in or out of an investment account is a
+// transfer. At a bank the same words cover pay and cash spent, so there they
+// say nothing.
+func statedCategory(row ingestion.ParsedRow, portfolio bool) repository.BankCategory {
 	switch kind := row.Kind(); kind {
 	case ingestion.ActivitySplit:
 		if row.Symbol != "" {
@@ -93,6 +95,10 @@ func statedCategory(row ingestion.ParsedRow) repository.BankCategory {
 		}
 	case "dividend", "interest", "reward", "fee":
 		return repository.BankCategory{Product: "investment", Subtype: kind}
+	case "deposit", "withdrawal", "transfer":
+		if portfolio && row.Symbol == "" {
+			return movedCategory
+		}
 	}
 	return repository.BankCategory{}
 }

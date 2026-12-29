@@ -153,7 +153,10 @@ type SampleRow struct {
 type ParsedRow struct {
 	Currency string `json:"currency,omitempty"`
 	Activity string `json:"activity,omitempty"`
-	Symbol   string `json:"symbol,omitempty"`
+	// Stated is the activity as a CSV prints it. It is no part of the record of
+	// the line: Raw has it already, and saved digests do not cover it.
+	Stated string `json:"-"`
+	Symbol string `json:"symbol,omitempty"`
 	// Security is the name that Symbol was made from, when the statement prints
 	// no ticker.
 	Security  string           `json:"security,omitempty"`
@@ -376,6 +379,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		row.Reference = field(rec, idx.reference)
 		row.Currency = strings.ToUpper(strings.TrimSpace(field(rec, idx.currency)))
 		activity := field(rec, idx.activity)
+		row.Stated = strings.TrimSpace(activity)
 		chosen, overridden := activities[record.line]
 		if chosen = strings.TrimSpace(chosen); overridden && chosen != "" {
 			activity = chosen

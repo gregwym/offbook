@@ -32,12 +32,13 @@ export function PreviewSummary({
   onActivityChange?: (line: number, activity: string) => void
 }) {
   // Rows that need an activity first, then unreadable and low-confidence ones,
-  // then new before duplicates, so the user sees what is skipped, what to review and what a
-  // re-import adds (ADR-0019 §4). Every skipped row stays listed whatever its
-  // line, or the user can't find it to fix the file (#639).
+  // then new before duplicates, so the user sees what is skipped, what to review
+  // and what a re-import adds (ADR-0019 §4). New rows whose word nobody could
+  // read lead the new ones. Every skipped row stays listed whatever its line, or
+  // the user can't find it to fix the file (#639).
   const rows = useMemo(() => {
     const rank = (r: ImportResult['rows'][number]) =>
-      r.needs_activity ? 4 : r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
+      r.needs_activity ? 4 : r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? (r.stated_activity ? 1.5 : 1) : 0
     return [...result.rows].sort((a, b) => rank(b) - rank(a))
   }, [result.rows])
   // Rows whose activity the owner opened or chose here. They keep their field.
@@ -92,10 +93,12 @@ export function PreviewSummary({
               const hasDate = !!row.date && !row.date.startsWith('0001-')
               const dateCell = unreadable || !hasDate ? <span className="text-soft">line {row.line}</span> : <DateDisplay value={row.date} />
               const editable = !isAI && (row.needs_activity || editing.includes(row.line))
-              // Every row that says what it is shows it, whoever read it.
-              const activity = !editable && row.status !== 'error' && ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)?.label
+              // Every row that says what it is shows it, whoever read it. A
+              // word that is none of the activities stays as the file has it.
+              const known = ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)
+              const activity = !editable && row.status !== 'error' && (known?.label ?? (row.stated_activity && `“${row.stated_activity}” in the file`))
               const readByAI = !isAI && !!row.activity && aiActivities?.[row.line] === row.activity
-              const activityValue = row.needs_activity ? '' : row.activity ?? ''
+              const activityValue = row.needs_activity ? '' : known?.value ?? ''
               const hasOriginal = row.needs_activity && row.original_amount != null
               return (
                 <tr

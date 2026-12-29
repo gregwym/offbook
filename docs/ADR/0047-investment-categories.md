@@ -24,13 +24,15 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 **A bank transaction that names a card reward goes to Rewards**, such as "Cash back reward" or "Cash redemption". Plaid files these as a transfer or general income. Only whole phrases count: "Rewards" alone can be the name of an account. What the bank reports as a repayment stays one.
 
+**AI reads the words that code does not know (2026-12-28).** A file can call a line of money "Interest Income" or "Online Transfer". Code keeps no list of such words. In an investment or crypto account these lines go to AI in the same request as the trades that need explaining, and lines with equal words and direction are one question. A line AI leaves out is imported as it is, without a category; the preview shows the file's own word and a way to change it. When the file is previewed again, a line already in the ledger is found even if AI calls it something else that time.
+
 **An unpaired stock arrival explicitly filed under Investment Buys is a buy in reports.** A paired trade takes priority. With no payment row, a quote supplies only the buy's displayed valuation, marked as estimated, never a cash leg, payment or cost. The valuation stays an external contribution in Deposits, not Other, and the holding, balances and performance do not change with the category. A flow with no quote is still a buy with its units.
 
 **In reports** Transfer and Investments, each with its subcategories, are neither income nor spending. Money that arrives under Income or its subcategories is income. `txn_in_uncounted_category` and `txn_in_income_category` decide this in the database, `IsUncountedCategory` and `IsIncomeCategory` in Go, and one test compares them.
 
 **A stock split has its own category (2026-12-28).** A split adds units and a reverse split takes them away, and the holding is worth the same. As a transfer it would be a large deposit with an equal loss, and as a reward it would be income. Stock Splits, below Investments, is neither. A bank and a file that report a split both file it there, before any earlier choice of the owner for the same name. In the portfolio report it is an activity of its own, with units and no value ([ADR 0055](0055-portfolio-report.md)).
 
-**A file's own word files the line (2026-12-28).** A line that a file, or the AI that read it, calls a dividend, interest, a reward or a fee goes through `investmentCategory` like the same activity from an institution, even when its name says none of it. It takes the same place in the order, after the owner's rules and earlier choices. Money in on a card or loan still waits for the owner, and a deposit, withdrawal or transfer of money gets no category from its word. The preview shows the kind of each line, marks the ones AI read, and lets the owner change any of them in a CSV.
+**A file's own word files the line (2026-12-28).** A line that a file, or the AI that read it, calls a dividend, interest, a reward or a fee goes through `investmentCategory` like the same activity from an institution, even when its name says none of it. It takes the same place in the order, after the owner's rules and earlier choices. Money in on a card or loan still waits for the owner. In an investment or crypto account a deposit, withdrawal or transfer of money goes to Transfer, whatever its name says: the preview showed that kind and the owner could change it. The name still decides for a deposit that Plaid reports. At a bank the same words cover pay and cash that is spent, so there they give no category. The preview shows the kind of each line, marks the ones AI read, and lets the owner change any of them in a CSV.
 
 ## Alternatives
 
@@ -38,10 +40,11 @@ Investments is for swapping money and holdings. What money earns is income, wher
 - *Let the owner choose which category means a buy.* It is a setting nobody needs: renaming does the same.
 - *Keep dividends under Investments, or have one Investment Income category.* Then half of a tree counts and the other half does not, and interest has two places.
 - *Take rewards off spending.* Most of them arrive as coins in another account, not as a refund of a purchase.
+- *List the words institutions use for interest, transfers and bonuses.* Every file would bring new ones, and an unknown one would go unnoticed again.
 - *Put buys and sells under Transfer.* The money does not go to another account, and the check for unmatched transfers would report each of them.
 
 ## Consequences
 
 Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Migration 90 moves Dividends to Income, adds Interest and Rewards, and files the interest, dividends and rewards already in the book, except what the owner, a rule or a model decided. Migration 102 adds Stock Splits. It changes no entry.
 
-See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory`, `TestPortfolio_StockSplit` and `TestImportFiling_StatedActivity`.
+See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory`, `TestPortfolio_StockSplit`, `TestImportFiling_StatedActivity` and `TestImportCSVSemantics_MoneyWithAnUnknownWord`.

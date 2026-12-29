@@ -31,8 +31,9 @@ Rules:
 - Never return or change dates, descriptions, symbols, quantities, amounts or descriptions. The application reads every original value from the file and checks it.
 - Decide from each line's own values, not from the activity label alone: the same label can be a cash dividend on one line and a reinvestment on another.
 - buy: units acquired, with negative cash on the same line. sell: units disposed of (negative units), with positive cash on the same line. A reinvestment is buy only when the line has units and negative cash.
-- dividend: cash income with no units. transfer: units moved in or out without needing cash. reward: positive units earned without cash. split: units added by a stock split or taken away by a reverse split, without cash.
-- fee, interest, deposit, withdrawal: cash lines with no units.
+- dividend: cash income from a holding, with no units. transfer: units or money moved in or out. reward: positive units earned without cash, or cash that the institution gives away, such as a bonus. split: units added by a stock split or taken away by a reverse split, without cash.
+- fee, interest: cash lines with no units.
+- deposit, withdrawal, and transfer of money: the owner's own money that went in or out of this account, with no units. They count as neither income nor spending. Money paid to a shop or another person, a bill, a salary and a tax are none of the activities: leave such a line out.
 - If a line's values do not clearly fit one activity, leave that line out instead of guessing.`
 
 // csvActivityFormat is Ollama's JSON schema constraint for the activity answer.

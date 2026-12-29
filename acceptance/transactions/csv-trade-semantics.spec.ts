@@ -113,7 +113,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       const dialog = await openImport(page, accountName)
       await chooseStatement(page, 'synthetic-semantics.csv', csv)
       const disclosure = dialog.getByRole('region', { name: /column help/i })
-      await expect(disclosure).toContainText('If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and trades.')
+      await expect(disclosure).toContainText('If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and activities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
       await expect(disclosure).not.toContainText(/first 2 data rows/i)
       await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toBeVisible()

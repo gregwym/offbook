@@ -78,7 +78,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen).toHaveLength(0)
     const disclosure = await screen.findByRole('region', { name: /column help/i })
     expect(disclosure).toHaveTextContent(/If needed, Preview sends headers and redacted transaction details/i)
-    expect(disclosure).toHaveTextContent(/to identify columns and trades/i)
+    expect(disclosure).toHaveTextContent(/to identify columns and activities/i)
     expect(disclosure).toHaveTextContent(/identifying values are removed before sending/i)
     expect(disclosure).not.toHaveTextContent(/first 2 data rows/i)
     expect(disclosure).toHaveTextContent(/OpenAI primary/)
@@ -682,7 +682,7 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
 
     const notice = await screen.findByRole('region', { name: /column help/i })
     const sentence = within(notice).getByText(/If needed, Preview sends headers and redacted transaction details/i)
-    expect(sentence).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and trades.')
+    expect(sentence).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and activities.')
     // Model, host and notes are folded away behind the disclosure summary.
     const details = notice.querySelector('details')!
     expect(details).not.toHaveAttribute('open')
@@ -709,7 +709,7 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     // Choosing another CSV restores the single sentence, collapsed again.
     pickFile(container, 'Date,Description,Amount\n', 'bank.csv')
     const csvAgain = await screen.findByRole('region', { name: /column help/i })
-    expect(csvAgain).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and trades.')
+    expect(csvAgain).toHaveTextContent('If needed, Preview sends headers and redacted transaction details to OpenAI primary to identify columns and activities.')
     expect(csvAgain.querySelector('details')).not.toHaveAttribute('open')
     expect(screen.queryByText(/original PDF will be sent/i)).not.toBeInTheDocument()
     expect(screen.queryByText('PDF and photos leave this app only after your explicit click below.')).not.toBeInTheDocument()
@@ -844,6 +844,25 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     expect(row('Changed')).toHaveTextContent('Sell · Change')
     expect(row('Changed')).not.toHaveTextContent('read by AI')
     expect(row('Untouched')).toHaveTextContent('Buy · read by AI · Change')
+  })
+
+  it('shows the file’s own word for money nobody could read, first among the new rows', () => {
+    const rows = [
+      { ...dividendRows[1], line: 2, activity: 'interest', symbol: undefined, description: 'Known' },
+      { ...dividendRows[1], line: 3, activity: 'card activity', stated_activity: 'Card Activity', symbol: undefined, description: 'Unknown' },
+    ]
+    render(<PreviewSummary
+      result={previewData({ rows }) as unknown as ImportResult}
+      categories={[]} rowCategories={{}} disabled={false} onCardCategoryChange={vi.fn()}
+    />)
+    const unknown = screen.getByText('Unknown').closest('tr')!
+    expect(unknown).toHaveTextContent('“Card Activity” in the file · Change')
+    expect(unknown).not.toHaveTextContent('read by AI')
+    expect(unknown.compareDocumentPosition(screen.getByText('Known').closest('tr')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // It holds nothing back: the field opens empty and only on request.
+    expect(screen.queryByLabelText('Activity for line 3')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 3' }))
+    expect(screen.getByLabelText('Activity for line 3')).toHaveValue('')
   })
 
   it('counts a reinvested dividend’s cash leg and the separate cash dividend once each', async () => {
