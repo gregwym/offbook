@@ -254,10 +254,11 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 					}
 					total += res.RowsAffected
 				case r.CacheKey == nil || *r.CacheKey != w.key || old != "" && !merchant.KeepsCSVName(w.input, old):
-					// The cleaning or the checks became better: ask again, but
-					// show the old name until the new answer is there.
+					// The cleaning, the checks or the category changed: ask
+					// again, but show the old name until the new answer is
+					// there. What the money was goes into it at once.
 					if reuse == "" && old != "" {
-						display = old
+						display = merchant.CSVNameText(old, r.Earned, strings.HasPrefix(strings.TrimSpace(r.Amount), "-"))
 					}
 					res := tx.Exec(`UPDATE csv_display_names
 						SET input_key = ?, display_name = ?, ai_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
