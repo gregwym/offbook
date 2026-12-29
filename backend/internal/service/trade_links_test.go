@@ -210,7 +210,7 @@ func TestTradeTotalsOfAFile(t *testing.T) {
 		{"two lines for one bank trade", [][2]string{{"10.75", "-430"}}, line("7.25", "-290") + line("3.5", "-140"), "", 2},
 		{"one line for three bank trades of whole units", [][2]string{{"4", "-88"}, {"9", "-198"}, {"6", "-132"}}, line("19", "-418"), "", 6},
 		{"one line for two bank sales", [][2]string{{"-8", "264"}, {"-17", "561"}}, line("-25", "825"), "", 4},
-		{"three lines for one bank sale", [][2]string{{"-15.5", "139.5"}}, line("-2.4", "21.6") + line("-5.1", "45.9") + line("-8", "72"), "", 2},
+		{"three lines for one bank sale", [][2]string{{"-16.8", "151.2"}}, line("-2.4", "21.6") + line("-5.1", "45.9") + line("-9.3", "83.7"), "", 2},
 		{"a purchase and a sale do not add up to a line", [][2]string{{"30", "-660"}, {"-11", "242"}}, line("19", "-418"), "38", 6},
 		{"next to a trade of its own", [][2]string{{"7.25", "-290"}, {"3.5", "-140"}}, line("10.75", "-430") + line("2", "-82"), "12.75", 6},
 		{"two trades of the same day and units", [][2]string{{"2", "-80"}}, line("2", "-80") + line("2", "-80"), "4", 4},

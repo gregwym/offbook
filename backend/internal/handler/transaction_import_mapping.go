@@ -19,7 +19,7 @@ import (
 const csvMappingTimeout = 60 * time.Second
 
 // csvFileTimeout bounds all the parts of one file. With the column request
-// before it, a preview stays below the 180 seconds that the web server waits.
+// before it, a preview stays below the time that frontend/nginx.conf waits.
 const csvFileTimeout = 100 * time.Second
 
 // mapCSVWithAI asks the configured Statement extraction target for a column
