@@ -566,15 +566,15 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 // calls it a transfer. The same description without that word stays a transfer.
 func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	w := newWorld(t)
+	broker := w.newAccount("investment")
 	file := "Date,Description,Activity,Amount\n" +
 		"2026-06-13,TRANSFER FROM EXAMPLE BANK,Interest,3.00\n" +
 		"2026-06-14,TRANSFER FROM EXAMPLE BANK,Deposit,40.00\n" +
 		"2026-06-15,Example Growth ETF,Dividend,5.00\n" +
 		"2026-06-16,INTEREST PAID,Interest,6.00\n" +
 		"2026-06-17,TRANSFER TO EXAMPLE BANK,Interest,-7.00\n" +
-		"2026-06-18,Example Bank,Interest Income,8.00\n"
-	res, err := worldTxService(w).ImportDocumentWithChoices(context.Background(), w.user, w.account,
-		ingestion.Document{MIME: "text/csv", Data: []byte(file)}, extractCSV(t, file), true, nil)
+		"2026-06-18,Transfer from Other Bank,Interest Income,8.00\n"
+	res, err := worldTxService(w).ImportStatement(context.Background(), w.user, broker, extractCSV(t, file), true)
 	if err != nil || res.InsertedCount != 6 {
 		t.Fatalf("import = %+v, %v", res, err)
 	}
@@ -592,7 +592,7 @@ func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	}
 	local := map[string]string{
 		"3": "Interest From Example Bank", "40": "Transfer From Example Bank", "5": "Dividend from Example Growth ETF",
-		"6": "Interest Paid", "-7": "Transfer To Example Bank", "8": "Example Bank",
+		"6": "Interest Paid", "-7": "Transfer To Example Bank", "8": "Transfer from Other Bank",
 	}
 	check("before the first pass", local)
 	var asked []string
@@ -617,4 +617,10 @@ func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	if len(asked) != before {
 		t.Errorf("asked again: %q", asked[before:])
 	}
+
+	// The owner says later what the unknown word meant.
+	w.ok(w.db.Exec("UPDATE transactions SET category_id = ?, categorization_method = 'user' WHERE account_id = ? AND amount = 8", w.category("interest"), broker).Error)
+	w.pass()
+	local["8"] = "AI Interest from Other Bank"
+	check("filed by the owner", local)
 }
