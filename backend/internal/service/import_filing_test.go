@@ -179,8 +179,9 @@ func TestImportFiling_CreditsOnOtherAccounts(t *testing.T) {
 }
 
 // What a file says a line is files it the way a bank's own kind would, whatever
-// the line is called. The owner's rules and earlier choices still come first,
-// and money in on something owed still waits for the owner.
+// the line is called. The owner's rules still come first. So do earlier choices,
+// except for money that moved: see TestImportFiling_MovedMoneyWithAnEarnedName.
+// Money in on something owed still waits for the owner.
 func TestImportFiling_StatedActivity(t *testing.T) {
 	const csv = "Date,Description,Activity,Symbol,Quantity,Amount\n" +
 		"2026-05-15,Example Growth ETF,Dividend,XYZ,,41.17\n" +
@@ -269,6 +270,47 @@ func TestImportFiling_StatedActivity(t *testing.T) {
 			for name, slug := range want {
 				if filed, ok := got[name]; !ok || filed != slug {
 					t.Errorf("%s is filed under %q (found %t), want %q", name, filed, ok, slug)
+				}
+			}
+		})
+	}
+}
+
+// An institution can print interest and a transfer under one name. An earlier
+// choice of Interest must not make income of money that the file says was moved.
+// A rule is about the name itself, so it still decides.
+func TestImportFiling_MovedMoneyWithAnEarnedName(t *testing.T) {
+	const body = "Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-05-15,Transfer from Example Bank,Deposit,,,500\n" +
+		"2026-05-16,Transfer from Example Bank,Transfer,,,-200\n" +
+		"2026-05-17,Transfer from Example Bank,Dividend,,,3\n"
+	for name, want := range map[string]map[string]string{
+		"earlier choice": {"500": "transfer", "-200": "transfer", "3": "interest"},
+		"rule":           {"500": "groceries", "-200": "groceries", "3": "groceries"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, uid, acct, g := newCardImportSvc(t, "investment")
+			mkTxn(t, g, uid, acct, withDescription("Transfer from Example Bank"), withManualCategory(categorySlugID(t, g, "interest")), func(tx *model.Transaction) { tx.Amount = decimal.NewFromInt(4) })
+			if name == "rule" {
+				groceries := categorySlugID(t, g, "groceries")
+				if err := g.Create(&model.CategorizationRule{UserID: uid, Pattern: "Example Bank", MatchType: "contains", CategoryID: &groceries, IsActive: true}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			preview, err := svc.ImportDocument(t.Context(), uid, acct, csvDoc("moved.csv", body), mustExtract(t, body), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), uid, acct, csvDoc("moved.csv", body), mustExtract(t, body), true); err != nil {
+				t.Fatal(err)
+			}
+			var rows []model.Transaction
+			if err := g.Preload("Category").Where("account_id = ? AND import_job_id IS NOT NULL", acct).Find(&rows).Error; err != nil || len(rows) != len(want) {
+				t.Fatalf("rows = %d, %v", len(rows), err)
+			}
+			for _, row := range rows {
+				if row.Category == nil || row.Category.Slug != want[row.Amount.String()] {
+					t.Errorf("%s is filed under %+v, want %q", row.Amount, row.Category, want[row.Amount.String()])
 				}
 			}
 		})

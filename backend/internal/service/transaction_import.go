@@ -141,6 +141,9 @@ type ImportResult struct {
 	// Oversold are the securities that the import would take below zero. It
 	// does not hold back the import.
 	Oversold []Oversold `json:"oversold,omitempty"`
+	// AIFailed says that AI was asked about the file and gave no answer for
+	// "all" or "part" of it. What it left open waits for the owner.
+	AIFailed string `json:"ai_failed,omitempty"`
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.

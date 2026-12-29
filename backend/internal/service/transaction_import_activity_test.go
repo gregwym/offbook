@@ -20,7 +20,7 @@ func TestStagedAIDocumentDoesNotOfferCSVActivityChoice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, userID, accountID, _ := newImportSvc(t)
 			row := ingestion.NewRow(1, "2026-05-15", "-4.50", "Unreadable activity", 0.9)
-			row.Err = "Specify buy, sell, transfer, reward or position for asset units"
+			row.Err = "The file does not say what moved these units"
 			row.ActivityUnresolved = true
 			data := fmt.Appendf(nil, "synthetic %s %d", tc.source, stagedStatementSeq.Add(1))
 			if tc.source == "pdf" {

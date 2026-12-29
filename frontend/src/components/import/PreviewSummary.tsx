@@ -124,6 +124,7 @@ export function PreviewSummary({
                             <div className="space-y-0.5">
                               <div className="text-body">{row.description || <span className="text-soft">—</span>}</div>
                               <div className="text-warn">Line {row.line}: choose the activity for this row before importing.</div>
+                              {row.error && <div className="text-xs text-sub">{row.error}.</div>}
                             </div>
                           )
                           : <span className="text-loss">{row.error}</span>

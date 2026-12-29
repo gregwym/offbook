@@ -18,6 +18,10 @@ import (
 // back to the manual mapper, so it never blocks a preview for long.
 const csvMappingTimeout = 60 * time.Second
 
+// csvFileTimeout bounds all the parts of one file. With the column request
+// before it, a preview stays below the 180 seconds that the web server waits.
+const csvFileTimeout = 100 * time.Second
+
 // mapCSVWithAI asks the configured Statement extraction target for a column
 // mapping when local detection failed on a preview, or left out a column that a
 // file of units needs. Before anything leaves Offbook, the account must still be

@@ -145,6 +145,40 @@ test.describe('CSV amount signs', () => {
     const held = Object.fromEntries(data.positions.map((p: { symbol: string; quantity: string }) => [p.symbol, Number(p.quantity)]))
     expect(held).toMatchObject({ [symbol]: 12.5, USD: 3765.5 })
   })
+
+  // A file that prints no signs does not say whether units came in or went out.
+  test('units without a sign say what to choose', async ({ page }, testInfo) => {
+    process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+    const user = await createThrowawayUser({ suite: `unsigned-${testInfo.project.name}` })
+    const cookie = await signin(user.email, user.password)
+    const symbol = `QU${randomBytes(3).toString('hex').toUpperCase()}`
+    await post(cookie, '/assets/ensure', { symbol, kind: 'equity', display_name: symbol })
+    const account = (await post(cookie, '/accounts', { name: 'Sign Broker', institution_slug: 'manual', account_type: 'investment', currency: 'USD' })).data.id
+    await signIn(page, user.email, user.password)
+    await page.goto('/accounts')
+    // No other test may connect AI to the instance until the choice is made.
+    await withQAClient(async (client) => {
+      await client.query('SELECT pg_advisory_lock(960960)')
+      await openImport(page, 'Sign Broker')
+      await chooseStatement(page, 'unsigned.csv', [
+        'Date,Description,Activity,Symbol,Quantity,Amount',
+        `2026-08-03,Sign shares,buy,${symbol},30,-300.00`,
+        `2026-08-10,Sign sale,sell,${symbol},10,110.00`,
+        `2026-08-12,Sign moved away,transfer,${symbol},5,`,
+      ].join('\n'))
+      await page.getByRole('button', { name: 'Preview' }).click()
+      const row = page.getByRole('row').filter({ hasText: 'Sign moved away' })
+      await expect(row).toContainText('Choose Deposit if these came in or Withdrawal if they went out')
+      await expectNoOverflow(page)
+      await testInfo.attach(`${testInfo.project.name}-unsigned`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+      await page.getByLabel('Activity for line 4').selectOption('withdrawal')
+      await page.getByRole('button', { name: 'Import 3 new' }).click()
+      await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
+    })
+    const { data } = await get(cookie, `/accounts/${account}`)
+    const held = Object.fromEntries(data.positions.map((p: { symbol: string; quantity: string }) => [p.symbol, Number(p.quantity)]))
+    expect(held).toMatchObject({ [symbol]: 15, USD: -190 })
+  })
 })
 
 async function amounts(cookie: string, accountID: number) {

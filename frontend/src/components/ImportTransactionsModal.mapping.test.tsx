@@ -375,9 +375,9 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
       ],
     })
     const unresolved = previewData({
-      version: 'pending-v1', new_count: 1, error_count: 1,
+      version: 'pending-v1', new_count: 1, error_count: 1, ai_failed: 'part',
       rows: [
-        { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.5', original_amount: '-20', description: 'Dividend reinvestment', symbol: 'ABC', activity: '', status: 'error', error: 'Specify buy, sell, transfer, reward or position for asset units', needs_activity: true, confidence: 1, needs_review: false },
+        { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.5', original_amount: '-20', description: 'Dividend reinvestment', symbol: 'ABC', activity: '', status: 'error', error: 'The file does not say what moved these units', needs_activity: true, confidence: 1, needs_review: false },
         { line: 3, date: '2026-11-23T00:00:00Z', amount: '5', description: 'Cash dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
       ],
     })
@@ -406,6 +406,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(pendingRow).toHaveTextContent('0.5 ABC')
     expect(pendingRow).toHaveTextContent('-20 USD')
     expect(pendingRow).toHaveTextContent(/choose the activity/i)
+    expect(pendingRow).toHaveTextContent('The file does not say what moved these units.')
+    expect(screen.getByText(/AI didn’t answer for part of this file/)).toBeVisible()
     const select = screen.getByLabelText('Activity for line 2') as HTMLSelectElement
     expect(select).toHaveValue('')
     expect(screen.getByLabelText('Activity for line 2')).toBeVisible()
@@ -418,6 +420,8 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(seen[1].ai_activity).toBeUndefined()
     expect(JSON.parse(seen[1].review)).toEqual({ activities: { '2': 'buy' } })
     expect(await screen.findByText('2 new')).toBeInTheDocument()
+    // The next preview does not ask AI, but the notice stays true.
+    expect(screen.getByText(/AI didn’t answer for part of this file/)).toBeVisible()
     // The new trade's signed cash is counted once next to the cash dividend.
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $5.00 (1) · Money out $20.00 (1)')
 
@@ -509,7 +513,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
       {
         line: 16, date: '2026-11-23T00:00:00Z', amount: '0.5', original_amount: '-20',
         description: 'Row 16 reinvestment', symbol: 'ABC', activity: '', status: 'error',
-        error: 'Specify buy, sell, transfer, reward or position for asset units',
+        error: 'The file does not say what moved these units',
         needs_activity: true, confidence: 1, needs_review: false,
       },
     ]
@@ -778,7 +782,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
 
   it('never says AI read a row the owner chose', async () => {
     const stated = { ...dividendRows[1], line: 5, description: 'Stated payout' }
-    const unclear = { line: 6, date: '2026-11-25T00:00:00Z', amount: '0.5', description: 'Unclear units', symbol: 'XYZ', activity: '', status: 'error', error: 'Specify buy, sell, transfer, reward or position for asset units', needs_activity: true, confidence: 1, needs_review: false }
+    const unclear = { line: 6, date: '2026-11-25T00:00:00Z', amount: '0.5', description: 'Unclear units', symbol: 'XYZ', activity: '', status: 'error', error: 'The file does not say what moved these units', needs_activity: true, confidence: 1, needs_review: false }
     const other = { ...dividendRows[0], line: 7, description: 'Other units read' }
     const seen: Record<string, string>[] = []
     server.use(http.post(`${API}/imports`, async ({ request }) => {

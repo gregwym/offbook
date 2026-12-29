@@ -179,7 +179,7 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 				})
 				return
 			}
-			reading, err := h.readCSVWithAI(c, uid, id, doc, ext, needed)
+			reading, err := h.readCSVWithAI(c, uid, id, doc, ext, needed, res)
 			if err != nil {
 				h.writeImportError(c, err)
 				return
@@ -202,6 +202,9 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 				if res, err = h.svc.Reviewing(review).PreviewSymbols(c.Request.Context(), uid, id, doc, ext, rowCategories, reading.Kinds, reading.Same); err != nil {
 					h.writeImportError(c, err)
 					return
+				}
+				if reading.Partial {
+					res.AIFailed = "part"
 				}
 			}
 		}

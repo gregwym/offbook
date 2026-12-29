@@ -39,6 +39,7 @@ type semanticsResult struct {
 	NewCount       int                     `json:"new_count"`
 	DuplicateCount int                     `json:"duplicate_count"`
 	ErrorCount     int                     `json:"error_count"`
+	AIFailed       string                  `json:"ai_failed"`
 	JobID          *int64                  `json:"job_id"`
 	Mapping        ingestion.ColumnMapping `json:"mapping"`
 	AssetTypes     []assetTypePreview      `json:"asset_types"`
@@ -801,7 +802,7 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 			t.Fatalf("provider failure preview = %d %s", rec.Code, rec.Body.String())
 		}
 		preview := decodeSemanticsResult(t, rec.Body.Bytes())
-		if provider.calls() != 1 || preview.NewCount != 1 || preview.ErrorCount != 1 || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity {
+		if provider.calls() != 1 || preview.NewCount != 1 || preview.ErrorCount != 1 || preview.AIFailed != "all" || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity {
 			t.Fatalf("provider failure preview = %+v calls=%d", preview, provider.calls())
 		}
 		audits := auditRows(t, env)

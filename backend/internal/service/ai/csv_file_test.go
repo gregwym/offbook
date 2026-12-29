@@ -69,6 +69,9 @@ func TestReadCSVFile_Parts(t *testing.T) {
 	if len(parts) != 3 || rows != len(file.Rows) {
 		t.Errorf("%d parts with %d lines, want 3 with %d", len(parts), rows, len(file.Rows))
 	}
+	if !got.Partial {
+		t.Error("the reading does not say that a part got no answer")
+	}
 	if !maps.Equal(got.Activities, map[int]string{2: "buy", 700: "buy"}) {
 		t.Errorf("activities = %v, want the lines of the parts that answered", got.Activities)
 	}
@@ -82,6 +85,59 @@ func TestReadCSVFile_Parts(t *testing.T) {
 	fail = 0
 	if got, err := ReadCSVFile(t.Context(), provider, file); err == nil {
 		t.Errorf("reading = %+v, want an error when no part answers", got)
+	}
+}
+
+// A file in which every line is open and worded differently still gets replies
+// that fit the smallest output limit.
+func TestReadCSVFile_ManyOpenLines(t *testing.T) {
+	var file CSVFile
+	for i := range 40 {
+		file.Securities = append(file.Securities, CSVSecurity{fmt.Sprintf("SY%02d", i), "Example Fund"})
+	}
+	for i := range 420 {
+		file.Rows = append(file.Rows, CSVRow{Line: i + 2, Description: fmt.Sprintf("Example event %d", i), Activity: "Entry", Symbol: fmt.Sprintf("SY%02d", i%40), Quantity: "1", Amount: "-1.00"})
+		file.Needed = append(file.Needed, i+2)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Limit    int `json:"max_completion_tokens"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		var part CSVFile
+		_ = json.Unmarshal([]byte(object(body.Messages[1].Content)), &part)
+		var answer csvFileWire
+		for _, line := range part.Needed {
+			answer.Activities = append(answer.Activities, struct {
+				Line     int    `json:"line"`
+				Activity string `json:"activity"`
+			}{line, "withdrawal"})
+		}
+		for _, s := range part.Securities {
+			answer.Assets = append(answer.Assets, struct {
+				Symbol string `json:"symbol"`
+				Kind   string `json:"kind"`
+			}{s.Symbol, "fund"})
+		}
+		// Models often indent. A token of such a reply is about three characters.
+		text, _ := json.MarshalIndent(answer, "", " ")
+		finish := "stop"
+		if len(text)/3 > body.Limit {
+			finish = "length"
+		}
+		raw, _ := json.Marshal(string(text))
+		_, _ = fmt.Fprintf(w, `{"choices":[{"finish_reason":%q,"message":{"role":"assistant","content":%s}}]}`, finish, raw)
+	}))
+	defer srv.Close()
+	got, err := ReadCSVFile(t.Context(), &service.ResolvedProvider{Provider: "openai", Model: "demo", Token: "key", Endpoint: srv.URL, Effort: "none"}, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Activities) != 420 || got.Partial {
+		t.Errorf("%d of 420 lines read, partial %t", len(got.Activities), got.Partial)
 	}
 }
 
