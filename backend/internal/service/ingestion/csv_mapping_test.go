@@ -230,10 +230,12 @@ func TestApplyMappingProposal_Currency(t *testing.T) {
 		{"column that is not codes, with its code", odd, "Money kind", "SEK", "SEK", nil},
 		{"column that is not codes", odd, "Money kind", "", "", []string{FieldCurrency}},
 		{"code against a full column", two, "", "GBP", "", nil},
+		{"code from a column with others", two, "", "USD", "", nil},
+		{"code in a heading, next to other codes", "When,What,Net (SEK),Priced in\n2026-12-01,Coffee,-6.40,SEK\n2026-12-02,Salary,40.00,EUR\n", "", "SEK", "SEK", nil},
 		{"nothing", two, "", "", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := ApplyMappingProposal([]byte(tc.file), MappingProposal{Date: "When", Amount: "Net", Description: "What", Currency: tc.column, CurrencyCode: tc.code})
+			s, err := ApplyMappingProposal([]byte(tc.file), MappingProposal{Date: "When", Amount: strings.Split(tc.file, ",")[2], Description: "What", Currency: tc.column, CurrencyCode: tc.code})
 			if err != nil || !slices.Equal(s.Missing, tc.missing) {
 				t.Fatalf("suggestion = %+v, %v, want missing %v", s, err, tc.missing)
 			}

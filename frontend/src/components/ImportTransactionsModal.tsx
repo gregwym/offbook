@@ -87,6 +87,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [mapping, setMapping] = useState<Partial<ColumnMapping>>({})
   const [amountShape, setAmountShape] = useState<AmountShape>('single')
   const [flipSign, setFlipSign] = useState(false)
+  // A preview that stopped at the columns has not read the lines yet, so the
+  // next one still can.
+  const [linesUnread, setLinesUnread] = useState(false)
   // runSeq invalidates a preview response when the file, account or dialog
   // changed while it was in flight, so old samples or rows cannot land on a
   // new selection.
@@ -187,6 +190,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setMapping({})
     setAmountShape('single')
     setFlipSign(false)
+    setLinesUnread(false)
   }
 
   // finish closes after a complete import and stays to list anything left out.
@@ -243,10 +247,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       setError('Map the date, amount and description columns first.')
       return false
     }
-    // Only the first Preview click consents to AI help (columns and, when
-    // needed, what the lines and symbols mean). Local-only, manual, flip signs,
-    // re-preview and commit requests never ask AI again.
-    const askAI = !commit && !override && !opts?.localOnly && !headers && !preview &&
+    // The Preview click consents to AI help (columns and, when needed, what the
+    // lines and symbols mean). If it stopped at the columns, AI reads the lines
+    // once these are chosen. Local-only, flip signs, re-preview and commit
+    // requests never ask AI.
+    const askAI = !commit && !override && !opts?.localOnly && (!headers || linesUnread) && !preview &&
       !!extractionTarget && !!aiSettings
     const carried = !commit && (!!preview || !!override) ? compactReview() : undefined
     const seq = ++runSeq.current
@@ -260,7 +265,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           : carried,
         mapping: commit ? preview?.mapping : override ?? requestMapping(),
         rowCategories: commit ? rowCategories : undefined,
-        aiMapping: askAI,
+        aiMapping: askAI && !headers,
         aiActivity: askAI,
         configVersion: askAI ? aiSettings?.version : undefined,
       })
@@ -295,6 +300,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         show(null, null)
         setHeaders(err.headers)
         setSamples(err.samples)
+        setLinesUnread(askAI && err.aiStatus !== 'unavailable' && err.aiStatus !== 'target_changed')
         if (err.mapping) {
           fillMapping(err.mapping)
         } else if (!headers) {
@@ -511,6 +517,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) &&
     !preview.asset_types?.some((a) => !a.kind) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
+  const localAction = headers ? 'Preview without AI' : 'Map columns locally'
   const canEditColumns = !headers && (preview?.headers?.length ?? 0) > 0 && (preview?.samples?.length ?? 0) > 0
   const totals = preview && mode === 'csv' && !holdingsFile ? signTotals(preview) : undefined
   const suspicious = !!totals?.mostlyIn && !!account && isLiabilityType(account.account_type)
@@ -608,12 +615,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           </Field>
         </>}
 
-        {mode === 'csv' && !preview && file && !duplicate && !headers && (
+        {mode === 'csv' && !preview && file && !duplicate && (!headers || linesUnread) && (
           <CsvColumnHelp
             key={`${file.name}:${file.size}:${file.lastModified}`}
             target={extractionTarget}
             settings={aiSettings}
             loading={aiSettingsLoading}
+            localAction={localAction}
           />
         )}
         {mode === 'ai' && !preview && file && !duplicate && (
@@ -737,14 +745,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               {preview || job?.status === 'processing' ? 'Close' : 'Cancel'}
             </button>
             {mode === 'csv' ? <>
-              {!preview && !headers && extractionTarget && (
+              {!preview && (!headers || linesUnread) && extractionTarget && (
                 <button
                   type="button"
                   onClick={() => void runCSV(false, undefined, { localOnly: true })}
                   disabled={working || !file}
                   className="btn"
                 >
-                  Map columns locally
+                  {localAction}
                 </button>
               )}
               <button

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 )
@@ -108,14 +109,19 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 	}
 
 	// Currency: a column of ISO codes, or one code for the whole file, which no
-	// column may contradict on every line.
+	// column may contradict on every line. A column with more codes than this one
+	// may be about the amounts, unless a heading states the code.
 	currencyOpen := false
 	if named := strings.TrimSpace(p.Currency) + strings.TrimSpace(p.CurrencyCode); named != "" {
 		i := slices.IndexFunc(header, func(h string) bool { return strings.EqualFold(strings.TrimSpace(h), strings.TrimSpace(p.Currency)) })
 		code := currencyCode(p.CurrencyCode)
+		stated := slices.ContainsFunc(header, func(h string) bool {
+			words := strings.FieldsFunc(normalizeSampleHeader(h), func(r rune) bool { return !unicode.IsLetter(r) })
+			return slices.Contains(words, strings.ToLower(code))
+		})
 		denied := code == "" || slices.ContainsFunc(header, func(h string) bool {
 			codes, full := currencyCells(records, slices.Index(header, h))
-			return full && !slices.Contains(codes, code)
+			return full && !slices.Contains(codes, code) || len(codes) > 1 && !stated
 		})
 		if codes, _ := currencyCells(records, i); len(codes) > 0 && !used[i] {
 			accepted.Currency = header[i]

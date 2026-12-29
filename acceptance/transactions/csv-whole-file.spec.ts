@@ -247,11 +247,10 @@ test('money in a currency that nobody can place is a question, not money of the 
 
     await currency.selectOption({ label: 'All in USD' })
     await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
-    const type = dialog.getByLabel(`Asset type for ${codes.fund}`)
-    await type.selectOption('fund')
+    // Now that the columns are known, AI reads the line and names the type.
     await dialog.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(dialog).toBeHidden()
     expect(await held()).toEqual({ ...before, [codes.fund]: 4.25 })
-    expect(await ai.asked()).toEqual(['csv_mapping'])
+    expect(await ai.asked()).toEqual(['csv_mapping', 'csv_file'])
   })
 })

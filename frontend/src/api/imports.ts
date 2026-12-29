@@ -164,11 +164,12 @@ export async function importTransactions(
     rowCategories?: ImportRowCategories
     // aiMapping is set only on the first preview click, which is the owner's
     // consent to send headings and redacted rows to the AI target if local
-    // column detection fails. Commits, manual previews and re-previews never
-    // set it or aiActivity.
+    // column detection fails. Commits and re-previews never set it or
+    // aiActivity.
     aiMapping?: boolean
     // aiActivity expands the same Preview consent to explaining uncertain
-    // transaction activities from the redacted lines of the whole file. Old
+    // transaction activities from the redacted lines of the whole file. It goes
+    // alone if the owner chose the columns that stopped that preview. Old
     // clients omit it, keeping their scope of a few rows.
     aiActivity?: boolean
     configVersion?: string
@@ -194,10 +195,10 @@ export async function importTransactions(
   if (opts.mapping?.currency) form.append('currency_col', opts.mapping.currency)
   if (opts.mapping?.currency_code) form.append('currency_code', opts.mapping.currency_code)
   if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
-  if (opts.aiMapping) {
-    form.append('ai_mapping', 'true')
+  if (opts.aiMapping) form.append('ai_mapping', 'true')
+  if (opts.aiActivity) form.append('ai_activity', 'true')
+  if (opts.aiMapping || opts.aiActivity) {
     form.append('consent', 'true')
-    if (opts.aiActivity) form.append('ai_activity', 'true')
     if (opts.configVersion) form.append('config_version', opts.configVersion)
   }
 
