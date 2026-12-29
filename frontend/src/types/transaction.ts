@@ -359,6 +359,8 @@ export type ImportResult = {
   // Symbols of a CSV that are one security, and those it takes below zero.
   renames?: SymbolRename[]
   oversold?: Oversold[]
+  // AI was asked about a CSV and gave no answer for all or part of it.
+  ai_failed?: 'all' | 'part'
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
   // Entries the ledger has and a card statement leaves out (ADR 0052).

@@ -276,7 +276,7 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 		}
 	case "transfer", "deposit", "withdrawal", ActivitySplit:
 	default:
-		r.Err = "Specify buy, sell, transfer, reward, split or position for asset units"
+		r.Err = "The file does not say what moved these units"
 		r.ActivityUnresolved = true
 	}
 	return r

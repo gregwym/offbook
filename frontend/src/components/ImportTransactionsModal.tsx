@@ -262,6 +262,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         activities: { ...aiRead.activities, ...read.activities },
         kinds: { ...aiRead.kinds, ...read.kinds },
         renames: read.renames.length ? read.renames : aiRead.renames,
+        failed: aiRead.failed,
       } : read)
       const nextReview: ImportReview = {}
       const symbols = { ...carried?.symbols, ...Object.fromEntries(read.renames.filter((r) => r.merged).map((r) => [r.symbol, r.to])) }
@@ -650,6 +651,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
         {preview && <>
           {preview.duplicate_of && <MatchesEarlierImport prior={preview.duplicate_of} />}
+          {aiRead.failed && (
+            <p className="note note-warn">
+              AI didn’t answer for {aiRead.failed === 'all' ? 'this file' : 'part of this file'}: decide what is marked below, or choose the file again to ask once more.
+            </p>
+          )}
           {mode === 'ai' && <>
             <StatementPreviewHeader result={preview} account={account} />
             {job?.content_hash && <OriginalDocument source={preview.source} url={original.url} error={original.error} onChoose={original.choose} />}
@@ -778,12 +784,12 @@ const PRIMARY = 'btn btn-primary'
 
 // AIRead is what AI read of a CSV: activities by line, asset types by symbol
 // and the symbols that are one security.
-type AIRead = { activities: Record<number, string>; kinds: Record<string, string>; renames: SymbolRename[] }
+type AIRead = { activities: Record<number, string>; kinds: Record<string, string>; renames: SymbolRename[]; failed?: ImportResult['ai_failed'] }
 
 const NOT_READ: AIRead = { activities: {}, kinds: {}, renames: [] }
 
 function readFromResult(result: ImportResult): AIRead {
-  const read: AIRead = { activities: {}, kinds: {}, renames: (result.renames ?? []).filter((r) => r.from_ai) }
+  const read: AIRead = { activities: {}, kinds: {}, renames: (result.renames ?? []).filter((r) => r.from_ai), failed: result.ai_failed }
   for (const row of result.rows ?? []) {
     if (row.activity_from_ai && row.activity) read.activities[row.line] = row.activity
   }

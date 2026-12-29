@@ -193,8 +193,8 @@ func applyCSVActivityDecisions(data []byte, mapping ingestion.ColumnMapping, exi
 // readCSVWithAI asks the configured Statement extraction target what the file
 // means. It records the same consent and dispatch audit before sending. Any
 // unavailable or invalid answer leaves the valid preview result intact and its
-// questions visible.
-func (h *TransactionHandler) readCSVWithAI(c *gin.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction, needed []int) (*ai.CSVReading, error) {
+// questions visible, and res says so.
+func (h *TransactionHandler) readCSVWithAI(c *gin.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction, needed []int, res *service.ImportResult) (*ai.CSVReading, error) {
 	if h.globalAI == nil {
 		return nil, nil
 	}
@@ -217,10 +217,11 @@ func (h *TransactionHandler) readCSVWithAI(c *gin.Context, userID, accountID int
 	if err := h.svc.MarkCSVMappingDispatched(c.Request.Context(), userID, audit.ID); err != nil {
 		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), csvMappingTimeout)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), csvFileTimeout)
 	defer cancel()
 	reading, err := ai.ReadCSVFile(ctx, resolved, file)
 	if err != nil {
+		res.AIFailed = "all"
 		return nil, nil
 	}
 	_, _ = h.svc.MarkCSVMappingAnswered(c.Request.Context(), userID, audit.ID)
