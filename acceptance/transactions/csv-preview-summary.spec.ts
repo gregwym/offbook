@@ -216,10 +216,10 @@ test.describe('CSV preview notice and cash totals', () => {
       const previewRows = dialog.locator('table').filter({ has: page.getByRole('columnheader', { name: 'Status' }) }).locator('tbody tr')
       const buyRow = previewRows.filter({ hasText: 'Buy Example, Inc.' })
       await expect(buyRow).toContainText(`2 ${symbol}`)
-      await expect(buyRow).toContainText('-81 USD')
+      await expect(buyRow).toContainText('−$81.00')
       const sellRow = previewRows.filter({ hasText: 'Sell Example' })
-      await expect(sellRow).toContainText(`-1 ${symbol}`)
-      await expect(sellRow).toContainText('43 USD')
+      await expect(sellRow).toContainText(`−1 ${symbol}`)
+      await expect(sellRow).toContainText('$43.00')
       await expectInViewport(page, dialog.getByText('Money in $43.00 (1) · Money out $81.00 (1)'))
       await expectNoOverflow(page)
       await testInfo.attach(`${testInfo.project.name}-abc-preview`, {

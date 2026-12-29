@@ -139,7 +139,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         }} />
       )}
 
-      <ActivityEvidence key={accountId} accountId={accountId} imports={imports} unit={symbol} changed={refresh} />
+      <ActivityEvidence key={accountId} accountId={accountId} imports={imports} currency={account.currency} unit={symbol} changed={refresh} />
 
       {report && report.checkpoints.length > 0 && (
         <BalanceHistory checkpoints={report.checkpoints} asset={asset} unverified={unverified} onAcknowledge={acknowledge} />

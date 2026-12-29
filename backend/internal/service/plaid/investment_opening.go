@@ -28,6 +28,9 @@ type investmentOpeningState struct {
 	localReportDay string
 	reports        []investmentReportRow
 	balanced       bool
+	// unreported: no report and no opening covers this asset yet, such as a
+	// security that was sold before the first report.
+	unreported bool
 }
 
 // extendInvestmentOpenings absorbs newly booked investment activity that the
@@ -82,6 +85,9 @@ func extendInvestmentOpenings(
 	legAllowed := func(state *investmentOpeningState, row model.Transaction) (bool, error) {
 		if state == nil || !state.balanced {
 			return false, nil
+		}
+		if state.unreported {
+			return true, nil // it has no opening that this entry could upset
 		}
 		day := row.TransactionDate.UTC().Format(time.DateOnly)
 		if investmentReportsConflict(state.reports, state.report.ID, day) {
@@ -145,7 +151,7 @@ func extendInvestmentOpenings(
 		if err != nil {
 			return err
 		}
-		if state == nil {
+		if state == nil || state.unreported {
 			continue
 		}
 		var eligible []model.Transaction
@@ -287,10 +293,8 @@ func loadInvestmentOpeningState(
 	err := tx.WithContext(ctx).
 		Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid'", userID, accountID, assetID).
 		Order("id ASC").First(&report).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	unreported := errors.Is(err, gorm.ErrRecordNotFound)
+	if err != nil && !unreported {
 		return nil, err
 	}
 	if report.ImportJobID != nil {
@@ -303,7 +307,10 @@ func loadInvestmentOpeningState(
 		Order("id ASC").Find(&entries).Error; err != nil {
 		return nil, err
 	}
-	if len(entries) != 1 || entries[0].Kind != model.KindOpeningBalance {
+	if unreported && len(entries) == 0 {
+		return &investmentOpeningState{balanced: true, unreported: true}, nil
+	}
+	if unreported || len(entries) != 1 || entries[0].Kind != model.KindOpeningBalance {
 		return nil, nil
 	}
 	opening := entries[0]

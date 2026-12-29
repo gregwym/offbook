@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
+import { moneyText, quantityText } from '../../lib/money'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryPicker, type PickerCategory } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
 import type { ImportResult, ImportRowCategories } from '../../types/transaction'
 import { Fold } from '../ImportDecisions'
-import { StatusTag } from './parts'
+import { ListedNote, StatusTag } from './parts'
 import { StatementHoldings } from './StatementHoldings'
 import { ACTIVITY_CHOICES } from './activityChoices'
 import { inputClass } from '../fieldStyles'
@@ -134,6 +135,7 @@ export function PreviewSummary({
                         {!isAI && <>{' · '}<button type="button" className="link" disabled={disabled} aria-label={`Change activity for line ${row.line}`} onClick={() => setEditing([...editing, row.line])}>Change</button></>}
                       </div>
                     )}
+                    <ListedNote row={row} className="mt-0.5" />
                     {editable && (
                       <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                         <label htmlFor={`row-activity-${row.line}`} className="text-xs text-sub">Activity</label>
@@ -186,8 +188,12 @@ export function PreviewSummary({
                     {unreadable
                       ? ''
                       : row.symbol
-                        ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}{hasOriginal && <><br />{row.original_amount} {currency}</>}</>
-                        : <AmountDisplay amount={hasOriginal ? row.original_amount! : row.amount} currency={row.currency ?? currency} inflow={!(row.needs_activity && result.mapping.unsigned)} />}
+                        ? <>
+                          <AmountDisplay amount={row.amount} currency={row.symbol} exact />
+                          {row.cash && <><br /><AmountDisplay amount={row.cash} currency={currency} exact /></>}
+                          {hasOriginal && <><br /><AmountDisplay amount={row.original_amount} currency={currency} exact /></>}
+                        </>
+                        : <AmountDisplay amount={hasOriginal ? row.original_amount! : row.amount} currency={row.currency ?? currency} exact inflow={!(row.needs_activity && result.mapping.unsigned)} />}
                   </td>
                   {paged && <td className="hidden whitespace-nowrap px-2 py-1.5 text-sub sm:table-cell sm:px-3">
                     {row.page ? (
@@ -236,10 +242,11 @@ function ReconcileNote({ result, currency }: { result: ImportResult; currency?: 
   if (checks.length > 0) {
     const matched = checks.filter((c) => c.state === 'matched')
     const unchecked = checks.filter((c) => c.state === 'unchecked')
+    const amountText = (amount = '0', asset: string) => asset ? quantityText(amount) : moneyText(amount, currency)
     return (
       <div className="space-y-1 break-words text-xs">
         {matched.length > 0 && <p className="text-gain">
-          ✓ The opening plus every change equals the closing: {matched.map((c) => `${c.asset || 'Cash'} ${c.opening} → ${c.closing}`).join(', ')}.
+          ✓ The opening plus every change equals the closing: {matched.map((c) => `${c.asset || 'Cash'} ${amountText(c.opening, c.asset)} → ${amountText(c.closing, c.asset)}`).join(', ')}.
         </p>}
         {unchecked.length > 0 && <p className="text-sub">
           Can’t be checked, because the statement doesn’t print both an opening and a closing: {unchecked.map((c) => c.asset || 'cash').join(', ')}.

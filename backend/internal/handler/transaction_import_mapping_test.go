@@ -1081,6 +1081,10 @@ func TestImportCSVMapping_TradeWithoutUnitsStaysOpen(t *testing.T) {
 	if preview.NewCount != 1 || !strings.Contains(row.Error, "prints no units") {
 		t.Errorf("preview = %+v", preview)
 	}
+	// What the file prints is money, not a number of units.
+	if row.Symbol != "" || row.Amount != "-20" || row.Description != "Purchase of 4 at 5.00 (XYZ)" {
+		t.Errorf("row = %+v", row)
+	}
 }
 
 // The words of a line can stand in a column that has no meaning of its own in

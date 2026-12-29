@@ -196,7 +196,7 @@ test('a sale of units that the account never had is a warning, and the owner say
     const result = dialog.getByRole('region', { name: 'Import result' })
     await expect(result).toContainText('1 thing to decide below.')
     const below = dialog.getByRole('region', { name: 'Below zero' })
-    await expect(below).toContainText(`After this import, ${codes.now} is at -35.`)
+    await expect(below).toContainText(`After this import, ${codes.now} is at −35.`)
     const why = below.getByLabel(`Why ${codes.now} is below zero`)
     await why.scrollIntoViewIfNeeded()
     await expectNoOverflow(page)

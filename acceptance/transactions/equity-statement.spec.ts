@@ -110,7 +110,8 @@ test('an equity plan statement is read on the first click and its holdings show'
       await expect(dialog.getByText('Unvested 15').first()).toBeVisible()
       await expect(dialog.getByRole('button', { name: /^(Save statement|Import 7 new)$/ })).toBeEnabled()
       await expectNoOverflow(page)
-      await expect(dialog.getByText('✓ The opening plus every change equals the closing: ACME 0 → 35, Cash 0 → 0.')).toBeVisible()
+      await expect(dialog.getByText('✓ The opening plus every change equals the closing: ACME 0 → 35, Cash $0.00 → $0.00.')).toBeVisible()
+      await expect(dialog.getByText('Statement figures: opening $0.00 · closing $0.00')).toBeVisible()
       // The days of its money rows have the name of the month. One notice names them all.
       await expect(dialog.getByRole('region', { name: 'Statement checks' }).getByRole('listitem')).toHaveText([
         'Page 1: Lines 1, 2, 3, 4, 5: could not be verified against a dated source line.',
@@ -383,7 +384,7 @@ test('an event that a long statement prints twice counts once, without a questio
     await dialog.getByRole('button', { name: 'Send & preview' }).click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
     expect((await mockStats()).count, 'two parts and the comparison').toBe(3)
-    await expect(dialog.getByText('✓ The opening plus every change equals the closing: Example Robotics 100 → 119, Cash 0 → 0.')).toBeVisible()
+    await expect(dialog.getByText('✓ The opening plus every change equals the closing: Example Robotics 100 → 119, Cash $0.00 → $0.00.')).toBeVisible()
     await expect(dialog.getByText('Example Robotics → EXRB')).toBeVisible()
     const repeats = dialog.getByText('3 rows repeat an event of another line and are left out: Released EX-4101 on 2026-03-10, 40 Example Robotics, page 4 (line 1); '
       + 'Withheld for tax EX-4101 on 2026-03-10, -15 Example Robotics, page 4 (line 2); Sold EX-4101 on 2026-03-10, -25 Example Robotics, page 4 (line 3).')

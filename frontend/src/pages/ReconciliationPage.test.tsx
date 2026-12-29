@@ -79,7 +79,7 @@ describe('ReconciliationPage', () => {
     // Only what the owner can settle counts, and the closed card says so.
     fireEvent.click(await screen.findByText('1 to check'))
     const choice = await screen.findByLabelText('Match evidence #91')
-    expect(screen.getByText('Cash -30')).toBeInTheDocument()
+    expect(screen.getByText(/^Cash/, { selector: 'p' })).toHaveTextContent('Cash −$30.00')
     expect(screen.queryByLabelText('Match evidence #92')).toBeNull()
     fireEvent.change(choice, { target: { value: '-1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm choice' }))

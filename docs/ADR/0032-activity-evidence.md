@@ -92,7 +92,9 @@ A dated line whose money and units are all empty or 0 is a note too, whatever it
 
 An order can fill in parts. A bank then lists each part and a file one line, or the other way round, and the trade counted twice. When no single trade fits, the trades of one asset, day and direction are compared as totals: all lines with all entries, then one line with all entries, then all lines with one entry. When the units are equal, and the cash is equal within half a cent for each amount added, they are the same trades and link by themselves, whichever source came first. When only the units are equal, Offbook asks once for the whole group. It never searches for a selection that happens to fit, as with [shares without cash](0057-stock-plan-statements.md).
 
-Known limits: a group in which one source also has another trade of that asset, day and direction is not found, and both sources count. The same goes for parts that arrive in two different syncs. See `TestTradeTotalsOfAFile` and `TestBankTradesThatAddUpToAFile`.
+A bank can also send only some of the parts, when its history starts in the middle of an order. When one line of a day and direction is left, and the entries left over have fewer units at the price of the line, they are parts of it. The import adds the rest, so the units count once, and the preview says how many were there already. Two lines left over, or another price, leave both sources as they are.
+
+Known limits: a group in which one source also has another trade of that asset, day and direction is not found, and both sources count. The same goes for parts that arrive in two different syncs. See `TestTradeTotalsOfAFile`, `TestPartTrades` and `TestBankTradesThatAddUpToAFile`.
 
 ## AI reads a whole CSV, the numbers decide (2026-12-28)
 

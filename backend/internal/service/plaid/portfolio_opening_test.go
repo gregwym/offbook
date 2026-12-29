@@ -492,11 +492,11 @@ func runPortfolioOpeningLateActivityCases(t *testing.T) {
 			"date": date, "quantity": qty, "amount": amount, "price": 10, "fees": 0, "name": "Late buy", "iso_currency_code": "USD",
 		}
 	}
-	assertExtended := func(t *testing.T, l lateFixture, wantStock, wantCash, wantDay string) {
+	assertExtendedOn := func(t *testing.T, l lateFixture, wantStock, wantCash, stockDay, cashDay string) {
 		t.Helper()
 		openings := openingRows(t, l.f.db, l.account.ID)
-		requireOpening(t, openings, l.stock, wantDay, wantStock)
-		requireOpening(t, openings, l.cash, wantDay, wantCash)
+		requireOpening(t, openings, l.stock, stockDay, wantStock)
+		requireOpening(t, openings, l.cash, cashDay, wantCash)
 		if openings[l.stock].ID != l.stockOpening || openings[l.cash].ID != l.cashOpening {
 			t.Fatalf("openings were replaced instead of extended: stock %d->%d cash %d->%d",
 				l.stockOpening, openings[l.stock].ID, l.cashOpening, openings[l.cash].ID)
@@ -520,6 +520,10 @@ func runPortfolioOpeningLateActivityCases(t *testing.T) {
 		if view.Balance.String() != "200" {
 			t.Fatalf("current valuation = %s, want unchanged 200", view.Balance)
 		}
+	}
+	assertExtended := func(t *testing.T, l lateFixture, wantStock, wantCash, wantDay string) {
+		t.Helper()
+		assertExtendedOn(t, l, wantStock, wantCash, wantDay, wantDay)
 	}
 
 	t.Run("morning and evening reports absorb the covered late buy once", func(t *testing.T) {
@@ -560,6 +564,37 @@ func runPortfolioOpeningLateActivityCases(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("a late sale of a security that is no longer held lowers the cash opening", func(t *testing.T) {
+		now := time.Date(2026, 12, 14, 4, 0, 0, 0, time.UTC)
+		l := build(t, now, "2026-12-13", 100)
+		goneSec, goneSym := l.f.prefix+"-gone", l.f.prefix+"-G"
+		l.f.mu.Lock()
+		l.f.securities = append(l.f.securities, portfolioSecurity(goneSec, goneSym, "equity"))
+		l.f.mu.Unlock()
+		sale := func(date string, qty, amount int) map[string]any {
+			return map[string]any{
+				"investment_transaction_id": l.f.prefix + "-sell-" + date, "account_id": l.f.accountID, "security_id": goneSec,
+				"type": "sell", "subtype": "sell", "date": date, "quantity": -qty, "amount": -amount, "price": 10, "fees": 0,
+				"name": "Late sale", "iso_currency_code": "USD",
+			}
+		}
+		l.f.setTransactions(sale("2026-12-01", 3, 30), buy(l, "2026-12-02", 2, 20))
+		for range 2 { // the second sync changes nothing
+			if err := l.f.sync(now); err != nil {
+				t.Fatal(err)
+			}
+			assertExtendedOn(t, l, "8", "90", "2026-12-02", "2026-12-01")
+			gone := assetID(t, l.f.db, goneSym)
+			requireOpening(t, openingRows(t, l.f.db, l.account.ID), gone, "2026-12-01", "3")
+		}
+		// History that arrives after that still finds the opening intact.
+		l.f.setTransactions(sale("2026-12-01", 3, 30), buy(l, "2026-12-02", 2, 20), buy(l, "2026-11-20", 1, 10), sale("2026-11-10", 4, 40))
+		if err := l.f.sync(now); err != nil {
+			t.Fatal(err)
+		}
+		assertExtendedOn(t, l, "7", "60", "2026-11-20", "2026-11-10")
 	})
 
 	t.Run("cancelled absorbed trade restores report positions and valuation", func(t *testing.T) {

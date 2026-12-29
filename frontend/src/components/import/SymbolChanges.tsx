@@ -1,4 +1,5 @@
 import type { ImportResult, ImportReview, SymbolRename } from '../../types/transaction'
+import { quantityText } from '../../lib/money'
 import { inputClass } from '../fieldStyles'
 
 type Props = {
@@ -28,7 +29,7 @@ export function SymbolChanges({ result, review, busy, revise }: Props) {
         {oversold.map((o) => (
           <div key={o.symbol} className="space-y-1">
             <label htmlFor={`oversold-${o.symbol}`} className="block wrap-anywhere">
-              After this import, <strong className="text-ink">{o.symbol}</strong> is at {o.after}. Did the security change its symbol?
+              After this import, <strong className="text-ink">{o.symbol}</strong> is at {quantityText(o.after)}. Did the security change its symbol?
             </label>
             <select id={`oversold-${o.symbol}`} aria-label={`Why ${o.symbol} is below zero`} className={inputClass} disabled={busy}
               value={o.settled ? o.symbol : ''}

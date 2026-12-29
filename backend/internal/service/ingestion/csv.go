@@ -493,7 +493,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			row.ActivityUnresolved = true
 		}
 		if contracts[record.line] && !row.Date.IsZero() {
-			row.Err = fmt.Sprintf("This is an option or another contract on %s, not %s itself. Offbook cannot import contracts yet", row.Symbol, row.Symbol)
+			row.Err = fmt.Sprintf("This is an option or another contract on %s, not %[1]s itself. Offbook cannot import contracts yet", strings.ToUpper(symbol))
 			row.ActivityUnresolved = false
 		}
 		if row.Err != "" && row.ActivityUnresolved && row.Symbol != "" && !rawAmount.IsZero() && !row.Amount.Equal(rawAmount) {

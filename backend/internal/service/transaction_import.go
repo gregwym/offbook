@@ -41,7 +41,10 @@ type ImportRowResult struct {
 	// recorded, this line included.
 	Together []int `json:"together,omitempty"`
 	// Restored: the matching entry was left out before and counts again.
-	Restored bool             `json:"restored,omitempty"`
+	Restored bool `json:"restored,omitempty"`
+	// Listed is how many units the line of the file has when the ledger has
+	// some of them already. Amount and Cash are then what is added.
+	Listed   *decimal.Decimal `json:"listed,omitempty"`
 	Symbol   string           `json:"symbol,omitempty"`
 	Activity string           `json:"activity,omitempty"`
 	Cash     *decimal.Decimal `json:"cash,omitempty"`
@@ -997,6 +1000,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 			r.InsertedCount += len(entries)
 			e.Outcome = model.SourceBooked
 			e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
+			if len(e.TotalOf) > 0 {
+				e.TotalOf = append([]int64{t.ID}, e.TotalOf...)
+			}
 			for _, entry := range entries {
 				touched[entry.AssetID] = true
 				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
@@ -1024,7 +1030,7 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				r.PositionsReconciled++
 			}
 		default:
-			e.Outcome, e.Reason = model.SourceReview, model.SourceOverlap
+			e.Outcome, e.Reason, e.TotalOf = model.SourceReview, model.SourceOverlap, nil
 			if l.result.Conflict {
 				e.Reason = model.SourceConflict
 			}
