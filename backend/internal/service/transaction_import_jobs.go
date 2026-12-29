@@ -24,7 +24,8 @@ var (
 )
 
 // ImportJobView is what the modal polls and resumes. Processing has no preview.
-// Extracted has one, or else the columns that the owner has to choose first.
+// Extracted has one, or else the columns that the owner has to choose first. A
+// list says that a preview waits, without the preview.
 type ImportJobView struct {
 	ID            int64                        `json:"id"`
 	AccountID     int64                        `json:"account_id,omitempty"`
@@ -109,7 +110,7 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 			v.Statement = &meta
 		}
 	}
-	if includePreview && job.Status == "extracted" && job.AccountID != nil && len(job.Extraction) > 0 {
+	if job.Status == "extracted" && job.AccountID != nil && len(job.Extraction) > 0 {
 		src, err := stagedCSV(job)
 		if err != nil {
 			return nil, err
@@ -117,6 +118,9 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 		if src != nil && src.Open != nil {
 			v.Phase = "columns"
 			v.Columns = &OpenColumns{UnmappableError: src.Open, AskedAI: job.DispatchState != "not_sent", AIFailure: src.AIFailure}
+			return v, nil
+		}
+		if !includePreview {
 			return v, nil
 		}
 		o, err := s.open(ctx, job, nil)
@@ -296,6 +300,9 @@ func (s *TransactionService) shownJob(ctx context.Context, userID, jobID int64) 
 	return job, err
 }
 
+// ListActiveImportJobs returns what is being read and what waits for the owner.
+// It leaves the previews out: each one is worked out against the whole ledger,
+// and GetImportJob has the one that the owner opens.
 func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, accountID int64) ([]ImportJobView, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
@@ -309,7 +316,7 @@ func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, a
 	}
 	out := make([]ImportJobView, 0, len(jobs))
 	for i := range jobs {
-		v, err := s.jobView(ctx, userID, &jobs[i], true)
+		v, err := s.jobView(ctx, userID, &jobs[i], false)
 		if err != nil {
 			return nil, err
 		}

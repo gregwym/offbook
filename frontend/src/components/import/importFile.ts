@@ -9,8 +9,12 @@ export const PHASE_LABEL: Record<ExtractionPhase, string> = {
 }
 
 export function jobPhase(job: ImportJob): ExtractionPhase {
-  return job.phase === 'checking' ? 'checking' : 'reading'
+  return job.phase === 'checking' || isUnopened(job) ? 'checking' : 'reading'
 }
+
+// isUnopened is a job from a list, which says that a preview waits and leaves
+// the preview itself out.
+export const isUnopened = (job: ImportJob) => job.status === 'extracted' && !job.preview && !job.columns
 
 // partRead says how far a long file is, once its first part is read.
 export function partRead(job: ImportJob | null): string | null {

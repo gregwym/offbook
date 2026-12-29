@@ -32,8 +32,8 @@ export function AccountImports({ accountID, version, onOpen }: {
     return () => { live = false }
   }, [accountID, version, attempt])
 
-  // Only the readings that run are asked again. The list is read once more when
-  // one of them ends.
+  // Only the readings that run are asked again, and each answer goes straight
+  // into view. One that was imported or put away elsewhere leaves it.
   const reading = jobs.filter((job) => job.status === 'processing').map((job) => job.id).join()
   useEffect(() => {
     if (!reading) return
@@ -43,11 +43,9 @@ export function AccountImports({ accountID, version, onOpen }: {
       try {
         const next = await Promise.all(reading.split(',').map((id) => getImportJob(Number(id))))
         if (!live) return
-        if (next.some((job) => job.status !== 'processing')) {
-          setAttempt((n) => n + 1)
-        } else {
-          setJobs((shown) => shown.map((job) => next.find((n) => n.id === job.id) ?? job))
-        }
+        setJobs((shown) => shown
+          .map((job) => next.find((n) => n.id === job.id) ?? job)
+          .filter((job) => job.status !== 'completed' && !job.discarded_at))
       } catch { /* The next one can still get through. */ }
       if (live) timer = window.setTimeout(() => void tick(), POLL_MS)
     }

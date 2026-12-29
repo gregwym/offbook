@@ -709,14 +709,17 @@ describe('ImportTransactionsModal import history (#376)', () => {
     server.use(
       http.get(`${API}/imports`, () => HttpResponse.json({
         data: [], total: 0,
-        active: [aiJob(preview, 31)],
+        active: [{ ...aiJob(preview, 31), preview: undefined }],
       })),
+      http.get(`${API}/imports/31`, () => HttpResponse.json({ data: aiJob(preview, 31) })),
       http.post(`${API}/imports/31/discard`, () => HttpResponse.json({
         data: { id: 31, status: 'failed', phase: 'discarded', source: 'pdf', dispatch_state: 'received', rows_total: 1, error_code: 'discarded', error_message: 'Preview discarded by the user.', created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z' },
       })),
     )
     renderModal()
     fireEvent.click(await screen.findByRole('button', { name: 'Resume preview' }))
+    // The list says that it waits; the preview itself is asked for now.
+    expect(await screen.findByText(/^Checking “/)).toBeVisible()
     expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Discard preview' }))
     expect(await screen.findByText('Preview discarded. Nothing was posted to your ledger.')).toBeVisible()

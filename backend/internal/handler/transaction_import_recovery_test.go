@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -297,6 +298,18 @@ func TestStatementConsentAndRouting_BlockingReceiverSendsOnce(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("receiver calls after completion = %d, want 1", calls.Load())
+	}
+	// The list says that a preview waits. Only the job itself carries it.
+	view := func(path string) string {
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Body.String()
+	}
+	if list := view(fmt.Sprintf("/api/v1/imports?account_id=%d", env.accountID)); !strings.Contains(list, `"phase":"preview"`) || strings.Contains(list, `"preview":{`) {
+		t.Fatalf("list of a waiting preview = %s", list)
+	}
+	if one := view(fmt.Sprintf("/api/v1/imports/%d", jobID)); !strings.Contains(one, `"preview":{`) {
+		t.Fatalf("waiting job = %s", one)
 	}
 
 	// Simultaneous first requests for a new file: exactly one creates the job

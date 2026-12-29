@@ -30,7 +30,7 @@ import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
 import { SymbolChanges } from './import/SymbolChanges'
-import { PHASE_LABEL, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, jobPhase, openColumnsMessage, sendErrMsg } from './import/importFile'
+import { PHASE_LABEL, errMsg, fileMode, importErrMsg, isUnopened, isUnread, jobFailureMessage, jobPhase, openColumnsMessage, sendErrMsg } from './import/importFile'
 import { openDecisions } from './import/decisions'
 import { signTotals } from './import/signTotals'
 import { Field } from './Field'
@@ -287,9 +287,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     }
   }
 
-  // Poll only while this dialog is open and the job is processing; reading its
-  // state never sends the document again.
-  const pollingID = job?.status === 'processing' ? job.id : null
+  // Ask for the job while it is being read, or once for a preview that a list
+  // left out, and only while this dialog is open. That never sends the document
+  // again.
+  const pending = !!job && (job.status === 'processing' || isUnopened(job))
+  const pollingID = pending ? job.id : null
   useEffect(() => {
     if (pollingID == null) return
     let live = true
@@ -391,8 +393,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   // Offbook keeps the content of a CSV that waits, not of one that failed.
   const canRead = !!file || job?.status === 'extracted'
   const uploading = busy === 'extract'
-  const phase = uploading ? (uploaded ? 'reading' : 'uploading') : job?.status === 'processing' ? jobPhase(job) : null
-  const working = busy !== false || job?.status === 'processing'
+  const phase = uploading ? (uploaded ? 'reading' : 'uploading') : pending ? jobPhase(job) : null
+  const working = busy !== false || pending
   const requestClose = () => {
     if (uploading) return
     runSeq.current++
@@ -640,7 +642,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         {outcome ? <button type="button" onClick={onClose} className={PRIMARY}>Done</button> : (
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={requestClose} disabled={uploading} className="btn">
-              {preview || job?.status === 'processing' ? 'Close' : 'Cancel'}
+              {preview || pending ? 'Close' : 'Cancel'}
             </button>
             {(preview || headers) && job && (
               <button
