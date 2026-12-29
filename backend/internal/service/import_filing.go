@@ -66,9 +66,9 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 		if model.IsLiabilityAccountType(a.AccountType) && l.row.Symbol == "" && l.row.Amount.IsPositive() {
 			if a.AccountType == "loan" {
 				// Money in on a loan reduces the principal owed and is never
-				// income. A mortgage principal files under Rent/Mortgage next
-				// to the bank payment; another loan stays Transfer. The owner's
-				// rule and earlier choice for this account come first.
+				// income. It files next to the bank payment of the same loan
+				// kind. The owner's rule and earlier choice for this account
+				// come first.
 				fileLoanPrincipal(filer, &l.tx, loanBank, ownerLoanCategory, nil)
 				continue
 			}
