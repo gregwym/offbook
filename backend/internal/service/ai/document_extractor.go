@@ -188,6 +188,32 @@ type documentSummary struct {
 	CreditCount count  `json:"credit_count"`
 }
 
+type documentLoan struct {
+	Rate                 string                `json:"rate"`
+	RateType             string                `json:"rate_type"`
+	RateChangesOn        string                `json:"rate_changes_on"`
+	PrincipalAndInterest string                `json:"principal_and_interest"`
+	Escrow               string                `json:"escrow"`
+	EffectiveOn          string                `json:"effective_on"`
+	MaturesOn            string                `json:"matures_on"`
+	InterestOnlyUntil    string                `json:"interest_only_until"`
+	OpenedOn             string                `json:"opened_on"`
+	OriginalAmount       string                `json:"original_amount"`
+	CreditLimit          string                `json:"credit_limit"`
+	EscrowBalance        string                `json:"escrow_balance"`
+	Payments             []documentLoanPayment `json:"payments"`
+}
+
+type documentLoanPayment struct {
+	Date      string `json:"date"`
+	Total     string `json:"total"`
+	Principal string `json:"principal"`
+	Interest  string `json:"interest"`
+	Escrow    string `json:"escrow"`
+	Fees      string `json:"fees"`
+	Unapplied string `json:"unapplied"`
+}
+
 type documentCreditCard struct {
 	StatementBalance string `json:"statement_balance"`
 	MinimumPayment   string `json:"minimum_payment"`
@@ -204,6 +230,7 @@ type documentExtraction struct {
 	Summary    documentSummary              `json:"summary"`
 	Balances   []ingestion.StatementBalance `json:"balances"`
 	CreditCard *documentCreditCard          `json:"credit_card"`
+	Loan       *documentLoan                `json:"loan"`
 	DocTotals  []string                     `json:"doc_totals"`
 	Notes      string                       `json:"notes"`
 	// Positions, ClosingBalance and StatementDate are the #375 additions

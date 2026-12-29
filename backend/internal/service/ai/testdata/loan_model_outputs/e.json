@@ -1,0 +1,122 @@
+{
+ "statement": {
+  "institution": "Harborline Mortgage Services",
+  "account_type": "loan",
+  "account_last4": "",
+  "currency": "USD",
+  "period_start": "2030-08-19",
+  "period_end": "2030-09-18",
+  "closing_date": "2030-09-18",
+  "institution_address": "",
+  "holder_names": [],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "transactions",
+   "rows_count": 1,
+   "complete": true,
+   "note": "Single mortgage loan statement. Only the $2,500 principal curtailment changes principal; the $5,616.69 payment had $0.00 principal and the $150.00 partial payment was placed in suspense."
+  }
+ ],
+ "rows": [
+  {
+   "date": "2030-09-09",
+   "posted_date": "",
+   "amount": "2500.00",
+   "description": "Principal curtailment",
+   "confidence": 0.99,
+   "page": 1,
+   "source_text": "09/09 Principal curtailment 2,500.00 2,500.00 0.00 0.00 0.00",
+   "source_locator": "p1:activity table row 2",
+   "memo_lines": [],
+   "balance_after": "",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  }
+ ],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "",
+  "closing": "-897500.00",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "closing",
+   "amount": "-897500.00",
+   "date": "2030-09-18",
+   "page": 1,
+   "source_text": "Unpaid principal $897,500.00",
+   "source_locator": "p1:unpaid principal line"
+  }
+ ],
+ "credit_card": {
+  "statement_balance": "",
+  "minimum_payment": "",
+  "due_date": ""
+ },
+ "loan": {
+  "rate": "5.875",
+  "rate_type": "variable",
+  "rate_changes_on": "2033-10-01",
+  "principal_and_interest": "4394.01",
+  "escrow": "1210.44",
+  "effective_on": "2030-10-01",
+  "matures_on": "2056-10-01",
+  "interest_only_until": "2033-10-01",
+  "opened_on": "2026-10-01",
+  "original_amount": "900000.00",
+  "credit_limit": "",
+  "escrow_balance": "",
+  "payments": [
+   {
+    "date": "2030-09-01",
+    "total": "5616.69",
+    "principal": "0.00",
+    "interest": "4406.25",
+    "escrow": "1210.44",
+    "fees": "",
+    "unapplied": "0.00"
+   },
+   {
+    "date": "2030-09-09",
+    "total": "2500.00",
+    "principal": "2500.00",
+    "interest": "0.00",
+    "escrow": "0.00",
+    "fees": "",
+    "unapplied": "0.00"
+   },
+   {
+    "date": "2030-09-15",
+    "total": "150.00",
+    "principal": "0.00",
+    "interest": "0.00",
+    "escrow": "0.00",
+    "fees": "",
+    "unapplied": "150.00"
+   }
+  ]
+ },
+ "doc_totals": [
+  "5604.45",
+  "5616.69",
+  "2500.00",
+  "150.00",
+  "39656.25",
+  "10893.96"
+ ],
+ "positions": [],
+ "closing_balance": "-897500.00",
+ "statement_date": "2030-09-18",
+ "notes": "Single mortgage loan; no account suffix is printed. The $5,616.69 payment had no principal component and the $150.00 partial payment was held in suspense, so neither creates a principal-changing row. No opening principal balance for this statement period is printed."
+}

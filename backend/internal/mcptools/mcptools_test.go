@@ -237,8 +237,9 @@ func TestEveryView(t *testing.T) {
 	entry := w.entry(h.theirs, "ferry", "-3", today())
 
 	account, bank := obj{"account_id": h.theirs.ID}, obj{"item_id": item.PlaidItemID}
+	loan := w.account(h.member, "member-loan-account", "loan")
 	inputs := map[string]obj{
-		"account": account, "balance_at": {"account_id": h.theirs.ID, "on": today().AddDate(0, 0, -1).Format(time.DateOnly)},
+		"account": account, "loan": {"account_id": loan.ID}, "balance_at": {"account_id": h.theirs.ID, "on": today().AddDate(0, 0, -1).Format(time.DateOnly)},
 		"prices": {"asset_id": w.usd}, "transaction": {"transaction_id": entry.ID}, "reconciliation": account,
 		"category_usage": {"category_id": 1}, "budgets.limits": {"budget_id": ids[0]},
 		"savings_goals.contributions": {"goal_id": ids[1]},

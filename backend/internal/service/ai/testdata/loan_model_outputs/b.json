@@ -1,0 +1,123 @@
+{
+ "statement": {
+  "institution": "SAMPLE MORTGAGE SERVICING",
+  "account_type": "loan",
+  "account_last4": "1357",
+  "currency": "USD",
+  "period_start": "",
+  "period_end": "2030-12-16",
+  "closing_date": "2030-12-16",
+  "institution_address": "",
+  "holder_names": [],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "transactions",
+   "rows_count": 2,
+   "complete": true,
+   "note": "Loan activity page. Only principal-changing items are listed as rows; escrow-only county tax payment and non-principal payment components are excluded."
+  }
+ ],
+ "rows": [
+  {
+   "date": "2030-12-01",
+   "posted_date": "",
+   "amount": "498.65",
+   "description": "Payment",
+   "confidence": 0.99,
+   "page": 1,
+   "source_text": "12/01/30 Payment 4,021.90 498.65 2,617.64 905.61 0.00",
+   "source_locator": "p1:activity table line 1",
+   "memo_lines": [],
+   "balance_after": "",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  },
+  {
+   "date": "2030-12-08",
+   "posted_date": "",
+   "amount": "1000.00",
+   "description": "Extra principal",
+   "confidence": 0.99,
+   "page": 1,
+   "source_text": "12/08/30 Extra principal 1,000.00 1,000.00 0.00 0.00 0.00",
+   "source_locator": "p1:activity table line 2",
+   "memo_lines": [],
+   "balance_after": "",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  }
+ ],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "",
+  "closing": "-512340.18",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "closing",
+   "amount": "-512340.18",
+   "date": "2030-12-16",
+   "page": 1,
+   "source_text": "Unpaid principal balance* $512,340.18",
+   "source_locator": "p1:loan at a glance line 1"
+  }
+ ],
+ "loan": {
+  "rate": "6.125",
+  "rate_type": "",
+  "rate_changes_on": "",
+  "principal_and_interest": "",
+  "escrow": "",
+  "effective_on": "2031-01-01",
+  "matures_on": "2054-11-01",
+  "interest_only_until": "",
+  "opened_on": "",
+  "original_amount": "",
+  "credit_limit": "",
+  "escrow_balance": "4102.55",
+  "payments": [
+   {
+    "date": "2030-12-01",
+    "total": "4021.90",
+    "principal": "498.65",
+    "interest": "2617.64",
+    "escrow": "905.61",
+    "fees": "",
+    "unapplied": ""
+   },
+   {
+    "date": "2030-12-08",
+    "total": "1000.00",
+    "principal": "1000.00",
+    "interest": "0.00",
+    "escrow": "0.00",
+    "fees": "",
+    "unapplied": ""
+   }
+  ]
+ },
+ "doc_totals": [
+  "4021.90",
+  "1000.00",
+  "-3650.00"
+ ],
+ "positions": [],
+ "closing_balance": "-512340.18",
+ "statement_date": "2030-12-16",
+ "notes": "Unpaid principal balance is reported as the loan account closing balance and is negative because it is owed. The county tax payment is an escrow disbursement and does not change principal, so it is not a transaction row."
+}

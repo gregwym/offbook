@@ -1,0 +1,80 @@
+{
+ "statement": {
+  "institution": "Example Student Loan Servicing",
+  "account_type": "loan",
+  "account_last4": "5512",
+  "currency": "USD",
+  "period_start": "",
+  "period_end": "2030-08-31",
+  "closing_date": "2030-08-31",
+  "institution_address": "",
+  "holder_names": [],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "summary",
+   "rows_count": 0,
+   "complete": true,
+   "note": "Single-page student loan summary. The payment received is printed without a principal/interest allocation, so no principal-change transaction row is listed."
+  }
+ ],
+ "rows": [],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "",
+  "closing": "-18420.77",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "closing",
+   "amount": "-18420.77",
+   "date": "2030-08-31",
+   "page": 1,
+   "source_text": "Current principal balance $18,420.77",
+   "source_locator": "p1:line 4"
+  }
+ ],
+ "credit_card": {
+  "statement_balance": "",
+  "minimum_payment": "",
+  "due_date": ""
+ },
+ "loan": {
+  "rate": "",
+  "rate_type": "",
+  "rate_changes_on": "",
+  "principal_and_interest": "240.00",
+  "escrow": "",
+  "effective_on": "2030-09-12",
+  "matures_on": "",
+  "interest_only_until": "",
+  "opened_on": "",
+  "original_amount": "",
+  "credit_limit": "",
+  "escrow_balance": "",
+  "payments": [
+   {
+    "date": "2030-08-12",
+    "total": "240.00",
+    "principal": "",
+    "interest": "",
+    "escrow": "",
+    "fees": "",
+    "unapplied": ""
+   }
+  ]
+ },
+ "doc_totals": [
+  "-18420.77"
+ ],
+ "positions": [],
+ "closing_balance": "-18420.77",
+ "statement_date": "2030-08-31",
+ "notes": "Single student loan account ending 5512. No opening principal balance or payment allocation to principal is printed, so no principal transaction row is listed. The $240.00 payment received is recorded under loan.payments without a breakdown."
+}

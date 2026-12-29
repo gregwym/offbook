@@ -1,0 +1,85 @@
+{
+ "statement": {
+  "institution": "Example Home Loans",
+  "account_type": "loan",
+  "account_last4": "4821",
+  "currency": "USD",
+  "period_start": "2031-02-17",
+  "period_end": "2031-03-16",
+  "closing_date": "2031-03-16",
+  "institution_address": "",
+  "holder_names": [
+   "Jordan Sample"
+  ],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "transactions",
+   "rows_count": 0,
+   "complete": true,
+   "note": "Includes account information, explanation of amount due, transaction activity, and past-payment breakdown. No principal-changing transaction row is printed for this period: the 3/05 payment is shown only as a lump sum without its principal portion, and the late fee was not added to principal."
+  }
+ ],
+ "rows": [],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "",
+  "closing": "",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "closing",
+   "amount": "-264776.43",
+   "date": "2031-03-16",
+   "page": 1,
+   "source_text": "Outstanding Principal $264,776.43",
+   "source_locator": "p1:Account Information"
+  }
+ ],
+ "credit_card": {
+  "statement_balance": "",
+  "minimum_payment": "",
+  "due_date": ""
+ },
+ "loan": {
+  "rate": "4.75",
+  "rate_type": "variable",
+  "rate_changes_on": "2031-10-01",
+  "principal_and_interest": "1434.53",
+  "escrow": "235.18",
+  "effective_on": "2031-04-01",
+  "matures_on": "",
+  "interest_only_until": "",
+  "opened_on": "",
+  "original_amount": "",
+  "credit_limit": "",
+  "escrow_balance": "1870.22",
+  "payments": [
+   {
+    "date": "2031-03-05",
+    "total": "1669.71",
+    "principal": "",
+    "interest": "",
+    "escrow": "",
+    "fees": "",
+    "unapplied": ""
+   }
+  ]
+ },
+ "doc_totals": [
+  "420.00",
+  "2089.71",
+  "1669.71",
+  "5009.13"
+ ],
+ "positions": [],
+ "closing_balance": "-264776.43",
+ "statement_date": "2031-03-16",
+ "notes": "Loan principal is reported as outstanding principal and represented as a negative balance. The 3/05/2031 payment is listed without a principal/interest/escrow breakdown for that payment; the 'Paid Last Month' breakdown corresponds to a prior payment and was not applied to this payment. The 3/01/2031 late fee did not change principal and is therefore not listed as a row."
+}

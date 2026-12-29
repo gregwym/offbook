@@ -93,6 +93,14 @@ func (src Sources) ledgerViews() []View {
 		}),
 		view("balance_at", "What an account held and was worth at the end of a past day, worked out from the ledger and saved prices. A null balance means there is no history that far back.",
 			src.balanceAt),
+		view("loan", "One loan account: its effective terms, term history, payment breakdowns, remaining principal, past balance curve and projected payoff, remaining interest and schedule. Nothing here is saved except the term and payment rows.",
+			func(ctx context.Context, userID int64, in accountID) (Result, error) {
+				if src.Loans == nil {
+					return Result{}, errors.New("loans are not available")
+				}
+				out, err := src.Loans.View(ctx, userID, int64(in.AccountID))
+				return Result{Data: out}, err
+			}),
 		view("positions", "Your holdings with quantity, cost basis and today's value in your primary currency.", src.positions),
 		view("prices", "Saved prices of one asset.", src.prices),
 		view("transactions", "Ledger entries, newest first: bank entries, trades, openings and adjustments, with splits, tags, notes and links to their source.",

@@ -33,6 +33,8 @@ func seedTestUser(t testing.TB, g *gorm.DB) int64 {
 	t.Cleanup(func() {
 		// Cascade scrub: child rows first, then the user. None of these
 		// tables have ON DELETE CASCADE, so order matters.
+		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.LoanPayment{})
+		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.LoanTerm{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Transaction{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Position{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Budget{})

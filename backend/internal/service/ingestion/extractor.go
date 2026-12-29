@@ -118,6 +118,38 @@ type Extraction struct {
 	// Statement carries non-ledger metadata and source checks for the preview
 	// (#960). It never writes account profile fields.
 	Statement *StatementMetadata `json:"statement,omitempty"`
+	// Loan carries the terms and payment breakdowns printed on a loan or line
+	// of credit statement (#1242). Nil for other statements.
+	Loan *LoanDetails `json:"loan,omitempty"`
+}
+
+// LoanDetails is what a loan statement prints about its terms and payments.
+// Nil fields were not printed or could not be read and stay unknown.
+type LoanDetails struct {
+	EffectiveOn          *time.Time       `json:"effective_on,omitempty"`
+	Rate                 *decimal.Decimal `json:"rate,omitempty"`
+	RateType             string           `json:"rate_type,omitempty"`
+	RateChangesOn        *time.Time       `json:"rate_changes_on,omitempty"`
+	PrincipalAndInterest *decimal.Decimal `json:"principal_and_interest,omitempty"`
+	Escrow               *decimal.Decimal `json:"escrow,omitempty"`
+	MaturesOn            *time.Time       `json:"matures_on,omitempty"`
+	InterestOnlyUntil    *time.Time       `json:"interest_only_until,omitempty"`
+	OpenedOn             *time.Time       `json:"opened_on,omitempty"`
+	OriginalAmount       *decimal.Decimal `json:"original_amount,omitempty"`
+	CreditLimit          *decimal.Decimal `json:"credit_limit,omitempty"`
+	EscrowBalance        *decimal.Decimal `json:"escrow_balance,omitempty"`
+	Payments             []LoanPayment    `json:"payments,omitempty"`
+}
+
+// LoanPayment is one payment and the parts the statement says it paid.
+type LoanPayment struct {
+	Date      time.Time        `json:"date"`
+	Total     *decimal.Decimal `json:"total,omitempty"`
+	Principal *decimal.Decimal `json:"principal,omitempty"`
+	Interest  *decimal.Decimal `json:"interest,omitempty"`
+	Escrow    *decimal.Decimal `json:"escrow,omitempty"`
+	Fees      *decimal.Decimal `json:"fees,omitempty"`
+	Unapplied *decimal.Decimal `json:"unapplied,omitempty"`
 }
 
 // CSVSource is a CSV and what is known about it apart from its values.

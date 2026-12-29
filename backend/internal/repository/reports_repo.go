@@ -112,15 +112,16 @@ type ReportSelection struct {
 // ReportTxnRow is one original transaction of a detail page, with the sum of
 // the matched lines' amounts in the selected direction.
 type ReportTxnRow struct {
-	TransactionID int64
-	Date          time.Time
-	Merchant      string
-	AccountID     int64
-	AccountName   string
-	Amount        decimal.Decimal
-	Categories    model.Tags
-	Refund        bool
-	Split         bool
+	TransactionID      int64
+	Date               time.Time
+	Merchant           string
+	AccountID          int64
+	AccountName        string
+	Amount             decimal.Decimal
+	Categories         model.Tags
+	Refund             bool
+	PrincipalRepayment bool
+	Split              bool
 }
 
 // ReportMissingRow is one original currency of the lines left out of converted
@@ -340,6 +341,7 @@ func (r *DashboardRepository) ReportTransactions(ctx context.Context, book Book,
 			COALESCE(a.name, 'Unknown') AS account_name,
 			SUM(` + amountExpr + `) AS amount,
 			BOOL_AND(t.is_refund) AS refund,
+			BOOL_OR(t.amount > 0 AND a.account_type = 'loan') AS principal_repayment,
 			(SELECT COUNT(*) FROM spend_lines sl WHERE sl.id = t.id) > 1 AS split,
 			ARRAY_AGG(DISTINCT COALESCE(c.name, 'Uncategorized')) AS categories`).
 		Group("t.id, t.transaction_date, t.merchant, t.account_id, a.name").

@@ -75,6 +75,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		WithBalanceObservationRepo(balanceObservationRepo).
 		WithReconciliation(reconciliationSvc)
 	accountHandler := handler.NewAccountHandler(accountSvc)
+	loanSvc := service.NewLoanService(gormDB, accountRepo)
 
 	categoryRepo := repository.NewCategoryRepository(gormDB)
 	ruleRepo := repository.NewCategorizationRuleRepository(gormDB)
@@ -161,6 +162,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Conversations: repository.NewConversationRepository(gormDB),
 			Plaid: plaidSvc, Originals: plaidSourceSvc, Prices: pricesSvc, Valuation: valuationSvc,
 			Users: userRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Reports: dashboardRepo,
+			Loans: loanSvc,
 		}),
 	})
 	v1 := r.Group("/api/v1")
@@ -176,6 +178,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		authHandler.RegisterAuthenticated(secured)
 		handler.NewMCPKeyHandler(mcpKeys).Register(secured)
 		accountHandler.Register(secured)
+		handler.NewLoanHandler(loanSvc).Register(secured)
 		reconciliationHandler.Register(secured)
 		transactionHandler.Register(secured)
 		tradeHandler.Register(secured)

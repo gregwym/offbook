@@ -9,6 +9,7 @@ import { AccountHoldings } from '../components/AccountHoldings'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
 import { AccountImports } from '../components/accounts/AccountImports'
+import { LoanPanel } from '../components/loans/LoanPanel'
 import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
 import { AmountDisplay } from '../components/AmountDisplay'
@@ -219,6 +220,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           <NavLink to={accountReconciliationHref(account.id)} state={tab(accountReconciliationHref(account.id))}>Reconciliation</NavLink>
         </nav>
       </section>
+      {view.kind === 'transactions' && account.account_type === 'loan' && <LoanPanel account={account} version={version} />}
       {view.kind === 'transactions' && <TransactionsPage scope={{ account, version, refreshAccount }} />}
       {view.kind === 'holdings' && <AccountHoldings account={account} refreshAccount={refreshAccount} />}
       {view.kind === 'reconciliation' && <ReconciliationPage key={version} account={account} refreshAccount={refreshAccount} />}

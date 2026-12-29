@@ -50,6 +50,7 @@ type Sources struct {
 	Originals     *plaid.SourceService
 	Prices        *prices.Service
 	Valuation     *valuation.Service
+	Loans         *service.LoanService
 
 	Users        repository.UserRepository
 	Assets       repository.AssetRepository

@@ -78,6 +78,8 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	if bal, at, ok := ingestion.ParseClosingBalance(parsed.ClosingBalance, parsed.StatementDate); ok {
 		ext.ClosingBalance, ext.ClosingBalanceAt = &bal, &at
 	}
+	var loanNotes []string
+	ext.Loan, loanNotes = readLoan(parsed.Loan)
 
 	track := doc.PDF != nil || method != "" || len(parsed.Pages) > 0 || len(parsed.Balances) > 0 ||
 		parsed.Statement.Institution != "" || parsed.Statement.AccountLastFour != "" || parsed.Summary.Closing != ""
@@ -116,6 +118,9 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		TargetHost:       doc.TargetHost,
 		Model:            doc.Model,
 		Effort:           doc.Effort,
+	}
+	for _, note := range loanNotes {
+		meta.Issues = append(meta.Issues, ingestion.StatementIssue{Code: "loan_unreadable", Message: note})
 	}
 	if parsed.CreditCard != nil {
 		meta.CreditCard = &ingestion.CreditCardMetadata{
@@ -253,6 +258,76 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
+}
+
+// readLoan parses printed loan terms and payment breakdowns. Nothing is worked
+// out here: a value that is absent or unreadable stays nil and is mentioned in
+// the preview notes.
+func readLoan(raw *documentLoan) (*ingestion.LoanDetails, []string) {
+	if raw == nil {
+		return nil, nil
+	}
+	var notes []string
+	out := &ingestion.LoanDetails{
+		RateType: strings.ToLower(strings.TrimSpace(raw.RateType)),
+	}
+	if out.RateType != "fixed" && out.RateType != "variable" {
+		out.RateType = ""
+	}
+	date := func(name, printed string) *time.Time {
+		text := strings.TrimSpace(printed)
+		if text == "" {
+			return nil
+		}
+		for _, layout := range []string{"2006-01-02", "2006-01", "01/02/2006", "1/2/2006", "01/02/06", "1/2/06"} {
+			if t, err := time.Parse(layout, text); err == nil {
+				return &t
+			}
+		}
+		notes = append(notes, fmt.Sprintf("The loan's %s %q could not be read as a date.", name, text))
+		return nil
+	}
+	amount := func(name, printed string) *decimal.Decimal {
+		text := strings.TrimSpace(printed)
+		if text == "" {
+			return nil
+		}
+		clean := strings.NewReplacer("$", "", ",", "", " ", "", "%", "", "+", "").Replace(text)
+		neg := strings.HasPrefix(clean, "(") && strings.HasSuffix(clean, ")")
+		clean = strings.Trim(clean, "()")
+		d, err := decimal.NewFromString(clean)
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("The loan's %s %q could not be read as an amount.", name, text))
+			return nil
+		}
+		if neg {
+			d = d.Neg()
+		}
+		return &d
+	}
+	out.EffectiveOn = date("payment due date", raw.EffectiveOn)
+	out.Rate = amount("interest rate", raw.Rate)
+	out.RateChangesOn = date("rate change date", raw.RateChangesOn)
+	out.PrincipalAndInterest = amount("monthly principal and interest", raw.PrincipalAndInterest)
+	out.Escrow = amount("escrow", raw.Escrow)
+	out.MaturesOn = date("maturity date", raw.MaturesOn)
+	out.InterestOnlyUntil = date("interest-only end date", raw.InterestOnlyUntil)
+	out.OpenedOn = date("loan date", raw.OpenedOn)
+	out.OriginalAmount = amount("original amount", raw.OriginalAmount)
+	out.CreditLimit = amount("credit limit", raw.CreditLimit)
+	out.EscrowBalance = amount("escrow balance", raw.EscrowBalance)
+	for i, p := range raw.Payments {
+		day := date(fmt.Sprintf("payment %d date", i+1), p.Date)
+		if day == nil {
+			continue
+		}
+		out.Payments = append(out.Payments, ingestion.LoanPayment{
+			Date: *day, Total: amount("payment total", p.Total), Principal: amount("payment principal", p.Principal),
+			Interest: amount("payment interest", p.Interest), Escrow: amount("payment escrow", p.Escrow),
+			Fees: amount("payment fees", p.Fees), Unapplied: amount("payment unapplied", p.Unapplied),
+		})
+	}
+	return out, notes
 }
 
 // noMoney reports whether a row has no amount, which a model may write as 0.
