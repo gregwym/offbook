@@ -561,3 +561,60 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 		}
 	})
 }
+
+// A row is named with what its file says it earned, also when the description
+// calls it a transfer. The same description without that word stays a transfer.
+func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
+	w := newWorld(t)
+	file := "Date,Description,Activity,Amount\n" +
+		"2026-06-13,TRANSFER FROM EXAMPLE BANK,Interest,3.00\n" +
+		"2026-06-14,TRANSFER FROM EXAMPLE BANK,Deposit,40.00\n" +
+		"2026-06-15,Example Growth ETF,Dividend,5.00\n" +
+		"2026-06-16,INTEREST PAID,Interest,6.00\n" +
+		"2026-06-17,TRANSFER TO EXAMPLE BANK,Interest,-7.00\n" +
+		"2026-06-18,Example Bank,Interest Income,8.00\n"
+	res, err := worldTxService(w).ImportDocumentWithChoices(context.Background(), w.user, w.account,
+		ingestion.Document{MIME: "text/csv", Data: []byte(file)}, extractCSV(t, file), true, nil)
+	if err != nil || res.InsertedCount != 6 {
+		t.Fatalf("import = %+v, %v", res, err)
+	}
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		names, _, rows := listNames(t, w, w.user, repository.TransactionFilter{Limit: 10})
+		if len(rows) != len(want) {
+			t.Fatalf("%s: %d rows, want %d", when, len(rows), len(want))
+		}
+		for _, row := range rows {
+			if got := names[row.ID]; got != want[row.Amount.String()] {
+				t.Errorf("%s: %s is called %q, want %q", when, row.Amount, got, want[row.Amount.String()])
+			}
+		}
+	}
+	local := map[string]string{
+		"3": "Interest From Example Bank", "40": "Transfer From Example Bank", "5": "Dividend from Example Growth ETF",
+		"6": "Interest Paid", "-7": "Transfer To Example Bank", "8": "Example Bank",
+	}
+	check("before the first pass", local)
+	var asked []string
+	w.model.nameHook = func(_ int, candidates []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+		var out []categorization.NameVerdict
+		for _, c := range candidates {
+			asked = append(asked, c.Description)
+			out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: "AI " + csvmerchant.LocalCSVDisplayName(c.Description)})
+		}
+		return out, nil
+	}
+	w.pass()
+	if len(asked) != 6 {
+		t.Errorf("asked about %q, want the two kinds of one description apart", asked)
+	}
+	for amount, name := range local {
+		local[amount] = "AI " + name
+	}
+	check("named by the model", local)
+	before := len(asked)
+	w.pass()
+	if len(asked) != before {
+		t.Errorf("asked again: %q", asked[before:])
+	}
+}

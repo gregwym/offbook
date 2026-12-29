@@ -270,6 +270,11 @@ func bankTransfer(b repository.BankCategory) bool {
 // a reverse split takes away. A file that says the same is filed the same way.
 var splitCategory = repository.BankCategory{Product: "investment", Kind: "transfer", Subtype: "split"}
 
+// movedCategory is money that a file says went in or out of an investment
+// account. The preview showed that kind and the owner could change it, so the
+// name does not decide again, as it does for a deposit that Plaid reports.
+var movedCategory = repository.BankCategory{Product: "investment", Kind: "cash", Subtype: "contribution"}
+
 // investmentCategory reads the kind an institution gives investment activity
 // other than a trade, in Plaid's words. Income only counts when it arrives.
 // Institutions also report dividends, interest and rewards as a deposit or a

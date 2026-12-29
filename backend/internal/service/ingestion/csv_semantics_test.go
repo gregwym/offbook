@@ -297,3 +297,37 @@ func TestParseCSV_NotesAreNoRows(t *testing.T) {
 		t.Errorf("rows = %+v, notes = %+v, want both lines shown as unread", res.Rows, res.Notes)
 	}
 }
+
+// Money with a word no rule knows can be imported, and is what AI may explain.
+// A known word, an empty mark and a line without an activity are settled here.
+func TestParseCSV_UndecidedMoney(t *testing.T) {
+	csv := "Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-11-13,Example Bank,Interest Income,,,5.25\n" +
+		"2026-11-14,Example fund,Cash Movement,XYZ,,1.75\n" +
+		"2026-11-15,Example Bank,Interest,,,5.25\n" +
+		"2026-11-16,Example Bank,--,,,5.25\n" +
+		"2026-11-17,Example Bank,,,,5.25\n" +
+		"2026-11-18,Example Bank,Account Value,,,99\n" +
+		"2026-11-19,Example fund,Cash Movement,XYZ,2,1.75\n" +
+		"2026-11-20,New account,Reward,,,50\n"
+	res, err := Parse(strings.NewReader(csv), ColumnMapping{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{2: "Interest Income", 3: "Cash Movement"}
+	for _, row := range res.Rows {
+		if word, ok := want[row.Line]; row.Undecided() != ok || ok && row.Stated != word {
+			t.Errorf("line %d undecided = %v (%q), want %v (%q)", row.Line, row.Undecided(), row.Stated, ok, word)
+		}
+	}
+	if bonus := res.Rows[7]; !bonus.Valid() || bonus.Kind() != "reward" || bonus.Symbol != "" || bonus.Amount.String() != "50" {
+		t.Errorf("cash reward = %+v", bonus)
+	}
+	chosen, err := ParseWithActivities(strings.NewReader(csv), ColumnMapping{}, map[int]string{2: "interest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := chosen.Rows[0]; row.Undecided() || row.Kind() != "interest" || row.Amount.String() != "5.25" {
+		t.Errorf("chosen interest = %+v", row)
+	}
+}

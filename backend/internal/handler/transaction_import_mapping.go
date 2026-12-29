@@ -28,7 +28,7 @@ func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, userID, accountID int6
 	if h.globalAI == nil || len(ue.Samples) == 0 || len(ue.Headers) == 0 {
 		return nil, ue
 	}
-	if err := h.svc.CheckImportAccount(c.Request.Context(), userID, accountID); err != nil {
+	if _, err := h.svc.ImportAccount(c.Request.Context(), userID, accountID); err != nil {
 		return nil, err
 	}
 	version := strings.TrimSpace(c.PostForm("config_version"))

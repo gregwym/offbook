@@ -213,6 +213,9 @@ export type ImportRowResult = {
   // This row's activity came from AI explanation and must be carried into
   // re-preview and commit without asking the model again.
   activity_from_ai?: boolean
+  // The file's own word for a line of money that nothing could read as one of
+  // the activities. The line imports as it is.
+  stated_activity?: string
   // Printed signed cash kept while a pending activity row shows asset units in
   // amount, so the preview can show the original values.
   original_amount?: string

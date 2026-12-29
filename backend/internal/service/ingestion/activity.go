@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -59,6 +60,13 @@ func summaryDescription(description string) bool {
 
 // Kind is which of ActivityChoices the row is, or "" when it says none of them.
 func (r ParsedRow) Kind() string { return NormalizeActivityChoice(r.Activity) }
+
+// Undecided reports whether the file gives a line of money a word that is none
+// of ActivityChoices. The line can be imported as it is, but nothing says yet
+// what it was.
+func (r ParsedRow) Undecided() bool {
+	return r.Valid() && r.Symbol == "" && !r.Report() && r.Kind() == "" && strings.ContainsFunc(r.Stated, unicode.IsLetter)
+}
 
 func (r ParsedRow) Report() bool {
 	switch r.Activity {
@@ -170,6 +178,9 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 			if !stated {
 				r.Activity = "" // money whose description starts like a trade
 				return r
+			}
+			if activity == "reward" {
+				return r // a bonus paid in money
 			}
 			r.Err = "Asset and signed units required"
 			r.ActivityUnresolved = true

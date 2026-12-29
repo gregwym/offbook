@@ -94,7 +94,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await signIn(page, user.email, user.password)
       const dialog = await openImport(page, accountName)
       const csv = 'Date,Description,Amount\n2026-12-01,Example Shop,-4.50\n'
-      const sentence = 'If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and trades.'
+      const sentence = 'If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and activities.'
 
       // Before a file is chosen, the generic File hint still names every kind.
       await expect(dialog.getByText(/A CSV can list transactions or holdings/)).toBeVisible()
@@ -186,7 +186,7 @@ test.describe('CSV preview notice and cash totals', () => {
 
       // Local-only path: no outbound request, compact notice kept before mapping.
       const disclosure = dialog.getByRole('region', { name: /column help/i })
-      await expect(disclosure).toContainText('If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and trades.')
+      await expect(disclosure).toContainText('If needed, Preview sends headers and redacted transaction details to QA Synthetic Mock to identify columns and activities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
       await dialog.getByRole('button', { name: 'Map columns locally' }).click()
       await expect(dialog.getByText('Map your columns')).toBeVisible()

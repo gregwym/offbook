@@ -3,7 +3,7 @@ import type { GlobalAISettings, GlobalAIUseCase } from '../../types/aiSettings'
 // CsvColumnHelp gives the short destination/scope notice before the Preview
 // click. Preview is the one consent for this file: local analysis runs first,
 // and only if needed the configured Statement extraction target reads the
-// headings and redacted transaction details (columns and trades), never a PDF
+// headings and redacted transaction details (columns and activities), never a PDF
 // notice or a promise limited to the first two rows. The default view keeps
 // one sentence; the model, host, redaction and consent notes fold open on
 // demand so a narrow screen stays compact.
@@ -36,7 +36,7 @@ export function CsvColumnHelp({ target, settings, loading }: {
     <section aria-label="Column help when columns aren’t recognised" className="note note-info space-y-1.5">
       <p className="font-medium">
         If needed, Preview sends headers and redacted transaction details to{' '}
-        <span>{connection}</span> to identify columns and trades.
+        <span>{connection}</span> to identify columns and activities.
       </p>
       <details className="text-xs">
         <summary className="cursor-pointer select-none font-medium text-accent">Model, host and privacy notes</summary>

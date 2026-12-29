@@ -9,13 +9,25 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
+
+// csvActivityJoin gives a CSV row the activity it was imported as, as a.activity.
+const csvActivityJoin = ` LEFT JOIN LATERAL (
+	SELECT COALESCE(NULLIF(s.original, '')::jsonb->>'activity', '') AS activity FROM source_records s
+	WHERE s.transaction_id = t.id AND s.user_id = t.user_id AND s.source = 'csv' AND s.outcome = 'booked'
+	ORDER BY s.id LIMIT 1) a ON TRUE `
+
+func csvNameText(description, activity string, debit bool) string {
+	return merchant.CSVNameText(description, ingestion.NormalizeActivityChoice(activity), debit)
+}
 
 // CSVDisplayGroup is one distinct CSV template and direction waiting for a
 // readable name. Rows in a group share one model question.
 type CSVDisplayGroup struct {
-	UserID      int64
-	InputKey    string
+	UserID   int64
+	InputKey string
+	// Description is the text to name: merchant.CSVNameText.
 	Description string
 	Debit       bool
 }
@@ -37,19 +49,12 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 		return nil
 	}
 	eligible := make([]int, 0, len(rows))
-	keys := make([]string, 0, len(rows))
 	ids := make([]int64, 0, len(rows))
-	rowKeys := make(map[int]string, len(rows))
 	for i := range rows {
-		t := &rows[i]
-		if !csvDisplayEligible(t) {
-			continue
+		if csvDisplayEligible(&rows[i]) {
+			eligible = append(eligible, i)
+			ids = append(ids, rows[i].ID)
 		}
-		key := merchant.CSVDisplayKey(*t.Description, t.Amount.IsNegative())
-		eligible = append(eligible, i)
-		rowKeys[i] = key
-		ids = append(ids, t.ID)
-		keys = append(keys, key)
 	}
 	if len(eligible) == 0 {
 		return nil
@@ -57,15 +62,27 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	type cacheRow struct {
 		TransactionID int64
 		DisplayName   string
+		Activity      string
 	}
 	var stored []cacheRow
-	if err := db.WithContext(ctx).Raw(`SELECT transaction_id, display_name
-		FROM csv_display_names WHERE user_id = ? AND transaction_id IN ?`, uid, ids).Scan(&stored).Error; err != nil {
+	if err := db.WithContext(ctx).Raw(`SELECT t.id AS transaction_id, d.display_name, a.activity
+		FROM transactions t LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id`+csvActivityJoin+`
+		WHERE t.user_id = ? AND t.id IN ?`, uid, ids).Scan(&stored).Error; err != nil {
 		return err
 	}
 	byTx := make(map[int64]cacheRow, len(stored))
 	for _, c := range stored {
 		byTx[c.TransactionID] = c
+	}
+	keys := make([]string, 0, len(eligible))
+	texts := make(map[int]string, len(eligible))
+	rowKeys := make(map[int]string, len(eligible))
+	for _, i := range eligible {
+		t := &rows[i]
+		debit := t.Amount.IsNegative()
+		texts[i] = csvNameText(*t.Description, byTx[t.ID].Activity, debit)
+		rowKeys[i] = merchant.CSVDisplayKey(texts[i], debit)
+		keys = append(keys, rowKeys[i])
 	}
 	type named struct {
 		InputKey    string
@@ -95,7 +112,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 			name = strings.TrimSpace(byKey[key])
 		}
 		if name == "" {
-			name = merchant.LocalCSVDisplayName(*t.Description)
+			name = merchant.LocalCSVDisplayName(texts[i])
 		}
 		if name != "" {
 			rows[i].CSVDisplayName = &name
@@ -143,6 +160,7 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 			TXID        int64
 			UserID      int64
 			Description string
+			Activity    string
 			Amount      string
 			CacheID     *int64
 			CacheKey    *string
@@ -151,10 +169,10 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 		}
 		var rows []txRow
 		query := `
-			SELECT t.id AS tx_id, t.user_id, t.description, t.amount::text AS amount,
+			SELECT t.id AS tx_id, t.user_id, t.description, a.activity, t.amount::text AS amount,
 			       d.id AS cache_id, d.input_key AS cache_key, d.display_name AS cache_name, d.ai_name AS cache_ai_name
 			FROM transactions t
-			LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id
+			LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id` + csvActivityJoin + `
 			WHERE t.id > ? AND t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
 			  AND t.description IS NOT NULL AND btrim(t.description) <> ''`
 		args := []any{afterID}
@@ -181,8 +199,10 @@ func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingO
 		wanted := make([]desired, 0, len(rows))
 		keys := make([]string, 0, len(rows))
 		for _, r := range rows {
-			key := merchant.CSVDisplayKey(r.Description, strings.HasPrefix(strings.TrimSpace(r.Amount), "-"))
-			wanted = append(wanted, desired{row: r, key: key, input: merchant.CSVDisplayInput(r.Description), local: merchant.LocalCSVDisplayName(r.Description)})
+			debit := strings.HasPrefix(strings.TrimSpace(r.Amount), "-")
+			text := csvNameText(r.Description, r.Activity, debit)
+			key := merchant.CSVDisplayKey(text, debit)
+			wanted = append(wanted, desired{row: r, key: key, input: merchant.CSVDisplayInput(text), local: merchant.LocalCSVDisplayName(text)})
 			keys = append(keys, key)
 		}
 		type templateKey struct {
@@ -302,14 +322,16 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		UserID      int64
 		InputKey    string
 		Description string
+		Activity    string
 		Debit       bool
 	}
 	err := db.WithContext(ctx).Raw(`
 		SELECT d.user_id, d.input_key,
 		       (ARRAY_AGG(t.description ORDER BY d.id))[1] AS description,
+		       (ARRAY_AGG(a.activity ORDER BY d.id))[1] AS activity,
 		       BOOL_AND(t.amount < 0) AS debit
 		FROM csv_display_names d
-		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id
+		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id`+csvActivityJoin+`
 		WHERE t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
 		  AND `+Shown("t.account_id")+`
 		  AND t.description IS NOT NULL AND btrim(t.description) <> ''
@@ -323,7 +345,7 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 	}
 	out := make([]CSVDisplayGroup, len(rows))
 	for i, r := range rows {
-		out[i] = CSVDisplayGroup{UserID: r.UserID, InputKey: r.InputKey, Description: r.Description, Debit: r.Debit}
+		out[i] = CSVDisplayGroup{UserID: r.UserID, InputKey: r.InputKey, Description: csvNameText(r.Description, r.Activity, r.Debit), Debit: r.Debit}
 	}
 	return out, nil
 }

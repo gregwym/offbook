@@ -28,6 +28,7 @@ type semanticsRow struct {
 	Error          string  `json:"error"`
 	NeedsActivity  bool    `json:"needs_activity"`
 	ActivityFromAI bool    `json:"activity_from_ai"`
+	StatedActivity string  `json:"stated_activity"`
 	OriginalAmount *string `json:"original_amount"`
 }
 
@@ -976,5 +977,93 @@ func TestImportCSVSemantics_CashActivityCannotDropPrintedTradeCash(t *testing.T)
 	}
 	if len(entries) != 2 || !got["SEMX 0.375"] || !got["USD -30"] {
 		t.Fatalf("booked entries = %+v, want SEMX 0.375 and USD -30", got)
+	}
+}
+
+// Money with a word no rule knows goes to AI with the unsettled trades, in one
+// request, and equal lines are one question. What AI leaves out imports as it
+// is. The same file again finds its lines, whatever AI calls them that time.
+func TestImportCSVSemantics_MoneyWithAnUnknownWord(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "XYZ")
+	ensureEquityAsset(t, env, "XYZ")
+	file := []byte("Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-11-13,Growth ETF reinvestment,Dividend,XYZ,0.5,-20.00\n" +
+		"2026-11-14,Transfer from Example Bank,Interest Income,,,5.25\n" +
+		"2026-11-15,Example Bank,Online Transfer,,,-300.00\n" +
+		"2026-11-16,Example Bank,Online Transfer,,,400.00\n" +
+		"2026-11-17,Example Bank,Bonus,,,100.00\n" +
+		"2026-11-18,Example Shop,Card Activity,,,-12.00\n" +
+		"2026-12-14,Transfer from Example Bank,Interest Income,,,5.50\n" +
+		"2026-12-15,Cash,Interest,,,1.25\n")
+	answer := func(interest string) string {
+		return mappingJSON(t, map[string]any{"activities": []any{
+			map[string]any{"line": 2, "activity": "buy"}, map[string]any{"line": 3, "activity": interest},
+			map[string]any{"line": 4, "activity": "withdrawal"}, map[string]any{"line": 5, "activity": "deposit"},
+			map[string]any{"line": 6, "activity": "reward"},
+		}})
+	}
+	provider := &mappingProvider{}
+	provider.replySequence(answer("interest"), answer("deposit"))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+	ask := map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version}
+
+	rec := env.postCSVImport(t, "words.csv", file, ask)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	if provider.calls() != 1 || preview.NewCount != 8 || preview.ErrorCount != 0 {
+		t.Fatalf("calls = %d, preview = %+v, want one request and every line ready", provider.calls(), preview)
+	}
+	if _, user := providerRequestParts(t, provider.allBodies()[0]); !strings.Contains(user, `"needed_lines":[2,3,4,5,6,7]`) || strings.Contains(user, `"line":8`) {
+		t.Errorf("request = %s, want each wording once and no settled line", user)
+	}
+	activities := map[int]string{}
+	for line, want := range map[int]string{2: "buy", 3: "interest", 4: "withdrawal", 5: "deposit", 6: "reward", 8: "interest"} {
+		if row := semanticsRowAt(t, preview.Rows, line); row.Activity != want || !row.ActivityFromAI || row.StatedActivity != "" {
+			t.Errorf("line %d = %+v, want %s read by AI", line, row, want)
+		}
+		activities[line] = want
+	}
+	if row := semanticsRowAt(t, preview.Rows, 7); row.StatedActivity != "Card Activity" || row.ActivityFromAI || row.NeedsActivity || row.Status != "new" {
+		t.Errorf("line AI left out = %+v, want the file's word and no question", row)
+	}
+	if row := semanticsRowAt(t, preview.Rows, 9); row.Activity != "interest" || row.ActivityFromAI {
+		t.Errorf("line the file explains = %+v", row)
+	}
+
+	saved := env.postCSVImport(t, "words.csv", file, commitFields(t, preview.Mapping, activities, preview.Version, nil))
+	if saved.Code != http.StatusOK {
+		t.Fatalf("commit status = %d body = %s", saved.Code, saved.Body.String())
+	}
+	var filed []struct{ Amount, Slug string }
+	if err := env.g.Raw(`SELECT trim_scale(t.amount)::text AS amount, COALESCE(c.slug, '') AS slug FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+		WHERE t.account_id = ? AND t.kind = 'flow' AND t.source = 'csv' AND t.deleted_at IS NULL`, env.accountID).Scan(&filed).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"5.25": "interest", "5.5": "interest", "1.25": "interest", "-300": "transfer", "400": "transfer", "100": "rewards", "-12": ""}
+	if len(filed) != len(want) {
+		t.Errorf("filed = %+v, want %d money entries", filed, len(want))
+	}
+	for _, row := range filed {
+		if slug, ok := want[row.Amount]; !ok || slug != row.Slug {
+			t.Errorf("%s is under %q, want %q", row.Amount, row.Slug, slug)
+		}
+	}
+
+	for name, fields := range map[string]map[string]string{"read differently": ask, "without AI": {"commit": "false"}} {
+		again := env.postCSVImport(t, "words.csv", file, fields)
+		if again.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d body = %s", name, again.Code, again.Body.String())
+		}
+		got := decodeSemanticsResult(t, again.Body.Bytes())
+		for _, row := range got.Rows {
+			if row.Line != 2 && row.Status != "duplicate" {
+				t.Errorf("%s: line %d = %+v, want it found in the ledger", name, row.Line, row)
+			}
+		}
 	}
 }
