@@ -227,10 +227,12 @@ var digitGroups = regexp.MustCompile(`\d+`)
 // money. A contract is for 100 units and priced per unit, so its money is 100
 // times that, and its text prints an expiry date and a strike price. The price
 // is the column that fits the money on most lines, whatever its heading. A line
-// whose money any column explains without the 100 trades the security.
-func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
+// whose money any column explains without the 100 trades the security. The second
+// result is the lines whose units times that price are their money.
+func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPrice map[int]bool) {
+	atPrice = map[int]bool{}
 	if f.units < 0 {
-		return nil
+		return nil, atPrice
 	}
 	number := func(cell string) decimal.Decimal {
 		v, _ := parseAmount(cell)
@@ -241,13 +243,13 @@ func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
 		return v.GreaterThan(decimal.NewFromFloat(low)) && v.LessThan(decimal.NewFromFloat(high))
 	}
 	out, names, plain := map[int]bool{}, map[string]bool{}, map[int]bool{}
-	var contracts []csvRecord
+	var found []csvRecord
 	for column := range width {
 		if f.uses(column) {
 			continue
 		}
-		fits, other := 0, 0
-		var priced []csvRecord
+		other := 0
+		var fits, priced []csvRecord
 		for _, r := range records {
 			cost, cash := number(field(r.fields, f.units)).Mul(number(field(r.fields, column))), number(f.cash(r.fields))
 			if cost.IsZero() || cash.IsZero() {
@@ -256,18 +258,21 @@ func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
 			switch times := cash.Div(cost); {
 			case within(times, 0.8, 1.25):
 				plain[r.line] = true
-				fits++
+				fits = append(fits, r)
 			case within(times, 80, 125) && len(digitGroups.FindAllString(text(r), 2)) == 2:
 				priced = append(priced, r)
 			default:
 				other++
 			}
 		}
-		if fits+len(priced) > other {
-			contracts = append(contracts, priced...)
+		if len(fits)+len(priced) > other {
+			found = append(found, priced...)
+			for _, r := range fits {
+				atPrice[r.line] = true
+			}
 		}
 	}
-	for _, r := range contracts {
+	for _, r := range found {
 		if !plain[r.line] {
 			out[r.line], names[text(r)] = true, true
 		}
@@ -277,5 +282,5 @@ func (f fieldIndex) contracts(records []csvRecord, width int) map[int]bool {
 			out[r.line] = true
 		}
 	}
-	return out
+	return out, atPrice
 }
