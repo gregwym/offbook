@@ -34,9 +34,12 @@ async function brokerage(suite: string) {
     const id = async (sql: string, values: unknown[]) => (await client.query(sql, values)).rows[0].id
     const asset = Object.fromEntries(await Promise.all([one, two, 'USD'].map(async (symbol) =>
       [symbol, await id('SELECT id FROM assets WHERE symbol = $1 AND kind = $2', [symbol, symbol === 'USD' ? 'fiat' : 'equity'])])))
+    // description_clean is set as for any imported flow. Without it the server's
+    // one-time cleanup, 30 seconds after its start, changes these rows and a
+    // preview taken before that must be reviewed again.
     const book = (symbol: string, kind: string, amount: string, day: string, name: string, pair?: string) => id(
-      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description, transfer_pair_id)
-       VALUES ($1, $2, $3, $4, $5, $6, 'plaid', $7, $8) RETURNING id`, [user.id, account, asset[symbol], kind, amount, day, name, pair ?? null])
+      `INSERT INTO transactions (user_id, account_id, asset_id, kind, amount, transaction_date, source, description, transfer_pair_id, description_clean)
+       VALUES ($1, $2, $3, $4, $5, $6, 'plaid', $7, $8, $9) RETURNING id`, [user.id, account, asset[symbol], kind, amount, day, name, pair ?? null, kind === 'flow' ? name : null])
     for (const [day, name, symbol, units, cash] of trades) {
       const shares = await book(symbol, 'trade_leg', units, day, `BANK ${name}`)
       const money = await book('USD', 'trade_leg', cash, day, `BANK ${name}`, shares)
