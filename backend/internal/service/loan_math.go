@@ -58,6 +58,17 @@ func (a loanTermRank) after(b loanTermRank) bool {
 // EffectiveLoanTerms takes each field from the latest non-empty row effective
 // on or before day, with a manual row winning a tie on the same day.
 func EffectiveLoanTerms(rows []model.LoanTerm, day time.Time) LoanTermParts {
+	return effectiveLoanTerms(rows, day, false)
+}
+
+// CurrentLoanTerms is what the loan page shows today. A statement row prints
+// the terms in force now even when its effective day is the next due date
+// still ahead; a manual row waits for its effective day.
+func CurrentLoanTerms(rows []model.LoanTerm, day time.Time) LoanTermParts {
+	return effectiveLoanTerms(rows, day, true)
+}
+
+func effectiveLoanTerms(rows []model.LoanTerm, day time.Time, includeFutureStatement bool) LoanTermParts {
 	var out LoanTermParts
 	rank := map[string]loanTermRank{}
 	take := func(field string, r model.LoanTerm, ok bool, apply func()) {
@@ -71,7 +82,7 @@ func EffectiveLoanTerms(rows []model.LoanTerm, day time.Time) LoanTermParts {
 		}
 	}
 	for _, r := range rows {
-		if r.EffectiveOn.After(day) {
+		if r.EffectiveOn.After(day) && (!includeFutureStatement || r.Source != "statement") {
 			continue
 		}
 		take("rate", r, r.Rate != nil, func() { out.Rate = r.Rate })
@@ -226,20 +237,26 @@ func amortizedPayment(balance, rate decimal.Decimal, months int) decimal.Decimal
 	return roundMoney(decimal.NewFromFloat(f))
 }
 
-func hasExplicitPaymentOnDay(rows []model.LoanTerm, day time.Time) bool {
-	best := false
-	for _, r := range rows {
-		if r.EffectiveOn.Equal(day) && r.PrincipalAndInterest != nil {
-			if r.Source == "manual" || !best {
-				best = true
-			}
+func (a loanTermRank) equal(b loanTermRank) bool {
+	return a.day.Equal(b.day) && a.manual == b.manual && a.id == b.id
+}
+
+// latestPaymentRow picks the row that states the monthly payment in force on
+// day, ordered like the terms: latest effective day, manual wins a tie.
+func latestPaymentRow(rows []model.LoanTerm, day time.Time) *model.LoanTerm {
+	var best *model.LoanTerm
+	var bestRank loanTermRank
+	for i := range rows {
+		r := &rows[i]
+		if r.EffectiveOn.After(day) || r.PrincipalAndInterest == nil {
+			continue
+		}
+		n := loanRank(*r)
+		if best == nil || n.after(bestRank) {
+			best, bestRank = r, n
 		}
 	}
-	if !best {
-		return false
-	}
-	// A manual row on that day wins; any explicit row besides manual still counts.
-	return true
+	return best
 }
 
 // NextPaymentDay picks the next monthly due day from the statement rows (whose
@@ -296,6 +313,8 @@ func ProjectLoan(p ProjectionParams) LoanProjection {
 	estimated := eff.MaturesOn == nil
 	var prevRate *decimal.Decimal
 	wasIO := eff.InterestOnlyUntil != nil && !start.After(*eff.InterestOnlyUntil)
+	var lastPayment loanTermRank
+	hasPayment := false
 	var onceDone bool
 	var rowsOut []AmortRow
 	totalInterest := decimal.Zero
@@ -311,9 +330,17 @@ func ProjectLoan(p ProjectionParams) LoanProjection {
 		matures := cur.MaturesOn
 		iou := cur.InterestOnlyUntil
 		ioActive := iou != nil && !day.After(*iou)
-		explicitPay := hasExplicitPaymentOnDay(p.Terms, day)
+		paymentTermChanged := false
+		if row := latestPaymentRow(p.Terms, day); row != nil {
+			rank := loanRank(*row)
+			if !hasPayment || !rank.equal(lastPayment) {
+				paymentTermChanged = true
+				scheduled = row.PrincipalAndInterest
+				lastPayment, hasPayment = rank, true
+			}
+		}
 		rateChanged := prevRate != nil && !rate.Equal(*prevRate)
-		if cur.PrincipalAndInterest != nil && (scheduled == nil || explicitPay) {
+		if cur.PrincipalAndInterest != nil && scheduled == nil {
 			scheduled = cur.PrincipalAndInterest
 		}
 		recast := func() {
@@ -328,9 +355,7 @@ func ProjectLoan(p ProjectionParams) LoanProjection {
 			scheduled = &pay
 		}
 		if wasIO && !ioActive {
-			if explicitPay {
-				scheduled = cur.PrincipalAndInterest
-			} else {
+			if !paymentTermChanged {
 				recast()
 				if scheduled == nil || (cur.PrincipalAndInterest != nil && scheduled.Equal(*cur.PrincipalAndInterest)) {
 					if matures == nil {
@@ -338,7 +363,7 @@ func ProjectLoan(p ProjectionParams) LoanProjection {
 					}
 				}
 			}
-		} else if rateChanged && !explicitPay {
+		} else if rateChanged && !paymentTermChanged {
 			recast()
 		}
 		if scheduled == nil && !ioActive {

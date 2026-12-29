@@ -291,6 +291,91 @@ func TestLoanFiling_DefaultsMatchBankPaymentCategory(t *testing.T) {
 	}
 }
 
+// AutoPay or Automatic payment on a mortgage statement never turns the loan
+// into a car loan, and a generic loan with those words stays Transfer.
+func TestLoanFiling_AutoPayMortgageStaysMortgage(t *testing.T) {
+	cases := []struct {
+		name, account, institution, description, want string
+	}{
+		{"mortgage autopay", "Mortgage", "Example Bank", "AutoPay - Automatic payment", "rent-mortgage"},
+		{"other automatic payment", "Personal loan", "Example Bank", "Automatic payment - AutoPay", "transfer"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newLoanEnv(t)
+			e.loan.Name = c.account
+			e.loan.InstitutionSlug = "example-bank"
+			if err := e.g.Save(e.loan).Error; err != nil {
+				t.Fatal(err)
+			}
+			e.addOpening(t, e.loan, "2029-12-01", "-20000")
+			ext := loanStatementExtraction(t, []ingestion.ParsedRow{ingestion.NewRow(1, "2030-01-15", "400.00", c.description, 1)}, "-19600.00", "2030-01-31")
+			ext.Statement.Institution = c.institution
+			ext.Loan = &ingestion.LoanDetails{EffectiveOn: dayptr("2030-02-01"), Rate: dptr("5"), PrincipalAndInterest: dptr("400")}
+			if _, err := importLoanExt(t, e.svc, e.uid, e.loan.ID, docBytes("autopay-"+c.name), ext, true); err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			var slug string
+			e.g.Raw(`SELECT c.slug FROM transactions t JOIN categories c ON c.id = t.category_id
+				WHERE t.account_id = ? AND t.amount > 0 AND t.deleted_at IS NULL LIMIT 1`, e.loan.ID).Scan(&slug)
+			if slug != c.want {
+				t.Fatalf("%s principal category = %q, want %q", c.name, slug, c.want)
+			}
+		})
+	}
+}
+
+// A hand-entered payment follows the loan kind an earlier imported statement
+// established, and a second hand-entered payment on the same day with only a
+// different field is added instead of silently merged.
+func TestManualLoan_DefaultFollowsImportedKindAndExtraPaymentNotMerged(t *testing.T) {
+	e := newLoanEnv(t)
+	e.loan.Name = "Bilt Housing"
+	e.loan.InstitutionSlug = "example-bank"
+	if err := e.g.Save(e.loan).Error; err != nil {
+		t.Fatal(err)
+	}
+	e.addOpening(t, e.loan, "2029-12-01", "-100000")
+	ext := loanStatementExtraction(t, []ingestion.ParsedRow{ingestion.NewRow(1, "2030-01-15", "400.00", "Principal payment", 1)}, "-99600.00", "2030-01-31")
+	ext.Statement.Institution = "Example Bank"
+	ext.Loan = &ingestion.LoanDetails{
+		EffectiveOn: dayptr("2030-02-01"), Rate: dptr("6"), PrincipalAndInterest: dptr("2000"), Escrow: dptr("500"),
+	}
+	if _, err := importLoanExt(t, e.svc, e.uid, e.loan.ID, docBytes("bilt-escrow"), ext, true); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	payDate := "2030-02-15"
+	created, err := e.loans.CreatePayment(context.Background(), e.uid, e.loan.ID, service.LoanPaymentInput{
+		Date: &payDate, Principal: dptr("300"), Interest: dptr("1500"),
+	})
+	if err != nil {
+		t.Fatalf("manual payment: %v", err)
+	}
+	if created.PrincipalTransactionID == nil {
+		t.Fatalf("manual payment has no principal entry")
+	}
+	var row struct{ Slug, Method string }
+	e.g.Raw(`SELECT c.slug, t.categorization_method AS method FROM transactions t JOIN categories c ON c.id = t.category_id WHERE t.id = ?`,
+		*created.PrincipalTransactionID).Scan(&row)
+	if row.Slug != "rent-mortgage" || row.Method != "plaid_default" {
+		t.Fatalf("manual principal category = %q method %q, want rent-mortgage plaid_default", row.Slug, row.Method)
+	}
+	feePay, err := e.loans.CreatePayment(context.Background(), e.uid, e.loan.ID, service.LoanPaymentInput{
+		Date: &payDate, Fees: dptr("25"),
+	})
+	if err != nil {
+		t.Fatalf("fee-only manual payment: %v", err)
+	}
+	if feePay.ID == 0 || feePay.ID == created.ID {
+		t.Fatalf("fee-only payment merged into existing payment: fee=%+v created=%+v", feePay, created)
+	}
+	var count int64
+	e.g.Model(&model.LoanPayment{}).Where("account_id = ?", e.loan.ID).Count(&count)
+	if count != 3 {
+		t.Fatalf("payments = %d, want imported + principal/interest + fee-only = 3", count)
+	}
+}
+
 func TestLoanFiling_OwnerRuleAndChoiceWin(t *testing.T) {
 	e := newLoanEnv(t)
 	e.loan.Name = "Car loan"

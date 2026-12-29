@@ -69,7 +69,7 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 				// income. A mortgage principal files under Rent/Mortgage next
 				// to the bank payment; another loan stays Transfer. The owner's
 				// rule and earlier choice for this account come first.
-				fileLoanPrincipal(filer, &l.tx, loanBank, ownerLoanCategory)
+				fileLoanPrincipal(filer, &l.tx, loanBank, ownerLoanCategory, nil)
 				continue
 			}
 			filer.File(&l.tx, repository.BankCategory{})

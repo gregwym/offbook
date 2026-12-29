@@ -40,6 +40,7 @@ CREATE TABLE loan_payments (
     unapplied               NUMERIC(30, 18) NULL,
     source                  TEXT NOT NULL CHECK (source IN ('statement', 'manual')),
     import_job_id           BIGINT NULL REFERENCES ingestion_jobs(id) ON DELETE SET NULL,
+    import_job_ids          BIGINT[] NOT NULL DEFAULT '{}',
     principal_transaction_id BIGINT NULL REFERENCES transactions(id) ON DELETE SET NULL,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()

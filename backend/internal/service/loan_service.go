@@ -255,7 +255,7 @@ func (s *LoanService) View(ctx context.Context, userID, accountID int64) (*LoanV
 	}
 	today := s.now().UTC()
 	day := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
-	eff := EffectiveLoanTerms(terms, day)
+	eff := CurrentLoanTerms(terms, day)
 	hist := LoanTermHistory(terms)
 	view := &LoanView{
 		AccountID: a.ID, Currency: symbol, AsOf: day.Format(time.DateOnly),
@@ -506,7 +506,12 @@ func (s *LoanService) manualPrincipalTransaction(ctx context.Context, tx *gorm.D
 		return nil, err
 	}
 	owner := ownerLoanPrincipalCategory(ctx, tx, a.UserID, a.ID)
-	fileLoanPrincipal(filer, t, loanBankCategory(a, nil), owner)
+	bank := loanBankCategory(a, nil)
+	if bank.Detailed == "LOAN_PAYMENTS_OTHER_PAYMENT" && accountTermsHaveEscrow(ctx, tx, a.UserID, a.ID) {
+		bank = repository.BankCategory{Primary: "LOAN_PAYMENTS", Detailed: "LOAN_PAYMENTS_MORTGAGE_PAYMENT", Confidence: "HIGH"}
+	}
+	prior := priorLoanDefaultCategory(ctx, tx, a.UserID, a.ID)
+	fileLoanPrincipal(filer, t, bank, owner, prior)
 	if err := tx.WithContext(ctx).Create(t).Error; err != nil {
 		return nil, err
 	}
@@ -623,6 +628,7 @@ func (s *LoanService) UpdatePayment(ctx context.Context, userID, id int64, in Lo
 		existing.Escrow, existing.Fees, existing.Unapplied = p.Escrow, p.Fees, p.Unapplied
 		existing.Source = "manual"
 		existing.ImportJobID = nil
+		existing.ImportJobIDs = model.LoanJobIDs{}
 		if err := tx.Save(&existing).Error; err != nil {
 			return err
 		}

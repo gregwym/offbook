@@ -709,6 +709,7 @@ Schema version: `000105` (golang-migrate head)
 | `unapplied` | `numeric(30,18)` | null |  |
 | `source` | `text` | NOT NULL |  |
 | `import_job_id` | `bigint` | null |  |
+| `import_job_ids` | `bigint[]` | NOT NULL | `'{}'::bigint[]` |
 | `principal_transaction_id` | `bigint` | null |  |
 | `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
 | `updated_at` | `timestamp with time zone` | NOT NULL | `now()` |

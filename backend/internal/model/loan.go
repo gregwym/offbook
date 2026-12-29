@@ -1,10 +1,35 @@
 package model
 
 import (
+	"database/sql/driver"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/shopspring/decimal"
 )
+
+// LoanJobIDs lists every import whose statement lists this payment. A payment
+// two statements both print stays until the last of them is undone.
+type LoanJobIDs []int64
+
+func (a LoanJobIDs) Value() (driver.Value, error) {
+	if a == nil {
+		return "{}", nil
+	}
+	return pq.Int64Array(a).Value()
+}
+
+func (a *LoanJobIDs) Scan(src any) error {
+	var ids pq.Int64Array
+	if err := ids.Scan(src); err != nil {
+		return err
+	}
+	*a = LoanJobIDs(ids)
+	if *a == nil {
+		*a = LoanJobIDs{}
+	}
+	return nil
+}
 
 // LoanTerm is one dated row of loan terms, from a statement or entered by
 // hand. Every field except the effective day may be empty. Terms on any day
@@ -49,6 +74,7 @@ type LoanPayment struct {
 	Unapplied              *decimal.Decimal `gorm:"type:numeric(30,18)" json:"unapplied,omitempty"`
 	Source                 string           `gorm:"not null" json:"source"`
 	ImportJobID            *int64           `json:"import_job_id,omitempty"`
+	ImportJobIDs           LoanJobIDs       `gorm:"column:import_job_ids;type:bigint[];not null" json:"-"`
 	PrincipalTransactionID *int64           `json:"principal_transaction_id,omitempty"`
 	CreatedAt              time.Time        `json:"created_at"`
 	UpdatedAt              time.Time        `json:"updated_at"`

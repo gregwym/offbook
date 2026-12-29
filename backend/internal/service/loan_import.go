@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -187,7 +188,10 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 
 // saveLoanImport writes the statement's terms and payments in the caller's
 // transaction. A byte-identical import already standing in this account keeps
-// its rows, so importing the same file twice does not double them.
+// its rows, so importing the same file twice does not double them. A payment
+// another statement already lists is matched one-to-one and remembers both
+// imports, so a re-downloaded or overlapping statement does not add it again
+// and undoing one import leaves it while the other statement still lists it.
 func saveLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, details *ingestion.LoanDetails, ext *ingestion.Extraction) error {
 	if tx == nil || details == nil {
 		return nil
@@ -232,9 +236,10 @@ func saveLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, det
 		}
 	}
 	var existing []model.LoanPayment
-	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).Find(&existing).Error; err != nil {
+	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).Order("id ASC").Find(&existing).Error; err != nil {
 		return err
 	}
+	used := map[int64]bool{}
 	for _, p := range details.Payments {
 		day := p.Date
 		payment := &model.LoanPayment{
@@ -242,14 +247,24 @@ func saveLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, det
 			Total: copyDecimalPtr(p.Total), Principal: copyDecimalPtr(p.Principal),
 			Interest: copyDecimalPtr(p.Interest), Escrow: copyDecimalPtr(p.Escrow),
 			Fees: copyDecimalPtr(p.Fees), Unapplied: copyDecimalPtr(p.Unapplied),
-			Source: "statement", ImportJobID: &job,
+			Source: "statement", ImportJobID: &job, ImportJobIDs: model.LoanJobIDs{jobID},
 		}
 		duplicate := false
-		for _, e := range existing {
-			if e.ImportJobID == nil && sameLoanPayment(e, *payment) {
-				duplicate = true
-				break
+		for i := range existing {
+			e := &existing[i]
+			if used[e.ID] || !sameLoanPayment(*e, *payment) {
+				continue
 			}
+			used[e.ID] = true
+			duplicate = true
+			if e.Source == "statement" && !slices.Contains(e.ImportJobIDs, jobID) {
+				e.ImportJobIDs = append(e.ImportJobIDs, jobID)
+				if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", e.ID).
+					Update("import_job_ids", e.ImportJobIDs).Error; err != nil {
+					return err
+				}
+			}
+			break
 		}
 		if duplicate {
 			continue
@@ -298,13 +313,56 @@ func linkLoanPayments(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) e
 	return nil
 }
 
-// deleteLoanImport removes what an undone import wrote to the loan tables.
+// deleteLoanImport removes what an undone import wrote to the loan tables. A
+// payment another active statement still lists stays and only forgets this
+// import; a manual payment always stays.
 func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) error {
 	if tx == nil {
 		return nil
 	}
-	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ?", uid, aid, jobID).Delete(&model.LoanPayment{}).Error; err != nil {
+	var payments []model.LoanPayment
+	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).Find(&payments).Error; err != nil {
 		return err
+	}
+	for _, p := range payments {
+		listed := slices.Contains(p.ImportJobIDs, jobID)
+		owned := p.ImportJobID != nil && *p.ImportJobID == jobID && len(p.ImportJobIDs) == 0
+		if !listed && !owned {
+			continue
+		}
+		rest := slices.DeleteFunc(slices.Clone([]int64(p.ImportJobIDs)), func(id int64) bool { return id == jobID })
+		if p.Source != "statement" {
+			if listed {
+				if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).
+					Update("import_job_ids", model.LoanJobIDs(rest)).Error; err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if len(rest) == 0 {
+			if err := tx.WithContext(ctx).Delete(&model.LoanPayment{}, p.ID).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		updates := map[string]any{"import_job_ids": model.LoanJobIDs(rest)}
+		if p.ImportJobID == nil || *p.ImportJobID == jobID {
+			updates["import_job_id"] = rest[0]
+		}
+		if p.PrincipalTransactionID != nil {
+			var active int64
+			if err := tx.WithContext(ctx).Raw(`SELECT count(*) FROM transactions WHERE id = ? AND deleted_at IS NULL`,
+				*p.PrincipalTransactionID).Scan(&active).Error; err != nil {
+				return err
+			}
+			if active == 0 {
+				updates["principal_transaction_id"] = nil
+			}
+		}
+		if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).Updates(updates).Error; err != nil {
+			return err
+		}
 	}
 	return tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ?", uid, aid, jobID).Delete(&model.LoanTerm{}).Error
 }

@@ -179,6 +179,32 @@ func TestLoanTypes_FixedAndRateChange(t *testing.T) {
 	}
 }
 
+// A future payment change takes effect from the next monthly due date even
+// when its effective day is not itself a due date.
+func TestLoanProjection_PaymentChangeMidMonthAppliesNextDueDate(t *testing.T) {
+	terms := []model.LoanTerm{{
+		ID: 1, EffectiveOn: *dayptr("2027-02-01"), Rate: dptr("6"), PrincipalAndInterest: dptr("2400"),
+		MaturesOn: dayptr("2057-01-01"), Source: "statement",
+	}, {
+		ID: 2, EffectiveOn: *dayptr("2027-06-15"), PrincipalAndInterest: dptr("2800"), Source: "manual",
+	}}
+	proj := service.ProjectLoan(service.ProjectionParams{
+		Balance: dec("300000"), Today: dayOf(time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)), Terms: terms,
+	})
+	var june, july *service.AmortRow
+	for i := range proj.Schedule {
+		switch proj.Schedule[i].Date {
+		case "2027-06-01":
+			june = &proj.Schedule[i]
+		case "2027-07-01":
+			july = &proj.Schedule[i]
+		}
+	}
+	if june == nil || july == nil || !june.Payment.Equal(dec("2400")) || !july.Payment.Equal(dec("2800")) {
+		t.Fatalf("payment before/after mid-month change: june=%v july=%v, want 2400 then 2800", june, july)
+	}
+}
+
 func TestLoanTypes_InterestOnly(t *testing.T) {
 	terms := []model.LoanTerm{{
 		ID: 1, EffectiveOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), Rate: dptr("6"),
@@ -670,6 +696,140 @@ func TestLoanImport_ReimportDoesNotDuplicate(t *testing.T) {
 	g.Model(&model.LoanPayment{}).Where("account_id = ?", acct).Count(&pc)
 	if tc != 1 || pc != 1 {
 		t.Fatalf("after repeat import terms=%d payments=%d, want 1,1", tc, pc)
+	}
+}
+
+// Statement terms whose effective day is the next due date still show as the
+// current terms today; a manual future rate waits for its day.
+func TestLoanService_StatementTermsDueAheadShowToday(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	today := dayOf(time.Now().UTC())
+	due := today.AddDate(0, 0, 10)
+	ext := loanStatementExtraction(t, nil, "-400000.00", today.Format(time.DateOnly))
+	ext.Statement.Pages[0].Kind = "summary"
+	ext.Loan = &ingestion.LoanDetails{
+		EffectiveOn: &due, Rate: dptr("6"), PrincipalAndInterest: dptr("2398.20"),
+		Escrow: dptr("500"), MaturesOn: dayptr("2057-01-01"),
+	}
+	if _, err := importLoanExt(t, svc, uid, acct, docBytes("due-ahead"), ext, true); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	loans := graphLoan(t, g, uid, acct)
+	view, err := loans.View(context.Background(), uid, acct)
+	if err != nil {
+		t.Fatalf("view: %v", err)
+	}
+	if view.CurrentTerms.Rate == nil || !view.CurrentTerms.Rate.Equal(dec("6")) ||
+		view.CurrentTerms.PrincipalAndInterest == nil || !view.CurrentTerms.PrincipalAndInterest.Equal(dec("2398.20")) ||
+		view.CurrentTerms.Escrow == nil || !view.CurrentTerms.Escrow.Equal(dec("500")) {
+		t.Fatalf("current terms = %+v, want statement's rate, payment and escrow", view.CurrentTerms)
+	}
+	if view.Projection.PayoffDate == nil {
+		t.Fatalf("projection = %+v, want payoff from statement terms", view.Projection)
+	}
+
+	future := today.AddDate(0, 2, 0).Format(time.DateOnly)
+	if _, err := loans.CreateTerm(context.Background(), uid, acct, service.LoanTermInput{
+		EffectiveOn: &future, Rate: dptr("4.5"),
+	}); err != nil {
+		t.Fatalf("future manual term: %v", err)
+	}
+	view, err = loans.View(context.Background(), uid, acct)
+	if err != nil {
+		t.Fatalf("view after future term: %v", err)
+	}
+	if view.CurrentTerms.Rate == nil || !view.CurrentTerms.Rate.Equal(dec("6")) {
+		t.Fatalf("current rate with future manual row = %v, want statement 6", view.CurrentTerms.Rate)
+	}
+	seenFuture := false
+	for _, row := range view.Projection.Schedule {
+		if row.Date >= future && row.Rate.Equal(dec("4.5")) {
+			seenFuture = true
+			break
+		}
+	}
+	if !seenFuture {
+		t.Fatalf("projection schedule never uses the manual future rate 4.5 from %s", future)
+	}
+}
+
+// A payment printed on two statements (a re-download with different bytes, or
+// an overlapping period) stays one row and survives undoing either import;
+// two identical payments within one statement both stay.
+func TestLoanImport_PaymentSharedByStatementsStaysOne(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	payment := func() ingestion.LoanPayment {
+		return ingestion.LoanPayment{Date: *dayptr("2027-01-15"), Total: dptr("1000"), Principal: dptr("700"), Interest: dptr("300")}
+	}
+	build := func(docTag, closeDay, periodStart, periodEnd string) (*ingestion.Document, *ingestion.Extraction) {
+		ext := loanStatementExtraction(t, []ingestion.ParsedRow{ingestion.NewRow(1, "2027-01-15", "700.00", "Principal payment", 1)}, "-999300.00", closeDay)
+		ext.Statement.PeriodStart, ext.Statement.PeriodEnd, ext.Statement.ClosingDate = periodStart, periodEnd, closeDay
+		ext.Loan = &ingestion.LoanDetails{
+			EffectiveOn: dayptr("2027-02-01"), Rate: dptr("6"), PrincipalAndInterest: dptr("2398.20"),
+			Payments: []ingestion.LoanPayment{payment()},
+		}
+		doc := docBytes(docTag)
+		return &doc, ext
+	}
+	doc1, ext1 := build("redownload-a", "2027-01-31", "2027-01-01", "2027-01-31")
+	doc2, ext2 := build("redownload-b", "2027-01-31", "2027-01-01", "2027-01-31")
+	res1, err := importLoanExt(t, svc, uid, acct, *doc1, ext1, true)
+	if err != nil {
+		t.Fatalf("first import: %v", err)
+	}
+	if _, err := importLoanExt(t, svc, uid, acct, *doc2, ext2, true); err != nil {
+		t.Fatalf("second import with different bytes: %v", err)
+	}
+	var pays []model.LoanPayment
+	if err := g.Where("account_id = ?", acct).Find(&pays).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(pays) != 1 {
+		t.Fatalf("payments after re-download = %d, want 1", len(pays))
+	}
+	if len(pays[0].ImportJobIDs) != 2 {
+		t.Fatalf("payment import jobs = %v, want both statements", pays[0].ImportJobIDs)
+	}
+	if _, err := svc.UndoImport(context.Background(), uid, *res1.JobID); err != nil {
+		t.Fatalf("undo first import: %v", err)
+	}
+	pays = nil
+	if err := g.Where("account_id = ?", acct).Find(&pays).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(pays) != 1 || len(pays[0].ImportJobIDs) != 1 {
+		t.Fatalf("after undoing first import payments = %+v, want one owned by the second statement", pays)
+	}
+	view, err := graphLoan(t, g, uid, acct).View(context.Background(), uid, acct)
+	if err != nil {
+		t.Fatalf("view after undo: %v", err)
+	}
+	if view.Balance.String() != "-999300" {
+		t.Fatalf("balance after undoing first statement = %s, want -999300", view.Balance)
+	}
+
+	// The same statement with two identical printed payments keeps both.
+	svc2, uid2, acct2, g2 := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g2, uid2) })
+	ext := loanStatementExtraction(t, nil, "-100000.00", "2027-01-31")
+	ext.Statement.Pages[0].Kind = "summary"
+	ext.Loan = &ingestion.LoanDetails{
+		EffectiveOn: dayptr("2027-02-01"), Rate: dptr("6"), PrincipalAndInterest: dptr("2398.20"),
+		Payments: []ingestion.LoanPayment{{
+			Date: *dayptr("2027-01-15"), Total: dptr("500"), Principal: dptr("300"), Interest: dptr("200"),
+		}, {
+			Date: *dayptr("2027-01-15"), Total: dptr("500"), Principal: dptr("300"), Interest: dptr("200"),
+		}},
+	}
+	if _, err := importLoanExt(t, svc2, uid2, acct2, docBytes("two-identical"), ext, true); err != nil {
+		t.Fatalf("import two identical payments: %v", err)
+	}
+	var count int64
+	g2.Model(&model.LoanPayment{}).Where("account_id = ?", acct2).Count(&count)
+	if count != 2 {
+		t.Fatalf("identical payments in one statement = %d, want 2", count)
 	}
 }
 
