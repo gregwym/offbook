@@ -1,9 +1,6 @@
 package ingestion
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -76,14 +73,7 @@ func holdingsHeader(fields []string) (holdingColumns, bool) {
 // latest one on another line, else the one the file mentions around the table,
 // or else today.
 func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err error) {
-	input := bufio.NewReader(bytes.NewReader(data))
-	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
-		_, _ = input.Discard(3)
-	}
-	cr := csv.NewReader(input)
-	cr.FieldsPerRecord = -1
-	cr.TrimLeadingSpace = true
-
+	cr := newTableReader(data)
 	var c holdingColumns
 	var header []string
 	var positions []ParsedPosition
@@ -126,11 +116,7 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			if header == nil {
 				return nil, false, nil // the transaction reader reports it
 			}
-			var malformed *csv.ParseError
-			if !errors.As(readErr, &malformed) {
-				return nil, true, fmt.Errorf("read holdings: %w", readErr)
-			}
-			positions = append(positions, ParsedPosition{Line: malformed.StartLine, Err: "malformed row"})
+			positions = append(positions, ParsedPosition{Line: cr.Line(), Err: "malformed row"})
 			continue
 		}
 		fields = trimAll(fields)
@@ -151,7 +137,7 @@ func readHoldings(data []byte, today time.Time) (ext *Extraction, ok bool, err e
 			c = table
 			continue
 		}
-		line, _ := cr.FieldPos(0)
+		line := cr.Line()
 		// A dated column outside the known as-of or lot-symbol positions marks a
 		// transaction export with unfamiliar headings, not a holdings snapshot.
 		for j, value := range fields {

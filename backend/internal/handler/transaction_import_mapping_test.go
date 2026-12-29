@@ -986,3 +986,85 @@ func TestImportCSVMapping_ManualWithoutAIHasSamplesAndWorks(t *testing.T) {
 		t.Errorf("rows = %+v", m.Rows)
 	}
 }
+
+// A file of units can have familiar headings except for the ones that say what
+// a line did and for how much. A sale would then look like a purchase.
+func TestImportCSVMapping_CompletesAFileOfUnits(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "XYZ")
+	ensureEquityAsset(t, env, "XYZ")
+	csv := []byte("Date,Kind,Symbol,Description,Quantity,Price,Venue,Value moved,Contact\n" +
+		"2026-03-02 10:30:00,Purchase,XYZ,Example Growth,4,5.00,,-20.00,alice@example.com\n" +
+		"2026-03-03 11:00:00,Disposal,XYZ,Example Growth,1,6.00,,6.00,alice@example.com\n")
+	provider := &mappingProvider{}
+	provider.replySequence(
+		mappingJSON(t, map[string]any{
+			"date": "Kind", "date_format": "", "description": "", "amount": "Value moved", "debit": "", "credit": "",
+			"activity": "Kind", "symbol": "", "quantity": "", "balance": "", "flip_sign": false,
+		}),
+		mappingJSON(t, map[string]any{"activities": []any{
+			map[string]any{"line": 2, "activity": "buy"}, map[string]any{"line": 3, "activity": "sell"},
+		}}),
+	)
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+
+	env.postCSVImport(t, "units.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "config_version": version})
+	if provider.calls() != 0 {
+		t.Fatalf("calls without consent = %d", provider.calls())
+	}
+	rec := env.postCSVImport(t, "units.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version})
+	if rec.Code != http.StatusOK || provider.calls() != 2 {
+		t.Fatalf("status = %d calls = %d body = %s", rec.Code, provider.calls(), rec.Body.String())
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	if m := preview.Mapping; m.Date != "Date" || m.Symbol != "Symbol" || m.Quantity != "Quantity" || m.Activity != "Kind" || m.Amount != "Value moved" {
+		t.Errorf("mapping = %+v", m)
+	}
+	buy, sell := semanticsRowAt(t, preview.Rows, 2), semanticsRowAt(t, preview.Rows, 3)
+	if preview.NewCount != 2 || buy.Amount != "4" || *buy.Cash != "-20" || sell.Amount != "-1" || *sell.Cash != "6" {
+		t.Errorf("rows = %+v", preview.Rows)
+	}
+	bodies := provider.allBodies()
+	if _, user := providerRequestParts(t, bodies[0]); strings.Contains(user, "alice@example.com") {
+		t.Errorf("mapping request leaked a contact: %s", user)
+	}
+	if _, user := providerRequestParts(t, bodies[1]); !strings.Contains(user, `"date":"2026-03-02"`) || strings.Contains(user, "10:30") {
+		t.Errorf("activity request should give the day that was read: %s", user)
+	}
+
+	// The import replays the columns and the answers without AI.
+	answers := map[int]string{}
+	for _, row := range preview.Rows {
+		if row.ActivityFromAI {
+			answers[row.Line] = row.Activity
+		}
+	}
+	saved := env.postCSVImport(t, "units.csv", csv, commitFields(t, preview.Mapping, answers, preview.Version, nil))
+	if saved.Code != http.StatusOK || provider.calls() != 2 {
+		t.Fatalf("import = %d calls = %d body = %s", saved.Code, provider.calls(), saved.Body.String())
+	}
+}
+
+// AI can tell that a line is a purchase. Without its units it stays a question.
+func TestImportCSVMapping_TradeWithoutUnitsStaysOpen(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "XYZ")
+	ensureEquityAsset(t, env, "XYZ")
+	csv := []byte("Date,Description,Activity,Symbol,Quantity,Amount\n2026-03-02,Purchase of 4 at 5.00,Open,XYZ,,-20.00\n2026-03-03,XYZ,dividend,XYZ,,1.00\n")
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{"activities": []any{map[string]any{"line": 2, "activity": "buy"}}}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+	rec := env.postCSVImport(t, "no-units.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	row := semanticsRowAt(t, preview.Rows, 2)
+	if preview.NewCount != 1 || !strings.Contains(row.Error, "prints no units") {
+		t.Errorf("preview = %+v", preview)
+	}
+}

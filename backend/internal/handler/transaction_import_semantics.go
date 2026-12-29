@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -83,11 +84,11 @@ func csvFileInput(ext *ingestion.Extraction, needed []int) ai.CSVFile {
 		return slices.IndexFunc(ext.Headers, func(header string) bool { return strings.EqualFold(strings.TrimSpace(header), name) })
 	}
 	m := ext.Mapping
-	date, description := find(m.Date), find(m.Description)
+	description := find(m.Description)
 	activity, symbol, quantity := find(m.Activity), find(m.Symbol), find(m.Quantity)
 	amount, debit, credit := find(m.Amount), find(m.Debit), find(m.Credit)
 	file := ai.CSVFile{Needed: needed}
-	read := func(n int, raw []string) ai.CSVRow {
+	read := func(n int, day time.Time, raw []string) ai.CSVRow {
 		at := func(i int) string {
 			if i < 0 || i >= len(raw) {
 				return ""
@@ -95,21 +96,24 @@ func csvFileInput(ext *ingestion.Extraction, needed []int) ai.CSVFile {
 			return strings.TrimSpace(raw[i])
 		}
 		return ai.CSVRow{
-			Line: n, Date: at(date), Description: at(description), Activity: at(activity),
+			Line: n, Date: day.Format(time.DateOnly), Description: at(description), Activity: at(activity),
 			Symbol: at(symbol), Quantity: at(quantity), Amount: at(amount), Debit: at(debit), Credit: at(credit),
 		}
 	}
 	for _, note := range ext.Notes {
 		if note.Raw != nil {
-			file.Rows = append(file.Rows, read(note.Line, note.Raw))
+			file.Rows = append(file.Rows, read(note.Line, note.Date, note.Raw))
 		}
 	}
 	for _, row := range ext.Rows {
 		if len(row.Raw) == 0 || row.Date.IsZero() {
 			continue
 		}
-		line := read(row.Line, row.Raw)
+		line := read(row.Line, row.Date, row.Raw)
 		file.Rows = append(file.Rows, line)
+		if !row.Valid() && !row.ActivityUnresolved {
+			continue // it names no security that this import can bring in
+		}
 		if code := strings.ToUpper(line.Symbol); code != "" && !slices.ContainsFunc(file.Securities, func(s ai.CSVSecurity) bool { return s.Symbol == code }) {
 			file.Securities = append(file.Securities, ai.CSVSecurity{Symbol: code, Name: cmp.Or(ext.Names[code], line.Description)})
 		}
@@ -127,7 +131,9 @@ func readsBetterWithAI(res *service.ImportResult) bool {
 // applyCSVActivityDecisions re-parses the original bytes with the validated
 // activity choices. Every proposed line is checked against the file's own
 // values; missing, duplicate, out-of-range or contradictory answers are simply
-// dropped so those rows remain unresolved for an inline choice.
+// dropped so those rows remain unresolved for an inline choice. A trade whose
+// units the file does not print stays open too: as plain money it would look
+// done while the holding is wrong.
 func applyCSVActivityDecisions(data []byte, mapping ingestion.ColumnMapping, existing, proposed map[int]string, needed []int) (map[int]string, *ingestion.ParseResult, map[int]string) {
 	base := make(map[int]string, len(existing))
 	for line, activity := range existing {
@@ -167,7 +173,7 @@ func applyCSVActivityDecisions(data []byte, mapping ingestion.ColumnMapping, exi
 			valid := false
 			for i := range parsed.Rows {
 				if parsed.Rows[i].Line == line {
-					valid = parsed.Rows[i].Valid()
+					valid = parsed.Rows[i].Valid() || parsed.Rows[i].TradeWithoutUnits()
 					break
 				}
 			}

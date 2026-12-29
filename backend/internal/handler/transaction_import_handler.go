@@ -116,11 +116,13 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 	}
 	commit := c.PostForm("commit") == "true"
 	ext, err := h.registry.For(doc.MIME).Extract(c.Request.Context(), doc)
+	columnHelp := !commit && c.PostForm("ai_mapping") == "true" && !mapping.HasColumns()
+	uid := auth.MustUserID(c.Request.Context())
 	if err != nil {
 		// Only the first preview click with explicit consent asks for column
 		// help; a commit or a request that already names columns never calls AI.
 		var unmappable *ingestion.UnmappableError
-		if errors.As(err, &unmappable) && !commit && c.PostForm("ai_mapping") == "true" && !mapping.HasColumns() {
+		if errors.As(err, &unmappable) && columnHelp {
 			if c.PostForm("consent") != "true" {
 				message := "consent is required: column help sends the column headings and first two redacted data rows to the selected AI connection"
 				if c.PostForm("ai_activity") == "true" {
@@ -132,7 +134,7 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 				})
 				return
 			}
-			mapped, mapErr := h.mapCSVWithAI(c, auth.MustUserID(c.Request.Context()), id, doc, unmappable)
+			mapped, mapErr := h.mapCSVWithAI(c, uid, id, doc, unmappable)
 			if mapErr != nil {
 				var still *ingestion.UnmappableError
 				if !errors.As(mapErr, &still) {
@@ -146,8 +148,12 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 			h.writeImportParseError(c, err)
 			return
 		}
+	} else if columnHelp && c.PostForm("consent") == "true" && ext.Mapping.LacksTradeColumn() {
+		if ext, err = h.completeCSVMapping(c, uid, id, doc, ext); err != nil {
+			h.writeImportError(c, err)
+			return
+		}
 	}
-	uid := auth.MustUserID(c.Request.Context())
 	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), uid, id, doc, ext, commit, rowCategories)
 	if err != nil {
 		h.writeImportError(c, err)
