@@ -368,7 +368,7 @@ func TestParse_HeaderlessDebitCredit(t *testing.T) {
 func TestParse_IncompleteFirstPayment(t *testing.T) {
 	for _, first := range []string{
 		"03/DEC/2026,Coffee,-4.50",
-		"2026-12-01,Coffee,\"12,34\"",
+		"2026-12-01,Coffee,\"12,3,4\"",
 		"2026-12-01,Coffee",
 	} {
 		raw := first + "\n2026-12-02,Refund,20\n"

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -68,6 +70,12 @@ func (r ParsedRow) Undecided() bool {
 	return r.Valid() && r.Symbol == "" && !r.Report() && r.Kind() == "" && strings.ContainsFunc(r.Stated, unicode.IsLetter)
 }
 
+// TradeWithoutUnits reports whether the row buys or sells a security and the
+// file prints no units for it.
+func (r ParsedRow) TradeWithoutUnits() bool { return r.Err == errNoUnits }
+
+const errNoUnits = "The file prints no units for this trade"
+
 func (r ParsedRow) Report() bool {
 	switch r.Activity {
 	case "opening", "closing", "valuation", "position":
@@ -111,6 +119,20 @@ func describeWithAsset(description, symbol string) string {
 	return desc + " (" + sym + ")"
 }
 
+// movesNoUnits reports whether a line of money prints units that say nothing: 0,
+// or a count of 1 on a line without a security, as in 1 times the amount.
+func movesNoUnits(activity, symbol, units, cash string) bool {
+	u, err := parseAmount(units)
+	if err != nil {
+		return false
+	}
+	if c, err := parseAmount(cash); err != nil || c.IsZero() {
+		return false
+	}
+	trade := activity == "buy" || activity == "sell" || activity == "reward"
+	return u.IsZero() || symbol == "" && !trade && u.Equal(decimal.NewFromInt(1))
+}
+
 // CSV and document extractors share the same validation. A value column on a
 // reward or a snapshot is never a second cash movement.
 func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description string) ParsedRow {
@@ -146,6 +168,9 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	// cash transfer). Keep the security name in the description and book the
 	// money to the account's cash asset.
 	isReport := r.Report()
+	if !isReport && movesNoUnits(activity, symbol, units, cash) {
+		units = ""
+	}
 	if symbol != "" && strings.TrimSpace(units) == "" && strings.TrimSpace(cash) != "" &&
 		activity != "buy" && activity != "sell" && activity != "reward" && !isReport {
 		q, err := parseAmount(cash)
@@ -189,6 +214,11 @@ func WithActivity(r ParsedRow, activity, symbol, kind, units, cash, description 
 	}
 	r.Description = description
 	r.Symbol = symbol
+	if symbol != "" && strings.TrimSpace(units) == "" && (activity == "buy" || activity == "sell") {
+		r.Err = errNoUnits
+		r.ActivityUnresolved = true
+		return r
+	}
 	r.AssetKind = strings.ToLower(strings.TrimSpace(kind))
 	if r.AssetKind == "" && activity == "reward" {
 		r.AssetKind = "crypto"

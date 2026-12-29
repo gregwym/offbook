@@ -3,8 +3,8 @@ package ingestion
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -73,7 +73,7 @@ func sensitiveSampleHeader(header string) bool {
 		"account", "acct", "card", "cardholder", "iban", "bic", "swift", "routing", "transit",
 		"sort code", "sortcode", "bsb", "ifsc", "ssn", "social security",
 		"tax id", "tin", "ein", "passport", "driver", "license", "licence",
-		"cusip", "isin", "sedol", "figi",
+		"cusip", "sedol", "figi",
 		"password", "passwd", "passcode", "pin", "cvv", "cvc", "security code",
 		"secret", "token", "api key", "email", "e mail", "phone", "telephone",
 		"mobile", "cell", "contact", "address", "street", "city", "state", "zip", "postal",
@@ -92,10 +92,8 @@ func looksLikeDateValue(s string) bool {
 		return true
 	}
 	for _, layouts := range dateFormatLayouts {
-		for _, layout := range layouts {
-			if _, err := time.Parse(layout, s); err == nil {
-				return true
-			}
+		if _, ok := readDay(s, layouts); ok {
+			return true
 		}
 	}
 	return false
@@ -120,9 +118,36 @@ func redactSampleValue(value string) string {
 	if trimmed == "" || looksLikeDateValue(trimmed) {
 		return value
 	}
-	if looksLikeFormattedMoney(trimmed) {
+	if looksLikeFormattedMoney(trimmed) || isISIN(trimmed) {
 		return value
 	}
 	out := sampleEmailRE.ReplaceAllString(value, redactedSample)
 	return sampleIdentifierRE.ReplaceAllString(out, redactedSample)
+}
+
+var isinShape = regexp.MustCompile(`^[A-Z]{2}[A-Z0-9]{9}[0-9]$`)
+
+// isISIN reports whether a value is the public number of a security, which some
+// files print instead of a ticker. Its last digit checks the others.
+func isISIN(s string) bool {
+	if !isinShape.MatchString(s) {
+		return false
+	}
+	digits := ""
+	for _, r := range s {
+		if r >= 'A' {
+			digits += strconv.Itoa(int(r - 'A' + 10))
+		} else {
+			digits += string(r)
+		}
+	}
+	sum := 0
+	for i := range len(digits) {
+		d := int(digits[len(digits)-1-i] - '0')
+		if i%2 == 1 {
+			d *= 2
+		}
+		sum += d/10 + d%10
+	}
+	return sum%10 == 0
 }

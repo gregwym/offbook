@@ -100,8 +100,32 @@ AI used to read only the lines whose activity no rule knew. It could not see how
 
 - Dates, units and amounts come from the file. A line that the file explains itself is not overruled.
 - A type that AI read is used only for a symbol that neither the file nor one existing asset settles.
-- Two symbols become one asset only if one of them would end below zero alone and neither does together. The symbol of today is used, or the old one if only that has entries, because an import moves no entry to another asset. Two symbols that both have entries stay apart. A later file follows what the first import did.
+- Two symbols become one asset only if neither ends below zero together, and either one of them would alone or the ledger already has trades of the file under the other symbol. A bank can list old trades under the new ticker, and they would count twice. The symbol of today is used, or the old one if only that has entries, because an import moves no entry to another asset. Two symbols that both have entries stay apart. A later file follows what the first import did.
 - A security that ends below zero is a question for the owner in any case. It does not hold back the import, because an earlier purchase can be missing from the file.
 - Some files print the units or the cash of a trade without a sign, or the cost of a purchase as a positive amount. The word then gives the direction, if no other trade of the file has the sign that is missing. For an activity that AI or the owner chose, the other lines also have to show it.
 
 The checks cannot find a wrong type, a wrong pair that happens to add up, or a line whose activity AI misread and whose signs fit all the same. The preview marks what AI read, and the owner can change each answer. See `TestImportCSVSymbols_*`, `TestReadCSVFile_Parts`, `TestParseCSV_TradeSigns` and `csv-whole-file.spec.ts`.
+
+## How a CSV is written (2026-12-28)
+
+Real exports were refused or read wrong for reasons that have nothing to do with who wrote them. A CSV does not say how it is written, but all of its lines agree on it. Each rule below reads the file as a whole, and no rule knows an institution, a heading or a phrase.
+
+| Rule | Why it holds | What it does not do |
+|---|---|---|
+| The cells are separated by the character, of comma, semicolon and tab, that cuts the most lines into the same number of cells. | A table has one width. | |
+| Numbers have a decimal comma if one of them reads in no other way and none has a decimal point. | One program writes all numbers. | `12,34` next to `1,234.50` stays an error. `1,250` alone is a decimal only between semicolons, which are there because the comma was taken. |
+| If the usual order of day and month does not read every date, the only order that does is used. | `24/08` says what `09/08` means. | When all days are 12 or less, the usual order stays, and the owner can change it. |
+| A date can have a time or a second date after it. | Neither changes the day by which the file lists the line. | Any other text next to a date is refused, and so is a number between two dates. |
+| An ISO code in an amount is its currency. | It says so. | Other letters stay an error. A holdings file, a balance and a line of a document have no place for a currency, so a code there is refused. |
+| 0 units, or 1 without a security, on a line of money are no units. | Nothing moves. | A trade needs its units. |
+| Units on a dividend, interest or fee line are what the money was counted on. | Income moves money only. | Units that came in for money that went out are a purchase, even if AI or the owner calls the line a dividend or interest. A tax on a dividend looks the same as a purchase, so there the word decides. |
+| If a sale has positive units and no units are negative, the units of the file have no direction. Units that move without money get it from the word: a deposit came in, a withdrawal went out. | A file prints signs or it does not. | "Transfer" alone does not say it, so the line stays open. Nothing is guessed. |
+| Units and price times 100 are the money, and the text has at least two numbers: a contract, not the security whose symbol it prints. | For a security the factor is 1, and a line that any column explains so is one. A contract is for 100 units, with an expiry and a strike price. | Offbook refuses it and says why, because it cannot value one. |
+| A line without a date whose money is the sum of the others is a note. | It is their total. | Any other number without a date stays a question. |
+| Money and units of 0 are no note if a column of numbers has text on that line. | Its cells do not stand below their headings. | |
+
+If a file with units has no known activity, security or money column, AI is asked for the columns that are missing, under the consent that the preview already has. Without the activity, a file that prints no signs would turn each sale into a purchase. Columns that were matched stay as they are. A trade whose units stand only in its text stays open: AI says that it is a trade, but no number comes from AI.
+
+A running balance confirms the money column when most of the lines of each currency follow from the one before, because an export can leave lines out.
+
+See `TestParseCSV_*` in `csv_format_test.go` and `TestImportCSVMapping_CompletesAFileOfUnits`.

@@ -2,9 +2,7 @@
 package ingestion
 
 import (
-	"bufio"
 	"cmp"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -66,6 +64,22 @@ type ColumnMapping struct {
 
 // split reports whether the mapping reads money from Debit/Credit columns.
 func (m ColumnMapping) split() bool { return m.Debit != "" || m.Credit != "" }
+
+// LacksTradeColumn reports whether a file of units has no column that says what
+// each line did, which security it did that with, or for how much money.
+func (m ColumnMapping) LacksTradeColumn() bool {
+	return m.Quantity != "" && (m.Activity == "" || m.Symbol == "" || m.Amount == "" && !m.split())
+}
+
+// Completed fills the columns that m does not have yet.
+func (m ColumnMapping) Completed(with ColumnMapping) ColumnMapping {
+	if m.Amount == "" && !m.split() {
+		m.Amount, m.Debit, m.Credit, m.FlipSign = with.Amount, with.Debit, with.Credit, with.FlipSign
+	}
+	m.Activity = cmp.Or(m.Activity, with.Activity)
+	m.Symbol = cmp.Or(m.Symbol, with.Symbol)
+	return m
+}
 
 // headerAliases maps each logical field to header names commonly emitted by
 // banks and brokerages. Lowercased; matched on trimmed, lowercased headers.
@@ -131,14 +145,8 @@ func parseDateLayout(s, format string) (time.Time, error) {
 	if !ok {
 		return parseDate(s)
 	}
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, fmt.Errorf("empty")
-	}
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
-		}
+	if t, ok := readDay(s, layouts); ok {
+		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("no layout matched")
 }
@@ -225,8 +233,10 @@ type ParseResult struct {
 type NoteLine struct {
 	Line int    `json:"line"`
 	Text string `json:"text"`
-	// Raw holds the cells of a line with a date. A text around the table has none.
-	Raw []string `json:"-"`
+	// Date and Raw are the date and the cells of a line that has a date. A text
+	// around the table has none.
+	Date time.Time `json:"-"`
+	Raw  []string  `json:"-"`
 }
 
 // ErrNoHeader / ErrUnmappable are domain errors the handler maps to 4xx.
@@ -283,14 +293,11 @@ type statementTable struct {
 
 // readTable reads the statement table from r.
 func readTable(r io.Reader) (*statementTable, error) {
-	input := bufio.NewReader(r)
-	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
-		_, _ = input.Discard(3)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("read statement: %w", err)
 	}
-	cr := csv.NewReader(input)
-	cr.FieldsPerRecord = -1 // tolerate ragged rows; we validate per-row
-	cr.TrimLeadingSpace = true
-
+	cr := newTableReader(data)
 	header, records, err := statementHeader(cr)
 	if err != nil {
 		return nil, err
@@ -302,18 +309,13 @@ func readTable(r io.Reader) (*statementTable, error) {
 			break
 		}
 		if err != nil {
-			var malformed *csv.ParseError
-			if !errors.As(err, &malformed) {
-				return nil, fmt.Errorf("read statement: %w", err)
-			}
-			records = append(records, csvRecord{line: malformed.StartLine, err: err})
+			records = append(records, csvRecord{line: cr.Line(), err: err})
 			continue
 		}
 		if isBlank(rec) {
 			continue
 		}
-		line, _ := cr.FieldPos(0)
-		records = append(records, csvRecord{line: line, fields: rec})
+		records = append(records, csvRecord{line: cr.Line(), fields: rec})
 	}
 	return &statementTable{header: header, records: records, headless: headless}, nil
 }
@@ -368,8 +370,12 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		}
 		return nil, err
 	}
+	if mapping.DateFormat == "" {
+		mapping.DateFormat = dateOrder(records, idx.date)
+		idx.dateFormat = mapping.DateFormat
+	}
 	res := &ParseResult{Mapping: mapping, Headers: header, Samples: samples}
-	signs := idx.tradeSigns(records, activities)
+	signs, contracts := idx.tradeSigns(records, activities), idx.contracts(records, len(header))
 	for _, record := range records {
 		if record.err != nil {
 			res.Rows = append(res.Rows, ParsedRow{Line: record.line, Err: fmt.Sprintf("malformed row: %v", record.err)})
@@ -383,7 +389,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		row.Raw = rec
 		row.Confidence = 1
 		row.Reference = field(rec, idx.reference)
-		row.Currency = strings.ToUpper(strings.TrimSpace(field(rec, idx.currency)))
+		row.Currency = strings.ToUpper(cmp.Or(field(rec, idx.currency), idx.printedCurrency(rec)))
 		activity := field(rec, idx.activity)
 		row.Stated = strings.TrimSpace(activity)
 		chosen, overridden := activities[record.line]
@@ -395,7 +401,18 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		symbol, units := field(rec, idx.symbol), field(rec, idx.units)
 		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
 			units, cash := signs.settle(idx.activityOf(rec, activities[record.line]), idx.activityOf(rec, ""), units, idx.cash(rec))
+			if overridden && countsUnits(activity, units, cash) {
+				units = ""
+			}
+			directed := true
+			if symbol != "" && !csvRowHasCash(rec, idx) {
+				units, directed = signs.moved(activity, units)
+			}
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, cash, field(rec, idx.description))
+			if !directed && row.Valid() {
+				row.Err = "This file prints units without a sign. Choose Deposit if these came in or Withdrawal if they went out. Leave the line out if the holding did not change"
+				row.ActivityUnresolved = true
+			}
 		}
 		if row.Valid() && row.Symbol != "" && !row.Report() && csvRowHasCash(rec, idx) &&
 			row.Activity != "buy" && row.Activity != "sell" &&
@@ -407,6 +424,10 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			row.Err = "Check signed trade units and cash"
 			row.ActivityUnresolved = true
 		}
+		if contracts[record.line] && !row.Date.IsZero() {
+			row.Err = fmt.Sprintf("This is an option or another contract on %s, not %s itself. Offbook cannot import contracts yet", row.Symbol, row.Symbol)
+			row.ActivityUnresolved = false
+		}
 		if row.Err != "" && row.ActivityUnresolved && row.Symbol != "" && !rawAmount.IsZero() && !row.Amount.Equal(rawAmount) {
 			original := rawAmount
 			row.OriginalAmount = &original
@@ -417,6 +438,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		res.Rows = append(res.Rows, row)
 	}
 
+	idx.numbers = numberColumns(res.Rows, len(header))
 	res.Rows, res.Notes = splitNotes(res.Rows, idx)
 	if len(res.Rows) == 0 {
 		return nil, ErrNoDataRows
@@ -445,7 +467,7 @@ type csvRecord struct {
 
 // Find the table before applying the user's mapping. Preview and commit then
 // start at the same physical record, even when commit supplies column names.
-func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
+func statementHeader(cr *tableReader) ([]string, []csvRecord, error) {
 	var first []string
 	var data []csvRecord
 	width := 0
@@ -487,8 +509,7 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 		// A partial payment can still carry a date or amount. Keep it for the
 		// row validator, including when a short first line omits a whole column.
 		if date && filled >= 2 || amount && filled >= 3 {
-			line, _ := cr.FieldPos(0)
-			data = append(data, csvRecord{line: line, fields: fields})
+			data = append(data, csvRecord{line: cr.Line(), fields: fields})
 			width = max(width, len(fields))
 			// A full-width payment can have an empty memo. Leave later rows
 			// to the row validator even if the next one is malformed.
@@ -516,6 +537,27 @@ type fieldIndex struct {
 	date, amount, debit, credit, description, balance  int
 	activity, symbol, kind, units, reference, currency int
 	dateFormat                                         string
+	numbers                                            []int // columns that print numbers
+}
+
+// numberColumns are the columns that print a number on most lines.
+func numberColumns(rows []ParsedRow, width int) (out []int) {
+	for i := range width {
+		numbers, texts := 0, 0
+		for _, row := range rows {
+			if cell := field(row.Raw, i); cell == "" {
+				continue
+			} else if _, err := parseAmount(cell); err == nil {
+				numbers++
+			} else {
+				texts++
+			}
+		}
+		if numbers > texts {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // uses reports whether a column already has a meaning.
@@ -524,8 +566,8 @@ func (f fieldIndex) uses(i int) bool {
 }
 
 // splitNotes takes the lines that are no transaction out of the rows: those
-// that move neither money nor units, and the text above the first and below the
-// last transaction. Text without a date between two transactions can be a
+// that move neither money nor units, the total of the others, and the text above
+// the first and below the last transaction. Text without a date between two transactions can be a
 // damaged one, so it stays. Without one transaction the columns are wrong and
 // all rows stay.
 func splitNotes(rows []ParsedRow, idx fieldIndex) ([]ParsedRow, []NoteLine) {
@@ -535,7 +577,18 @@ func splitNotes(rows []ParsedRow, idx fieldIndex) ([]ParsedRow, []NoteLine) {
 	idle := func(row ParsedRow) bool {
 		return row.Raw != nil && !row.Report() && !isText(row) && idx.movesNothing(row.Raw)
 	}
-	kept := slices.DeleteFunc(slices.Clone(rows), idle)
+	sum, dated := decimal.Zero, 0
+	for _, row := range rows {
+		if !row.Date.IsZero() {
+			amount, _ := parseAmount(idx.cash(row.Raw))
+			sum, dated = sum.Add(amount), dated+1
+		}
+	}
+	total := func(row ParsedRow) bool {
+		amount, err := parseAmount(idx.cash(row.Raw))
+		return row.Date.IsZero() && dated > 1 && err == nil && !amount.IsZero() && amount.Equal(sum)
+	}
+	kept := slices.DeleteFunc(slices.Clone(rows), func(row ParsedRow) bool { return idle(row) || total(row) })
 	first := slices.IndexFunc(kept, func(row ParsedRow) bool { return !isText(row) })
 	if first < 0 {
 		return rows, nil
@@ -554,7 +607,7 @@ func splitNotes(rows []ParsedRow, idx fieldIndex) ([]ParsedRow, []NoteLine) {
 		if !stays[row.Line] {
 			note := NoteLine{Line: row.Line, Text: strings.Join(strings.Fields(strings.Join(row.Raw, " ")), " ")}
 			if !row.Date.IsZero() {
-				note.Raw = row.Raw
+				note.Date, note.Raw = row.Date, row.Raw
 			}
 			notes = append(notes, note)
 		}
@@ -582,7 +635,13 @@ func (f fieldIndex) movesNothing(rec []string) bool {
 		zero = true
 	}
 	if zero && f.units >= 0 {
-		return true
+		// Text in a column of numbers means that the cells of this line do not
+		// stand below their headings, and then its 0 can be another number.
+		return !slices.ContainsFunc(f.numbers, func(i int) bool {
+			cell := field(rec, i)
+			_, err := parseAmount(cell)
+			return cell != "" && err != nil
+		})
 	}
 	for i := range rec {
 		if f.uses(i) || zero && i == f.balance {
@@ -600,6 +659,12 @@ func (f fieldIndex) printsNumber(rec []string) bool {
 	return slices.ContainsFunc([]int{f.amount, f.debit, f.credit, f.balance, f.units}, func(i int) bool {
 		_, err := parseAmount(field(rec, i))
 		return err == nil
+	})
+}
+
+func currencyColumn(header []string) int {
+	return slices.IndexFunc(header, func(h string) bool {
+		return slices.Contains([]string{"currency", "currency code", "iso_currency_code"}, strings.ToLower(strings.TrimSpace(h)))
 	})
 }
 
@@ -656,7 +721,7 @@ func resolveMapping(header []string, requested ColumnMapping, autoDetect bool) (
 	idx.kind = column("asset kind", "asset_kind")
 	out.Symbol, idx.symbol = pick(requested.Symbol, "asset", "symbol", "ticker")
 	out.Quantity, idx.units = pick(requested.Quantity, "quantity", "units", "shares")
-	idx.currency = column("currency", "currency code", "iso_currency_code")
+	idx.currency = currencyColumn(header)
 	idx.reference = column("transaction id", "transaction_id", "reference")
 	var missing []string
 
@@ -730,6 +795,39 @@ func csvRowHasCash(rec []string, idx fieldIndex) bool {
 	return err == "" && !amount.IsZero()
 }
 
+// printedCurrency is the currency code in the cell of the money, if it has one.
+func (f fieldIndex) printedCurrency(rec []string) string {
+	for _, i := range []int{f.amount, f.debit, f.credit} {
+		if code, _ := cutCurrency(field(rec, i)); code != "" {
+			return code
+		}
+	}
+	return ""
+}
+
+// countsUnits reports whether the units of a line are what its money was counted
+// on, such as the shares that paid a dividend. Income, a fee and interest move
+// money only. Units that came in for money that went out are a purchase, and
+// that is no income, whoever says so. A tax on a dividend looks the same, so for
+// a fee the word decides.
+func countsUnits(activity, units, cash string) bool {
+	u, err := parseAmount(units)
+	if err != nil {
+		return false
+	}
+	c, err := parseAmount(cash)
+	if err != nil || c.IsZero() {
+		return false
+	}
+	switch NormalizeActivityChoice(activity) {
+	case "fee":
+		return true
+	case "dividend", "interest":
+		return !u.Mul(c).IsNegative()
+	}
+	return false
+}
+
 // cash is the money of a line as one signed amount.
 func (f fieldIndex) cash(rec []string) string {
 	if f.amount >= 0 || !csvRowHasCash(rec, f) {
@@ -749,6 +847,7 @@ func (f fieldIndex) activityOf(rec []string, chosen string) string {
 type tradeSigns struct {
 	units, cash bool // some units are negative, or some cash has the other sign
 	both        bool // buys and sells alike have units and cash of one sign
+	unsigned    bool // a sale has positive units, so no units say which way they went
 }
 
 func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (s tradeSigns) {
@@ -765,12 +864,29 @@ func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (
 		}
 		s.cash = s.cash || units.Mul(cash).IsNegative()
 		if units.Mul(cash).IsPositive() {
-			activity := f.activityOf(r.fields, activities[r.line])
+			activity := NormalizeActivityChoice(f.activityOf(r.fields, activities[r.line]))
 			bought, sold = bought || activity == "buy", sold || activity == "sell"
 		}
 	}
 	s.both = bought && sold
+	s.unsigned = sold && !s.units
 	return s
+}
+
+// moved gives units that move without money their direction. The word says it
+// where the units have no sign. ok is false if neither does.
+func (s tradeSigns) moved(activity, units string) (signed string, ok bool) {
+	u, err := parseAmount(units)
+	if err != nil || !u.IsPositive() || s.units {
+		return units, true
+	}
+	switch NormalizeActivityChoice(activity) {
+	case "withdrawal":
+		return u.Neg().String(), true
+	case "transfer":
+		return units, !s.unsigned
+	}
+	return units, true
 }
 
 // settle gives the units and the cash of a trade their signs, where the file
@@ -875,7 +991,7 @@ func NewRow(line int, dateStr, amountStr, description string, confidence float64
 		return row
 	}
 	row.Date = d
-	amt, err := parseAmount(amountStr)
+	amt, err := parseBareAmount(amountStr)
 	if err != nil {
 		row.Err = fmt.Sprintf("unparseable amount %q", amountStr)
 		return row
@@ -893,14 +1009,8 @@ func NewRow(line int, dateStr, amountStr, description string, confidence float64
 }
 
 func parseDate(s string) (time.Time, error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}, fmt.Errorf("empty")
-	}
-	for _, layout := range dateLayouts {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
-		}
+	if t, ok := readDay(s, dateLayouts); ok {
+		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("no layout matched")
 }
@@ -946,6 +1056,7 @@ func parseAmount(s string) (decimal.Decimal, error) {
 		neg = true
 		s = s[1 : len(s)-1]
 	}
+	_, s = cutCurrency(s)
 	// Currency signs and spaces are allowed in formatted amounts.
 	replacer := strings.NewReplacer("$", "", "€", "", "£", "", " ", "")
 	s = replacer.Replace(s)
@@ -966,6 +1077,16 @@ func parseAmount(s string) (decimal.Decimal, error) {
 		d = d.Neg()
 	}
 	return d, nil
+}
+
+// parseBareAmount refuses an amount with a currency code. A position, a balance
+// and a line of a document have no place for the currency, and without it the
+// money would count as the account's.
+func parseBareAmount(s string) (decimal.Decimal, error) {
+	if code, _ := cutCurrency(s); code != "" {
+		return decimal.Zero, fmt.Errorf("amount in %s", code)
+	}
+	return parseAmount(s)
 }
 
 func trimAll(ss []string) []string {

@@ -19,11 +19,12 @@ import (
 const csvMappingTimeout = 60 * time.Second
 
 // mapCSVWithAI asks the configured Statement extraction target for a column
-// mapping when local detection failed on a preview. Before anything leaves
-// Offbook, the account must still be visible to its owner and the consent is
-// recorded in ingestion_jobs; the outbound request contains only the headings
-// and first two redacted rows. The answer is checked against the original CSV
-// by ingestion. Any problem leaves the manual mapper with its samples.
+// mapping when local detection failed on a preview, or left out a column that a
+// file of units needs. Before anything leaves Offbook, the account must still be
+// visible to its owner and the consent is recorded in ingestion_jobs; the
+// outbound request contains only the headings and first two redacted rows. The
+// answer is checked against the original CSV by ingestion. Any problem leaves
+// the manual mapper with its samples.
 func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, userID, accountID int64, doc ingestion.Document, ue *ingestion.UnmappableError) (*ingestion.Extraction, error) {
 	if h.globalAI == nil || len(ue.Samples) == 0 || len(ue.Headers) == 0 {
 		return nil, ue
@@ -84,4 +85,28 @@ func (h *TransactionHandler) mapCSVWithAI(c *gin.Context, userID, accountID int6
 		ue.Samples = suggested.Samples
 	}
 	return nil, ue
+}
+
+// completeCSVMapping asks for the columns that a file of units lacks after the
+// familiar headings are matched: what a line did, or its money. Without them a
+// sale would look like a purchase. The columns that were matched stay.
+func (h *TransactionHandler) completeCSVMapping(c *gin.Context, userID, accountID int64, doc ingestion.Document, ext *ingestion.Extraction) (*ingestion.Extraction, error) {
+	unmappable := &ingestion.UnmappableError{Headers: ext.Headers, Samples: ext.Samples}
+	mapped, err := h.mapCSVWithAI(c, userID, accountID, doc, unmappable)
+	var still *ingestion.UnmappableError
+	if err != nil && !errors.As(err, &still) {
+		return nil, err
+	}
+	found := unmappable.Suggestion
+	if mapped != nil {
+		found = &mapped.Mapping
+	}
+	if found == nil {
+		return ext, nil
+	}
+	doc.CSVMapping = ext.Mapping.Completed(*found)
+	if mapped, err = h.registry.For(doc.MIME).Extract(c.Request.Context(), doc); err != nil {
+		return ext, nil
+	}
+	return mapped, nil
 }

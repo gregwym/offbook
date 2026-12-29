@@ -134,18 +134,33 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		if !balanceAvailable {
 			return true
 		}
-		var balances, amounts []decimal.Decimal
+		// Each currency has a balance of its own. Gaps in the export break some
+		// links, and most of the others still have to hold.
+		type line struct{ balance, amount decimal.Decimal }
+		last := map[string]line{}
+		oldestFirst, newestFirst, links := 0, 0, 0
 		for i, r := range records {
-			if d, err := parseAmount(field(r.fields, proposedBalance)); err == nil {
-				balances, amounts = append(balances, d), append(amounts, values[i])
+			d, err := parseAmount(field(r.fields, proposedBalance))
+			if err != nil {
+				continue
 			}
-		}
-		return runningBalanceMatches(balances, amounts, order, func(delta, amount decimal.Decimal) bool {
+			now := line{d, values[i]}
 			if flip {
-				amount = amount.Neg()
+				now.amount = now.amount.Neg()
 			}
-			return delta.Equal(amount)
-		})
+			currency := strings.ToUpper(field(r.fields, currencyColumn(header)))
+			if before, ok := last[currency]; ok {
+				links++
+				if order <= 0 && now.balance.Sub(before.balance).Equal(now.amount) {
+					oldestFirst++
+				}
+				if order >= 0 && before.balance.Sub(now.balance).Equal(before.amount) {
+					newestFirst++
+				}
+			}
+			last[currency] = now
+		}
+		return max(oldestFirst, newestFirst)*2 > links
 	}
 	moneyAccepted := false
 	if proposesSplit {

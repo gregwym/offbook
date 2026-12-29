@@ -111,7 +111,7 @@ func NewPosition(line int, symbol, name, kind, qty, price, value, asOf string, a
 	if !validPositionKinds[p.AssetKind] {
 		p.AssetKind = "equity"
 	}
-	q, err := parseAmount(qty)
+	q, err := parseBareAmount(qty)
 	if err != nil {
 		p.Err = fmt.Sprintf("unparseable quantity %q", qty)
 		return p
@@ -122,12 +122,12 @@ func NewPosition(line int, symbol, name, kind, qty, price, value, asOf string, a
 	}
 	p.Quantity = q
 	if strings.TrimSpace(price) != "" {
-		if d, err := parseAmount(price); err == nil && !d.IsNegative() {
+		if d, err := parseBareAmount(price); err == nil && !d.IsNegative() {
 			p.Price = &d
 		}
 	}
 	if strings.TrimSpace(value) != "" {
-		if d, err := parseAmount(value); err == nil {
+		if d, err := parseBareAmount(value); err == nil {
 			p.Value = &d
 		}
 	}
@@ -153,7 +153,7 @@ func ParseClosingBalance(balance, asOf string) (bal decimal.Decimal, at time.Tim
 	if strings.TrimSpace(balance) == "" {
 		return decimal.Zero, time.Time{}, false
 	}
-	b, err := parseAmount(balance)
+	b, err := parseBareAmount(balance)
 	if err != nil {
 		return decimal.Zero, time.Time{}, false
 	}

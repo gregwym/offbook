@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
 import { signIn } from '../fixtures/session.mjs'
 import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, post, signin, withQAClient } from '../fixtures/state.mjs'
+import { createThrowawayUser, get, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for CSV amount signs (#542). A card export that lists purchases as
@@ -114,6 +115,35 @@ test.describe('CSV amount signs', () => {
     await page.getByRole('checkbox', { name: 'Flip signs' }).check()
     await expect(page.getByText('3 in your ledger already', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Import 0 new', exact: true })).toBeDisabled()
+  })
+
+  // An export from a place where 1.234,50 is a number, with an option between
+  // the shares: the numbers read right, and the option does not become shares.
+  test('decimal commas read right, and an option is not its stock', async ({ page }, testInfo) => {
+    process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+    const user = await createThrowawayUser({ suite: `format-${testInfo.project.name}` })
+    const cookie = await signin(user.email, user.password)
+    const symbol = `QD${randomBytes(3).toString('hex').toUpperCase()}`
+    await post(cookie, '/assets/ensure', { symbol, kind: 'equity', display_name: symbol })
+    const account = (await post(cookie, '/accounts', { name: 'Sign Broker', institution_slug: 'manual', account_type: 'investment', currency: 'USD' })).data.id
+    await signIn(page, user.email, user.password)
+    await page.goto('/accounts')
+    await openImport(page, 'Sign Broker')
+    await chooseStatement(page, 'broker.csv', [
+      'Date;Description;Activity;Symbol;Quantity;Price;Amount',
+      '24/08/2026 09:30:00;Sign deposit;deposit;;;;USD 5.000,00',
+      `25/08/2026 10:15:00;Sign shares;buy;${symbol};12,5;98,76;USD -1.234,50`,
+      `26/08/2026 11:00:00;CALL Sign 16/10/26 120;sell;${symbol};-2;1,25;USD 249,10`,
+    ].join('\n'))
+    await page.getByRole('button', { name: 'Preview' }).click()
+    await expect(page.getByText(`This is an option or another contract on ${symbol}`).locator('visible=true').first()).toBeVisible()
+    await expectNoOverflow(page)
+    await testInfo.attach(`${testInfo.project.name}-format`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+    await page.getByRole('button', { name: 'Import 2 new' }).click()
+    await expect(page.getByText('Not imported', { exact: true })).toBeVisible()
+    const { data } = await get(cookie, `/accounts/${account}`)
+    const held = Object.fromEntries(data.positions.map((p: { symbol: string; quantity: string }) => [p.symbol, Number(p.quantity)]))
+    expect(held).toMatchObject({ [symbol]: 12.5, USD: 3765.5 })
   })
 })
 
