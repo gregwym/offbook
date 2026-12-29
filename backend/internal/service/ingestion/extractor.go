@@ -58,6 +58,10 @@ type Document struct {
 	// Answered, when set, runs once the recipient answered for the whole
 	// document and before its answer is checked.
 	Answered func()
+	// LocalLog, when set, hears about a local PDF step that failed or was
+	// reduced: the step name and the kind of error. It never receives the file
+	// name, the content or extracted text, so callers can log it safely.
+	LocalLog func(step, kind string)
 }
 
 // Extraction is the neutral, source-tagged output every Extractor produces:

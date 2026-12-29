@@ -131,6 +131,8 @@ The preview shows each such row with what it will count as and a category picker
 
 SignCheck ignores duplicates, invalid rows and money in that already has a category, and still warns when purchases were exported as money in.
 
+Updated by #1240 (December 2026): a loan's incoming row is principal paid back, not one of the ambiguous card credits above. It files under the existing Transfer category without a category picker, and the owner's rules still come first. A loan statement also reports the principal still owed as its negative closing balance, so a loan with only a balance previews and imports. Credit cards keep the behavior above.
+
 ### 9. A long statement is read in parts (December 2026)
 
 One reply had to list every line of a statement, and it stopped at the output limit on a long one. A reasoning model also spends that limit on its thinking, so a statement could fail before the first line was complete. Nothing was saved, and the owner had no way around it.

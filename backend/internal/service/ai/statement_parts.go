@@ -130,6 +130,12 @@ func (r *statementReader) statement(ctx context.Context, doc ingestion.Document,
 			several = true
 			joined.Rows = append(joined.Rows, answer.Rows...)
 			joined.Pages = append(joined.Pages, answer.Pages...)
+			if note := strings.TrimSpace(answer.Notes); note != "" {
+				if joined.Notes != "" {
+					joined.Notes += "\n"
+				}
+				joined.Notes += note
+			}
 		}
 	}
 	if len(joined.Rows) == 0 && len(joined.Positions) == 0 && strings.TrimSpace(joined.ClosingBalance) == "" {

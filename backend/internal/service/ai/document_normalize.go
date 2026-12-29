@@ -215,6 +215,11 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 	meta.Issues = append(meta.Issues, notes.issues()...)
+	if note := strings.TrimSpace(parsed.Notes); note != "" {
+		// The model's explanation, such as why a loan payment without a printed
+		// principal split has no row, stays visible in the preview's notices.
+		meta.Issues = append(meta.Issues, ingestion.StatementIssue{Code: "statement_note", Message: note})
+	}
 
 	// Verify the row count each page declares against what was actually
 	// extracted for that page.

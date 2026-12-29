@@ -54,24 +54,38 @@ func StatementKind(doc Document) (string, error) {
 // Prepare reads the pages of a PDF statement on this server, and renders them
 // when the model only takes images. The file is on disk only meanwhile.
 func (doc *Document) Prepare(pageImages bool) error {
+	report := func(step, kind string) {
+		if doc.LocalLog != nil {
+			doc.LocalLog(step, kind)
+		}
+	}
 	kind, err := StatementKind(*doc)
-	if err != nil || kind != "pdf" {
+	if err != nil {
+		report("statement_kind", errorKind(err))
 		return err
+	}
+	if kind != "pdf" {
+		return nil
 	}
 	dir, err := os.MkdirTemp("", "offbook-statement-")
 	if err != nil {
+		report("prepare", errorKind(err))
 		return fmt.Errorf("prepare statement: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	path := filepath.Join(dir, "statement.pdf")
 	if err := os.WriteFile(path, doc.Data, 0o600); err != nil {
+		report("prepare", errorKind(err))
 		return fmt.Errorf("prepare statement: %w", err)
 	}
-	if doc.PDF, err = AnalyzePDF(path); err != nil {
+	if doc.PDF, err = analyzePDF(path, doc.LocalLog); err != nil {
 		return err
 	}
 	if pageImages {
-		doc.PageImages, err = RenderPDFPages(path, dir)
+		if doc.PageImages, err = renderPDFPages(path, dir, len(doc.PDF.Pages)); err != nil {
+			report("pdftoppm", errorKind(err))
+			return err
+		}
 	}
-	return err
+	return nil
 }

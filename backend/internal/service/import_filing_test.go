@@ -162,10 +162,11 @@ func TestImportFiling_CardCredits(t *testing.T) {
 	}
 }
 
-// Only money in on something owed is ambiguous.
+// Only money in on a credit card is ambiguous. A loan repayment reduces what
+// is owed, so it is filed as a transfer without asking.
 func TestImportFiling_CreditsOnOtherAccounts(t *testing.T) {
 	csv := "Date,Description,Amount\n2026-05-15,Payment received,500\n"
-	for kind, explained := range map[string]bool{"checking": false, "loan": true} {
+	for kind, explained := range map[string]bool{"checking": false, "credit_card": true, "loan": false} {
 		t.Run(kind, func(t *testing.T) {
 			svc, uid, acct, _ := newCardImportSvc(t, kind)
 			preview, err := statementfile.Import(t.Context(), svc, service.ImportReview{}, uid, acct, csvDoc("plain.csv", csv), mustExtract(t, csv), false, nil)
@@ -182,7 +183,7 @@ func TestImportFiling_CreditsOnOtherAccounts(t *testing.T) {
 // What a file says a line is files it the way a bank's own kind would, whatever
 // the line is called. The owner's rules still come first. So do earlier choices,
 // except for money that moved: see TestImportFiling_MovedMoneyWithAnEarnedName.
-// Money in on something owed still waits for the owner.
+// Money in on a credit card still waits for the owner.
 func TestImportFiling_StatedActivity(t *testing.T) {
 	const csv = "Date,Description,Activity,Symbol,Quantity,Amount\n" +
 		"2026-05-15,Example Growth ETF,Dividend,XYZ,,41.17\n" +
