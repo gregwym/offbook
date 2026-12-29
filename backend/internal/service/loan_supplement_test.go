@@ -299,6 +299,8 @@ func TestLoanFiling_AutoPayMortgageStaysMortgage(t *testing.T) {
 	}{
 		{"mortgage autopay", "Mortgage", "Example Bank", "AutoPay - Automatic payment", "rent-mortgage"},
 		{"other automatic payment", "Personal loan", "Example Bank", "Automatic payment - AutoPay", "transfer"},
+		{"auto in the account name", "Example Auto", "Example Bank", "Principal payment", "transportation"},
+		{"auto pay in the description", "Personal loan", "Example Bank", "Auto Pay principal", "transfer"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -758,7 +758,7 @@ Schema version: `000105` (golang-migrate head)
 - `loan_terms_import_job_id_fkey`: `FOREIGN KEY (import_job_id) REFERENCES ingestion_jobs(id) ON DELETE SET NULL`
 - `loan_terms_pkey`: `PRIMARY KEY (id)`
 - `loan_terms_rate_type_check`: `CHECK (((rate_type IS NULL) OR (rate_type = ANY (ARRAY['fixed'::text, 'variable'::text]))))`
-- `loan_terms_source_check`: `CHECK ((source = ANY (ARRAY['statement'::text, 'manual'::text])))`
+- `loan_terms_source_check`: `CHECK ((source = ANY (ARRAY['statement'::text, 'corrected'::text, 'manual'::text])))`
 - `loan_terms_user_id_fkey`: `FOREIGN KEY (user_id) REFERENCES users(id)`
 
 **Indexes**

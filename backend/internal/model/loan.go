@@ -31,10 +31,19 @@ func (a *LoanJobIDs) Scan(src any) error {
 	return nil
 }
 
+// Where a row of loan terms came from. A corrected row is a statement's row
+// the owner changed: it still prints the terms in force now and their due day,
+// but its values are the owner's.
+const (
+	LoanTermStatement = "statement"
+	LoanTermCorrected = "corrected"
+	LoanTermManual    = "manual"
+)
+
 // LoanTerm is one dated row of loan terms, from a statement or entered by
 // hand. Every field except the effective day may be empty. Terms on any day
 // take the latest non-empty value per field with an effective day on or before
-// that day; when a manual row and a statement share a day the manual row wins.
+// that day; the owner's row wins over a statement's on the same day.
 type LoanTerm struct {
 	ID                   int64            `gorm:"primaryKey" json:"id"`
 	UserID               int64            `gorm:"not null" json:"user_id"`
@@ -58,6 +67,12 @@ type LoanTerm struct {
 }
 
 func (LoanTerm) TableName() string { return "loan_terms" }
+
+// Printed reports whether a statement printed this row, corrected or not.
+func (t LoanTerm) Printed() bool { return t.Source != LoanTermManual }
+
+// ByOwner reports whether the owner entered or corrected this row's values.
+func (t LoanTerm) ByOwner() bool { return t.Source != LoanTermStatement }
 
 // LoanPayment is one payment a lender received and how it was applied. A part
 // the statement does not print is nil.

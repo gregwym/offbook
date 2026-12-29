@@ -36,39 +36,39 @@ type LoanTermDay struct {
 }
 
 type loanTermRank struct {
-	day    time.Time
-	manual bool
-	id     int64
+	day     time.Time
+	byOwner bool
+	id      int64
 }
 
 func loanRank(r model.LoanTerm) loanTermRank {
-	return loanTermRank{day: r.EffectiveOn, manual: r.Source == "manual", id: r.ID}
+	return loanTermRank{day: r.EffectiveOn, byOwner: r.ByOwner(), id: r.ID}
 }
 
 func (a loanTermRank) after(b loanTermRank) bool {
 	if !a.day.Equal(b.day) {
 		return a.day.After(b.day)
 	}
-	if a.manual != b.manual {
-		return a.manual
+	if a.byOwner != b.byOwner {
+		return a.byOwner
 	}
 	return a.id > b.id
 }
 
 // EffectiveLoanTerms takes each field from the latest non-empty row effective
-// on or before day, with a manual row winning a tie on the same day.
+// on or before day, with the owner's row winning a tie on the same day.
 func EffectiveLoanTerms(rows []model.LoanTerm, day time.Time) LoanTermParts {
 	return effectiveLoanTerms(rows, day, false)
 }
 
-// CurrentLoanTerms is what the loan page shows today. A statement row prints
-// the terms in force now even when its effective day is the next due date
-// still ahead; a manual row waits for its effective day.
+// CurrentLoanTerms is what the loan page shows today. A statement row, corrected
+// or not, prints the terms in force now even when its effective day is the next
+// due date still ahead; a hand-entered row waits for its effective day.
 func CurrentLoanTerms(rows []model.LoanTerm, day time.Time) LoanTermParts {
 	return effectiveLoanTerms(rows, day, true)
 }
 
-func effectiveLoanTerms(rows []model.LoanTerm, day time.Time, includeFutureStatement bool) LoanTermParts {
+func effectiveLoanTerms(rows []model.LoanTerm, day time.Time, includeFuturePrinted bool) LoanTermParts {
 	var out LoanTermParts
 	rank := map[string]loanTermRank{}
 	take := func(field string, r model.LoanTerm, ok bool, apply func()) {
@@ -82,7 +82,7 @@ func effectiveLoanTerms(rows []model.LoanTerm, day time.Time, includeFutureState
 		}
 	}
 	for _, r := range rows {
-		if r.EffectiveOn.After(day) && (!includeFutureStatement || r.Source != "statement") {
+		if r.EffectiveOn.After(day) && (!includeFuturePrinted || !r.Printed()) {
 			continue
 		}
 		take("rate", r, r.Rate != nil, func() { out.Rate = r.Rate })
@@ -238,11 +238,11 @@ func amortizedPayment(balance, rate decimal.Decimal, months int) decimal.Decimal
 }
 
 func (a loanTermRank) equal(b loanTermRank) bool {
-	return a.day.Equal(b.day) && a.manual == b.manual && a.id == b.id
+	return a.day.Equal(b.day) && a.byOwner == b.byOwner && a.id == b.id
 }
 
 // latestPaymentRow picks the row that states the monthly payment in force on
-// day, ordered like the terms: latest effective day, manual wins a tie.
+// day, ordered like the terms: latest effective day, the owner's row wins a tie.
 func latestPaymentRow(rows []model.LoanTerm, day time.Time) *model.LoanTerm {
 	var best *model.LoanTerm
 	var bestRank loanTermRank
@@ -264,7 +264,7 @@ func latestPaymentRow(rows []model.LoanTerm, day time.Time) *model.LoanTerm {
 func NextPaymentDay(rows []model.LoanTerm, today time.Time) time.Time {
 	var start time.Time
 	for _, r := range rows {
-		if r.Source == "statement" && r.EffectiveOn.After(start) {
+		if r.Printed() && r.EffectiveOn.After(start) {
 			start = r.EffectiveOn
 		}
 	}

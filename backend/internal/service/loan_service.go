@@ -385,7 +385,7 @@ func (s *LoanService) CreateTerm(ctx context.Context, userID, accountID int64, i
 	if err != nil {
 		return nil, err
 	}
-	t.UserID, t.AccountID, t.Source = userID, a.ID, "manual"
+	t.UserID, t.AccountID, t.Source = userID, a.ID, model.LoanTermManual
 	if err := s.db.WithContext(ctx).Create(t).Error; err != nil {
 		return nil, err
 	}
@@ -393,7 +393,9 @@ func (s *LoanService) CreateTerm(ctx context.Context, userID, accountID int64, i
 	return &d, nil
 }
 
-// UpdateTerm replaces one manual term row the caller owns.
+// UpdateTerm replaces the values of one term row the caller owns. A statement's
+// row becomes a corrected one and leaves its import, so undoing the import or
+// reading the statement again keeps the correction.
 func (s *LoanService) UpdateTerm(ctx context.Context, userID, id int64, in LoanTermInput) (*LoanTermData, error) {
 	var existing model.LoanTerm
 	err := s.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).First(&existing).Error
@@ -415,7 +417,9 @@ func (s *LoanService) UpdateTerm(ctx context.Context, userID, id int64, in LoanT
 	existing.PrincipalAndInterest, existing.Escrow = t.PrincipalAndInterest, t.Escrow
 	existing.MaturesOn, existing.InterestOnlyUntil, existing.OpenedOn = t.MaturesOn, t.InterestOnlyUntil, t.OpenedOn
 	existing.OriginalAmount, existing.CreditLimit, existing.EscrowBalance = t.OriginalAmount, t.CreditLimit, t.EscrowBalance
-	existing.Source = "manual"
+	if existing.Printed() {
+		existing.Source = model.LoanTermCorrected
+	}
 	existing.ImportJobID = nil
 	if err := s.db.WithContext(ctx).Save(&existing).Error; err != nil {
 		return nil, err

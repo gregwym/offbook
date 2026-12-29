@@ -18,7 +18,7 @@ CREATE TABLE loan_terms (
     original_amount        NUMERIC(30, 18) NULL,
     credit_limit           NUMERIC(30, 18) NULL,
     escrow_balance         NUMERIC(30, 18) NULL,
-    source                 TEXT NOT NULL CHECK (source IN ('statement', 'manual')),
+    source                 TEXT NOT NULL CHECK (source IN ('statement', 'corrected', 'manual')),
     import_job_id          BIGINT NULL REFERENCES ingestion_jobs(id) ON DELETE SET NULL,
     created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()

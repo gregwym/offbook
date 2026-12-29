@@ -31,6 +31,13 @@ func loanBankCategory(a *model.Account, ext *ingestion.Extraction) repository.Ba
 		}
 	}
 	text := strings.ToLower(strings.Join(parts, " "))
+	// "Auto" names a car loan in a lender's or account's name; in a payment
+	// description it usually means an automatic payment.
+	names := []string{a.Name, a.InstitutionSlug}
+	if ext != nil && ext.Statement != nil {
+		names = append(names, ext.Statement.Institution)
+	}
+	named := strings.ToLower(strings.Join(names, " "))
 	switch {
 	case containsAny(text, "mortgage", "home loan", "home equity", "home lending", "home finance", "heloc", "housing loan", "real estate") ||
 		ext != nil && ext.Loan != nil && (ext.Loan.Escrow != nil || ext.Loan.EscrowBalance != nil):
@@ -38,6 +45,7 @@ func loanBankCategory(a *model.Account, ext *ingestion.Extraction) repository.Ba
 	case containsAny(text, "student", "tuition", "education loan"):
 		return repository.BankCategory{Primary: "LOAN_PAYMENTS", Detailed: "LOAN_PAYMENTS_STUDENT_LOAN_PAYMENT", Confidence: "HIGH"}
 	case containsLoanWord(text, "car", "cars", "vehicle", "vehicles", "motorcycle", "motorcycles") ||
+		containsLoanWord(named, "auto") ||
 		containsAny(text, "car loan", "car payment", "car note", "auto loan", "auto finance", "auto credit", "auto note", "auto payment", "auto refinance", "boat loan"):
 		return repository.BankCategory{Primary: "LOAN_PAYMENTS", Detailed: "LOAN_PAYMENTS_CAR_PAYMENT", Confidence: "HIGH"}
 	default:

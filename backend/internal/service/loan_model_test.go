@@ -754,6 +754,85 @@ func TestLoanService_StatementTermsDueAheadShowToday(t *testing.T) {
 	}
 }
 
+// Correcting a statement's terms before its due date changes only the corrected
+// value: the row still prints the terms in force now and still gives the due
+// day. A later download of the same statement or its undo does not take the
+// correction back, and a hand-entered future rate still waits for its day.
+func TestLoanService_CorrectedStatementTermsDueAheadStayCurrent(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	today := dayOf(time.Now().UTC())
+	due := today.AddDate(0, 0, 10)
+	dueText := due.Format(time.DateOnly)
+	statement := func(tag string) *service.ImportResult {
+		t.Helper()
+		ext := loanStatementExtraction(t, nil, "-400000.00", today.Format(time.DateOnly))
+		ext.Statement.Pages[0].Kind = "summary"
+		ext.Loan = &ingestion.LoanDetails{
+			EffectiveOn: &due, Rate: dptr("6"), PrincipalAndInterest: dptr("2398.20"),
+			Escrow: dptr("500"), MaturesOn: dayptr("2057-01-01"),
+		}
+		res, err := importLoanExt(t, svc, uid, acct, docBytes(tag), ext, true)
+		if err != nil {
+			t.Fatalf("import %s: %v", tag, err)
+		}
+		return res
+	}
+	first := statement("misread-rate")
+	loans := graphLoan(t, g, uid, acct)
+	check := func(step string) {
+		t.Helper()
+		view, err := loans.View(context.Background(), uid, acct)
+		if err != nil {
+			t.Fatalf("%s: view: %v", step, err)
+		}
+		cur := view.CurrentTerms
+		if cur.Rate == nil || !cur.Rate.Equal(dec("5.5")) ||
+			cur.PrincipalAndInterest == nil || !cur.PrincipalAndInterest.Equal(dec("2398.20")) ||
+			cur.Escrow == nil || !cur.Escrow.Equal(dec("500")) {
+			t.Fatalf("%s: current terms = %+v, want the corrected 5.5 with the printed payment and escrow", step, cur)
+		}
+		if view.NextPaymentOn == nil || *view.NextPaymentOn != dueText {
+			t.Fatalf("%s: next payment = %v, want the printed due day %s", step, view.NextPaymentOn, dueText)
+		}
+		if view.Projection.PayoffDate == nil || len(view.Projection.Schedule) == 0 {
+			t.Fatalf("%s: projection = %+v, want a payoff date", step, view.Projection)
+		}
+		if row := view.Projection.Schedule[0]; row.Date != dueText || !row.Rate.Equal(dec("5.5")) {
+			t.Fatalf("%s: first scheduled payment = %+v, want %s at 5.5", step, row, dueText)
+		}
+	}
+
+	view, err := loans.View(context.Background(), uid, acct)
+	if err != nil || len(view.TermRows) != 1 {
+		t.Fatalf("term rows = %+v err=%v, want the statement's one", view, err)
+	}
+	correction := service.LoanTermInput{
+		EffectiveOn: &dueText, Rate: dptr("5.5"), PrincipalAndInterest: dptr("2398.20"),
+		Escrow: dptr("500"), MaturesOn: new("2057-01-01"),
+	}
+	// Saving a second time must not turn the row into a future manual one.
+	for _, step := range []string{"corrected", "corrected again"} {
+		if _, err := loans.UpdateTerm(context.Background(), uid, view.TermRows[0].ID, correction); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		check(step)
+	}
+
+	statement("misread-rate-again")
+	check("same statement downloaded again")
+	if _, err := svc.UndoImport(context.Background(), uid, *first.JobID); err != nil {
+		t.Fatalf("undo first import: %v", err)
+	}
+	check("first import undone")
+
+	nextWeek := today.AddDate(0, 0, 7).Format(time.DateOnly)
+	if _, err := loans.CreateTerm(context.Background(), uid, acct, service.LoanTermInput{EffectiveOn: &nextWeek, Rate: dptr("4.5")}); err != nil {
+		t.Fatalf("future manual term: %v", err)
+	}
+	check("hand-entered rate that starts later")
+}
+
 // A payment printed on two statements (a re-download with different bytes, or
 // an overlapping period) stays one row and survives undoing either import;
 // two identical payments within one statement both stay.
@@ -808,6 +887,11 @@ func TestLoanImport_PaymentSharedByStatementsStaysOne(t *testing.T) {
 	}
 	if view.Balance.String() != "-999300" {
 		t.Fatalf("balance after undoing first statement = %s, want -999300", view.Balance)
+	}
+	var principals int64
+	g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND amount = 700 AND deleted_at IS NULL", acct, model.KindFlow).Count(&principals)
+	if principals != 1 {
+		t.Fatalf("principal entries after undoing first statement = %d, want the one the second still lists", principals)
 	}
 
 	// The same statement with two identical printed payments keeps both.

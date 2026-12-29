@@ -224,7 +224,7 @@ func saveLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, det
 				OriginalAmount: copyDecimalPtr(details.OriginalAmount),
 				CreditLimit:    copyDecimalPtr(details.CreditLimit),
 				EscrowBalance:  copyDecimalPtr(details.EscrowBalance),
-				Source:         "statement", ImportJobID: &job,
+				Source:         model.LoanTermStatement, ImportJobID: &job,
 			}
 			if details.RateType != "" {
 				rt := details.RateType

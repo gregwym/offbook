@@ -253,7 +253,7 @@ var tables = []Table{
 			return s.goals.SoftDelete(s.ctx, owner, id)
 		},
 	}),
-	define("loan_terms", "loan_terms", "Dated loan terms. Terms on a day are the latest non-empty value per field with an effective day on or before it; a manual row wins a tie with a statement on the same day.", actions[loanTermFields]{
+	define("loan_terms", "loan_terms", "Dated loan terms. Terms on a day are the latest non-empty value per field with an effective day on or before it; the owner's row wins a tie with a statement on the same day. Correcting a statement's row keeps it as the terms in force now, with its due day; a new row waits for its effective day.", actions[loanTermFields]{
 		create: func(s *session, f loanTermFields) error {
 			_, err := s.loans.CreateTerm(s.ctx, s.userID, f.AccountID.Or(0), service.LoanTermInput{
 				EffectiveOn: text(f.EffectiveOn), Rate: exact(f.Rate), RateType: strPtr(f.RateType),
