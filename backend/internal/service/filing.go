@@ -266,10 +266,6 @@ func bankTransfer(b repository.BankCategory) bool {
 	return strings.HasPrefix(b.Primary, "TRANSFER_") || strings.HasPrefix(b.Detailed, "TRANSFER_") || b.Detailed == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || b.Detailed == "LOAN_PAYMENTS_OTHER_PAYMENT"
 }
 
-// loanPaymentCategory is money that pays down a loan's principal. It is filed
-// as the existing Transfer category.
-var loanPaymentCategory = repository.BankCategory{Primary: "TRANSFER_IN", Detailed: "TRANSFER_IN_LOAN_PAYMENT", Confidence: "HIGH"}
-
 // splitCategory is what an institution says of units that a stock split adds or
 // a reverse split takes away. A file that says the same is filed the same way.
 var splitCategory = repository.BankCategory{Product: "investment", Kind: "transfer", Subtype: "split"}

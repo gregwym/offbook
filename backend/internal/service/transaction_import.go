@@ -156,6 +156,8 @@ type ImportResult struct {
 	// Statement is the preview metadata/source checks for AI extraction
 	// (#960).
 	Statement *ingestion.StatementMetadata `json:"statement,omitempty"`
+	// Loan is what a loan statement printed about its terms and payments.
+	Loan *LoanPreview `json:"loan,omitempty"`
 }
 
 type importLine struct {
@@ -222,7 +224,25 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if source == "" {
 		source = "csv"
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets}
+	var loanPreview *LoanPreview
+	if a.AccountType == "loan" && ext.Loan != nil {
+		var previous []model.LoanTerm
+		if s.db != nil {
+			_ = s.db.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).
+				Order("effective_on ASC, id ASC").Find(&previous).Error
+		}
+		details, preview, rows, issues := prepareLoanImport(ext, previous)
+		loanPreview = preview
+		copied := *ext
+		copied.Loan, copied.Rows = details, rows
+		if len(issues) > 0 && copied.Statement != nil {
+			meta := *copied.Statement
+			meta.Issues = append(append([]ingestion.StatementIssue{}, copied.Statement.Issues...), issues...)
+			copied.Statement = &meta
+		}
+		ext = &copied
+	}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets, Loan: loanPreview}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
@@ -713,7 +733,36 @@ replan:
 		r.Moved = b.moved(legs, r.Changes, a)
 		r.Oversold = b.oversold(r.Moved, lines, s.review.Symbols)
 	}
-	if err = s.fileImport(ctx, a, lines, choices); err != nil {
+	var loanBank repository.BankCategory
+	if a.AccountType == "loan" {
+		loanBank = loanBankCategory(a, ext)
+	}
+	// A hand-entered principal payment already in the ledger is the same
+	// principal entry: link the statement line to it instead of booking a
+	// second one, so the balance and the payment list keep one row.
+	if a.AccountType == "loan" && s.db != nil {
+		usedManual := map[int64]bool{}
+		var manual []model.Transaction
+		if err = s.db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND source = 'manual' AND kind = ? AND amount > 0 AND deleted_at IS NULL", uid, aid, model.KindFlow).
+			Order("transaction_date ASC, id ASC").Find(&manual).Error; err != nil {
+			return nil, err
+		}
+		for i := range lines {
+			l := &lines[i]
+			if l.result.Status != ImportNew || !l.row.Amount.IsPositive() || l.row.Report() {
+				continue
+			}
+			for _, t := range manual {
+				if usedManual[t.ID] || !t.Amount.Equal(l.row.Amount) || dayOfDate(t.TransactionDate) != dayOfDate(l.row.Date) {
+					continue
+				}
+				usedManual[t.ID] = true
+				l.result.Status, l.result.Match, l.result.Error = ImportDuplicate, t.ID, ""
+				break
+			}
+		}
+	}
+	if err = s.fileImport(ctx, a, lines, choices, loanBank); err != nil {
 		return nil, err
 	}
 	if period != nil {
@@ -804,6 +853,14 @@ replan:
 	}
 	if err = s.commitPositions(ctx, uid, a, closing, ext, r, jobID); err != nil {
 		return nil, err
+	}
+	if jobID != nil && a.AccountType == "loan" && ext.Loan != nil {
+		if err = saveLoanImport(ctx, s.db, uid, aid, *jobID, ext.Loan, ext); err != nil {
+			return nil, err
+		}
+		if err = linkLoanPayments(ctx, s.db, uid, aid, *jobID); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
 }

@@ -1,0 +1,140 @@
+{
+ "statement": {
+  "institution": "ACME MORTGAGE COMPANY",
+  "account_type": "loan",
+  "account_last4": "9999",
+  "currency": "USD",
+  "period_start": "2032-06-01",
+  "period_end": "2032-06-30",
+  "closing_date": "2032-06-30",
+  "institution_address": "",
+  "holder_names": [],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "transactions",
+   "rows_count": 2,
+   "complete": true,
+   "note": "Single-page mortgage statement with two payment rows and principal balances. Only principal portions are listed as rows."
+  }
+ ],
+ "rows": [
+  {
+   "date": "2032-06-05",
+   "posted_date": "",
+   "amount": "1163.12",
+   "description": "Regular payment",
+   "confidence": 0.99,
+   "page": 1,
+   "source_text": "06/05/2032 Regular payment 2,530.15 1,163.12 1,367.03 0.00 0.00",
+   "source_locator": "p1:payment table row 1",
+   "memo_lines": [],
+   "balance_after": "",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  },
+  {
+   "date": "2032-06-20",
+   "posted_date": "",
+   "amount": "1000.00",
+   "description": "Extra payment",
+   "confidence": 0.99,
+   "page": 1,
+   "source_text": "06/20/2032 Extra payment 2,530.15 1,000.00 1,120.15 410.00 0.00",
+   "source_locator": "p1:payment table row 2",
+   "memo_lines": [],
+   "balance_after": "",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  }
+ ],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "-301250.00",
+  "closing": "-299086.88",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "opening",
+   "amount": "-301250.00",
+   "date": "2032-06-01",
+   "page": 1,
+   "source_text": "Principal Balance: 301,250.00",
+   "source_locator": "p1:line 4"
+  },
+  {
+   "kind": "closing",
+   "amount": "-299086.88",
+   "date": "2032-06-30",
+   "page": 1,
+   "source_text": "Principal Balance After Statement: 299,086.88",
+   "source_locator": "p1:line 14"
+  }
+ ],
+ "credit_card": {
+  "statement_balance": "",
+  "minimum_payment": "",
+  "due_date": ""
+ },
+ "loan": {
+  "rate": "7.250",
+  "rate_type": "",
+  "rate_changes_on": "",
+  "principal_and_interest": "2120.15",
+  "escrow": "410.00",
+  "effective_on": "2032-07-01",
+  "matures_on": "2057-05-01",
+  "interest_only_until": "",
+  "opened_on": "2027-05-15",
+  "original_amount": "380000.00",
+  "credit_limit": "",
+  "escrow_balance": "",
+  "payments": [
+   {
+    "date": "2032-06-05",
+    "total": "2530.15",
+    "principal": "1163.12",
+    "interest": "1367.03",
+    "escrow": "0.00",
+    "fees": "0.00",
+    "unapplied": ""
+   },
+   {
+    "date": "2032-06-20",
+    "total": "2530.15",
+    "principal": "1000.00",
+    "interest": "1120.15",
+    "escrow": "410.00",
+    "fees": "0.00",
+    "unapplied": ""
+   }
+  ]
+ },
+ "doc_totals": [
+  "301250.00",
+  "2120.15",
+  "410.00",
+  "380000.00",
+  "2530.15",
+  "2530.15",
+  "299086.88"
+ ],
+ "positions": [],
+ "closing_balance": "-299086.88",
+ "statement_date": "2032-06-30",
+ "notes": "Loan rows represent only the principal portions of the two payments. Interest, escrow, and fee portions are excluded from rows. No variable-rate language or rate-change date is printed, so rate_type is left empty."
+}

@@ -131,7 +131,9 @@ The preview shows each such row with what it will count as and a category picker
 
 SignCheck ignores duplicates, invalid rows and money in that already has a category, and still warns when purchases were exported as money in.
 
-Updated by #1240 (December 2026): a loan's incoming row is principal paid back, not one of the ambiguous card credits above. It files under the existing Transfer category without a category picker, and the owner's rules still come first. A loan statement also reports the principal still owed as its negative closing balance, so a loan with only a balance previews and imports. Credit cards keep the behavior above.
+Updated by #1240 (December 2026): a loan's incoming row is principal paid back, not one of the ambiguous card credits above. It files without a category picker, and the owner's rules still come first. A loan statement also reports the principal still owed as its negative closing balance, so a loan with only a balance previews and imports. Credit cards keep the behavior above.
+
+Updated by #1242 (December 29, 2026): every loan principal row defaults to the category `plaid_category_map` gives the bank payment of the same loan kind (mortgage to Rent/Mortgage, car to Transportation, student to Education, other to Transfer), so the loan account and the bank payment add to the same category and the total is interest, escrow and fees. The owner's rule and earlier choice for the account's principal come first. Reports have no loan branch. See [ADR 0061](0061-loan-model.md).
 
 ### 9. A long statement is read in parts (December 2026)
 

@@ -39,6 +39,7 @@ type session struct {
 	rules        *service.CategorizationRuleService
 	budgets      *service.BudgetService
 	goals        *service.SavingsGoalService
+	loans        *service.LoanService
 }
 
 func newSession(ctx context.Context, tx *gorm.DB, receipt *model.ChangeReceipt) *session {
@@ -60,6 +61,7 @@ func newSession(ctx context.Context, tx *gorm.DB, receipt *model.ChangeReceipt) 
 		rules:      service.NewCategorizationRuleService(rules, categories).WithBulkApply(transactions, tx).WithAccounts(accounts),
 		budgets:    service.NewBudgetService(repository.NewBudgetRepository(tx), categories),
 		goals:      service.NewSavingsGoalService(repository.NewSavingsGoalRepository(tx), accounts),
+		loans:      service.NewLoanService(tx, accounts),
 	}
 }
 

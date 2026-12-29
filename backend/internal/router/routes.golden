@@ -1,4 +1,6 @@
 DELETE /api/v1/accounts/:id
+DELETE /api/v1/accounts/:id/loan/payments/:payment_id
+DELETE /api/v1/accounts/:id/loan/terms/:term_id
 DELETE /api/v1/ai/connections/:id
 DELETE /api/v1/budgets/:id
 DELETE /api/v1/categories/:id
@@ -15,6 +17,7 @@ DELETE /api/v1/transactions/:id
 GET /api/v1/accounts
 GET /api/v1/accounts/:id
 GET /api/v1/accounts/:id/identity
+GET /api/v1/accounts/:id/loan
 GET /api/v1/accounts/:id/reconciliation
 GET /api/v1/accounts/:id/shares
 GET /api/v1/accounts/:id/source-records
@@ -66,6 +69,8 @@ GET /api/v1/transactions
 GET /api/v1/transactions/tags
 PATCH /api/v1/accounts/:id
 PATCH /api/v1/accounts/:id/identity
+PATCH /api/v1/accounts/:id/loan/payments/:payment_id
+PATCH /api/v1/accounts/:id/loan/terms/:term_id
 PATCH /api/v1/ai/connections/:id
 PATCH /api/v1/budgets/:id
 PATCH /api/v1/categories/:id
@@ -80,6 +85,9 @@ PATCH /api/v1/transactions/:id
 PATCH /api/v1/transactions/:id/acknowledge
 POST /api/v1/accounts
 POST /api/v1/accounts/:id/balance
+POST /api/v1/accounts/:id/loan/payments
+POST /api/v1/accounts/:id/loan/projection
+POST /api/v1/accounts/:id/loan/terms
 POST /api/v1/accounts/:id/reconciliation/adjustment
 POST /api/v1/accounts/:id/reconciliation/statement
 POST /api/v1/accounts/:id/trades

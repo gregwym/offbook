@@ -1,0 +1,97 @@
+{
+ "statement": {
+  "institution": "Harbor Home Lending",
+  "account_type": "loan",
+  "account_last4": "",
+  "currency": "USD",
+  "period_start": "2032-08-01",
+  "period_end": "2032-08-31",
+  "closing_date": "2032-08-31",
+  "institution_address": "",
+  "holder_names": [],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "transactions",
+   "rows_count": 1,
+   "complete": true,
+   "note": ""
+  }
+ ],
+ "rows": [
+  {
+   "date": "2032-08-15",
+   "posted_date": "",
+   "amount": "1000.00",
+   "description": "Payment",
+   "confidence": 0.99,
+   "page": 1,
+   "source_text": "08/15/32 Payment 3,000.00 1,000.00 1,500.00 400.00 100.00",
+   "source_locator": "p1:activity table row 1",
+   "memo_lines": [],
+   "balance_after": "",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  }
+ ],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "",
+  "closing": "",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "closing",
+   "amount": "-300000.00",
+   "date": "2032-08-31",
+   "page": 1
+  }
+ ],
+ "credit_card": {
+  "statement_balance": "",
+  "minimum_payment": "",
+  "due_date": ""
+ },
+ "loan": {
+  "rate": "6.000",
+  "rate_type": "",
+  "rate_changes_on": "",
+  "principal_and_interest": "2500.00",
+  "escrow": "500.00",
+  "effective_on": "2032-09-01",
+  "matures_on": "2057-08-01",
+  "interest_only_until": "",
+  "opened_on": "",
+  "original_amount": "",
+  "credit_limit": "",
+  "escrow_balance": "",
+  "payments": [
+   {
+    "date": "2032-08-15",
+    "total": "3000.00",
+    "principal": "1000.00",
+    "interest": "1500.00",
+    "escrow": "500.00",
+    "fees": "",
+    "unapplied": ""
+   }
+  ]
+ },
+ "doc_totals": [
+  "3000.00"
+ ],
+ "positions": [],
+ "closing_balance": "-300000.00",
+ "statement_date": "2032-08-31",
+ "notes": "Single mortgage account; account number is not printed. The unpaid principal is reported as the closing loan balance. Page fully read."
+}

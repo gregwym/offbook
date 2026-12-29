@@ -43,10 +43,14 @@ func cardCreditRowKey(row ingestion.ParsedRow) string {
 
 // fileImport files the new rows, for a preview as for the import itself.
 // choices are the categories the owner picked in the preview.
-func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, lines []importLine, choices map[string]int64) error {
+func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, lines []importLine, choices map[string]int64, loanBank repository.BankCategory) error {
 	filer, err := s.filer(ctx, a.UserID)
 	if err != nil {
 		return err
+	}
+	var ownerLoanCategory *int64
+	if a.AccountType == "loan" && s.db != nil {
+		ownerLoanCategory = ownerLoanPrincipalCategory(ctx, s.db, a.UserID, a.ID)
 	}
 	credits := map[string]*importLine{}
 	for i := range lines {
@@ -61,10 +65,11 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 		}
 		if model.IsLiabilityAccountType(a.AccountType) && l.row.Symbol == "" && l.row.Amount.IsPositive() {
 			if a.AccountType == "loan" {
-				// Money in on a loan reduces the principal owed: it is a transfer,
-				// not income, and the owner is not asked for a category. The
-				// owner's rules still go first inside File.
-				filer.File(&l.tx, loanPaymentCategory)
+				// Money in on a loan reduces the principal owed and is never
+				// income. It files next to the bank payment of the same loan
+				// kind. The owner's rule and earlier choice for this account
+				// come first.
+				fileLoanPrincipal(filer, &l.tx, loanBank, ownerLoanCategory, nil)
 				continue
 			}
 			filer.File(&l.tx, repository.BankCategory{})

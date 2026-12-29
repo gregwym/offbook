@@ -2,10 +2,13 @@ package records
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -250,6 +253,112 @@ var tables = []Table{
 			return s.goals.SoftDelete(s.ctx, owner, id)
 		},
 	}),
+	define("loan_terms", "loan_terms", "Dated loan terms. Terms on a day are the latest non-empty value per field with an effective day on or before it; the owner's row wins a tie with a statement on the same day. Correcting a statement's row keeps it as the terms in force now, with its due day; a new row waits for its effective day.", actions[loanTermFields]{
+		create: func(s *session, f loanTermFields) error {
+			_, err := s.loans.CreateTerm(s.ctx, s.userID, f.AccountID.Or(0), service.LoanTermInput{
+				EffectiveOn: text(f.EffectiveOn), Rate: exact(f.Rate), RateType: strPtr(f.RateType),
+				RateChangesOn: text(f.RateChangesOn), PrincipalAndInterest: exact(f.PrincipalAndInterest),
+				Escrow: exact(f.Escrow), MaturesOn: text(f.MaturesOn), InterestOnlyUntil: text(f.InterestOnlyUntil),
+				OpenedOn: text(f.OpenedOn), OriginalAmount: exact(f.OriginalAmount), CreditLimit: exact(f.CreditLimit),
+				EscrowBalance: exact(f.EscrowBalance),
+			})
+			return err
+		},
+		update: func(s *session, id int64, f loanTermFields) error {
+			var existing model.LoanTerm
+			if err := s.tx.Where("id = ? AND user_id = ?", id, s.userID).First(&existing).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrRecordNotFound
+				}
+				return err
+			}
+			in := loanTermInputFromModel(existing)
+			if f.EffectiveOn.Set {
+				in.EffectiveOn = text(f.EffectiveOn)
+			}
+			if f.Rate.Set {
+				in.Rate = exact(f.Rate)
+			}
+			if f.RateType.Set {
+				in.RateType = strPtr(f.RateType)
+			}
+			if f.RateChangesOn.Set {
+				in.RateChangesOn = text(f.RateChangesOn)
+			}
+			if f.PrincipalAndInterest.Set {
+				in.PrincipalAndInterest = exact(f.PrincipalAndInterest)
+			}
+			if f.Escrow.Set {
+				in.Escrow = exact(f.Escrow)
+			}
+			if f.MaturesOn.Set {
+				in.MaturesOn = text(f.MaturesOn)
+			}
+			if f.InterestOnlyUntil.Set {
+				in.InterestOnlyUntil = text(f.InterestOnlyUntil)
+			}
+			if f.OpenedOn.Set {
+				in.OpenedOn = text(f.OpenedOn)
+			}
+			if f.OriginalAmount.Set {
+				in.OriginalAmount = exact(f.OriginalAmount)
+			}
+			if f.CreditLimit.Set {
+				in.CreditLimit = exact(f.CreditLimit)
+			}
+			if f.EscrowBalance.Set {
+				in.EscrowBalance = exact(f.EscrowBalance)
+			}
+			_, err := s.loans.UpdateTerm(s.ctx, s.userID, id, in)
+			return err
+		},
+		delete: func(s *session, id int64, _ loanTermFields) error { return s.loans.DeleteTerm(s.ctx, s.userID, id) },
+	}),
+	define("loan_payments", "loan_payments", "Payments on a loan account and how each was applied: total, principal, interest, escrow, fees and unapplied.", actions[loanPaymentFields]{
+		create: func(s *session, f loanPaymentFields) error {
+			_, err := s.loans.CreatePayment(s.ctx, s.userID, f.AccountID.Or(0), service.LoanPaymentInput{
+				Date: text(f.Date), Total: exact(f.Total), Principal: exact(f.Principal), Interest: exact(f.Interest),
+				Escrow: exact(f.Escrow), Fees: exact(f.Fees), Unapplied: exact(f.Unapplied),
+			})
+			return err
+		},
+		update: func(s *session, id int64, f loanPaymentFields) error {
+			var existing model.LoanPayment
+			if err := s.tx.Where("id = ? AND user_id = ?", id, s.userID).First(&existing).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrRecordNotFound
+				}
+				return err
+			}
+			in := loanPaymentInputFromModel(existing)
+			if f.Date.Set {
+				in.Date = text(f.Date)
+			}
+			if f.Total.Set {
+				in.Total = exact(f.Total)
+			}
+			if f.Principal.Set {
+				in.Principal = exact(f.Principal)
+			}
+			if f.Interest.Set {
+				in.Interest = exact(f.Interest)
+			}
+			if f.Escrow.Set {
+				in.Escrow = exact(f.Escrow)
+			}
+			if f.Fees.Set {
+				in.Fees = exact(f.Fees)
+			}
+			if f.Unapplied.Set {
+				in.Unapplied = exact(f.Unapplied)
+			}
+			_, err := s.loans.UpdatePayment(s.ctx, s.userID, id, in)
+			return err
+		},
+		delete: func(s *session, id int64, _ loanPaymentFields) error {
+			return s.loans.DeletePayment(s.ctx, s.userID, id)
+		},
+	}),
 }
 
 type accountFields struct {
@@ -395,4 +504,73 @@ func exact(f Field[Amount]) *decimal.Decimal {
 		return nil
 	}
 	return &f.Value.Decimal
+}
+
+type loanTermFields struct {
+	AccountID            Field[int64]  `json:"account_id" use:"create required"`
+	EffectiveOn          Field[Date]   `json:"effective_on" use:"create update required"`
+	Rate                 Field[Amount] `json:"rate" use:"create update null" about:"Annual interest rate in percent, such as 6.5."`
+	RateType             Field[string] `json:"rate_type" use:"create update null" about:"fixed or variable."`
+	RateChangesOn        Field[Date]   `json:"rate_changes_on" use:"create update null"`
+	PrincipalAndInterest Field[Amount] `json:"principal_and_interest" use:"create update null" about:"The regular monthly principal and interest payment."`
+	Escrow               Field[Amount] `json:"escrow" use:"create update null" about:"The escrow part of the monthly payment."`
+	MaturesOn            Field[Date]   `json:"matures_on" use:"create update null"`
+	InterestOnlyUntil    Field[Date]   `json:"interest_only_until" use:"create update null"`
+	OpenedOn             Field[Date]   `json:"opened_on" use:"create update null"`
+	OriginalAmount       Field[Amount] `json:"original_amount" use:"create update null"`
+	CreditLimit          Field[Amount] `json:"credit_limit" use:"create update null"`
+	EscrowBalance        Field[Amount] `json:"escrow_balance" use:"create update null"`
+}
+
+type loanPaymentFields struct {
+	AccountID Field[int64]  `json:"account_id" use:"create required"`
+	Date      Field[Date]   `json:"date" use:"create update required"`
+	Total     Field[Amount] `json:"total" use:"create update null"`
+	Principal Field[Amount] `json:"principal" use:"create update null"`
+	Interest  Field[Amount] `json:"interest" use:"create update null"`
+	Escrow    Field[Amount] `json:"escrow" use:"create update null"`
+	Fees      Field[Amount] `json:"fees" use:"create update null"`
+	Unapplied Field[Amount] `json:"unapplied" use:"create update null"`
+}
+
+func text(f Field[Date]) *string {
+	if f.Value == nil {
+		return nil
+	}
+	s := f.Value.Format("2006-01-02")
+	return &s
+}
+
+func strPtr(f Field[string]) *string {
+	if f.Value == nil {
+		return nil
+	}
+	v := *f.Value
+	return &v
+}
+
+func timeText(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.Format("2006-01-02")
+	return &s
+}
+
+func loanTermInputFromModel(t model.LoanTerm) service.LoanTermInput {
+	eff := t.EffectiveOn.Format("2006-01-02")
+	return service.LoanTermInput{
+		EffectiveOn: &eff, Rate: t.Rate, RateType: t.RateType, RateChangesOn: timeText(t.RateChangesOn),
+		PrincipalAndInterest: t.PrincipalAndInterest, Escrow: t.Escrow, MaturesOn: timeText(t.MaturesOn),
+		InterestOnlyUntil: timeText(t.InterestOnlyUntil), OpenedOn: timeText(t.OpenedOn),
+		OriginalAmount: t.OriginalAmount, CreditLimit: t.CreditLimit, EscrowBalance: t.EscrowBalance,
+	}
+}
+
+func loanPaymentInputFromModel(p model.LoanPayment) service.LoanPaymentInput {
+	d := p.PaymentDate.Format("2006-01-02")
+	return service.LoanPaymentInput{
+		Date: &d, Total: p.Total, Principal: p.Principal, Interest: p.Interest,
+		Escrow: p.Escrow, Fees: p.Fees, Unapplied: p.Unapplied,
+	}
 }

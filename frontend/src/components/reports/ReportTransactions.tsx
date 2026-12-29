@@ -209,7 +209,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
                       </span>
                       <span className="mt-0.5 block text-xs text-sub">
                         {row.categories.length > 0 ? row.categories.join(' + ') : 'Uncategorized'}
-                        {row.refund ? ' · Refund' : ''}{row.split ? ' · Split' : ''}
+                        {row.principal_repayment ? ' · Principal repayment' : row.refund ? ' · Refund' : ''}{row.split ? ' · Split' : ''}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">

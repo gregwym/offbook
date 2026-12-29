@@ -8,6 +8,7 @@ import type { ImportResult, ImportRowCategories } from '../../types/transaction'
 import { Fold } from '../ImportDecisions'
 import { ListedNote, StatusTag } from './parts'
 import { StatementHoldings } from './StatementHoldings'
+import { LoanPreview } from '../loans/LoanPreview'
 import { ACTIVITY_CHOICES } from './activityChoices'
 import { inputClass } from '../fieldStyles'
 
@@ -73,6 +74,8 @@ export function PreviewSummary({
       {(isAI || result.reconciled != null) && !issues.some((i) => i.code === 'unbalanced') && <ReconcileNote result={result} currency={currency} />}
 
       <StatementHoldings result={result} currency={currency} />
+
+      {result.loan && <LoanPreview loan={result.loan} currency={currency} />}
 
       {/* Nothing here clips, so a list opened from the last row stays whole. */}
       {rows.length > 0 && <div className="border-b border-line">

@@ -1,0 +1,146 @@
+package ai
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+)
+
+func loadLoanAnswer(t *testing.T, name string) *ingestion.Extraction {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "loan_model_outputs", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed documentExtraction
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := buildExtraction(&parsed, "pdf", ingestion.Document{}, "page_images")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ext
+}
+
+// Real-model outputs on the five synthetic baseline statements plus a sixth
+// with a different layout and two payments each carrying a breakdown. The
+// statements are synthetic; these assertions pin every printed term and
+// payment part and that missing ones stay empty.
+func TestLoanAnswers_PrintedTermsAndPayments(t *testing.T) {
+	type pay struct{ date, total, principal, interest, escrow, fees, unapplied string }
+	cases := []struct {
+		name      string
+		rate      string
+		rateType  string
+		changes   string
+		pi        string
+		escrow    string
+		effective string
+		matures   string
+		ioUntil   string
+		opened    string
+		original  string
+		limit     string
+		escrowBal string
+		payments  []pay
+	}{
+		{name: "a", rate: "4.75", rateType: "variable", changes: "2031-10-01", pi: "1434.53", escrow: "235.18", effective: "2031-04-01", escrowBal: "1870.22",
+			payments: []pay{{"2031-03-05", "1669.71", "", "", "", "", ""}}},
+		{name: "b", rate: "6.125", effective: "2031-01-01", matures: "2054-11-01", escrowBal: "4102.55",
+			payments: []pay{{"2030-12-01", "4021.90", "498.65", "2617.64", "905.61", "", ""}, {"2030-12-08", "1000.00", "1000.00", "0.00", "0.00", "", ""}}},
+		{name: "c", payments: []pay{{"2030-05-20", "380.55", "250.00", "130.55", "", "", ""}}},
+		{name: "d", pi: "240.00", effective: "2030-09-12",
+			payments: []pay{{"2030-08-12", "240.00", "", "", "", "", ""}}},
+		{name: "e", rate: "5.875", rateType: "variable", changes: "2033-10-01", pi: "4394.01", escrow: "1210.44", effective: "2030-10-01", matures: "2056-10-01", ioUntil: "2033-10-01", opened: "2026-10-01", original: "900000.00",
+			payments: []pay{{"2030-09-01", "5616.69", "0.00", "4406.25", "1210.44", "", "0.00"}, {"2030-09-09", "2500.00", "2500.00", "0.00", "0.00", "", "0.00"}, {"2030-09-15", "150.00", "0.00", "0.00", "0.00", "", "150.00"}}},
+		{name: "f", rate: "7.250", pi: "2120.15", escrow: "410.00", effective: "2032-07-01", matures: "2057-05-01", opened: "2027-05-15", original: "380000.00",
+			payments: []pay{{"2032-06-05", "2530.15", "1163.12", "1367.03", "0.00", "0.00", ""}, {"2032-06-20", "2530.15", "1000.00", "1120.15", "410.00", "0.00", ""}}},
+		// g prints PMI on its own line; the model adds it to escrow for both
+		// the terms and the payment, leaving principal and P&I untouched.
+		{name: "g", rate: "6.000", pi: "2500.00", escrow: "500.00", effective: "2032-09-01", matures: "2057-08-01",
+			payments: []pay{{"2032-08-15", "3000.00", "1000.00", "1500.00", "500.00", "", ""}}},
+	}
+	checkDec := func(t *testing.T, label string, p *decimal.Decimal, want string) {
+		t.Helper()
+		if want == "" {
+			if p != nil {
+				t.Errorf("%s = %s, want empty", label, p)
+			}
+			return
+		}
+		if p == nil || !p.Equal(decimal.RequireFromString(want)) {
+			t.Errorf("%s = %v, want %s", label, p, want)
+		}
+	}
+	day := func(d *time.Time) string {
+		if d == nil {
+			return ""
+		}
+		return d.Format(time.DateOnly)
+	}
+	checkDay := func(t *testing.T, label string, d *time.Time, want string) {
+		t.Helper()
+		if got := day(d); got != want {
+			t.Errorf("%s = %q, want %q", label, got, want)
+		}
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ext := loadLoanAnswer(t, c.name)
+			l := ext.Loan
+			if l == nil {
+				t.Fatalf("no loan block")
+			}
+			checkDec(t, "rate", l.Rate, c.rate)
+			if l.RateType != c.rateType {
+				t.Errorf("rate_type = %q, want %q", l.RateType, c.rateType)
+			}
+			checkDay(t, "rate_changes_on", l.RateChangesOn, c.changes)
+			checkDec(t, "principal_and_interest", l.PrincipalAndInterest, c.pi)
+			checkDec(t, "escrow", l.Escrow, c.escrow)
+			checkDay(t, "effective_on", l.EffectiveOn, c.effective)
+			checkDay(t, "matures_on", l.MaturesOn, c.matures)
+			checkDay(t, "interest_only_until", l.InterestOnlyUntil, c.ioUntil)
+			checkDay(t, "opened_on", l.OpenedOn, c.opened)
+			checkDec(t, "original_amount", l.OriginalAmount, c.original)
+			checkDec(t, "credit_limit", l.CreditLimit, c.limit)
+			checkDec(t, "escrow_balance", l.EscrowBalance, c.escrowBal)
+			if len(l.Payments) != len(c.payments) {
+				t.Fatalf("payments = %+v, want %d", l.Payments, len(c.payments))
+			}
+			for i, want := range c.payments {
+				p := l.Payments[i]
+				if got := p.Date.Format(time.DateOnly); got != want.date {
+					t.Errorf("payment %d date = %s, want %s", i, got, want.date)
+				}
+				label := "payment " + want.date + " "
+				checkDec(t, label+"total", p.Total, want.total)
+				checkDec(t, label+"principal", p.Principal, want.principal)
+				checkDec(t, label+"interest", p.Interest, want.interest)
+				checkDec(t, label+"escrow", p.Escrow, want.escrow)
+				checkDec(t, label+"fees", p.Fees, want.fees)
+				checkDec(t, label+"unapplied", p.Unapplied, want.unapplied)
+			}
+		})
+	}
+}
+
+func TestStatementPrompt_PMIJoinsEscrow(t *testing.T) {
+	for _, want := range []string{
+		"Mortgage insurance (PMI) printed on its own line belongs in escrow for both the loan terms and each payment",
+		"it never reduces principal and is not part of principal_and_interest",
+		"escrow (including mortgage insurance (PMI) when printed on its own line)",
+	} {
+		if !strings.Contains(statementSystemPrompt, want) {
+			t.Errorf("statement prompt is missing %q", want)
+		}
+	}
+}

@@ -78,10 +78,11 @@ func previewAndCommitLoan(t *testing.T, svc *service.TransactionService, uid, ac
 	return preview, saved
 }
 
-// Acceptance 6: a loan statement with the principal part as its row leaves
-// interest and escrow out, files the row as a Transfer without asking, and
-// makes the account balance the printed remaining principal, negative.
-func TestLoanStatement_PrincipalOnlyRowIsTransferAndBalanceIsOwed(t *testing.T) {
+// A mortgage statement with the principal part as its row leaves interest and
+// escrow out, files the row under Rent/Mortgage without asking, and makes the
+// account balance the printed remaining principal, negative. #1242 changed the
+// default from Transfer so the bank payment and the principal offset in reports.
+func TestLoanStatement_PrincipalOnlyRowFilesUnderMortgageAndBalanceIsOwed(t *testing.T) {
 	svc, uid, acct, g := newLoanStatementAccount(t)
 	principal := ingestion.NewRow(1, "2026-05-15", "850.00", "Principal payment", 1)
 	ext := loanStatementExtraction(t, []ingestion.ParsedRow{principal}, "-120000.00", "2026-05-31")
@@ -98,8 +99,8 @@ func TestLoanStatement_PrincipalOnlyRowIsTransferAndBalanceIsOwed(t *testing.T) 
 		t.Fatalf("saved = %+v, want one inserted row", saved)
 	}
 	rows := loanFlowRows(t, g, acct)
-	if len(rows) != 1 || rows[0].Category == nil || rows[0].Category.Slug != model.TransferCategorySlug {
-		t.Fatalf("rows = %+v, want the principal payment filed under Transfer", rows)
+	if len(rows) != 1 || rows[0].Category == nil || rows[0].Category.Slug != "rent-mortgage" {
+		t.Fatalf("rows = %+v, want the principal payment filed under Rent/Mortgage", rows)
 	}
 	if !rows[0].Amount.Equal(decimal.RequireFromString("850")) {
 		t.Errorf("filed amount = %s, want principal 850 only", rows[0].Amount)

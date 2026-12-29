@@ -1,0 +1,122 @@
+{
+ "statement": {
+  "institution": "Lakeside Credit Union",
+  "account_type": "loan",
+  "account_last4": "7120",
+  "currency": "USD",
+  "period_start": "2030-05-01",
+  "period_end": "2030-05-31",
+  "closing_date": "2030-05-31",
+  "institution_address": "",
+  "holder_names": [],
+  "page_count": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "kind": "transactions",
+   "rows_count": 2,
+   "complete": true,
+   "note": ""
+  }
+ ],
+ "rows": [
+  {
+   "date": "2030-05-06",
+   "posted_date": "",
+   "amount": "-2500.00",
+   "description": "Advance",
+   "confidence": 0.97,
+   "page": 1,
+   "source_text": "05/06/2030 Advance 2,500.00 2,500.00 22,500.00",
+   "source_locator": "p1:table row 1",
+   "memo_lines": [],
+   "balance_after": "22500.00",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  },
+  {
+   "date": "2030-05-20",
+   "posted_date": "",
+   "amount": "250.00",
+   "description": "Payment - thank you",
+   "confidence": 0.97,
+   "page": 1,
+   "source_text": "05/20/2030 Payment - thank you -380.55 -250.00 -130.55 22,250.00",
+   "source_locator": "p1:table row 2",
+   "memo_lines": [],
+   "balance_after": "22250.00",
+   "activity": "",
+   "symbol": "",
+   "asset_kind": "",
+   "quantity": "",
+   "currency": "",
+   "reference": ""
+  }
+ ],
+ "summary": {
+  "debits": "",
+  "credits": "",
+  "net": "",
+  "opening": "-20000.00",
+  "closing": "-22250.00",
+  "debit_count": 0,
+  "credit_count": 0
+ },
+ "balances": [
+  {
+   "kind": "opening",
+   "amount": "-20000.00",
+   "date": "2030-05-01",
+   "page": 1
+  },
+  {
+   "kind": "closing",
+   "amount": "-22250.00",
+   "date": "2030-05-31",
+   "page": 1
+  }
+ ],
+ "credit_card": {
+  "statement_balance": "",
+  "minimum_payment": "",
+  "due_date": ""
+ },
+ "loan": {
+  "rate": "",
+  "rate_type": "",
+  "rate_changes_on": "",
+  "principal_and_interest": "",
+  "escrow": "",
+  "effective_on": "",
+  "matures_on": "",
+  "interest_only_until": "",
+  "opened_on": "",
+  "original_amount": "",
+  "credit_limit": "",
+  "escrow_balance": "",
+  "payments": [
+   {
+    "date": "2030-05-20",
+    "total": "380.55",
+    "principal": "250.00",
+    "interest": "130.55",
+    "escrow": "",
+    "fees": "",
+    "unapplied": ""
+   }
+  ]
+ },
+ "doc_totals": [
+  "2500.00",
+  "-380.55"
+ ],
+ "positions": [],
+ "closing_balance": "-22250.00",
+ "statement_date": "2030-05-31",
+ "notes": "Home equity line of credit (loan 00077120). Only principal-changing items are listed as rows: the advance (principal 2,500.00, increases principal owed) and the principal portion of the 05/20/2030 payment (250.00, reduces principal owed). The interest portion (130.55) and the total payment amount (380.55) are not rows. Printed minimum payment due 06/20/2030 is $412.10; no rate, credit limit, or maturity is printed on this statement."
+}

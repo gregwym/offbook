@@ -1,3 +1,4 @@
+import type { LoanPreview } from './loan'
 // Transaction mirrors backend model.Transaction. Money fields are decimal
 // strings; format via AmountDisplay (never parse to Number). Per ADR-0013,
 // the transaction's unit is `asset_id` — for cash legs it equals the
@@ -331,6 +332,8 @@ export type ImportJob = {
   // In the phase "columns": what the owner has to choose before a preview.
   columns?: OpenColumns
   statement?: StatementMetadata
+  // Loan terms and payment breakdowns read from a loan statement (#1242).
+  loan?: LoanPreview
   created_at: string
   updated_at: string
   discarded_at?: string
@@ -395,6 +398,7 @@ export type ImportResult = {
   positions_reconciled?: number
   adjustments_written?: number
   statement?: StatementMetadata
+  loan?: LoanPreview
 }
 
 export type StatementReview = {

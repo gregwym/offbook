@@ -98,6 +98,8 @@ export type ReportTransaction = {
   amount: string
   categories: string[]
   refund: boolean
+  // Money in on a loan that pays back principal, not a merchant refund.
+  principal_repayment?: boolean
   split: boolean
 }
 

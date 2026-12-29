@@ -446,15 +446,16 @@ type ReportDetailQuery struct {
 // Split marks that the original is split into several lines (only the matched
 // lines count in Amount), Refund that all matched lines are refunds.
 type ReportTransaction struct {
-	TransactionID int64    `json:"transaction_id"`
-	Date          string   `json:"date"`
-	Merchant      string   `json:"merchant"`
-	AccountID     int64    `json:"account_id"`
-	AccountName   string   `json:"account_name"`
-	Amount        string   `json:"amount"`
-	Categories    []string `json:"categories"`
-	Refund        bool     `json:"refund"`
-	Split         bool     `json:"split"`
+	TransactionID      int64    `json:"transaction_id"`
+	Date               string   `json:"date"`
+	Merchant           string   `json:"merchant"`
+	AccountID          int64    `json:"account_id"`
+	AccountName        string   `json:"account_name"`
+	Amount             string   `json:"amount"`
+	Categories         []string `json:"categories"`
+	Refund             bool     `json:"refund"`
+	PrincipalRepayment bool     `json:"principal_repayment,omitempty"`
+	Split              bool     `json:"split"`
 }
 
 // ReportDetails is one page of matched personal transactions with the count
@@ -543,7 +544,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		out.Data = append(out.Data, ReportTransaction{
 			TransactionID: row.TransactionID, Date: row.Date.Format(time.DateOnly), Merchant: row.Merchant,
 			AccountID: row.AccountID, AccountName: row.AccountName, Amount: row.Amount.String(),
-			Categories: categories, Refund: row.Refund, Split: row.Split,
+			Categories: categories, Refund: row.Refund, PrincipalRepayment: row.PrincipalRepayment, Split: row.Split,
 		})
 	}
 	return out, nil
