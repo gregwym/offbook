@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func csvTx(w *world, desc, amount string, changes ...change) *model.Transaction {
@@ -230,7 +231,7 @@ func TestCSVDisplayNamesHistory(t *testing.T) {
 	// and importing the same file twice adds nothing and asks nothing.
 	txSvc := worldTxService(w)
 	firstCSV := "Date,Description,Amount\n2026-06-15,ONLINE TRANSFER TO SAVINGS 987654321 REF 111111 INTERNET BANKING,-30.00\n"
-	res, err := txSvc.ImportStatement(context.Background(), w.user, w.account, extractCSV(t, firstCSV), true)
+	res, err := statementfile.Rows(context.Background(), txSvc, service.ImportReview{}, w.user, w.account, extractCSV(t, firstCSV), true)
 	if err != nil || res.InsertedCount != 1 {
 		t.Fatalf("import new file: %+v, %v", res, err)
 	}
@@ -247,7 +248,7 @@ func TestCSVDisplayNamesHistory(t *testing.T) {
 			t.Errorf("imported row reused name %q", name)
 		}
 	}
-	res, err = txSvc.ImportStatement(context.Background(), w.user, w.account, extractCSV(t, firstCSV), true)
+	res, err = statementfile.Rows(context.Background(), txSvc, service.ImportReview{}, w.user, w.account, extractCSV(t, firstCSV), true)
 	if err != nil || res.InsertedCount != 0 || res.DuplicateCount != 1 {
 		t.Fatalf("repeated file: %+v, %v", res, err)
 	}
@@ -397,7 +398,7 @@ func TestCSVDisplayNamesFallback(t *testing.T) {
 		// An import commits while the naming model is still failing, and a
 		// new row of the same template honours the existing backoff.
 		csv := "Date,Description,Amount\n2026-06-20,ONLINE TRANSFER TO SAVINGS 987654321 REF 111111 INTERNET BANKING,-30.00\n"
-		res, err := worldTxService(w).ImportStatement(context.Background(), w.user, w.account, extractCSV(t, csv), true)
+		res, err := statementfile.Rows(context.Background(), worldTxService(w), service.ImportReview{}, w.user, w.account, extractCSV(t, csv), true)
 		if err != nil || res.InsertedCount != 1 {
 			t.Fatalf("import blocked by naming failure: %+v, %v", res, err)
 		}
@@ -630,7 +631,7 @@ func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 		"2026-06-16,INTEREST PAID,Interest,6.00\n" +
 		"2026-06-17,TRANSFER TO EXAMPLE BANK,Interest,-7.00\n" +
 		"2026-06-18,Transfer from Other Bank,Interest Income,8.00\n"
-	res, err := worldTxService(w).ImportStatement(context.Background(), w.user, broker, extractCSV(t, file), true)
+	res, err := statementfile.Rows(context.Background(), worldTxService(w), service.ImportReview{}, w.user, broker, extractCSV(t, file), true)
 	if err != nil || res.InsertedCount != 6 {
 		t.Fatalf("import = %+v, %v", res, err)
 	}

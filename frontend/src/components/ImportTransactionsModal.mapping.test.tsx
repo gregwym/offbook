@@ -2,11 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
+import { csvImports } from '../test/csvImports'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { ImportTransactionsModal } from './ImportTransactionsModal'
 import { PreviewSummary } from './import/PreviewSummary'
-import type { ImportResult } from '../types/transaction'
+import type { ImportJob, ImportResult } from '../types/transaction'
 
 const API = '/api/v1'
 
@@ -22,7 +23,7 @@ const brokerageMapping = {
 
 function previewData(overrides: Record<string, unknown> = {}) {
   return {
-    committed: false, source: 'csv', version: 'preview-v1',
+    source: 'csv', version: 'preview-v1',
     mapping: brokerageMapping,
     headers: brokerageHeaders,
     samples: brokerageSamples,
@@ -35,20 +36,9 @@ function previewData(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function unmappableData(overrides: Record<string, unknown> = {}) {
-  return {
-    error: 'could not auto-detect columns', code: 'IMPORT_UNMAPPABLE',
-    headers: brokerageHeaders, missing: ['date', 'amount', 'description'],
-    samples: brokerageSamples,
-    ...overrides,
-  }
-}
-
-async function formFields(request: Request): Promise<Record<string, string>> {
-  const form = await request.formData()
-  const out: Record<string, string> = {}
-  form.forEach((v, k) => { if (k !== 'file') out[k] = String(v) })
-  return out
+// openColumns is the answer for a file whose columns the owner has to choose.
+function openColumns(overrides: Record<string, unknown> = {}) {
+  return { columns: { headers: brokerageHeaders, missing: ['date', 'amount', 'description'], samples: brokerageSamples, ...overrides } }
 }
 
 function renderModal() {
@@ -59,7 +49,7 @@ function renderModal() {
   )
 }
 
-function pickFile(container: HTMLElement, body = 'Trade Dt,Action\n', name = 'etrade.csv') {
+function pickFile(container: HTMLElement, body = 'Trade Dt,Action\n', name = 'brokerage.csv') {
   fireEvent.change(container.querySelector('input[type="file"]')!, {
     target: { files: [new File([body], name, { type: 'text/csv' })] },
   })
@@ -67,11 +57,7 @@ function pickFile(container: HTMLElement, body = 'Trade Dt,Action\n', name = 'et
 
 describe('CSV column mapping with AI help and sample rows (#1175)', () => {
   it('discloses the AI fallback before Preview, sends nothing on file choice, and opens the normal preview after one click', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      seen.push(await formFields(request))
-      return HttpResponse.json({ data: previewData() })
-    }))
+    const seen = csvImports(() => ({ preview: previewData() }))
     const { container } = renderModal()
     pickFile(container)
     // Choosing a file sends nothing and offers the disclosure before any click.
@@ -89,31 +75,21 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(1))
-    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true', consent: 'true', config_version: 'v1' })
+    expect(seen[0]).toEqual({ step: 'read', consent: true, config_version: 'v1', review: {} })
     // The mapped file shows the ordinary preview directly, with no mapper step.
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Rows from your file' })).not.toBeInTheDocument()
   })
 
-  it('keeps a local-only path that never sends ai_mapping and shows two aligned sample rows for manual mapping', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (seen.length === 1) return HttpResponse.json(unmappableData(), { status: 400 })
-      if (fields.commit === 'true') return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 2 }) })
-      return HttpResponse.json({ data: previewData() })
-    }))
+  it('keeps a local-only path that never asks AI and shows two aligned sample rows for manual mapping', async () => {
+    const seen = csvImports(({ step, columns }) => step === 'read' && !columns ? openColumns() : { preview: previewData() })
     const { container } = renderModal()
     pickFile(container)
-    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview without AI' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
     await waitFor(() => expect(seen).toHaveLength(1))
-    expect(seen[0].ai_mapping).toBeUndefined()
-    expect(seen[0].ai_activity).toBeUndefined()
-    expect(seen[0].consent).toBeUndefined()
-    expect(seen[0].config_version).toBeUndefined()
+    expect(seen[0]).toEqual({ step: 'read', consent: false, review: {} })
 
     const table = screen.getByRole('region', { name: 'Rows from your file' })
     expect(table).toHaveClass('overflow-x-auto')
@@ -140,38 +116,29 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
     expect(within(table).getByText('Buy Example, Inc.')).toBeVisible()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview without AI' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({
-      commit: 'false', date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash',
-      description_col: 'Security Description', activity_col: 'Action', symbol_col: 'Symbol', quantity_col: 'Quantity',
-    })
-    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(seen[1]).toEqual({ step: 'read', consent: false, review: {}, columns: {
+      date: 'Trade Dt', date_format: 'MM/DD/YYYY', amount: 'Net Cash',
+      description: 'Security Description', activity: 'Action', symbol: 'Symbol', quantity: 'Quantity',
+    } })
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     // The locally mapped preview uses each trade's signed cash for the totals.
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
-    // The mapper and samples stay available to change a choice and preview again.
-    expect(screen.getByText('Map your columns')).toBeVisible()
-    expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
+    expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(3))
-    expect(seen[2]).toMatchObject({
-      commit: 'true', date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash',
-      description_col: 'Security Description', activity_col: 'Action', symbol_col: 'Symbol', quantity_col: 'Quantity',
-    })
-    expect(seen[2].ai_mapping).toBeUndefined()
+    expect(seen[2]).toEqual({ step: 'import', review: { version: 'preview-v1' } })
   })
 
   it('shows one numbered row when there is one record, and keeps quoted commas, newlines, empty cells and long text intact', async () => {
     const longText = 'Coffee, tea and a very long description that stays visible in full for the person mapping this file'
     const oneRow = [{ line: 1, values: ['2026-12-01', '-4.50', 'Coffee'] }]
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData({
-      headers: ['Column 1', 'Column 2', 'Column 3'], samples: oneRow,
-    }), { status: 400 })))
+    csvImports(() => openColumns({ headers: ['Column 1', 'Column 2', 'Column 3'], samples: oneRow }))
     const { container, unmount } = renderModal()
     pickFile(container)
-    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview without AI' }))
     await screen.findByText('Match the numbered columns from left to right in your file, then preview the first transaction.')
     let table = screen.getByRole('region', { name: 'Rows from your file' })
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Column', 'Line 1'])
@@ -183,12 +150,10 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
       { line: 4, values: ['2026-12-01', `Line one\n${longText}`, '4.50', ''] },
       { line: 5, values: ['2026-12-02', '', '', '20.00'] },
     ]
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData({
-      headers: ['When', 'Memo', 'Out', 'In'], samples: quotedSamples,
-    }), { status: 400 })))
+    csvImports(() => openColumns({ headers: ['When', 'Memo', 'Out', 'In'], samples: quotedSamples }))
     const second = renderModal()
     pickFile(second.container, 'When,Memo,Out,In\n', 'bank.csv')
-    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview without AI' }))
     table = await screen.findByRole('region', { name: 'Rows from your file' })
     const memo = within(table).getByRole('rowheader', { name: 'Memo' }).closest('tr')!
     expect(within(memo).getByText(new RegExp('Line one'))).toHaveTextContent(longText)
@@ -203,20 +168,12 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
   })
 
   it('prefills only the trusted part of an uncertain AI suggestion and asks for the rest', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (seen.length === 1) {
-        return HttpResponse.json(unmappableData({
-          missing: ['amount'], ai_status: 'uncertain',
-          mapping: {
-            date: 'Trade Dt', date_format: 'MM/DD/YYYY', description: 'Security Description',
-            activity: 'Action', symbol: 'Symbol', quantity: 'Quantity', amount: '', debit: '', credit: '', balance: '',
-          },
-        }), { status: 400 })
-      }
-      return HttpResponse.json({ data: previewData() })
+    const seen = csvImports(({ columns }) => columns ? { preview: previewData() } : openColumns({
+      missing: ['amount'], asked_ai: true,
+      mapping: {
+        date: 'Trade Dt', date_format: 'MM/DD/YYYY', description: 'Security Description',
+        activity: 'Action', symbol: 'Symbol', quantity: 'Quantity', amount: '', debit: '', credit: '', balance: '',
+      },
     }))
     const { container } = renderModal()
     pickFile(container)
@@ -236,27 +193,20 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash', activity_col: 'Action' })
-    expect(seen[1].ai_mapping).toBeUndefined()
+    expect(seen[1]).toMatchObject({ step: 'read', consent: true, config_version: 'v1', columns: { date: 'Trade Dt', date_format: 'MM/DD/YYYY', amount: 'Net Cash', activity: 'Action' } })
     expect(await screen.findByText('2 new')).toBeInTheDocument()
   })
 
   it('falls back to the manual mapper with samples when AI is unavailable or not configured', async () => {
-    let calls = 0
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      calls++
-      const fields = await formFields(request)
-      expect(fields.ai_mapping).toBe('true')
-      return HttpResponse.json(unmappableData({ ai_status: 'unavailable' }), { status: 400 })
-    }))
+    const seen = csvImports(() => openColumns({ asked_ai: true, ai_failure: 'The AI service did not answer in time.' }))
     const { container, unmount } = renderModal()
     pickFile(container)
     await screen.findByText(/Clicking Preview is your consent/)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent(/AI help isn.t available right now/i)
+    expect(screen.getByRole('alert')).toHaveTextContent('AI didn’t name the columns. The AI service did not answer in time. Choose them below using the rows from your file.')
     expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
-    expect(calls).toBe(1)
+    expect(seen).toHaveLength(1)
     unmount()
 
     // No extraction target: Preview stays local and still gives sample rows on failure.
@@ -267,30 +217,22 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
           use_cases: fx.globalAISettings.use_cases.map((u) => u.key === 'statement_extraction' ? { ...u, enabled: false } : u),
         },
       })),
-      http.post(`${API}/imports`, async ({ request }) => {
-        const fields = await formFields(request)
-        expect(fields.ai_mapping).toBeUndefined()
-        expect(fields.config_version).toBeUndefined()
-        return HttpResponse.json(unmappableData(), { status: 400 })
-      }),
     )
+    const local = csvImports(() => openColumns())
     const second = renderModal()
     pickFile(second.container)
     const notice = await screen.findByRole('region', { name: /column help/i })
     expect(notice).toHaveTextContent(/on the Offbook server/i)
     expect(notice).toHaveTextContent(/AI column help isn.t connected|without AI/i)
-    expect(screen.queryByRole('button', { name: 'Map columns locally' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Preview without AI' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
+    expect(local).toEqual([{ step: 'read', consent: false, review: {} }])
   })
 
-  it('lets the user edit columns after an AI-mapped preview and re-preview without AI', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      seen.push(await formFields(request))
-      return HttpResponse.json({ data: previewData() })
-    }))
+  it('lets the user edit columns after an AI-mapped preview and read the file again', async () => {
+    const seen = csvImports(() => ({ preview: previewData() }))
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/Clicking Preview is your consent/)
@@ -302,96 +244,130 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.getByLabelText('How dates are written (optional)')).toHaveValue('MM/DD/YYYY')
     expect(screen.getByLabelText('Amount')).toHaveValue('Net Cash')
     expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
+    // Nothing changed yet, so the preview is still the one to import.
+    expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
 
     fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
+    expect(screen.queryByRole('button', { name: /^Import/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', amount_col: 'Net Cash', description_col: 'Security Description' })
-    expect(seen[1].ai_mapping).toBeUndefined()
-    expect(seen[1].activity_col).toBeUndefined()
+    expect(seen[1]).toMatchObject({ step: 'read', columns: { date: 'Trade Dt', amount: 'Net Cash', description: 'Security Description' } })
+    expect(seen[1].columns).not.toHaveProperty('activity')
   })
 
-  it('invalidates an in-flight preview when the amount column changes and saves only the new preview mapping', async () => {
-    const seen: Record<string, string>[] = []
-    let releaseOld: (() => void) | undefined
-    const oldPreview = new Promise<Response>((resolve) => {
-      releaseOld = () => resolve(HttpResponse.json({ data: previewData() }))
+  it('keeps the columns still while the file is read, and goes on in this window when one was closed', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const seen = csvImports(async () => {
+      await held
+      return { preview: previewData() }
     })
+    const waiting = {
+      id: 60, account_id: fx.account1.id, status: 'extracted', phase: 'columns', source: 'csv', file_name: 'brokerage.csv', dispatch_state: 'received',
+      rows_total: 0, created_at: '', updated_at: '', ...openColumns({ missing: ['amount'], asked_ai: true, mapping: { ...brokerageMapping, amount: '' } }),
+    } as unknown as ImportJob
+    render(<ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} initialJob={waiting} onClose={vi.fn()} onImported={vi.fn()} />)
+    // The server has the file, so it is not asked for again.
+    expect(screen.getByRole('alert')).toHaveTextContent(/choose the remaining columns/)
+    expect(screen.getByLabelText('Date')).toHaveValue('Trade Dt')
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Map the date, amount and description columns first.')
+    expect(seen).toHaveLength(0)
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0].columns).toMatchObject({ date: 'Trade Dt', amount: 'Net Cash' })
+    expect(screen.getByLabelText('Amount')).toBeDisabled()
+    release()
+    expect(await screen.findByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+  })
+
+  it('shows how far a long CSV is, and then its preview', async () => {
+    const reading = { id: 61, account_id: fx.account1.id, status: 'processing', phase: 'extracting', source: 'csv', file_name: 'long.csv', dispatch_state: 'may_have_sent', rows_total: 0, created_at: '', updated_at: '' }
+    let done = false
+    server.use(
+      http.post(`${API}/imports`, () => HttpResponse.json({ data: reading }, { status: 202 })),
+      http.get(`${API}/imports/61`, () => HttpResponse.json({ data: done
+        ? { ...reading, status: 'extracted', phase: 'preview', preview: previewData() }
+        : { ...reading, statement: { processed_pages: 120, page_count: 300 } } })),
+    )
+    const { container } = renderModal()
+    pickFile(container, 'Date\n', 'long.csv')
+    await screen.findByText(/Clicking Preview is your consent/)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Reading “long.csv” · 120 of 300 lines… You can close this window/)).toBeVisible()
+    done = true
+    expect(await screen.findByRole('button', { name: 'Import 2 new' }, { timeout: 4000 })).toBeEnabled()
+  })
+
+  it('asks for the file again when a reading failed in another window', async () => {
+    const failed = {
+      id: 60, account_id: fx.account1.id, status: 'failed', phase: 'failed', source: 'csv', file_name: 'bank.csv', dispatch_state: 'not_sent',
+      rows_total: 0, created_at: '', updated_at: '', error_code: 'no_rows', error_message: 'This file has no transactions in it.',
+    } as unknown as ImportJob
+    render(<ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} initialJob={failed} onClose={vi.fn()} onImported={vi.fn()} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose “bank.csv” again to read it.')
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+  })
+
+  it('asks before it reads a file that was imported already', async () => {
+    const seen: (string | null)[] = []
     server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (seen.length === 1) return HttpResponse.json(unmappableData(), { status: 400 })
-      if (fields.commit === 'true') return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 2 }) })
-      if (fields.amount_col === 'Net Cash') return oldPreview
-      if (fields.amount_col === 'Price') {
-        return HttpResponse.json({ data: previewData({ mapping: { ...brokerageMapping, amount: 'Price' } }) })
-      }
-      return HttpResponse.json({ data: previewData() })
+      const form = await request.formData()
+      seen.push(`${form.get('consent')} ${form.get('allow_duplicate')}`)
+      return form.get('allow_duplicate') === 'true'
+        ? HttpResponse.json({ data: { id: 62, status: 'extracted', phase: 'preview', source: 'csv', dispatch_state: 'not_sent', preview: previewData() } }, { status: 202 })
+        : HttpResponse.json({ error: 'dup', code: 'DUPLICATE_STATEMENT', prior: { job_id: 1 } }, { status: 409 })
     }))
     const { container } = renderModal()
     pickFile(container)
-    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
-    expect(await screen.findByText('Map your columns')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Date'), { target: { value: 'Trade Dt' } })
-    fireEvent.change(screen.getByLabelText('How dates are written (optional)'), { target: { value: 'MM/DD/YYYY' } })
-    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Security Description' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview without AI' }))
+    expect(await screen.findByText(/already imported this exact file/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Read again', hidden: true }))
+    expect(await screen.findByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+    // Reading it again keeps to the choice not to ask AI.
+    expect(seen).toEqual(['false null', 'false true'])
+  })
 
-    // Preview with Net Cash is delayed; the user changes Amount to Price while it runs.
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ commit: 'false', amount_col: 'Net Cash' })
-    expect(screen.getByRole('button', { name: 'Previewing…' })).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Price' } })
-    releaseOld!()
-
-    // The late Net Cash preview must not show or enable Import for the old choice.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled())
-    expect(screen.queryByText('2 new')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Import 2 new/ })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Amount')).toHaveValue('Price')
-
-    // A fresh preview uses Price, and Import sends that same mapping.
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await waitFor(() => expect(seen).toHaveLength(3))
-    expect(seen[2]).toMatchObject({ commit: 'false', amount_col: 'Price' })
-    expect(await screen.findByText('2 new')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
-    await waitFor(() => expect(seen).toHaveLength(4))
-    expect(seen[3]).toMatchObject({
-      commit: 'true', amount_col: 'Price', date_col: 'Trade Dt',
-      description_col: 'Security Description',
-    })
+  it('offers AI for a file that was read without it, and again when AI did not answer', async () => {
+    const seen = csvImports(({ step, consent }) => ({ preview: previewData(step === 'read' && consent && seen.length === 2 ? { ai_failed: 'all', ai_failure: 'The AI service did not answer in time.' } : { asset_types: [{ symbol: 'ABC', kind: 'fund' }] }) }))
+    const { container } = renderModal()
+    pickFile(container)
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview without AI' }))
+    fireEvent.change(await screen.findByLabelText('Asset type for ABC'), { target: { value: 'equity' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled())
+    expect(screen.getByText('Sends the redacted lines to OpenAI primary.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Read with AI', hidden: true }))
+    await waitFor(() => expect(seen.map((s) => s.step)).toEqual(expect.arrayContaining(['read', 'preview', 'read'])))
+    // What the owner decided is previewed again on the new reading.
+    await waitFor(() => expect(seen.at(-1)).toEqual({ step: 'preview', review: { asset_kinds: { ABC: 'equity' } } }))
+    expect(seen.filter((s) => s.step === 'read').at(-1)).toEqual({ step: 'read', consent: true, config_version: 'v1', review: {} })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled())
+    expect(screen.queryByRole('button', { name: 'Read with AI', hidden: true })).not.toBeInTheDocument()
   })
 
   it('lets the owner choose an unresolved activity inline, change it, re-preview and save without AI', async () => {
-    const seen: Record<string, string>[] = []
     const resolvedPreview = (activity: string, version: string) => previewData({
       version,
-      new_count: 2, error_count: 0,
+      new_count: 2, error_count: 0, ai_failed: 'part', ai_failure: 'It left out 1 line.',
       rows: [
         { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.5', cash: '-20', description: 'Dividend reinvestment', symbol: 'ABC', activity, status: 'new', confidence: 1, needs_review: false },
         { line: 3, date: '2026-11-23T00:00:00Z', amount: '5', description: 'Cash dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
       ],
     })
     const unresolved = previewData({
-      version: 'pending-v1', new_count: 1, error_count: 1, ai_failed: 'part',
+      version: 'pending-v1', new_count: 1, error_count: 1, ai_failed: 'part', ai_failure: 'It left out 1 line.',
       rows: [
         { line: 2, date: '2026-11-23T00:00:00Z', amount: '0.5', original_amount: '-20', description: 'Dividend reinvestment', symbol: 'ABC', activity: '', status: 'error', error: 'The file does not say what moved these units', needs_activity: true, confidence: 1, needs_review: false },
         { line: 3, date: '2026-11-23T00:00:00Z', amount: '5', description: 'Cash dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
       ],
     })
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (fields.commit === 'true') {
-        return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 3, mapping: brokerageMapping }) })
-      }
-      if (fields.ai_mapping === 'true') return HttpResponse.json({ data: unresolved })
-      const review = JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }
-      const activity = review.activities?.['2'] ?? 'buy'
-      return HttpResponse.json({ data: resolvedPreview(activity, `preview-${activity}`) })
-    }))
+    const seen = csvImports(({ step, review }) => {
+      const activity = review.activities?.[2] ?? 'buy'
+      return { preview: step === 'read' ? unresolved : resolvedPreview(activity, `preview-${activity}`) }
+    })
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and every redacted line/i)
@@ -415,10 +391,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
 
     fireEvent.change(select, { target: { value: 'buy' } })
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ commit: 'false', date_col: 'Trade Dt', amount_col: 'Net Cash', description_col: 'Security Description' })
-    expect(seen[1].ai_mapping).toBeUndefined()
-    expect(seen[1].ai_activity).toBeUndefined()
-    expect(JSON.parse(seen[1].review)).toEqual({ activities: { '2': 'buy' } })
+    expect(seen[1]).toEqual({ step: 'preview', review: { activities: { 2: 'buy' } } })
     expect(await screen.findByText('2 new')).toBeInTheDocument()
     // The next preview does not ask AI, but the notice stays true.
     expect(screen.getByText(/AI didn’t answer for part of this file/)).toBeVisible()
@@ -430,48 +403,35 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(editable).toHaveValue('buy')
     fireEvent.change(editable, { target: { value: 'sell' } })
     await waitFor(() => expect(seen).toHaveLength(3))
-    expect(JSON.parse(seen[2].review)).toEqual({ activities: { '2': 'sell' } })
+    expect(seen[2].review).toEqual({ activities: { 2: 'sell' } })
     expect(screen.getByLabelText('Activity for line 2')).toHaveValue('sell')
     expect(screen.getByText('2 new')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(4))
-    expect(seen[3]).toMatchObject({ commit: 'true', date_col: 'Trade Dt', amount_col: 'Net Cash', symbol_col: 'Symbol', quantity_col: 'Quantity' })
-    expect(seen[3].ai_mapping).toBeUndefined()
-    expect(seen[3].ai_activity).toBeUndefined()
-    expect(JSON.parse(seen[3].review)).toEqual({ activities: { '2': 'sell' }, version: 'preview-sell' })
+    expect(seen[3]).toEqual({ step: 'import', review: { activities: { 2: 'sell' }, version: 'preview-sell' } })
   })
 
-  it('carries AI explained activities through flip signs, asset type choice and commit without a second AI call', async () => {
-    const seen: Record<string, string>[] = []
+  it('keeps what the owner decided through flip signs, asset type choice and import without a second AI call', async () => {
     const aiRows = [
       { line: 4, date: '2026-11-23T00:00:00Z', amount: '0.375', cash: '-30', description: 'Dividend reinvestment', symbol: 'ABC', activity: 'buy', status: 'new', activity_from_ai: true, confidence: 1, needs_review: false },
       { line: 5, date: '2026-11-23T00:00:00Z', amount: '30.08', description: 'Dividend', symbol: '', activity: 'dividend', status: 'new', confidence: 1, needs_review: false },
     ]
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (fields.ai_mapping === 'true') {
-        return HttpResponse.json({ data: previewData({ rows: aiRows, asset_types: [{ symbol: 'ABC' }] }) })
-      }
-      if (fields.commit === 'true') {
-        return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 3, rows: aiRows, asset_types: [{ symbol: 'ABC', kind: 'fund' }] }) })
-      }
-      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string>; activities?: Record<string, string> }
-      const flipped = fields.flip_sign === 'true'
-      return HttpResponse.json({ data: previewData({
-        version: review.asset_kinds?.ABC ? `preview-${review.asset_kinds.ABC}` : flipped ? 'preview-flipped' : 'preview-v1',
-        mapping: { ...brokerageMapping, flip_sign: flipped },
+    const seen = csvImports(({ review }) => {
+      const kind = review.asset_kinds?.ABC
+      return { preview: previewData({
+        version: kind ? `preview-${kind}` : review.flip_signs ? 'preview-flipped' : 'preview-v1',
+        mapping: { ...brokerageMapping, flip_sign: !!review.flip_signs },
         rows: aiRows,
-        asset_types: [{ symbol: 'ABC', ...(review.asset_kinds?.ABC ? { kind: review.asset_kinds.ABC } : {}) }],
-      }) })
-    }))
+        asset_types: [{ symbol: 'ABC', ...(kind ? { kind } : {}) }],
+      }) }
+    })
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await screen.findByText('2 new')
-    expect(seen[0]).toMatchObject({ commit: 'false', ai_mapping: 'true', ai_activity: 'true' })
+    expect(seen[0]).toMatchObject({ step: 'read', consent: true })
     // The AI-decided activity is applied and shown as text, and can be changed.
     expect(screen.queryByLabelText('Activity for line 4')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Change activity for line 4' })).toBeVisible()
@@ -479,23 +439,15 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1].flip_sign).toBe('true')
-    expect(seen[1].ai_mapping).toBeUndefined()
-    expect(seen[1].ai_activity).toBeUndefined()
-    expect(JSON.parse(seen[1].review)).toEqual({ activities: { '4': 'buy' } })
+    expect(seen[1]).toEqual({ step: 'preview', review: { flip_signs: true } })
 
     fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'fund' } })
     await waitFor(() => expect(seen).toHaveLength(3))
-    expect(seen[2].ai_mapping).toBeUndefined()
-    expect(seen[2].ai_activity).toBeUndefined()
-    expect(JSON.parse(seen[2].review)).toEqual({ activities: { '4': 'buy' }, asset_kinds: { ABC: 'fund' } })
+    expect(seen[2]).toEqual({ step: 'preview', review: { flip_signs: true, asset_kinds: { ABC: 'fund' } } })
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(4))
-    expect(seen[3].commit).toBe('true')
-    expect(seen[3].ai_mapping).toBeUndefined()
-    expect(seen[3].ai_activity).toBeUndefined()
-    expect(JSON.parse(seen[3].review)).toEqual({ activities: { '4': 'buy' }, asset_kinds: { ABC: 'fund' }, version: 'preview-fund' })
+    expect(seen[3]).toEqual({ step: 'import', review: { flip_signs: true, asset_kinds: { ABC: 'fund' }, version: 'preview-fund' } })
   })
 
   it('keeps activity decisions visible and editable beyond the first 12 preview rows', async () => {
@@ -517,20 +469,9 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
         needs_activity: true, confidence: 1, needs_review: false,
       },
     ]
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      const review = JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }
-      if (review.activities?.['16']) {
-        const resolved = [
-          ...aiRows,
-          { ...unresolved[12], status: 'new', error: undefined, activity: 'buy', needs_activity: false },
-        ]
-        return HttpResponse.json({ data: previewData({ version: 'resolved-v1', total_rows: 15, new_count: 15, rows: resolved }) })
-      }
-      return HttpResponse.json({ data: previewData({ version: 'pending-v1', total_rows: 15, new_count: 13, error_count: 1, rows: [...aiRows, ...unresolved.slice(12)] }) })
-    }))
+    const seen = csvImports(({ review }) => ({ preview: review.activities?.[16]
+      ? previewData({ version: 'resolved-v1', total_rows: 15, new_count: 15, rows: [...aiRows, { ...unresolved[12], status: 'new', error: undefined, activity: 'buy', needs_activity: false }] })
+      : previewData({ version: 'pending-v1', total_rows: 15, new_count: 13, error_count: 1, rows: [...aiRows, ...unresolved.slice(12)] }) }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'long.csv')
     await screen.findByText(/headers and every redacted line/i)
@@ -544,7 +485,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
 
     fireEvent.change(screen.getByLabelText('Activity for line 16'), { target: { value: 'buy' } })
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(JSON.parse(seen[1].review)).toEqual({ activities: { '15': 'buy', '16': 'buy' } })
+    expect(seen[1].review).toEqual({ activities: { 16: 'buy' } })
     await screen.findByText('15 new')
     // The row just answered keeps its field.
     expect(screen.getByLabelText('Activity for line 16')).toHaveValue('buy')
@@ -555,42 +496,35 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument()
   })
 
-  it('drops AI activity choices when columns or the file change', async () => {
-    const seen: Record<string, string>[] = []
-    const aiRows = [
-      { line: 4, date: '2026-11-23T00:00:00Z', amount: '0.375', cash: '-30', description: 'Dividend reinvestment', symbol: 'ABC', activity: 'buy', status: 'new', activity_from_ai: true, confidence: 1, needs_review: false },
-    ]
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (fields.date_col) {
-        return HttpResponse.json({ data: previewData({ rows: [{ ...aiRows[0], activity_from_ai: false }] }) })
-      }
-      return HttpResponse.json({ data: previewData({ rows: aiRows }) })
-    }))
+  it('drops the activities the owner chose when the columns change, and keeps the rest', async () => {
+    const line = { line: 4, date: '2026-11-23T00:00:00Z', amount: '0.375', cash: '-30', description: 'Dividend reinvestment', symbol: 'ABC', activity: 'buy', status: 'new', confidence: 1, needs_review: false }
+    const seen = csvImports(({ review }) => ({ preview: previewData({
+      rows: [{ ...line, activity: review.activities?.[4] ?? 'buy' }], asset_types: [{ symbol: 'ABC', kind: review.asset_kinds?.ABC }],
+    }) }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and every redacted line/i)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await screen.findByText('2 new')
-    expect(screen.getByRole('button', { name: 'Change activity for line 4' })).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change activity for line 4' }))
+    fireEvent.change(screen.getByLabelText('Activity for line 4'), { target: { value: 'sell' } })
+    await waitFor(() => expect(screen.getByLabelText('Activity for line 4')).toHaveValue('sell'))
+    fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'fund' } })
+    await waitFor(() => expect(seen.at(-1)?.review).toEqual({ activities: { 4: 'sell' }, asset_kinds: { ABC: 'fund' } }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit columns' })).toBeEnabled())
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
     fireEvent.change(screen.getByLabelText('Activity (optional)'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1].review).toBeUndefined()
-    expect(seen[1].ai_mapping).toBeUndefined()
-    expect(seen[1].ai_activity).toBeUndefined()
-    await screen.findByText('2 new')
-    expect(screen.queryByText(/read by AI/)).not.toBeInTheDocument()
+    await waitFor(() => expect(seen).toHaveLength(5))
+    expect(seen[3].columns).not.toHaveProperty('activity')
+    expect(seen[4]).toEqual({ step: 'preview', review: { asset_kinds: { ABC: 'fund' } } })
   })
 
   it('clears the old sample rows and chooser when another file is chosen', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData(), { status: 400 })))
+    csvImports(() => openColumns())
     const { container } = renderModal()
     pickFile(container)
-    fireEvent.click(await screen.findByRole('button', { name: 'Map columns locally' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview without AI' }))
     expect(await screen.findByRole('region', { name: 'Rows from your file' })).toBeVisible()
     pickFile(container, 'When,What,How much\n', 'other.csv')
     expect(screen.queryByText('Map your columns')).not.toBeInTheDocument()
@@ -607,20 +541,10 @@ describe('CSV new symbol asset type confirmation', () => {
   const pending = previewData({ rows: tradeRows, asset_types: [{ symbol: 'ABC' }] })
 
   it('keeps both trades visible, asks for the asset type once, re-previews and saves with the same choice and no second AI call', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      if (fields.commit === 'true') {
-        return HttpResponse.json({ data: previewData({ committed: true, inserted_count: 4, version: 'saved', rows: tradeRows, asset_types: [{ symbol: 'ABC', kind: 'crypto' }] }) })
-      }
-      if (fields.ai_mapping === 'true') return HttpResponse.json({ data: pending })
-      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string> }
+    const seen = csvImports(({ review }) => {
       const kind = review.asset_kinds?.ABC
-      /** mock echoes the chosen type like the backend preview */
-      if (!kind) return HttpResponse.json({ data: pending })
-      return HttpResponse.json({ data: previewData({ version: `preview-${kind}`, rows: tradeRows, asset_types: [{ symbol: 'ABC', kind }] }) })
-    }))
+      return { preview: kind ? previewData({ version: `preview-${kind}`, rows: tradeRows, asset_types: [{ symbol: 'ABC', kind }] }) : pending }
+    })
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/Clicking Preview is your consent/)
@@ -644,28 +568,24 @@ describe('CSV new symbol asset type confirmation', () => {
 
     fireEvent.change(select, { target: { value: 'equity' } })
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ commit: 'false', date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash', symbol_col: 'Symbol' })
-    expect(seen[1].ai_mapping).toBeUndefined()
-    expect(JSON.parse(seen[1].review)).toEqual({ asset_kinds: { ABC: 'equity' } })
+    expect(seen[1]).toEqual({ step: 'preview', review: { asset_kinds: { ABC: 'equity' } } })
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Asset type for new symbols' })).getByLabelText('Asset type for ABC')).toHaveValue('equity'))
     expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
 
     // Changing the choice previews again with the new type only.
     fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'crypto' } })
     await waitFor(() => expect(seen).toHaveLength(3))
-    expect(JSON.parse(seen[2].review)).toEqual({ asset_kinds: { ABC: 'crypto' } })
+    expect(seen[2].review).toEqual({ asset_kinds: { ABC: 'crypto' } })
     await waitFor(() => expect(screen.getByLabelText('Asset type for ABC')).toHaveValue('crypto'))
     expect(screen.getByRole('button', { name: 'Import 2 new' })).toBeEnabled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(4))
-    expect(seen[3]).toMatchObject({ commit: 'true', date_col: 'Trade Dt', amount_col: 'Net Cash', symbol_col: 'Symbol' })
-    expect(seen[3].ai_mapping).toBeUndefined()
-    expect(JSON.parse(seen[3].review)).toEqual({ asset_kinds: { ABC: 'crypto' }, version: 'preview-crypto' })
+    expect(seen[3]).toEqual({ step: 'import', review: { asset_kinds: { ABC: 'crypto' }, version: 'preview-crypto' } })
   })
 
   it('drops the pending asset choice when another file is selected', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: pending })))
+    csvImports(() => ({ preview: pending }))
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/Clicking Preview is your consent/)
@@ -697,10 +617,10 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     expect(details).toHaveTextContent(/account numbers, card numbers or contact details are left out/i)
     expect(details).toHaveTextContent(/Clicking Preview is your consent for this file/i)
     expect(details).toHaveTextContent(/nothing is posted to your ledger/i)
-    expect(details).toHaveTextContent(/Use Map columns locally to keep the file from going to AI/i)
+    expect(details).toHaveTextContent(/Use Preview without AI to keep the file from going to AI/i)
     // With a CSV chosen no PDF or photo wording remains anywhere in the modal.
     expect(screen.queryByText(/PDF|photo/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Map columns locally' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preview without AI' })).toBeInTheDocument()
 
     // Choosing a PDF brings back its own destination notice and File hint.
     fireEvent.change(container.querySelector('input[type="file"]')!, {
@@ -720,14 +640,9 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
   })
 
   it('asks which currency the amounts are in, and keeps the other columns', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      return fields.currency_col || fields.currency_code
-        ? HttpResponse.json({ data: previewData({ mapping: { ...brokerageMapping, currency: fields.currency_col, currency_code: fields.currency_code } }) })
-        : HttpResponse.json(unmappableData({ missing: ['currency'], mapping: brokerageMapping, ai_status: 'uncertain' }), { status: 400 })
-    }))
+    const seen = csvImports(({ step, columns }) => step !== 'read' || columns
+      ? { preview: previewData() }
+      : openColumns({ missing: ['currency'], mapping: brokerageMapping, asked_ai: true }))
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/headers and every redacted line/i)
@@ -740,25 +655,13 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(2))
     // The first preview stopped before the lines, so this one lets AI read them.
-    expect(seen[1]).toMatchObject({ amount_col: 'Net Cash', currency_code: fx.account1.currency, ai_activity: 'true', consent: 'true' })
-    expect(seen[1].ai_mapping).toBeUndefined()
-    expect(seen[1].currency_col).toBeUndefined()
-
-    // Saving repeats the choice, so the money cannot turn into another currency.
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 new' }))
-    await waitFor(() => expect(seen).toHaveLength(3))
-    expect(seen[2]).toMatchObject({ commit: 'true', currency_code: fx.account1.currency })
-    expect(seen[2].ai_activity).toBeUndefined()
+    expect(seen[1]).toMatchObject({ step: 'read', consent: true, columns: { amount: 'Net Cash', currency_code: fx.account1.currency } })
+    expect(seen[1].columns?.currency).toBeFalsy()
+    expect(await screen.findByRole('button', { name: 'Import 2 new' })).toBeEnabled()
   })
 
   it('previews chosen columns without AI when the owner says so', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      seen.push(await formFields(request))
-      return seen.length === 1
-        ? HttpResponse.json(unmappableData({ missing: ['currency'], mapping: brokerageMapping, ai_status: 'uncertain' }), { status: 400 })
-        : HttpResponse.json({ data: previewData() })
-    }))
+    const seen = csvImports(({ columns }) => columns ? { preview: previewData() } : openColumns({ missing: ['currency'], mapping: brokerageMapping, asked_ai: true }))
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/headers and every redacted line/i)
@@ -767,13 +670,12 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     expect(screen.getByText(/headers and every redacted line/i)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Preview without AI' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ amount_col: 'Net Cash' })
-    expect(seen[1].ai_activity).toBeUndefined()
-    expect(seen[1].consent).toBeUndefined()
+    expect(seen[1]).toMatchObject({ step: 'read', consent: false, columns: { amount: 'Net Cash' } })
+    expect(seen[1].config_version).toBeUndefined()
   })
 
   it('collapses the details again on a newly chosen CSV and keeps PDF wording out of the mapping stage', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json(unmappableData(), { status: 400 })))
+    csvImports(() => openColumns())
     const { container } = renderModal()
     pickFile(container)
     const notice = await screen.findByRole('region', { name: /column help/i })
@@ -782,11 +684,10 @@ describe('CSV notice stays one sentence with expandable details (batch 4)', () =
     const fresh = await screen.findByRole('region', { name: /column help/i })
     expect(fresh.querySelector('details')).not.toHaveAttribute('open')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Map columns locally' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview without AI' }))
     expect(await screen.findByText('Map your columns')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
     expect(screen.queryByText(/PDF|photo/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/gpt-6-luna|api\.openai\.com/)).not.toBeInTheDocument()
   })
 })
 
@@ -801,7 +702,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
   ]
 
   it('counts each trade row’s signed cash, not its units, and leaves the detail values as printed', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: sellBuyRows }) })))
+    csvImports(() => ({ preview: previewData({ rows: sellBuyRows }) }))
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/headers and every redacted line/i)
@@ -819,7 +720,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
   it('says what every row is, who read it, and leaves plain bank money alone', async () => {
     const plain = { line: 4, date: '2026-11-24T00:00:00Z', amount: '-12.00', description: 'Corner shop', symbol: '', activity: '', status: 'new', confidence: 1, needs_review: false }
     const named = { ...plain, line: 5, description: 'Example Growth ETF (XYZ)', amount: '41.17', activity: 'dividend' }
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: [dividendRows[0], named, plain], total_rows: 3 }) })))
+    csvImports(() => ({ preview: previewData({ rows: [dividendRows[0], named, plain], total_rows: 3 }) }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and every redacted line/i)
@@ -831,76 +732,6 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     expect(row('Corner shop')).not.toHaveTextContent('Change')
     fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 5' }))
     expect(screen.getByLabelText('Activity for line 5')).toHaveValue('dividend')
-  })
-
-  it('never says AI read a row the owner chose', async () => {
-    const stated = { ...dividendRows[1], line: 5, description: 'Stated payout' }
-    const unclear = { line: 6, date: '2026-11-25T00:00:00Z', amount: '0.5', description: 'Unclear units', symbol: 'XYZ', activity: '', status: 'error', error: 'The file does not say what moved these units', needs_activity: true, confidence: 1, needs_review: false }
-    const other = { ...dividendRows[0], line: 7, description: 'Other units read' }
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      const chosen = (JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }).activities ?? {}
-      const rows = [dividendRows[0], stated, unclear, other].map((row) => {
-        const activity = chosen[row.line]
-        // Only the reading that asked AI says so.
-        const read = seen.length === 1 ? row : { ...row, activity_from_ai: undefined }
-        return activity ? { ...read, activity, status: 'new', error: undefined, needs_activity: false } : read
-      })
-      return HttpResponse.json({ data: previewData({ rows, total_rows: 4 }) })
-    }))
-    const { container } = renderModal()
-    pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
-    await screen.findByText(/headers and every redacted line/i)
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await screen.findByText('Stated payout')
-    fireEvent.change(screen.getByLabelText('Activity for line 6'), { target: { value: 'buy' } })
-    await waitFor(() => expect(seen).toHaveLength(2))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Change activity for line 5' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 5' }))
-    fireEvent.change(screen.getByLabelText('Activity for line 5'), { target: { value: 'interest' } })
-    await waitFor(() => expect(seen).toHaveLength(3))
-    await waitFor(() => expect(screen.getByLabelText('Activity for line 5')).toHaveValue('interest'))
-    const row = (name: string) => screen.getByText(name).closest('tr')!
-    expect(row('Stated payout')).not.toHaveTextContent('read by AI')
-    expect(row('Unclear units')).not.toHaveTextContent('read by AI')
-    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).toHaveTextContent('Buy · read by AI · Change')
-
-    // Opening the columns and going back to the preview reads the file again.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit columns' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await waitFor(() => expect(seen).toHaveLength(4))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Change activity for line 2' })).toBeEnabled())
-    expect(row('Stated payout')).not.toHaveTextContent('read by AI')
-    expect(row('Unclear units')).not.toHaveTextContent('read by AI')
-    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).toHaveTextContent('Buy · read by AI · Change')
-
-    // Changing one line that AI read takes the mark off that line only.
-    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 2' }))
-    fireEvent.change(screen.getByLabelText('Activity for line 2'), { target: { value: 'sell' } })
-    await waitFor(() => expect(seen).toHaveLength(5))
-    await waitFor(() => expect(screen.getByLabelText('Activity for line 2')).toHaveValue('sell'))
-    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).not.toHaveTextContent('read by AI')
-    expect(row('Other units read')).toHaveTextContent('Buy · read by AI · Change')
-  })
-
-  it('takes the AI mark off a line whose activity is no longer the one AI chose', () => {
-    // The dialog keeps a changed line's field open over its label, so this
-    // draws the label itself.
-    const rows = [
-      { ...dividendRows[0], activity: 'sell', activity_from_ai: undefined, description: 'Changed' },
-      { ...dividendRows[0], line: 7, activity_from_ai: undefined, description: 'Untouched' },
-    ]
-    render(<PreviewSummary
-      result={previewData({ rows }) as unknown as ImportResult}
-      categories={[]} rowCategories={{}} aiActivities={{ 2: 'buy', 7: 'buy' }}
-      disabled={false} onCardCategoryChange={vi.fn()}
-    />)
-    const row = (name: string) => screen.getByText(name).closest('tr')!
-    expect(row('Changed')).toHaveTextContent('Sell · Change')
-    expect(row('Changed')).not.toHaveTextContent('read by AI')
-    expect(row('Untouched')).toHaveTextContent('Buy · read by AI · Change')
   })
 
   it('shows the file’s own word for money nobody could read, first among the new rows', () => {
@@ -923,7 +754,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
   })
 
   it('counts a reinvested dividend’s cash leg and the separate cash dividend once each', async () => {
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({ rows: dividendRows, total_rows: 2 }) })))
+    csvImports(() => ({ preview: previewData({ rows: dividendRows, total_rows: 2 }) }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and every redacted line/i)
@@ -942,9 +773,7 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
       { line: 7, date: '2026-12-06T00:00:00Z', amount: '3', cash: '-99', description: 'Skipped trade', symbol: 'ABC', activity: 'buy', status: 'error', error: 'Check signed trade units and cash', confidence: 1, needs_review: false },
       { line: 8, date: '2026-12-07T00:00:00Z', amount: '0.375', original_amount: '-55', description: 'Pending trade', symbol: 'ABC', activity: '', status: 'error', needs_activity: true, confidence: 1, needs_review: false },
     ]
-    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: previewData({
-      rows, total_rows: 7, new_count: 4, duplicate_count: 1, error_count: 2,
-    }) })))
+    csvImports(() => ({ preview: previewData({ rows, total_rows: 7, new_count: 4, duplicate_count: 1, error_count: 2 }) }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
     await screen.findByText(/headers and every redacted line/i)
@@ -954,18 +783,14 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
   })
 
   it('recounts from the latest preview after choosing an asset type, without adding the trades twice', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string> }
+    const seen = csvImports(({ review }) => {
       const kind = review.asset_kinds?.ABC
-      return HttpResponse.json({ data: previewData({
+      return { preview: previewData({
         version: kind ? `preview-${kind}` : 'preview-pending',
         rows: sellBuyRows,
         asset_types: [{ symbol: 'ABC', ...(kind ? { kind } : {}) }],
-      }) })
-    }))
+      }) }
+    })
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/headers and every redacted line/i)
@@ -975,7 +800,6 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
 
     fireEvent.change(screen.getByLabelText('Asset type for ABC'), { target: { value: 'equity' } })
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1].ai_mapping).toBeUndefined()
     await waitFor(() => expect(screen.getByLabelText('Asset type for ABC')).toHaveValue('equity'))
     expect(screen.getByText(/Money in/)).toHaveTextContent('Money in $43.00 (1) · Money out $81.00 (1)')
 
@@ -989,23 +813,20 @@ describe('what AI read about the symbols of a CSV', () => {
   const rename = { symbol: 'OLDA', to: 'NEWA', old: 'OLDA', now: 'NEWA', merged: true, from_ai: true }
   const oversold = (settled = false) => [{ symbol: 'NEWA', after: '-35', settled, same: [{ symbol: 'OLDA', to: 'NEWA', merged: true }] }]
 
-  it('fills the types and the new symbol, keeps both in later requests and lets the owner undo them', async () => {
-    const seen: Record<string, string>[] = []
-    server.use(http.post(`${API}/imports`, async ({ request }) => {
-      const fields = await formFields(request)
-      seen.push(fields)
-      const review = JSON.parse(fields.review ?? '{}') as { asset_kinds?: Record<string, string>; symbols?: Record<string, string> }
-      if (fields.ai_mapping === 'true') {
-        return HttpResponse.json({ data: previewData({ renames: [rename], asset_types: [{ symbol: 'NEWA', name: 'New Harbor Inc', kind: 'equity', from_ai: true }, { symbol: 'FNDA', kind: 'fund', from_ai: true }] }) })
-      }
+  it('fills the types and the new symbol, keeps both in later previews and lets the owner change them', async () => {
+    const seen = csvImports(({ review }) => {
       const apart = review.symbols?.OLDA === 'OLDA'
-      return HttpResponse.json({ data: previewData({
-        version: 'preview-v2', committed: fields.commit === 'true', inserted_count: fields.commit === 'true' ? 4 : 0,
-        renames: apart ? [] : [{ symbol: 'OLDA', to: 'NEWA', merged: true }],
+      const kind = (symbol: string, read: string) => {
+        const chosen = review.asset_kinds?.[symbol]
+        return { symbol, kind: chosen ?? read, from_ai: !chosen }
+      }
+      return { preview: previewData({
+        version: 'preview-v2',
+        renames: [{ ...rename, merged: !apart }],
         oversold: apart ? oversold(review.symbols?.NEWA === 'NEWA') : undefined,
-        asset_types: Object.entries(review.asset_kinds ?? {}).map(([symbol, kind]) => ({ symbol, kind })),
-      }) })
-    }))
+        asset_types: [{ ...kind('NEWA', 'equity'), name: 'New Harbor Inc' }, kind('FNDA', 'fund')],
+      }) }
+    })
     const { container } = renderModal()
     pickFile(container)
     await screen.findByText(/Clicking Preview is your consent/)
@@ -1021,8 +842,8 @@ describe('what AI read about the symbols of a CSV', () => {
     // The owner corrects a type. The rest that AI read stays.
     fireEvent.change(screen.getByLabelText('Asset type for FNDA'), { target: { value: 'equity' } })
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(JSON.parse(seen[1].review)).toEqual({ symbols: { OLDA: 'NEWA' }, asset_kinds: { NEWA: 'equity', FNDA: 'equity' } })
-    expect(seen[1].ai_mapping).toBeUndefined()
+    // Only what the owner chose is sent. What AI read stays with the import.
+    expect(seen[1]).toEqual({ step: 'preview', review: { asset_kinds: { FNDA: 'equity' } } })
     await waitFor(() => expect(screen.getByLabelText('Asset type for FNDA')).toHaveValue('equity'))
     expect(screen.getAllByText('Asset type · read by AI')).toHaveLength(1)
 
@@ -1036,14 +857,14 @@ describe('what AI read about the symbols of a CSV', () => {
 
     fireEvent.change(within(below).getByLabelText('Why NEWA is below zero'), { target: { value: 'NEWA' } })
     await waitFor(() => expect(screen.getByText('Nothing to decide.')).toBeInTheDocument())
-    expect(JSON.parse(seen[3].review).symbols).toEqual({ OLDA: 'OLDA', NEWA: 'NEWA' })
+    expect(seen[3].review.symbols).toEqual({ OLDA: 'OLDA', NEWA: 'NEWA' })
 
     fireEvent.change(screen.getByLabelText('Why NEWA is below zero'), { target: { value: 'OLDA' } })
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Below zero' })).not.toBeInTheDocument())
-    expect(JSON.parse(seen[4].review).symbols).toEqual({ OLDA: 'NEWA', NEWA: 'NEWA' })
+    expect(seen[4].review.symbols).toEqual({ OLDA: 'NEWA', NEWA: 'NEWA' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 new' }))
     await waitFor(() => expect(seen).toHaveLength(6))
-    expect(JSON.parse(seen[5].review)).toEqual({ symbols: { OLDA: 'NEWA', NEWA: 'NEWA' }, asset_kinds: { NEWA: 'equity', FNDA: 'equity' }, version: 'preview-v2' })
+    expect(seen[5]).toEqual({ step: 'import', review: { symbols: { OLDA: 'NEWA', NEWA: 'NEWA' }, asset_kinds: { FNDA: 'equity' }, version: 'preview-v2' } })
   })
 })

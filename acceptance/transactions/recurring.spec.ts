@@ -3,6 +3,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // Recurring charges you can trust (#653). A statement CSV holds three
 // subscriptions: one whose price went up halfway through, one still
@@ -10,6 +11,8 @@ import { accountAction } from '../fixtures/accountRow.mjs'
 // live ones at their current price with a monthly total, and the gym under
 // "No longer charging" with no cost. Throwaway user; runs under both the
 // desktop and the narrow mobile project.
+
+withoutAI(test)
 
 test.describe('recurring charges', () => {
   test('a price change keeps the subscription, a stopped one is set apart', async ({ page }, testInfo) => {
@@ -34,7 +37,7 @@ test.describe('recurring charges', () => {
     await accountAction(page, 'Import transactions')
     await page.locator('select').first().selectOption({ label: 'Subs Checking' })
     await page.locator('input[type=file]').setInputFiles({ name: 'subs.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
-    await page.getByRole('button', { name: 'Preview' }).click()
+    await page.getByRole('button', { name: 'Preview', exact: true }).click()
     await page.getByRole('button', { name: 'Import 13 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 

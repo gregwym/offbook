@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil/planstatement"
 )
@@ -38,7 +39,7 @@ func readFrom(t *testing.T, m *planstatement.Model) *ingestion.Extraction {
 	t.Helper()
 	srv := httptest.NewServer(m)
 	t.Cleanup(srv.Close)
-	ext, err := NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "invented", nil, true).Extract(t.Context(), m.Statement.Document())
+	ext, err := reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Endpoint: srv.URL, Model: "invented"})).Extract(t.Context(), m.Statement.Document())
 	if err != nil {
 		t.Fatal(err)
 	}

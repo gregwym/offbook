@@ -12,6 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // redrawBook is an account whose bank reports trades but no deposits, so the
@@ -53,12 +54,12 @@ func (b redrawBook) bring(name string, review service.ImportReview, rows ...inge
 	b.t.Helper()
 	doc := ingestion.Document{Filename: name + ".csv", Data: []byte(name)}
 	ext := &ingestion.Extraction{Source: "csv", Rows: rows}
-	look, err := b.svc.Reviewing(review).ImportDocument(b.t.Context(), b.uid, b.account.ID, doc, ext, false)
+	look, err := statementfile.Import(b.t.Context(), b.svc, review, b.uid, b.account.ID, doc, ext, false, nil)
 	if err != nil {
 		b.t.Fatal(err)
 	}
 	review.Version = look.Version
-	res, err := b.svc.Reviewing(review).ImportDocument(b.t.Context(), b.uid, b.account.ID, doc, ext, true)
+	res, err := statementfile.Import(b.t.Context(), b.svc, review, b.uid, b.account.ID, doc, ext, true, nil)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestImport_BothSidesOfATradeAreCheckedAgainstTheReportDay(t *testing.T) {
 	for i := range rows {
 		rows[i].Symbol = fresh.Symbol
 	}
-	look, err := b.svc.ImportDocument(t.Context(), b.uid, b.account.ID, ingestion.Document{Filename: "new.csv", Data: []byte("new")}, &ingestion.Extraction{Source: "csv", Rows: rows}, false)
+	look, err := statementfile.Import(t.Context(), b.svc, service.ImportReview{}, b.uid, b.account.ID, ingestion.Document{Filename: "new.csv", Data: []byte("new")}, &ingestion.Extraction{Source: "csv", Rows: rows}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,9 +16,10 @@ var sampleIdentifierRE = regexp.MustCompile(`[0-9]([ -]?[0-9]){7,}`)
 
 // RedactCSVSamples prepares the column headings and first sample rows for an
 // AI column-mapping request. Columns that hold account/card identifiers,
-// contact details or credentials are left out entirely; emails and long
-// numeric identifiers elsewhere are masked. Dates and money values stay so the
-// model can read date order, sign and column meaning. The input is not changed.
+// contact details or credentials are left out entirely. No other column has a
+// known meaning yet, so each value is masked as RedactOtherValue does. Dates and
+// money values stay so the model can read date order, sign and column meaning.
+// The input is not changed.
 func RedactCSVSamples(headers []string, rows [][]string) ([]string, [][]string) {
 	keep := make([]int, 0, len(headers))
 	outHeaders := make([]string, 0, len(headers))
@@ -36,7 +37,7 @@ func RedactCSVSamples(headers []string, rows [][]string) ([]string, [][]string) 
 			if col >= len(row) {
 				continue
 			}
-			out[pos] = redactSampleValue(row[col])
+			out[pos] = RedactOtherValue(row[col])
 		}
 		outRows = append(outRows, out)
 	}

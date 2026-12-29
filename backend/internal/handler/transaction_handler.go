@@ -13,12 +13,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
-	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 type TransactionHandler struct {
 	svc      *service.TransactionService
-	registry *ingestion.Registry
 	globalAI *service.GlobalAISettingsService
 	// beforeDispatchRecheck is a test-only seam used to change configuration
 	// deterministically between local preparation and the pre-send recheck.
@@ -32,9 +30,7 @@ func (h *TransactionHandler) WithGlobalAI(s *service.GlobalAISettingsService) *T
 }
 
 func NewTransactionHandler(s *service.TransactionService) *TransactionHandler {
-	// Phase-1 registry: deterministic CSV only. AI extraction (PDF/photo) is
-	// dispatched separately via the /extract endpoint.
-	return &TransactionHandler{svc: s, registry: ingestion.NewDefaultRegistry()}
+	return &TransactionHandler{svc: s}
 }
 
 func (h *TransactionHandler) Register(g *gin.RouterGroup) {

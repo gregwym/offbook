@@ -1,11 +1,9 @@
 package handler
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +22,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func TestMain(m *testing.M) {
@@ -101,11 +100,16 @@ func (e *statementTestEnv) bindExtraction(t *testing.T, endpoint, modelID string
 	}); err != nil {
 		t.Fatalf("bind extraction: %v", err)
 	}
+	return conn.ID, e.settingsVersion(t)
+}
+
+func (e *statementTestEnv) settingsVersion(t *testing.T) string {
+	t.Helper()
 	settings, err := e.gsvc.Get(t.Context(), e.userID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return conn.ID, settings.Version
+	return settings.Version
 }
 
 func (e *statementTestEnv) switchExtraction(t *testing.T, connID int64, modelID string) string {
@@ -156,19 +160,9 @@ func mockExtractionBody() []byte {
 
 func (e *statementTestEnv) postExtract(t *testing.T, filename string, data []byte, version string) *httptest.ResponseRecorder {
 	t.Helper()
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	part, err := w.CreateFormFile("file", filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = part.Write(data)
-	_ = w.WriteField("consent", "true")
-	_ = w.WriteField("config_version", version)
-	_ = w.WriteField("allow_duplicate", "true")
-	_ = w.Close()
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/imports/extract?account_id=%d", e.accountID), &body)
-	req.Header.Set("Content-Type", w.FormDataContentType())
+	req := statementfile.Multipart(t, fmt.Sprintf("/api/v1/imports?account_id=%d", e.accountID), filename, data, map[string]string{
+		"consent": "true", "config_version": version, "allow_duplicate": "true",
+	})
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
 	return rec
@@ -395,7 +389,7 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 	if vNew == vOld {
 		t.Fatal("switching the use case did not change the configuration version")
 	}
-	env.h.runStatementExtraction(resolvedOld, env.userID, env.accountID, job.ID, doc)
+	env.h.runImport(resolvedOld, env.userID, env.accountID, job.ID, doc)
 	failed1 := env.jobState(t, job.ID)
 	if failed1.Status != "failed" || failed1.ErrorCode == nil || *failed1.ErrorCode != "target_changed" || failed1.DispatchState != "not_sent" {
 		t.Fatalf("window1 job = %+v, want failed/target_changed/not_sent", failed1)
@@ -450,7 +444,7 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 		t.Fatalf("start off job: created=%v err=%v", created, err)
 	}
 	env.turnExtractionOff(t)
-	env.h.runStatementExtraction(resolved3, env.userID, env.accountID, job3.ID, doc3)
+	env.h.runImport(resolved3, env.userID, env.accountID, job3.ID, doc3)
 	failed3 := env.jobState(t, job3.ID)
 	if failed3.Status != "failed" || failed3.ErrorCode == nil || *failed3.ErrorCode != "target_changed" || failed3.DispatchState != "not_sent" {
 		t.Fatalf("disabled job = %+v, want failed/target_changed/not_sent", failed3)

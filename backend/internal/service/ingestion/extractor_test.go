@@ -62,16 +62,6 @@ func TestCSVExtractor_ExtractPropagatesUnmappable(t *testing.T) {
 	}
 }
 
-func TestRegistry_For(t *testing.T) {
-	reg := NewDefaultRegistry()
-	// Phase 1: CSV is the fallback, so any MIME routes to it.
-	for _, mime := range []string{"text/csv", "application/pdf", "image/png", ""} {
-		if got := reg.For(mime).Name(); got != "csv" {
-			t.Errorf("For(%q) = %q, want csv (phase-1 fallback)", mime, got)
-		}
-	}
-}
-
 // asUnmappable is a tiny errors.As shim kept local so the test reads cleanly.
 func asUnmappable(err error, target **UnmappableError) bool {
 	if err == nil {

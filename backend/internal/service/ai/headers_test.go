@@ -216,14 +216,14 @@ func TestDocumentExtractorsSendOffbookHeaders(t *testing.T) {
 			var ex ingestion.Extractor
 			switch provider {
 			case "openai":
-				ex = NewOpenAIExtractor(OpenAIConfig{APIKey: "official-key", BaseURL: srv.URL + "/v1"}, "gpt-6-luna", nil, true)
+				ex = reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Token: "official-key", Endpoint: srv.URL + "/v1", Model: "gpt-6-luna"}))
 			case "claude":
 				var err error
-				if ex, err = NewClaudeExtractor(ClaudeConfig{APIKey: "sk-test", Endpoint: srv.URL}); err != nil {
+				if ex, err = NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "sk-test", Endpoint: srv.URL}); err != nil {
 					t.Fatal(err)
 				}
 			case "ollama":
-				ex = NewOllamaExtractor(srv.URL, "qwen3", "")
+				ex = reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "ollama", Endpoint: srv.URL, Model: "qwen3"}))
 			}
 			for range 2 {
 				ext, err := ex.Extract(context.Background(), doc)
@@ -264,9 +264,9 @@ func TestDocumentExtractorsSendOffbookHeaders(t *testing.T) {
 func TestStatementExtractionSharesSessionAcrossPartsRetriesAndReview(t *testing.T) {
 	for _, provider := range []string{"openai", "claude"} {
 		t.Run(provider, func(t *testing.T) {
-			waits := partRetryWaits
-			partRetryWaits = []time.Duration{time.Millisecond, time.Millisecond}
-			t.Cleanup(func() { partRetryWaits = waits })
+			waits := retryWaits
+			retryWaits = []time.Duration{time.Millisecond, time.Millisecond}
+			t.Cleanup(func() { retryWaits = waits })
 
 			server := &partServer{pages: 5, rows: 8, fits: 16, closing: "960.00", busy: 2, claude: provider == "claude"}
 			srv := httptest.NewServer(server)
@@ -275,11 +275,11 @@ func TestStatementExtractionSharesSessionAcrossPartsRetriesAndReview(t *testing.
 				var ex ingestion.Extractor
 				if provider == "claude" {
 					var err error
-					if ex, err = NewClaudeExtractor(ClaudeConfig{APIKey: "sk-test", Endpoint: srv.URL}); err != nil {
+					if ex, err = NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "sk-test", Endpoint: srv.URL}); err != nil {
 						t.Fatal(err)
 					}
 				} else {
-					ex = NewOpenAIExtractor(OpenAIConfig{APIKey: "official-key", BaseURL: srv.URL}, "synthetic", nil, true)
+					ex = reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Token: "official-key", Endpoint: srv.URL, Model: "synthetic"}))
 				}
 				ext, err := ex.Extract(context.Background(), longStatement(5, 8))
 				if err != nil {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil/planstatement"
 )
@@ -49,7 +50,7 @@ func TestReadStatement_ComparisonLeavesTimeToSave(t *testing.T) {
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), savingTime-time.Second)
 	defer cancel()
-	ext, err := NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "invented", nil, true).Extract(ctx, s.Document())
+	ext, err := reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Endpoint: srv.URL, Model: "invented"})).Extract(ctx, s.Document())
 	if err != nil || ctx.Err() != nil {
 		t.Fatalf("err = %v, time left: %v", err, ctx.Err())
 	}

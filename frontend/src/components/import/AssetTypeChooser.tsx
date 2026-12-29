@@ -8,10 +8,8 @@ const TYPES = ASSET_KINDS.filter((kind) => kind !== 'fiat')
 // AssetTypeChooser asks once per symbol whose asset kind neither the file nor
 // one existing asset settles. The rows stay visible as new below; Import waits
 // until every symbol has a type, and a changed type re-previews without AI.
-export function AssetTypeChooser({ types, fromAI, busy, onChoose }: {
+export function AssetTypeChooser({ types, busy, onChoose }: {
   types: ImportAssetType[]
-  // What AI read, by symbol.
-  fromAI: Record<string, string>
   busy: boolean
   onChoose: (symbol: string, kind: string) => void
 }) {
@@ -28,7 +26,7 @@ export function AssetTypeChooser({ types, fromAI, busy, onChoose }: {
             {asset.name && asset.name !== asset.symbol && (
               <span className="text-xs text-sub">{asset.symbol}</span>
             )}
-            <label htmlFor={id} className="text-xs text-sub">Asset type{asset.kind && asset.kind === fromAI[asset.symbol] && ' · read by AI'}</label>
+            <label htmlFor={id} className="text-xs text-sub">Asset type{asset.from_ai && ' · read by AI'}</label>
             <select
               id={id}
               aria-label={`Asset type for ${asset.symbol}`}
@@ -50,7 +48,7 @@ export function AssetTypeChooser({ types, fromAI, busy, onChoose }: {
     </div>
   )
   // What AI settled takes one line.
-  if (types.every((asset) => fromAI[asset.symbol])) {
+  if (types.every((asset) => asset.from_ai)) {
     return (
       <section aria-label="Asset type for new symbols" className="text-sm">
         <Fold title={`${types.length === 1 ? '1 new symbol has its' : `${types.length} new symbols have their`} asset type · read by AI`}>

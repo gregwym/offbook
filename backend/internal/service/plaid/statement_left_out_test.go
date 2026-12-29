@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // A card statement took one of two reports of a purchase out of the ledger.
@@ -115,14 +116,14 @@ func importOctober(t *testing.T, files *service.TransactionService, userID, acco
 			Statement: &ingestion.StatementMetadata{AccountType: "credit_card", PeriodStart: "2026-10-01", Summary: ingestion.StatementSummary{Net: "-46"}}}
 	}
 	doc := ingestion.Document{Filename: "october.pdf", MIME: "application/pdf", Data: []byte("synthetic october")}
-	preview, err := files.ImportDocument(t.Context(), userID, accountID, doc, read(), false)
+	preview, err := statementfile.Import(t.Context(), files, service.ImportReview{}, userID, accountID, doc, read(), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := preview.NotListed; n == nil || len(n.Entries) != 1 || !n.Entries[0].LeaveOut {
 		t.Fatalf("not listed: %+v", preview.NotListed)
 	}
-	done, err := files.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), userID, accountID, doc, read(), true)
+	done, err := statementfile.Import(t.Context(), files, service.ImportReview{Version: preview.Version}, userID, accountID, doc, read(), true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

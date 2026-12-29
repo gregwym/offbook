@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
 import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { txAction } from '../fixtures/transactionRow.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { importCSV } from '../fixtures/importFile.mjs'
 
 // Journey for Undo Import (IMP-01 / #477): a committed CSV import appears in the
 // account's import history, can be undone after an explicit confirmation, its
@@ -27,7 +27,7 @@ test.describe('undo statement import', () => {
       name: 'Undo Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
-    await importCSV(cookie, accountID)
+    await importCSV(cookie, accountID, 'undo-statement.csv', csv)
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
@@ -56,15 +56,15 @@ test.describe('undo statement import', () => {
     await expect(page.getByText('Undo Coffee')).toHaveCount(0)
 
     // The same statement can be imported again (no duplicate carry-over).
-    const again = await importCSV(cookie, accountID)
-    expect(again.data.inserted_count).toBe(3)
-    expect(again.data.duplicate_count).toBe(0)
+    const again = await importCSV(cookie, accountID, 'undo-statement.csv', csv)
+    expect(again.inserted_count).toBe(3)
+    expect(again.duplicate_count).toBe(0)
     await page.reload()
     await expect(page.getByText('Undo Coffee')).toBeVisible()
 
     // Another statement with the same purchase adds a source, not an entry.
     const later = await importCSV(cookie, accountID, 'september.csv', csv + '\n2026-09-04,Undo Bakery,-3.00')
-    expect(later.data.inserted_count).toBe(1)
+    expect(later.inserted_count).toBe(1)
     await page.reload()
     await txAction(page, 'Undo Coffee', 'Original records for Undo Coffee')
     const details = page.getByRole('dialog', { name: 'Original records' })
@@ -99,7 +99,7 @@ test.describe('undo statement import', () => {
     await withQAClient((client) => client.query(
       `INSERT INTO account_balance_observations (user_id, account_id, asset_id, observed_quantity, as_of, source, import_job_id)
        SELECT a.user_id, a.id, a.primary_quote_asset_id, 550, '2026-06-30T00:00:00Z', 'pdf', $2 FROM accounts a WHERE a.id = $1`,
-      [accountID, june.data.job_id],
+      [accountID, june.job_id],
     ))
 
     await signIn(page, user.email, user.password)
@@ -169,7 +169,7 @@ test.describe('undo statement import', () => {
     await withQAClient((client) => client.query(
       `INSERT INTO account_balance_observations (user_id, account_id, asset_id, observed_quantity, as_of, source, import_job_id)
        SELECT a.user_id, a.id, a.primary_quote_asset_id, 550, '2026-06-30T00:00:00Z', 'pdf', $2 FROM accounts a WHERE a.id = $1`,
-      [accountID, june.data.job_id],
+      [accountID, june.job_id],
     ))
 
     await mayEntry.getByRole('button', { name: 'Yes, undo import' }).click()
@@ -197,14 +197,3 @@ test.describe('undo statement import', () => {
     await page.screenshot({ path: testInfo.outputPath('undo-race-unwound.png'), fullPage: true })
   })
 })
-
-async function importCSV(cookie: string, accountID: number, fileName = 'undo-statement.csv', body = csv) {
-  const form = new FormData()
-  form.append('file', new Blob([body], { type: 'text/csv' }), fileName)
-  form.append('commit', 'true')
-  const res = await fetch(`${acceptanceAPIURL()}/imports?account_id=${accountID}`, {
-    method: 'POST', headers: { cookie }, body: form,
-  })
-  if (!res.ok) throw new Error(`import ${res.status} ${await res.text()}`)
-  return res.json()
-}

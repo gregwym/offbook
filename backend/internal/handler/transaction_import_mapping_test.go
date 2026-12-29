@@ -1,12 +1,9 @@
 package handler
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -21,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 const mappingBrokerageCSV = `Activity for period
@@ -131,12 +129,42 @@ func (p *mappingProvider) server(t *testing.T) *httptest.Server {
 		envelope, _ := json.Marshal(map[string]any{
 			"choices": []any{map[string]any{
 				"finish_reason": "stop",
-				"message":       map[string]any{"role": "assistant", "content": content},
+				"message":       map[string]any{"role": "assistant", "content": answerAll(raw, content)},
 			}},
 		})
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(envelope)
 	}))
+}
+
+// answerAll adds the open lines that a test does not answer, as a model says that
+// it cannot tell.
+func answerAll(request []byte, content string) string {
+	var body struct {
+		Messages []struct {
+			Content any `json:"content"`
+		} `json:"messages"`
+	}
+	var file struct {
+		Open []map[string]any `json:"open_lines"`
+	}
+	var answer map[string]any
+	if json.Unmarshal(request, &body) != nil || len(body.Messages) < 2 || json.Unmarshal([]byte(content), &answer) != nil {
+		return content
+	}
+	user, _ := body.Messages[1].Content.(string)
+	if _, user, _ = strings.Cut(user, "{"); json.Unmarshal([]byte("{"+user), &file) != nil || len(file.Open) == 0 {
+		return content
+	}
+	given, _ := answer["activities"].([]any)
+	for _, line := range file.Open {
+		if !slices.ContainsFunc(given, func(a any) bool { return a.(map[string]any)["line"] == line["line"] }) {
+			given = append(given, map[string]any{"line": line["line"], "activity": ""})
+		}
+	}
+	answer["activities"] = given
+	full, _ := json.Marshal(answer)
+	return string(full)
 }
 
 func mappingJSON(t *testing.T, fields map[string]any) string {
@@ -192,24 +220,23 @@ func ensureEquityAsset(t *testing.T, env *statementTestEnv, symbol string) {
 	}
 }
 
+// postCSVImport takes a CSV through the import dialog.
 func (e *statementTestEnv) postCSVImport(t *testing.T, filename string, data []byte, fields map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	part, err := w.CreateFormFile("file", filename)
-	if err != nil {
-		t.Fatal(err)
+	do := func(req *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		e.router.ServeHTTP(rec, req)
+		return rec
 	}
-	_, _ = part.Write(data)
-	for k, v := range fields {
-		_ = w.WriteField(k, v)
+	return statementfile.Upload(t, do, e.accountID, filename, data, fields)
+}
+
+func codeIn(rec *httptest.ResponseRecorder) string {
+	var body struct {
+		Code string `json:"code"`
 	}
-	_ = w.Close()
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/imports?account_id=%d", e.accountID), &body)
-	req.Header.Set("Content-Type", w.FormDataContentType())
-	rec := httptest.NewRecorder()
-	e.router.ServeHTTP(rec, req)
-	return rec
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return body.Code
 }
 
 type csvImportRow struct {
@@ -238,13 +265,14 @@ type csvImportResult struct {
 }
 
 type csvUnmappable struct {
-	Code     string                   `json:"code"`
-	Error    string                   `json:"error"`
-	Headers  []string                 `json:"headers"`
-	Missing  []string                 `json:"missing"`
-	Samples  []ingestion.SampleRow    `json:"samples"`
-	Mapping  *ingestion.ColumnMapping `json:"mapping"`
-	AIStatus string                   `json:"ai_status"`
+	Code      string                   `json:"code"`
+	Error     string                   `json:"error"`
+	Headers   []string                 `json:"headers"`
+	Missing   []string                 `json:"missing"`
+	Samples   []ingestion.SampleRow    `json:"samples"`
+	Mapping   *ingestion.ColumnMapping `json:"mapping"`
+	AskedAI   bool                     `json:"asked_ai"`
+	AIFailure string                   `json:"ai_failure"`
 }
 
 func decodeImportResult(t *testing.T, rec *httptest.ResponseRecorder) csvImportResult {
@@ -560,7 +588,7 @@ func TestImportCSVMapping_LocalSuccessNoAIAndCommitNoAI(t *testing.T) {
 func TestImportCSVMapping_UnconfiguredAILeavesManualWithSamples(t *testing.T) {
 	env := newCSVMappingEnv(t, "checking")
 	rec := env.postCSVImport(t, "unknown.csv", []byte(mappingBankSplitCSV), map[string]string{
-		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": "whatever",
+		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": env.settingsVersion(t),
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
@@ -615,7 +643,7 @@ func TestImportCSVMapping_ProviderFailureFallsBackToManual(t *testing.T) {
 				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 			}
 			u := decodeUnmappable(t, rec)
-			if u.Code != "IMPORT_UNMAPPABLE" || len(u.Samples) != 2 || u.AIStatus != "unavailable" {
+			if u.Code != "IMPORT_UNMAPPABLE" || len(u.Samples) != 2 || !u.AskedAI || u.AIFailure == "" {
 				t.Fatalf("unmappable = %+v", u)
 			}
 			if provider.calls() != 1 {
@@ -647,12 +675,8 @@ func TestImportCSVMapping_StaleSettingsDoesNotSend(t *testing.T) {
 	rec := env.postCSVImport(t, "unknown.csv", []byte(mappingBankSplitCSV), map[string]string{
 		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": "stale-version",
 	})
-	if rec.Code != http.StatusBadRequest {
+	if rec.Code != http.StatusConflict || codeIn(rec) != "AI_TARGET_CHANGED" {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
-	}
-	u := decodeUnmappable(t, rec)
-	if u.Code != "IMPORT_UNMAPPABLE" || u.AIStatus != "target_changed" || len(u.Samples) != 2 {
-		t.Fatalf("unmappable = %+v", u)
 	}
 	if provider.calls() != 0 {
 		t.Errorf("provider called %d times with stale settings", provider.calls())
@@ -672,14 +696,14 @@ func TestImportCSVMapping_PriceNotAcceptedAsAmountKeepsTrustedColumns(t *testing
 	defer srv.Close()
 	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
-	rec := env.postCSVImport(t, "etrade.csv", []byte(mappingBrokerageCSV), map[string]string{
+	rec := env.postCSVImport(t, "brokerage.csv", []byte(mappingBrokerageCSV), map[string]string{
 		"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	u := decodeUnmappable(t, rec)
-	if u.Code != "IMPORT_UNMAPPABLE" || u.AIStatus != "uncertain" {
+	if u.Code != "IMPORT_UNMAPPABLE" || !u.AskedAI || u.AIFailure != "" {
 		t.Fatalf("unmappable = %+v", u)
 	}
 	if u.Mapping == nil || u.Mapping.Date != "Trade Dt" || u.Mapping.DateFormat != "MM/DD/YYYY" ||
@@ -693,7 +717,7 @@ func TestImportCSVMapping_PriceNotAcceptedAsAmountKeepsTrustedColumns(t *testing
 		t.Errorf("samples = %+v", u.Samples)
 	}
 	// The person fills in only the amount; the preview succeeds without AI.
-	manual := env.postCSVImport(t, "etrade.csv", []byte(mappingBrokerageCSV), map[string]string{
+	manual := env.postCSVImport(t, "brokerage.csv", []byte(mappingBrokerageCSV), map[string]string{
 		"commit": "false", "date_col": "Trade Dt", "date_format": "MM/DD/YYYY", "amount_col": "Net Cash",
 		"description_col": "Security Description", "activity_col": "Action", "symbol_col": "Symbol", "quantity_col": "Quantity",
 	})
@@ -724,11 +748,11 @@ func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testi
 	checked := make(chan struct{}, 1)
 	provider.onRequest = func() {
 		var audit model.IngestionJob
-		if err := env.g.Where("user_id = ? AND source = ? AND extractor = ?", env.userID, "csv", "ai").First(&audit).Error; err != nil {
+		if err := env.g.Where("user_id = ? AND source = ?", env.userID, "csv").First(&audit).Error; err != nil {
 			t.Errorf("consent audit missing before provider request: %v", err)
 			return
 		}
-		if audit.ConsentedAt == nil || audit.Status != "pending" || audit.DispatchState != "may_have_sent" ||
+		if audit.ConsentedAt == nil || audit.Status != "processing" || audit.DispatchState != "may_have_sent" ||
 			audit.TargetConnection == nil || *audit.TargetConnection != connID ||
 			audit.TargetConfigHash == nil || *audit.TargetConfigHash != version ||
 			audit.AccountID == nil || *audit.AccountID != env.accountID {
@@ -782,7 +806,7 @@ func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testi
 		t.Errorf("preview samples = %+v", got.Samples)
 	}
 	var audit model.IngestionJob
-	if err := env.g.Where("user_id = ? AND source = ? AND extractor = ?", env.userID, "csv", "ai").First(&audit).Error; err != nil {
+	if err := env.g.Where("user_id = ? AND source = ?", env.userID, "csv").First(&audit).Error; err != nil {
 		t.Fatalf("consent audit after answer: %v", err)
 	}
 	if audit.DispatchState != "received" || audit.ConsentedAt == nil || audit.Provider == nil || *audit.Provider != "openai" {
@@ -849,24 +873,14 @@ func TestImportCSVMapping_MissingConsentSendsNothing(t *testing.T) {
 	rec := env.postCSVImport(t, "bank.csv", []byte(mappingBankSplitCSV), map[string]string{
 		"commit": "false", "ai_mapping": "true", "config_version": version,
 	})
-	if rec.Code != http.StatusBadRequest {
+	if u := decodeUnmappable(t, rec); rec.Code != http.StatusBadRequest || u.AskedAI || len(u.Samples) != 2 {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
-	}
-	var body struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "IMPORT_CONSENT_REQUIRED" {
-		t.Fatalf("error body = %s (decode %v), want IMPORT_CONSENT_REQUIRED", rec.Body.String(), err)
 	}
 	if provider.calls() != 0 {
 		t.Errorf("provider called %d times without consent", provider.calls())
 	}
-	var audits int64
-	if err := env.g.Model(&model.IngestionJob{}).Where("user_id = ?", env.userID).Count(&audits).Error; err != nil {
-		t.Fatal(err)
-	}
-	if audits != 0 {
-		t.Errorf("audit rows without consent = %d, want 0", audits)
+	if jobs := aiReadings(t, env); len(jobs) != 0 {
+		t.Errorf("readings with AI without consent = %+v", jobs)
 	}
 }
 
@@ -899,7 +913,7 @@ func TestImportCSVMapping_RunningBalanceIsNotAcceptedAsAmount(t *testing.T) {
 				t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 			}
 			u := decodeUnmappable(t, rec)
-			if u.Code != "IMPORT_UNMAPPABLE" || u.AIStatus != "uncertain" ||
+			if u.Code != "IMPORT_UNMAPPABLE" || !u.AskedAI || u.AIFailure != "" ||
 				u.Mapping == nil || u.Mapping.Date != "When" || u.Mapping.Description != "What" ||
 				u.Mapping.Amount != "" || u.Mapping.Balance != "" || !slices.Contains(u.Missing, "amount") {
 				t.Fatalf("unmappable = %+v", u)
@@ -943,7 +957,7 @@ func TestImportCSVMapping_AmbiguousDateOrderGoesManual(t *testing.T) {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
 	}
 	u := decodeUnmappable(t, rec)
-	if u.Code != "IMPORT_UNMAPPABLE" || u.AIStatus != "uncertain" ||
+	if u.Code != "IMPORT_UNMAPPABLE" || !u.AskedAI || u.AIFailure != "" ||
 		u.Mapping == nil || u.Mapping.Date != "" || u.Mapping.DateFormat != "" ||
 		u.Mapping.Amount != "Amount" || u.Mapping.Description != "What" || !slices.Contains(u.Missing, "date") {
 		t.Fatalf("unmappable = %+v", u)
@@ -1140,5 +1154,20 @@ func TestImportCSVMapping_CurrencyIsNeverSilent(t *testing.T) {
 				t.Errorf("status = %d body = %s, want both lines in the chosen currency", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+// A column that the owner named and the file does not have is asked for again.
+func TestImportCSV_NamedColumnIsMissing(t *testing.T) {
+	env := newCSVMappingEnv(t, "checking")
+	csv := []byte("Date,Description,Out,In\n2026-05-15,Cafe,4.50,\n")
+	for missing, fields := range map[string]map[string]string{
+		"debit":  {"debit_col": "Withdrawn", "credit_col": "In"},
+		"credit": {"debit_col": "Out", "credit_col": "Deposited"},
+	} {
+		rec := env.postCSVImport(t, "stmt.csv", csv, fields)
+		if u := decodeUnmappable(t, rec); rec.Code != http.StatusBadRequest || !slices.Equal(u.Missing, []string{missing}) {
+			t.Errorf("status = %d, missing = %v, want %s", rec.Code, u.Missing, missing)
+		}
 	}
 }

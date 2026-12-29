@@ -143,10 +143,11 @@ export type ImportReview = {
   // New symbol whose kind the file and existing assets did not settle ->
   // asset type confirmed in the preview.
   asset_kinds?: Record<string, string>
-  // Source line -> transaction activity explained by AI or chosen in the
-  // preview. Original dates, amounts, quantities and symbols still come from
-  // the uploaded file and are re-validated by the backend.
+  // Source line of a CSV -> the activity that the owner chose. What AI read
+  // stays with the import.
   activities?: Record<number, string>
+  // Every amount of a CSV has the opposite sign.
+  flip_signs?: boolean
 }
 
 export type Candidate = {
@@ -298,6 +299,16 @@ export type StatementMetadata = {
   effort?: string
 }
 
+// The columns of a CSV that are not known yet. mapping has the ones that are.
+export type OpenColumns = {
+  missing: string[]
+  headers: string[]
+  samples?: SampleRow[]
+  mapping?: Partial<ColumnMapping>
+  asked_ai?: boolean
+  ai_failure?: string
+}
+
 export type ImportJob = {
   id: number
   account_id?: number
@@ -311,6 +322,8 @@ export type ImportJob = {
   rows_total: number
   content_hash?: string
   preview?: ImportResult
+  // In the phase "columns": what the owner has to choose before a preview.
+  columns?: OpenColumns
   statement?: StatementMetadata
   created_at: string
   updated_at: string
@@ -350,9 +363,6 @@ export type ImportResult = {
   // Opening + changes against the closing of each asset of a statement with
   // holdings. The cash has no name.
   checks?: { asset: string; opening?: string; changes: string; closing?: string; state: 'matched' | 'different' | 'unchecked'; rows: number }[]
-  // duplicate_of is set when byte-identical content was already committed into
-  // this account (#376). Informational — row-level dedup still applies.
-  duplicate_of?: PriorImport
   positions?: PositionPreview[]
   // Securities that a statement names without a ticker, and the asset each is booked to.
   assets?: ImportAssetPreview[]
@@ -364,6 +374,8 @@ export type ImportResult = {
   oversold?: Oversold[]
   // AI was asked about a CSV and gave no answer for all or part of it.
   ai_failed?: 'all' | 'part'
+  // Why it gave none, as a sentence.
+  ai_failure?: string
   // Holdings the account has and a holdings file leaves out (#720).
   absent?: { symbol: string; quantity: string }[]
   // Entries the ledger has and a card statement leaves out (ADR 0052).

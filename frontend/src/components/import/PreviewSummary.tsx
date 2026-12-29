@@ -16,7 +16,6 @@ export function PreviewSummary({
   originalURL,
   categories,
   rowCategories,
-  aiActivities,
   disabled,
   onCardCategoryChange,
   onActivityChange,
@@ -26,7 +25,6 @@ export function PreviewSummary({
   originalURL?: string | null
   categories: PickerCategory[]
   rowCategories: ImportRowCategories
-  aiActivities?: Record<number, string>
   disabled: boolean
   onCardCategoryChange: (rowKey: string, value: string) => void
   onActivityChange?: (line: number, activity: string) => void
@@ -97,7 +95,7 @@ export function PreviewSummary({
               // word that is none of the activities stays as the file has it.
               const known = ACTIVITY_CHOICES.find((choice) => choice.value === row.activity)
               const activity = !editable && row.status !== 'error' && (known?.label ?? (row.stated_activity && `“${row.stated_activity}” in the file`))
-              const readByAI = !isAI && !!row.activity && aiActivities?.[row.line] === row.activity
+              const readByAI = !isAI && row.activity_from_ai
               const activityValue = row.needs_activity ? '' : known?.value ?? ''
               const hasOriginal = row.needs_activity && row.original_amount != null
               return (

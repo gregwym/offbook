@@ -6,7 +6,7 @@ import { AmountDisplay } from '../AmountDisplay'
 import { LoadFailed } from '../LoadFailed'
 import { TimeAgo } from '../TimeAgo'
 import { OpeningEffects } from '../ImportDecisions'
-import { PHASE_LABEL, isNotUndoable, jobFailureMessage, jobPhase, pagesRead, undoErrMsg } from './importFile'
+import { PHASE_LABEL, isNotUndoable, jobFailureMessage, jobPhase, partRead, undoErrMsg } from './importFile'
 
 // ImportHistoryList is the per-account audit of imports (#376): what was
 // imported when, row outcomes, and whether it reconciled to the statement's own
@@ -80,8 +80,8 @@ export function ImportHistoryList({
                   <p className="font-medium text-ink break-all">{job.file_name || `${job.source.toUpperCase()} extraction`}</p>
                   <p className="text-xs text-sub">
                     {job.status === 'processing'
-                      ? [`${PHASE_LABEL[jobPhase(job)]}…`, pagesRead(job)].filter(Boolean).join(' ')
-                      : 'Preview ready to review'}
+                      ? [`${PHASE_LABEL[jobPhase(job)]}…`, partRead(job)].filter(Boolean).join(' ')
+                      : job.phase === 'columns' ? 'Its columns have to be chosen' : 'Preview ready to review'}
                     {' · '}nothing has been posted to the ledger
                   </p>
                 </div>

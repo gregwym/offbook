@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Sparkles, UploadCloud } from 'lucide-react'
-import { ImportError, ImportUnmappableError, commitImportJob, discardImportJob, extractStatement, getImportJob, importTransactions, listImportActivity } from '../api/imports'
+import { ImportError, commitImportJob, discardImportJob, getImportJob, listImportActivity, readImport, uploadImport } from '../api/imports'
 import { getGlobalAISettings } from '../api/aiSettings'
 import { listCategories } from '../api/categories'
 import { isBrokerage } from '../lib/accountActions'
 import { isLiabilityType, type Account } from '../types/account'
-import type { GlobalAISettings } from '../types/aiSettings'
-import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow, SymbolRename } from '../types/transaction'
+import type { GlobalAISettings, GlobalAIUseCase } from '../types/aiSettings'
+import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow } from '../types/transaction'
 import type { PickerCategory } from './CategoryPicker'
 import { Fold, ImportDecisions, ImportDetails } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
@@ -15,7 +15,7 @@ import { ModalShell } from './ModalShell'
 import { AssetTypeChooser } from './import/AssetTypeChooser'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
 import { CsvColumnHelp } from './import/CsvColumnHelp'
-import { AlreadyImported, MatchesEarlierImport } from './import/DuplicateNotices'
+import { AlreadyImported } from './import/DuplicateNotices'
 import { FileChooser } from './import/FileChooser'
 import { ImportHistoryList } from './import/ImportHistoryList'
 import { ImportOutcome } from './import/ImportOutcome'
@@ -30,7 +30,7 @@ import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
 import { SymbolChanges } from './import/SymbolChanges'
-import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, jobPhase, sendErrMsg } from './import/importFile'
+import { PHASE_LABEL, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, jobPhase, openColumnsMessage, sendErrMsg } from './import/importFile'
 import { openDecisions } from './import/decisions'
 import { signTotals } from './import/signTotals'
 import { Field } from './Field'
@@ -52,18 +52,20 @@ type Props = {
 
 type History = ImportActivity & { accountID: string; loadFailed: boolean }
 
-// ImportTransactionsModal drives statement import. A CSV is parsed directly. A
-// PDF or photo is read by the configured AI after an explicit Send & preview
-// click; that preview can be resumed, imported, discarded or undone. Notices
-// about a preview inform the owner and never disable Import.
+// Reading is how the owner had a file read: with AI or, for a CSV, without.
+type Reading = { consent: boolean; allowDuplicate?: boolean }
+
+// ImportTransactionsModal drives statement import. Every file takes one way: it is
+// uploaded and read in the background as a job, whose preview can be resumed,
+// imported, discarded or undone. AI reads a PDF or photo and helps with a CSV,
+// only after an explicit click. Notices about a preview inform the owner and never
+// disable Import.
 export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, onClose, onImported, onUndone }: Props) {
   const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
   const [file, setFile] = useState<File | null>(() => keptOriginal(initialJob))
   const [preview, setPreview] = useState<ImportResult | null>(initialJob?.preview ?? null)
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
-  // What AI chose. The review also holds the owner's choices.
-  const [aiRead, setAIRead] = useState<AIRead>(NOT_READ)
   const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
   const [categories, setCategories] = useState<PickerCategory[]>([])
   const [categoriesFailed, setCategoriesFailed] = useState(false)
@@ -72,9 +74,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [uploaded, setUploaded] = useState(false)
   // The owner allowed a second import of the chosen file.
   const [again, setAgain] = useState(false)
-  const [error, setError] = useState<string | null>(initialJob?.status === 'failed' ? jobFailureMessage(initialJob) : null)
+  const [error, setError] = useState<string | null>(() => jobMessage(initialJob))
   const [notice, setNotice] = useState<string | null>(null)
-  const [duplicate, setDuplicate] = useState<{ prior: PriorImport | null } | null>(null)
+  const [duplicate, setDuplicate] = useState<{ prior: PriorImport | null; reading: Reading } | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [historyState, setHistoryState] = useState<History | null>(null)
   const [aiSettings, setAiSettings] = useState<GlobalAISettings | null>(null)
@@ -82,24 +84,22 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [aiSettingsError, setAiSettingsError] = useState<string | null>(null)
   const historyRef = useRef<HTMLDivElement | null>(null)
   const errorRef = useRef<HTMLDivElement | null>(null)
-  const [headers, setHeaders] = useState<string[] | null>(null)
-  const [samples, setSamples] = useState<SampleRow[]>([])
-  const [mapping, setMapping] = useState<Partial<ColumnMapping>>({})
-  const [amountShape, setAmountShape] = useState<AmountShape>('single')
-  const [flipSign, setFlipSign] = useState(false)
-  // A preview that stopped at the columns has not read the lines yet, so the
-  // next one still can.
-  const [linesUnread, setLinesUnread] = useState(false)
+  // The column chooser of a CSV is open while headers are set.
+  const [headers, setHeaders] = useState<string[] | null>(initialJob?.columns?.headers ?? null)
+  const [samples, setSamples] = useState<SampleRow[]>(initialJob?.columns?.samples ?? [])
+  const [mapping, setMapping] = useState<Partial<ColumnMapping>>(() => mappingFields(initialJob?.columns?.mapping))
+  const [amountShape, setAmountShape] = useState<AmountShape>(() => shapeOf(initialJob?.columns?.mapping))
+  // The turned signs show at once while the preview that has them loads.
+  const [flipping, setFlipping] = useState<boolean | null>(null)
+  // What the owner chose before the file was read once more.
+  const kept = useRef<ImportReview>({})
   // runSeq invalidates a preview response when the file, account or dialog
-  // changed while it was in flight, so old samples or rows cannot land on a
-  // new selection.
+  // changed while it was in flight, so it cannot land on a new selection.
   const runSeq = useRef(0)
   useEffect(() => () => { runSeq.current++ }, [])
 
   const account = useMemo(() => accounts.find((a) => String(a.id) === accountID), [accounts, accountID])
-  const mode: 'csv' | 'ai' = preview
-    ? (preview.source === 'pdf' || preview.source === 'photo' ? 'ai' : 'csv')
-    : file ? fileMode(file) : job ? 'ai' : 'csv'
+  const mode: 'csv' | 'ai' = job ? (job.source === 'csv' ? 'csv' : 'ai') : file ? fileMode(file) : 'csv'
   const original = useOriginalDocument(file, preview && mode === 'ai' ? job?.content_hash : undefined)
   const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
   const history = historyState?.accountID === accountID ? historyState : null
@@ -144,26 +144,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       ...h,
       entries: h.entries.map((e) => (e.job_id === entry.job_id ? entry : e)),
     })
-    setPreview((p) => (p ? { ...p, duplicate_of: undefined } : p))
     refreshHistory()
     onUndone?.()
   }
 
-  // A changed column choice invalidates an in-flight preview as well as any
-  // preview already shown, so an older response can never enable Import.
+  // A changed column choice takes the preview away: it was read from others.
   const changeColumns = (apply: () => void) => {
-    runSeq.current++
     apply()
-    // Activity choices belong to the old column mapping and must be rechecked.
-    setReview((r) => {
-      if (!r.activities) return r
-      const rest = { ...r }
-      delete rest.activities
-      return rest
-    })
-    setAIRead((read) => ({ ...read, activities: {} }))
-    if (preview && mode === 'csv') setPreview(null)
-    if (busy === 'preview') setBusy(false)
+    setPreview(null)
   }
 
   // show replaces the preview; choices made on an earlier one never carry over.
@@ -171,9 +159,16 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setJob(nextJob)
     setPreview(nextPreview)
     setReview({})
-    setAIRead(NOT_READ)
     setRowCategories({})
+    setFlipping(null)
   }
+  // chooseColumns opens the column chooser, or closes it.
+  const chooseColumns = useCallback((from: { headers: string[]; samples?: SampleRow[]; mapping?: Partial<ColumnMapping> } | null) => {
+    setHeaders(from?.headers ?? null)
+    setSamples(from?.samples ?? [])
+    setMapping(mappingFields(from?.mapping))
+    setAmountShape(shapeOf(from?.mapping))
+  }, [])
   const clearMessages = () => {
     setError(null)
     setNotice(null)
@@ -185,12 +180,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setAgain(false)
     show(null, null)
     clearMessages()
-    setHeaders(null)
-    setSamples([])
-    setMapping({})
-    setAmountShape('single')
-    setFlipSign(false)
-    setLinesUnread(false)
+    kept.current = {}
+    chooseColumns(null)
   }
 
   // finish closes after a complete import and stays to list anything left out.
@@ -205,173 +196,94 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     }
   }
 
-  const fillMapping = (next: Partial<ColumnMapping>) => {
-    setMapping({
-      date: next.date ?? '', amount: next.amount ?? '',
-      debit: next.debit || undefined, credit: next.credit || undefined,
-      description: next.description ?? '', balance: next.balance || undefined,
-      date_format: next.date_format || undefined,
-      activity: next.activity || undefined, symbol: next.symbol || undefined, quantity: next.quantity || undefined,
-      currency: next.currency || undefined, currency_code: next.currency_code || undefined,
-    })
-    setAmountShape(next.debit || next.credit ? 'split' : 'single')
-    setFlipSign(!!next.flip_sign)
-  }
-
-  const requestMapping = (): Partial<ColumnMapping> | undefined => {
-    const base = {
-      date: mapping.date, description: mapping.description, balance: mapping.balance,
-      date_format: mapping.date_format, activity: mapping.activity, symbol: mapping.symbol, quantity: mapping.quantity,
-      currency: mapping.currency, currency_code: mapping.currency_code,
-      flip_sign: flipSign,
-    }
-    if (!headers) return flipSign ? { ...base, flip_sign: true } : undefined
-    return amountShape === 'single'
-      ? { ...base, amount: mapping.amount }
-      : { ...base, debit: mapping.debit, credit: mapping.credit }
-  }
-
-  const compactReview = (): ImportReview | undefined => {
-    const next: ImportReview = {}
-    if (review.symbols && Object.keys(review.symbols).length) next.symbols = review.symbols
-    if (review.asset_kinds && Object.keys(review.asset_kinds).length) next.asset_kinds = review.asset_kinds
-    if (review.activities && Object.keys(review.activities).length) next.activities = review.activities
-    return Object.keys(next).length ? next : undefined
-  }
-
-  const runCSV = async (commit: boolean, override?: Partial<ColumnMapping>, opts?: { localOnly?: boolean }): Promise<boolean> => {
-    if (!file) return false
-    const mapped = !!mapping.date && !!mapping.description &&
-      (amountShape === 'single' ? !!mapping.amount : !!mapping.debit || !!mapping.credit)
-    if (!commit && !override && headers && !mapped) {
-      setError('Map the date, amount and description columns first.')
-      return false
-    }
-    // The Preview click consents to AI help (columns and, when needed, what the
-    // lines and symbols mean). If it stopped at the columns, AI reads the lines
-    // once these are chosen. Local-only, flip signs, re-preview and commit
-    // requests never ask AI.
-    const askAI = !commit && !override && !opts?.localOnly && (!headers || linesUnread) && !preview &&
-      !!extractionTarget && !!aiSettings
-    const carried = !commit && (!!preview || !!override) ? compactReview() : undefined
+  // revise previews the import again with other choices. AI is not asked.
+  const revise = useCallback(async (jobID: number, next: ImportReview, choices: ImportRowCategories): Promise<boolean> => {
     const seq = ++runSeq.current
+    setBusy('preview')
     setError(null)
-    setBusy(commit ? 'commit' : 'preview')
     try {
-      const result = await importTransactions(Number(accountID), file, {
-        commit,
-        review: commit && preview?.version
-          ? { ...review, version: preview.version }
-          : carried,
-        mapping: commit ? preview?.mapping : override ?? requestMapping(),
-        rowCategories: commit ? rowCategories : undefined,
-        aiMapping: askAI && !headers,
-        aiActivity: askAI,
-        configVersion: askAI ? aiSettings?.version : undefined,
-      })
-      if (seq !== runSeq.current) return false
-      if (commit) {
-        finish(result)
-        return true
-      }
-      show(null, result)
-      // The preview counts what AI chose, so the review has to say it too.
-      const read = readFromResult(result)
-      setAIRead(carried ? {
-        activities: { ...aiRead.activities, ...read.activities },
-        kinds: { ...aiRead.kinds, ...read.kinds },
-        renames: read.renames.length ? read.renames : aiRead.renames,
-        failed: aiRead.failed,
-      } : read)
-      const nextReview: ImportReview = {}
-      const symbols = { ...carried?.symbols, ...Object.fromEntries(read.renames.filter((r) => r.merged).map((r) => [r.symbol, r.to])) }
-      const kinds = { ...carried?.asset_kinds, ...read.kinds }
-      const activities = { ...carried?.activities, ...read.activities }
-      if (Object.keys(symbols).length) nextReview.symbols = symbols
-      if (Object.keys(kinds).length) nextReview.asset_kinds = kinds
-      if (Object.keys(activities).length) nextReview.activities = activities
-      setReview(nextReview)
-      setSamples(result.samples ?? [])
-      setFlipSign(!!result.mapping?.flip_sign)
+      const result = await commitImportJob(jobID, { ...next, preview: true }, choices)
+      if (seq !== runSeq.current) return true
+      setPreview(result)
+      setReview(next)
+      setRowCategories(choices)
       return true
     } catch (err) {
-      if (seq !== runSeq.current) return false
-      if (err instanceof ImportUnmappableError) {
-        show(null, null)
-        setHeaders(err.headers)
-        setSamples(err.samples)
-        setLinesUnread(askAI && err.aiStatus !== 'unavailable' && err.aiStatus !== 'target_changed')
-        if (err.mapping) {
-          fillMapping(err.mapping)
-        } else if (!headers) {
-          setMapping({})
-          setAmountShape('single')
-          setFlipSign(false)
-        }
-        setError(err.missing.length === 1 && err.missing[0] === 'currency'
-          ? 'This file shows more than one currency, or another one than the account. Choose below which currency its amounts are in.'
-          : err.aiStatus === 'uncertain'
-          ? "AI wasn't sure about every column. Check the rows from your file and choose the remaining columns below."
-          : err.aiStatus === 'unavailable' || err.aiStatus === 'target_changed'
-            ? "AI help isn't available right now. Choose the columns below using the rows from your file; uncertain activities can be chosen in the preview."
-            : "Couldn't auto-detect columns — map them below.")
-      } else {
-        setError(csvErrMsg(err))
-      }
+      if (seq !== runSeq.current) return true
+      setError(errMsg(err))
       return false
     } finally {
       if (seq === runSeq.current) setBusy(false)
     }
-  }
-
-  // editMapping opens the column chooser on the preview the owner is looking
-  // at, with rows of the file still visible to compare against.
-  const editMapping = (result: ImportResult) => {
-    if (!result.headers?.length) return
-    setHeaders(result.headers)
-    setSamples(result.samples ?? [])
-    fillMapping(result.mapping)
-  }
+  }, [])
+  const change = async (next: ImportReview, choices = rowCategories): Promise<boolean> =>
+    !busy && !!preview && !!job && revise(job.id, next, choices)
 
   const receiveJob = useCallback((next: ImportJob) => {
     setJob(next)
     if (next.status === 'processing') return
-    if (next.status === 'extracted' && next.preview) setPreview(next.preview)
-    if (next.status === 'failed') {
-      if (next.error_code === 'target_changed') void loadAISettings()
-      setError(jobFailureMessage(next))
+    if (next.preview) {
+      setPreview(next.preview)
+      chooseColumns(null)
+      if (Object.keys(kept.current).length) void revise(next.id, kept.current, {})
+    } else if (next.columns) {
+      const { mapping: known, headers: names, samples: rows } = next.columns
+      setHeaders(names)
+      setSamples(rows ?? [])
+      // Without a suggestion, what the owner chose before stays.
+      if (known) {
+        setMapping(mappingFields(known))
+        setAmountShape(shapeOf(known))
+      }
     }
+    if (next.status === 'failed' && next.error_code === 'target_changed') void loadAISettings()
+    setError(jobMessage(next))
     setHistoryVersion((v) => v + 1)
-  }, [loadAISettings])
+  }, [chooseColumns, loadAISettings, revise])
 
-  // Send the document only after the explicit click. The request names the
-  // destination shown on screen, so a changed one is shown again first.
-  const runExtract = async (allowDuplicate = again) => {
-    if (!file || !aiSettings || !extractionTarget) return
+  // read has the chosen file read, or a waiting CSV once more. Only the click on
+  // a button that says so consents to AI, for the destination on screen; a changed
+  // one is shown again first.
+  const read = async ({ consent, allowDuplicate = again }: Reading, askColumns = false) => {
+    const withAI = consent && !!extractionTarget
+    const waiting = job?.status === 'extracted' && mode === 'csv' ? job : null
+    if (!waiting && !file) return
+    const columns = headers && !askColumns
+      ? { ...mapping, ...(amountShape === 'single' ? { debit: undefined, credit: undefined } : { amount: undefined }) }
+      : undefined
+    if (columns && !(columns.date && columns.description && (columns.amount || columns.debit || columns.credit))) {
+      setError('Map the date, amount and description columns first.')
+      return
+    }
+    const seq = ++runSeq.current
     setAgain(allowDuplicate)
     clearMessages()
-    show(null, null)
     setUploaded(false)
-    setBusy('extract')
+    setBusy(waiting ? 'preview' : 'extract')
+    const options = { consent: withAI, configVersion: withAI ? aiSettings?.version : undefined }
     try {
-      receiveJob(await extractStatement(Number(accountID), file, {
-        configVersion: aiSettings.version,
-        consent: true,
-        allowDuplicate,
-        onUploaded: () => setUploaded(true),
-      }))
+      const next = waiting
+        ? await readImport(waiting.id, { ...options, columns })
+        : await uploadImport(Number(accountID), file!, { ...options, allowDuplicate, onUploaded: () => setUploaded(true) })
+      if (seq !== runSeq.current) return
+      // Other columns change what a line says, but not what a symbol is. They
+      // already say which way the money goes, as the preview showed it.
+      kept.current = waiting ? ownChoices(columns ? { ...review, activities: undefined, flip_signs: undefined } : review) : {}
+      show(null, null)
+      receiveJob(next)
     } catch (err) {
+      if (seq !== runSeq.current) return
       const code = err instanceof ImportError ? err.code : undefined
       if (err instanceof ImportError && code === 'DUPLICATE_STATEMENT') {
-        setDuplicate({ prior: (err.data as { prior?: PriorImport } | undefined)?.prior ?? null })
+        setDuplicate({ prior: (err.data as { prior?: PriorImport } | undefined)?.prior ?? null, reading: { consent } })
         return
       }
       if (code === 'AI_TARGET_CHANGED' || code === 'AI_IMPORT_UNAVAILABLE') await loadAISettings()
       setError(code === 'AI_TARGET_CHANGED'
-        ? 'AI settings changed before sending. Nothing was sent; review the updated destination and click Send & preview again.'
-        : await sendErrMsg(err, file))
+        ? 'AI settings changed before sending. Nothing was sent; review the updated destination and click again.'
+        : file ? await sendErrMsg(err, file) : importErrMsg(err))
     } finally {
-      setBusy(false)
+      if (seq === runSeq.current) setBusy(false)
     }
   }
 
@@ -395,7 +307,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       }
       timer = window.setTimeout(() => void tick(), wait)
     }
-    timer = window.setTimeout(() => void tick(), 350)
+    timer = window.setTimeout(() => void tick(), 250)
     return () => {
       live = false
       if (timer !== undefined) window.clearTimeout(timer)
@@ -407,30 +319,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     if (active.account_id) setAccountID(String(active.account_id))
     // A copy, so that the same failure opened twice comes into view twice.
     show({ ...active }, active.preview ?? null)
-    if (active.status === 'failed') setError(jobFailureMessage(active))
-  }
-
-  const revise = async (next: ImportReview, choices = rowCategories): Promise<boolean> => {
-    if (busy || !preview || (!job && !file)) return false
-    const seq = ++runSeq.current
-    setBusy('preview')
-    setError(null)
-    try {
-      const result = job
-        ? await commitImportJob(job.id, { ...next, preview: true }, choices)
-        : await importTransactions(Number(accountID), file!, { mapping: preview.mapping, review: next, rowCategories: choices })
-      if (seq !== runSeq.current) return true
-      setPreview(result)
-      setReview(next)
-      setRowCategories(choices)
-      return true
-    } catch (err) {
-      if (seq !== runSeq.current) return true
-      setError(errMsg(err))
-      return false
-    } finally {
-      if (seq === runSeq.current) setBusy(false)
-    }
+    if (active.columns) chooseColumns(active.columns)
+    setError(jobMessage(active))
   }
 
   const chooseRowCategory = (rowKey: string, value: string) => {
@@ -438,20 +328,20 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     const previous = rowCategories
     const next = { ...rowCategories, [rowKey]: Number(value) }
     setRowCategories(next)
-    void revise(review, next).then((ok) => { if (!ok) setRowCategories(previous) })
+    void change(review, next).then((ok) => { if (!ok) setRowCategories(previous) })
   }
 
   const chooseAssetType = (symbol: string, kind: string) => {
     if (!kind) return
-    void revise({ ...review, asset_kinds: { ...review.asset_kinds, [symbol]: kind } })
+    void change({ ...review, asset_kinds: { ...review.asset_kinds, [symbol]: kind } })
   }
 
   const chooseActivity = (line: number, activity: string) => {
     if (!activity) return
-    void revise({ ...review, activities: { ...(review.activities ?? {}), [line]: activity } })
+    void change({ ...review, activities: { ...(review.activities ?? {}), [line]: activity } })
   }
 
-  const runCommitJob = async () => {
+  const runImport = async () => {
     if (!job) return
     setError(null)
     setBusy('commit')
@@ -465,14 +355,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       if (code === 'IMPORT_JOB_NOT_PENDING') {
         show(null, null)
         refreshHistory()
-        setError('This statement was already imported, from another tab or an earlier attempt. It’s listed in the import history below.')
+        setError('This file was already imported, from another tab or an earlier attempt. It’s listed in the import history below.')
         return
       }
       if (code === 'REVIEW_CHANGED' || code === 'DIFFERENCE_CHANGED') {
         const refreshed = await getImportJob(job.id).catch(() => null)
         if (refreshed) {
           show(refreshed, refreshed.preview ?? preview)
-          setError('The ledger changed after this preview was read. We recalculated it without calling the model; review the differences and confirm again.')
+          setError('The ledger changed after this preview was read. We calculated it again without asking AI; review the differences and confirm again.')
           return
         }
       }
@@ -488,7 +378,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setError(null)
     try {
       await discardImportJob(job.id)
-      show(null, null)
+      startOver(file)
       setNotice('Preview discarded. Nothing was posted to your ledger.')
       refreshHistory()
     } catch (err) {
@@ -498,6 +388,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     }
   }
 
+  // Offbook keeps the content of a CSV that waits, not of one that failed.
+  const canRead = !!file || job?.status === 'extracted'
   const uploading = busy === 'extract'
   const phase = uploading ? (uploaded ? 'reading' : 'uploading') : job?.status === 'processing' ? jobPhase(job) : null
   const working = busy !== false || job?.status === 'processing'
@@ -509,7 +401,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   // A CSV keeps the File field free of PDF/photo wording; once picked, the CSV
   // notice is the only pre-Preview message. PDF and photos keep their hint.
   const fileHint = !file
-    ? 'A CSV can list transactions or holdings and is processed on the Offbook server. PDF and photos leave this app only after your explicit click below.'
+    ? 'A CSV can list transactions or holdings and is read on the Offbook server. PDF and photos leave this app only after your explicit click below.'
     : mode === 'ai'
       ? 'PDF and photos leave this app only after your explicit click below.'
       : null
@@ -517,20 +409,17 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const holdingsFile = mode === 'csv' && !preview?.new_count && hasObservations
   const canSave = !!preview && !preview.assets?.some((a) => a.needs_confirmation) &&
     !preview.asset_types?.some((a) => !a.kind) && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
-  const localAction = headers ? 'Preview without AI' : 'Map columns locally'
   const canEditColumns = !headers && (preview?.headers?.length ?? 0) > 0 && (preview?.samples?.length ?? 0) > 0
   const totals = preview && mode === 'csv' && !holdingsFile ? signTotals(preview) : undefined
   const suspicious = !!totals?.mostlyIn && !!account && isLiabilityType(account.account_type)
-  const checkSigns = suspicious || flipSign
+  const flipped = flipping ?? !!preview?.mapping?.flip_sign
+  const checkSigns = suspicious || flipped
   const flip = {
-    flipped: flipSign,
+    flipped,
     disabled: working,
     onFlip: (next: boolean) => {
-      setFlipSign(next)
-      setRowCategories({})
-      void runCSV(false, { ...preview?.mapping, flip_sign: next }).then((ok) => {
-        if (!ok) setFlipSign(!next)
-      })
+      setFlipping(next)
+      void change({ ...review, flip_signs: !review.flip_signs }, {}).then(() => setFlipping(null))
     },
   }
   const leftOut = preview?.not_listed?.entries.filter((e) => e.leave_out).length ?? 0
@@ -544,7 +433,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const importButton = (
     <button
       type="button"
-      onClick={() => void (mode === 'csv' ? runCSV(true) : runCommitJob())}
+      onClick={() => void runImport()}
       disabled={working || !canSave}
       className={PRIMARY}
     >
@@ -615,13 +504,12 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           </Field>
         </>}
 
-        {mode === 'csv' && !preview && file && !duplicate && (!headers || linesUnread) && (
+        {mode === 'csv' && !preview && (file || job) && !phase && !duplicate && (
           <CsvColumnHelp
-            key={`${file.name}:${file.size}:${file.lastModified}`}
+            key={file ? `${file.name}:${file.size}:${file.lastModified}` : job?.id}
             target={extractionTarget}
             settings={aiSettings}
             loading={aiSettingsLoading}
-            localAction={localAction}
           />
         )}
         {mode === 'ai' && !preview && file && !duplicate && (
@@ -635,14 +523,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             onLeave={requestClose}
           />
         )}
-        {headers && (
+        {headers && !phase && (
           <ColumnMapper
             headers={headers}
             samples={samples}
             shape={amountShape}
             mapping={mapping}
             accountCurrency={account?.currency}
-            disabled={busy === 'commit' || busy === 'discard'}
+            disabled={working}
             onShape={(shape) => changeColumns(() => setAmountShape(shape))}
             onMapping={(next) => changeColumns(() => setMapping(next))}
           />
@@ -652,16 +540,23 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             prior={duplicate.prior}
             disabled={working}
             onShowHistory={() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            onExtractAgain={() => void runExtract(true)}
+            onReadAgain={() => void read({ ...duplicate.reading, allowDuplicate: true })}
           />
         )}
 
         {preview && <>
-          {preview.duplicate_of && <MatchesEarlierImport prior={preview.duplicate_of} />}
-          {aiRead.failed && (
-            <p className="note note-warn">
-              AI didn’t answer for {aiRead.failed === 'all' ? 'this file' : 'part of this file'}: decide what is marked below, or choose the file again to ask once more.
-            </p>
+          {preview.ai_failed && (
+            <div className="note note-warn">
+              <p>
+                AI didn’t answer for {preview.ai_failed === 'all' ? 'this file' : 'part of this file'}. {preview.ai_failure} Decide what is marked below, or ask AI again.
+              </p>
+              {extractionTarget && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => void read({ consent: true }, true)} disabled={working} className="btn btn-sm">Ask AI again</button>
+                  <SendsTo target={extractionTarget} />
+                </div>
+              )}
+            </div>
           )}
           {mode === 'ai' && <>
             <StatementPreviewHeader result={preview} account={account} />
@@ -676,13 +571,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             totals={totals && !checkSigns ? totals : undefined}
           />
           {totals && checkSigns && <SignCheck totals={totals} currency={account?.currency} suspicious={suspicious} {...flip} />}
-          <SymbolChanges result={preview} review={review} pairs={aiRead.renames} busy={working} revise={(next) => void revise(next)} />
-          <AssetTypeChooser types={preview.asset_types ?? []} fromAI={aiRead.kinds} busy={working} onChoose={chooseAssetType} />
-          <StatementAssets result={preview} review={review} busy={working} revise={revise} />
-          <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />
+          <SymbolChanges result={preview} review={review} busy={working} revise={(next) => void change(next)} />
+          <AssetTypeChooser types={preview.asset_types ?? []} busy={working} onChoose={chooseAssetType} />
+          <StatementAssets result={preview} review={review} busy={working} revise={change} />
+          <ImportDecisions result={preview} review={review} account={account} busy={working} revise={change} />
           {preview.not_listed && (
             <fieldset disabled={working} aria-busy={working} className="text-sm">
-              <NotOnStatement review={preview.not_listed} currency={account?.currency} onChange={(leave_out) => void revise({ ...review, leave_out })} />
+              <NotOnStatement review={preview.not_listed} currency={account?.currency} onChange={(leave_out) => void change({ ...review, leave_out })} />
             </fieldset>
           )}
           {categoriesFailed && <LoadFailed what="your categories" retry={() => void loadCategories()} />}
@@ -692,18 +587,21 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             originalURL={original.url}
             categories={categories}
             rowCategories={rowCategories}
-            aiActivities={aiRead.activities}
             disabled={working}
             onCardCategoryChange={chooseRowCategory}
             onActivityChange={chooseActivity}
           />
-          <ImportDetails result={preview} review={review} account={account} busy={working} revise={revise}>
+          <ImportDetails result={preview} review={review} account={account} busy={working} revise={change}>
             {mode === 'csv' && (canEditColumns || (totals && !checkSigns)) && (
               <Fold title="Something read wrong?" open={!preview.new_count && preview.error_count > 0}>
                 <div className="space-y-2 py-2.5">
                   <AmountColumns mapping={preview.mapping} />
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                    {canEditColumns && <button type="button" onClick={() => editMapping(preview)} className="btn">Edit columns</button>}
+                    {canEditColumns && <button type="button" onClick={() => chooseColumns(preview)} className="btn">Edit columns</button>}
+                    {!!extractionTarget && job?.dispatch_state === 'not_sent' && <>
+                      <button type="button" onClick={() => void read({ consent: true }, true)} disabled={working} className="btn">Read with AI</button>
+                      <SendsTo target={extractionTarget} />
+                    </>}
                     {totals && !checkSigns && <FlipSigns {...flip} />}
                   </div>
                 </div>
@@ -744,42 +642,31 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             <button type="button" onClick={requestClose} disabled={uploading} className="btn">
               {preview || job?.status === 'processing' ? 'Close' : 'Cancel'}
             </button>
-            {mode === 'csv' ? <>
-              {!preview && (!headers || linesUnread) && extractionTarget && (
-                <button
-                  type="button"
-                  onClick={() => void runCSV(false, undefined, { localOnly: true })}
-                  disabled={working || !file}
-                  className="btn"
-                >
-                  {localAction}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void runCSV(false)}
-                disabled={working || !file}
-                className="btn btn-tint"
-              >
-                {busy === 'preview' ? 'Previewing…' : 'Preview'}
-              </button>
-              {importButton}
-            </> : preview ? <>
+            {(preview || headers) && job && (
               <button
                 type="button"
                 onClick={() => void discardPreview()}
-                disabled={working || !job}
+                disabled={working}
                 className="btn btn-quiet-danger"
               >
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
-              {importButton}
-            </> : (
-              <button type="button" onClick={() => void runExtract()} disabled={working || !file || !extractionTarget} className={PRIMARY}>
+            )}
+            {preview ? importButton : mode === 'ai' ? (
+              <button type="button" onClick={() => void read({ consent: true })} disabled={working || !file || !extractionTarget} className={PRIMARY}>
                 <Sparkles size={15} />
                 {phase ? `${PHASE_LABEL[phase]}…` : 'Send & preview'}
               </button>
-            )}
+            ) : <>
+              {extractionTarget && (
+                <button type="button" onClick={() => void read({ consent: false })} disabled={working || !canRead} className="btn">
+                  Preview without AI
+                </button>
+              )}
+              <button type="button" onClick={() => void read({ consent: true })} disabled={working || !canRead} className={PRIMARY}>
+                {phase ? `${PHASE_LABEL[phase]}…` : 'Preview'}
+              </button>
+            </>}
           </div>
         )}
       </div>
@@ -789,21 +676,25 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
 const PRIMARY = 'btn btn-primary'
 
-// AIRead is what AI read of a CSV: activities by line, asset types by symbol
-// and the symbols that are one security.
-type AIRead = { activities: Record<number, string>; kinds: Record<string, string>; renames: SymbolRename[]; failed?: ImportResult['ai_failed'] }
+// jobMessage is what the owner has to know before going on with a job.
+function jobMessage(job?: ImportJob): string | null {
+  if (job?.status === 'failed') return jobFailureMessage(job)
+  return job?.columns ? openColumnsMessage(job.columns) : null
+}
 
-const NOT_READ: AIRead = { activities: {}, kinds: {}, renames: [] }
+const shapeOf = (mapping?: Partial<ColumnMapping>): AmountShape => (mapping?.debit || mapping?.credit ? 'split' : 'single')
 
-function readFromResult(result: ImportResult): AIRead {
-  const read: AIRead = { activities: {}, kinds: {}, renames: (result.renames ?? []).filter((r) => r.from_ai), failed: result.ai_failed }
-  for (const row of result.rows ?? []) {
-    if (row.activity_from_ai && row.activity) read.activities[row.line] = row.activity
-  }
-  for (const asset of result.asset_types ?? []) {
-    if (asset.from_ai && asset.kind) read.kinds[asset.symbol] = asset.kind
-  }
-  return read
+// mappingFields leaves out the columns that are not set.
+// SendsTo names the destination next to a button that sends the file.
+const SendsTo = ({ target }: { target: GlobalAIUseCase }) =>
+  <span className="text-xs text-sub">Sends the redacted lines to {target.connection_name || 'the configured connection'}.</span>
+
+const mappingFields = (mapping: Partial<ColumnMapping> = {}): Partial<ColumnMapping> =>
+  Object.fromEntries(Object.entries(mapping).filter(([, value]) => !!value))
+
+// ownChoices are the answers that stay right when a CSV is read once more.
+function ownChoices({ symbols, asset_kinds, activities, flip_signs }: ImportReview): ImportReview {
+  return Object.fromEntries(Object.entries({ symbols, asset_kinds, activities, flip_signs }).filter(([, value]) => !!value))
 }
 
 function readCount({ total_rows, positions = [] }: ImportResult): string {

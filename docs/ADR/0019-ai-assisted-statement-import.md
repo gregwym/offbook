@@ -1,6 +1,6 @@
 # ADR 0019: AI-Assisted, Format-Adaptive Statement Import
 
-Per-user extractor selection and cloud egress details are superseded by [ADR 0037](0037-global-ai-use-cases.md); deterministic validation and commit/undo rules still apply. [ADR 0057](0057-stock-plan-statements.md) covers stock plan statements. [Section 9](#9-a-long-statement-is-read-in-parts-december-2026) replaces the single request of section 7.
+Per-user extractor selection and cloud egress details are superseded by [ADR 0037](0037-global-ai-use-cases.md); deterministic validation and commit/undo rules still apply. [ADR 0057](0057-stock-plan-statements.md) covers stock plan statements. [Section 9](#9-a-long-statement-is-read-in-parts-december-2026) replaces the single request of section 7, and [section 10](#10-one-pipeline-for-every-file-december-2026) replaces its separate path for CSV.
 
 
 ## Status
@@ -116,12 +116,10 @@ New extraction providers are **Go adapters** implementing `DocumentExtractor`, s
 
 A subtlety the CSV slice didn't have: **CSV is parsed twice** (once for preview, once for commit) and that's safe because parsing is deterministic — both passes yield identical rows. **An LLM re-run is neither free nor deterministic:** a second call is a second egress and may return *different* rows than the ones the user reviewed, silently breaking the review-before-commit guarantee. So AI extraction must run exactly once.
 
-Decision: the AI path is **stateful and job-staged**, while CSV stays stateless and unchanged.
+Decision: the AI path is **stateful and job-staged**. CSV stayed stateless until [section 10](#10-one-pipeline-for-every-file-december-2026).
 
-- **Extract (preview):** `POST /imports/extract?account_id=` with `consent=true`. The handler resolves the user's provider, runs the `DocumentExtractor` once, re-validates + reconciles, and **stages** the resulting rows in an `ingestion_jobs` row (`extraction JSONB`, `status='extracted'`). It returns the same `ImportResult` preview shape plus the `job_id`. This is the single egress event and is audited here.
+- **Extract (preview):** `POST /imports?account_id=` with `consent=true`. The handler resolves the user's provider, runs the `DocumentExtractor` once, re-validates + reconciles, and **stages** the resulting rows in an `ingestion_jobs` row (`extraction JSONB`, `status='extracted'`). It returns the same `ImportResult` preview shape plus the `job_id`. This is the single egress event and is audited here.
 - **Commit:** `POST /imports/:id/commit`. Loads the staged rows for the session user, re-validates them again, dedups, inserts, and marks the job `completed`. **No second AI call.** Ownership is enforced on `ingestion_jobs.user_id`.
-
-CSV keeps its existing stateless `POST /imports?account_id=` (deterministic re-parse on commit) untouched, so the shipped CSV frontend and its contract are unaffected — the AI endpoints are purely additive. Unifying CSV onto job-staging is possible later but deliberately out of scope to avoid a contract break on a working flow.
 
 `ingestion_jobs` becomes the import audit trail *and* the AI staging store. It gains `user_id NOT NULL`, `provider`, `extractor` (`deterministic`|`ai`), `consented_at`, and `extraction JSONB`; the `source` CHECK widens to include `photo` (and `transactions.source` likewise). Stale uncommitted `extracted` jobs need eventual cleanup — filed as a follow-up, not a launch blocker.
 
@@ -148,6 +146,24 @@ These numbers are ours. They only decide how the work is split, and none of them
 **An import stays in sight.** The Import window shows upload, read and check from the click, and how many pages are read. Every view of the account shows a statement that is being read, a preview that waits, and a failure with its reason. A failure leaves the page when the owner dismisses it, tries the same file again, or after seven days. The last 20 failures stay in the import history. A reading that a restart interrupted is a failure like any other: it is never sent again without the owner.
 
 See `internal/service/ai/statement_parts.go` with its tests, and `acceptance/transactions/import-progress.spec.ts`.
+
+### 10. One pipeline for every file (December 2026)
+
+A CSV had its own way in. The upload request itself asked AI and waited, for 60 seconds about the columns and 100 seconds about the lines, with room for 16,384 output tokens. A PDF was read in the background, with minutes for each request and room for 65,536 tokens. At the same thinking depth the PDF was read and the CSV was not. Longer waits, more tokens and less thinking were each tried for the CSV. They changed when it failed, not why: the same work had two mechanisms with different limits.
+
+Now a CSV, a PDF and a photo take the same steps:
+
+1. `POST /imports` saves the file and answers with a job. Nothing is read in the request.
+2. The import runner reads the file in the background. An extractor for its type turns it into staged content.
+3. The window follows the job, also after it was closed or the page was loaded again. A failure keeps its reason and can be tried again.
+4. `POST /imports/:id/commit` saves what is staged. It never asks AI.
+
+- **One sender.** Every request about a file goes through one client. It knows the protocols, the output limit, the time limit, the wait when a provider is busy, and what a refusal means. The thinking depth is the one that the owner chose, for every kind of file.
+- **The extractors differ in one thing.** For a CSV, the values come from the file, and AI only says what its words mean ([ADR 0032](0032-activity-evidence.md)). A CSV can therefore be read without AI, and stays readable when AI fails. For a PDF or a photo, AI reads the values and code checks them.
+- **A CSV stages the file, not its rows.** The rows follow from the file, the columns and the choices of the owner, so each preview computes them again. AI is not asked again for that.
+- **Another choice of columns is a new reading of the same job** (`POST /imports/:id/read`). The file is not sent up twice.
+
+This changes the API: the answer to a CSV upload is a job, and `POST /imports/extract` is gone. Only the web app used either.
 
 ## Consequences
 

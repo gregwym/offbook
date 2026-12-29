@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // TestAccountService_UpdateBalance_Backdated covers #669: a balance reported
@@ -235,10 +236,10 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 		return pos.Quantity
 	}
 
-	if _, err := svc.ImportStatement(ctx, userID, accountID, statement("500", newer), true); err != nil {
+	if _, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, statement("500", newer), true); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := svc.ImportStatement(ctx, userID, accountID, statement("300", older), false)
+	preview, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, statement("300", older), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +248,7 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 		t.Fatalf("preview = %+v, want an opening of 300 and an adjustment of 200", preview.Balance)
 	}
 	for range 2 { // re-importing the older statement has no further effect
-		if _, err := svc.ImportStatement(ctx, userID, accountID, statement("300", older), true); err != nil {
+		if _, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, statement("300", older), true); err != nil {
 			t.Fatal(err)
 		}
 		assertFold(t, txRepo, userID, accountID, cash, "500")
@@ -431,11 +432,11 @@ func TestImportStatement_OlderStatementRowsKeepLaterBalance(t *testing.T) {
 			}
 			spend := ingestion.ParsedRow{Line: 2, Date: older.AddDate(0, 0, -10), Amount: d("-30"), Description: "Hardware store", Confidence: 1}
 
-			if _, err := svc.ImportStatement(ctx, userID, accountID, statement("500", newer), true); err != nil {
+			if _, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, statement("500", newer), true); err != nil {
 				t.Fatal(err)
 			}
 			for i := range 2 { // the second import is a re-import: every row is a duplicate
-				res, err := svc.ImportStatement(ctx, userID, accountID, statement(tc.olderClosing, older, spend), true)
+				res, err := statementfile.Rows(ctx, svc, service.ImportReview{}, userID, accountID, statement(tc.olderClosing, older, spend), true)
 				if err != nil {
 					t.Fatal(err)
 				}

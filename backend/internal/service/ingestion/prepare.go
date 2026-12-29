@@ -2,6 +2,7 @@ package ingestion
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,8 @@ func MediaType(declared, filename string) string {
 	return mt
 }
 
-// StatementKind is what an uploaded statement is stored as: pdf or photo.
+// StatementKind is what an uploaded statement is stored as: pdf, photo or csv.
+// Browsers name the type of a CSV in many ways, so any text can be one.
 func StatementKind(doc Document) (string, error) {
 	switch MediaType(doc.MIME, doc.Filename) {
 	case "application/pdf":
@@ -40,6 +42,11 @@ func StatementKind(doc Document) (string, error) {
 		return "pdf", nil
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		return "photo", nil
+	}
+	// Text can begin like the signature of another type, such as "BM". Behind a
+	// line break no signature is found, and only the bytes decide.
+	if strings.HasPrefix(http.DetectContentType(append([]byte("\n"), doc.Data[:min(len(doc.Data), 512)]...)), "text/") {
+		return "csv", nil
 	}
 	return "", ErrUnsupportedMediaType
 }

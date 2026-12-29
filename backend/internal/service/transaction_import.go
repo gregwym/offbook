@@ -106,7 +106,6 @@ type ImportResult struct {
 	// Notes are the lines of the file that are no transaction. They are not
 	// among the rows.
 	Notes []ingestion.NoteLine `json:"notes,omitempty"`
-	// AI-extraction fields (ADR-0019 §7), zero/nil for deterministic CSV:
 	//   JobID      — the staged ingestion_job; pass to CommitJob to apply.
 	//   Reconciled — nil when no statement total was detected; else whether the
 	//                row sum matched one.
@@ -116,10 +115,6 @@ type ImportResult struct {
 	Reconciled *bool    `json:"reconciled,omitempty"`
 	RowSum     string   `json:"row_sum,omitempty"`
 	DocTotals  []string `json:"doc_totals,omitempty"`
-	// DuplicateOf is set when byte-identical document content was already
-	// committed into this account (#376). Informational: row-level dedup still
-	// prevents double-inserts.
-	DuplicateOf *PriorImport `json:"duplicate_of,omitempty"`
 	// Statement snapshots and remaining differences. Saving a report
 	// does not create a reconciling transaction.
 	Positions      []PositionPreview `json:"positions,omitempty"`
@@ -142,8 +137,10 @@ type ImportResult struct {
 	// does not hold back the import.
 	Oversold []Oversold `json:"oversold,omitempty"`
 	// AIFailed says that AI was asked about the file and gave no answer for
-	// "all" or "part" of it. What it left open waits for the owner.
-	AIFailed string `json:"ai_failed,omitempty"`
+	// "all" or "part" of it, and AIFailure why. What it left open waits for the
+	// owner.
+	AIFailed  string `json:"ai_failed,omitempty"`
+	AIFailure string `json:"ai_failure,omitempty"`
 	// NotListed are the entries a card statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
@@ -176,24 +173,6 @@ func (l importLine) renamed(prior *ActivityEvidence) bool {
 	row := l.read
 	row.Activity = prior.Original.Activity
 	return checksum(row) == prior.Digest
-}
-
-func (s *TransactionService) ImportStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool) (*ImportResult, error) {
-	var res *ImportResult
-	var err error
-	if commit {
-		err = s.inTx(ctx, func(ts *TransactionService) error {
-			var runErr error
-			res, runErr = ts.importStatement(ctx, userID, accountID, ext, true, nil, nil)
-			return runErr
-		})
-	} else {
-		res, err = s.importStatement(ctx, userID, accountID, ext, false, nil, nil)
-	}
-	if err == nil && commit && res != nil && res.InsertedCount > 0 {
-		NotifyClassificationWork()
-	}
-	return res, err
 }
 
 func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, jobID *int64) model.Transaction {
@@ -734,18 +713,11 @@ replan:
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
 	}
-	leaving := opt.LeaveOut
-	if commit && s.review.Version == "" && leaving == nil {
-		leaving = []int64{} // nobody saw the suggestion
-	}
 	if period != nil {
-		if r.NotListed, err = b.reviewStatement(*period, closing, lines, leaving); err != nil {
+		if r.NotListed, err = b.reviewStatement(*period, closing, lines, opt.LeaveOut); err != nil {
 			return nil, err
 		}
-	} else if len(leaving) > 0 {
-		return nil, ErrDifferenceChanged
-	}
-	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0 || opt.AbsentSold || len(opt.LeaveOut) > 0) && s.review.Version == "" {
+	} else if len(opt.LeaveOut) > 0 {
 		return nil, ErrDifferenceChanged
 	}
 	newSum := decimal.Zero

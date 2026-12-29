@@ -88,7 +88,7 @@ test.describe('CSV readable display names', () => {
       await dialog.locator('input[type=file]').setInputFiles({
         name: 'bank-export.csv', mimeType: 'text/csv', buffer: Buffer.from(csv),
       })
-      await dialog.getByRole('button', { name: 'Preview' }).click()
+      await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
       await dialog.getByRole('button', { name: 'Import 6 new' }).click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
 

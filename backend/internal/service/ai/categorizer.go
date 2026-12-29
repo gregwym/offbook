@@ -20,10 +20,8 @@ import (
 
 // PatternCategorizer suggests categories through any configured connection.
 type PatternCategorizer struct {
-	preferences                       string
-	provider, apiKey, endpoint, model string
-	effort                            string // "" keeps the model's default
-	http                              *http.Client
+	*client
+	preferences string
 }
 
 func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categorizer, error) {
@@ -36,30 +34,11 @@ func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport h
 	if p.Model == "" {
 		return nil, service.ErrCategorizationSettings
 	}
-	c := &PatternCategorizer{
-		preferences: p.Preferences, provider: p.Provider, apiKey: p.Token, model: p.Model, effort: p.Effort,
-		http: &http.Client{
-			Timeout: replyTimeout(p.Effort), Transport: transport,
-			CheckRedirect: noRedirect,
-		},
-	}
-	base := func(fallback, path string) string {
-		if p.Endpoint != "" {
-			fallback = p.Endpoint
-		}
-		return strings.TrimRight(fallback, "/") + path
-	}
-	switch p.Provider {
-	case "openai":
-		c.endpoint = base(DefaultOpenAIBaseURL, "/chat/completions")
-	case "claude":
-		c.endpoint = base(defaultClaudeEndpoint, "")
-	case "ollama":
-		c.endpoint = base(DefaultOllamaBaseURL, "/api/chat")
-	default:
+	c, err := newClient(p, categorization.MaxTokens(p.Effort), replyTimeout(p.Effort), transport)
+	if err != nil {
 		return nil, service.ErrCategorizationSettings
 	}
-	return c, nil
+	return &PatternCategorizer{client: c, preferences: p.Preferences}, nil
 }
 
 var verdictFormat = listOf("verdicts", []string{"ref", "category_slug", "confidence"}, map[string]any{

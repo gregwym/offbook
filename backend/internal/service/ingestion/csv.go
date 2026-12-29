@@ -257,19 +257,19 @@ type NoteLine struct {
 var (
 	ErrEmptyFile  = fmt.Errorf("file is empty")
 	ErrNoDataRows = fmt.Errorf("file has a header but no data rows")
+	// ErrUnreadableCSV is a file that has no table at all.
+	ErrUnreadableCSV = fmt.Errorf("file is not a readable CSV")
 )
 
 // UnmappableError reports which required fields could not be matched to a
 // header during auto-detection, so the UI can ask the user to map them.
 type UnmappableError struct {
-	Missing []string
-	Headers []string
+	Missing []string `json:"missing"`
+	Headers []string `json:"headers"`
 	// Samples are a few data records aligned to Headers.
-	Samples []SampleRow
-	// Suggestion is the trusted part of an AI mapping proposal, when one was
-	// tried; AIStatus says how that attempt ended.
-	Suggestion *ColumnMapping
-	AIStatus   string
+	Samples []SampleRow `json:"samples,omitempty"`
+	// Suggestion are the columns that are already known.
+	Suggestion *ColumnMapping `json:"mapping,omitempty"`
 }
 
 func (e *UnmappableError) Error() string {

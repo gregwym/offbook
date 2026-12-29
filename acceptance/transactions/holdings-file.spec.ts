@@ -4,6 +4,7 @@ import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // A brokerage's positions export says what the account holds on one day (#720).
 // Importing it saves those quantities as that day's report; the owner then
@@ -17,6 +18,8 @@ const positions = [
   'QAHB,Sample Stock,3,$20.00,$60.00,$45.00',
   'Account Total,,,,"$1,310.00","$1,045.00"',
 ].join('\n')
+
+withoutAI(test)
 
 test('a holdings file becomes the holdings of an account', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
@@ -75,7 +78,7 @@ test('a holdings file becomes the holdings of an account', async ({ page }, test
   // One import goes into one account.
   await page.goto('/accounts')
   await preview(page, 'Individual ...123\nSymbol,Quantity\nQAHA,1\n\nRoth IRA ...456\nSymbol,Quantity\nQAHA,1\n')
-  await expect(page.getByText(/Export one account at a time/)).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Export one account at a time')
   await page.screenshot({ path: testInfo.outputPath('several.png') })
 })
 

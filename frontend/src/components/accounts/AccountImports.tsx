@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { discardImportJob, getImportJob, listImportActivity } from '../../api/imports'
 import type { ImportJob } from '../../types/transaction'
 import { LoadFailed } from '../LoadFailed'
-import { PHASE_LABEL, jobFailureMessage, jobPhase, pagesRead } from '../import/importFile'
+import { PHASE_LABEL, jobFailureMessage, jobPhase, partRead } from '../import/importFile'
 
 const POLL_MS = 2000
 
@@ -80,10 +80,10 @@ export function AccountImports({ accountID, version, onOpen }: {
           <li key={job.id} className={`note flex flex-wrap items-center justify-between gap-x-4 gap-y-2 ${failed ? 'note-error' : ready ? 'note-ok' : 'note-info'}`}>
             <div role="status" className="min-w-0 flex-1 basis-60">
               <p className="font-medium wrap-anywhere">
-                {failed ? `Could not read “${name}”` : ready ? `“${name}” is ready to review` : `${PHASE_LABEL[jobPhase(job)]} “${name}”…`}
+                {failed ? `Could not read “${name}”` : ready ? (job.phase === 'columns' ? `“${name}” needs its columns chosen` : `“${name}” is ready to review`) : `${PHASE_LABEL[jobPhase(job)]} “${name}”…`}
               </p>
               <p className="mt-0.5">
-                {failed ? jobFailureMessage(job) : ready ? 'Nothing is in your ledger until you import it.' : pagesRead(job) ?? 'A long statement can take several minutes.'}
+                {failed ? jobFailureMessage(job) : ready ? 'Nothing is in your ledger until you import it.' : partRead(job) ?? 'A long statement can take several minutes.'}
               </p>
               {undismissed === job.id && <p role="alert" className="mt-0.5 font-medium">Couldn’t dismiss this. Try again.</p>}
             </div>

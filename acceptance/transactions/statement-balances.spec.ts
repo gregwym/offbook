@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
+import { withoutAI } from '../fixtures/statementAI.mjs'
 
 // Files alone keep a bank account right: the balance column settles it, the
 // files can come in any order, and one adjustment covers what is missing
@@ -19,6 +20,8 @@ const may = [
   '2026-05-31,May Cafe,-5.00,530.00',
   '2026-05-09,May Grocer,-30.00,535.00',
 ].join('\n')
+
+withoutAI(test)
 
 test('balances come from the files, in any order', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'

@@ -317,7 +317,7 @@ func (s *Statement) release(page int, text string, r release) {
 
 // Document is the statement as a PDF whose text was read.
 func (s *Statement) Document() ingestion.Document {
-	doc := ingestion.Document{Filename: "plan.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 invented " + s.Company), Method: "native_pdf", PDF: &ingestion.PDFAnalysis{}}
+	doc := ingestion.Document{Filename: "plan.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 invented " + s.Company), PDF: &ingestion.PDFAnalysis{}}
 	for i, lines := range s.Pages {
 		page := ingestion.PDFPage{Number: i + 1, Width: 612, Height: 792, Text: strings.Join(lines, "\n")}
 		for _, l := range lines {

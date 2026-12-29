@@ -145,8 +145,8 @@ func TestImportCSVMapping_NewSymbolShowsRowsThenAsksAssetTypeOnceAndSaves(t *tes
 	if first.Code != http.StatusOK {
 		t.Fatalf("preview status = %d body = %s", first.Code, first.Body.String())
 	}
-	if provider.calls() != 1 {
-		t.Fatalf("provider calls = %d, want 1", provider.calls())
+	if provider.calls() != 2 {
+		t.Fatalf("provider calls = %d, want the columns and the new symbol", provider.calls())
 	}
 	preview := decodeAssetTypeResultBytes(t, first.Body.Bytes())
 	if preview.NewCount != 2 || preview.ErrorCount != 0 || preview.DuplicateCount != 0 || len(preview.Rows) != 2 {
@@ -197,7 +197,7 @@ func TestImportCSVMapping_NewSymbolShowsRowsThenAsksAssetTypeOnceAndSaves(t *tes
 	if again.Code != http.StatusOK {
 		t.Fatalf("re-preview status = %d body = %s", again.Code, again.Body.String())
 	}
-	if provider.calls() != 1 {
+	if provider.calls() != 2 {
 		t.Fatalf("re-preview called provider; calls = %d", provider.calls())
 	}
 	resolved := decodeAssetTypeResultBytes(t, again.Body.Bytes())
@@ -221,7 +221,7 @@ func TestImportCSVMapping_NewSymbolShowsRowsThenAsksAssetTypeOnceAndSaves(t *tes
 	if !saved.Committed || saved.InsertedCount != 4 || saved.NewCount != 2 || saved.ErrorCount != 0 {
 		t.Fatalf("commit = %+v, want committed 4 legs, 2 rows, no errors", saved)
 	}
-	if provider.calls() != 1 {
+	if provider.calls() != 2 {
 		t.Fatalf("commit called provider; calls = %d", provider.calls())
 	}
 	equityID := assetIDBySymbolKind(t, env, "ABC", model.AssetKindEquity)
@@ -267,7 +267,7 @@ func TestImportCSVMapping_NewSymbolShowsRowsThenAsksAssetTypeOnceAndSaves(t *tes
 	if replayed.InsertedCount != 0 || replayed.DuplicateCount != 2 || replayed.ErrorCount != 0 {
 		t.Fatalf("replay = %+v, want 0 inserted, 2 duplicates", replayed)
 	}
-	if provider.calls() != 1 {
+	if provider.calls() != 2 {
 		t.Fatalf("replay called provider; calls = %d", provider.calls())
 	}
 	if err := env.g.Model(&model.Transaction{}).Where("account_id = ?", env.accountID).Count(&count).Error; err != nil || count != 4 {

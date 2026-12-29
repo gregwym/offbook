@@ -135,10 +135,11 @@ func providerRequestParts(t *testing.T, raw string) (system, user string) {
 	return body.Messages[0].Content, body.Messages[1].Content
 }
 
-func auditRows(t *testing.T, env *statementTestEnv) []model.IngestionJob {
+// aiReadings are the imports that the owner allowed to use AI.
+func aiReadings(t *testing.T, env *statementTestEnv) []model.IngestionJob {
 	t.Helper()
 	var rows []model.IngestionJob
-	if err := env.g.Where("user_id = ? AND source = ? AND extractor = ?", env.userID, "csv", "ai").Order("id").Find(&rows).Error; err != nil {
+	if err := env.g.Where("user_id = ? AND source = ? AND consented_at IS NOT NULL", env.userID, "csv").Order("id").Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	return rows
@@ -218,9 +219,9 @@ func TestImportCSVSemantics_ExamplePreviewSavesThreeReplaysAndUndoes(t *testing.
 	if len(preview.AssetTypes) != 0 {
 		t.Errorf("existing XYZ should not ask for type again: %+v", preview.AssetTypes)
 	}
-	audits := auditRows(t, env)
-	if len(audits) != 2 {
-		t.Fatalf("audit rows = %d, want one per provider request", len(audits))
+	audits := aiReadings(t, env)
+	if len(audits) != 1 {
+		t.Fatalf("readings = %d, want one for the file", len(audits))
 	}
 	for _, audit := range audits {
 		if audit.ConsentedAt == nil || audit.DispatchState != "received" || audit.TargetConnection == nil ||
@@ -443,8 +444,8 @@ func TestImportCSVSemantics_LocalMappingCallsAIOnceForActivityAndRedacts(t *test
 	if dividend.ActivityFromAI || dividend.Activity != "dividend" || dividend.Symbol != "" || dividend.Amount != "30.08" {
 		t.Errorf("local dividend row = %+v, should stay a local cash decision", dividend)
 	}
-	if len(auditRows(t, env)) != 1 {
-		t.Fatalf("audit rows = %d, want 1", len(auditRows(t, env)))
+	if len(aiReadings(t, env)) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(aiReadings(t, env)))
 	}
 
 	// Inline preview choices and commit reuse the decision with no second call.
@@ -656,34 +657,10 @@ func TestImportCSVSemantics_InvalidAIAnswersStayUnresolvedThenInlineChoiceSavesW
 	}
 }
 
-func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testing.T) {
+func TestImportCSVSemantics_ConsentAndCommit(t *testing.T) {
 	csv := "Date,Description,Activity,Symbol,Quantity,Amount\n" +
 		"2026-11-23,Dividend reinvestment,Dividend,XYZ,0.5,-20.00\n" +
 		"2026-11-23,Cash dividend,Dividend,XYZ,,5.00\n"
-
-	t.Run("old client keeps two-row scope and never sends activity request", func(t *testing.T) {
-		env := newCSVMappingEnv(t, "investment")
-		cleanupAccountAssets(t, env, "XYZ")
-		ensureEquityAsset(t, env, "XYZ")
-		provider := &mappingProvider{}
-		provider.reply(mappingJSON(t, map[string]any{"activities": []any{map[string]any{"line": 2, "activity": "buy"}}}))
-		srv := provider.server(t)
-		defer srv.Close()
-		_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
-		rec := env.postCSVImport(t, "old-client.csv", []byte(csv), map[string]string{
-			"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version,
-		})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("old-client preview status = %d body = %s", rec.Code, rec.Body.String())
-		}
-		preview := decodeSemanticsResult(t, rec.Body.Bytes())
-		if provider.calls() != 0 || len(auditRows(t, env)) != 0 {
-			t.Fatalf("old client without ai_activity sent %d calls and %d audits", provider.calls(), len(auditRows(t, env)))
-		}
-		if preview.NewCount != 1 || preview.ErrorCount != 1 || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity {
-			t.Fatalf("old-client preview = %+v, want valid row and visible unresolved row", preview)
-		}
-	})
 
 	t.Run("local only never sends even with configured target", func(t *testing.T) {
 		env := newCSVMappingEnv(t, "investment")
@@ -697,8 +674,8 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 		if rec.Code != http.StatusOK {
 			t.Fatalf("local preview status = %d body = %s", rec.Code, rec.Body.String())
 		}
-		if provider.calls() != 0 || len(auditRows(t, env)) != 0 {
-			t.Fatalf("local-only preview sent %d calls and %d audits", provider.calls(), len(auditRows(t, env)))
+		if provider.calls() != 0 || len(aiReadings(t, env)) != 0 {
+			t.Fatalf("local-only preview sent %d calls and %d audits", provider.calls(), len(aiReadings(t, env)))
 		}
 		preview := decodeSemanticsResult(t, rec.Body.Bytes())
 		if preview.NewCount != 1 || preview.ErrorCount != 1 || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity {
@@ -715,12 +692,12 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 		if savedRec.Code != http.StatusOK {
 			t.Fatalf("local commit status = %d body = %s", savedRec.Code, savedRec.Body.String())
 		}
-		if provider.calls() != 0 || len(auditRows(t, env)) != 0 {
-			t.Fatalf("local inline/save sent %d calls and %d audits", provider.calls(), len(auditRows(t, env)))
+		if provider.calls() != 0 || len(aiReadings(t, env)) != 0 {
+			t.Fatalf("local inline/save sent %d calls and %d audits", provider.calls(), len(aiReadings(t, env)))
 		}
 	})
 
-	t.Run("expanded scope needs consent and skips stale target", func(t *testing.T) {
+	t.Run("AI needs consent for the target that was shown", func(t *testing.T) {
 		env := newCSVMappingEnv(t, "investment")
 		cleanupAccountAssets(t, env, "XYZ")
 		ensureEquityAsset(t, env, "XYZ")
@@ -730,25 +707,20 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 		defer srv.Close()
 		_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
 
-		noConsent := env.postCSVImport(t, "scope.csv", []byte(csv), map[string]string{
-			"commit": "false", "ai_activity": "true", "config_version": version,
-		})
-		if noConsent.Code != http.StatusBadRequest || !strings.Contains(noConsent.Body.String(), "IMPORT_CONSENT_REQUIRED") {
-			t.Fatalf("missing consent = %d %s", noConsent.Code, noConsent.Body.String())
-		}
-		if provider.calls() != 0 || len(auditRows(t, env)) != 0 {
-			t.Fatalf("missing consent sent %d calls and %d audits", provider.calls(), len(auditRows(t, env)))
-		}
-
 		stale := env.postCSVImport(t, "scope.csv", []byte(csv), map[string]string{
-			"commit": "false", "ai_activity": "true", "consent": "true", "config_version": "stale-version",
+			"commit": "false", "consent": "true", "config_version": "stale-version",
 		})
-		if stale.Code != http.StatusOK {
-			t.Fatalf("stale target preview = %d %s, want local fallback", stale.Code, stale.Body.String())
+		if stale.Code != http.StatusConflict || codeIn(stale) != "AI_TARGET_CHANGED" {
+			t.Fatalf("stale target = %d %s", stale.Code, stale.Body.String())
 		}
-		stalePreview := decodeSemanticsResult(t, stale.Body.Bytes())
-		if provider.calls() != 0 || len(auditRows(t, env)) != 0 || stalePreview.NewCount != 1 || stalePreview.ErrorCount != 1 {
-			t.Fatalf("stale target result = %+v calls=%d audits=%d", stalePreview, provider.calls(), len(auditRows(t, env)))
+		noConsent := env.postCSVImport(t, "scope.csv", []byte(csv), map[string]string{
+			"commit": "false", "config_version": version,
+		})
+		if preview := decodeSemanticsResult(t, noConsent.Body.Bytes()); noConsent.Code != http.StatusOK || preview.NewCount != 1 || preview.ErrorCount != 1 {
+			t.Fatalf("without consent = %d %s, want the local reading", noConsent.Code, noConsent.Body.String())
+		}
+		if provider.calls() != 0 || len(aiReadings(t, env)) != 0 {
+			t.Fatalf("sent %d calls and %d audits", provider.calls(), len(aiReadings(t, env)))
 		}
 	})
 
@@ -758,14 +730,14 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 		ensureEquityAsset(t, env, "XYZ")
 		// No AI connection bound: expanded preview remains local.
 		rec := env.postCSVImport(t, "unconfigured.csv", []byte(csv), map[string]string{
-			"commit": "false", "ai_activity": "true", "consent": "true", "config_version": "none",
+			"commit": "false", "ai_activity": "true", "consent": "true", "config_version": env.settingsVersion(t),
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("unconfigured preview = %d %s", rec.Code, rec.Body.String())
 		}
 		preview := decodeSemanticsResult(t, rec.Body.Bytes())
-		if preview.NewCount != 1 || preview.ErrorCount != 1 || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity || len(auditRows(t, env)) != 0 {
-			t.Fatalf("unconfigured preview = %+v audits=%d", preview, len(auditRows(t, env)))
+		if preview.NewCount != 1 || preview.ErrorCount != 1 || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity || len(aiReadings(t, env)) != 0 {
+			t.Fatalf("unconfigured preview = %+v audits=%d", preview, len(aiReadings(t, env)))
 		}
 
 		provider := &mappingProvider{}
@@ -784,8 +756,8 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 			t.Fatalf("direct commit status = %d body = %s", commit.Code, commit.Body.String())
 		}
 		saved := decodeSemanticsResult(t, commit.Body.Bytes())
-		if provider.calls() != 0 || len(auditRows(t, env)) != 0 {
-			t.Fatalf("direct commit sent %d calls and %d audits", provider.calls(), len(auditRows(t, env)))
+		if provider.calls() != 0 || len(aiReadings(t, env)) != 0 {
+			t.Fatalf("direct commit sent %d calls and %d audits", provider.calls(), len(aiReadings(t, env)))
 		}
 		if !saved.Committed || saved.InsertedCount != 1 || saved.NewCount != 1 || saved.ErrorCount != 1 || !semanticsRowAt(t, saved.Rows, 2).NeedsActivity {
 			t.Fatalf("direct commit = %+v, want only valid cash row saved and unresolved row visible", saved)
@@ -811,7 +783,7 @@ func TestImportCSVSemantics_OldClientLocalModeConsentAndCommitDoNotSend(t *testi
 		if provider.calls() != 1 || preview.NewCount != 1 || preview.ErrorCount != 1 || preview.AIFailed != "all" || !semanticsRowAt(t, preview.Rows, 2).NeedsActivity {
 			t.Fatalf("provider failure preview = %+v calls=%d", preview, provider.calls())
 		}
-		audits := auditRows(t, env)
+		audits := aiReadings(t, env)
 		if len(audits) != 1 || audits[0].ConsentedAt == nil || audits[0].DispatchState != "may_have_sent" {
 			t.Fatalf("failed request audit = %+v, want consent and may_have_sent", audits)
 		}

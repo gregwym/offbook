@@ -6,6 +6,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // A new connection reports both records of a purchase under other IDs. The one
@@ -37,9 +38,9 @@ func leftOutThenReconnect(t *testing.T, again, update fields) {
 			Statement: &ingestion.StatementMetadata{AccountType: "credit_card", PeriodStart: "2026-11-01", Summary: ingestion.StatementSummary{Net: "-60"}}}
 	}
 	doc := ingestion.Document{Filename: "november.pdf", MIME: "application/pdf", Data: []byte("synthetic november")}
-	preview, err := files.ImportDocument(t.Context(), b.user.ID, b.account(card).ID, doc, read(), false)
+	preview, err := statementfile.Import(t.Context(), files, service.ImportReview{}, b.user.ID, b.account(card).ID, doc, read(), false, nil)
 	b.ok(err)
-	done, err := files.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), b.user.ID, b.account(card).ID, doc, read(), true)
+	done, err := statementfile.Import(t.Context(), files, service.ImportReview{Version: preview.Version}, b.user.ID, b.account(card).ID, doc, read(), true, nil)
 	b.ok(err)
 	same(t, "after the statement", b.ledger(card), both[:1])
 	if update != nil {

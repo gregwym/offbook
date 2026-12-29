@@ -1,6 +1,6 @@
 import { ImportError } from '../../api/imports'
 import type { GlobalAIUseCase } from '../../types/aiSettings'
-import type { ImportJob } from '../../types/transaction'
+import type { ImportJob, OpenColumns } from '../../types/transaction'
 
 export type ExtractionPhase = 'uploading' | 'reading' | 'checking'
 
@@ -12,18 +12,25 @@ export function jobPhase(job: ImportJob): ExtractionPhase {
   return job.phase === 'checking' ? 'checking' : 'reading'
 }
 
-// pagesRead says how far a long statement is, once the first part is read.
-export function pagesRead(job: ImportJob | null): string | null {
+// partRead says how far a long file is, once its first part is read.
+export function partRead(job: ImportJob | null): string | null {
   const { processed_pages: done, page_count: total } = job?.statement ?? {}
-  return done && total && total > 1 ? `${done} of ${total} pages` : null
+  return done && total && total > 1 ? `${done} of ${total} ${job?.source === 'csv' ? 'lines' : 'pages'}` : null
+}
+
+// openColumnsMessage says why the owner has to choose the columns of a CSV.
+export function openColumnsMessage({ missing, asked_ai, ai_failure }: OpenColumns): string {
+  if (missing.length === 1 && missing[0] === 'currency') return 'This file shows more than one currency, or another one than the account. Choose below which currency its amounts are in.'
+  if (ai_failure) return `AI didn’t name the columns. ${ai_failure} Choose them below using the rows from your file.`
+  if (asked_ai) return 'AI wasn’t sure about every column. Check the rows from your file and choose the remaining columns below.'
+  return 'Couldn’t auto-detect columns. Map them below.'
 }
 
 const isPdf = (file: File) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 
 export const isPhoto = (file: File) => file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)
 
-// fileMode picks the pipeline from the selected file: deterministic CSV or the
-// AI document reader for a PDF or photo.
+// fileMode tells a CSV, which can be read without AI, from a PDF or photo.
 export function fileMode(file: File): 'csv' | 'ai' {
   return isPdf(file) || isPhoto(file) ? 'ai' : 'csv'
 }
@@ -78,8 +85,7 @@ const IMPORT_MESSAGES: Record<string, string> = {
   AI_IMPORT_UNAVAILABLE: NOT_CONNECTED,
   FILE_TOO_LARGE: 'This upload is over the 16 MiB whole-request limit. Nothing was sent to the AI service. Choose a smaller file or a CSV export.',
   IMPORT_EMPTY_EXTRACTION: 'No transactions could be read from this file. Try a clearer scan or a CSV export.',
-  UNSUPPORTED_MEDIA_TYPE: 'The selected model does not support this file. Ask an administrator to choose a compatible connection or model; no other service was tried.',
-  IMPORT_UNSUPPORTED_TYPE: 'The selected model does not support this file. Ask an administrator to choose a compatible connection or model; no other service was tried.',
+  IMPORT_UNSUPPORTED_TYPE: 'Offbook reads CSV files, PDFs and photos. Choose one of those. Nothing was sent.',
 }
 
 export function importErrMsg(err: unknown): string {
@@ -107,17 +113,6 @@ export function undoErrMsg(err: unknown): string {
 export function isNotUndoable(err: unknown): boolean {
   const body = (err as { response?: { data?: { code?: string } } })?.response?.data
   return body?.code === 'IMPORT_NOT_UNDOABLE'
-}
-
-// csvErrMsg turns a whole-file CSV failure into plain language with a next
-// step; the parser's own text ("file is empty", "read header: …") is not
-// written for the user (#639).
-export function csvErrMsg(err: unknown): string {
-  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code
-  if (code === 'IMPORT_EMPTY') return 'This file has no transactions in it. Check you exported the right statement, then choose it again.'
-  if (code === 'IMPORT_SEVERAL_ACCOUNTS') return 'This file has more than one list of holdings, usually one per account. Export one account at a time, then choose that file.'
-  if (code === 'IMPORT_PARSE_ERROR') return 'This file couldn’t be read as a CSV. Export the statement from your bank as CSV, then choose it again.'
-  return errMsg(err)
 }
 
 export function errMsg(err: unknown): string {

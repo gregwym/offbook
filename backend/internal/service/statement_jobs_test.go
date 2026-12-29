@@ -219,7 +219,7 @@ func TestStatementCheckIsVisibleWhileItRuns(t *testing.T) {
 
 	now := time.Now().UTC()
 	pdf := &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: "statement"}}}
-	doc := ingestion.Document{Filename: "check.pdf", MIME: "application/pdf", Method: "native_pdf", Data: []byte("%PDF-1.4 synthetic check"), PDF: pdf}
+	doc := ingestion.Document{Filename: "check.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic check"), PDF: pdf}
 	job, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v1", false)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +228,11 @@ func TestStatementCheckIsVisibleWhileItRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	var phases []string
-	reader := watchedReader{ai.NewOpenAIExtractor(ai.OpenAIConfig{BaseURL: srv.URL}, "synthetic", nil, true), func(moment string) {
+	extractor, err := ai.NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Endpoint: srv.URL, Model: "synthetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := watchedReader{extractor, func(moment string) {
 		view, err := svc.GetImportJob(ctx, userID, job.ID)
 		if err != nil {
 			t.Fatal(err)

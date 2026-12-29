@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -44,12 +45,11 @@ func TestOpenAIPDFInput(t *testing.T) {
 	defer srv.Close()
 
 	pdf := []byte("%PDF-1.4 synthetic bytes")
-	effort := "high"
-	ex := NewOpenAIExtractor(OpenAIConfig{APIKey: "official-key", BaseURL: srv.URL + "/v1"}, "gpt-6-luna", &effort, true)
+	ex := reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Token: "official-key", Endpoint: srv.URL + "/v1", Model: "gpt-6-luna", Effort: "high"}))
 	doc := ingestion.Document{
 		Filename: "private-bank-name.pdf", MIME: "application/pdf", Data: pdf,
-		PDF:    &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: "05/15 Coffee -4.50 Balance 95.50"}}},
-		Method: "native_pdf", TargetHost: "api.openai.com", Model: "gpt-6-luna", Effort: "high",
+		PDF:        &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: "05/15 Coffee -4.50 Balance 95.50"}}},
+		TargetHost: "api.openai.com", Model: "gpt-6-luna", Effort: "high",
 	}
 	ext, err := ex.Extract(context.Background(), doc)
 	if err != nil {
@@ -101,7 +101,7 @@ func TestOpenAIPDFInput(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":"echo official-key"}`)
 	}))
 	defer reject.Close()
-	_, err = NewOpenAIExtractor(OpenAIConfig{APIKey: "official-key", BaseURL: reject.URL + "/v1"}, "gpt-6-luna", nil, true).Extract(context.Background(), doc)
+	_, err = reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Token: "official-key", Endpoint: reject.URL + "/v1", Model: "gpt-6-luna"})).Extract(context.Background(), doc)
 	if err != ErrRejected || calls.Load() != 1 || strings.Contains(err.Error(), "official-key") {
 		t.Fatalf("reject err=%v calls=%d", err, calls.Load())
 	}
@@ -119,7 +119,6 @@ func TestStatementEvidence(t *testing.T) {
 			}},
 			{Number: 2, Text: "Closing balance 95.50", Lines: []ingestion.PDFLine{{Text: "Closing balance 95.50"}}},
 		}},
-		Method: "native_pdf",
 	}
 	parsed := &documentExtraction{
 		Statement: documentStatement{Institution: "Example Bank", AccountLastFour: "1234", Currency: "USD", PageCount: 2},
@@ -165,7 +164,7 @@ func TestStatementEvidence(t *testing.T) {
 	// declared row omitted from the result are all reported. Missing rows are also caught by arithmetic
 	// without any doc_totals and without a row-count mismatch.
 	acceptanceDoc := ingestion.Document{
-		MIME: "application/pdf", Method: "native_pdf",
+		MIME: "application/pdf",
 		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
 			Number: 1, Width: 612, Height: 792,
 			Text: "05/15 Coffee -4.50\n05/16 Books -12.00",
@@ -231,7 +230,7 @@ func TestStatementEvidence(t *testing.T) {
 	// Same-day same-amount rows on distinct lines remain valid, while an
 	// unsigned source amount is reported once as unverified.
 	sameDay := ingestion.Document{
-		MIME: "application/pdf", Method: "native_pdf",
+		MIME: "application/pdf",
 		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
 			Number: 1, Text: "05/15 Coffee -4.50\n05/15 Coffee -4.50",
 			Lines: []ingestion.PDFLine{{Text: "05/15 Coffee -4.50"}, {Text: "05/15 Coffee -4.50"}},
@@ -250,7 +249,7 @@ func TestStatementEvidence(t *testing.T) {
 		t.Fatalf("same-day same-amount lines were rejected: %+v", same.Statement.Issues)
 	}
 	unsigned := ingestion.Document{
-		MIME: "application/pdf", Method: "native_pdf",
+		MIME: "application/pdf",
 		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
 			Number: 1, Text: "05/15 Coffee 4.50",
 			Lines: []ingestion.PDFLine{{Text: "05/15 Coffee 4.50"}},

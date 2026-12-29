@@ -4,6 +4,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { createThrowawayUser, deleteThrowawayUsers, get, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { readAgain } from '../fixtures/importFile.mjs'
 import { withStatementAI } from '../fixtures/statementAI.mjs'
 
 // One brokerage file with everything that used to need the owner (#1203): lines
@@ -173,6 +174,7 @@ for (const [name, style] of Object.entries(styles)) {
       expect((await get(cookie, '/assets?kind=equity')).data.map((a: { symbol: string }) => a.symbol)).not.toContain(codes.old)
 
       await preview(page, file)
+      await readAgain(page)
       await expect(result).toContainText('0 new')
       await expect(result).toContainText('6 in your ledger already')
       await expect(result).toContainText('Nothing to decide.')
@@ -241,16 +243,32 @@ test('money in a currency that nobody can place is a question, not money of the 
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('currency-question.png'), fullPage: true })
 
+    // AI reads the lines after the answer, so the type is no second question.
+    await currency.selectOption({ label: 'All in USD' })
+    await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+    await expect(dialog.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+    expect(await ai.asked()).toEqual(['csv_mapping', 'csv_file'])
+
+    // The preview is there; other columns are a click away.
+    const editColumns = async () => {
+      const fold = dialog.locator('details').filter({ has: page.locator('summary', { hasText: 'Something read wrong?' }) })
+      if (await fold.getAttribute('open') === null) await fold.locator('summary').click()
+      await fold.getByRole('button', { name: 'Edit columns' }).click()
+    }
+    await editColumns()
     await currency.selectOption({ label: 'Listed in' })
     await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
     await expect(dialog.getByRole('button', { name: 'Import 0 new', exact: true })).toBeDisabled()
 
+    await editColumns()
     await currency.selectOption({ label: 'All in USD' })
     await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
-    // Now that the columns are known, AI reads the line and names the type.
     await dialog.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(dialog).toBeHidden()
     expect(await held()).toEqual({ ...before, [codes.fund]: 4.25 })
-    expect(await ai.asked()).toEqual(['csv_mapping', 'csv_file'])
+    // Changed columns are read again, and the columns are asked about only once.
+    const asked = await ai.asked()
+    expect(asked.filter((kind) => kind === 'csv_mapping')).toHaveLength(1)
+    expect(asked.at(-1)).toBe('csv_file')
   })
 })

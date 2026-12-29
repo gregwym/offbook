@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -75,38 +74,11 @@ type csvMappingWire struct {
 	CurrencyCode string `json:"currency_code"`
 }
 
-func csvMappingClient(p *service.ResolvedProvider) (*PatternCategorizer, error) {
-	if p == nil {
-		return nil, service.AnalysisSettings
-	}
-	cp := *p
-	if cp.Model == "" && cp.Provider == "claude" {
-		cp.Model = DefaultClaudeModel
-	}
-	if cp.Model == "" {
-		return nil, service.AnalysisSettings
-	}
-	c, err := NewPatternCategorizerWithTransport(&cp, nil)
-	if err != nil {
-		return nil, err
-	}
-	pc, ok := c.(*PatternCategorizer)
-	if !ok {
-		return nil, service.AnalysisSettings
-	}
-	return pc, nil
-}
-
-// SuggestCSVMapping asks the resolved statement extraction target for a
-// column mapping using only the headings and a few aligned rows, with
-// identifier columns removed and long identifiers masked first. The answer is
-// parsed into a proposal and still has to pass ingestion's checks.
-func SuggestCSVMapping(ctx context.Context, p *service.ResolvedProvider, headers []string, rows [][]string) (ingestion.MappingProposal, error) {
+// Columns asks for a column mapping using only the headings and a few aligned
+// rows, with identifier columns removed and long identifiers masked first. The
+// answer is parsed into a proposal and still has to pass ingestion's checks.
+func (r *CSVReader) Columns(ctx context.Context, headers []string, rows [][]string) (ingestion.MappingProposal, error) {
 	var zero ingestion.MappingProposal
-	c, err := csvMappingClient(p)
-	if err != nil {
-		return zero, err
-	}
 	headers, rows = ingestion.RedactCSVSamples(headers, rows)
 	payload, err := json.Marshal(struct {
 		Headers []string   `json:"headers"`
@@ -115,16 +87,12 @@ func SuggestCSVMapping(ctx context.Context, p *service.ResolvedProvider, headers
 	if err != nil {
 		return zero, err
 	}
-	text, err := c.complete(ctx, question{
-		kind: "csv mapping", system: csvMappingSystemPrompt,
-		user: csvMappingUserPrompt + string(payload), format: csvMappingFormat, direct: true,
-	})
-	if err != nil {
-		return zero, err
-	}
 	var wire csvMappingWire
-	if err := json.Unmarshal([]byte(object(unfence(text))), &wire); err != nil {
-		return zero, service.AnalysisInvalid
+	if err := r.answer(ctx, question{
+		kind: "csv mapping", system: csvMappingSystemPrompt, user: csvMappingUserPrompt + string(payload),
+		format: csvMappingFormat, waits: retryWaits,
+	}, &wire); err != nil {
+		return zero, err
 	}
 	return ingestion.MappingProposal{
 		Date:        cleanColumnName(wire.Date),

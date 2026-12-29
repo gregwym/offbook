@@ -1,10 +1,8 @@
 package router_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -24,6 +22,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/testutil"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
@@ -391,19 +390,12 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	}
 
 	// A CSV supports one of two equal fills. The other must post both legs.
-	var form bytes.Buffer
-	writer := multipart.NewWriter(&form)
-	part, err := writer.CreateFormFile("file", "fills.csv")
-	check(err)
-	_, err = fmt.Fprintf(part, "Date,Description,Activity,Asset,Asset Kind,Quantity,Amount\n%s,Trade,buy,%s,crypto,3,-30\n", day(2), symbols[1])
-	check(err)
-	check(writer.WriteField("commit", "true"))
-	check(writer.Close())
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/imports?account_id=%d", account.ID), &form)
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	req.AddCookie(cookie)
-	imported := httptest.NewRecorder()
-	handler.ServeHTTP(imported, req)
+	imported := statementfile.Upload(t, func(req *http.Request) *httptest.ResponseRecorder {
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}, account.ID, "fills.csv", fmt.Appendf(nil, "Date,Description,Activity,Asset,Asset Kind,Quantity,Amount\n%s,Trade,buy,%s,crypto,3,-30\n", day(2), symbols[1]), map[string]string{"commit": "true"})
 	if imported.Code != 200 {
 		t.Fatal(imported.Code, imported.Body)
 	}

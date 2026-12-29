@@ -108,16 +108,15 @@ func ApplyMappingProposal(data []byte, p MappingProposal) (*SuggestedMapping, er
 		}
 	}
 
-	// Currency: a column of ISO codes, or one code for the whole file, which no
-	// column may contradict on every line. A column with more codes than this one
-	// may be about the amounts, unless a heading states the code.
+	// Currency: a column of ISO codes, or one code for the whole file. A column
+	// with another code on every line denies that, and so does one with several
+	// codes, unless the heading of the money states the code.
 	currencyOpen := false
 	if named := strings.TrimSpace(p.Currency) + strings.TrimSpace(p.CurrencyCode); named != "" {
 		i := slices.IndexFunc(header, func(h string) bool { return strings.EqualFold(strings.TrimSpace(h), strings.TrimSpace(p.Currency)) })
 		code := currencyCode(p.CurrencyCode)
-		stated := slices.ContainsFunc(header, func(h string) bool {
-			words := strings.FieldsFunc(normalizeSampleHeader(h), func(r rune) bool { return !unicode.IsLetter(r) })
-			return slices.Contains(words, strings.ToLower(code))
+		stated := slices.ContainsFunc([]string{p.Amount, p.Debit, p.Credit}, func(h string) bool {
+			return slices.ContainsFunc(strings.FieldsFunc(normalizeSampleHeader(h), func(r rune) bool { return !unicode.IsLetter(r) }), func(word string) bool { return strings.EqualFold(word, code) })
 		})
 		denied := code == "" || slices.ContainsFunc(header, func(h string) bool {
 			codes, full := currencyCells(records, slices.Index(header, h))

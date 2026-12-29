@@ -16,12 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 // longStatement is a synthetic statement: every page lists rows of -1.00.
 func longStatement(pages, rows int) ingestion.Document {
-	doc := ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic"), Method: "native_pdf", PDF: &ingestion.PDFAnalysis{}}
+	doc := ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic"), PDF: &ingestion.PDFAnalysis{}}
 	for p := 1; p <= pages; p++ {
 		var lines []ingestion.PDFLine
 		for r := 1; r <= rows; r++ {
@@ -158,12 +159,12 @@ func writeOpenAIReply(w io.Writer, reason, text string) {
 
 func readParts(t *testing.T, server *partServer, doc ingestion.Document) (*ingestion.Extraction, error) {
 	t.Helper()
-	waits := partRetryWaits
-	partRetryWaits = []time.Duration{time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { partRetryWaits = waits })
+	waits := retryWaits
+	retryWaits = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { retryWaits = waits })
 	srv := httptest.NewServer(server)
 	t.Cleanup(srv.Close)
-	return NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "synthetic", nil, true).Extract(t.Context(), doc)
+	return reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Endpoint: srv.URL, Model: "synthetic"})).Extract(t.Context(), doc)
 }
 
 func TestLongStatementIsReadInParts(t *testing.T) {
@@ -319,9 +320,9 @@ func TestEveryPartSendsAllPages(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"message": ollamaMessage{Role: "assistant", Content: string(answer)}, "done": true, "done_reason": "stop"})
 			}))
 			defer srv.Close()
-			var ex ingestion.Extractor = NewOpenAIExtractor(OpenAIConfig{BaseURL: srv.URL}, "synthetic", nil, false)
+			ex := reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Endpoint: srv.URL, Model: "synthetic"}))
 			if provider == "ollama" {
-				ex = NewOllamaExtractor(srv.URL, "synthetic", "")
+				ex = reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "ollama", Endpoint: srv.URL, Model: "synthetic"}))
 			}
 			ext, err := ex.Extract(t.Context(), doc)
 			if err != nil || len(ext.Rows) != 4 {

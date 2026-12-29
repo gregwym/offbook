@@ -7,38 +7,7 @@ import type {
   ImportActivity,
   ImportJob,
   ImportResult,
-  SampleRow,
 } from '../types/transaction'
-
-// ImportUnmappableError is thrown when the backend couldn't auto-detect the
-// required columns (code IMPORT_UNMAPPABLE). It carries the source headers,
-// the unmatched fields and a few aligned data records so the UI can
-// render manual column pickers beside the original values.
-export class ImportUnmappableError extends Error {
-  headers: string[]
-  missing: string[]
-  samples: SampleRow[]
-  // mapping is the trusted part of an AI suggestion, when one was tried.
-  mapping?: Partial<ColumnMapping>
-  // aiStatus says how an automatic mapping attempt ended: uncertain, unavailable or target_changed.
-  aiStatus?: string
-  constructor(
-    message: string,
-    headers: string[],
-    missing: string[],
-    samples: SampleRow[] = [],
-    mapping?: Partial<ColumnMapping>,
-    aiStatus?: string,
-  ) {
-    super(message)
-    this.name = 'ImportUnmappableError'
-    this.headers = headers
-    this.missing = missing
-    this.samples = samples
-    this.mapping = mapping
-    this.aiStatus = aiStatus
-  }
-}
 
 // ImportError carries the backend machine code (e.g. AI_IMPORT_UNAVAILABLE,
 // IMPORT_UNSUPPORTED_TYPE) so the modal can branch — e.g. prompt the user to
@@ -76,16 +45,17 @@ export async function undoImport(jobID: number, review?: ImportReview): Promise<
   return res.data.data
 }
 
-// extractStatement starts one extraction job for the exact global target the
-// user saw. Consent is never implicit: the modal only calls this after the
-// explicit Send & preview click, and sends the config version bound to it.
-export async function extractStatement(
+// Consent allows sending the file to the AI that the owner saw, which
+// configVersion names. Without it only a CSV can be read.
+export type ReadOptions = { consent: boolean; configVersion?: string }
+
+// uploadImport has a CSV, a PDF or a photo read. The answer is a job that runs in
+// the background until its preview is ready.
+export async function uploadImport(
   accountID: number,
   file: File,
-  opts: {
-    configVersion: string
+  opts: ReadOptions & {
     allowDuplicate?: boolean
-    consent: boolean
     // The whole file has left this device; the server is reading it now.
     onUploaded?: () => void
   },
@@ -93,18 +63,29 @@ export async function extractStatement(
   const form = new FormData()
   form.append('file', file)
   form.append('consent', opts.consent ? 'true' : 'false')
-  form.append('config_version', opts.configVersion)
+  if (opts.configVersion) form.append('config_version', opts.configVersion)
   if (opts.allowDuplicate) form.append('allow_duplicate', 'true')
   try {
-    const res = await apiClient.post<ApiItem<ImportJob>>(
-      '/imports/extract',
-      form,
-      {
-        params: { account_id: accountID },
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: ({ loaded, total }) => { if (total && loaded >= total) opts.onUploaded?.() },
-      },
-    )
+    const res = await apiClient.post<ApiItem<ImportJob>>('/imports', form, {
+      params: { account_id: accountID },
+      // Let the browser set the multipart boundary; override the client's
+      // default application/json.
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: ({ loaded, total }) => { if (total && loaded >= total) opts.onUploaded?.() },
+    })
+    return res.data.data
+  } catch (err) {
+    return asImportError(err)
+  }
+}
+
+// readImport reads a CSV that waits for the owner once more: with the columns
+// that they chose, with AI, or both. The server still has the file.
+export async function readImport(jobID: number, opts: ReadOptions & { columns?: Partial<ColumnMapping> }): Promise<ImportJob> {
+  try {
+    const res = await apiClient.post<ApiItem<ImportJob>>(`/imports/${jobID}/read`, {
+      columns: opts.columns, consent: opts.consent, config_version: opts.configVersion,
+    })
     return res.data.data
   } catch (err) {
     return asImportError(err)
@@ -129,8 +110,8 @@ export async function discardImportJob(jobID: number): Promise<ImportJob> {
   }
 }
 
-// commitImportJob applies the rows staged by a prior extractStatement call.
-// No second egress — the staged rows are re-validated and inserted server-side.
+// commitImportJob imports what the preview of a job shows, or previews it again
+// with other choices. Nothing is sent to AI.
 // Per-row category choices travel separately from the review object.
 export async function commitImportJob(
   jobID: number,
@@ -147,94 +128,5 @@ export async function commitImportJob(
     return res.data.data
   } catch (err) {
     return asImportError(err)
-  }
-}
-
-// importTransactions uploads a CSV statement into an account. commit=false
-// (default) previews — the backend classifies rows and writes nothing; pass
-// commit=true to insert the new rows. Optional mapping overrides the
-// auto-detected column→field assignment.
-export async function importTransactions(
-  accountID: number,
-  file: File,
-  opts: {
-    review?: ImportReview
-    commit?: boolean
-    mapping?: Partial<ColumnMapping>
-    rowCategories?: ImportRowCategories
-    // aiMapping is set only on the first preview click, which is the owner's
-    // consent to send headings and redacted rows to the AI target if local
-    // column detection fails. Commits and re-previews never set it or
-    // aiActivity.
-    aiMapping?: boolean
-    // aiActivity expands the same Preview consent to explaining uncertain
-    // transaction activities from the redacted lines of the whole file. It goes
-    // alone if the owner chose the columns that stopped that preview. Old
-    // clients omit it, keeping their scope of a few rows.
-    aiActivity?: boolean
-    configVersion?: string
-  } = {},
-): Promise<ImportResult> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('commit', opts.commit ? 'true' : 'false')
-  if (opts.review) form.append('review', JSON.stringify(opts.review))
-  if (opts.rowCategories && Object.keys(opts.rowCategories).length) {
-    form.append('row_categories', JSON.stringify(opts.rowCategories))
-  }
-  if (opts.mapping?.date) form.append('date_col', opts.mapping.date)
-  if (opts.mapping?.amount) form.append('amount_col', opts.mapping.amount)
-  if (opts.mapping?.description) form.append('description_col', opts.mapping.description)
-  if (opts.mapping?.debit) form.append('debit_col', opts.mapping.debit)
-  if (opts.mapping?.credit) form.append('credit_col', opts.mapping.credit)
-  if (opts.mapping?.balance) form.append('balance_col', opts.mapping.balance)
-  if (opts.mapping?.date_format) form.append('date_format', opts.mapping.date_format)
-  if (opts.mapping?.activity) form.append('activity_col', opts.mapping.activity)
-  if (opts.mapping?.symbol) form.append('symbol_col', opts.mapping.symbol)
-  if (opts.mapping?.quantity) form.append('quantity_col', opts.mapping.quantity)
-  if (opts.mapping?.currency) form.append('currency_col', opts.mapping.currency)
-  if (opts.mapping?.currency_code) form.append('currency_code', opts.mapping.currency_code)
-  if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
-  if (opts.aiMapping) form.append('ai_mapping', 'true')
-  if (opts.aiActivity) form.append('ai_activity', 'true')
-  if (opts.aiMapping || opts.aiActivity) {
-    form.append('consent', 'true')
-    if (opts.configVersion) form.append('config_version', opts.configVersion)
-  }
-
-  try {
-    const res = await apiClient.post<ApiItem<ImportResult>>(
-      '/imports',
-      form,
-      // Let the browser set the multipart boundary; override the client's
-      // default application/json.
-      { params: { account_id: accountID }, headers: { 'Content-Type': 'multipart/form-data' } },
-    )
-    return res.data.data
-  } catch (err) {
-    const body = (err as {
-      response?: {
-        data?: {
-          code?: string
-          headers?: string[]
-          missing?: string[]
-          samples?: SampleRow[]
-          mapping?: Partial<ColumnMapping>
-          ai_status?: string
-          error?: string
-        }
-      }
-    })?.response?.data
-    if (body?.code === 'IMPORT_UNMAPPABLE') {
-      throw new ImportUnmappableError(
-        body.error ?? 'Could not detect columns',
-        body.headers ?? [],
-        body.missing ?? [],
-        body.samples ?? [],
-        body.mapping,
-        body.ai_status,
-      )
-    }
-    throw err
   }
 }

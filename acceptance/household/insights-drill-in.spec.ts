@@ -3,6 +3,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
+import { importCSV } from '../fixtures/importFile.mjs'
 
 // Journey for the household Insights asset-class drill-in (#374 / #492): the
 // "By asset class" disclosure under the household net-worth band must show only
@@ -32,12 +33,12 @@ test.describe('household insights asset-class drill-in', () => {
 
     const shared = await createAccount(cookie, 'Shared Checking')
     const priv = await createAccount(cookie, 'Private Stash')
-    await importCSV(cookie, shared, [
+    await importCSV(cookie, shared, 'drill.csv', [
       'Date,Description,Amount',
       `${isoMonth(-2, 10)},Drill Payroll,1000.00`,
       `${isoMonth(-1, 12)},Drill Grocer,-200.00`,
-    ])
-    await importCSV(cookie, priv, ['Date,Description,Amount', `${isoMonth(-1, 5)},Drill Secret Deposit,777.00`])
+    ].join('\n'))
+    await importCSV(cookie, priv, 'drill.csv', ['Date,Description,Amount', `${isoMonth(-1, 5)},Drill Secret Deposit,777.00`].join('\n'))
     await apiPut(cookie, `/accounts/${shared}/shares`, { household_id: householdID, visibility: 'balance_and_txns' })
 
     await signIn(page, user.email, user.password)
@@ -64,16 +65,6 @@ async function createAccount(cookie: string, name: string): Promise<number> {
   })
   if (!res.ok) throw new Error(`account ${res.status} ${await res.text()}`)
   return (await res.json()).data.id
-}
-
-async function importCSV(cookie: string, accountID: number, lines: string[]) {
-  const form = new FormData()
-  form.append('file', new Blob([lines.join('\n')], { type: 'text/csv' }), 'drill.csv')
-  form.append('commit', 'true')
-  const res = await fetch(`${acceptanceAPIURL()}/imports?account_id=${accountID}`, {
-    method: 'POST', headers: { cookie }, body: form,
-  })
-  if (!res.ok) throw new Error(`import ${res.status} ${await res.text()}`)
 }
 
 async function apiPut(cookie: string, path: string, body: unknown) {

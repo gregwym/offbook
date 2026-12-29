@@ -296,45 +296,6 @@ func TestCommitJob_FailureAfterInsertRollsBack(t *testing.T) {
 	}
 }
 
-// TestImportDocument_FailureAfterInsertLeavesNothing: the direct (deterministic)
-// commit path is all-or-nothing too (#651) — a failure after the rows insert
-// leaves no rows and no orphan "processing"/"failed" job, and a re-upload then
-// imports every row instead of reporting them all as duplicates.
-func TestImportDocument_FailureAfterInsertLeavesNothing(t *testing.T) {
-	svc, userID, accountID, g := newAtomicImportSvc(t)
-	ctx := context.Background()
-	doc := ingestion.Document{Filename: "may.csv", MIME: "text/csv", Data: []byte("may")}
-
-	bad := &ingestion.Extraction{Source: "csv", Rows: importRows(), Positions: []ingestion.ParsedPosition{rejectedPosition()}}
-	if _, err := svc.ImportDocument(ctx, userID, accountID, doc, bad, true); err == nil {
-		t.Fatal("import with a rejected position succeeded")
-	}
-	if got := liveTxnCount(t, g, accountID); got != 0 {
-		t.Errorf("live rows after failed import = %d, want 0 (torn import)", got)
-	}
-	if got := positionCount(t, g, accountID); got != 0 {
-		t.Errorf("non-zero positions after failed import = %d, want 0", got)
-	}
-	var jobs int64
-	if err := g.Model(&model.IngestionJob{}).Where("account_id = ?", accountID).Count(&jobs).Error; err != nil {
-		t.Fatalf("count jobs: %v", err)
-	}
-	if jobs != 0 {
-		t.Errorf("import jobs after failed import = %d, want 0 (orphan audit row)", jobs)
-	}
-
-	res, err := svc.ImportDocument(ctx, userID, accountID, doc, &ingestion.Extraction{Source: "csv", Rows: importRows()}, true)
-	if err != nil {
-		t.Fatalf("retry ImportDocument: %v", err)
-	}
-	if res.InsertedCount != 3 || res.DuplicateCount != 0 {
-		t.Errorf("retry inserted=%d duplicates=%d, want 3/0", res.InsertedCount, res.DuplicateCount)
-	}
-	if got := liveTxnCount(t, g, accountID); got != 3 {
-		t.Errorf("live rows after retry = %d, want 3", got)
-	}
-}
-
 func mustJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)

@@ -116,7 +116,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       await expect(disclosure).toContainText('If needed, Preview sends the headers and every redacted line of this file to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
       await expect(disclosure).not.toContainText(/first 2 data rows/i)
-      await expect(dialog.getByRole('button', { name: 'Map columns locally' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Preview without AI' })).toBeVisible()
       await expectNoOverflow(page)
       expect((await mockStats()).count).toBe(0)
 

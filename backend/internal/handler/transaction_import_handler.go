@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -24,9 +23,9 @@ import (
 func (h *TransactionHandler) registerImports(g *gin.RouterGroup) {
 	g.GET("/imports", h.ImportHistory)
 	g.POST("/imports", h.Import)
-	// Reading a PDF or a photo sends it to the AI once. Committing does not (ADR 0019).
-	g.POST("/imports/extract", h.ImportExtract)
 	g.GET("/imports/:id", h.ImportJob)
+	g.POST("/imports/:id/read", h.ImportRead)
+	// Reading can ask AI. Committing never does (ADR 0019).
 	g.POST("/imports/:id/commit", h.ImportCommit)
 	g.POST("/imports/:id/discard", h.ImportDiscard)
 	g.POST("/imports/:id/undo", h.ImportUndo)
@@ -41,198 +40,6 @@ func importAccount(c *gin.Context) (int64, bool) {
 		return 0, false
 	}
 	return id, true
-}
-
-// Import ingests a CSV statement into the account. Multipart form fields:
-//
-//	file            — the statement file (required); CSV today, PDF/photo later
-//	commit          — "true" writes new rows; otherwise (default) preview only
-//	date_col        — optional header-name override for the date column (CSV)
-//	amount_col      — optional header-name override for the amount column (CSV)
-//	description_col — optional header-name override for the description (CSV)
-//	debit_col       — optional money-out column, with credit_col: split-column
-//	credit_col        statements instead of one signed amount (CSV, #542)
-//	balance_col     — optional column with the balance after each line (CSV)
-//	currency_col    — optional column with the currency code of the money (CSV)
-//	currency_code   — the currency of all the money, if no column has it (CSV)
-//	flip_sign       — "true" negates every amount, for exports that list
-//	                  purchases as positive (CSV, #542)
-//
-// The registry selects an extractor by the upload's MIME type (CSV-only in
-// phase 1). Omitted *_col fields are auto-detected from common header aliases.
-// A file that lists holdings instead is recognized when no column is named.
-// The response is an ImportResult: per-row new/duplicate/error classification
-// plus totals. A preview run writes nothing.
-func (h *TransactionHandler) Import(c *gin.Context) {
-	id, ok := importAccount(c)
-	if !ok {
-		return
-	}
-	fileHeader, err := c.FormFile("file")
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	f, err := fileHeader.Open()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot read uploaded file", "code": "INVALID_REQUEST"})
-		return
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot read uploaded file", "code": "INVALID_REQUEST"})
-		return
-	}
-
-	var review service.ImportReview
-	if raw := c.PostForm("review"); raw != "" && json.Unmarshal([]byte(raw), &review) != nil {
-		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
-		return
-	}
-	review.Activities = normalizeReviewActivities(review.Activities)
-	var rowCategories map[string]int64
-	if raw := c.PostForm("row_categories"); raw != "" && json.Unmarshal([]byte(raw), &rowCategories) != nil {
-		c.JSON(400, gin.H{"error": "Invalid row categories", "code": "INVALID_REQUEST"})
-		return
-	}
-	mapping := ingestion.ColumnMapping{
-		Date:        c.PostForm("date_col"),
-		Amount:      c.PostForm("amount_col"),
-		Debit:       c.PostForm("debit_col"),
-		Credit:      c.PostForm("credit_col"),
-		Description: c.PostForm("description_col"),
-		Balance:     c.PostForm("balance_col"),
-		FlipSign:    c.PostForm("flip_sign") == "true",
-		DateFormat:  c.PostForm("date_format"),
-		Activity:    c.PostForm("activity_col"),
-		Symbol:      c.PostForm("symbol_col"),
-		Quantity:    c.PostForm("quantity_col"),
-
-		Currency:     c.PostForm("currency_col"),
-		CurrencyCode: c.PostForm("currency_code"),
-	}
-	doc := ingestion.Document{
-		Filename:      fileHeader.Filename,
-		MIME:          fileHeader.Header.Get("Content-Type"),
-		Data:          data,
-		CSVMapping:    mapping,
-		CSVActivities: review.Activities,
-	}
-	commit := c.PostForm("commit") == "true"
-	ext, err := h.registry.For(doc.MIME).Extract(c.Request.Context(), doc)
-	columnHelp := !commit && c.PostForm("ai_mapping") == "true" && !mapping.HasColumns()
-	uid := auth.MustUserID(c.Request.Context())
-	if err != nil {
-		// Only the first preview click with explicit consent asks for column
-		// help; a commit or a request that already names columns never calls AI.
-		var unmappable *ingestion.UnmappableError
-		if errors.As(err, &unmappable) && columnHelp {
-			if c.PostForm("consent") != "true" {
-				message := "consent is required: column help sends the column headings and a few redacted data rows to the selected AI connection"
-				if c.PostForm("ai_activity") == "true" {
-					message = "consent is required: help sends the column headings and the redacted transaction details of every line to the selected AI connection"
-				}
-				c.JSON(http.StatusBadRequest, gin.H{
-					"error": message,
-					"code":  "IMPORT_CONSENT_REQUIRED",
-				})
-				return
-			}
-			mapped, mapErr := h.mapCSVWithAI(c, uid, id, doc, unmappable)
-			if mapErr != nil {
-				var still *ingestion.UnmappableError
-				if !errors.As(mapErr, &still) {
-					h.writeImportError(c, mapErr)
-					return
-				}
-			}
-			ext, err = mapped, mapErr
-		}
-		if err != nil {
-			h.writeImportParseError(c, err)
-			return
-		}
-	} else {
-		unclear, err := h.moneyInOtherCurrency(c.Request.Context(), uid, id, ext)
-		if err == nil && columnHelp && c.PostForm("consent") == "true" && (unclear || ext.Mapping.LacksTradeColumn()) {
-			ext, err = h.completeCSVMapping(c, uid, id, doc, ext)
-		}
-		if err != nil {
-			h.writeImportError(c, err)
-			return
-		}
-	}
-	// No answer says which currency the money is in, so the owner does.
-	if unclear, err := h.moneyInOtherCurrency(c.Request.Context(), uid, id, ext); err != nil {
-		h.writeImportError(c, err)
-		return
-	} else if unclear {
-		mapping := ext.Mapping
-		h.writeImportParseError(c, &ingestion.UnmappableError{Missing: []string{ingestion.FieldCurrency}, Headers: ext.Headers, Samples: ext.Samples, Suggestion: &mapping})
-		return
-	}
-	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), uid, id, doc, ext, commit, rowCategories)
-	if err != nil {
-		h.writeImportError(c, err)
-		return
-	}
-	// The expanded consent also covers reading the whole file when the preview
-	// leaves a question that its words can answer. Old clients never send
-	// ai_activity, so their column-help scope stays a few rows. A commit
-	// never calls AI.
-	var acceptedActivities map[int]string
-	if !commit && c.PostForm("ai_activity") == "true" {
-		account, err := h.svc.ImportAccount(c.Request.Context(), uid, id)
-		if err != nil {
-			h.writeImportError(c, err)
-			return
-		}
-		needed, alike := csvUnresolvedLines(ext, model.IsPortfolioAccountType(account.AccountType))
-		if len(needed) > 0 || readsBetterWithAI(res) {
-			if c.PostForm("consent") != "true" {
-				c.JSON(http.StatusBadRequest, gin.H{
-					"error": "consent is required: help with a file sends the column headings and the redacted transaction details of every line to the selected AI connection",
-					"code":  "IMPORT_CONSENT_REQUIRED",
-				})
-				return
-			}
-			reading, err := h.readCSVWithAI(c, uid, id, doc, ext, needed, res)
-			if err != nil {
-				h.writeImportError(c, err)
-				return
-			}
-			if reading != nil {
-				for first, lines := range alike {
-					if activity, ok := reading.Activities[first]; ok {
-						for _, line := range lines {
-							reading.Activities[line] = activity
-							needed = append(needed, line)
-						}
-					}
-				}
-				chosen, parsed, accepted := applyCSVActivityDecisions(doc.Data, ext.Mapping, review.Activities, reading.Activities, needed)
-				if parsed != nil {
-					ext = parsed.Extraction()
-					review.Activities = chosen
-					acceptedActivities = accepted
-				}
-				if res, err = h.svc.Reviewing(review).PreviewSymbols(c.Request.Context(), uid, id, doc, ext, rowCategories, reading.Kinds, reading.Same); err != nil {
-					h.writeImportError(c, err)
-					return
-				}
-				if reading.Partial {
-					res.AIFailed = "part"
-				}
-			}
-		}
-	}
-	for i := range res.Rows {
-		if _, ok := acceptedActivities[res.Rows[i].Line]; ok && res.Rows[i].Status != service.ImportError && res.Rows[i].Status != service.ImportReport {
-			res.Rows[i].ActivityFromAI = true
-		}
-	}
-	c.JSON(http.StatusOK, gin.H{"data": res})
 }
 
 // ImportHistory lists an account's committed imports, newest first, and next to
@@ -311,144 +118,194 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 
 const aiNotConnected = "No AI is connected to read statements. Connect one in Settings first, or import a CSV file."
 
-// ImportExtract has the AI read an uploaded statement and stages its preview
-// for review. AI egress is the single outbound event and requires explicit
-// consent. Multipart fields:
+// Import takes a statement of any kind, a CSV, a PDF or a photo, and has it read in
+// the background as a job. Multipart fields:
 //
-//	file    — the statement (required)
-//	consent — must be "true"; the upload is sent to the user's AI provider
-//	allow_duplicate — "true" to extract a document already imported into this account
+//	file            — the statement (required)
+//	consent         — "true" allows sending what the notice next to the button
+//	                  names to the selected AI. Only a CSV is read without it.
+//	config_version  — the AI settings that the owner saw with that notice
+//	allow_duplicate — "true" to read a file that is in this account already
 //
-// Returns an ImportResult preview with a job_id; the client reviews, then POSTs
-// to the commit endpoint. Writes no transactions.
-func (h *TransactionHandler) ImportExtract(c *gin.Context) {
+// It writes no transactions. The client polls the job, reviews its preview and
+// then posts to the commit endpoint.
+func (h *TransactionHandler) Import(c *gin.Context) {
 	id, ok := importAccount(c)
 	if !ok {
 		return
 	}
-	// Whole multipart request cap before parsing forms (#960). Nginx applies
-	// the same 16 MiB ceiling to exactly this upload path.
-	if c.Request.ContentLength > service.MaxStatementUploadBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
+	doc, ok := uploadedStatement(c)
+	if !ok {
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxStatementUploadBytes)
-	// Parse the multipart envelope under the same whole-request cap before
-	// reading any field, so an oversized upload has one uniform 413 path.
-	if perr := c.Request.ParseMultipartForm(service.MaxStatementUploadBytes); perr != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(perr, &maxErr) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
-			return
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	if c.Request.MultipartForm != nil {
-		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
-	}
-	fileHeader, err := c.FormFile("file")
-	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
-			return
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	f, err := fileHeader.Open()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot read uploaded file", "code": "INVALID_REQUEST"})
-		return
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot read uploaded file", "code": "INVALID_REQUEST"})
-		return
-	}
-	if len(data) > service.MaxStatementUploadBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
-		return
-	}
-
+	// A type that cannot be read is refused when the job starts.
+	kind, _ := ingestion.StatementKind(doc)
 	userID := auth.MustUserID(c.Request.Context())
-	now := time.Now()
-	doc := ingestion.Document{
-		Filename: fileHeader.Filename,
-		MIME:     ingestion.MediaType(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
-		Data:     data,
-	}
-	if h.globalAI == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": aiNotConnected, "code": "AI_IMPORT_UNAVAILABLE"})
+	version := strings.TrimSpace(c.PostForm("config_version"))
+	target, ok := h.importTarget(c, userID, kind, c.PostForm("consent") == "true", version)
+	if !ok {
 		return
 	}
-	// Consent gate: the document leaves the app for the selected global target.
-	if c.PostForm("consent") != "true" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "consent is required: extracting sends this document to the selected AI connection",
-			"code":  "IMPORT_CONSENT_REQUIRED",
-		})
-		return
-	}
-
-	submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
-	resolved, rerr := h.globalAI.ResolveVersion(c.Request.Context(), model.AIUseCaseStatementExtraction, submittedVersion)
-	if errors.Is(rerr, service.ErrAISettingsChanged) {
-		settings, gerr := h.globalAI.Get(c.Request.Context(), userID)
-		if gerr != nil {
-			h.writeImportError(c, gerr)
-			return
-		}
-		c.JSON(http.StatusConflict, gin.H{
-			"error": "The AI settings changed before sending. Nothing was sent; review the new destination and click Send & preview again.",
-			"code":  "AI_TARGET_CHANGED",
-			"data":  settings,
-		})
-		return
-	}
-	if rerr != nil {
-		h.writeImportError(c, rerr)
-		return
-	}
-	if resolved == nil {
-		c.JSON(http.StatusConflict, gin.H{
-			"error": aiNotConnected,
-			"code":  "AI_IMPORT_UNAVAILABLE",
-		})
-		return
-	}
-	if resolved.Provider == "ollama" {
-		// Check the selected model's advertised capabilities before creating
-		// or dispatching a job. Unsupported image input is blocked entirely;
-		// no other provider or model is tried.
-		probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-		ok, perr := ai.Connection{Protocol: resolved.Provider, Endpoint: resolved.Endpoint}.ReadsImages(probeCtx, resolved.Model)
-		cancel()
-		if perr != nil || !ok {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"error": "The selected Ollama model does not advertise image input, so it cannot read statements or photos. Nothing was sent to the model; ask an administrator to choose an image-capable model.",
-				"code":  "AI_MODEL_UNSUPPORTED",
-			})
-			return
-		}
-	}
-	job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, submittedVersion, c.PostForm("allow_duplicate") == "true")
-	if serr != nil {
-		h.writeImportError(c, serr)
+	connection, consentedAt := consentTo(target)
+	job, created, err := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, connection, doc, consentedAt, version, c.PostForm("allow_duplicate") == "true")
+	if err != nil {
+		h.writeImportError(c, err)
 		return
 	}
 	// Only the request that created the job may launch execution. A
 	// resumed, duplicate or conflicting request just returns the same job.
 	if created && job.Status == "processing" {
-		go h.runStatementExtraction(resolved, userID, id, job.ID, doc)
+		go h.runImport(target, userID, id, job.ID, doc)
 	}
 	c.JSON(http.StatusAccepted, gin.H{"data": job})
 }
 
-// ImportCommit applies the rows staged by a prior ImportExtract call. No second
-// extractor egress — the staged rows are re-validated, deduped, and inserted.
+// ImportRead reads a CSV that waits for its owner once more: with the columns that
+// the owner chose, with AI, or both.
+func (h *TransactionHandler) ImportRead(c *gin.Context) {
+	jobID, ok := parseID(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Columns       *ingestion.ColumnMapping `json:"columns"`
+		Consent       bool                     `json:"consent"`
+		ConfigVersion string                   `json:"config_version"`
+	}
+	if c.ShouldBindJSON(&in) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid columns", "code": "INVALID_REQUEST"})
+		return
+	}
+	userID := auth.MustUserID(c.Request.Context())
+	target, ok := h.importTarget(c, userID, "csv", in.Consent, in.ConfigVersion)
+	if !ok {
+		return
+	}
+	connection, consentedAt := consentTo(target)
+	job, doc, err := h.svc.ReadCSVAgain(c.Request.Context(), userID, jobID, connection, in.Columns, consentedAt, in.ConfigVersion)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	go h.runImport(target, userID, job.AccountID, jobID, doc)
+	c.JSON(http.StatusAccepted, gin.H{"data": job})
+}
+
+func consentTo(target *service.ResolvedProvider) (connection int64, at *time.Time) {
+	if target == nil {
+		return 0, nil
+	}
+	return target.ConnectionID, new(time.Now())
+}
+
+// uploadedStatement reads the file of an upload. The whole request has one limit
+// (#960), and nginx applies the same to this path.
+func uploadedStatement(c *gin.Context) (doc ingestion.Document, ok bool) {
+	refuse := func(err error) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) || errors.Is(err, service.ErrImportFileTooLarge) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required", "code": "INVALID_REQUEST"})
+	}
+	if c.Request.ContentLength > service.MaxStatementUploadBytes {
+		refuse(service.ErrImportFileTooLarge)
+		return doc, false
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxStatementUploadBytes)
+	if err := c.Request.ParseMultipartForm(service.MaxStatementUploadBytes); err != nil {
+		refuse(err)
+		return doc, false
+	}
+	defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
+	header, err := c.FormFile("file")
+	if err != nil {
+		refuse(err)
+		return doc, false
+	}
+	f, err := header.Open()
+	if err != nil {
+		refuse(err)
+		return doc, false
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		refuse(err)
+		return doc, false
+	}
+	return ingestion.Document{
+		Filename: header.Filename, MIME: ingestion.MediaType(header.Header.Get("Content-Type"), header.Filename),
+		Data: data, ChosenAt: time.Now(),
+	}, true
+}
+
+// importTarget is the AI that may read a file: the one that the owner saw and
+// allowed. It is nil for a CSV that is read without AI. When the file cannot be
+// read that way, it answers the request and ok is false.
+func (h *TransactionHandler) importTarget(c *gin.Context, userID int64, kind string, consent bool, version string) (target *service.ResolvedProvider, ok bool) {
+	optional := kind == "csv"
+	if optional && (!consent || h.globalAI == nil) {
+		return nil, true
+	}
+	if h.globalAI == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": aiNotConnected, "code": "AI_IMPORT_UNAVAILABLE"})
+		return nil, false
+	}
+	if !consent {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "consent is required: reading sends this document to the selected AI connection",
+			"code":  "IMPORT_CONSENT_REQUIRED",
+		})
+		return nil, false
+	}
+	ctx := c.Request.Context()
+	target, err := h.globalAI.ResolveVersion(ctx, model.AIUseCaseStatementExtraction, version)
+	if errors.Is(err, service.ErrAISettingsChanged) {
+		settings, err := h.globalAI.Get(ctx, userID)
+		if err != nil {
+			h.writeImportError(c, err)
+			return nil, false
+		}
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "The AI settings changed before sending. Nothing was sent; review the new destination and try again.",
+			"code":  "AI_TARGET_CHANGED",
+			"data":  settings,
+		})
+		return nil, false
+	}
+	if err != nil {
+		h.writeImportError(c, err)
+		return nil, false
+	}
+	if optional {
+		return target, true
+	}
+	if target == nil {
+		c.JSON(http.StatusConflict, gin.H{"error": aiNotConnected, "code": "AI_IMPORT_UNAVAILABLE"})
+		return nil, false
+	}
+	if target.Provider == "ollama" {
+		// Check the selected model's advertised capabilities before creating
+		// or dispatching a job. Unsupported image input is blocked entirely;
+		// no other provider or model is tried.
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		reads, err := ai.Connection{Protocol: target.Provider, Endpoint: target.Endpoint}.ReadsImages(probeCtx, target.Model)
+		cancel()
+		if err != nil || !reads {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"error": "The selected Ollama model does not advertise image input, so it cannot read statements or photos. Nothing was sent to the model; ask an administrator to choose an image-capable model.",
+				"code":  "AI_MODEL_UNSUPPORTED",
+			})
+			return nil, false
+		}
+	}
+	return target, true
+}
+
+// ImportCommit applies what a job has staged. No second extractor egress: the
+// staged rows are re-validated, deduped, and inserted.
 func (h *TransactionHandler) ImportCommit(c *gin.Context) {
 	jobID, ok := parseID(c)
 	if !ok {
@@ -462,6 +319,7 @@ func (h *TransactionHandler) ImportCommit(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
 		return
 	}
+	payload.Activities = normalizeReviewActivities(payload.Activities)
 	res, err := h.svc.Reviewing(payload.ImportReview).CommitJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID, payload.RowCategories)
 	if err != nil {
 		h.writeImportError(c, err)
@@ -523,33 +381,26 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 	}
 }
 
-// writeImportParseError maps ingestion parse failures to 400s with a machine
-// code the UI can branch on (e.g. IMPORT_UNMAPPABLE → show column pickers).
-func (h *TransactionHandler) writeImportParseError(c *gin.Context, err error) {
-	var unmappable *ingestion.UnmappableError
-	switch {
-	case errors.As(err, &unmappable):
-		body := gin.H{
-			"error":   unmappable.Error(),
-			"code":    "IMPORT_UNMAPPABLE",
-			"headers": unmappable.Headers,
-			"missing": unmappable.Missing,
-			"samples": unmappable.Samples,
-		}
-		if unmappable.Suggestion != nil {
-			body["mapping"] = unmappable.Suggestion
-		}
-		if unmappable.AIStatus != "" {
-			body["ai_status"] = unmappable.AIStatus
-		}
-		c.JSON(http.StatusBadRequest, body)
-	case errors.Is(err, ingestion.ErrEmptyFile), errors.Is(err, ingestion.ErrNoDataRows):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_EMPTY"})
-	case errors.Is(err, ingestion.ErrSeveralAccounts):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_SEVERAL_ACCOUNTS"})
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_PARSE_ERROR"})
+// normalizeReviewActivities keeps only supported activity choices keyed by a
+// source line. The choice never carries an amount or quantity; those still
+// come from the uploaded file.
+func normalizeReviewActivities(in map[int]string) map[int]string {
+	if len(in) == 0 {
+		return nil
 	}
+	out := make(map[int]string, len(in))
+	for line, raw := range in {
+		if line <= 0 {
+			continue
+		}
+		if activity := ingestion.NormalizeActivityChoice(raw); activity != "" {
+			out[line] = activity
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func (h *TransactionHandler) Evidence(c *gin.Context) {
