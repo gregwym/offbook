@@ -199,8 +199,9 @@ func TestReadCSVFile_SendsWholeLinesRedacted(t *testing.T) {
 	}
 }
 
-// Reading a file needs no long thought, so the model answers at once unless the
-// owner chose how much it thinks. A model without that setting is asked plainly.
+// Reading a file needs no long thought, so the model answers at once, whatever
+// depth the owner chose for reading documents. A model that cannot turn thinking
+// off is asked at that depth.
 func TestReadCSVFile_AnswersDirectly(t *testing.T) {
 	for _, tc := range []struct {
 		name, chosen string
@@ -209,7 +210,8 @@ func TestReadCSVFile_AnswersDirectly(t *testing.T) {
 	}{
 		{"default", "", false, []string{"none"}},
 		{"model without the setting", "", true, []string{"none", ""}},
-		{"chosen", "high", false, []string{"high"}},
+		{"chosen", "high", false, []string{"none"}},
+		{"chosen, and the model cannot turn it off", "high", true, []string{"none", "high"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var efforts []string
@@ -219,7 +221,7 @@ func TestReadCSVFile_AnswersDirectly(t *testing.T) {
 				}
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				efforts = append(efforts, body.Effort)
-				if tc.refuses && body.Effort != "" {
+				if tc.refuses && body.Effort == "none" {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}

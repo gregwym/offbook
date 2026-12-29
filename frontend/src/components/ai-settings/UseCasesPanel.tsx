@@ -157,6 +157,7 @@ function UseCaseDrawer({ uc, connections, catalogs, run, loadModels, onClose }: 
                   {options.map((o) => <option key={o} value={o}>{effortLabel(o)}</option>)}
                 </select>
               </Field>
+              {uc.key === 'statement_extraction' && <p className="text-xs text-sub">For PDFs and photos. CSV files are read without reasoning, because it takes up the whole reply.</p>}
               {dropped && <p role="status" className="text-xs text-warn">This model does not accept {effortLabel(dropped)}, so it now uses the model default.</p>}
               {uc.key === 'categorization' && !uc.enabled && (
                 <p className="note note-warn">Turning this on categorizes new transactions automatically for everyone from now on. Earlier ones stay as they are.</p>

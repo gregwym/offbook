@@ -50,18 +50,17 @@ type question struct {
 	system, user string
 	// format constrains Ollama's output; the others follow the prompt.
 	format map[string]any
-	// direct asks for the answer without thinking first, unless the owner chose
-	// a depth. A model that thinks about every line of a table can use up the
-	// whole reply before it answers.
+	// direct asks for the answer without thinking first. A model that thinks
+	// about every line of a table uses up the whole reply before it answers, and
+	// more so at the depth that the owner chose for reading documents.
 	direct bool
 }
 
 // complete sends one question to the configured model and returns its text.
-// Every failure is a service.AnalysisFailure. A thinking depth that the owner
-// chose is always sent. Otherwise the model keeps its own default, except for a
-// direct question.
+// Every failure is a service.AnalysisFailure. The thinking depth is the one that
+// the owner chose, or else the model's own, except for a direct question.
 func (c *PatternCategorizer) complete(ctx context.Context, q question) (string, error) {
-	if !q.direct || c.effort != "" {
+	if !q.direct {
 		return c.send(ctx, q, c.effort)
 	}
 	off := categorization.EffortNone
@@ -70,7 +69,7 @@ func (c *PatternCategorizer) complete(ctx context.Context, q question) (string, 
 	}
 	text, err := c.send(ctx, q, off)
 	if errors.Is(err, service.AnalysisRejected) {
-		return c.send(ctx, q, "") // not every model lets thinking be turned off
+		return c.send(ctx, q, c.effort) // not every model lets thinking be turned off
 	}
 	return text, err
 }

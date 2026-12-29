@@ -236,7 +236,7 @@ describe('CSV column mapping with AI help and sample rows (#1175)', () => {
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: 'Net Cash' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash', activity_col: 'Action' })
+    expect(seen[1]).toMatchObject({ date_col: 'Trade Dt', date_format: 'MM/DD/YYYY', amount_col: 'Net Cash', activity_col: 'Action', ai_activity: 'true' })
     expect(seen[1].ai_mapping).toBeUndefined()
     expect(await screen.findByText('2 new')).toBeInTheDocument()
   })
