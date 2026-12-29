@@ -181,8 +181,10 @@ func (r csvImport) lines(ctx context.Context, reader *ai.CSVReader, src *ingesti
 	if err != nil {
 		return false, err
 	}
-	needed, alike := csvUnresolvedLines(ext, model.IsPortfolioAccountType(account.AccountType))
+	portfolio := model.IsPortfolioAccountType(account.AccountType)
+	needed, alike := csvUnresolvedLines(ext, portfolio)
 	file := csvFileInput(ext, needed)
+	file.Unsigned, file.Portfolio = ext.Mapping.Unsigned, portfolio
 	if len(file.Rows) == 0 || len(needed) == 0 && !readsBetterWithAI(preview) {
 		return false, nil
 	}

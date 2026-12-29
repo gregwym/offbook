@@ -328,3 +328,22 @@ func csvReader(t *testing.T, url, effort string, doc ingestion.Document) *CSVRea
 	}
 	return r
 }
+
+// Only a file that prints its money without a sign asks for the way it went, and
+// only at a bank does a deposit cover a salary. Any other file gets the same
+// request as before.
+func TestCSVFile_SystemPrompt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file CSVFile
+		want string
+	}{
+		"signs":                   {CSVFile{}, csvFileSystemPrompt},
+		"signs, investments":      {CSVFile{Portfolio: true}, csvFileSystemPrompt},
+		"no signs":                {CSVFile{Unsigned: true}, csvFileSystemPrompt + csvUnsignedPrompt + csvUnsignedBankPrompt},
+		"no signs in investments": {CSVFile{Unsigned: true, Portfolio: true}, csvFileSystemPrompt + csvUnsignedPrompt},
+	} {
+		if got := tc.file.systemPrompt(); got != tc.want {
+			t.Errorf("%s: prompt = %q", name, got[len(csvFileSystemPrompt):])
+		}
+	}
+}
