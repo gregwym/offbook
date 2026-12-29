@@ -61,6 +61,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [preview, setPreview] = useState<ImportResult | null>(initialJob?.preview ?? null)
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
+  // What AI chose, by line. review.activities also holds the owner's choices.
+  const [aiActivities, setAIActivities] = useState<Record<number, string>>({})
   const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
   const [categories, setCategories] = useState<PickerCategory[]>([])
   const [categoriesFailed, setCategoriesFailed] = useState(false)
@@ -155,6 +157,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       delete rest.activities
       return rest
     })
+    setAIActivities({})
     if (preview && mode === 'csv') setPreview(null)
     if (busy === 'preview') setBusy(false)
   }
@@ -164,6 +167,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setJob(nextJob)
     setPreview(nextPreview)
     setReview({})
+    setAIActivities({})
     setRowCategories({})
   }
   const clearMessages = () => {
@@ -252,7 +256,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       show(null, result)
       const nextReview: ImportReview = {}
       if (carried?.asset_kinds) nextReview.asset_kinds = carried.asset_kinds
-      const activities = { ...(carried?.activities ?? {}), ...activitiesFromResult(result) }
+      const chosenByAI = activitiesFromResult(result)
+      setAIActivities({ ...(carried ? aiActivities : {}), ...chosenByAI })
+      const activities = { ...(carried?.activities ?? {}), ...chosenByAI }
       if (Object.keys(activities).length) nextReview.activities = activities
       if (Object.keys(nextReview).length) setReview(nextReview)
       setSamples(result.samples ?? [])
@@ -662,7 +668,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             originalURL={original.url}
             categories={categories}
             rowCategories={rowCategories}
-            activityReview={review.activities}
+            aiActivities={aiActivities}
             disabled={working}
             onCardCategoryChange={chooseRowCategory}
             onActivityChange={chooseActivity}

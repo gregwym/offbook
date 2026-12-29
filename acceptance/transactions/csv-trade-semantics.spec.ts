@@ -55,10 +55,10 @@ async function releaseAI(lock: pg.Client, suite: string) {
     await client.query('DELETE FROM ai_use_cases')
     await client.query('DELETE FROM ai_connections')
   }).catch(() => undefined)
+  await resetMock().catch(() => undefined)
   await lock.query('SELECT pg_advisory_unlock(960960)').catch(() => undefined)
   await lock.end().catch(() => undefined)
   await deleteThrowawayUsers(suite).catch(() => undefined)
-  await resetMock().catch(() => undefined)
 }
 
 test.describe('CSV trade semantics and inline activity choice', () => {
@@ -95,7 +95,7 @@ test.describe('CSV trade semantics and inline activity choice', () => {
         '',
         'Activity/Trade Date,Transaction Date,Settlement Date,Activity Type,Description,Symbol,Cusip,Quantity #,Price $,Amount $,Commission,Category,Note',
         `11/23/2026,11/23/2026,11/24/2026,Dividend,Example Growth ETF DIVIDEND REINVESTMENT,${symbol},--,0.375,80.01,-30.00,0.0,--,--`,
-        `11/23/2026,11/23/2026,11/23/2026,Dividend,Example Growth ETF DIVIDEND,${symbol},--,,,30.08,0.0,--,--`,
+        `11/23/2026,11/23/2026,11/23/2026,Dividend,Example Growth ETF,${symbol},--,,,30.08,0.0,--,--`,
         '11/24/2026,11/24/2026,--,--,Example fund renamed,--,--,--,--,--,--,--,--',
         '',
         '"Prices may be delayed, see the terms."',
@@ -127,8 +127,12 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       const buyRow = dialog.locator('tbody tr').filter({ hasText: 'DIVIDEND REINVESTMENT' })
       await expect(buyRow).toContainText(`0.375 ${symbol}`)
       await expect(buyRow).toContainText('-30 USD')
-      const dividendRow = dialog.locator('tbody tr').filter({ hasText: 'DIVIDEND (' })
+      await expect(buyRow).toContainText('Buy · read by AI · Change')
+      // The name does not say dividend. The file's own type does.
+      const dividendRow = dialog.locator('tbody tr').filter({ hasText: `Example Growth ETF (${symbol})` })
       await expect(dividendRow).toContainText('$30.08')
+      await expect(dividendRow).toContainText('Dividend · Change')
+      await expect(dividendRow).not.toContainText('AI')
       await expect(dialog.getByText('Money in $30.08 (1) · Money out $30.00 (1)')).toBeVisible()
       await expect(dialog.getByRole('region', { name: 'Asset type for new symbols' })).toHaveCount(0)
       const save = dialog.getByRole('button', { name: 'Import 2 new' })
@@ -137,9 +141,10 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       expect(afterPreview.count).toBe(2)
       expect(afterPreview.requests.map((r) => r.kind)).toEqual(['csv_mapping', 'csv_activity'])
       await expectNoOverflow(page)
-      await testInfo.attach(`${testInfo.project.name}-csv-semantics-preview`, {
-        body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
-      })
+      // A long amount must not push the table past the window's edge.
+      expect(await dialog.locator('table').evaluate((table) => table.getBoundingClientRect().right - table.parentElement!.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
+      await dividendRow.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: testInfo.outputPath('row-types.png') })
 
       await save.click()
       await expect(dialog.getByText('Imported 3 transactions.')).toBeVisible()
@@ -147,13 +152,15 @@ test.describe('CSV trade semantics and inline activity choice', () => {
       await expect(dialog.getByText('Line 8 · no date')).toHaveCount(0)
       await dialog.getByRole('button', { name: 'Done' }).click()
       await expect(dialog).toBeHidden()
-      const entries = (await get(cookie, `/transactions?account_id=${accountID}&limit=50`)).data as Array<{ amount: string; asset_id: number }>
+      const entries = (await get(cookie, `/transactions?account_id=${accountID}&limit=50`)).data as Array<{ amount: string; asset_id: number; category_id: number | null }>
       expect(entries).toHaveLength(3)
       const assets = (await get(cookie, '/assets?kind=equity')).data as Array<{ id: number; symbol: string }>
       const securityID = assets.find((asset) => asset.symbol === symbol)?.id
       expect(securityID).toBeTruthy()
       const amounts = entries.map((entry) => `${entry.asset_id === securityID ? symbol : 'USD'} ${entry.amount}`).sort()
       expect(amounts).toEqual([`${symbol} 0.375`, 'USD -30', 'USD 30.08'].sort())
+      const categories = (await get(cookie, '/categories')).data as Array<{ id: number; slug: string }>
+      expect(entries.find((entry) => entry.amount === '30.08')?.category_id).toBe(categories.find((c) => c.slug === 'dividends')?.id)
       expect((await mockStats()).count).toBe(2)
     } finally {
       await releaseAI(lock, suite)

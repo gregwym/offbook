@@ -23,7 +23,7 @@ func NormalizeActivityChoice(value string) string {
 		return "buy"
 	case a == "sell" || a == "sale" || a == "sold":
 		return "sell"
-	case a == "dividend" || a == "cash dividend":
+	case a == "dividend" || a == "cash dividend" || a == "qualified dividend" || a == "non-qualified dividend":
 		return "dividend"
 	case a == "transfer" || strings.HasPrefix(a, "transfer in") || strings.HasPrefix(a, "transfer out"):
 		return "transfer"
@@ -56,6 +56,9 @@ func summaryDescription(description string) bool {
 	s := strings.ToLower(strings.TrimSpace(description))
 	return strings.HasSuffix(s, " balance") || s == "balance" || s == "total" || strings.HasPrefix(s, "total ") || s == "portfolio value" || s == "account value"
 }
+
+// Kind is which of ActivityChoices the row is, or "" when it says none of them.
+func (r ParsedRow) Kind() string { return NormalizeActivityChoice(r.Activity) }
 
 func (r ParsedRow) Report() bool {
 	switch r.Activity {

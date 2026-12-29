@@ -59,14 +59,12 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			filer.Rule(&l.tx).SetActions(&l.tx)
 			continue
 		}
-		var stated repository.BankCategory
-		if l.row.Activity == ingestion.ActivitySplit && l.row.Symbol != "" {
-			stated = splitCategory
-		}
-		filer.File(&l.tx, stated)
 		if model.IsLiabilityAccountType(a.AccountType) && l.row.Symbol == "" && l.row.Amount.IsPositive() {
+			filer.File(&l.tx, repository.BankCategory{})
 			credits[cardCreditRowKey(l.row)] = l
+			continue
 		}
+		filer.File(&l.tx, statedCategory(l.row))
 	}
 	for key, id := range choices {
 		l, ok := credits[key]
@@ -83,6 +81,20 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 		l.result.CardCredit.RowKey = key
 	}
 	return nil
+}
+
+// statedCategory is what a file says a line is, in the words an institution
+// uses for its own activity. Money that only moved stays without a category.
+func statedCategory(row ingestion.ParsedRow) repository.BankCategory {
+	switch kind := row.Kind(); kind {
+	case ingestion.ActivitySplit:
+		if row.Symbol != "" {
+			return splitCategory
+		}
+	case "dividend", "interest", "reward", "fee":
+		return repository.BankCategory{Product: "investment", Subtype: kind}
+	}
+	return repository.BankCategory{}
 }
 
 func (f *Filer) explainCredit(id *int64) *CardCreditInfo {

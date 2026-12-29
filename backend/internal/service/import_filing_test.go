@@ -178,6 +178,81 @@ func TestImportFiling_CreditsOnOtherAccounts(t *testing.T) {
 	}
 }
 
+// What a file says a line is files it the way a bank's own kind would, whatever
+// the line is called. The owner's rules and earlier choices still come first,
+// and money in on something owed still waits for the owner.
+func TestImportFiling_StatedActivity(t *testing.T) {
+	const csv = "Date,Description,Activity,Symbol,Quantity,Amount\n" +
+		"2026-05-15,Example Growth ETF,Dividend,XYZ,,41.17\n" +
+		"2026-05-15,Example Bond ETF,Cash Dividend,XYZ,,7.10\n" +
+		"2026-05-15,Cash sweep,Interest,,,3.20\n" +
+		"2026-05-15,Advisory,Fee,,,-9\n" +
+		"2026-05-15,Example Coin,Reward,ZZCOIN,0.5,\n" +
+		"2026-05-15,Example Growth ETF,Dividend,XYZ,,-1.17\n" +
+		"2026-05-15,Outgoing,Withdrawal,,,-50\n" +
+		"2026-05-15,Ruled ETF,Dividend,XYZ,,2\n" +
+		"2026-05-15,Chosen ETF,Dividend,,,4\n"
+	kinds := map[int]string{2: "dividend", 3: "dividend", 4: "interest", 5: "fee", 6: "reward", 7: "dividend", 8: "withdrawal", 9: "dividend", 10: "dividend"}
+	for account, want := range map[string]map[string]string{
+		"investment": {
+			"Example Growth ETF (XYZ) 41.17": "dividends", "Example Bond ETF (XYZ) 7.1": "dividends", "Cash sweep 3.2": "interest",
+			"Advisory -9": "fees-and-charges", "Example Coin 0.5": "rewards", "Example Growth ETF (XYZ) -1.17": "", "Outgoing -50": "",
+			"Ruled ETF (XYZ) 2": "groceries", "Chosen ETF 4": "shopping",
+		},
+		"credit_card": {
+			"Example Growth ETF (XYZ) 41.17": "", "Example Bond ETF (XYZ) 7.1": "", "Cash sweep 3.2": "",
+			"Advisory -9": "fees-and-charges", "Example Growth ETF (XYZ) -1.17": "", "Outgoing -50": "",
+			"Ruled ETF (XYZ) 2": "groceries", "Chosen ETF 4": "shopping",
+		},
+	} {
+		t.Run(account, func(t *testing.T) {
+			svc, uid, acct, g := newCardImportSvc(t, account)
+			t.Cleanup(func() { g.Unscoped().Where("symbol = ?", "ZZCOIN").Delete(&model.Asset{}) })
+			groceries, shopping := categorySlugID(t, g, "groceries"), categorySlugID(t, g, "shopping")
+			mkTxn(t, g, uid, acct, withDescription("Chosen ETF"), withManualCategory(shopping), func(tx *model.Transaction) { tx.Amount = decimal.NewFromInt(12) })
+			if err := g.Create(&model.CategorizationRule{UserID: uid, Pattern: "Ruled ETF", MatchType: "contains", CategoryID: &groceries, IsActive: true}).Error; err != nil {
+				t.Fatal(err)
+			}
+			body := csv
+			if account == "credit_card" {
+				body = strings.Replace(csv, "2026-05-15,Example Coin,Reward,ZZCOIN,0.5,\n", "", 1)
+			}
+			preview, err := svc.ImportDocument(t.Context(), uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if account == "investment" {
+				for line, kind := range kinds {
+					if got := rowCredit(t, preview, line); got.Activity != kind {
+						t.Errorf("line %d is %q in the preview, want %q", line, got.Activity, kind)
+					}
+				}
+			}
+			saved, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocument(t.Context(), uid, acct, csvDoc("stated.csv", body), mustExtract(t, body), true)
+			if err != nil || saved.InsertedCount != len(want) {
+				t.Fatalf("import = %+v, %v", saved, err)
+			}
+			var rows []model.Transaction
+			if err := g.Preload("Category").Where("account_id = ? AND import_job_id IS NOT NULL AND kind = ?", acct, model.KindFlow).Find(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, row := range rows {
+				slug := ""
+				if row.Category != nil {
+					slug = row.Category.Slug
+				}
+				got[*row.Description+" "+row.Amount.String()] = slug
+			}
+			for name, slug := range want {
+				if filed, ok := got[name]; !ok || filed != slug {
+					t.Errorf("%s is filed under %q (found %t), want %q", name, filed, ok, slug)
+				}
+			}
+		})
+	}
+}
+
 // A statement read in the background takes the same choices, and equal rows
 // stay apart.
 func TestImportFiling_StagedStatement(t *testing.T) {

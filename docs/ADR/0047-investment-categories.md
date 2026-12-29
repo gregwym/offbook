@@ -30,6 +30,8 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 **A stock split has its own category (2026-12-28).** A split adds units and a reverse split takes them away, and the holding is worth the same. As a transfer it would be a large deposit with an equal loss, and as a reward it would be income. Stock Splits, below Investments, is neither. A bank and a file that report a split both file it there, before any earlier choice of the owner for the same name. In the portfolio report it is an activity of its own, with units and no value ([ADR 0055](0055-portfolio-report.md)).
 
+**A file's own word files the line (2026-12-28).** A line that a file, or the AI that read it, calls a dividend, interest, a reward or a fee goes through `investmentCategory` like the same activity from an institution, even when its name says none of it. It takes the same place in the order, after the owner's rules and earlier choices. Money in on a card or loan still waits for the owner, and a deposit, withdrawal or transfer of money gets no category from its word. The preview shows the kind of each line, marks the ones AI read, and lets the owner change any of them in a CSV.
+
 ## Alternatives
 
 - *Leave trades without a category and hide them from Organize.* Then the owner cannot find or total them by category.
@@ -42,4 +44,4 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Migration 90 moves Dividends to Income, adds Interest and Rewards, and files the interest, dividends and rewards already in the book, except what the owner, a rule or a model decided. Migration 102 adds Stock Splits. It changes no entry.
 
-See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory` and `TestPortfolio_StockSplit`.
+See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports`, `TestInvestmentActivity`, `TestMigration000102_StockSplitsCategory`, `TestPortfolio_StockSplit` and `TestImportFiling_StatedActivity`.
