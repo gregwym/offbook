@@ -286,7 +286,7 @@ func TestImportCSVMapping_BrokerageAIThenCommitWithoutSecondCall(t *testing.T) {
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "Trade Dt", "date_format": "MM/DD/YYYY", "description": "Security Description",
 		"amount": "Net Cash", "debit": "", "credit": "", "activity": "Action", "symbol": "Symbol",
-		"quantity": "Quantity", "balance": "", "flip_sign": false,
+		"quantity": "Quantity", "balance": "",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()
@@ -303,15 +303,15 @@ func TestImportCSVMapping_BrokerageAIThenCommitWithoutSecondCall(t *testing.T) {
 	if provider.calls() != 1 {
 		t.Fatalf("provider calls after preview = %d, want 1", provider.calls())
 	}
-	// Only the headings and the first two data rows were sent, in one request:
-	// no preamble, no third row, no filename, account name or credential.
+	// Only the headings and a few data rows were sent, in one request: no
+	// preamble, filename, account name or credential.
 	sent := provider.allBodies()[0]
 	for _, want := range []string{"Trade Dt", "Buy Example, Inc.", "Sell Example", "-81.00", "43.00", "headers", "rows"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("request to provider is missing %q: %s", want, sent)
 		}
 	}
-	for _, unwanted := range []string{"Third Example", "Activity for period", "etrade-activity.csv", "stmt-account-", "synthetic-key", "secret-key"} {
+	for _, unwanted := range []string{"Activity for period", "etrade-activity.csv", "stmt-account-", "synthetic-key", "secret-key"} {
 		if strings.Contains(sent, unwanted) {
 			t.Errorf("request to provider leaked %q: %s", unwanted, sent)
 		}
@@ -323,8 +323,8 @@ func TestImportCSVMapping_BrokerageAIThenCommitWithoutSecondCall(t *testing.T) {
 		got.Mapping.Symbol != "Symbol" || got.Mapping.Quantity != "Quantity" {
 		t.Errorf("mapping = %+v", got.Mapping)
 	}
-	if len(got.Rows) != 3 || len(got.Samples) != 2 {
-		t.Fatalf("rows=%d samples=%d, want 3 and 2", len(got.Rows), len(got.Samples))
+	if len(got.Rows) != 3 || len(got.Samples) != 3 {
+		t.Fatalf("rows=%d samples=%d, want 3 and 3", len(got.Rows), len(got.Samples))
 	}
 	if got.Samples[0].Line != 4 || got.Samples[0].Values[5] != "Buy Example, Inc." || got.Samples[1].Values[0] != "12/17/2026" {
 		t.Errorf("samples = %+v", got.Samples)
@@ -402,7 +402,7 @@ func TestImportCSVMapping_BankSplitDayMonthPreviewCommitReplay(t *testing.T) {
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "Booked", "date_format": "DD/MM/YYYY", "description": "Particulars",
 		"amount": "", "debit": "Money Paid", "credit": "Money Got",
-		"activity": "", "symbol": "", "quantity": "", "balance": "", "flip_sign": false,
+		"activity": "", "symbol": "", "quantity": "", "balance": "",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()
@@ -474,7 +474,7 @@ func TestImportCSVMapping_FlipSignAppliedOnce(t *testing.T) {
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "When", "date_format": "YYYY-MM-DD", "description": "What",
 		"amount": "Charged", "debit": "", "credit": "", "activity": "", "symbol": "",
-		"quantity": "", "balance": "", "flip_sign": true,
+		"quantity": "", "balance": "", "money_out": "12.50", "money_in": "-40.00",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()
@@ -666,7 +666,7 @@ func TestImportCSVMapping_PriceNotAcceptedAsAmountKeepsTrustedColumns(t *testing
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "Trade Dt", "date_format": "MM/DD/YYYY", "description": "Security Description",
 		"amount": "Price", "debit": "", "credit": "", "activity": "Action", "symbol": "Symbol",
-		"quantity": "Quantity", "balance": "", "flip_sign": false,
+		"quantity": "Quantity", "balance": "",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()
@@ -689,7 +689,7 @@ func TestImportCSVMapping_PriceNotAcceptedAsAmountKeepsTrustedColumns(t *testing
 	if len(u.Missing) != 1 || u.Missing[0] != "amount" {
 		t.Errorf("missing = %v, want [amount]", u.Missing)
 	}
-	if len(u.Samples) != 2 {
+	if len(u.Samples) != 3 {
 		t.Errorf("samples = %+v", u.Samples)
 	}
 	// The person fills in only the amount; the preview succeeds without AI.
@@ -715,7 +715,7 @@ func TestImportCSVMapping_RedactsIdentifiersAndRecordsConsentBeforeSend(t *testi
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "Booked", "date_format": "DD/MM/YYYY", "description": "Particulars",
 		"amount": "", "debit": "Money Paid", "credit": "Money Got",
-		"activity": "", "symbol": "", "quantity": "", "balance": "", "flip_sign": false,
+		"activity": "", "symbol": "", "quantity": "", "balance": "",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()
@@ -877,11 +877,11 @@ func TestImportCSVMapping_RunningBalanceIsNotAcceptedAsAmount(t *testing.T) {
 	}{
 		{"balance proposed as amount", map[string]any{
 			"date": "When", "date_format": "YYYY-MM-DD", "description": "What",
-			"amount": "Balance", "balance": "", "flip_sign": false,
+			"amount": "Balance", "balance": "",
 		}},
 		{"amount and balance swapped", map[string]any{
 			"date": "When", "date_format": "YYYY-MM-DD", "description": "What",
-			"amount": "Balance", "balance": "Amount", "flip_sign": false,
+			"amount": "Balance", "balance": "Amount",
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -930,7 +930,7 @@ func TestImportCSVMapping_AmbiguousDateOrderGoesManual(t *testing.T) {
 	provider := &mappingProvider{}
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "When", "date_format": "MM/DD/YYYY", "description": "What",
-		"amount": "Amount", "balance": "", "flip_sign": false,
+		"amount": "Amount", "balance": "",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()
@@ -1000,7 +1000,7 @@ func TestImportCSVMapping_CompletesAFileOfUnits(t *testing.T) {
 	provider.replySequence(
 		mappingJSON(t, map[string]any{
 			"date": "Kind", "date_format": "", "description": "", "amount": "Value moved", "debit": "", "credit": "",
-			"activity": "Kind", "symbol": "", "quantity": "", "balance": "", "flip_sign": false,
+			"activity": "Kind", "symbol": "", "quantity": "", "balance": "",
 		}),
 		mappingJSON(t, map[string]any{"activities": []any{
 			map[string]any{"line": 2, "activity": "buy"}, map[string]any{"line": 3, "activity": "sell"},
@@ -1030,8 +1030,8 @@ func TestImportCSVMapping_CompletesAFileOfUnits(t *testing.T) {
 	if _, user := providerRequestParts(t, bodies[0]); strings.Contains(user, "alice@example.com") {
 		t.Errorf("mapping request leaked a contact: %s", user)
 	}
-	if _, user := providerRequestParts(t, bodies[1]); !strings.Contains(user, `"date":"2026-03-02"`) || strings.Contains(user, "10:30") {
-		t.Errorf("activity request should give the day that was read: %s", user)
+	if _, user := providerRequestParts(t, bodies[1]); !strings.Contains(user, `"Price":"5.00"`) || strings.Contains(user, "Contact") || strings.Contains(user, "alice@example.com") {
+		t.Errorf("activity request should have every column but the contact: %s", user)
 	}
 
 	// The import replays the columns and the answers without AI.
@@ -1066,5 +1066,79 @@ func TestImportCSVMapping_TradeWithoutUnitsStaysOpen(t *testing.T) {
 	row := semanticsRowAt(t, preview.Rows, 2)
 	if preview.NewCount != 1 || !strings.Contains(row.Error, "prints no units") {
 		t.Errorf("preview = %+v", preview)
+	}
+}
+
+// The words of a line can stand in a column that has no meaning of its own in
+// the mapping. AI has to see it to tell a purchase from a sale.
+func TestImportCSVMapping_DirectionInAnotherColumn(t *testing.T) {
+	env := newCSVMappingEnv(t, "investment")
+	cleanupAccountAssets(t, env, "XYZ")
+	ensureEquityAsset(t, env, "XYZ")
+	csv := []byte("Date,Activity,Way,Symbol,Quantity,Amount,Description,Account number\n" +
+		"2026-03-02,Order,INTO,XYZ,4,20.00,Example Growth,ZX90017\n" +
+		"2026-03-03,Order,OUT OF,XYZ,1,6.00,Example Growth,ZX90017\n")
+	provider := &mappingProvider{}
+	provider.reply(mappingJSON(t, map[string]any{"activities": []any{
+		map[string]any{"line": 2, "activity": "buy"}, map[string]any{"line": 3, "activity": "sell"},
+	}}))
+	srv := provider.server(t)
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+	rec := env.postCSVImport(t, "orders.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version})
+	if rec.Code != http.StatusOK || provider.calls() != 1 {
+		t.Fatalf("status = %d calls = %d body = %s", rec.Code, provider.calls(), rec.Body.String())
+	}
+	_, user := providerRequestParts(t, provider.allBodies()[0])
+	if !strings.Contains(user, `"Way":"INTO"`) || !strings.Contains(user, `"Way":"OUT OF"`) || strings.Contains(user, "ZX90017") {
+		t.Errorf("request = %s", user)
+	}
+	preview := decodeSemanticsResult(t, rec.Body.Bytes())
+	buy, sell := semanticsRowAt(t, preview.Rows, 2), semanticsRowAt(t, preview.Rows, 3)
+	if preview.NewCount != 2 || buy.Amount != "4" || *buy.Cash != "-20" || sell.Amount != "-1" || *sell.Cash != "6" {
+		t.Errorf("rows = %+v", preview.Rows)
+	}
+}
+
+// Money in a currency that no familiar heading names must not count as money of
+// the account. AI or the owner says which it is, also when the import is saved.
+func TestImportCSVMapping_CurrencyIsNeverSilent(t *testing.T) {
+	csv := []byte("Date,Description,Amount,Money kind\n2026-12-01,Coffee,-4.50,SEK\n2026-12-02,Paycheck,2000.00,SEK\n")
+	for _, tc := range []struct{ name, column, status string }{
+		{"AI names the column", "Money kind", ""},
+		{"AI does not know", "", "uncertain"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newCSVMappingEnv(t, "checking")
+			provider := &mappingProvider{}
+			provider.reply(mappingJSON(t, map[string]any{"date": "Date", "amount": "Amount", "description": "Description", "currency": tc.column}))
+			srv := provider.server(t)
+			defer srv.Close()
+			_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+			rec := env.postCSVImport(t, "bank.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "consent": "true", "config_version": version})
+			if provider.calls() != 1 {
+				t.Fatalf("calls = %d, want 1", provider.calls())
+			}
+			if tc.column != "" {
+				got := decodeImportResult(t, rec)
+				if rec.Code != http.StatusOK || got.Mapping.Currency != tc.column || got.NewCount != 0 || !strings.Contains(rec.Body.String(), "SEK") {
+					t.Errorf("status = %d body = %s, want the SEK lines refused for a USD account", rec.Code, rec.Body.String())
+				}
+				return
+			}
+			if u := decodeUnmappable(t, rec); rec.Code != http.StatusBadRequest || !slices.Equal(u.Missing, []string{"currency"}) || u.Mapping == nil || u.Mapping.Amount != "Amount" || len(u.Samples) != 2 {
+				t.Errorf("status = %d body = %s, want a question about the currency", rec.Code, rec.Body.String())
+			}
+			for commit, fields := range map[string]map[string]string{"false": {}, "true": {}} {
+				fields["commit"] = commit
+				if rec := env.postCSVImport(t, "bank.csv", csv, fields); rec.Code != http.StatusBadRequest || provider.calls() != 1 {
+					t.Errorf("commit %s without a currency: status = %d, calls = %d", commit, rec.Code, provider.calls())
+				}
+			}
+			rec = env.postCSVImport(t, "bank.csv", csv, map[string]string{"commit": "false", "currency_code": "USD"})
+			if got := decodeImportResult(t, rec); rec.Code != http.StatusOK || got.NewCount != 2 {
+				t.Errorf("status = %d body = %s, want both lines in the chosen currency", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

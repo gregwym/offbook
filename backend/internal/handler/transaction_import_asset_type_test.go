@@ -129,7 +129,7 @@ func TestImportCSVMapping_NewSymbolShowsRowsThenAsksAssetTypeOnceAndSaves(t *tes
 	provider.reply(mappingJSON(t, map[string]any{
 		"date": "Trade Dt", "date_format": "MM/DD/YYYY", "description": "Security Description",
 		"amount": "Net Cash", "debit": "", "credit": "", "activity": "Action", "symbol": "Symbol",
-		"quantity": "Quantity", "balance": "", "flip_sign": false,
+		"quantity": "Quantity", "balance": "",
 	}))
 	srv := provider.server(t)
 	defer srv.Close()

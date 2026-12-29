@@ -83,7 +83,7 @@ func TestImportCSVSymbols_TypesAndNewTicker(t *testing.T) {
 	if provider.calls() != 1 {
 		t.Fatalf("calls = %d, want one request for the types and the ticker", provider.calls())
 	}
-	if _, user := providerRequestParts(t, provider.allBodies()[0]); !strings.Contains(user, `{"symbol":"SYMOLD","name":"Old Harbor Robotics Inc"}`) || !strings.Contains(user, `"needed_lines":[]`) {
+	if _, user := providerRequestParts(t, provider.allBodies()[0]); !strings.Contains(user, `{"symbol":"SYMOLD","name":"Old Harbor Robotics Inc"}`) || !strings.Contains(user, `"open_lines":[]`) {
 		t.Errorf("request = %s, want the name of each security", user)
 	}
 	if len(got.AssetTypes) != 2 || len(got.Oversold) != 0 || len(got.Renames) != 1 {

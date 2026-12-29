@@ -134,6 +134,15 @@ func pointDecimal(cell string) string {
 	return m[1] + strings.ReplaceAll(strings.ReplaceAll(m[2], ".", ""), ",", ".") + m[3]
 }
 
+// currencyCode is the ISO code that a cell consists of, in any case.
+func currencyCode(s string) string {
+	code := strings.ToUpper(strings.TrimSpace(s))
+	if unit, err := currency.ParseISO(code); err != nil || unit.String() != code {
+		return ""
+	}
+	return code
+}
+
 // cutCurrency takes the ISO code off an amount such as "USD 12.50".
 func cutCurrency(s string) (code, amount string) {
 	s = strings.TrimSpace(s)

@@ -22,15 +22,17 @@ const FIELDS: Record<AmountShape, Array<{ key: MappingKey; label: string }>> = {
   ],
 }
 
-export function ColumnMapper({ headers, samples = [], shape, mapping, disabled = false, onShape, onMapping }: {
+export function ColumnMapper({ headers, samples = [], shape, mapping, accountCurrency, disabled = false, onShape, onMapping }: {
   headers: string[]
   samples?: SampleRow[]
   shape: AmountShape
   mapping: Partial<ColumnMapping>
+  accountCurrency?: string
   disabled?: boolean
   onShape: (shape: AmountShape) => void
   onMapping: (mapping: Partial<ColumnMapping>) => void
 }) {
+  const codes = [...new Set([accountCurrency?.toUpperCase(), mapping.currency_code].filter((code) => !!code))]
   return (
     <div className="note note-warn">
       <p className="mb-2 text-sm font-medium text-warn">Map your columns</p>
@@ -89,6 +91,21 @@ export function ColumnMapper({ headers, samples = [], shape, mapping, disabled =
             </select>
           </Field>
         ))}
+        <Field label="Currency of the amounts (optional)">
+          <select
+            className={inputClass}
+            disabled={disabled}
+            value={mapping.currency_code ? `all:${mapping.currency_code}` : mapping.currency ? `column:${mapping.currency}` : ''}
+            onChange={(e) => {
+              const [kind, name] = [e.target.value.slice(0, e.target.value.indexOf(':')), e.target.value.slice(e.target.value.indexOf(':') + 1)]
+              onMapping({ ...mapping, currency: kind === 'column' ? name : undefined, currency_code: kind === 'all' ? name : undefined })
+            }}
+          >
+            <option value="">(find it for me)</option>
+            {codes.map((code) => <option key={code} value={`all:${code}`}>All in {code}</option>)}
+            {headers.map((h, i) => <option key={`${i}-${h}`} value={`column:${h}`}>{h}</option>)}
+          </select>
+        </Field>
         <Field label="Balance after each line (optional)">
           <select className={inputClass} disabled={disabled} value={mapping.balance ?? ''} onChange={(e) => onMapping({ ...mapping, balance: e.target.value })}>
             <option value="">(find it for me)</option>

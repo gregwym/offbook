@@ -50,13 +50,33 @@ type question struct {
 	system, user string
 	// format constrains Ollama's output; the others follow the prompt.
 	format map[string]any
+	// direct asks for the answer without thinking first, unless the owner chose
+	// a depth. A model that thinks about every line of a table can use up the
+	// whole reply before it answers.
+	direct bool
 }
 
 // complete sends one question to the configured model and returns its text.
-// Every failure is a service.AnalysisFailure. A thinking depth is only sent
-// when the owner chose one; otherwise the model keeps its own default.
+// Every failure is a service.AnalysisFailure. A thinking depth that the owner
+// chose is always sent. Otherwise the model keeps its own default, except for a
+// direct question.
 func (c *PatternCategorizer) complete(ctx context.Context, q question) (string, error) {
-	raw, err := json.Marshal(c.payload(q))
+	if !q.direct || c.effort != "" {
+		return c.send(ctx, q, c.effort)
+	}
+	off := categorization.EffortNone
+	if c.provider == "ollama" {
+		off = categorization.OllamaThinkFalse
+	}
+	text, err := c.send(ctx, q, off)
+	if errors.Is(err, service.AnalysisRejected) {
+		return c.send(ctx, q, "") // not every model lets thinking be turned off
+	}
+	return text, err
+}
+
+func (c *PatternCategorizer) send(ctx context.Context, q question, effort string) (string, error) {
+	raw, err := json.Marshal(c.payload(q, effort))
 	if err != nil {
 		return "", service.AnalysisRejected
 	}
@@ -109,7 +129,7 @@ func analysisSession(ctx context.Context) string {
 	return newSessionID()
 }
 
-func (c *PatternCategorizer) payload(q question) any {
+func (c *PatternCategorizer) payload(q question, effort string) any {
 	maxTokens := categorization.MaxTokens(c.effort)
 	switch c.provider {
 	case "openai":
@@ -117,15 +137,15 @@ func (c *PatternCategorizer) payload(q question) any {
 			"model": c.model, "max_completion_tokens": maxTokens,
 			"messages": []openAIMessage{{Role: "system", Content: q.system}, {Role: "user", Content: q.user}},
 		}
-		if c.effort != "" {
-			body["reasoning_effort"] = c.effort
+		if effort != "" {
+			body["reasoning_effort"] = effort
 		}
 		return body
 	case "ollama":
 		return ollamaCategorizeRequest{
 			Model:    c.model,
 			Messages: []ollamaMessage{{Role: "system", Content: q.system + "\nReturn the same fields in the JSON schema provided."}, {Role: "user", Content: q.user}},
-			Format:   q.format, Think: newOllamaThinkValue(c.effort),
+			Format:   q.format, Think: newOllamaThinkValue(effort),
 			Options: &ollamaCategorizeOptions{NumPredict: maxTokens},
 		}
 	}
@@ -133,8 +153,8 @@ func (c *PatternCategorizer) payload(q question) any {
 		Model: c.model, MaxTokens: maxTokens, System: q.system,
 		Messages: []claudeExtractMessage{{Role: "user", Content: []claudeContentBlock{{Type: "text", Text: q.user}}}},
 	}}
-	if c.effort != "" {
-		body.Thinking, body.OutputConfig = claudeThinkingFor(c.effort)
+	if effort != "" {
+		body.Thinking, body.OutputConfig = claudeThinkingFor(effort)
 	}
 	return body
 }

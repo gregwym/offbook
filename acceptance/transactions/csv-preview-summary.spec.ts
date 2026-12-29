@@ -94,7 +94,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await signIn(page, user.email, user.password)
       const dialog = await openImport(page, accountName)
       const csv = 'Date,Description,Amount\n2026-12-01,Example Shop,-4.50\n'
-      const sentence = 'If needed, Preview sends the headers and the redacted transaction details of every line to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.'
+      const sentence = 'If needed, Preview sends the headers and every redacted line of this file to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.'
 
       // Before a file is chosen, the generic File hint still names every kind.
       await expect(dialog.getByText(/A CSV can list transactions or holdings/)).toBeVisible()
@@ -132,7 +132,7 @@ test.describe('CSV preview notice and cash totals', () => {
       await details.locator('summary').click()
       await expect(details).toHaveAttribute('open', '')
       await expect(disclosure).toContainText('Model: gpt-6-luna · Host: ai-mock:8099')
-      await expect(disclosure).toContainText('Account numbers, card numbers, contact details and other identifying values are removed before sending.')
+      await expect(disclosure).toContainText('Columns with account numbers, card numbers or contact details are left out')
       await expect(disclosure).toContainText('Clicking Preview is your consent for this file; nothing is posted to your ledger. Use Map columns locally to keep the file from going to AI.')
       await expectInViewport(page, dialog.getByRole('button', { name: 'Preview', exact: true }))
       await expectNoOverflow(page)
@@ -186,11 +186,11 @@ test.describe('CSV preview notice and cash totals', () => {
 
       // Local-only path: no outbound request, compact notice kept before mapping.
       const disclosure = dialog.getByRole('region', { name: /column help/i })
-      await expect(disclosure).toContainText('If needed, Preview sends the headers and the redacted transaction details of every line to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
+      await expect(disclosure).toContainText('If needed, Preview sends the headers and every redacted line of this file to QA Synthetic Mock to identify columns, activities, asset types and renamed securities.')
       await expect(disclosure.locator('details')).not.toHaveAttribute('open', '')
       await dialog.getByRole('button', { name: 'Map columns locally' }).click()
       await expect(dialog.getByText('Map your columns')).toBeVisible()
-      await expect(dialog.getByRole('region', { name: 'First rows from your file' })).toBeVisible()
+      await expect(dialog.getByRole('region', { name: 'Rows from your file' })).toBeVisible()
       expect(await dialog.innerText()).not.toMatch(/PDF|photo/i)
       expect(await mockCount()).toBe(0)
       await expectNoOverflow(page)

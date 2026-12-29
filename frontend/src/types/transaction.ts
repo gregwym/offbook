@@ -110,6 +110,9 @@ export type ColumnMapping = {
   activity?: string
   symbol?: string
   quantity?: string
+  // The column with the currency of the money, or the one currency of all of it.
+  currency?: string
+  currency_code?: string
 }
 
 // SampleRow is one data record shown under its column headings before the
