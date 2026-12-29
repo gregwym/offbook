@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { ImportTransactionsModal } from './ImportTransactionsModal'
+import { PreviewSummary } from './import/PreviewSummary'
+import type { ImportResult } from '../types/transaction'
 
 const API = '/api/v1'
 
@@ -777,18 +779,19 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
   it('never says AI read a row the owner chose', async () => {
     const stated = { ...dividendRows[1], line: 5, description: 'Stated payout' }
     const unclear = { line: 6, date: '2026-11-25T00:00:00Z', amount: '0.5', description: 'Unclear units', symbol: 'XYZ', activity: '', status: 'error', error: 'Specify buy, sell, transfer, reward or position for asset units', needs_activity: true, confidence: 1, needs_review: false }
+    const other = { ...dividendRows[0], line: 7, description: 'Other units read' }
     const seen: Record<string, string>[] = []
     server.use(http.post(`${API}/imports`, async ({ request }) => {
       const fields = await formFields(request)
       seen.push(fields)
       const chosen = (JSON.parse(fields.review ?? '{}') as { activities?: Record<string, string> }).activities ?? {}
-      const rows = [dividendRows[0], stated, unclear].map((row) => {
+      const rows = [dividendRows[0], stated, unclear, other].map((row) => {
         const activity = chosen[row.line]
         // Only the reading that asked AI says so.
         const read = seen.length === 1 ? row : { ...row, activity_from_ai: undefined }
         return activity ? { ...read, activity, status: 'new', error: undefined, needs_activity: false } : read
       })
-      return HttpResponse.json({ data: previewData({ rows, total_rows: 3 }) })
+      return HttpResponse.json({ data: previewData({ rows, total_rows: 4 }) })
     }))
     const { container } = renderModal()
     pickFile(container, 'Activity,Quantity\n', 'semantics.csv')
@@ -815,6 +818,32 @@ describe('CSV preview money in and out totals use effective signed cash (batch 4
     expect(row('Stated payout')).not.toHaveTextContent('read by AI')
     expect(row('Unclear units')).not.toHaveTextContent('read by AI')
     expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).toHaveTextContent('Buy · read by AI · Change')
+
+    // Changing one line that AI read takes the mark off that line only.
+    fireEvent.click(screen.getByRole('button', { name: 'Change activity for line 2' }))
+    fireEvent.change(screen.getByLabelText('Activity for line 2'), { target: { value: 'sell' } })
+    await waitFor(() => expect(seen).toHaveLength(5))
+    await waitFor(() => expect(screen.getByLabelText('Activity for line 2')).toHaveValue('sell'))
+    expect(row('Example Growth ETF DIVIDEND REINVESTMENT')).not.toHaveTextContent('read by AI')
+    expect(row('Other units read')).toHaveTextContent('Buy · read by AI · Change')
+  })
+
+  it('takes the AI mark off a line whose activity is no longer the one AI chose', () => {
+    // The dialog keeps a changed line's field open over its label, so this
+    // draws the label itself.
+    const rows = [
+      { ...dividendRows[0], activity: 'sell', activity_from_ai: undefined, description: 'Changed' },
+      { ...dividendRows[0], line: 7, activity_from_ai: undefined, description: 'Untouched' },
+    ]
+    render(<PreviewSummary
+      result={previewData({ rows }) as unknown as ImportResult}
+      categories={[]} rowCategories={{}} aiActivities={{ 2: 'buy', 7: 'buy' }}
+      disabled={false} onCardCategoryChange={vi.fn()}
+    />)
+    const row = (name: string) => screen.getByText(name).closest('tr')!
+    expect(row('Changed')).toHaveTextContent('Sell · Change')
+    expect(row('Changed')).not.toHaveTextContent('read by AI')
+    expect(row('Untouched')).toHaveTextContent('Buy · read by AI · Change')
   })
 
   it('counts a reinvested dividend’s cash leg and the separate cash dividend once each', async () => {
