@@ -159,6 +159,50 @@ func TestParseBBoxPages_NormalTextAndLinePositions(t *testing.T) {
 	}
 }
 
+// Page boundaries are found in the raw bytes: a non-ASCII character or an
+// invalid UTF-8 byte on page 1 must not shift the offsets of later pages.
+func TestParseBBoxPages_PageBoundariesSurviveNonASCIIAndBadBytes(t *testing.T) {
+	bbox := func(page1Word string) []byte {
+		return []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><doc>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="200.000000" yMax="64.277000">` + page1Word + `</word>
+  </page>
+  <page width="612.000000" height="792.000000">
+    <word xMin="72.000000" yMin="54.102000" xMax="150.000000" yMax="64.277000">Second</word>
+    <word xMin="153.000000" yMin="54.102000" xMax="180.000000" yMax="64.277000">page</word>
+  </page>
+</doc></body></html>
+`)
+	}
+	t.Run("non-ASCII letter that changes length when lowercased", func(t *testing.T) {
+		raw := bbox("İstanbul")
+		out, degraded, err := parseBBoxPages(raw, 2)
+		if err != nil || len(degraded) != 0 {
+			t.Fatalf("parseBBoxPages: %v, degraded %v", err, degraded)
+		}
+		if len(out) != 2 || out[0].Text != "İstanbul" || out[1].Text != "Second page" {
+			t.Fatalf("pages = %+v, want İstanbul and Second page", out)
+		}
+	})
+	t.Run("invalid UTF-8 byte degrades only its own page", func(t *testing.T) {
+		raw := bbox("Bad\xff\xfeWord")
+		out, degraded, err := parseBBoxPages(raw, 2)
+		if err != nil {
+			t.Fatalf("parseBBoxPages: %v", err)
+		}
+		if len(out) != 2 || len(degraded) != 1 || degraded[0] != "*xml.SyntaxError" {
+			t.Fatalf("pages = %+v, degraded = %v, want page 1 degraded only", out, degraded)
+		}
+		if out[0].Text != "" || out[0].Lines != nil || out[0].Width != 612 || out[0].Height != 792 {
+			t.Fatalf("page 1 = %+v, want blank with its page size", out[0])
+		}
+		if out[1].Text != "Second page" {
+			t.Fatalf("page 2 text = %q, want Second page", out[1].Text)
+		}
+	})
+}
+
 // Acceptance 1 and 3 with the real poppler commands: a synthetic PDF whose font
 // maps A to U+0003, a normal PDF's exact output, and a broken PDF. Skipped only
 // where the test runner has no poppler tools.

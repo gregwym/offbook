@@ -190,7 +190,7 @@ func parseBBoxPages(raw []byte, want int) ([]PDFPage, []string, error) {
 }
 
 func splitPageFragments(raw []byte) [][]byte {
-	lower := bytes.ToLower(raw)
+	lower := asciiLower(raw)
 	var out [][]byte
 	for pos := 0; pos < len(lower); {
 		start := findTag(lower, pos, []byte("<page"))
@@ -215,6 +215,19 @@ func splitPageFragments(raw []byte) [][]byte {
 		pos = closeEnd + 1
 	}
 	return out
+}
+
+// asciiLower folds only ASCII letters so byte offsets stay aligned with raw.
+// bytes.ToLower can change the byte length of non-ASCII or invalid UTF-8 input.
+func asciiLower(raw []byte) []byte {
+	lower := make([]byte, len(raw))
+	for i, b := range raw {
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		lower[i] = b
+	}
+	return lower
 }
 
 // findTag finds needle followed by whitespace or '>', so that <pages> does not
