@@ -1176,50 +1176,58 @@ func TestImportCSV_NamedColumnIsMissing(t *testing.T) {
 // which way its money went, from the file or from AI. A line that nobody can
 // tell is a question, and the import saves what the preview showed.
 func TestImportCSVMapping_MoneyWithoutSigns(t *testing.T) {
-	env := newCSVMappingEnv(t, "investment")
-	csv := []byte("Effective,Event,Sum\n2026-12-01,Dividend,2.00\n2026-12-02,Plan upkeep,1.00\n2026-12-03,Paycheck part,40.00\n2026-12-04,Correction,5.00\n")
-	provider := &mappingProvider{}
-	provider.replySequence(
-		mappingJSON(t, map[string]any{"date": "Effective", "description": "Event", "activity": "Event", "amount": "Sum", "money_out": "1.00", "money_in": "40.00"}),
-		mappingJSON(t, map[string]any{"activities": []any{
-			map[string]any{"line": 3, "activity": "fee"}, map[string]any{"line": 4, "activity": "deposit"}, map[string]any{"line": 5, "activity": "transfer"},
-		}}),
-	)
-	srv := provider.server(t)
-	defer srv.Close()
-	_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
-	rec := env.postCSVImport(t, "plan.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version})
-	if rec.Code != http.StatusOK || provider.calls() != 2 {
-		t.Fatalf("status = %d calls = %d body = %s", rec.Code, provider.calls(), rec.Body.String())
-	}
-	preview := decodeSemanticsResult(t, rec.Body.Bytes())
-	answers := map[int]string{}
-	for line, want := range map[int]string{2: "2", 3: "-1", 4: "40"} {
-		row := semanticsRowAt(t, preview.Rows, line)
-		if row.Status != "new" || row.Amount != want {
-			t.Errorf("line %d = %+v, want %s", line, row, want)
-		}
-		if row.ActivityFromAI {
-			answers[line] = row.Activity
-		}
-	}
-	if row := semanticsRowAt(t, preview.Rows, 5); !row.NeedsActivity || preview.NewCount != 3 {
-		t.Errorf("line 5 = %+v, want a question about its direction", row)
-	}
+	for name, headings := range map[string][3]string{
+		"AI names the columns":   {"Effective", "Event", "Sum"},
+		"all headings are known": {"Date", "Description", "Amount"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			day, what, sum := headings[0], headings[1], headings[2]
+			env := newCSVMappingEnv(t, "investment")
+			csv := []byte(day + "," + what + "," + sum + "\n2026-12-01,Dividend,2.00\n2026-12-02,Plan upkeep,1.00\n2026-12-03,Paycheck part,40.00\n2026-12-04,Correction,5.00\n")
+			provider := &mappingProvider{}
+			provider.replySequence(
+				mappingJSON(t, map[string]any{"date": day, "description": what, "activity": what, "amount": sum, "money_out": "1.00", "money_in": "40.00"}),
+				mappingJSON(t, map[string]any{"activities": []any{
+					map[string]any{"line": 3, "activity": "fee"}, map[string]any{"line": 4, "activity": "deposit"}, map[string]any{"line": 5, "activity": "transfer"},
+				}}),
+			)
+			srv := provider.server(t)
+			defer srv.Close()
+			_, version := env.bindExtraction(t, srv.URL, "mock-mapping")
+			rec := env.postCSVImport(t, "plan.csv", csv, map[string]string{"commit": "false", "ai_mapping": "true", "ai_activity": "true", "consent": "true", "config_version": version})
+			if rec.Code != http.StatusOK || provider.calls() != 2 {
+				t.Fatalf("status = %d calls = %d body = %s", rec.Code, provider.calls(), rec.Body.String())
+			}
+			preview := decodeSemanticsResult(t, rec.Body.Bytes())
+			answers := map[int]string{}
+			for line, want := range map[int]string{2: "2", 3: "-1", 4: "40"} {
+				row := semanticsRowAt(t, preview.Rows, line)
+				if row.Status != "new" || row.Amount != want {
+					t.Errorf("line %d = %+v, want %s", line, row, want)
+				}
+				if row.ActivityFromAI {
+					answers[line] = row.Activity
+				}
+			}
+			if row := semanticsRowAt(t, preview.Rows, 5); !row.NeedsActivity || preview.NewCount != 3 {
+				t.Errorf("line 5 = %+v, want a question about its direction", row)
+			}
 
-	answers[5] = "withdrawal"
-	preview = decodeSemanticsResult(t, env.postCSVImport(t, "plan.csv", csv, previewWithActivities(t, preview.Mapping, answers, nil)).Body.Bytes())
-	if row := semanticsRowAt(t, preview.Rows, 5); preview.NewCount != 4 || row.Amount != "-5" {
-		t.Fatalf("line 5 after the choice = %+v", row)
-	}
-	saved := env.postCSVImport(t, "plan.csv", csv, commitFields(t, preview.Mapping, answers, preview.Version, nil))
-	if saved.Code != http.StatusOK || provider.calls() != 2 {
-		t.Fatalf("import = %d calls = %d body = %s", saved.Code, provider.calls(), saved.Body.String())
-	}
-	result := decodeSemanticsResult(t, saved.Body.Bytes())
-	for line, want := range map[int]string{2: "2", 3: "-1", 4: "40", 5: "-5"} {
-		if row := semanticsRowAt(t, result.Rows, line); row.Amount != want {
-			t.Errorf("saved line %d = %+v, want %s", line, row, want)
-		}
+			answers[5] = "withdrawal"
+			preview = decodeSemanticsResult(t, env.postCSVImport(t, "plan.csv", csv, previewWithActivities(t, preview.Mapping, answers, nil)).Body.Bytes())
+			if row := semanticsRowAt(t, preview.Rows, 5); preview.NewCount != 4 || row.Amount != "-5" {
+				t.Fatalf("line 5 after the choice = %+v", row)
+			}
+			saved := env.postCSVImport(t, "plan.csv", csv, commitFields(t, preview.Mapping, answers, preview.Version, nil))
+			if saved.Code != http.StatusOK || provider.calls() != 2 {
+				t.Fatalf("import = %d calls = %d body = %s", saved.Code, provider.calls(), saved.Body.String())
+			}
+			result := decodeSemanticsResult(t, saved.Body.Bytes())
+			for line, want := range map[int]string{2: "2", 3: "-1", 4: "40", 5: "-5"} {
+				if row := semanticsRowAt(t, result.Rows, line); row.Amount != want {
+					t.Errorf("saved line %d = %+v, want %s", line, row, want)
+				}
+			}
+		})
 	}
 }

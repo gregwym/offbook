@@ -87,7 +87,9 @@ func (m ColumnMapping) Completed(with ColumnMapping) ColumnMapping {
 	if m.Amount == "" && !m.split() {
 		m.Amount, m.Debit, m.Credit, m.FlipSign = with.Amount, with.Debit, with.Credit, with.FlipSign
 	}
-	m.Unsigned = m.Unsigned || with.Unsigned && m.Amount == with.Amount
+	if m.Amount == with.Amount {
+		m.FlipSign, m.Unsigned = m.FlipSign || with.FlipSign, m.Unsigned || with.Unsigned
+	}
 	m.Activity = cmp.Or(m.Activity, with.Activity)
 	m.Symbol = cmp.Or(m.Symbol, with.Symbol)
 	if m.Currency == "" && m.CurrencyCode == "" {
@@ -242,6 +244,9 @@ type ParseResult struct {
 	// Currencies are the codes that the file prints in other columns when no
 	// column and no answer says which currency the money is in.
 	Currencies []string `json:"-"`
+	// OnlyIn: all money of the file counts as money in, because no amount has a
+	// minus sign. The file can also be one that prints no signs.
+	OnlyIn bool `json:"-"`
 	// Closing is the last balance of the file, if it shows balances.
 	Closing *runningBalance `json:"-"`
 }
@@ -419,10 +424,11 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		mapping.DateFormat = dateOrder(records, idx.date)
 		idx.dateFormat = mapping.DateFormat
 	}
-	mapping.Unsigned = requested.Unsigned && idx.amount >= 0 && !slices.ContainsFunc(records, func(r csvRecord) bool {
+	signless := idx.amount >= 0 && !slices.ContainsFunc(records, func(r csvRecord) bool {
 		amount, err := parseAmount(field(r.fields, idx.amount))
 		return err == nil && amount.IsNegative()
 	})
+	mapping.Unsigned = requested.Unsigned && signless
 	res := &ParseResult{Mapping: mapping, Headers: header, Samples: samples}
 	signs := idx.tradeSigns(records, activities)
 	if mapping.Unsigned {
@@ -537,6 +543,9 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 	} else {
 		res.Mapping.Balance = header[res.Closing.column]
 	}
+	res.OnlyIn = signless && !mapping.Unsigned && !mapping.FlipSign && slices.ContainsFunc(res.Rows, func(r ParsedRow) bool {
+		return r.Valid() && r.Symbol == "" && !r.Report() && r.Amount.IsPositive()
+	})
 	return res, nil
 }
 
