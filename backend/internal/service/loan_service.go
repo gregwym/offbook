@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -591,6 +592,18 @@ func (s *LoanService) UpdatePayment(ctx context.Context, userID, id int64, in Lo
 	}
 	var out LoanPaymentData
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		group, err := combinedLoanGroupForPayment(ctx, tx, a, &existing)
+		if err != nil {
+			return err
+		}
+		if group != nil && len(group.Members) > 1 {
+			remaining := slices.DeleteFunc(slices.Clone(group.Members), func(m model.LoanPayment) bool { return m.ID == existing.ID })
+			if len(remaining) > 0 {
+				if _, err := rebalanceLoanGroup(tx, a, group.Members, remaining, group.Rows); err != nil {
+					return err
+				}
+			}
+		}
 		existing.PaymentDate = p.PaymentDate
 		existing.Total, existing.Principal, existing.Interest = p.Total, p.Principal, p.Interest
 		existing.Escrow, existing.Fees, existing.Unapplied = p.Escrow, p.Fees, p.Unapplied
@@ -631,6 +644,18 @@ func (s *LoanService) DeletePayment(ctx context.Context, userID, id int64) error
 		return err
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		group, err := combinedLoanGroupForPayment(ctx, tx, a, &existing)
+		if err != nil {
+			return err
+		}
+		if group != nil && len(group.Members) > 1 {
+			remaining := slices.DeleteFunc(slices.Clone(group.Members), func(m model.LoanPayment) bool { return m.ID == existing.ID })
+			if len(remaining) > 0 {
+				if _, err := rebalanceLoanGroup(tx, a, group.Members, remaining, group.Rows); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := deleteLoanGroupTransactions(tx, userID, a.ID, existing.ID, model.DeletedByUser); err != nil {
 			return err
 		}

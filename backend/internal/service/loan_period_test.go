@@ -230,6 +230,138 @@ func TestLoanPeriod_MultipleUnsplitPaymentsCombinedRow(t *testing.T) {
 	}
 }
 
+// Two unsplit payments plus a separately printed extra principal: the period
+// total belongs to all three, so the combined group gets only what is left
+// after the extra payment's 250 (#1247).
+func TestLoanPeriod_MultipleUnsplitWithSeparateExtra(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	extraRow := ingestion.NewRow(1, "2031-06-01", "250.00", "Principal curtailment", 1)
+	ext := loanStatementExtraction(t, []ingestion.ParsedRow{extraRow}, "-398750.00", "2031-06-16")
+	ext.Statement.PeriodStart, ext.Statement.PeriodEnd, ext.Statement.ClosingDate = "2031-05-17", "2031-06-16", "2031-06-16"
+	zero := dptr("0")
+	ext.Loan = &ingestion.LoanDetails{
+		Payments: []ingestion.LoanPayment{
+			{Date: *dayptr("2031-05-20"), Total: dptr("3100.00")},
+			{Date: *dayptr("2031-06-03"), Total: dptr("3100.00")},
+			{Date: *dayptr("2031-06-01"), Total: dptr("250.00"), Principal: dptr("250.00"), Interest: zero, Escrow: zero, Fees: zero, Unapplied: zero},
+		},
+		PaidInPeriod: &ingestion.LoanPeriod{
+			Total: dptr("6450.00"), Principal: dptr("1250.00"), Interest: dptr("4000.00"),
+			Escrow: dptr("1200.00"), Fees: dptr("0"), Unapplied: dptr("0"),
+		},
+	}
+	preview, err := importLoanExt(t, svc, uid, acct, docBytes("period-multi-extra"), ext, false)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if len(preview.Rows) != 4 || !hasRowAmount(preview, "6200") || !hasRowAmount(preview, "-4000") || !hasRowAmount(preview, "-1200") || !hasRowAmount(preview, "250") {
+		t.Fatalf("preview rows = %s, want the combined remainder group 6200/-4000/-1200 plus the extra 250", previewRowAmounts(preview))
+	}
+	net := decimal.Zero
+	for _, row := range preview.Rows {
+		net = net.Add(row.Amount)
+	}
+	if !net.Equal(dec("1250")) {
+		t.Fatalf("preview rows net = %s, want 1250 principal", net)
+	}
+	for _, row := range preview.Rows {
+		if row.Amount.Equal(dec("6200")) && row.Date.Format(time.DateOnly) != "2031-06-03" {
+			t.Fatalf("combined group date = %s, want 2031-06-03", row.Date.Format(time.DateOnly))
+		}
+	}
+	if preview.Reconciled == nil || !*preview.Reconciled {
+		t.Fatalf("reconciled = %v, want true for 1250 principal", preview.Reconciled)
+	}
+	saved, err := importLoanExt(t, svc, uid, acct, docBytes("period-multi-extra"), ext, true)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if saved.InsertedCount != 4 {
+		t.Fatalf("inserted = %d, want 4 rows", saved.InsertedCount)
+	}
+	var pays []model.LoanPayment
+	if err := g.Where("account_id = ?", acct).Order("payment_date, id").Find(&pays).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(pays) != 3 {
+		t.Fatalf("payments = %d, want 3", len(pays))
+	}
+	var combinedRows []model.Transaction
+	if err := g.Where("account_id = ? AND loan_payment_id IS NOT NULL AND deleted_at IS NULL", acct).Order("id").Find(&combinedRows).Error; err != nil {
+		t.Fatal(err)
+	}
+	combinedNet := decimal.Zero
+	combinedCount := 0
+	for _, row := range combinedRows {
+		if row.LoanPaymentID != nil && *row.LoanPaymentID == pays[2].ID {
+			combinedNet = combinedNet.Add(row.Amount)
+			combinedCount++
+			if row.TransactionDate.Format(time.DateOnly) != "2031-06-03" {
+				t.Fatalf("combined row date = %s, want 2031-06-03", row.TransactionDate.Format(time.DateOnly))
+			}
+		}
+	}
+	if combinedCount != 3 || !combinedNet.Equal(dec("1000")) {
+		t.Fatalf("combined group rows=%d net=%s, want 3 and 1000", combinedCount, combinedNet)
+	}
+	if got := loanPositionQuantity(t, g, uid, acct); !got.Equal(dec("-398750")) {
+		t.Fatalf("balance = %s, want -398750", got)
+	}
+}
+
+// Several interest-only payments covered by one period total still book the
+// receipt and interest rows, with zero principal and an unchanged balance.
+func TestLoanPeriod_MultipleUnsplitInterestOnly(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	ext := loanStatementExtraction(t, nil, "-200000.00", "2031-06-16")
+	ext.Statement.PeriodStart, ext.Statement.PeriodEnd, ext.Statement.ClosingDate = "2031-05-17", "2031-06-16", "2031-06-16"
+	ext.Loan = &ingestion.LoanDetails{
+		Payments: []ingestion.LoanPayment{
+			{Date: *dayptr("2031-05-20"), Total: dptr("1000.00")},
+			{Date: *dayptr("2031-06-03"), Total: dptr("1000.00")},
+		},
+		PaidInPeriod: &ingestion.LoanPeriod{
+			Total: dptr("2000.00"), Principal: dptr("0"), Interest: dptr("2000.00"),
+			Escrow: dptr("0"), Fees: dptr("0"), Unapplied: dptr("0"),
+		},
+	}
+	preview, err := importLoanExt(t, svc, uid, acct, docBytes("period-multi-interest-only"), ext, false)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if len(preview.Rows) != 2 || !hasRowAmount(preview, "2000") || !hasRowAmount(preview, "-2000") {
+		t.Fatalf("preview rows = %s, want receipt 2000 and interest -2000", previewRowAmounts(preview))
+	}
+	for _, row := range preview.Rows {
+		if row.Date.Format(time.DateOnly) != "2031-06-03" {
+			t.Fatalf("row %s date = %s, want last payment date 2031-06-03", row.Amount, row.Date.Format(time.DateOnly))
+		}
+	}
+	saved, err := importLoanExt(t, svc, uid, acct, docBytes("period-multi-interest-only"), ext, true)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if saved.InsertedCount != 2 {
+		t.Fatalf("inserted = %d, want 2 rows", saved.InsertedCount)
+	}
+	var rows []model.Transaction
+	if err := g.Where("account_id = ? AND loan_payment_id IS NOT NULL AND deleted_at IS NULL", acct).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	net := decimal.Zero
+	for _, row := range rows {
+		net = net.Add(row.Amount)
+	}
+	if len(rows) != 2 || !net.IsZero() {
+		t.Fatalf("ledger rows=%d net=%s, want 2 and 0", len(rows), net)
+	}
+	if got := loanPositionQuantity(t, g, uid, acct); !got.Equal(dec("-200000")) {
+		t.Fatalf("balance = %s, want unchanged -200000", got)
+	}
+}
+
 // Acceptance 3: the period total leaves out the separately printed extra
 // principal; matching it directly against the remaining payment gives the same
 // result as acceptance 1.

@@ -48,6 +48,13 @@ func cloneLoanDetails(in *ingestion.LoanDetails) *ingestion.LoanDetails {
 			Fees: copyDecimalPtr(p.Fees), Unapplied: copyDecimalPtr(p.Unapplied),
 		})
 	}
+	if in.UnsplitPeriod != nil {
+		out.UnsplitPeriod = &ingestion.LoanPeriod{
+			Total: copyDecimalPtr(in.UnsplitPeriod.Total), Principal: copyDecimalPtr(in.UnsplitPeriod.Principal),
+			Interest: copyDecimalPtr(in.UnsplitPeriod.Interest), Escrow: copyDecimalPtr(in.UnsplitPeriod.Escrow),
+			Fees: copyDecimalPtr(in.UnsplitPeriod.Fees), Unapplied: copyDecimalPtr(in.UnsplitPeriod.Unapplied),
+		}
+	}
 	return out
 }
 
@@ -220,22 +227,18 @@ func loanPaymentsInStatementPeriod(payments []ingestion.LoanPayment, st *ingesti
 	return true
 }
 
-// supplementPaymentsFromPeriod completes payments that have no breakdown from
-// the statement's printed period total. It subtracts payments that already
-// carry a printed breakdown and applies the remainder only when every part is
-// non-negative and adds up exactly to the unsplit payments' printed totals.
-// One unsplit payment gets the remainder as its breakdown; several stay
-// unsplit and get one combined principal row dated at the last of them.
-func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.StatementMetadata, rows *[]ingestion.ParsedRow, combined map[int]bool) bool {
-	period := details.PaidInPeriod
-	if !periodHasValue(period) || len(details.Payments) == 0 || !loanPaymentsInStatementPeriod(details.Payments, st) {
-		return false
+// periodUnsplitRemainder works out the part of the printed period total that
+// belongs to payments without a breakdown of their own, after taking out the
+// payments that already carry one. The same calculation feeds the preview and
+// the committed ledger (#1247).
+func periodUnsplitRemainder(period *ingestion.LoanPeriod, payments []ingestion.LoanPayment) (remainder loanAmounts, splitParts loanAmounts, tableExcludesSplit, ok bool) {
+	if !periodHasValue(period) || len(payments) == 0 {
+		return loanAmounts{}, loanAmounts{}, false, false
 	}
-	var unsplit []int
-	var splitParts loanAmounts
 	splitTotals := decimal.Zero
 	splitTotalsKnown := true
-	for i, p := range details.Payments {
+	var unsplitTotals []decimal.Decimal
+	for _, p := range payments {
 		if paymentHasBreakdown(p) {
 			splitParts = splitParts.plus(loanPaymentAmounts(p))
 			if p.Total == nil {
@@ -243,43 +246,63 @@ func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.
 			} else {
 				splitTotals = splitTotals.Add(*p.Total)
 			}
-		} else {
+			continue
+		}
+		if p.Total == nil || p.Total.IsNegative() {
+			return loanAmounts{}, loanAmounts{}, false, false
+		}
+		unsplitTotals = append(unsplitTotals, *p.Total)
+	}
+	if len(unsplitTotals) == 0 {
+		return loanAmounts{}, loanAmounts{}, false, false
+	}
+	parts := loanPeriodAmounts(period)
+	if !parts.nonNegative() {
+		return loanAmounts{}, loanAmounts{}, false, false
+	}
+	sumUnsplit := decimal.Zero
+	for _, v := range unsplitTotals {
+		sumUnsplit = sumUnsplit.Add(v)
+	}
+	remainder = parts.minus(splitParts)
+	if remainder.nonNegative() && remainder.sum().Equal(sumUnsplit) &&
+		(period.Total == nil || (splitTotalsKnown && period.Total.Equal(sumUnsplit.Add(splitTotals)))) {
+		return remainder, splitParts, false, true
+	}
+	if parts.sum().Equal(sumUnsplit) && (period.Total == nil || period.Total.Equal(sumUnsplit)) {
+		return parts, splitParts, true, true
+	}
+	return loanAmounts{}, loanAmounts{}, false, false
+}
+
+// supplementPaymentsFromPeriod completes payments that have no breakdown from
+// the statement's printed period total. It subtracts payments that already
+// carry a printed breakdown and applies the remainder only when every part is
+// non-negative and adds up exactly to the unsplit payments' printed totals.
+// One unsplit payment gets the remainder as its breakdown; several stay
+// unsplit and get one combined group dated at the last of them.
+func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.StatementMetadata, rows *[]ingestion.ParsedRow, combined map[int]bool) bool {
+	period := details.PaidInPeriod
+	if !periodHasValue(period) || len(details.Payments) == 0 || !loanPaymentsInStatementPeriod(details.Payments, st) {
+		return false
+	}
+	var unsplit []int
+	for i, p := range details.Payments {
+		if !paymentHasBreakdown(p) {
 			unsplit = append(unsplit, i)
 		}
 	}
 	if len(unsplit) == 0 {
 		return false
 	}
-	parts := loanPeriodAmounts(period)
-	if !parts.nonNegative() {
-		return false
-	}
-	sumUnsplit := decimal.Zero
-	for _, i := range unsplit {
-		p := details.Payments[i]
-		if p.Total == nil || p.Total.IsNegative() {
-			return false
-		}
-		sumUnsplit = sumUnsplit.Add(*p.Total)
-	}
-	remainder := parts.minus(splitParts)
-	matched := remainder.nonNegative() && remainder.sum().Equal(sumUnsplit) &&
-		(period.Total == nil || (splitTotalsKnown && period.Total.Equal(sumUnsplit.Add(splitTotals))))
-	tableExcludesSplit := false
-	if !matched {
-		matched = parts.sum().Equal(sumUnsplit) && (period.Total == nil || period.Total.Equal(sumUnsplit))
-		tableExcludesSplit = matched
-		if matched {
-			remainder = parts
-		}
-	}
+	remainder, splitParts, tableExcludesSplit, matched := periodUnsplitRemainder(period, details.Payments)
 	if !matched {
 		return false
 	}
 	if tableExcludesSplit && period.Principal != nil {
 		// The table left out payments printed separately; their principal is
 		// still principal paid this period for reconciliation.
-		total := parts[0].Add(splitParts[0])
+		total := remainder[0].Add(splitParts[0])
 		period.Principal = &total
 	}
 	if len(unsplit) == 1 {
@@ -291,6 +314,11 @@ func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.
 			*rows = append(*rows, derivedPrincipalRow(line, p.Date, remainder[0], "Principal payment"))
 		}
 		return true
+	}
+	details.UnsplitPeriod = &ingestion.LoanPeriod{
+		Total: decimalPtr(remainder.sum()), Principal: decimalPtr(remainder[0]),
+		Interest: decimalPtr(remainder[1]), Escrow: decimalPtr(remainder[2]),
+		Fees: decimalPtr(remainder[3]), Unapplied: decimalPtr(remainder[4]),
 	}
 	if remainder[0].IsPositive() {
 		last := details.Payments[unsplit[0]].Date
@@ -659,8 +687,8 @@ func applyLoanImportGroups(ctx context.Context, tx *gorm.DB, a *model.Account, e
 		}
 	}
 	handled := map[int]bool{}
-	period := ext.Loan.PaidInPeriod
-	if len(unsplit) >= 2 && periodHasValue(period) && period.Principal != nil && !period.Principal.IsZero() {
+	unsplitPeriod := ext.Loan.UnsplitPeriod
+	if len(unsplit) >= 2 && unsplitPeriod != nil {
 		last := unsplit[0]
 		for _, i := range unsplit[1:] {
 			if payments[i].PaymentDate.After(payments[last].PaymentDate) || (payments[i].PaymentDate.Equal(payments[last].PaymentDate) && payments[i].ID > payments[last].ID) {
@@ -670,9 +698,15 @@ func applyLoanImportGroups(ctx context.Context, tx *gorm.DB, a *model.Account, e
 		for _, i := range unsplit {
 			handled[i] = true
 		}
-		if anchor := findAnchor(payments[last].PaymentDate, *period.Principal); anchor != nil {
+		var anchor *model.Transaction
+		anchorOK := true
+		if principal := decimalOrZero(unsplitPeriod.Principal); principal.IsPositive() {
+			anchor = findAnchor(payments[last].PaymentDate, principal)
+			anchorOK = anchor != nil
+		}
+		if anchorOK {
 			created, live, err := syncLoanPaymentGroup(ctx, tx, a, &payments[last], loanLedgerSync{
-				Ext: ext, EntrySource: source, Anchor: anchor, Period: period,
+				Ext: ext, EntrySource: source, Anchor: anchor, Period: unsplitPeriod,
 			})
 			if err != nil {
 				return err
@@ -780,7 +814,7 @@ func presentLoanPreviewRows(r *ImportResult, details *ingestion.LoanDetails, a *
 		}
 	}
 	handled := map[int]bool{}
-	if len(unsplit) >= 2 && periodHasValue(details.PaidInPeriod) && details.PaidInPeriod.Principal != nil && !details.PaidInPeriod.Principal.IsZero() {
+	if len(unsplit) >= 2 && details.UnsplitPeriod != nil {
 		last := unsplit[0]
 		for _, i := range unsplit[1:] {
 			if payments[i].Date.After(payments[last].Date) || (payments[i].Date.Equal(payments[last].Date) && i > last) {
@@ -790,10 +824,26 @@ func presentLoanPreviewRows(r *ImportResult, details *ingestion.LoanDetails, a *
 		for _, i := range unsplit {
 			handled[i] = true
 		}
-		if idx := findAnchor(payments[last].Date, *details.PaidInPeriod.Principal); idx >= 0 {
-			parts, _ := loanPaymentLedgerParts(nil, nil, nil, nil, details.PaidInPeriod, true)
-			anchor := r.Rows[idx]
-			replacements[idx] = buildRows(parts, payments[last].Date, &anchor)
+		principal := decimalOrZero(details.UnsplitPeriod.Principal)
+		idx := -1
+		anchorOK := true
+		if principal.IsPositive() {
+			idx = findAnchor(payments[last].Date, principal)
+			anchorOK = idx >= 0
+		}
+		if anchorOK {
+			parts, _ := loanPaymentLedgerParts(nil, nil, nil, nil, details.UnsplitPeriod, true)
+			var anchor *ImportRowResult
+			if idx >= 0 {
+				a := r.Rows[idx]
+				anchor = &a
+			}
+			rows := buildRows(parts, payments[last].Date, anchor)
+			if idx >= 0 {
+				replacements[idx] = rows
+			} else {
+				appended = append(appended, rows...)
+			}
 		}
 	}
 	for i := range payments {
@@ -891,6 +941,24 @@ func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) (
 			continue
 		}
 		if len(rest) == 0 {
+			// Another active import can still hold the receipt row of this
+			// payment (for example a file that lists the principal only).
+			// Withdrawal kept that row, so keep the whole group and payment in
+			// step with it instead of deleting the rows by payment id.
+			var kept int64
+			if err := tx.WithContext(ctx).Model(&model.Transaction{}).
+				Where("user_id = ? AND account_id = ? AND loan_payment_id = ? AND loan_payment_part = ? AND import_job_id = ? AND deleted_at IS NULL",
+					uid, aid, p.ID, model.LoanPartReceipt, jobID).
+				Count(&kept).Error; err != nil {
+				return nil, err
+			}
+			if kept > 0 {
+				if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).
+					Updates(map[string]any{"import_job_id": nil, "import_job_ids": model.LoanJobIDs{}}).Error; err != nil {
+					return nil, err
+				}
+				continue
+			}
 			assets, err := deleteLoanGroupTransactions(tx, uid, aid, p.ID, model.DeletedByImportUndo)
 			if err != nil {
 				return nil, err

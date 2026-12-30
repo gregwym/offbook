@@ -538,6 +538,9 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	if limit <= 0 {
 		limit = 50
 	}
+	if limit > 200 {
+		limit = 200
+	}
 	if direction == ReportPrincipal {
 		var accountIDs []int64
 		if !book.Shared {
@@ -571,9 +574,6 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	selection, err := parseReportSelection(groupBy, q.GroupKey)
 	if err != nil {
 		return nil, err
-	}
-	if limit > 200 {
-		limit = 200
 	}
 	currency, err := s.repo.Currency(ctx, book)
 	if err != nil {

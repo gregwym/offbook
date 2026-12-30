@@ -380,6 +380,127 @@ func fileLoanDebtCharge(ctx context.Context, db *gorm.DB, filer *Filer, t *model
 	return false
 }
 
+// combinedLoanGroup is a group of ledger rows shared by several unsplit
+// statement payments from one import. The rows point at the last payment,
+// and every unsplit statement payment of that import is a member (#1247).
+type combinedLoanGroup struct {
+	Members []model.LoanPayment
+	Rep     model.LoanPayment
+	Rows    []model.Transaction
+}
+
+// latestLoanPayment returns the payment whose date (and id on a tie) is last.
+func latestLoanPayment(members []model.LoanPayment) model.LoanPayment {
+	last := members[0]
+	for _, m := range members[1:] {
+		if m.PaymentDate.After(last.PaymentDate) || (m.PaymentDate.Equal(last.PaymentDate) && m.ID > last.ID) {
+			last = m
+		}
+	}
+	return last
+}
+
+// combinedLoanGroupForPayment finds the combined ledger group a payment takes
+// part in. A single payment with its own breakdown is not a combined group.
+func combinedLoanGroupForPayment(ctx context.Context, tx *gorm.DB, a *model.Account, p *model.LoanPayment) (*combinedLoanGroup, error) {
+	if tx == nil || a == nil || p == nil || p.Source != "statement" || modelPaymentHasBreakdown(*p) || p.ImportJobID == nil {
+		return nil, nil
+	}
+	var members []model.LoanPayment
+	if err := tx.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND source = ? AND import_job_id = ? AND principal IS NULL AND interest IS NULL AND escrow IS NULL AND fees IS NULL",
+			a.UserID, a.ID, "statement", *p.ImportJobID).
+		Order("payment_date ASC, id ASC").Find(&members).Error; err != nil {
+		return nil, err
+	}
+	found := false
+	ids := make([]int64, 0, len(members))
+	for _, m := range members {
+		ids = append(ids, m.ID)
+		if m.ID == p.ID {
+			found = true
+		}
+	}
+	if !found || len(members) == 0 {
+		return nil, nil
+	}
+	var rows []model.Transaction
+	if err := tx.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND deleted_at IS NULL AND loan_payment_id IN ? AND loan_payment_part IS NOT NULL", a.UserID, a.ID, ids).
+		Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 || rows[0].LoanPaymentID == nil {
+		return nil, nil
+	}
+	repID := *rows[0].LoanPaymentID
+	for _, row := range rows[1:] {
+		if row.LoanPaymentID == nil || *row.LoanPaymentID != repID {
+			return nil, nil
+		}
+	}
+	for _, m := range members {
+		if m.ID == repID {
+			return &combinedLoanGroup{Members: members, Rep: m, Rows: rows}, nil
+		}
+	}
+	return nil, nil
+}
+
+// rebalanceLoanGroup moves the rows of a combined group onto the remaining
+// members and scales each part by their share of the payments, so deleting or
+// editing one payment leaves the ledger matching the payments still listed.
+func rebalanceLoanGroup(tx *gorm.DB, a *model.Account, old []model.LoanPayment, remaining []model.LoanPayment, oldRows []model.Transaction) ([]int64, error) {
+	if len(old) == 0 || len(remaining) == 0 || len(oldRows) == 0 {
+		return nil, nil
+	}
+	weight := func(p model.LoanPayment) decimal.Decimal {
+		if p.Total != nil && !p.Total.IsZero() {
+			return *p.Total
+		}
+		return decimal.NewFromInt(1)
+	}
+	oldWeight := decimal.Zero
+	for _, m := range old {
+		oldWeight = oldWeight.Add(weight(m))
+	}
+	newWeight := decimal.Zero
+	for _, m := range remaining {
+		newWeight = newWeight.Add(weight(m))
+	}
+	if oldWeight.IsZero() {
+		return nil, nil
+	}
+	rep := latestLoanPayment(remaining)
+	var assets []int64
+	addAsset := func(id int64) {
+		for _, have := range assets {
+			if have == id {
+				return
+			}
+		}
+		assets = append(assets, id)
+	}
+	for _, row := range oldRows {
+		amount := row.Amount.Mul(newWeight).Div(oldWeight)
+		if amount.IsZero() {
+			if err := softDeleteLoanTransaction(tx, row.ID, model.DeletedByUser); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		updates := map[string]any{
+			"amount": amount, "transaction_date": rep.PaymentDate,
+			"loan_payment_id": rep.ID,
+		}
+		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", row.ID, a.UserID).Updates(updates).Error; err != nil {
+			return nil, err
+		}
+		addAsset(row.AssetID)
+	}
+	return assets, nil
+}
+
 // deleteLoanGroupTransactions soft-deletes every live ledger row of a payment.
 func deleteLoanGroupTransactions(tx *gorm.DB, userID, accountID, paymentID int64, by string) ([]int64, error) {
 	var assets []int64
