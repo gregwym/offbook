@@ -588,6 +588,12 @@ func combinedLoanEnv(t *testing.T) (*loanEnv, []model.LoanPayment, *service.Impo
 	t.Helper()
 	e := newLoanEnv(t)
 	e.addOpening(t, e.loan, "2029-12-01", "-100000")
+	pays, saved := importCombinedLoan(t, e)
+	return e, pays, saved
+}
+
+func importCombinedLoan(t *testing.T, e *loanEnv) ([]model.LoanPayment, *service.ImportResult) {
+	t.Helper()
 	ext := loanStatementExtraction(t, nil, "-99000.00", "2030-01-31")
 	ext.Statement.PeriodStart, ext.Statement.PeriodEnd, ext.Statement.ClosingDate = "2030-01-01", "2030-01-31", "2030-01-31"
 	ext.Loan = &ingestion.LoanDetails{
@@ -612,7 +618,7 @@ func combinedLoanEnv(t *testing.T) (*loanEnv, []model.LoanPayment, *service.Impo
 	if len(pays) != 2 {
 		t.Fatalf("payments = %d, want 2", len(pays))
 	}
-	return e, pays, saved
+	return pays, saved
 }
 
 func loanGroupRows(t *testing.T, e *loanEnv) []model.Transaction {
@@ -1071,4 +1077,61 @@ func TestLoanEntries_CombinedSharesStayInCents(t *testing.T) {
 	}
 	// The balance stays at what the statement printed.
 	checkLoanLedger(t, e, "after delete", 2, "666.67", "-99000")
+}
+
+// Acceptance 7: a payment the owner entered that a statement later covers only
+// in its period total is not booked again; the other payment gets the rest.
+func TestLoanEntries_ManualPaymentInsideACombinedPeriod(t *testing.T) {
+	ctx := context.Background()
+	early, late := "2030-01-05", "2030-01-20"
+	split := func(day string) service.LoanPaymentInput {
+		return service.LoanPaymentInput{Date: &day, Total: dptr("3100"), Principal: dptr("400"), Interest: dptr("2100"), Escrow: dptr("600")}
+	}
+	// No reconciling entry either: the rows alone reach the printed balance.
+	noAdjustment := func(t *testing.T, e *loanEnv) {
+		t.Helper()
+		var n int64
+		e.g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", e.loan.ID, model.KindAdjustment).Count(&n)
+		if n != 0 {
+			t.Fatalf("adjustments = %d, want none", n)
+		}
+	}
+	for _, tc := range []struct {
+		name, manual, earlyNet, lateNet string
+	}{
+		{"earlier payment", early, "400", "600"},
+		{"last payment", late, "600", "400"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newLoanEnv(t)
+			e.addOpening(t, e.loan, "2029-12-01", "-100000")
+			if _, err := e.loans.CreatePayment(ctx, e.uid, e.loan.ID, split(tc.manual)); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			pays, saved := importCombinedLoan(t, e)
+			checkLoanLedger(t, e, "after import", 2, "1000", "-99000")
+			checkLoanGroup(t, e, "earlier", pays[0].ID, early, tc.earlyNet, 3)
+			checkLoanGroup(t, e, "last", pays[1].ID, late, tc.lateNet, 3)
+			noAdjustment(t, e)
+			if _, err := e.svc.UndoImport(ctx, e.uid, *saved.JobID); err != nil {
+				t.Fatalf("undo: %v", err)
+			}
+			checkLoanLedger(t, e, "after undo", 1, "400", "-99600")
+		})
+	}
+
+	t.Run("edited without a split, undone and imported again", func(t *testing.T) {
+		e, pays, saved := combinedLoanEnv(t)
+		if _, err := e.loans.UpdatePayment(ctx, e.uid, pays[1].ID, service.LoanPaymentInput{Date: &late, Total: dptr("3100")}); err != nil {
+			t.Fatalf("edit: %v", err)
+		}
+		if _, err := e.svc.UndoImport(ctx, e.uid, *saved.JobID); err != nil {
+			t.Fatalf("undo: %v", err)
+		}
+		again, _ := importCombinedLoan(t, e)
+		checkLoanLedger(t, e, "after import", 2, "1000", "-99000")
+		checkLoanGroup(t, e, "earlier", again[0].ID, early, "500", 3)
+		checkLoanGroup(t, e, "last", again[1].ID, late, "500", 3)
+		noAdjustment(t, e)
+	})
 }

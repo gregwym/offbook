@@ -235,7 +235,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			_ = s.db.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).
 				Order("effective_on ASC, id ASC").Find(&previous).Error
 		}
-		details, preview, rows, issues := prepareLoanImport(ext, previous)
+		owner, err := ownerLoanPayments(ctx, s.db, uid, aid)
+		if err != nil {
+			return nil, err
+		}
+		details, preview, rows, issues := prepareLoanImport(ext, previous, owner)
 		loanPreview, loanDetails = preview, details
 		copied := *ext
 		copied.Loan, copied.Rows = details, rows

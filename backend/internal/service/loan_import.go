@@ -336,6 +336,85 @@ func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.
 	return true
 }
 
+// ownerLoanPayments reads the payments the owner entered or changed, with the
+// breakdown their ledger rows carry.
+func ownerLoanPayments(ctx context.Context, db *gorm.DB, uid, aid int64) ([]ingestion.LoanPayment, error) {
+	if db == nil {
+		return nil, nil
+	}
+	var stored []model.LoanPayment
+	if err := db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND source = 'manual'", uid, aid).
+		Order("payment_date ASC, id ASC").Find(&stored).Error; err != nil {
+		return nil, err
+	}
+	var out []ingestion.LoanPayment
+	for _, p := range stored {
+		group, err := loanGroupOf(ctx, db, p)
+		if err != nil {
+			return nil, err
+		}
+		if len(group.Rows) == 0 {
+			continue
+		}
+		parts := group.amounts().period()
+		out = append(out, ingestion.LoanPayment{Date: p.PaymentDate, Total: p.Total,
+			Principal: parts.Principal, Interest: parts.Interest, Escrow: parts.Escrow, Fees: parts.Fees, Unapplied: p.Unapplied})
+	}
+	return out, nil
+}
+
+// splitFromOwnerPayments gives payments printed without a breakdown the one
+// the owner already has on the ledger for the same day and total, so the
+// period total is not booked over them again. It changes nothing unless the
+// owner's figures fit inside the printed period.
+func splitFromOwnerPayments(details *ingestion.LoanDetails, st *ingestion.StatementMetadata, rows *[]ingestion.ParsedRow, owner []ingestion.LoanPayment) {
+	if len(owner) == 0 || !loanPaymentsInStatementPeriod(details.Payments, st) {
+		return
+	}
+	whole, _, _, ok := periodUnsplitRemainder(details.PaidInPeriod, details.Payments)
+	if !ok {
+		return
+	}
+	printed := whole[0]
+	payments := slices.Clone(details.Payments)
+	used := map[int]bool{}
+	var matched []ingestion.LoanPayment
+	unsplit := 0
+	var last time.Time
+	for i, p := range payments {
+		if paymentHasBreakdown(p) {
+			continue
+		}
+		unsplit++
+		if p.Date.After(last) {
+			last = p.Date
+		}
+		for j, o := range owner {
+			if used[j] || o.Total == nil || !o.Total.Equal(*p.Total) || o.Date.Format(time.DateOnly) != p.Date.Format(time.DateOnly) {
+				continue
+			}
+			used[j] = true
+			payments[i] = o
+			payments[i].Date = p.Date
+			whole = whole.minus(loanPaymentAmounts(o))
+			matched = append(matched, payments[i])
+			break
+		}
+	}
+	// One unsplit payment is completed by the period itself, and a combined
+	// principal entry the statement prints is matched as printed.
+	if unsplit < 2 || len(matched) == 0 || !whole.nonNegative() || (len(matched) == unsplit && !whole.sum().IsZero()) ||
+		hasPositiveRow(*rows, last, printed) {
+		return
+	}
+	details.Payments = payments
+	for _, p := range matched {
+		if p.Principal.IsPositive() && !hasPositiveRow(*rows, p.Date, *p.Principal) {
+			*rows = append(*rows, derivedPrincipalRow(derivedRowLine(*rows), p.Date, *p.Principal, "Principal payment"))
+		}
+	}
+}
+
 var (
 	missingNoteRE  = regexp.MustCompile(`(?i)\b(?:no|not|never|without|missing|omitted|unlisted|cannot|could not|does not|doesn't|did not|didn't)\b[^.\n]{0,60}\b(?:listed|printed|shown|included|provided|reported|split|print[a-z]*)\b|\b(?:principal|breakdown)\b[^.\n]{0,60}\b(?:not|never|missing|without|omitted|unlisted|excluded|absent)\b|\b(?:no|without)\b[^.\n]{0,40}\b(?:principal|breakdown)\b`)
 	loanEntryRE    = regexp.MustCompile(`(?i)\b(?:principal|breakdowns?|split|payments?|rows?|transactions?)\b`)
@@ -385,7 +464,7 @@ func filterLoanStatementIssues(issues []ingestion.StatementIssue, details *inges
 // entries, supplements missing principal payments, adds the original-amount
 // balance report, and builds the preview. It returns the normalized details
 // and the extraction rows with any added report row.
-func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm) (*ingestion.LoanDetails, *LoanPreview, []ingestion.ParsedRow, []ingestion.StatementIssue) {
+func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm, owner []ingestion.LoanPayment) (*ingestion.LoanDetails, *LoanPreview, []ingestion.ParsedRow, []ingestion.StatementIssue) {
 	if ext == nil || ext.Loan == nil {
 		return nil, nil, nil, nil
 	}
@@ -406,6 +485,7 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 			details.Payments[i].Principal = copyDecimalPtr(p.Total)
 		}
 	}
+	splitFromOwnerPayments(details, ext.Statement, &rows, owner)
 	completed := supplementPaymentsFromPeriod(details, ext.Statement, &rows, combinedDerived)
 
 	// 1. Payment parts add up to the printed total; a payment with no split
