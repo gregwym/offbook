@@ -28,6 +28,11 @@ type PriceRepository interface {
 	// LatestPriceAt picks comes last. Used by the net-worth trend chart.
 	ListHistory(ctx context.Context, assetID, quoteAssetID int64, from, to time.Time) ([]model.Price, error)
 
+	// HistoryThrough returns every price for (assetID, quoteAssetID) at or
+	// before asOf, oldest first, so a cost walk can answer each row's close
+	// from one query (#1261).
+	HistoryThrough(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) ([]model.Price, error)
+
 	// Insert appends one price observation, idempotently. The unique index
 	// uq_prices_asset_quote_asof_source keys on
 	// (asset_id, quote_asset_id, as_of, source), so re-ingesting the same
@@ -91,6 +96,15 @@ func (r *priceRepo) ListHistory(ctx context.Context, assetID, quoteAssetID int64
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (r *priceRepo) HistoryThrough(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) ([]model.Price, error) {
+	var rows []model.Price
+	err := r.db.WithContext(ctx).
+		Where("asset_id = ? AND quote_asset_id = ? AND as_of <= ?", assetID, quoteAssetID, asOf).
+		Order("as_of ASC, id ASC").
+		Find(&rows).Error
+	return rows, err
 }
 
 func (r *priceRepo) Insert(ctx context.Context, p *model.Price) error {

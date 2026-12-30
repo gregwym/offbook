@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import { Plus, Upload } from 'lucide-react'
 import { useLocation, useNavigationType } from 'react-router-dom'
 import { useStore } from 'zustand'
+import { showsTotalCost } from '../lib/totalCost'
 import { listTransactionTags } from '../api/transactions'
 import { DeleteTransactionDialog } from '../components/DeleteTransactionDialog'
 import { EditDetailsModal } from '../components/EditDetailsModal'
@@ -449,6 +450,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
           tx={dialog.tx}
           currency={currencyOf(dialog.tx)}
           suggestions={tags}
+          showTotalCost={showsTotalCost(dialog.tx, accountByID.get(dialog.tx.account_id), categoryByID)}
           onClose={close}
           onSaved={() => { refreshTags(); reload() }}
         />

@@ -83,10 +83,16 @@ var tables = []Table{
 		"To explain a difference in the reconciliation view, create an adjustment for that amount with its observation_id. "+
 		"Bank sync keeps an opening you set, but can replace the amount or dates of an entry the bank still reports.", actions[transactionFields]{
 		create: func(s *session, f transactionFields) error {
+			var totalCost *decimal.Decimal
+			if f.TotalCost.Value != nil {
+				cost := f.TotalCost.Value.Decimal
+				totalCost = &cost
+			}
 			row, err := s.transactions.Create(s.ctx, s.userID, service.CreateTransactionInput{
 				AccountID: f.AccountID.Or(0), AssetID: f.AssetID.Value, Kind: f.Kind.Or(""), ObservationID: f.ObservationID.Value,
 				CategoryID: f.CategoryID.Value, Amount: f.Amount.Or(Amount{}).Decimal, Description: f.Description.Value,
 				MerchantName: f.Merchant.Value, TransactionDate: f.Date.Or(Date{}).Time, PostedDate: day(f.Posted), Notes: f.Notes.Value,
+				TotalCost: totalCost,
 			})
 			if err != nil {
 				return err
@@ -381,6 +387,7 @@ type transactionFields struct {
 	Merchant      Field[string]   `json:"merchant_name" use:"create update null" about:"Null returns to the bank's name."`
 	Description   Field[string]   `json:"description"`
 	Notes         Field[string]   `json:"notes" use:"create update null"`
+	TotalCost     Field[Amount]   `json:"total_cost" use:"create update null" about:"What this single-sided inflow of units cost in total, in your primary currency."`
 	Tags          Field[[]string] `json:"tags" about:"Replaces all tags."`
 	CategoryID    Field[int64]    `json:"category_id" use:"create update null"`
 	Splits        Field[[]Split]  `json:"splits" about:"Replaces all splits; they add up to the amount. An empty list removes them."`
@@ -464,6 +471,14 @@ func updateTransaction(s *session, id int64, f transactionFields) error {
 		CategoryID: f.CategoryID.Value, ClearCategory: f.CategoryID.Cleared(), Amount: exact(f.Amount), Description: f.Description.Value,
 		MerchantName: f.Merchant.Value, TransactionDate: day(f.Date), PostedDate: day(f.Posted), Notes: f.Notes.Value,
 		Hidden: f.Hidden.Value, Tags: f.Tags.Value,
+	}
+	if f.TotalCost.Set {
+		if f.TotalCost.Cleared() {
+			in.ClearTotalCost = true
+		} else {
+			cost := f.TotalCost.Value.Decimal
+			in.TotalCost = &cost
+		}
 	}
 	// The service spells "clear" as an empty value.
 	if f.Merchant.Cleared() {

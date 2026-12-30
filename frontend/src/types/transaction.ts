@@ -44,6 +44,9 @@ export type Transaction = {
   transfer_pair_id?: number | null
   trade_partner?: Transaction
   notes?: string | null
+  // total_cost (#1261): what a single-sided inflow of units cost in total, in
+  // the owner's primary currency. Absent/null = not filled.
+  total_cost?: string | null
   // caused_by_observation_id/acknowledged_* are reconciliation metadata
   // (#370), meaningful only on kind='adjustment'/'opening_balance' rows.
   caused_by_observation_id?: number | null
@@ -593,6 +596,9 @@ export type UpdateTransactionInput = {
   hidden?: boolean
   // Replaces the row's tags (#544); [] clears them.
   tags?: string[]
+  // total_cost (#1261): set what a single-sided inflow cost in total, or clear it.
+  total_cost?: string
+  clear_total_cost?: boolean
 }
 
 // TagCount is one of the user's tags and how many transactions carry it (#544).

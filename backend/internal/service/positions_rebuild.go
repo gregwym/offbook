@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -65,7 +66,23 @@ func RebuildPositions(
 				AssetID:   p.AssetID,
 				Quantity:  rc.Quantity,
 			}
-			if rc.HasCostBasis {
+			// A cost the bank reported for exactly these units is not replaced
+			// by the ledger's own figure; the rebuild only fills what is unknown.
+			bank, err := repository.ReportedCost(ctx, db, p.AccountID, p.AssetID, rc.Quantity)
+			if err != nil {
+				return fmt.Errorf("rebuild positions: reported cost: %w", err)
+			}
+			var saved model.Position
+			savedErr := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND asset_id = ? AND deleted_at IS NULL", userID, p.AccountID, p.AssetID).First(&saved).Error
+			if savedErr != nil && !errors.Is(savedErr, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("rebuild positions: read saved cost: %w", savedErr)
+			}
+			switch {
+			case bank != nil:
+				pos.CostBasis = bank
+			case saved.ID != 0 && saved.CostBasis != nil && saved.Quantity.Equal(rc.Quantity):
+				pos.CostBasis = saved.CostBasis
+			case rc.HasCostBasis:
 				cb := rc.CostBasis
 				pos.CostBasis = &cb
 			}

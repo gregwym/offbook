@@ -656,8 +656,8 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			}
 			cost := p.CostBasis
 			partialVesting := p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())
-			if p.UnitsDiffer {
-				if cost, err = tradedCost(ctx, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary); err != nil {
+			if cost == nil || p.UnitsDiffer {
+				if cost, err = PositionCost(ctx, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary, p.CostBasis, p.UnitsDiffer); err != nil {
 					return err
 				}
 			}

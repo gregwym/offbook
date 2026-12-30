@@ -39,6 +39,41 @@ func (r *transactionRepo) ListByAccountAndAsset(ctx context.Context, userID, acc
 	return out, nil
 }
 
+// CostEntry is one ledger row the cost-basis walk reads: the row itself plus
+// its category's slugs and, for a trade leg, its partner's account, asset and
+// amount (already joined, never queried per row).
+type CostEntry struct {
+	model.Transaction
+	CategorySlug       string
+	CategoryParentSlug string
+	PairAccountID      *int64
+	PairAssetID        *int64
+	PairAmount         *decimal.Decimal
+}
+
+func (r *transactionRepo) ListForCostBasis(ctx context.Context, userID, accountID, assetID int64) ([]CostEntry, error) {
+	if err := r.lockPosition(ctx, accountID, assetID); err != nil {
+		return nil, err
+	}
+	var out []CostEntry
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT t.id, t.user_id, t.account_id, t.asset_id, t.category_id, t.kind, t.amount,
+		       t.transaction_date, t.source, t.transfer_pair_id, t.total_cost, t.deleted_at,
+		       COALESCE(c.slug, '') AS category_slug,
+		       COALESCE(p.slug, '') AS category_parent_slug,
+		       pair.account_id AS pair_account_id,
+		       pair.asset_id AS pair_asset_id,
+		       pair.amount AS pair_amount
+		FROM transactions t
+		LEFT JOIN categories c ON c.id = t.category_id AND c.deleted_at IS NULL
+		LEFT JOIN categories p ON p.id = c.parent_id AND p.deleted_at IS NULL
+		LEFT JOIN transactions pair ON pair.id = t.transfer_pair_id AND pair.deleted_at IS NULL
+		WHERE t.deleted_at IS NULL AND t.user_id = ? AND t.account_id = ? AND t.asset_id = ?
+		ORDER BY t.transaction_date ASC, t.id ASC
+	`, userID, accountID, assetID).Scan(&out).Error
+	return out, err
+}
+
 func (r *transactionRepo) FoldQuantity(ctx context.Context, userID, accountID, assetID int64) (decimal.Decimal, error) {
 	if err := r.lockPosition(ctx, accountID, assetID); err != nil {
 		return decimal.Zero, err

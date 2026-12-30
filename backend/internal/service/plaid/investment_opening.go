@@ -181,6 +181,7 @@ func extendInvestmentOpenings(
 			Updates(map[string]any{
 				"amount":           gorm.Expr("amount - ?", net),
 				"transaction_date": gorm.Expr("least(transaction_date, ?::date)", earliest.UTC().Format(time.DateOnly)),
+				"total_cost":       gorm.Expr("CASE WHEN ?::numeric = 0 THEN total_cost ELSE NULL END", net),
 			})
 		if result.Error != nil {
 			return result.Error

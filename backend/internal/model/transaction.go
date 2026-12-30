@@ -89,6 +89,10 @@ type Transaction struct {
 	Tags Tags `gorm:"type:text[];not null;default:'{}'" json:"tags"`
 	// AutoTags is the subset added by rules or merchant history.
 	AutoTags Tags `gorm:"type:text[];not null;default:'{}'" json:"-"`
+	// TotalCost is what one single-sided inflow of units cost in total, in the
+	// owner's primary currency (#1261). Nil means not filled: the cost comes
+	// from the cash leg, the market close, or is unknown.
+	TotalCost *decimal.Decimal `gorm:"type:numeric(30,18)" json:"total_cost,omitempty"`
 	// ImportJobID links a statement-imported row to the ingestion_jobs audit
 	// row that created it, so the import can be undone as a unit.
 	ImportJobID *int64 `json:"import_job_id,omitempty"`

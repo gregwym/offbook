@@ -748,9 +748,9 @@ func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun)
 			continue
 		}
 		cost := p.CostBasis
-		if p.UnitsDiffer {
+		if cost == nil || p.UnitsDiffer {
 			var err error
-			if cost, err = tradedCost(ctx, entries, prices, p.OwnerUserID, p.AccountID, p.AssetID, p.CostCurrencyID); err != nil {
+			if cost, err = PositionCost(ctx, entries, prices, p.OwnerUserID, p.AccountID, p.AssetID, p.CostCurrencyID, p.CostBasis, p.UnitsDiffer); err != nil {
 				return err
 			}
 		}

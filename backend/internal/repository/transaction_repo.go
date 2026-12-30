@@ -51,6 +51,10 @@ type TransactionRepository interface {
 	// per (account, asset) and folds quantities + cash legs together.
 	// Takes the position lock first (see lockPosition).
 	ListByAccountAndAsset(ctx context.Context, userID, accountID, assetID int64) ([]model.Transaction, error)
+	// ListForCostBasis returns the same rows as ListByAccountAndAsset with the
+	// category slugs and the cash partner's fields joined in one query, so the
+	// walk never asks per row (#1261).
+	ListForCostBasis(ctx context.Context, userID, accountID, assetID int64) ([]CostEntry, error)
 	// FoldQuantity returns Σ amount over non-deleted transactions for the
 	// (account, asset) pair — the quantity the position should equal
 	// (ADR-0017). Returns 0 when there are no rows. Takes the position lock
