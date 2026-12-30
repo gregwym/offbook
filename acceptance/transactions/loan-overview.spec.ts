@@ -283,3 +283,57 @@ test('other account kinds keep their tabs, default page and old links', async ({
     await deleteThrowawayUsers(suite).catch(() => undefined)
   }
 })
+
+test('on a phone, Fill in terms and editing a payment bring the form into view and focus its first field', async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.name.startsWith('mobile'), 'phone width only')
+  test.setTimeout(120_000)
+  const suite = `loan-forms-${testInfo.project.name}`
+  await deleteThrowawayUsers(suite)
+  const user = await createThrowawayUser({ suite, admin: true })
+  const cookie = await signin(user.email, user.password)
+  try {
+    const { y, firstOfMonth, payments } = datesAroundToday()
+    const id = await createLoan(cookie, 'QA Loan Forms', '-300000', {
+      effective_on: firstOfMonth, principal_and_interest: '2000', escrow: '350', matures_on: `${y + 21}-12-01`,
+    }, `${y}-01-01`)
+    for (const date of payments) {
+      await call(cookie, 'POST', `/accounts/${id}/loan/payments`, {
+        date, total: '2350', principal: '850', interest: '1150', escrow: '350',
+      })
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signIn(page, user.email, user.password)
+    await page.goto(`/accounts/${id}`)
+    await expect(page.getByLabel('Loan summary')).toBeVisible()
+
+    const expectOnScreen = async (field: ReturnType<Page['getByLabel']>) => {
+      await expect(field).toBeFocused()
+      await expect.poll(async () => {
+        const box = await field.boundingBox()
+        const viewport = page.viewportSize()
+        if (!box || !viewport) return false
+        const mid = box.y + box.height / 2
+        return mid >= 0 && mid <= viewport.height
+      }, { message: 'focused field is scrolled into view' }).toBe(true)
+    }
+
+    // Fill in terms opens the folded Loan terms form far below the button.
+    await page.getByRole('button', { name: 'Fill in terms' }).first().click()
+    await expect(page.getByText('Add a term')).toBeVisible()
+    await expectOnScreen(page.getByLabel('Effective date'))
+
+    // Edit in the expanded Show all list opens the payment form above the list.
+    const card = page.getByRole('region', { name: 'Payments' })
+    await card.getByRole('button', { name: 'Show all 9 payments' }).click()
+    const oldest = card.getByRole('button', { name: `Payment on ${payments[8]}` })
+    await oldest.scrollIntoViewIfNeeded()
+    await oldest.click()
+    const edit = card.getByRole('button', { name: 'Edit payment' })
+    await edit.scrollIntoViewIfNeeded()
+    await edit.click()
+    await expect(page.getByText('Correct a payment')).toBeVisible()
+    await expectOnScreen(page.getByLabel('Payment date'))
+  } finally {
+    await deleteThrowawayUsers(suite).catch(() => undefined)
+  }
+})

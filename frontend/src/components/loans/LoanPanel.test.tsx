@@ -435,6 +435,26 @@ describe('loan overview states', () => {
     expect(within(card).getByRole('button', { name: 'Add payment' })).toBeInTheDocument()
   })
 
+  it('does not prompt a paid-off loan without a rate to add one', async () => {
+    const paidNoRate: LoanView = {
+      ...view,
+      balance: '0',
+      principal: '0',
+      payments: [],
+      current_terms: { principal_and_interest: '1000' },
+      projection: { paid_off: true, remaining_interest: '0', total_months: 0 },
+      balance_history: [{ date: '2026-01-01', principal: '1000' }, { date: '2026-02-01', principal: '0' }],
+    }
+    renderPanel({ current: paidNoRate })
+    const summary = await screen.findByLabelText('Loan summary')
+    expect(summary).toHaveTextContent('Paid off')
+    expect(summary).toHaveTextContent('Not needed — loan is paid off')
+    expect(summary.textContent).not.toMatch(/Add the interest rate/i)
+    expect(summary.textContent).not.toMatch(/Fill in terms/i)
+    expect(screen.queryByRole('button', { name: 'Fill in terms' })).toBeNull()
+    expect(screen.getByText(/no balance left to project/)).toBeInTheDocument()
+  })
+
   it('shows an empty payments note with an Add payment button and no dashes', async () => {
     const noPayments: LoanView = { ...view, payments: [] }
     renderPanel({ current: noPayments })

@@ -82,6 +82,11 @@ export function LoanSummaryCard({ view, currency, onFillTerms }: { view: LoanVie
                 <div className="text-xs font-normal text-sub">May change <DateDisplay value={t.rate_changes_on} /></div>
               )}
             </div>
+          ) : paidOff ? (
+            <div>
+              <div>Not set</div>
+              <div className="text-xs font-normal text-sub">Not needed — loan is paid off</div>
+            </div>
           ) : (
             <div>
               <div>Not set</div>

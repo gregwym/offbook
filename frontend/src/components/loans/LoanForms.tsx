@@ -1,7 +1,20 @@
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Field } from '../Field'
 import { cleanNumber } from './loanFormat'
 import type { LoanPaymentData, LoanPaymentInput, LoanTermData, LoanTermInput } from '../../types/loan'
+
+// A form opened from a button far above or below the fold brings its first
+// field into view and focuses it, so the press always shows its effect.
+function useRevealFirstField() {
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const field = ref.current
+    if (!field) return
+    field.scrollIntoView?.({ block: 'center' })
+    field.focus({ preventScroll: true })
+  }, [])
+  return ref
+}
 
 export function TermForm({ initial, onSave, onCancel, busy, error }: {
   initial?: LoanTermData
@@ -24,6 +37,7 @@ export function TermForm({ initial, onSave, onCancel, busy, error }: {
     credit_limit: initial?.credit_limit ?? '',
     escrow_balance: initial?.escrow_balance ?? '',
   })
+  const firstField = useRevealFirstField()
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -48,7 +62,7 @@ export function TermForm({ initial, onSave, onCancel, busy, error }: {
       <p className="text-sm font-medium text-ink">{initial ? 'Correct a term' : 'Add a term'}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date">
-          <input type="date" required value={form.effective_on} onChange={set('effective_on')} className="input w-full" />
+          <input ref={firstField} type="date" required value={form.effective_on} onChange={set('effective_on')} className="input w-full" />
         </Field>
         <Field label="Interest rate (%)">
           <input inputMode="decimal" value={form.rate} onChange={set('rate')} className="input w-full" placeholder="6.0" />
@@ -114,6 +128,7 @@ export function PaymentForm({ initial, onSave, onCancel, busy, error }: {
     fees: initial?.fees ?? '',
     unapplied: initial?.unapplied ?? '',
   })
+  const firstField = useRevealFirstField()
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -132,7 +147,7 @@ export function PaymentForm({ initial, onSave, onCancel, busy, error }: {
       <p className="text-sm font-medium text-ink">{initial ? 'Correct a payment' : 'Add a payment'}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Payment date">
-          <input type="date" required value={form.date} onChange={set('date')} className="input w-full" />
+          <input ref={firstField} type="date" required value={form.date} onChange={set('date')} className="input w-full" />
         </Field>
         <Field label="Total">
           <input inputMode="decimal" value={form.total} onChange={set('total')} className="input w-full" />
