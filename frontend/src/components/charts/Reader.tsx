@@ -7,11 +7,13 @@ const bound = (v: number, max: number) => Math.max(0, Math.min(max, v))
 // into the point to show. A tap keeps the point, a second tap or a tap outside
 // the card lets it go. It only reads: nothing here leads to another page. A
 // finger moving up or down still scrolls, and the browser then cancels the read.
-export function Reader({ reading, count, bands = false, label, valueText, inset, children }: {
+export function Reader({ reading, count, bands = false, positions, label, valueText, inset, children }: {
   reading: Reading
   count: number
   // Points sit on the edges of the area; bands divide it equally.
   bands?: boolean
+  // Where each point sits across the area (0..1) when it is not evenly spaced.
+  positions?: number[]
   label: string
   valueText: (at: number) => string
   inset: { top?: number; right?: number; bottom?: number; left?: number }
@@ -27,6 +29,13 @@ export function Reader({ reading, count, bands = false, label, valueText, inset,
   const pointAt = (e: PointerEvent) => {
     const box = area.current!.getBoundingClientRect()
     const share = (e.clientX - box.left) / (box.width || 1)
+    if (positions && positions.length > 0) {
+      let best = 0
+      for (let i = 1; i < positions.length; i++) {
+        if (Math.abs(positions[i] - share) < Math.abs(positions[best] - share)) best = i
+      }
+      return bound(best, last)
+    }
     return bound(bands ? Math.floor(share * count) : Math.round(share * last), last)
   }
   const stop = () => {

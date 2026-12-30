@@ -1,23 +1,62 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { useLocation, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { account1, transaction1 } from '../test/fixtures'
 import { resetStores } from '../test/testUtils'
+import type { LoanView } from '../types/loan'
 import { AccountActivityPage } from './AccountActivityPage'
 
 beforeEach(resetStores)
 
+function LocationMark() {
+  const location = useLocation()
+  return <output data-testid="location">{location.pathname + location.search}</output>
+}
+
 function openAccount(path: string) {
   render(
     <MemoryRouter initialEntries={[path]}>
+      <LocationMark />
       <Routes>
-        <Route path="/accounts/:id" element={<AccountActivityPage view="transactions" />} />
+        <Route path="/accounts/:id" element={<AccountActivityPage view="overview" />} />
+        <Route path="/accounts/:id/transactions" element={<AccountActivityPage view="transactions" />} />
         <Route path="/accounts/:id/holdings" element={<AccountActivityPage view="holdings" />} />
         <Route path="/accounts/:id/holdings/:assetId" element={<AccountActivityPage view="asset" />} />
+        <Route path="/accounts/:id/reconciliation" element={<AccountActivityPage view="reconciliation" />} />
       </Routes>
     </MemoryRouter>,
+  )
+}
+
+const loanAccount = { ...account1, name: 'Mortgage', account_type: 'loan' as const }
+const loanView: LoanView = {
+  account_id: 1,
+  currency: 'USD',
+  as_of: '2026-12-20',
+  balance: '-400000',
+  principal: '400000',
+  current_terms: { rate: '5.5', rate_type: 'variable', principal_and_interest: '2600', escrow: '640', matures_on: '2049-04-01' },
+  next_payment_on: '2027-01-01',
+  terms_history: [],
+  term_rows: [],
+  payments: [],
+  projection: {
+    payoff_date: '2049-04-01', remaining_interest: '294348', total_months: 267,
+    schedule: [
+      { date: '2027-01-01', rate: '5.5', payment: '2600', interest: '1833.33', principal: '766.67', balance: '399233.33' },
+      { date: '2027-02-01', rate: '5.5', payment: '2600', interest: '1830', principal: '770', balance: '398463.33' },
+    ],
+  },
+  balance_history: [{ date: '2026-11-01', principal: '402790' }, { date: '2026-12-01', principal: '400000' }],
+}
+
+function mockLoanPage() {
+  server.use(
+    http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: loanAccount })),
+    http.get('/api/v1/accounts/1/loan', () => HttpResponse.json({ data: loanView })),
+    http.get('/api/v1/transactions', () => HttpResponse.json({ data: [{ ...transaction1, account_id: 1, description: 'Loan payment', merchant_name: null, description_clean: null }], total: 1 })),
   )
 }
 
@@ -347,4 +386,92 @@ it('opens the list from the count when every statement failed', async () => {
   const list = await dialog.findByRole('region', { name: 'Pending statements' })
   expect(list).toHaveTextContent('may.pdf')
   expect(list).toHaveTextContent('june.pdf')
+})
+
+it('opens a loan on Overview with its own Transactions tab and no ledger on Overview', async () => {
+  mockLoanPage()
+  openAccount('/accounts/1')
+  expect(await screen.findByLabelText('Loan summary')).toBeInTheDocument()
+  expect(screen.getByTestId('location')).toHaveTextContent('/accounts/1')
+  expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('href', '/accounts/1/transactions')
+  expect(screen.queryByText('Loan payment')).toBeNull()
+
+  fireEvent.click(screen.getByRole('link', { name: 'Transactions' }))
+  expect(await screen.findByText('Loan payment')).toBeInTheDocument()
+  expect(screen.getByTestId('location')).toHaveTextContent('/accounts/1/transactions')
+  expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByLabelText('Loan summary')).toBeNull()
+  expect(screen.queryByText('Balance until payoff')).toBeNull()
+})
+
+it('opens a loan directly on its Transactions tab when the address says so or carries an old transaction link', async () => {
+  mockLoanPage()
+  const first = render(
+    <MemoryRouter initialEntries={['/accounts/1/transactions']}>
+      <LocationMark />
+      <Routes>
+        <Route path="/accounts/:id" element={<AccountActivityPage view="overview" />} />
+        <Route path="/accounts/:id/transactions" element={<AccountActivityPage view="transactions" />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+  expect(await screen.findByText('Loan payment')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByLabelText('Loan summary')).toBeNull()
+  first.unmount()
+
+  openAccount('/accounts/1?transaction=42')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/accounts/1/transactions?transaction=42'))
+  expect(await screen.findByText('Showing transaction #42.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByLabelText('Loan summary')).toBeNull()
+})
+
+it('sends non-loan accounts from the new transactions address back to their own ledger page', async () => {
+  server.use(
+    http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: account1 })),
+    http.get('/api/v1/transactions', () => HttpResponse.json({ data: [{ ...transaction1, account_id: 1, description: 'Checking purchase', merchant_name: null, description_clean: null }], total: 1 })),
+  )
+  openAccount('/accounts/1/transactions?transaction=42')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/accounts/1?transaction=42'))
+  expect(await screen.findByText('Checking purchase')).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Overview' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('href', '/accounts/1')
+})
+
+it('keeps a brokerage account tabs and old addresses unchanged', async () => {
+  const portfolio = { ...account1, account_type: 'investment', name: 'Brokerage' }
+  server.use(
+    http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: portfolio })),
+    http.get('/api/v1/transactions', () => HttpResponse.json({ data: [], total: 0 })),
+  )
+  openAccount('/accounts/1/transactions')
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/accounts/1'))
+  expect(await screen.findByRole('heading', { name: 'Brokerage' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('link', { name: 'Holdings' })).toHaveAttribute('href', '/accounts/1/holdings')
+  expect(screen.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('href', '/accounts/1/reconciliation')
+  expect(screen.queryByRole('link', { name: 'Overview' })).toBeNull()
+})
+
+it('keeps the import banner on every loan tab and restores each tab after the dialog closes', async () => {
+  mockLoanPage()
+  const failed = {
+    id: 6, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: 'plan.pdf',
+    error_code: 'interrupted', error_message: 'The reading stopped.', dispatch_state: 'may_have_sent',
+    rows_total: 0, attention: true, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z',
+  }
+  server.use(http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failed] })))
+  openAccount('/accounts/1')
+  expect(await screen.findByRole('list', { name: 'Statement imports' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'Transactions' }))
+  expect(await screen.findByText('Loan payment')).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: 'Statement imports' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'Overview' }))
+  expect(await screen.findByLabelText('Loan summary')).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: 'Statement imports' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'Reconciliation' }))
+  expect(await screen.findByRole('heading', { name: 'Ledger and reports' })).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: 'Statement imports' })).toBeInTheDocument()
 })
