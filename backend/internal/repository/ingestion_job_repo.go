@@ -37,10 +37,10 @@ type IngestionJobRepository interface {
 	// ListActiveByAccount returns processing/extracted jobs separately from the
 	// undoable completed history.
 	ListActiveByAccount(ctx context.Context, userID, accountID int64) ([]model.IngestionJob, error)
-	// ListFailedByAccount returns attempts that failed for a recorded reason,
-	// newest first, and whether the same file was tried again later. Previews
-	// that the user discarded or that a local reading replaced are left out.
-	ListFailedByAccount(ctx context.Context, userID, accountID int64, limit int) ([]FailedImport, error)
+	// ListFailedByAccount returns the failures that still need the owner,
+	// newest first: failed for a recorded reason, not dismissed, not followed
+	// by another attempt at the same file, and failed after since.
+	ListFailedByAccount(ctx context.Context, userID, accountID int64, since time.Time, limit int) ([]model.IngestionJob, error)
 	// SetProgress records how far a processing job is. It changes nothing on a
 	// job that already ended.
 	SetProgress(ctx context.Context, userID, id int64, meta json.RawMessage, now time.Time) error
@@ -53,13 +53,6 @@ type IngestionJobRepository interface {
 	// It changes at most one row and only when the job is not discarded and has
 	// never been dispatched.
 	BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error)
-}
-
-// FailedImport is a failed attempt. Retried is set when the same file was
-// uploaded to the same account again after it.
-type FailedImport struct {
-	model.IngestionJob
-	Retried bool
 }
 
 type ingestionJobRepo struct {
@@ -140,13 +133,19 @@ func (r *ingestionJobRepo) ListActiveByAccount(ctx context.Context, userID, acco
 	return jobs, err
 }
 
-func (r *ingestionJobRepo) ListFailedByAccount(ctx context.Context, userID, accountID int64, limit int) ([]FailedImport, error) {
-	jobs := []FailedImport{}
+func (r *ingestionJobRepo) ListFailedByAccount(ctx context.Context, userID, accountID int64, since time.Time, limit int) ([]model.IngestionJob, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	jobs := []model.IngestionJob{}
 	err := r.db.WithContext(ctx).Table("ingestion_jobs AS j").
-		Select(`j.*, EXISTS (SELECT 1 FROM ingestion_jobs later
-			WHERE later.user_id = j.user_id AND later.account_id = j.account_id
-			  AND later.content_hash = j.content_hash AND later.id > j.id) AS retried`).
-		Where("j.user_id = ? AND j.account_id = ? AND j.status = 'failed' AND j.error_code NOT IN ('discarded', 'superseded')", userID, accountID).
+		Select("j.*").
+		Where(`j.user_id = ? AND j.account_id = ? AND j.status = 'failed'
+			AND j.error_code NOT IN ('discarded', 'superseded')
+			AND j.discarded_at IS NULL AND j.updated_at > ?
+			AND NOT EXISTS (SELECT 1 FROM ingestion_jobs later
+				WHERE later.user_id = j.user_id AND later.account_id = j.account_id
+				  AND later.content_hash = j.content_hash AND later.id > j.id)`, userID, accountID, since).
 		Order("j.created_at DESC, j.id DESC").
 		Limit(limit).
 		Scan(&jobs).Error

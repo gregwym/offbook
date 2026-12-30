@@ -7,9 +7,9 @@ import { manifestReason, manifestState, manifestSummaryText, type ManifestRow } 
 import { useReadingJobs } from '../import/useReadingJobs'
 
 // AccountImports keeps every statement of the account that still needs the
-// owner in sight: one being read, a preview that waits, and a failure that was
-// neither dismissed nor tried again. Several waiting statements show as one
-// count that opens the statement list.
+// owner in sight: one being read, a preview that waits, and a failure the
+// server still lists. Several waiting statements show as one count that opens
+// the statement list.
 export function AccountImports({ accountID, version, onOpen }: {
   accountID: number
   // Goes up when an import may have started or ended.
@@ -28,7 +28,7 @@ export function AccountImports({ accountID, version, onOpen }: {
       .then(({ active, failed }) => {
         if (!live) return
         setJobsFor(accountID)
-        setJobs([...active, ...failed.filter((job) => job.attention)])
+        setJobs([...active, ...failed])
         setLoadFailed(false)
       })
       .catch(() => { if (live) setLoadFailed(true) })
