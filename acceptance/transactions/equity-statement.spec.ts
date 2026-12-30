@@ -112,10 +112,9 @@ test('an equity plan statement is read on the first click and its holdings show'
       await expectNoOverflow(page)
       await expect(dialog.getByText('✓ The opening plus every change equals the closing: ACME 0 → 35, Cash $0.00 → $0.00.')).toBeVisible()
       await expect(dialog.getByText('Statement figures: opening $0.00 · closing $0.00')).toBeVisible()
-      // The days of its money rows have the name of the month. One notice names them all.
-      await expect(dialog.getByRole('region', { name: 'Statement checks' }).getByRole('listitem')).toHaveText([
-        'Page 1: Lines 1, 2, 3, 4, 5: could not be verified against a dated source line.',
-      ])
+      // The printed totals prove every row, so the covered source-check sentence
+      // no longer shows in the single preview (#1249).
+      await expect(dialog.getByRole('region', { name: 'Statement checks' })).toHaveCount(0)
       await dialog.getByRole('button', { name: 'Discard preview' }).click()
       await expect(dialog.getByText('Preview discarded. Nothing was posted to your ledger.')).toBeVisible()
       await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()

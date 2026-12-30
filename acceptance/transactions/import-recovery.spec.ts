@@ -86,6 +86,12 @@ test.describe('import recovery', () => {
 
 async function openImport(page: Page) {
   await accountAction(page, 'Import transactions')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  const list = page.getByRole('region', { name: 'Pending statements' })
+  // A previous failed attempt opens the pending list first; Add files returns
+  // to the account/file form.
+  await expect.poll(async () => (await list.isVisible().catch(() => false)) || (await page.locator('select').first().isVisible().catch(() => false))).toBe(true)
+  if (await list.isVisible().catch(() => false)) await page.getByRole('button', { name: 'Add files' }).click()
   await page.locator('select').first().selectOption({ label: 'Recov Checking' })
 }
 
