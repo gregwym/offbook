@@ -227,6 +227,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		source = "csv"
 	}
 	var loanPreview *LoanPreview
+	var prepared *ingestion.Extraction
 	if a.AccountType == "loan" && ext.Loan != nil {
 		var previous []model.LoanTerm
 		if s.db != nil {
@@ -243,8 +244,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			copied.Statement = &meta
 		}
 		ext = &copied
+		prepared = ext
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets, Loan: loanPreview, prepared: ext}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets, Loan: loanPreview, prepared: prepared}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
