@@ -46,6 +46,8 @@ type Props = {
   initialAccountID?: number
   // Open on this reading: its progress, its preview or why it failed.
   initialJob?: ImportJob
+  // Open on the list of statements to review, also when only failed ones are left.
+  showList?: boolean
   onClose: () => void
   // Called after a successful commit so the caller can refresh its list.
   onImported: (result: ImportResult) => void
@@ -63,7 +65,7 @@ type Reading = { consent: boolean; allowDuplicate?: boolean }
 // imported, discarded or undone. AI reads a PDF or photo and helps with a CSV,
 // only after an explicit click. Notices about a preview inform the owner and never
 // disable Import.
-export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, onClose, onImported, onUndone }: Props) {
+export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, showList = false, onClose, onImported, onUndone }: Props) {
   const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
   const [files, setFiles] = useState<File[]>(() => {
     const keptFile = keptOriginal(initialJob)
@@ -165,8 +167,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           loadedAccount.current = accountID
           // Only a waiting reading or preview opens the list by itself. When
           // the account has only failed attempts, Import still goes straight
-          // to choosing files; the failures stay in the import history.
-          if (!skipAutoList.current && filesRef.current.length === 0 && activity.active.length > 0 && rows.length > 0) {
+          // to choosing files, unless the list itself was asked for.
+          if (!skipAutoList.current && filesRef.current.length === 0 && (showList || activity.active.length > 0) && rows.length > 0) {
             setManifest(rows)
             setListOpen(true)
           }
@@ -176,7 +178,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       })
       .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], active: [], failed: [], loadFailed: true }) })
     return () => { cancelled = true }
-  }, [accountID, historyVersion])
+  }, [accountID, historyVersion, showList])
 
   const handleUndone = (entry: ImportHistoryEntry) => {
     setHistoryState((h) => h && {
@@ -380,6 +382,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }, [pollingID, receiveJob])
 
   const resumeJob = (active: ImportJob) => {
+    if (listOpen) {
+      setListOpen(false)
+      setFromList(true)
+    }
     startOver(keptOriginal(active))
     if (active.account_id) setAccountID(String(active.account_id))
     // A copy, so that the same failure opened twice comes into view twice.

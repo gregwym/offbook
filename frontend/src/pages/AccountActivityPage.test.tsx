@@ -316,3 +316,17 @@ it('says why a statement failed until the owner dismisses it', async () => {
   await waitFor(() => expect(screen.queryByRole('list', { name: 'Statement imports' })).toBeNull())
   expect(dismissed).toBe(1)
 })
+
+it('opens the list from the count when every statement failed', async () => {
+  const failed = (id: number, name: string) => ({ id, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: name, error_code: 'interrupted', error_message: 'The reading stopped.', dispatch_state: 'may_have_sent', rows_total: 0, attention: true, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' })
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: account1 })),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failed(6, 'may.pdf'), failed(7, 'june.pdf')] })),
+  )
+  openAccount('/accounts/1')
+  fireEvent.click(await screen.findByRole('button', { name: 'Review statements' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const list = await dialog.findByRole('region', { name: 'Pending statements' })
+  expect(list).toHaveTextContent('may.pdf')
+  expect(list).toHaveTextContent('june.pdf')
+})

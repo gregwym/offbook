@@ -216,7 +216,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
 				continue
 			}
-			checkRowAgainstLines(r, lines, occupied, meta.AccountType, &notes)
+			checkRowAgainstLines(r, printedAmounts(r, ext.Loan), lines, occupied, meta.AccountType, &notes)
 		}
 	}
 	meta.Issues = append(meta.Issues, notes.issues()...)
@@ -566,20 +566,39 @@ func descriptionTokens(description string, memo []string) []string {
 	return out
 }
 
-func amountAgainstRow(token lineAmount, rowAmount decimal.Decimal) (strong, weak, opposite bool) {
-	if !token.value.Equal(rowAmount.Abs()) {
-		return false, false, false
+// printedAmounts are the amounts the row's own line can print. A loan statement
+// lists a payment with its whole total and prints the principal in a table of
+// its own, so the line of a principal row can show that payment's total.
+func printedAmounts(r *ingestion.ParsedRow, loan *ingestion.LoanDetails) []decimal.Decimal {
+	out := []decimal.Decimal{r.Amount}
+	if loan == nil {
+		return out
 	}
-	if !token.explicit {
-		return false, true, false
+	for _, p := range loan.Payments {
+		if p.Total != nil && p.Principal != nil && p.Principal.Equal(r.Amount) &&
+			p.Date.Format(time.DateOnly) == r.Date.Format(time.DateOnly) {
+			out = append(out, *p.Total)
+		}
 	}
-	if token.sign == rowAmount.Sign() {
-		return true, false, false
-	}
-	return false, false, true
+	return out
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, notes *rowNotes) {
+func amountAgainstRow(token lineAmount, amounts []decimal.Decimal) (strong, weak, opposite bool) {
+	for _, amount := range amounts {
+		switch {
+		case !token.value.Equal(amount.Abs()):
+		case !token.explicit:
+			weak = true
+		case token.sign == amount.Sign():
+			strong = true
+		default:
+			opposite = true
+		}
+	}
+	return strong, weak, opposite
+}
+
+func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lines []string, occupied []bool, accountType string, notes *rowNotes) {
 	type candidate struct {
 		index   int
 		end     int
@@ -587,7 +606,6 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		weak    bool
 		context string
 	}
-	rowAmount := r.Amount
 	desc := descriptionTokens(r.Description, r.MemoLines)
 	pageHasAnyDate := false
 	anyAmountFound := false
@@ -605,7 +623,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		tokens := extractLineAmounts(masked)
 		strong, weak, opposite := false, false, false
 		for _, tok := range tokens {
-			s, w, o := amountAgainstRow(tok, rowAmount)
+			s, w, o := amountAgainstRow(tok, amounts)
 			strong = strong || s
 			weak = weak || w
 			opposite = opposite || o
@@ -665,7 +683,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 				masked := maskDates(line)
 				strong, weak, opposite := false, false, false
 				for _, tok := range extractLineAmounts(masked) {
-					s, w, o := amountAgainstRow(tok, rowAmount)
+					s, w, o := amountAgainstRow(tok, amounts)
 					strong = strong || s
 					weak = weak || w
 					opposite = opposite || o

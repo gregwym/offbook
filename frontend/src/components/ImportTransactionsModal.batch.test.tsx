@@ -426,6 +426,21 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     expect(within(screen.getByRole('region', { name: 'Import history' })).getByText('old.pdf')).toBeVisible()
   })
 
+  it('leaves the list for the file chooser when a failure in the history is tried again', async () => {
+    const failed = job(154, 'fresh.pdf', {
+      status: 'failed', phase: 'failed', error_code: 'incomplete',
+      error_message: 'The reading stopped before the end.', attention: true,
+    })
+    const active = job(156, 'waiting.pdf', { summary: readySummary('2026-11-16') })
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [active], failed: [failed] })))
+    renderModal()
+    await screen.findByRole('region', { name: 'Pending statements' })
+    fireEvent.click(within(screen.getByRole('region', { name: 'Import history' })).getByRole('button', { name: 'Try again' }))
+    expect(screen.getByLabelText('File', { exact: true })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('fresh.pdf')
+  })
+
   it('reads batch CSV files on the server without AI and says so, with consent false on every CSV upload', async () => {
     const posts: Array<{ consent: string | null; config: string | null }> = []
     let n = 0

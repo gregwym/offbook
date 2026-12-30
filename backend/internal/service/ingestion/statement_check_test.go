@@ -43,6 +43,39 @@ func TestCheckTotals_RunningBalance(t *testing.T) {
 	}
 }
 
+// A loan lists only the principal of its payments, while the statement can
+// print what was paid altogether. That total is no difference, but it proves
+// nothing about the principal either.
+func TestCheckTotals_LoanPaymentsPrintedWhole(t *testing.T) {
+	money := func(s string) *decimal.Decimal { return new(decimal.RequireFromString(s)) }
+	for _, tc := range []struct {
+		summary StatementSummary
+		total   *decimal.Decimal
+		differs bool
+		adds    bool
+	}{
+		{StatementSummary{Debits: "0.00", Credits: "3100.00"}, money("3100"), false, false},
+		{StatementSummary{Debits: "0.00", Credits: "500.00"}, money("3100"), false, true},
+		{StatementSummary{Debits: "0.00", Credits: "3000.00"}, money("3100"), true, false},
+		{StatementSummary{Debits: "0.00", Credits: "3100.00"}, nil, true, false},
+		{StatementSummary{Net: "3100.00"}, money("3100"), false, false},
+		{StatementSummary{Net: "-500.00"}, money("3100"), false, true},
+		{StatementSummary{Net: "3000.00"}, money("3100"), true, false},
+	} {
+		ext := &Extraction{
+			Rows:      []ParsedRow{NewRow(1, "2030-03-01", "500.00", "Payment received", 1)},
+			Loan:      &LoanDetails{Payments: []LoanPayment{{Date: time.Date(2030, 3, 1, 0, 0, 0, 0, time.UTC), Total: tc.total, Principal: money("500")}}},
+			Statement: &StatementMetadata{AccountType: "loan", Summary: tc.summary},
+		}
+		if _, notices := CheckTotals(ext); len(notices) > 0 != tc.differs {
+			t.Errorf("%+v: notices %+v", tc.summary, notices)
+		}
+		if got := RowsAddUp(ext); got != tc.adds {
+			t.Errorf("%+v: rows add up = %v, want %v", tc.summary, got, tc.adds)
+		}
+	}
+}
+
 func TestCheckAssets(t *testing.T) {
 	units := func(n int64) *decimal.Decimal { return new(decimal.NewFromInt(n)) }
 	at := time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC)
