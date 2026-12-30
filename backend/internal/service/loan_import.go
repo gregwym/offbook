@@ -299,11 +299,31 @@ func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.
 	if !matched {
 		return false
 	}
-	if tableExcludesSplit && period.Principal != nil {
-		// The table left out payments printed separately; their principal is
-		// still principal paid this period for reconciliation.
-		total := remainder[0].Add(splitParts[0])
-		period.Principal = &total
+	if tableExcludesSplit {
+		// The table left out payments printed separately; their parts are
+		// still paid this period and belong in the period totals checked
+		// against the payment list.
+		add := func(field *decimal.Decimal, extra decimal.Decimal) *decimal.Decimal {
+			if field == nil {
+				return nil
+			}
+			total := field.Add(extra)
+			return &total
+		}
+		period.Principal = add(period.Principal, splitParts[0])
+		period.Interest = add(period.Interest, splitParts[1])
+		period.Escrow = add(period.Escrow, splitParts[2])
+		period.Fees = add(period.Fees, splitParts[3])
+		period.Unapplied = add(period.Unapplied, splitParts[4])
+		if period.Total != nil {
+			total := *period.Total
+			for _, p := range details.Payments {
+				if paymentHasBreakdown(p) && p.Total != nil {
+					total = total.Add(*p.Total)
+				}
+			}
+			period.Total = &total
+		}
 	}
 	if len(unsplit) == 1 {
 		p := &details.Payments[unsplit[0]]
@@ -511,7 +531,7 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 		}
 		if !sum.Equal(*p.Total) {
 			note("loan_payment_mismatch", fmt.Sprintf("Payment on %s: the parts add up to %s but the printed total is %s: a difference of %s. The printed figures are kept.",
-				p.Date.Format(time.DateOnly), sum.StringFixed(2), p.Total.StringFixed(2), sum.Sub(*p.Total).StringFixed(2)))
+				p.Date.Format(time.DateOnly), sum.StringFixed(2), p.Total.StringFixed(2), sum.Sub(*p.Total).Abs().StringFixed(2)))
 		}
 	}
 
@@ -553,7 +573,7 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 	}
 	if !paymentPrincipal.Equal(positiveSum) {
 		note("loan_principal_mismatch", fmt.Sprintf("The payment list adds up to %s principal but the principal entries add up to %s: a difference of %s. The printed figures are kept.",
-			paymentPrincipal.StringFixed(2), positiveSum.StringFixed(2), paymentPrincipal.Sub(positiveSum).StringFixed(2)))
+			paymentPrincipal.StringFixed(2), positiveSum.StringFixed(2), paymentPrincipal.Sub(positiveSum).Abs().StringFixed(2)))
 	}
 
 	// 3. Original amount as a balance report on the loan date, unless this is
