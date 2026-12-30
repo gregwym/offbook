@@ -105,7 +105,7 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await expect(dialog.getByText('90 rows read')).toBeVisible()
     await close(dialog)
     await page.reload()
-    await expect(imports).toContainText('“long-statement.pdf” is ready to review', { timeout: 30_000 })
+    await expect(imports).toContainText('“long-statement.pdf” is Ready', { timeout: 30_000 })
     await shot('3-ready')
     await imports.getByRole('button', { name: 'Review' }).click()
     // Six pages of fifteen lines in three requests, and one that compares them.
@@ -138,14 +138,15 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeHidden()
     await expectNoOverflow(page)
     await shot('5-failed-window')
-    await dialog.getByRole('heading', { name: 'Could not be read' }).scrollIntoViewIfNeeded()
+    await dialog.getByRole('heading', { name: 'Previous imports' }).scrollIntoViewIfNeeded()
     await shot('6-history')
     await close(dialog)
     await imports.getByRole('button', { name: 'Dismiss' }).click()
     await expect(imports).toBeHidden()
     await page.reload()
     await page.getByRole('button', { name: 'Import', exact: true }).click()
-    await expect(dialog.getByRole('heading', { name: 'Could not be read' })).toBeVisible()
+    const failedRow = dialog.getByRole('button', { name: /cut-off\.pdf · Could not be read/ })
+    await expect(failedRow).toBeVisible()
     await expect(imports).toBeHidden()
 
     // The history starts another try. It fails too, with the file at hand.
@@ -158,7 +159,7 @@ test('a statement stays in sight while it is read, when it is ready and when it 
       await (await chooser).setFiles(path)
     }
     const chosen = () => fileBox.evaluate((input: HTMLInputElement) => input.files?.[0]?.name)
-    await dialog.getByRole('button', { name: 'Try again' }).click()
+    await failedRow.click()
     await expect(alert).toContainText('Choose “cut-off.pdf” again')
     await expect(alert).toBeInViewport({ ratio: 1 })
     await choose()

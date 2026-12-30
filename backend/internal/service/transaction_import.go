@@ -118,6 +118,9 @@ type ImportResult struct {
 	Reconciled *bool    `json:"reconciled,omitempty"`
 	RowSum     string   `json:"row_sum,omitempty"`
 	DocTotals  []string `json:"doc_totals,omitempty"`
+	// ReconcileDifference is the gap to the statement total when Reconciled is
+	// false and the statement's own notices do not name one.
+	ReconcileDifference string `json:"reconcile_difference,omitempty"`
 	// Statement snapshots and remaining differences. Saving a report
 	// does not create a reconciling transaction.
 	Positions      []PositionPreview `json:"positions,omitempty"`

@@ -1,36 +1,28 @@
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { undoImport } from '../../api/imports'
-import type { ImportHistoryEntry, ImportJob } from '../../types/transaction'
+import type { ImportHistoryEntry } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
 import { LoadFailed } from '../LoadFailed'
 import { TimeAgo } from '../TimeAgo'
 import { OpeningEffects } from '../ImportDecisions'
-import { PHASE_LABEL, isNotUndoable, jobFailureMessage, jobPhase, partRead, undoErrMsg } from './importFile'
+import { isNotUndoable, undoErrMsg } from './importFile'
 
 // ImportHistoryList is the per-account audit of imports (#376): what was
 // imported when, row outcomes, and whether it reconciled to the statement's own
 // total. A mismatch is called out in amber, and an attempt that failed says why.
 export function ImportHistoryList({
   entries,
-  active,
-  failed,
   loadFailed,
   currency,
   onUndone,
   onRefresh,
-  onResume,
-  busy,
 }: {
   entries: ImportHistoryEntry[] | null
-  active: ImportJob[] | null
-  failed: ImportJob[]
   loadFailed: boolean
   currency?: string
   onUndone: (entry: ImportHistoryEntry) => void
   onRefresh: () => void
-  onResume: (job: ImportJob) => void
-  busy: boolean
 }) {
   // Inline two-step undo: one entry at a time is "confirming"; errors stay on
   // the entry that failed so the user can retry.
@@ -60,61 +52,15 @@ export function ImportHistoryList({
       setUndoing(null)
     }
   }
-  if (entries === null && active === null) {
+  if (entries === null) {
     return <p className="text-xs text-sub">Loading import history…</p>
   }
   if (loadFailed) {
     return <LoadFailed what="import history" retry={onRefresh} />
   }
-  const activeJobs = active ?? []
   const history = entries ?? []
   return (
     <section aria-label="Import history" id="import-history">
-      {activeJobs.length > 0 && (
-        <div className="mb-3">
-          <h3 className="eyebrow mb-1">In progress and awaiting preview</h3>
-          <ul className="divide-y divide-line rounded-lg border border-accent/35 bg-tint/50 text-sm">
-            {activeJobs.map((job) => (
-              <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                <div>
-                  <p className="font-medium text-ink break-all">{job.file_name || `${job.source.toUpperCase()} extraction`}</p>
-                  <p className="text-xs text-sub">
-                    {job.status === 'processing'
-                      ? [`${PHASE_LABEL[jobPhase(job)]}…`, partRead(job)].filter(Boolean).join(' ')
-                      : job.phase === 'columns' ? 'Its columns have to be chosen' : 'Preview ready to review'}
-                    {' · '}nothing has been posted to the ledger
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onResume(job)}
-                  className="btn btn-sm btn-tint"
-                >
-                  Resume preview
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {failed.length > 0 && (
-        <div className="mb-3">
-          <h3 className="eyebrow mb-1">Could not be read</h3>
-          <ul className="divide-y divide-line rounded-lg border border-line text-sm">
-            {failed.map((job) => (
-              <li key={job.id} className="px-3 py-2">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span className="font-medium text-ink break-all">{job.file_name || `${job.source.toUpperCase()} import`}</span>
-                  <span className="text-xs text-sub"><TimeAgo when={job.updated_at} /></span>
-                </div>
-                <p className="mt-0.5 text-xs text-sub">{jobFailureMessage(job)}</p>
-                <button type="button" disabled={busy} onClick={() => onResume(job)} className="btn btn-sm mt-1">Try again</button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
       <h3 className="eyebrow mb-1">Previous imports</h3>
       {history.length === 0 ? (
         <p className="text-xs text-sub">No completed imports into this account yet.</p>

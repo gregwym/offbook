@@ -233,6 +233,9 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 		}
 	}
 	res.Reconciled = &matched
+	if !matched {
+		res.ReconcileDifference = totalsDifference(absSum, ext.DocTotals)
+	}
 }
 
 // reconcileLoan compares the principal rows with the loan statement's printed
@@ -256,6 +259,12 @@ func reconcileLoan(res *ImportResult, ext *ingestion.Extraction, net decimal.Dec
 			matched = false
 		}
 		res.Reconciled = &matched
+		if !matched {
+			res.ReconcileDifference = ""
+		}
+		if !matched && !net.Equal(*loan.PaidInPeriod.Principal) {
+			res.ReconcileDifference = net.Sub(*loan.PaidInPeriod.Principal).Abs().StringFixed(2)
+		}
 		return
 	}
 	missing := slices.ContainsFunc(loan.Payments, func(p ingestion.LoanPayment) bool { return p.Principal == nil })

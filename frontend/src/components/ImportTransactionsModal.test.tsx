@@ -658,7 +658,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       expect(await screen.findByText('Could not be read')).toBeVisible()
       expect(screen.getByText('may.pdf')).toBeVisible()
       expect(screen.getByText(/was cut off before the statement was complete/)).not.toHaveTextContent(/only if you intend/)
-      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      fireEvent.click(screen.getByRole('button', { name: /may\.pdf/ }))
       expect(screen.getByRole('alert')).toHaveTextContent(/Choose “may.pdf” again/)
       expect(screen.getByRole('button', { name: 'Send & preview' })).toBeVisible()
     })
@@ -709,21 +709,21 @@ describe('ImportTransactionsModal import history (#376)', () => {
     server.use(
       http.get(`${API}/imports`, () => HttpResponse.json({
         data: [], total: 0,
-        active: [{ ...aiJob(preview, 31), preview: undefined }],
+        active: [{ ...aiJob(preview, 31), preview: undefined, summary: { state: 'ready', statement_date: '2026-05-31', period_start: '2026-05-01', period_end: '2026-05-31', new_count: 1, closing_balance: '95.50', currency: 'USD' } }],
       })),
-      http.get(`${API}/imports/31`, () => HttpResponse.json({ data: aiJob(preview, 31) })),
+      http.get(`${API}/imports/31`, () => HttpResponse.json({ data: { ...aiJob(preview, 31), summary: { state: 'ready', statement_date: '2026-05-31', period_start: '2026-05-01', period_end: '2026-05-31', new_count: 1, closing_balance: '95.50', currency: 'USD' } } })),
       http.post(`${API}/imports/31/discard`, () => HttpResponse.json({
         data: { id: 31, status: 'failed', phase: 'discarded', source: 'pdf', dispatch_state: 'received', rows_total: 1, error_code: 'discarded', error_message: 'Preview discarded by the user.', created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z' },
       })),
     )
     renderModal()
-    fireEvent.click(await screen.findByRole('button', { name: 'Resume preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: /stmt\.pdf/ }))
     // The list says that it waits; the preview itself is asked for now.
-    expect(await screen.findByText(/^Checking “/)).toBeVisible()
     expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Discard preview' }))
     expect(await screen.findByText('Preview discarded. Nothing was posted to your ledger.')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Pending statements' })).toBeVisible()
   })
 
   it('omits a missing posting date and keeps real posting and transaction dates (#968)', async () => {

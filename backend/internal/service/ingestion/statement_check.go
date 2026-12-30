@@ -162,7 +162,7 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 	}
 
 	if net, ok := figure("net change", s.Net); ok && !same(m.Net, net) {
-		note(0, "The rows add up to %s, but the statement lists a net change of %s.", m.Net, net)
+		note(0, "The rows add up to %s, but the statement lists a net change of %s: a difference of %s.", m.Net, net, m.Net.Sub(net))
 	}
 	var opening, closing decimal.Decimal
 	var haveOpening, haveClosing bool
@@ -178,10 +178,10 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.", opening, closing, change, m.Net, gap)
 	}
 	if debits, ok := figure("total money out", s.Debits); ok && !debits.Abs().Equal(m.Debits) {
-		note(0, "Money out adds up to %s, but the statement lists %s.", m.Debits, debits.Abs())
+		note(0, "Money out adds up to %s, but the statement lists %s: a difference of %s.", m.Debits, debits.Abs(), m.Debits.Sub(debits.Abs()))
 	}
 	if credits, ok := figure("total money in", s.Credits); ok && !credits.Abs().Equal(m.Credits) {
-		note(0, "Money in adds up to %s, but the statement lists %s.", m.Credits, credits.Abs())
+		note(0, "Money in adds up to %s, but the statement lists %s: a difference of %s.", m.Credits, credits.Abs(), m.Credits.Sub(credits.Abs()))
 	}
 	if s.DebitCount > 0 {
 		checked = true
@@ -227,7 +227,7 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 			if liability && last.IsPositive() {
 				lead = last.Sub(moved)
 			}
-			note(row.Page, "Line %d prints a balance of %s, but the rows before it lead to %s.", row.Line, after, lead)
+			note(row.Page, "Line %d prints a balance of %s, but the rows before it lead to %s: a difference of %s.", row.Line, after, lead, after.Sub(lead))
 		}
 		last, moved, known = after, decimal.Zero, true
 	}
@@ -238,7 +238,7 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		if printed, ok := printedAmount(s.Closing); ok {
 			checked = true
 			if !same(*ext.ClosingBalance, printed) {
-				note(0, "The statement gives two closing balances: %s and %s.", *ext.ClosingBalance, printed)
+				note(0, "The statement gives two closing balances: %s and %s: a difference of %s.", *ext.ClosingBalance, printed, ext.ClosingBalance.Sub(printed))
 			}
 		}
 	}

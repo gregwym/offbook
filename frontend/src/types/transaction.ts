@@ -334,11 +334,24 @@ export type ImportJob = {
   statement?: StatementMetadata
   // Loan terms and payment breakdowns read from a loan statement (#1242).
   loan?: LoanPreview
+  // List view of a pending job: Ready/Needs a look, date and key figures.
+  summary?: ImportSummary
   created_at: string
   updated_at: string
   discarded_at?: string
   // A recent failure the owner has neither dismissed nor tried again.
   attention?: boolean
+}
+
+export type ImportSummary = {
+  state: 'reading' | 'ready' | 'needs_look' | 'failed'
+  reason?: string
+  statement_date?: string
+  period_start?: string
+  period_end?: string
+  new_count: number
+  closing_balance?: string
+  currency?: string
 }
 
 export type ImportResult = {
@@ -369,6 +382,8 @@ export type ImportResult = {
   reconciled?: boolean | null
   row_sum?: string
   doc_totals?: string[]
+  // Gap to the statement total when reconciled is false and no notice names it.
+  reconcile_difference?: string
   // Opening + changes against the closing of each asset of a statement with
   // holdings. The cash has no name.
   checks?: { asset: string; opening?: string; changes: string; closing?: string; state: 'matched' | 'different' | 'unchecked'; rows: number }[]
@@ -545,6 +560,9 @@ export type ImportHistoryEntry = {
   // difference is the gap to the nearest total when reconciled is false.
   reconciled: boolean | null
   difference?: string
+  statement_date?: string
+  period_start?: string
+  period_end?: string
   // Undo (IMP-01): undone_at is set once the import's rows were removed;
   // can_undo is false for undone or legacy imports with no linked rows, and
   // for an older import while undo_blocked_by (a newer import that recorded
