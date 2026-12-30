@@ -308,32 +308,45 @@ func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.
 	return true
 }
 
-var missingPrincipalNoteRE = regexp.MustCompile(`(?i)\b(?:no|not|never|without|missing|omitted|unlisted|cannot|could not|does not|doesn't|did not|didn't)\b[^.\n]{0,60}\b(?:listed|printed|shown|included|provided|reported|split|print[a-z]*)\b|\b(?:principal|breakdown)\b[^.\n]{0,60}\b(?:not|never|missing|without|omitted|unlisted|excluded|absent)\b|\b(?:no|without)\b[^.\n]{0,40}\b(?:principal|breakdown)\b`)
+var (
+	missingNoteRE  = regexp.MustCompile(`(?i)\b(?:no|not|never|without|missing|omitted|unlisted|cannot|could not|does not|doesn't|did not|didn't)\b[^.\n]{0,60}\b(?:listed|printed|shown|included|provided|reported|split|print[a-z]*)\b|\b(?:principal|breakdown)\b[^.\n]{0,60}\b(?:not|never|missing|without|omitted|unlisted|excluded|absent)\b|\b(?:no|without)\b[^.\n]{0,40}\b(?:principal|breakdown)\b`)
+	loanEntryRE    = regexp.MustCompile(`(?i)\b(?:principal|breakdowns?|split|payments?|rows?|transactions?)\b`)
+	noteSentenceRE = regexp.MustCompile(`[.!?]\s+`)
+)
 
-// filterLoanStatementIssues keeps model notes that are still true after the
-// period total completed the payments, and removes notices that expose
-// internal field names.
-func filterLoanStatementIssues(issues []ingestion.StatementIssue, details *ingestion.LoanDetails) []ingestion.StatementIssue {
-	allHavePrincipal := details != nil && len(details.Payments) > 0
-	if allHavePrincipal {
-		for _, p := range details.Payments {
-			if p.Principal == nil {
-				allHavePrincipal = false
-				break
-			}
+// dropMissingPrincipalSentences removes the sentences that say a payment's
+// principal was not printed or listed, and keeps the rest of the note.
+func dropMissingPrincipalSentences(note string) string {
+	var kept []string
+	start := 0
+	for _, end := range append(noteSentenceRE.FindAllStringIndex(note, -1), []int{len(note), len(note)}) {
+		sentence := strings.TrimSpace(note[start:end[1]])
+		start = end[1]
+		if sentence == "" || loanEntryRE.MatchString(sentence) && missingNoteRE.MatchString(sentence) {
+			continue
 		}
+		kept = append(kept, sentence)
 	}
+	return strings.Join(kept, " ")
+}
+
+// filterLoanStatementIssues keeps the model's notes that are still true once
+// the payments are complete, and removes notes that expose internal field
+// names. found is what prepareLoanImport reported about the payments.
+func filterLoanStatementIssues(issues []ingestion.StatementIssue, details *ingestion.LoanDetails, found []ingestion.StatementIssue) []ingestion.StatementIssue {
+	complete := len(details.Payments) > 0 && !slices.ContainsFunc(found, func(i ingestion.StatementIssue) bool {
+		return i.Code == "loan_payment_missing_principal" || i.Code == "loan_payment_mismatch"
+	})
 	out := make([]ingestion.StatementIssue, 0, len(issues))
 	for _, issue := range issues {
 		if issue.Code == "statement_note" {
-			message := ingestion.CleanStatementNote(issue.Message)
-			if message == "" {
+			issue.Message = ingestion.CleanStatementNote(issue.Message)
+			if complete {
+				issue.Message = dropMissingPrincipalSentences(issue.Message)
+			}
+			if issue.Message == "" {
 				continue
 			}
-			if allHavePrincipal && missingPrincipalNoteRE.MatchString(message) {
-				continue
-			}
-			issue.Message = message
 		}
 		out = append(out, issue)
 	}
@@ -359,12 +372,22 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 
 	// 0. A period total completes unsplit payments when it matches exactly.
 	combinedDerived := map[int]bool{}
-	supplementPaymentsFromPeriod(details, ext.Statement, &rows, combinedDerived)
+	for i, p := range details.Payments {
+		// A payment listed in full as principal, such as an extra payment.
+		if !paymentHasBreakdown(p) && p.Total != nil && hasPositiveRow(rows, p.Date, *p.Total) {
+			details.Payments[i].Principal = copyDecimalPtr(p.Total)
+		}
+	}
+	completed := supplementPaymentsFromPeriod(details, ext.Statement, &rows, combinedDerived)
 
 	// 1. Payment parts add up to the printed total; a payment with no split
-	// says its principal was not printed instead of reporting a 0.00 sum.
+	// says its principal was not printed instead of reporting a 0.00 sum,
+	// unless the period total already covered it.
 	for _, p := range details.Payments {
 		if !paymentHasBreakdown(p) {
+			if completed {
+				continue
+			}
 			note("loan_payment_missing_principal", fmt.Sprintf("Payment on %s: this payment's principal was not printed, so it was not listed.",
 				p.Date.Format(time.DateOnly)))
 			continue

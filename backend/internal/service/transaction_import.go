@@ -240,7 +240,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		copied.Loan, copied.Rows = details, rows
 		if copied.Statement != nil {
 			meta := *copied.Statement
-			meta.Issues = append(filterLoanStatementIssues(copied.Statement.Issues, details), issues...)
+			meta.Issues = append(filterLoanStatementIssues(copied.Statement.Issues, details, issues), issues...)
 			copied.Statement = &meta
 		}
 		ext = &copied

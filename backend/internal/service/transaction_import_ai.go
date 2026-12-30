@@ -244,7 +244,14 @@ func reconcileLoan(res *ImportResult, ext *ingestion.Extraction, net decimal.Dec
 		return
 	}
 	if loan.PaidInPeriod != nil && loan.PaidInPeriod.Principal != nil {
-		matched := net.Equal(*loan.PaidInPeriod.Principal)
+		// A draw or interest added to the loan is not part of what was paid.
+		paid := decimal.Zero
+		for _, r := range ext.Rows {
+			if !r.Report() && r.Amount.IsPositive() {
+				paid = paid.Add(r.Amount)
+			}
+		}
+		matched := net.Equal(*loan.PaidInPeriod.Principal) || paid.Equal(*loan.PaidInPeriod.Principal)
 		if res.Reconciled != nil && !*res.Reconciled {
 			matched = false
 		}

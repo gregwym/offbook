@@ -205,8 +205,8 @@ func TestLoanPeriod_MultipleUnsplitPaymentsCombinedRow(t *testing.T) {
 	if hasNoteContaining(preview, "parts add up") {
 		t.Fatalf("preview notes = %q, want no parts-add-up note", noteText(preview))
 	}
-	if !hasNoteContaining(preview, "principal was not printed") {
-		t.Fatalf("preview notes = %q, want a missing-principal note", noteText(preview))
+	if hasNoteContaining(preview, "principal was not printed") {
+		t.Errorf("preview notes = %q, want no missing-principal note once the combined row lists it", noteText(preview))
 	}
 	if preview.Reconciled == nil || !*preview.Reconciled {
 		t.Fatalf("reconciled = %v, want true for row total 601.50 against period principal 601.50", preview.Reconciled)
@@ -520,5 +520,77 @@ func TestLoanPeriod_EmptyAccountIsNotPaidOff(t *testing.T) {
 	}
 	if !view.Projection.PaidOff || view.Projection.PayoffDate != nil {
 		t.Fatalf("paid-off projection = %+v, want Paid off", view.Projection)
+	}
+}
+
+// Two unsplit payments covered by one combined row: neither our notice nor the
+// model's explanation may still say that the principal was not listed.
+func TestLoanPeriod_CombinedRowLeavesNoMissingPrincipalNotice(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	ext := loanStatementExtraction(t, nil, "-199398.50", "2031-06-16",
+		ingestion.StatementIssue{Code: "statement_note", Message: "The table prints aggregate principal of $601.50 for the period but does not print how that principal was allocated between the two payments, so no principal transaction rows were created. The printed interest rate applies until June 2036."},
+		ingestion.StatementIssue{Code: "statement_note", Message: "Page 2 was not included."})
+	ext.Loan = &ingestion.LoanDetails{
+		Payments: []ingestion.LoanPayment{
+			{Date: *dayptr("2031-05-20"), Total: dptr("1500.00")},
+			{Date: *dayptr("2031-06-03"), Total: dptr("1500.00")},
+		},
+		PaidInPeriod: &ingestion.LoanPeriod{Total: dptr("3000.00"), Principal: dptr("601.50"), Interest: dptr("1998.50"), Escrow: dptr("400.00")},
+	}
+	preview, err := importLoanExt(t, svc, uid, acct, docBytes("period-combined-notes"), ext, false)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if len(preview.Rows) != 1 || !hasRowAmount(preview, "601.50") {
+		t.Fatalf("preview rows = %s, want one combined row 601.50", previewRowAmounts(preview))
+	}
+	all := noteText(preview)
+	for _, bad := range []string{"was not printed", "not listed", "no principal transaction rows"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("preview notices contain %q: %s", bad, all)
+		}
+	}
+	for _, want := range []string{"The printed interest rate applies until June 2036.", "Page 2 was not included."} {
+		if !strings.Contains(all, want) {
+			t.Errorf("preview notices lost %q: %s", want, all)
+		}
+	}
+}
+
+// An extra payment listed as a principal row but given without its own split
+// is still a payment that went to principal in full.
+func TestLoanPeriod_ExtraPaymentWithoutSplitUsesItsPrincipalRow(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	ext := periodLoan(t, "3350.00", "750.00", "2000.00", "600.00", true)
+	ext.Loan.Payments[1] = ingestion.LoanPayment{Date: *dayptr("2031-06-01"), Total: dptr("250.00")}
+	preview, err := importLoanExt(t, svc, uid, acct, docBytes("period-extra-nosplit"), ext, false)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if len(preview.Rows) != 2 || !hasRowAmount(preview, "500") || !hasRowAmount(preview, "250") || len(preview.Loan.Payments) != 2 {
+		t.Fatalf("preview rows = %s payments = %+v, want 500 and 250 for two payments", previewRowAmounts(preview), preview.Loan.Payments)
+	}
+	if preview.Balance == nil || preview.Balance.Opening == nil || !preview.Balance.Opening.After.Equal(dec("-400000")) {
+		t.Fatalf("preview balance = %+v, want opening -400000", preview.Balance)
+	}
+	if preview.Reconciled == nil || !*preview.Reconciled {
+		t.Fatalf("reconciled = %v, want true", preview.Reconciled)
+	}
+}
+
+// A draw in the same period is not part of the principal paid.
+func TestLoanPeriod_DrawDoesNotBreakPrincipalCheck(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	t.Cleanup(func() { cleanupLoanRows(t, g, uid) })
+	ext := periodLoan(t, "3350.00", "750.00", "2000.00", "600.00", true)
+	ext.Rows = append(ext.Rows, ingestion.NewRow(2, "2031-06-05", "-1000.00", "Advance", 1))
+	preview, err := importLoanExt(t, svc, uid, acct, docBytes("period-draw"), ext, false)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if preview.Reconciled == nil || !*preview.Reconciled {
+		t.Fatalf("reconciled = %v, want true", preview.Reconciled)
 	}
 }
