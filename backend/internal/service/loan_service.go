@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -592,17 +591,17 @@ func (s *LoanService) UpdatePayment(ctx context.Context, userID, id int64, in Lo
 	}
 	var out LoanPaymentData
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		group, err := combinedLoanGroupForPayment(ctx, tx, a, &existing)
+		group, err := loanGroupOf(ctx, tx, existing)
 		if err != nil {
 			return err
 		}
-		if group != nil && len(group.Members) > 1 {
-			remaining := slices.DeleteFunc(slices.Clone(group.Members), func(m model.LoanPayment) bool { return m.ID == existing.ID })
-			if len(remaining) > 0 {
-				if _, err := rebalanceLoanGroup(tx, a, group.Members, remaining, group.Rows); err != nil {
-					return err
-				}
-			}
+		share, err := takeLoanShare(tx, group, existing.ID)
+		if err != nil {
+			return err
+		}
+		opts := loanLedgerSync{EntrySource: "manual", ManualOwned: true}
+		if !modelPaymentHasBreakdown(existing) && !modelPaymentHasBreakdown(*p) {
+			opts.Period = share // still unsplit: what the period says of it stands
 		}
 		existing.PaymentDate = p.PaymentDate
 		existing.Total, existing.Principal, existing.Interest = p.Total, p.Principal, p.Interest
@@ -613,7 +612,7 @@ func (s *LoanService) UpdatePayment(ctx context.Context, userID, id int64, in Lo
 		if err := tx.Save(&existing).Error; err != nil {
 			return err
 		}
-		if _, _, err := syncLoanPaymentGroup(ctx, tx, a, &existing, loanLedgerSync{EntrySource: "manual", ManualOwned: true}); err != nil {
+		if _, _, err := syncLoanPaymentGroup(ctx, tx, a, &existing, opts); err != nil {
 			return err
 		}
 		if err := RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID); err != nil {
@@ -644,17 +643,12 @@ func (s *LoanService) DeletePayment(ctx context.Context, userID, id int64) error
 		return err
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		group, err := combinedLoanGroupForPayment(ctx, tx, a, &existing)
+		group, err := loanGroupOf(ctx, tx, existing)
 		if err != nil {
 			return err
 		}
-		if group != nil && len(group.Members) > 1 {
-			remaining := slices.DeleteFunc(slices.Clone(group.Members), func(m model.LoanPayment) bool { return m.ID == existing.ID })
-			if len(remaining) > 0 {
-				if _, err := rebalanceLoanGroup(tx, a, group.Members, remaining, group.Rows); err != nil {
-					return err
-				}
-			}
+		if _, err := takeLoanShare(tx, group, existing.ID); err != nil {
+			return err
 		}
 		if _, err := deleteLoanGroupTransactions(tx, userID, a.ID, existing.ID, model.DeletedByUser); err != nil {
 			return err

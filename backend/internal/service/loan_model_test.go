@@ -864,7 +864,8 @@ func TestLoanImport_PaymentSharedByStatementsStaysOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first import: %v", err)
 	}
-	if _, err := importLoanExt(t, svc, uid, acct, *doc2, ext2, true); err != nil {
+	res2, err := importLoanExt(t, svc, uid, acct, *doc2, ext2, true)
+	if err != nil {
 		t.Fatalf("second import with different bytes: %v", err)
 	}
 	var pays []model.LoanPayment
@@ -903,6 +904,15 @@ func TestLoanImport_PaymentSharedByStatementsStaysOne(t *testing.T) {
 	g.Raw(`SELECT COALESCE(SUM(amount), 0)::text FROM transactions WHERE account_id = ? AND loan_payment_id IS NOT NULL AND deleted_at IS NULL`, acct).Scan(&net)
 	if d, err := decimal.NewFromString(net); err != nil || !d.Equal(dec("700")) {
 		t.Fatalf("payment group net after undoing first statement = %s, want 700", net)
+	}
+	if _, err := svc.UndoImport(context.Background(), uid, *res2.JobID); err != nil {
+		t.Fatalf("undo second import: %v", err)
+	}
+	var paysLeft, rowsLeft int64
+	g.Model(&model.LoanPayment{}).Where("account_id = ?", acct).Count(&paysLeft)
+	g.Model(&model.Transaction{}).Where("account_id = ? AND loan_payment_id IS NOT NULL AND deleted_at IS NULL", acct).Count(&rowsLeft)
+	if paysLeft != 0 || rowsLeft != 0 {
+		t.Fatalf("after undoing both statements payments=%d rows=%d, want none", paysLeft, rowsLeft)
 	}
 
 	// The same statement with two identical printed payments keeps both.

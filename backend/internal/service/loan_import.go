@@ -908,7 +908,11 @@ func presentLoanPreviewRows(r *ImportResult, details *ingestion.LoanDetails, a *
 // import; a manual payment always stays. Ledger rows of a payment that goes
 // are removed with it, and the assets they touched are returned so the caller
 // refreshes their positions.
-func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) ([]int64, error) {
+//
+// It runs after the withdrawal decided which imported rows go. A payment whose
+// receipt row stayed stays with its whole group, and from then on belongs to
+// the statements that still list that row (holders, by transaction).
+func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, holders map[int64][]int64) ([]int64, error) {
 	if tx == nil {
 		return nil, nil
 	}
@@ -923,6 +927,16 @@ func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) (
 				touched = append(touched, id)
 			}
 		}
+	}
+	// Read before anything changes: the payments of a combined group are found
+	// through the import they share.
+	receipts := map[int64]*model.Transaction{}
+	for _, p := range payments {
+		group, err := loanGroupOf(ctx, tx, p)
+		if err != nil {
+			return nil, err
+		}
+		receipts[p.ID] = group.importedReceipt()
 	}
 	for _, p := range payments {
 		listed := slices.Contains(p.ImportJobIDs, jobID)
@@ -940,25 +954,18 @@ func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) (
 			}
 			continue
 		}
-		if len(rest) == 0 {
-			// Another active import can still hold the receipt row of this
-			// payment (for example a file that lists the principal only).
-			// Withdrawal kept that row, so keep the whole group and payment in
-			// step with it instead of deleting the rows by payment id.
-			var kept int64
-			if err := tx.WithContext(ctx).Model(&model.Transaction{}).
-				Where("user_id = ? AND account_id = ? AND loan_payment_id = ? AND loan_payment_part = ? AND import_job_id = ? AND deleted_at IS NULL",
-					uid, aid, p.ID, model.LoanPartReceipt, jobID).
-				Count(&kept).Error; err != nil {
-				return nil, err
-			}
-			if kept > 0 {
+		receipt := receipts[p.ID]
+		if len(rest) == 0 && receipt != nil {
+			rest = holders[receipt.ID]
+			if len(rest) == 0 { // only the owner's own change kept it
 				if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).
 					Updates(map[string]any{"import_job_id": nil, "import_job_ids": model.LoanJobIDs{}}).Error; err != nil {
 					return nil, err
 				}
 				continue
 			}
+		}
+		if len(rest) == 0 {
 			assets, err := deleteLoanGroupTransactions(tx, uid, aid, p.ID, model.DeletedByImportUndo)
 			if err != nil {
 				return nil, err
@@ -977,10 +984,11 @@ func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) (
 			return nil, err
 		}
 		// The rows of the surviving payment now belong to the statement that
-		// still lists it.
+		// still lists it. That is not an edit, so updated_at stays: undoing
+		// that statement must still remove them.
 		if err := tx.WithContext(ctx).Model(&model.Transaction{}).
 			Where("user_id = ? AND account_id = ? AND loan_payment_id = ? AND import_job_id = ?", uid, aid, p.ID, jobID).
-			Update("import_job_id", rest[0]).Error; err != nil {
+			UpdateColumn("import_job_id", rest[0]).Error; err != nil {
 			return nil, err
 		}
 	}

@@ -904,7 +904,8 @@ func TestLoanEntries_UndoKeepsGroupReferencedByAnotherImport(t *testing.T) {
 	}
 	other := loanStatementExtraction(t, []ingestion.ParsedRow{ingestion.NewRow(1, "2030-01-15", "500.00", "Principal payment", 1)}, "-99500.00", "2030-01-31")
 	other.Statement.PeriodStart, other.Statement.PeriodEnd, other.Statement.ClosingDate = "2030-01-01", "2030-01-31", "2030-01-31"
-	if _, err := importLoanExt(t, e.svc, e.uid, e.loan.ID, docBytes("principal-only-other"), other, true); err != nil {
+	second, err := importLoanExt(t, e.svc, e.uid, e.loan.ID, docBytes("principal-only-other"), other, true)
+	if err != nil {
 		t.Fatalf("second import: %v", err)
 	}
 	if _, err := e.svc.UndoImport(ctx, e.uid, *first.JobID); err != nil {
@@ -919,4 +920,155 @@ func TestLoanEntries_UndoKeepsGroupReferencedByAnotherImport(t *testing.T) {
 	if len(rows) != 3 || !net.Equal(dec("500")) {
 		t.Fatalf("group rows after undo = %d net=%s, want 3 and 500", len(rows), net)
 	}
+	// The last statement that lists the payment takes the whole group with it.
+	if _, err := e.svc.UndoImport(ctx, e.uid, *second.JobID); err != nil {
+		t.Fatalf("undo second: %v", err)
+	}
+	checkLoanLedger(t, e, "after undoing both", 0, "0", "-100000")
+}
+
+// checkLoanLedger checks the listed payments, the net of every payment row and
+// the loan balance together.
+func checkLoanLedger(t *testing.T, e *loanEnv, stage string, payments int64, net, balance string) {
+	t.Helper()
+	var pays int64
+	e.g.Model(&model.LoanPayment{}).Where("account_id = ?", e.loan.ID).Count(&pays)
+	rows := loanGroupRows(t, e)
+	if sum := loanLedgerSum(t, e); pays != payments || !sum.Equal(dec(net)) || (payments == 0 && len(rows) != 0) {
+		t.Fatalf("%s: payments=%d rows=%d net=%s, want %d payments and net %s", stage, pays, len(rows), sum, payments, net)
+	}
+	if got := principalPosition(t, e.g, e); !got.Equal(dec(balance)) {
+		t.Fatalf("%s: balance = %s, want %s", stage, got, balance)
+	}
+}
+
+// Acceptance 7: a combined group whose principal another statement also lists
+// stays whole, with every payment in it, until the last of them is undone.
+func TestLoanEntries_UndoCombinedGroupFollowsItsLastStatement(t *testing.T) {
+	ctx := context.Background()
+	e, _, first := combinedLoanEnv(t)
+	other := loanStatementExtraction(t, []ingestion.ParsedRow{ingestion.NewRow(1, "2030-01-20", "1000.00", "Principal payment", 1)}, "-99000.00", "2030-01-31")
+	other.Statement.PeriodStart, other.Statement.PeriodEnd, other.Statement.ClosingDate = "2030-01-01", "2030-01-31", "2030-01-31"
+	second, err := importLoanExt(t, e.svc, e.uid, e.loan.ID, docBytes("combined-principal-only"), other, true)
+	if err != nil {
+		t.Fatalf("second import: %v", err)
+	}
+	checkLoanLedger(t, e, "both imported", 2, "1000", "-99000")
+	if _, err := e.svc.UndoImport(ctx, e.uid, *first.JobID); err != nil {
+		t.Fatalf("undo first: %v", err)
+	}
+	checkLoanLedger(t, e, "after undoing the first", 2, "1000", "-99000")
+	if _, err := e.svc.UndoImport(ctx, e.uid, *second.JobID); err != nil {
+		t.Fatalf("undo second: %v", err)
+	}
+	checkLoanLedger(t, e, "after undoing both", 0, "0", "-100000")
+}
+
+// Acceptance 7: deleting one payment of a combined group is not an edit of the
+// rows left, so undoing the statement still removes them.
+func TestLoanEntries_UndoAfterDeletingACombinedPayment(t *testing.T) {
+	ctx := context.Background()
+	e, pays, saved := combinedLoanEnv(t)
+	if err := e.loans.DeletePayment(ctx, e.uid, pays[1].ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := e.svc.UndoImport(ctx, e.uid, *saved.JobID); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	checkLoanLedger(t, e, "after undo", 0, "0", "-100000")
+}
+
+// Acceptance 7: saving a combined payment without a split keeps its share of
+// the period on the ledger, on its own day.
+func TestLoanEntries_CombinedPaymentsEditWithoutSplitKeepsItsShare(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name                   string
+		edited, other          int
+		sameDay, day, otherDay string
+	}{
+		{"last payment", 1, 0, "2030-01-20", "2030-01-22", "2030-01-05"},
+		{"earlier payment", 0, 1, "2030-01-05", "2030-01-07", "2030-01-20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, pays, saved := combinedLoanEnv(t)
+			id := pays[tc.edited].ID
+			for _, day := range []string{tc.sameDay, tc.day} {
+				if _, err := e.loans.UpdatePayment(ctx, e.uid, id, service.LoanPaymentInput{Date: &day, Total: dptr("3100")}); err != nil {
+					t.Fatalf("save on %s: %v", day, err)
+				}
+				checkLoanLedger(t, e, "after saving "+day, 2, "1000", "-99000")
+				rows := checkLoanGroup(t, e, "edited payment", id, day, "500", 3)
+				for _, row := range rows {
+					if row.CategoryID == nil {
+						t.Fatalf("row without a category: %+v", row)
+					}
+				}
+				checkLoanGroup(t, e, "other payment", pays[tc.other].ID, tc.otherDay, "500", 3)
+			}
+			// It is the owner's payment now: undo takes only the statement's.
+			if _, err := e.svc.UndoImport(ctx, e.uid, *saved.JobID); err != nil {
+				t.Fatalf("undo: %v", err)
+			}
+			checkLoanLedger(t, e, "after undo", 1, "500", "-99500")
+			checkLoanGroup(t, e, "edited payment after undo", id, tc.day, "500", 3)
+		})
+	}
+}
+
+// Clearing the split of a payment the owner had split takes its rows away, the
+// same as adding a payment without one.
+func TestLoanEntries_ClearingTheSplitRemovesTheRows(t *testing.T) {
+	ctx := context.Background()
+	e := newLoanEnv(t)
+	e.addOpening(t, e.loan, "2029-12-01", "-100000")
+	day := "2030-01-15"
+	created, err := e.loans.CreatePayment(ctx, e.uid, e.loan.ID, service.LoanPaymentInput{Date: &day, Total: dptr("2000"), Principal: dptr("500"), Interest: dptr("1500")})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := e.loans.UpdatePayment(ctx, e.uid, created.ID, service.LoanPaymentInput{Date: &day, Total: dptr("2000")}); err != nil {
+		t.Fatalf("clear split: %v", err)
+	}
+	checkLoanLedger(t, e, "after clearing", 1, "0", "-100000")
+}
+
+// Shares that do not divide evenly are kept in cents and add up to the period.
+func TestLoanEntries_CombinedSharesStayInCents(t *testing.T) {
+	ctx := context.Background()
+	e := newLoanEnv(t)
+	e.addOpening(t, e.loan, "2029-12-01", "-100000")
+	ext := loanStatementExtraction(t, nil, "-99000.00", "2030-01-31")
+	ext.Statement.PeriodStart, ext.Statement.PeriodEnd, ext.Statement.ClosingDate = "2030-01-01", "2030-01-31", "2030-01-31"
+	ext.Loan = &ingestion.LoanDetails{
+		EffectiveOn: dayptr("2030-02-01"), Rate: dptr("6"),
+		Payments: []ingestion.LoanPayment{
+			{Date: *dayptr("2030-01-05"), Total: dptr("2000.00")},
+			{Date: *dayptr("2030-01-15"), Total: dptr("2000.00")},
+			{Date: *dayptr("2030-01-25"), Total: dptr("2000.00")},
+		},
+		PaidInPeriod: &ingestion.LoanPeriod{Total: dptr("6000.00"), Principal: dptr("1000.00"), Interest: dptr("4000.00"), Escrow: dptr("1000.00"), Fees: dptr("0"), Unapplied: dptr("0")},
+	}
+	if _, err := importLoanExt(t, e.svc, e.uid, e.loan.ID, docBytes("combined-cents"), ext, true); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	var pays []model.LoanPayment
+	if err := e.g.Where("account_id = ?", e.loan.ID).Order("payment_date, id").Find(&pays).Error; err != nil {
+		t.Fatal(err)
+	}
+	day := "2030-01-05"
+	if _, err := e.loans.UpdatePayment(ctx, e.uid, pays[0].ID, service.LoanPaymentInput{Date: &day, Total: dptr("2000")}); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	checkLoanLedger(t, e, "after edit", 3, "1000", "-99000")
+	for _, row := range loanGroupRows(t, e) {
+		if !row.Amount.Equal(row.Amount.Round(2)) {
+			t.Fatalf("row is not in cents: %s", row.Amount)
+		}
+	}
+	if err := e.loans.DeletePayment(ctx, e.uid, pays[0].ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	// The balance stays at what the statement printed.
+	checkLoanLedger(t, e, "after delete", 2, "666.67", "-99000")
 }

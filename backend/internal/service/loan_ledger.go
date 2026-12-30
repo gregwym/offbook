@@ -28,7 +28,8 @@ type loanLedgerSync struct {
 	// Anchor is the principal transaction an import booked for the payment;
 	// it becomes the receipt row.
 	Anchor *model.Transaction
-	// Period carries a printed period breakdown for several unsplit payments.
+	// Period carries the breakdown of a payment that prints none itself: the
+	// period of several unsplit payments, or this payment's share of one.
 	Period *ingestion.LoanPeriod
 	// ManualOwned moves updated rows onto the owner instead of an import.
 	ManualOwned bool
@@ -183,16 +184,13 @@ func syncLoanPaymentGroup(ctx context.Context, tx *gorm.DB, a *model.Account, p 
 	if tx == nil || a == nil || p == nil {
 		return nil, nil, nil
 	}
-	desired, hasBreakdown := paymentLedgerParts(p, opts.Period)
+	desired, _ := paymentLedgerParts(p, opts.Period)
 	var existing []model.Transaction
 	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND loan_payment_id = ? AND deleted_at IS NULL", a.UserID, a.ID, p.ID).
 		Order("id ASC").Find(&existing).Error; err != nil {
 		return nil, nil, err
 	}
 	if len(desired) == 0 {
-		if !hasBreakdown && opts.Period == nil && len(existing) > 0 {
-			return nil, existing, nil // combined group of unsplit payments stays as it is
-		}
 		for i := range existing {
 			if err := softDeleteLoanTransaction(tx, existing[i].ID, model.DeletedByUser); err != nil {
 				return nil, nil, err
@@ -380,13 +378,43 @@ func fileLoanDebtCharge(ctx context.Context, db *gorm.DB, filer *Filer, t *model
 	return false
 }
 
-// combinedLoanGroup is a group of ledger rows shared by several unsplit
-// statement payments from one import. The rows point at the last payment,
-// and every unsplit statement payment of that import is a member (#1247).
-type combinedLoanGroup struct {
+// loanGroup is the ledger rows of one payment, or of several unsplit
+// statement payments whose split is known only together (#1247). The rows of a
+// combined group point at its last payment.
+type loanGroup struct {
 	Members []model.LoanPayment
-	Rep     model.LoanPayment
 	Rows    []model.Transaction
+}
+
+// importedReceipt returns the group's receipt row when an import booked it.
+func (g loanGroup) importedReceipt() *model.Transaction {
+	for i, row := range g.Rows {
+		if row.ImportJobID != nil && row.LoanPaymentPart != nil && *row.LoanPaymentPart == model.LoanPartReceipt {
+			return &g.Rows[i]
+		}
+	}
+	return nil
+}
+
+// amounts reads the breakdown back from the group's rows.
+func (g loanGroup) amounts() loanAmounts {
+	var out loanAmounts
+	for _, row := range g.Rows {
+		out[0] = out[0].Add(row.Amount) // the net is the principal
+		switch *row.LoanPaymentPart {
+		case model.LoanPartInterest:
+			out[1] = out[1].Sub(row.Amount)
+		case model.LoanPartEscrow:
+			out[2] = out[2].Sub(row.Amount)
+		case model.LoanPartFees:
+			out[3] = out[3].Sub(row.Amount)
+		}
+	}
+	return out
+}
+
+func (a loanAmounts) period() *ingestion.LoanPeriod {
+	return &ingestion.LoanPeriod{Principal: &a[0], Interest: &a[1], Escrow: &a[2], Fees: &a[3]}
 }
 
 // latestLoanPayment returns the payment whose date (and id on a tie) is last.
@@ -400,105 +428,96 @@ func latestLoanPayment(members []model.LoanPayment) model.LoanPayment {
 	return last
 }
 
-// combinedLoanGroupForPayment finds the combined ledger group a payment takes
-// part in. A single payment with its own breakdown is not a combined group.
-func combinedLoanGroupForPayment(ctx context.Context, tx *gorm.DB, a *model.Account, p *model.LoanPayment) (*combinedLoanGroup, error) {
-	if tx == nil || a == nil || p == nil || p.Source != "statement" || modelPaymentHasBreakdown(*p) || p.ImportJobID == nil {
-		return nil, nil
+// loanGroupOf reads the ledger group a payment takes part in.
+func loanGroupOf(ctx context.Context, tx *gorm.DB, p model.LoanPayment) (loanGroup, error) {
+	if tx == nil {
+		return loanGroup{}, nil
 	}
-	var members []model.LoanPayment
-	if err := tx.WithContext(ctx).
-		Where("user_id = ? AND account_id = ? AND source = ? AND import_job_id = ? AND principal IS NULL AND interest IS NULL AND escrow IS NULL AND fees IS NULL",
-			a.UserID, a.ID, "statement", *p.ImportJobID).
-		Order("payment_date ASC, id ASC").Find(&members).Error; err != nil {
-		return nil, err
+	read := func(members []model.LoanPayment) (loanGroup, error) {
+		g := loanGroup{Members: members}
+		ids := make([]int64, 0, len(members))
+		for _, m := range members {
+			ids = append(ids, m.ID)
+		}
+		err := tx.WithContext(ctx).
+			Where("user_id = ? AND account_id = ? AND loan_payment_id IN ? AND loan_payment_part IS NOT NULL AND deleted_at IS NULL", p.UserID, p.AccountID, ids).
+			Order("id ASC").Find(&g.Rows).Error
+		return g, err
 	}
-	found := false
-	ids := make([]int64, 0, len(members))
-	for _, m := range members {
-		ids = append(ids, m.ID)
-		if m.ID == p.ID {
-			found = true
+	if p.Source == "statement" && p.ImportJobID != nil && !modelPaymentHasBreakdown(p) {
+		var members []model.LoanPayment
+		if err := tx.WithContext(ctx).
+			Where("user_id = ? AND account_id = ? AND source = 'statement' AND import_job_id = ? AND principal IS NULL AND interest IS NULL AND escrow IS NULL AND fees IS NULL",
+				p.UserID, p.AccountID, *p.ImportJobID).
+			Order("payment_date ASC, id ASC").Find(&members).Error; err != nil {
+			return loanGroup{}, err
+		}
+		g, err := read(members)
+		if err != nil {
+			return loanGroup{}, err
+		}
+		together := len(g.Rows) > 0
+		for _, row := range g.Rows {
+			together = together && *row.LoanPaymentID == *g.Rows[0].LoanPaymentID
+		}
+		if together {
+			return g, nil
 		}
 	}
-	if !found || len(members) == 0 {
-		return nil, nil
-	}
-	var rows []model.Transaction
-	if err := tx.WithContext(ctx).
-		Where("user_id = ? AND account_id = ? AND deleted_at IS NULL AND loan_payment_id IN ? AND loan_payment_part IS NOT NULL", a.UserID, a.ID, ids).
-		Order("id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	if len(rows) == 0 || rows[0].LoanPaymentID == nil {
-		return nil, nil
-	}
-	repID := *rows[0].LoanPaymentID
-	for _, row := range rows[1:] {
-		if row.LoanPaymentID == nil || *row.LoanPaymentID != repID {
-			return nil, nil
-		}
-	}
-	for _, m := range members {
-		if m.ID == repID {
-			return &combinedLoanGroup{Members: members, Rep: m, Rows: rows}, nil
-		}
-	}
-	return nil, nil
+	return read([]model.LoanPayment{p})
 }
 
-// rebalanceLoanGroup moves the rows of a combined group onto the remaining
-// members and scales each part by their share of the payments, so deleting or
-// editing one payment leaves the ledger matching the payments still listed.
-func rebalanceLoanGroup(tx *gorm.DB, a *model.Account, old []model.LoanPayment, remaining []model.LoanPayment, oldRows []model.Transaction) ([]int64, error) {
-	if len(old) == 0 || len(remaining) == 0 || len(oldRows) == 0 {
+// takeLoanShare takes one payment out of its group and returns the part of the
+// breakdown that is its own. Payments left in a combined group keep the rest,
+// by their share of the payments, so the two always add up to the whole. The
+// rows left are still as the import booked them, not an edit by the owner, so
+// their updated_at stays and undoing the import still removes them.
+func takeLoanShare(tx *gorm.DB, g loanGroup, paymentID int64) (*ingestion.LoanPeriod, error) {
+	if tx == nil || len(g.Rows) == 0 {
 		return nil, nil
 	}
-	weight := func(p model.LoanPayment) decimal.Decimal {
-		if p.Total != nil && !p.Total.IsZero() {
-			return *p.Total
+	whole := g.amounts()
+	var rest []model.LoanPayment
+	all, left := decimal.Zero, decimal.Zero
+	for _, m := range g.Members {
+		weight := decimalOrZero(m.Total)
+		if weight.IsZero() {
+			weight = decimal.NewFromInt(1)
 		}
-		return decimal.NewFromInt(1)
-	}
-	oldWeight := decimal.Zero
-	for _, m := range old {
-		oldWeight = oldWeight.Add(weight(m))
-	}
-	newWeight := decimal.Zero
-	for _, m := range remaining {
-		newWeight = newWeight.Add(weight(m))
-	}
-	if oldWeight.IsZero() {
-		return nil, nil
-	}
-	rep := latestLoanPayment(remaining)
-	var assets []int64
-	addAsset := func(id int64) {
-		for _, have := range assets {
-			if have == id {
-				return
-			}
+		all = all.Add(weight)
+		if m.ID != paymentID {
+			rest = append(rest, m)
+			left = left.Add(weight)
 		}
-		assets = append(assets, id)
 	}
-	for _, row := range oldRows {
-		amount := row.Amount.Mul(newWeight).Div(oldWeight)
+	if len(rest) == 0 || all.IsZero() {
+		return whole.period(), nil
+	}
+	var stay loanAmounts
+	for i := range whole {
+		stay[i] = whole[i].Mul(left).Div(all).Round(2)
+	}
+	parts, _ := loanPaymentLedgerParts(nil, nil, nil, nil, stay.period(), true)
+	amounts := map[string]decimal.Decimal{}
+	for _, part := range parts {
+		amounts[part.Part] = part.Amount
+	}
+	last := latestLoanPayment(rest)
+	for _, row := range g.Rows {
+		amount := amounts[*row.LoanPaymentPart]
 		if amount.IsZero() {
 			if err := softDeleteLoanTransaction(tx, row.ID, model.DeletedByUser); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		updates := map[string]any{
-			"amount": amount, "transaction_date": rep.PaymentDate,
-			"loan_payment_id": rep.ID,
-		}
-		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", row.ID, a.UserID).Updates(updates).Error; err != nil {
+		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", row.ID, row.UserID).UpdateColumns(map[string]any{
+			"amount": amount, "transaction_date": last.PaymentDate, "loan_payment_id": last.ID,
+		}).Error; err != nil {
 			return nil, err
 		}
-		addAsset(row.AssetID)
 	}
-	return assets, nil
+	return whole.minus(stay).period(), nil
 }
 
 // deleteLoanGroupTransactions soft-deletes every live ledger row of a payment.

@@ -63,6 +63,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		}
 		preserved := map[int64]bool{}
 		affected := map[int64]bool{}
+		holders := map[int64][]int64{} // the other imports that list an entry
 		touched := map[int64]bool{}
 		for _, e := range b.Links {
 			for _, id := range e.Entries() {
@@ -70,6 +71,9 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 					affected[id] = true
 				} else {
 					preserved[id] = true
+					if e.JobID != nil && !slices.Contains(holders[id], *e.JobID) {
+						holders[id] = append(holders[id], *e.JobID)
+					}
 				}
 			}
 		}
@@ -174,7 +178,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		if err := repository.NewBalanceObservationRepository(ts.db).DeleteByImportJob(ctx, uid, jobID); err != nil {
 			return err
 		}
-		if loanAssets, err := deleteLoanImport(ctx, ts.db, uid, aid, jobID); err != nil {
+		if loanAssets, err := deleteLoanImport(ctx, ts.db, uid, aid, jobID, holders); err != nil {
 			return err
 		} else {
 			for _, id := range loanAssets {
