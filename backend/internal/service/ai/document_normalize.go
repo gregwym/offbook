@@ -220,9 +220,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 	meta.Issues = append(meta.Issues, notes.issues()...)
-	if note := strings.TrimSpace(parsed.Notes); note != "" {
+	if note := ingestion.CleanStatementNote(parsed.Notes); note != "" {
 		// The model's explanation, such as why a loan payment without a printed
 		// principal split has no row, stays visible in the preview's notices.
+		// Notes that expose internal JSON field names never reach the owner.
 		meta.Issues = append(meta.Issues, ingestion.StatementIssue{Code: "statement_note", Message: note})
 	}
 
@@ -326,6 +327,17 @@ func readLoan(raw *documentLoan) (*ingestion.LoanDetails, []string) {
 			Interest: amount("payment interest", p.Interest), Escrow: amount("payment escrow", p.Escrow),
 			Fees: amount("payment fees", p.Fees), Unapplied: amount("payment unapplied", p.Unapplied),
 		})
+	}
+	if p := raw.PaidInPeriod; p != nil {
+		period := &ingestion.LoanPeriod{
+			Total: amount("period total", p.Total), Principal: amount("period principal", p.Principal),
+			Interest: amount("period interest", p.Interest), Escrow: amount("period escrow", p.Escrow),
+			Fees: amount("period fees", p.Fees), Unapplied: amount("period unapplied", p.Unapplied),
+		}
+		if period.Total != nil || period.Principal != nil || period.Interest != nil ||
+			period.Escrow != nil || period.Fees != nil || period.Unapplied != nil {
+			out.PaidInPeriod = period
+		}
 	}
 	return out, notes
 }

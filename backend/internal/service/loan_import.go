@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -31,6 +33,13 @@ func cloneLoanDetails(in *ingestion.LoanDetails) *ingestion.LoanDetails {
 		Escrow: copyDecimalPtr(in.Escrow), MaturesOn: in.MaturesOn, InterestOnlyUntil: in.InterestOnlyUntil,
 		OpenedOn: in.OpenedOn, OriginalAmount: copyDecimalPtr(in.OriginalAmount),
 		CreditLimit: copyDecimalPtr(in.CreditLimit), EscrowBalance: copyDecimalPtr(in.EscrowBalance),
+	}
+	if in.PaidInPeriod != nil {
+		out.PaidInPeriod = &ingestion.LoanPeriod{
+			Total: copyDecimalPtr(in.PaidInPeriod.Total), Principal: copyDecimalPtr(in.PaidInPeriod.Principal),
+			Interest: copyDecimalPtr(in.PaidInPeriod.Interest), Escrow: copyDecimalPtr(in.PaidInPeriod.Escrow),
+			Fees: copyDecimalPtr(in.PaidInPeriod.Fees), Unapplied: copyDecimalPtr(in.PaidInPeriod.Unapplied),
+		}
 	}
 	for _, p := range in.Payments {
 		out.Payments = append(out.Payments, ingestion.LoanPayment{
@@ -72,6 +81,278 @@ func loanStatementDay(ext *ingestion.Extraction) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// derivedPeriodSource is the visible source of a principal row worked out
+// from the statement's period total; it never pretends to be a verbatim quote.
+const derivedPeriodSource = "Calculated from the period total minus separately printed payments"
+
+type loanAmounts [5]decimal.Decimal
+
+func decimalOrZero(d *decimal.Decimal) decimal.Decimal {
+	if d == nil {
+		return decimal.Zero
+	}
+	return *d
+}
+
+func loanPaymentAmounts(p ingestion.LoanPayment) loanAmounts {
+	return loanAmounts{decimalOrZero(p.Principal), decimalOrZero(p.Interest), decimalOrZero(p.Escrow), decimalOrZero(p.Fees), decimalOrZero(p.Unapplied)}
+}
+
+func loanPeriodAmounts(p *ingestion.LoanPeriod) loanAmounts {
+	return loanAmounts{decimalOrZero(p.Principal), decimalOrZero(p.Interest), decimalOrZero(p.Escrow), decimalOrZero(p.Fees), decimalOrZero(p.Unapplied)}
+}
+
+func (a loanAmounts) sum() decimal.Decimal {
+	out := decimal.Zero
+	for _, v := range a {
+		out = out.Add(v)
+	}
+	return out
+}
+
+func (a loanAmounts) nonNegative() bool {
+	for _, v := range a {
+		if v.IsNegative() {
+			return false
+		}
+	}
+	return true
+}
+
+func (a loanAmounts) plus(b loanAmounts) loanAmounts {
+	var out loanAmounts
+	for i := range a {
+		out[i] = a[i].Add(b[i])
+	}
+	return out
+}
+
+func (a loanAmounts) minus(b loanAmounts) loanAmounts {
+	var out loanAmounts
+	for i := range a {
+		out[i] = a[i].Sub(b[i])
+	}
+	return out
+}
+
+func paymentHasBreakdown(p ingestion.LoanPayment) bool {
+	return p.Principal != nil || p.Interest != nil || p.Escrow != nil || p.Fees != nil || p.Unapplied != nil
+}
+
+func periodHasValue(p *ingestion.LoanPeriod) bool {
+	return p != nil && (p.Total != nil || p.Principal != nil || p.Interest != nil ||
+		p.Escrow != nil || p.Fees != nil || p.Unapplied != nil)
+}
+
+func decimalPtr(d decimal.Decimal) *decimal.Decimal {
+	v := d
+	return &v
+}
+
+func derivedRowLine(rows []ingestion.ParsedRow) int {
+	line := -2
+	for {
+		used := false
+		for _, r := range rows {
+			if r.Line == line {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return line
+		}
+		line--
+	}
+}
+
+func hasPositiveRow(rows []ingestion.ParsedRow, day time.Time, amount decimal.Decimal) bool {
+	for _, r := range rows {
+		if !r.Report() && r.Amount.IsPositive() && r.Date.Format(time.DateOnly) == day.Format(time.DateOnly) && r.Amount.Equal(amount) {
+			return true
+		}
+	}
+	return false
+}
+
+func derivedPrincipalRow(line int, day time.Time, amount decimal.Decimal, description string) ingestion.ParsedRow {
+	return ingestion.ParsedRow{
+		Line: line, Date: day, Amount: amount, Description: description, Confidence: 1,
+		SourceText: derivedPeriodSource, SourceLocator: "derived from period total",
+	}
+}
+
+// loanPaymentsInStatementPeriod reports whether every payment falls in the
+// statement's printed period. A file with several months' statements can
+// otherwise mix the period totals; an unclear period is never used.
+func loanPaymentsInStatementPeriod(payments []ingestion.LoanPayment, st *ingestion.StatementMetadata) bool {
+	if st == nil {
+		return true
+	}
+	parse := func(v string) *time.Time {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return nil
+		}
+		t, err := time.Parse(time.DateOnly, v)
+		if err != nil {
+			return nil
+		}
+		return &t
+	}
+	start := parse(st.PeriodStart)
+	end := parse(st.PeriodEnd)
+	if end == nil {
+		end = parse(st.ClosingDate)
+	}
+	if start == nil && end == nil {
+		return true
+	}
+	for _, p := range payments {
+		day := time.Date(p.Date.Year(), p.Date.Month(), p.Date.Day(), 0, 0, 0, 0, time.UTC)
+		if start != nil && day.Before(*start) {
+			return false
+		}
+		if end != nil && day.After(*end) {
+			return false
+		}
+	}
+	return true
+}
+
+// supplementPaymentsFromPeriod completes payments that have no breakdown from
+// the statement's printed period total. It subtracts payments that already
+// carry a printed breakdown and applies the remainder only when every part is
+// non-negative and adds up exactly to the unsplit payments' printed totals.
+// One unsplit payment gets the remainder as its breakdown; several stay
+// unsplit and get one combined principal row dated at the last of them.
+func supplementPaymentsFromPeriod(details *ingestion.LoanDetails, st *ingestion.StatementMetadata, rows *[]ingestion.ParsedRow, combined map[int]bool) bool {
+	period := details.PaidInPeriod
+	if !periodHasValue(period) || len(details.Payments) == 0 || !loanPaymentsInStatementPeriod(details.Payments, st) {
+		return false
+	}
+	var unsplit []int
+	var splitParts loanAmounts
+	splitTotals := decimal.Zero
+	splitTotalsKnown := true
+	for i, p := range details.Payments {
+		if paymentHasBreakdown(p) {
+			splitParts = splitParts.plus(loanPaymentAmounts(p))
+			if p.Total == nil {
+				splitTotalsKnown = false
+			} else {
+				splitTotals = splitTotals.Add(*p.Total)
+			}
+		} else {
+			unsplit = append(unsplit, i)
+		}
+	}
+	if len(unsplit) == 0 {
+		return false
+	}
+	parts := loanPeriodAmounts(period)
+	if !parts.nonNegative() {
+		return false
+	}
+	sumUnsplit := decimal.Zero
+	for _, i := range unsplit {
+		p := details.Payments[i]
+		if p.Total == nil || p.Total.IsNegative() {
+			return false
+		}
+		sumUnsplit = sumUnsplit.Add(*p.Total)
+	}
+	remainder := parts.minus(splitParts)
+	matched := remainder.nonNegative() && remainder.sum().Equal(sumUnsplit) &&
+		(period.Total == nil || (splitTotalsKnown && period.Total.Equal(sumUnsplit.Add(splitTotals))))
+	tableExcludesSplit := false
+	if !matched {
+		matched = parts.sum().Equal(sumUnsplit) && (period.Total == nil || period.Total.Equal(sumUnsplit))
+		tableExcludesSplit = matched
+		if matched {
+			remainder = parts
+		}
+	}
+	if !matched {
+		return false
+	}
+	if tableExcludesSplit && period.Principal != nil {
+		// The table left out payments printed separately; their principal is
+		// still principal paid this period for reconciliation.
+		total := parts[0].Add(splitParts[0])
+		period.Principal = &total
+	}
+	if len(unsplit) == 1 {
+		p := &details.Payments[unsplit[0]]
+		p.Principal, p.Interest, p.Escrow, p.Fees, p.Unapplied = decimalPtr(remainder[0]), decimalPtr(remainder[1]),
+			decimalPtr(remainder[2]), decimalPtr(remainder[3]), decimalPtr(remainder[4])
+		if remainder[0].IsPositive() && !hasPositiveRow(*rows, p.Date, remainder[0]) {
+			line := derivedRowLine(*rows)
+			*rows = append(*rows, derivedPrincipalRow(line, p.Date, remainder[0], "Principal payment"))
+		}
+		return true
+	}
+	if remainder[0].IsPositive() {
+		last := details.Payments[unsplit[0]].Date
+		for _, i := range unsplit[1:] {
+			if details.Payments[i].Date.After(last) {
+				last = details.Payments[i].Date
+			}
+		}
+		if !hasPositiveRow(*rows, last, remainder[0]) {
+			line := derivedRowLine(*rows)
+			*rows = append(*rows, derivedPrincipalRow(line, last, remainder[0], fmt.Sprintf("Combined principal of %d payments", len(unsplit))))
+			combined[line] = true
+		}
+	}
+	return true
+}
+
+var (
+	missingNoteRE  = regexp.MustCompile(`(?i)\b(?:no|not|never|without|missing|omitted|unlisted|cannot|could not|does not|doesn't|did not|didn't)\b[^.\n]{0,60}\b(?:listed|printed|shown|included|provided|reported|split|print[a-z]*)\b|\b(?:principal|breakdown)\b[^.\n]{0,60}\b(?:not|never|missing|without|omitted|unlisted|excluded|absent)\b|\b(?:no|without)\b[^.\n]{0,40}\b(?:principal|breakdown)\b`)
+	loanEntryRE    = regexp.MustCompile(`(?i)\b(?:principal|breakdowns?|split|payments?|rows?|transactions?)\b`)
+	noteSentenceRE = regexp.MustCompile(`[.!?]\s+`)
+)
+
+// dropMissingPrincipalSentences removes the sentences that say a payment's
+// principal was not printed or listed, and keeps the rest of the note.
+func dropMissingPrincipalSentences(note string) string {
+	var kept []string
+	start := 0
+	for _, end := range append(noteSentenceRE.FindAllStringIndex(note, -1), []int{len(note), len(note)}) {
+		sentence := strings.TrimSpace(note[start:end[1]])
+		start = end[1]
+		if sentence == "" || loanEntryRE.MatchString(sentence) && missingNoteRE.MatchString(sentence) {
+			continue
+		}
+		kept = append(kept, sentence)
+	}
+	return strings.Join(kept, " ")
+}
+
+// filterLoanStatementIssues keeps the model's notes that are still true once
+// the payments are complete, and removes notes that expose internal field
+// names. found is what prepareLoanImport reported about the payments.
+func filterLoanStatementIssues(issues []ingestion.StatementIssue, details *ingestion.LoanDetails, found []ingestion.StatementIssue) []ingestion.StatementIssue {
+	complete := len(details.Payments) > 0 && !slices.ContainsFunc(found, func(i ingestion.StatementIssue) bool {
+		return i.Code == "loan_payment_missing_principal" || i.Code == "loan_payment_mismatch"
+	})
+	out := make([]ingestion.StatementIssue, 0, len(issues))
+	for _, issue := range issues {
+		if issue.Code == "statement_note" {
+			issue.Message = ingestion.CleanStatementNote(issue.Message)
+			if complete {
+				issue.Message = dropMissingPrincipalSentences(issue.Message)
+			}
+			if issue.Message == "" {
+				continue
+			}
+		}
+		out = append(out, issue)
+	}
+	return out
+}
+
 // prepareLoanImport reconciles the printed payment list with the principal
 // entries, supplements missing principal payments, adds the original-amount
 // balance report, and builds the preview. It returns the normalized details
@@ -87,9 +368,30 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 		issues = append(issues, ingestion.StatementIssue{Code: code, Message: msg})
 		preview.Notes = append(preview.Notes, msg)
 	}
+	rows := append([]ingestion.ParsedRow{}, ext.Rows...)
 
-	// 1. Payment parts add up to the printed total.
+	// 0. A period total completes unsplit payments when it matches exactly.
+	combinedDerived := map[int]bool{}
+	for i, p := range details.Payments {
+		// A payment listed in full as principal, such as an extra payment.
+		if !paymentHasBreakdown(p) && p.Total != nil && hasPositiveRow(rows, p.Date, *p.Total) {
+			details.Payments[i].Principal = copyDecimalPtr(p.Total)
+		}
+	}
+	completed := supplementPaymentsFromPeriod(details, ext.Statement, &rows, combinedDerived)
+
+	// 1. Payment parts add up to the printed total; a payment with no split
+	// says its principal was not printed instead of reporting a 0.00 sum,
+	// unless the period total already covered it.
 	for _, p := range details.Payments {
+		if !paymentHasBreakdown(p) {
+			if completed {
+				continue
+			}
+			note("loan_payment_missing_principal", fmt.Sprintf("Payment on %s: this payment's principal was not printed, so it was not listed.",
+				p.Date.Format(time.DateOnly)))
+			continue
+		}
 		if p.Total == nil {
 			continue
 		}
@@ -108,7 +410,7 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 	// 2. Payment principal matches the positive principal entries.
 	positive := []ingestion.ParsedRow{}
 	positiveSum := decimal.Zero
-	for _, r := range ext.Rows {
+	for _, r := range rows {
 		if !r.Report() && r.Amount.IsPositive() {
 			positive = append(positive, r)
 			positiveSum = positiveSum.Add(r.Amount)
@@ -129,6 +431,12 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 		}
 	}
 	for _, r := range unmatched {
+		if combinedDerived[r.Line] {
+			// One combined principal row covers unsplit payments; it is not a
+			// separate payment of its own.
+			paymentPrincipal = paymentPrincipal.Add(r.Amount)
+			continue
+		}
 		amt := r.Amount
 		details.Payments = append(details.Payments, ingestion.LoanPayment{Date: r.Date, Principal: &amt})
 		paymentPrincipal = paymentPrincipal.Add(amt)
@@ -142,11 +450,10 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 
 	// 3. Original amount as a balance report on the loan date, unless this is
 	// a line of credit.
-	rows := append([]ingestion.ParsedRow{}, ext.Rows...)
 	if details.OriginalAmount != nil && details.OpenedOn != nil && details.CreditLimit == nil {
 		amount := details.OriginalAmount.Neg()
 		exists := false
-		for _, r := range ext.Rows {
+		for _, r := range rows {
 			if r.Activity == "closing" && r.Date.Equal(*details.OpenedOn) && r.Amount.Equal(amount) {
 				exists = true
 			}

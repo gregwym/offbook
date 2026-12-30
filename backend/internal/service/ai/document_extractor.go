@@ -201,7 +201,17 @@ type documentLoan struct {
 	OriginalAmount       string                `json:"original_amount"`
 	CreditLimit          string                `json:"credit_limit"`
 	EscrowBalance        string                `json:"escrow_balance"`
+	PaidInPeriod         *documentLoanPeriod   `json:"paid_in_period"`
 	Payments             []documentLoanPayment `json:"payments"`
+}
+
+type documentLoanPeriod struct {
+	Total     string `json:"total"`
+	Principal string `json:"principal"`
+	Interest  string `json:"interest"`
+	Escrow    string `json:"escrow"`
+	Fees      string `json:"fees"`
+	Unapplied string `json:"unapplied"`
 }
 
 type documentLoanPayment struct {

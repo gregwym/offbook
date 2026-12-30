@@ -204,6 +204,29 @@ func (s *LoanService) ledgerPrincipal(ctx context.Context, a *model.Account) (si
 	return d, err
 }
 
+// everOwed reports whether the ledger was ever negative on this loan asset:
+// the account had a principal balance, even if it is fully paid off now.
+func (s *LoanService) everOwed(ctx context.Context, a *model.Account) (bool, error) {
+	var amounts []string
+	if err := s.db.WithContext(ctx).Raw(`SELECT amount::text FROM transactions
+		WHERE deleted_at IS NULL AND user_id = ? AND account_id = ? AND asset_id = ?
+		ORDER BY transaction_date ASC, id ASC`, a.UserID, a.ID, a.PrimaryQuoteAssetID).Scan(&amounts).Error; err != nil {
+		return false, err
+	}
+	running := decimal.Zero
+	for _, raw := range amounts {
+		d, err := decimal.NewFromString(raw)
+		if err != nil {
+			continue
+		}
+		running = running.Add(d)
+		if running.IsNegative() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *LoanService) balanceHistory(ctx context.Context, a *model.Account) ([]LoanBalancePoint, error) {
 	type row struct {
 		Day        time.Time
@@ -281,7 +304,15 @@ func (s *LoanService) View(ctx context.Context, userID, accountID int64) (*LoanV
 	if principal.IsNegative() {
 		principal = decimal.Zero
 	}
-	view.Projection = ProjectLoan(ProjectionParams{Balance: principal, Today: day, Terms: terms})
+	owed, err := s.everOwed(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	// An account that never held a balance or a flow is empty, not paid off.
+	// A loan that had debt and now owes nothing stays paid off.
+	if owed || principal.IsPositive() {
+		view.Projection = ProjectLoan(ProjectionParams{Balance: principal, Today: day, Terms: terms})
+	}
 	return view, nil
 }
 

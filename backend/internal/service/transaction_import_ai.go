@@ -201,6 +201,9 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 // balances; arbitrary absolute totals never count as a match. A CSV has only
 // absolute totals.
 func reconcile(res *ImportResult, ext *ingestion.Extraction) {
+	if res.prepared != nil {
+		ext = res.prepared
+	}
 	net := ingestion.CashMovement(ext.Rows).Net
 	res.RowSum = net.String()
 	res.DocTotals = ext.DocTotals
@@ -211,6 +214,7 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 		if checked, differences := ingestion.CheckTotals(ext); checked && (len(differences) > 0 || !unknown) {
 			res.Reconciled = new(len(differences) == 0)
 		}
+		reconcileLoan(res, ext, net)
 		return
 	}
 	if len(ext.DocTotals) == 0 {
@@ -229,4 +233,33 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 		}
 	}
 	res.Reconciled = &matched
+}
+
+// reconcileLoan compares the principal rows with the loan statement's printed
+// principal paid in the period. Without that printed total, a payment whose
+// principal was not printed can never be a match.
+func reconcileLoan(res *ImportResult, ext *ingestion.Extraction, net decimal.Decimal) {
+	loan := ext.Loan
+	if loan == nil {
+		return
+	}
+	if loan.PaidInPeriod != nil && loan.PaidInPeriod.Principal != nil {
+		// A draw or interest added to the loan is not part of what was paid.
+		paid := decimal.Zero
+		for _, r := range ext.Rows {
+			if !r.Report() && r.Amount.IsPositive() {
+				paid = paid.Add(r.Amount)
+			}
+		}
+		matched := net.Equal(*loan.PaidInPeriod.Principal) || paid.Equal(*loan.PaidInPeriod.Principal)
+		if res.Reconciled != nil && !*res.Reconciled {
+			matched = false
+		}
+		res.Reconciled = &matched
+		return
+	}
+	missing := slices.ContainsFunc(loan.Payments, func(p ingestion.LoanPayment) bool { return p.Principal == nil })
+	if missing && res.Reconciled != nil && *res.Reconciled {
+		res.Reconciled = new(false)
+	}
 }
