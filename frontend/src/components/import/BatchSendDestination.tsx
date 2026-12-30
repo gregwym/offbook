@@ -25,7 +25,7 @@ export function BatchSendDestination({ files, accountName, settings, target, loa
       <section aria-label="Destination and document scope" className="note note-info space-y-1.5">
         <p className="font-medium">Read on the Offbook server</p>
         <p className="text-accent">{accountName ?? 'Selected account'} · {files.length} CSV files</p>
-        <p className="text-xs text-accent">CSV files are read on the Offbook server. Nothing is posted to your ledger until you import.</p>
+        <p className="text-xs text-accent">CSV files are read on the Offbook server without AI. Nothing is posted to your ledger until you import.</p>
       </section>
     )
   }
@@ -47,7 +47,7 @@ export function BatchSendDestination({ files, accountName, settings, target, loa
     : aiFiles.every(isPhoto)
       ? `The entire original photos will be sent to ${target.host}. They may contain names, addresses, account numbers and transactions.`
       : `The listed PDFs and photos will be sent to ${target.host}. They may contain names, addresses, account numbers and transactions.`
-  const csv = files.length > aiFiles.length ? ' CSV files in the list are read on the Offbook server.' : ''
+  const csv = files.length > aiFiles.length ? ' CSV files in the list are read on the Offbook server and are not sent to AI.' : ''
   return (
     <section aria-label="Destination and document scope" className="note note-info space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-2">

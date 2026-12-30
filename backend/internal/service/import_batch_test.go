@@ -387,3 +387,103 @@ func TestImportBatch_FailedAndWrongSuffixDoNotBlockOthers(t *testing.T) {
 		t.Fatalf("failures = %+v err=%v", failures, err)
 	}
 }
+
+// A pending statement whose preview cannot be worked out must not take the
+// whole list down: it shows Needs a look with the reason, while the other
+// statements stay listed, and opening that one still reports the error.
+func TestImportBatch_ListKeepsStatementsWhenOnePreviewFails(t *testing.T) {
+	svc, uid, acct, g := newLoanStatementAccount(t)
+	ctx := context.Background()
+	if err := g.Model(&model.Account{}).Where("id = ?", acct).Update("last_four", "4821").Error; err != nil {
+		t.Fatal(err)
+	}
+	good := stagedDocument(t, svc, uid, acct, batchLoanDoc(batchLoanWant[0]), batchLoanExtraction(batchLoanWant[0]), false)
+	bad := stagedDocument(t, svc, uid, acct, batchLoanDoc(batchLoanWant[1]), batchLoanExtraction(batchLoanWant[1]), false)
+	if err := g.Exec("UPDATE ingestion_jobs SET extraction = ?::jsonb WHERE id = ?", `{"rows":"unreadable"}`, bad.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	active, err := svc.ListActiveImportJobs(ctx, uid, acct)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(active) != 2 {
+		t.Fatalf("listed %d jobs, want 2: %+v", len(active), active)
+	}
+	byID := map[int64]*service.ImportJobView{}
+	for i := range active {
+		byID[active[i].ID] = &active[i]
+	}
+	if gv := byID[good.ID]; gv == nil || gv.Summary == nil || gv.Summary.State != service.ImportStateReady {
+		t.Fatalf("good summary = %+v", byID[good.ID])
+	}
+	bv := byID[bad.ID]
+	if bv == nil || bv.Summary == nil || bv.Summary.State != service.ImportStateNeedsLook || bv.Summary.Reason == "" {
+		t.Fatalf("bad summary = %+v", bv)
+	}
+	if _, err := svc.GetImportJob(ctx, uid, bad.ID); err == nil {
+		t.Fatal("GetImportJob succeeded for an unreadable preview, want an error")
+	}
+}
+
+// A statement that prints only a closing balance can be reconciled by
+// CheckTotals without proving its rows. It must not be Ready: a misread row
+// would be saved silently.
+func TestImportBatch_OnlyClosingBalanceIsNotProven(t *testing.T) {
+	svc, uid, acct, g := newAtomicImportSvc(t)
+	ctx := context.Background()
+	if err := g.Model(&model.Account{}).Where("id = ?", acct).Update("last_four", "1234").Error; err != nil {
+		t.Fatal(err)
+	}
+	bal, at, ok := ingestion.ParseClosingBalance("95.50", "2026-05-16")
+	if !ok {
+		t.Fatal("closing balance did not parse")
+	}
+	ext := &ingestion.Extraction{
+		Source:         "pdf",
+		Rows:           []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.95)},
+		ClosingBalance: &bal, ClosingBalanceAt: &at,
+		Statement: checkingPage(ingestion.StatementSummary{Closing: "95.50"}),
+	}
+	view := stagedDocument(t, svc, uid, acct, ingestion.Document{Filename: "closing-only.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 closing only")}, ext, false)
+	if view.Preview == nil || view.Preview.Reconciled == nil || !*view.Preview.Reconciled {
+		t.Fatalf("precondition: reconciled = %+v", view.Preview)
+	}
+	if view.Preview.TotalsProveRows {
+		t.Fatal("closing-only statement marked as proven by totals")
+	}
+	active, err := svc.ListActiveImportJobs(ctx, uid, acct)
+	if err != nil || len(active) != 1 || active[0].Summary == nil {
+		t.Fatalf("list = %+v err=%v", active, err)
+	}
+	if active[0].Summary.State != service.ImportStateNeedsLook || !slices.ContainsFunc([]string{active[0].Summary.Reason}, func(s string) bool { return containsFold(s, "proves every row") }) {
+		t.Fatalf("summary = %+v, want needs_look with proof reason", active[0].Summary)
+	}
+}
+
+// A checking statement whose printed opening, net change and closing prove
+// every row is Ready.
+func TestImportBatch_ProvenCheckingStatementIsReady(t *testing.T) {
+	svc, uid, acct, g := newAtomicImportSvc(t)
+	ctx := context.Background()
+	if err := g.Model(&model.Account{}).Where("id = ?", acct).Update("last_four", "1234").Error; err != nil {
+		t.Fatal(err)
+	}
+	bal, at, ok := ingestion.ParseClosingBalance("95.50", "2026-05-16")
+	if !ok {
+		t.Fatal("closing balance did not parse")
+	}
+	ext := &ingestion.Extraction{
+		Source:         "pdf",
+		Rows:           []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.95)},
+		ClosingBalance: &bal, ClosingBalanceAt: &at,
+		Statement: checkingPage(ingestion.StatementSummary{Opening: "100.00", Net: "-4.50", Closing: "95.50"}),
+	}
+	view := stagedDocument(t, svc, uid, acct, ingestion.Document{Filename: "proven.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 proven")}, ext, false)
+	if view.Preview == nil || !view.Preview.TotalsProveRows {
+		t.Fatalf("preview = %+v, want totals prove rows", view.Preview)
+	}
+	active, err := svc.ListActiveImportJobs(ctx, uid, acct)
+	if err != nil || len(active) != 1 || active[0].Summary == nil || active[0].Summary.State != service.ImportStateReady {
+		t.Fatalf("list = %+v err=%v", active, err)
+	}
+}

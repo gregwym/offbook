@@ -120,9 +120,19 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 		v.Summary = &ImportSummary{State: ImportStateFailed}
 	}
 	if job.Status == "extracted" && job.AccountID != nil && len(job.Extraction) > 0 {
+		// A list only needs the summary, so one preview that cannot be worked
+		// out stays in the list as Needs a look without taking the others down.
+		// Opening that statement still reports the error.
+		unavailable := func(err error) (*ImportJobView, error) {
+			if includePreview {
+				return nil, err
+			}
+			v.Summary = &ImportSummary{State: ImportStateNeedsLook, Reason: "The preview could not be worked out: " + err.Error()}
+			return v, nil
+		}
 		src, err := stagedCSV(job)
 		if err != nil {
-			return nil, err
+			return unavailable(err)
 		}
 		if src != nil && src.Open != nil {
 			v.Phase = "columns"
@@ -132,7 +142,7 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 		}
 		o, err := s.open(ctx, job, nil)
 		if err != nil {
-			return nil, err
+			return unavailable(err)
 		}
 		preview := o.preview
 		if preview.Statement == nil {
@@ -142,7 +152,7 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 		}
 		account, err := s.shownAccount(ctx, userID, *job.AccountID)
 		if err != nil {
-			return nil, err
+			return unavailable(err)
 		}
 		v.Summary = summaryForPreview(preview, account, s.accountCurrency(ctx, account))
 		if includePreview {
@@ -314,9 +324,11 @@ func (s *TransactionService) shownJob(ctx context.Context, userID, jobID int64) 
 	return job, err
 }
 
-// ListActiveImportJobs returns what is being read and what waits for the owner.
-// It leaves the previews out: each one is worked out against the whole ledger,
-// and GetImportJob has the one that the owner opens.
+// ListActiveImportJobs returns what is being read and what waits for the owner,
+// with each one's summary state. The previews themselves are left out: each
+// summary is worked out against the whole ledger, and GetImportJob returns the
+// preview that the owner opens. A statement whose preview cannot be worked out
+// is still listed as Needs a look with the reason; the others are unaffected.
 func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, accountID int64) ([]ImportJobView, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable

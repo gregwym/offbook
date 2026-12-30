@@ -27,7 +27,8 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
   const drifting = driftingAssets(result, currency)
   const unread = result.review_count ?? 0
   // The source-check sentence is a hint once the printed totals prove the rows.
-  const issues = (result.statement?.issues ?? []).filter((issue) => !(result.reconciled === true && issue.code === 'source_unverified'))
+  const proven = result.reconciled === true && result.totals_prove_rows === true
+  const issues = (result.statement?.issues ?? []).filter((issue) => !(proven && issue.code === 'source_unverified'))
   // A file that brings nothing but skipped rows, a failed statement check or an
   // open suggestion speaks for itself.
   const settled = !(skipped > 0 && !result.new_count) && !issues.length && !result.not_listed && !result.absent

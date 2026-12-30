@@ -40,6 +40,7 @@ function preview(extra: Record<string, unknown> = {}) {
 }
 
 const pdf = (name: string, body = name) => new File([body], name, { type: 'application/pdf' })
+const csv = (name: string, body = 'Date,Description,Amount\n2026-12-01,Coffee,-4.50\n') => new File([body], name, { type: 'text/csv' })
 
 describe('ImportTransactionsModal batch import (#1249)', () => {
   it('lists several chosen files and sends all of them once with the count and destination on the button', async () => {
@@ -372,10 +373,134 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     expect(screen.getByRole('region', { name: 'Pending statements' })).toHaveTextContent('Imported')
   })
 
+  it('keeps dismissed, retried and expired failures in history without opening the pending list', async () => {
+    const failed = (id: number, name: string) => job(id, name, {
+      status: 'failed', phase: 'failed', error_code: 'incomplete',
+      error_message: 'The reading stopped before the end.', attention: false,
+    })
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({
+      data: [], total: 0, active: [], failed: [failed(150, 'dismissed.pdf'), failed(151, 'retried.pdf'), failed(152, 'expired.pdf')],
+    })))
+    renderModal()
+    expect(await screen.findByRole('heading', { name: 'Could not be read' })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
+    expect(screen.getByLabelText('Account')).toBeEnabled()
+    expect(screen.getByLabelText('File', { exact: true })).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
+  })
+
+  it('opens the file chooser when only failed records remain and keeps them in history', async () => {
+    const failed = (id: number, name: string, attention: boolean) => job(id, name, {
+      status: 'failed', phase: 'failed', error_code: 'incomplete',
+      error_message: 'The reading stopped before the end.', attention,
+    })
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({
+      data: [], total: 0, active: [], failed: [failed(154, 'fresh.pdf', true), failed(155, 'old.pdf', false)],
+    })))
+    renderModal()
+    const history = await screen.findByRole('region', { name: 'Import history' })
+    expect(within(history).getByText('fresh.pdf')).toBeVisible()
+    expect(within(history).getByText('old.pdf')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
+    expect(screen.getByLabelText('File', { exact: true })).toBeVisible()
+    expect(screen.getByLabelText('Account')).toBeEnabled()
+  })
+
+  it('lists only failures that still need attention next to active statements', async () => {
+    const failed = (id: number, name: string, attention: boolean) => job(id, name, {
+      status: 'failed', phase: 'failed', error_code: 'incomplete',
+      error_message: 'The reading stopped before the end.', attention,
+    })
+    const active = job(156, 'waiting.pdf', { summary: readySummary('2026-11-16') })
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({
+      data: [], total: 0, active: [active], failed: [failed(154, 'fresh.pdf', true), failed(155, 'old.pdf', false)],
+    })))
+    renderModal()
+    const list = await screen.findByRole('region', { name: 'Pending statements' })
+    expect(list).toHaveTextContent('waiting.pdf')
+    expect(list).toHaveTextContent('fresh.pdf')
+    expect(list).not.toHaveTextContent('old.pdf')
+    expect(screen.getByRole('button', { name: 'fresh.pdf · Could not be read' })).toBeVisible()
+    // The retried failure is not a pending row; it stays in the history below.
+    expect(within(list).queryByText('old.pdf')).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Import history' })).getByText('old.pdf')).toBeVisible()
+  })
+
+  it('reads batch CSV files on the server without AI and says so, with consent false on every CSV upload', async () => {
+    const posts: Array<{ consent: string | null; config: string | null }> = []
+    let n = 0
+    server.use(
+      http.post(`${API}/imports`, async ({ request }) => {
+        const form = await request.formData()
+        posts.push({ consent: String(form.get('consent')), config: String(form.get('config_version')) })
+        const id = 160 + (++n)
+        return HttpResponse.json({ data: job(id, `f${id}.csv`, { status: 'processing', phase: 'extracting', rows_total: 0, summary: { state: 'reading', new_count: 0 } }) }, { status: 202 })
+      }),
+      http.get(`${API}/imports/:id`, ({ params }) => HttpResponse.json({ data: job(Number(params.id), 'a.csv', { summary: readySummary('2026-11-16') }) })),
+    )
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [
+      csv('a.csv', 'Date,Description,Amount\n2026-12-01,Coffee,-4.50\n'),
+      csv('b.csv', 'Date,Description,Amount\n2026-12-02,Lunch,-9.00\n'),
+    ] } })
+    const scope = await screen.findByRole('region', { name: 'Destination and document scope' })
+    expect(scope).toHaveTextContent('Read on the Offbook server')
+    expect(scope).toHaveTextContent('without AI')
+    expect(screen.queryByText(/sent to api\.openai\.com/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview 2 files on this server' }))
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts.every((p) => p.consent === 'false' && p.config === 'null')).toBe(true)
+  })
+
+  it('sends only PDFs and photos to AI in a mixed batch and keeps CSV files on the server', async () => {
+    const posts: Array<{ consent: string | null; config: string | null }> = []
+    let n = 0
+    server.use(
+      http.post(`${API}/imports`, async ({ request }) => {
+        const form = await request.formData()
+        posts.push({ consent: String(form.get('consent')), config: String(form.get('config_version')) })
+        const id = 170 + (++n)
+        return HttpResponse.json({ data: job(id, `f${id}`, { status: 'processing', phase: 'extracting', rows_total: 0, summary: { state: 'reading', new_count: 0 } }) }, { status: 202 })
+      }),
+      http.get(`${API}/imports/:id`, ({ params }) => HttpResponse.json({ data: job(Number(params.id), 'stmt', { summary: readySummary('2026-11-16') }) })),
+    )
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [
+      csv('a.csv', 'Date,Description,Amount\n2026-12-01,Coffee,-4.50\n'),
+      pdf('b.pdf'),
+    ] } })
+    const scope = await screen.findByRole('region', { name: 'Destination and document scope' })
+    expect(scope).toHaveTextContent('The entire original PDFs will be sent to api.openai.com.')
+    expect(scope).toHaveTextContent('CSV files in the list are read on the Offbook server and are not sent to AI.')
+    fireEvent.click(screen.getByRole('button', { name: 'Send 2 files to api.openai.com' }))
+    await waitFor(() => expect(posts).toHaveLength(2))
+    // The upload loop keeps the chosen order: CSV first, then the PDF.
+    expect(posts[0]).toEqual({ consent: 'false', config: 'null' })
+    expect(posts[1]).toEqual({ consent: 'true', config: 'v1' })
+  })
+
+  it('keeps the source-check sentence when reconciled is true but no printed total proves the rows', async () => {
+    const stmt = job(142, 'closing-only.pdf', {
+      preview: preview({
+        reconciled: true,
+        statement: {
+          page_count: 1, processed_pages: 1,
+          issues: [{ code: 'source_unverified', message: 'Line 1: a source check is needed.', page: 1 }],
+        },
+      }),
+    })
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: stmt })))
+    const { container } = renderModal()
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [pdf('closing-only.pdf')] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Send & preview' }))
+    expect(await screen.findByText(/a source check is needed/)).toBeVisible()
+  })
+
   it('does not show the source-check sentence once the totals prove the rows in a single preview', async () => {
     const stmt = job(141, 'one.pdf', {
       preview: preview({
         reconciled: true,
+        totals_prove_rows: true,
         statement: {
           page_count: 1, processed_pages: 1,
           issues: [

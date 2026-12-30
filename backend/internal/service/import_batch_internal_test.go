@@ -15,9 +15,10 @@ func boolPtr(v bool) *bool { return &v }
 
 func readyPreview() *ImportResult {
 	return &ImportResult{
-		Source:     "pdf",
-		NewCount:   2,
-		Reconciled: boolPtr(true),
+		Source:          "pdf",
+		NewCount:        2,
+		Reconciled:      boolPtr(true),
+		TotalsProveRows: true,
 		Statement: &ingestion.StatementMetadata{
 			AccountType: "checking", AccountLastFour: "4821", Currency: "USD",
 			PeriodStart: "2026-10-17", PeriodEnd: "2026-11-16", ClosingDate: "2026-11-16",
@@ -55,6 +56,13 @@ func TestReadinessNeedsLookReasons(t *testing.T) {
 		wantReason string
 	}{
 		{"no total", func(p *ImportResult) { p.Reconciled = nil }, account, "USD", "No statement total"},
+		{"only closing balance printed", func(p *ImportResult) { p.TotalsProveRows = false }, account, "USD", "proves every row"},
+		{"unreadable holding", func(p *ImportResult) {
+			p.Positions = []PositionPreview{{Line: 2, Symbol: "ACME", Error: "The statement prints no ticker for Acme Fund"}}
+		}, account, "USD", "no ticker"},
+		{"loan field unreadable", func(p *ImportResult) {
+			p.Statement.Issues = []ingestion.StatementIssue{{Code: "loan_unreadable", Message: "A payment's escrow could not be read."}}
+		}, account, "USD", "escrow could not be read"},
 		{"rows off by 12", func(p *ImportResult) {
 			p.Reconciled = boolPtr(false)
 			p.Statement.Issues = []ingestion.StatementIssue{{Code: "unbalanced", Message: "The rows add up to 88, but the statement lists a net change of 100: a difference of -12."}}
@@ -128,7 +136,7 @@ func TestReadinessNeedsLookReasons(t *testing.T) {
 
 func TestReadinessIgnoresHintsWhenTotalsProveRows(t *testing.T) {
 	account := &model.Account{LastFour: new("4821")}
-	for _, code := range []string{"source_unverified", "image_only", "statement_note", "repeats_left_out", "repeats_unchecked", "loan_unreadable", "loan_payment_missing", "sold_without_money"} {
+	for _, code := range []string{"source_unverified", "image_only", "statement_note", "repeats_left_out", "repeats_unchecked", "loan_payment_missing", "sold_without_money"} {
 		p := readyPreview()
 		p.Statement.Issues = []ingestion.StatementIssue{{Code: code, Message: "AI note"}}
 		if state, reason := readiness(p, account, "USD"); state != ImportStateReady {
@@ -148,7 +156,7 @@ func TestReadinessCreditCardAndBrokerageStatements(t *testing.T) {
 	account := &model.Account{LastFour: new("4821")}
 	card := func(opening, closing, day string) *ImportResult {
 		return &ImportResult{
-			Source: "pdf", NewCount: 2, Reconciled: boolPtr(true),
+			Source: "pdf", NewCount: 2, Reconciled: boolPtr(true), TotalsProveRows: true,
 			Statement: &ingestion.StatementMetadata{
 				AccountType: "credit_card", AccountLastFour: "4821", Currency: "USD",
 				PeriodStart: "2026-04-17", PeriodEnd: day, ClosingDate: day,
@@ -174,7 +182,7 @@ func TestReadinessCreditCardAndBrokerageStatements(t *testing.T) {
 	// the other asks for an asset kind.
 	brokerage := func() *ImportResult {
 		return &ImportResult{
-			Source: "pdf", NewCount: 3, Reconciled: boolPtr(true),
+			Source: "pdf", NewCount: 3, Reconciled: boolPtr(true), TotalsProveRows: true,
 			Statement: &ingestion.StatementMetadata{
 				AccountType: "brokerage", AccountLastFour: "4821", Currency: "USD",
 				PeriodStart: "2026-04-17", PeriodEnd: "2026-05-16", ClosingDate: "2026-05-16",

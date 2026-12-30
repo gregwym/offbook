@@ -658,7 +658,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       expect(await screen.findByText('Could not be read')).toBeVisible()
       expect(screen.getByText('may.pdf')).toBeVisible()
       expect(screen.getByText(/was cut off before the statement was complete/)).not.toHaveTextContent(/only if you intend/)
-      fireEvent.click(screen.getByRole('button', { name: /may\.pdf/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
       expect(screen.getByRole('alert')).toHaveTextContent(/Choose “may.pdf” again/)
       expect(screen.getByRole('button', { name: 'Send & preview' })).toBeVisible()
     })

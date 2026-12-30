@@ -42,16 +42,17 @@ var hintIssueCodes = map[string]bool{
 	"statement_note":       true,
 	"repeats_left_out":     true,
 	"repeats_unchecked":    true,
-	"loan_unreadable":      true,
 	"loan_payment_missing": true,
 	"sold_without_money":   true,
 }
 
 // totalsProven is Ready rule 1: the file's own figures prove that every line
-// was read. reconciled is true only when the statement's printed total(s)
-// match its rows (or opening plus changes equal closing).
+// was read. Reconciled alone is not enough: a statement that only prints its
+// closing balance (or only counts or a running balance) can be reconciled with
+// CheckTotals without any figure proving the rows. TotalsProveRows carries the
+// stricter ingestion.RowsAddUp result (or the loan principal match).
 func totalsProven(preview *ImportResult) bool {
-	return preview != nil && preview.Reconciled != nil && *preview.Reconciled
+	return preview != nil && preview.Reconciled != nil && *preview.Reconciled && preview.TotalsProveRows
 }
 
 // readiness applies the four Ready rules to one computed preview.
@@ -100,6 +101,9 @@ func readiness(preview *ImportResult, account *model.Account, accountCurrency st
 		if preview.Reconciled == nil {
 			return ImportStateNeedsLook, "No statement total was found to check the rows against."
 		}
+		if preview.Reconciled != nil && *preview.Reconciled && !preview.TotalsProveRows {
+			return ImportStateNeedsLook, "The statement doesn’t print a total that proves every row."
+		}
 		if preview.ReconcileDifference != "" {
 			return ImportStateNeedsLook, fmt.Sprintf("Rows are %s off the statement total.", preview.ReconcileDifference)
 		}
@@ -132,9 +136,14 @@ func readiness(preview *ImportResult, account *model.Account, accountCurrency st
 		}
 	}
 
-	// Rule 2: no question waits for the owner and no row would be skipped or
-	// stuck. This mirrors frontend decisions.ts openDecisions, plus rows that
-	// cannot be imported as they stand.
+	// Rule 2: no question waits for the owner and no row or holding would be
+	// skipped or stuck. This mirrors frontend decisions.ts openDecisions, plus
+	// rows and holdings that cannot be imported as they stand.
+	for _, pos := range preview.Positions {
+		if pos.Error != "" {
+			return ImportStateNeedsLook, pos.Error
+		}
+	}
 	for _, row := range preview.Rows {
 		if row.Status == ImportError {
 			if row.NeedsActivity {

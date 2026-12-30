@@ -208,6 +208,7 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 	res.RowSum = net.String()
 	res.DocTotals = ext.DocTotals
 	if ext.Statement != nil {
+		res.TotalsProveRows = ingestion.RowsAddUp(ext)
 		res.Checks = ingestion.CheckAssets(ext)
 		unknown := slices.ContainsFunc(res.Checks, func(c ingestion.AssetCheck) bool { return c.State == ingestion.AssetUnchecked && c.Rows > 0 })
 		// Rows without a basis to check them never count as a match.
@@ -233,6 +234,7 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 		}
 	}
 	res.Reconciled = &matched
+	res.TotalsProveRows = matched
 	if !matched {
 		res.ReconcileDifference = totalsDifference(absSum, ext.DocTotals)
 	}
@@ -259,6 +261,7 @@ func reconcileLoan(res *ImportResult, ext *ingestion.Extraction, net decimal.Dec
 			matched = false
 		}
 		res.Reconciled = &matched
+		res.TotalsProveRows = matched
 		if !matched {
 			res.ReconcileDifference = ""
 		}

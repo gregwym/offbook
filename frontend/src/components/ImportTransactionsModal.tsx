@@ -163,7 +163,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         const rows = serverManifestRows(activity)
         if (loadedAccount.current !== accountID) {
           loadedAccount.current = accountID
-          if (!skipAutoList.current && filesRef.current.length === 0 && rows.length > 0) {
+          // Only a waiting reading or preview opens the list by itself. When
+          // the account has only failed attempts, Import still goes straight
+          // to choosing files; the failures stay in the import history.
+          if (!skipAutoList.current && filesRef.current.length === 0 && activity.active.length > 0 && rows.length > 0) {
             setManifest(rows)
             setListOpen(true)
           }
@@ -376,6 +379,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     }
   }, [pollingID, receiveJob])
 
+  const resumeJob = (active: ImportJob) => {
+    startOver(keptOriginal(active))
+    if (active.account_id) setAccountID(String(active.account_id))
+    // A copy, so that the same failure opened twice comes into view twice.
+    show({ ...active }, active.preview ?? null)
+    if (active.columns) chooseColumns(active.columns)
+    setError(jobMessage(active))
+  }
+
   const chooseRowCategory = (rowKey: string, value: string) => {
     if (!value) return
     const previous = rowCategories
@@ -507,7 +519,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     if (!multiple || !accountID || uploadingBatch) return
     if (batchNeedsAI && !extractionTarget) return
     const batch = files
-    const consent = !!extractionTarget
+    const aiDestination = !!extractionTarget
     const configVersion = aiSettings?.version
     const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
     const identities = await Promise.all(batch.map(async (f) => (await hashFileHex(f)) ?? `${f.name}:${f.size}:${f.lastModified}`))
@@ -532,7 +544,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       const chosen = batch[i]
       if (row.local !== 'already_imported') {
         try {
-          const uploaded = await uploadImport(Number(accountID), chosen, { consent, configVersion })
+          // CSV files are read on the Offbook server in a batch, never sent to
+          // AI; only PDFs and photos carry the consent shown on screen.
+          const fileConsent = aiDestination && fileMode(chosen) === 'ai'
+          const uploaded = await uploadImport(Number(accountID), chosen, {
+            consent: fileConsent,
+            configVersion: fileConsent ? configVersion : undefined,
+          })
           placeJob(row.key, uploaded)
         } catch (err) {
           const code = err instanceof ImportError ? err.code : undefined
@@ -909,10 +927,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           <div ref={historyRef}>
             <ImportHistoryList
               entries={history?.entries ?? null}
+              failed={history?.failed ?? []}
               loadFailed={history?.loadFailed ?? false}
               currency={account?.currency}
               onUndone={handleUndone}
               onRefresh={refreshHistory}
+              onResume={resumeJob}
+              busy={working || !!outcome}
             />
           </div>
         )}
@@ -1032,18 +1053,20 @@ function readCount({ total_rows, positions = [] }: ImportResult): string {
 
 function batchSendLabel(count: number, host: string | undefined, needsAI: boolean): string {
   const noun = `${count} file${count === 1 ? '' : 's'}`
-  if (host) return `Send ${noun} to ${host}`
-  return needsAI ? `Send ${noun}` : `Preview ${noun} on this server`
+  if (!needsAI) return `Preview ${noun} on this server`
+  return host ? `Send ${noun} to ${host}` : `Send ${noun}`
 }
 
 function visibleStatementIssues(preview: ImportResult) {
   const issues = preview.statement?.issues ?? []
-  if (preview.reconciled !== true) return issues
+  if (preview.reconciled !== true || preview.totals_prove_rows !== true) return issues
   return issues.filter((issue) => issue.code !== 'source_unverified')
 }
 
 function serverManifestRows(activity: ImportActivity): ManifestRow[] {
-  const jobs = [...activity.active, ...activity.failed]
+  // A failure only waits for the owner while attention is set: a dismissed,
+  // retried or expired one stays in the import history and never opens the list.
+  const jobs = [...activity.active, ...activity.failed.filter((job) => job.attention)]
   return jobs.map((job) => ({
     key: `job-${job.id}`,
     fileName: job.file_name || `${job.source.toUpperCase()} import`,

@@ -380,6 +380,10 @@ export type ImportResult = {
   //   doc_totals — statement totals the extractor detected.
   job_id?: number
   reconciled?: boolean | null
+  // True only when the statement's own printed figures prove every row was
+  // read (ingestion.RowsAddUp, or a loan's printed principal paid). Hints such
+  // as source_unverified are hidden only then.
+  totals_prove_rows?: boolean
   row_sum?: string
   doc_totals?: string[]
   // Gap to the statement total when reconciled is false and no notice names it.
