@@ -227,6 +227,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		source = "csv"
 	}
 	var loanPreview *LoanPreview
+	var loanDetails *ingestion.LoanDetails
 	var prepared *ingestion.Extraction
 	if a.AccountType == "loan" && ext.Loan != nil {
 		var previous []model.LoanTerm
@@ -235,7 +236,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				Order("effective_on ASC, id ASC").Find(&previous).Error
 		}
 		details, preview, rows, issues := prepareLoanImport(ext, previous)
-		loanPreview = preview
+		loanPreview, loanDetails = preview, details
 		copied := *ext
 		copied.Loan, copied.Rows = details, rows
 		if copied.Statement != nil {
@@ -822,6 +823,9 @@ replan:
 				return nil, err
 			}
 		}
+		if loanPreview != nil && loanDetails != nil {
+			presentLoanPreviewRows(r, loanDetails, a, s.db, ext)
+		}
 		return r, nil
 	}
 	if settled {
@@ -862,7 +866,7 @@ replan:
 		if err = saveLoanImport(ctx, s.db, uid, aid, *jobID, ext.Loan, ext); err != nil {
 			return nil, err
 		}
-		if err = linkLoanPayments(ctx, s.db, uid, aid, *jobID); err != nil {
+		if err = applyLoanImportGroups(ctx, s.db, a, ext, *jobID, r); err != nil {
 			return nil, err
 		}
 	}

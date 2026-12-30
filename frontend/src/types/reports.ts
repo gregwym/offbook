@@ -5,7 +5,7 @@
 import type { Interval } from '../lib/period'
 
 export type ReportGroupBy = 'category' | 'merchant' | 'account'
-export type ReportDirection = 'income' | 'spending' | 'net'
+export type ReportDirection = 'income' | 'spending' | 'net' | 'principal'
 export type ReportEvery = Interval | 'total'
 
 export type ReportGroup = {
@@ -60,6 +60,9 @@ export type ReportSummary = {
   complete: boolean
   history_from: string | null
   flows_from: string | null
+  // Net of loan payment rows in the range; absent when there are none.
+  principal_paid?: string
+  principal_paid_complete?: boolean
   count?: number
   groups: ReportGroup[]
   trend: ReportTrendBucket[]
@@ -100,6 +103,8 @@ export type ReportTransaction = {
   refund: boolean
   // Money in on a loan that pays back principal, not a merchant refund.
   principal_repayment?: boolean
+  // Which part of a loan payment this row is on a principal-paid detail.
+  loan_part?: 'receipt' | 'interest' | 'escrow' | 'fees'
   split: boolean
 }
 

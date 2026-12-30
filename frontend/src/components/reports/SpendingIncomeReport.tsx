@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
+import { PrincipalPaid } from '../PrincipalPaid'
 import { ModalShell } from '../ModalShell'
 import { useExpandedCategories } from '../../hooks/useCategoryGroups'
 import { useMinWidth } from '../../hooks/useMinWidth'
@@ -62,6 +63,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
   const [detailKey, setDetailKey] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
+  const [principalOpen, setPrincipalOpen] = useState(false)
 
   const choices = new Map<string, BreakdownSelection>()
   choices.set(groups.whole.key, groups.whole)
@@ -148,6 +150,15 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
             <div className="mt-0.5 text-2xl font-semibold tracking-[-0.035em] text-ink md:text-[1.5625rem]">
               <AmountDisplay amount={groups.total} currency={currency} />
             </div>
+            {side === 'spending' && (
+              <PrincipalPaid
+                amount={report.principal_paid}
+                complete={report.principal_paid_complete ?? true}
+                currency={currency}
+                onOpen={personal ? () => setPrincipalOpen(true) : undefined}
+                className="mt-1.5"
+              />
+            )}
           </div>
           <div role="group" aria-label={`${title} chart`} className="inline-flex items-center gap-0.5 rounded-xl bg-muted p-1">
             {TAB_CHARTS[side].map((option) => {
@@ -337,6 +348,19 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
           name={detailSelection.name}
           amount={detailSelection.amount}
           onClose={() => setDetailKey(null)}
+          onChanged={onChanged}
+          onFilterTag={onFilterTag}
+        />
+      )}
+      {personal && principalOpen && report.principal_paid != null && (
+        <ReportTransactions
+          scope={scope}
+          report={report}
+          query={{ from: report.from, to: report.to, direction: 'principal', groupBy: report.group_by, filter }}
+          version={version}
+          name="Principal paid"
+          amount={report.principal_paid}
+          onClose={() => setPrincipalOpen(false)}
           onChanged={onChanged}
           onFilterTag={onFilterTag}
         />

@@ -89,7 +89,9 @@ func checksum(v ...any) string {
 
 func (e ActivityEvidence) compatible(r model.Transaction) bool {
 	day := e.BookedDate
-	return r.AssetID == e.AssetID && (r.Kind == model.KindFlow || r.Kind == model.KindTradeLeg) && r.Amount.Equal(e.Amount) &&
+	matches := r.Amount.Equal(e.Amount) ||
+		(r.LoanPaymentPart != nil && *r.LoanPaymentPart == model.LoanPartReceipt && r.LoanNet.Valid && r.LoanNet.Decimal.Equal(e.Amount))
+	return r.AssetID == e.AssetID && (r.Kind == model.KindFlow || r.Kind == model.KindTradeLeg) && matches &&
 		(r.TransactionDate.Format(time.DateOnly) == day || r.PostedDate != nil && r.PostedDate.Format(time.DateOnly) == day)
 }
 
@@ -228,6 +230,32 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 	}
 	if err := q.Order("id").Find(&b.Rows).Error; err != nil {
 		return b, err
+	}
+	// A loan payment is one group of rows on the loan account whose net is
+	// the principal. Import matching sees that net on the receipt row so a
+	// later statement still recognizes the principal it lists (#1247).
+	var loanNets []struct {
+		LoanPaymentID int64
+		Net           string
+	}
+	if err := db.Raw(`SELECT loan_payment_id, COALESCE(SUM(amount), 0)::text AS net FROM transactions
+		WHERE user_id = ? AND account_id = ? AND loan_payment_id IS NOT NULL AND deleted_at IS NULL
+		GROUP BY loan_payment_id`, uid, aid).Scan(&loanNets).Error; err != nil {
+		return b, err
+	}
+	nets := make(map[int64]decimal.Decimal, len(loanNets))
+	for _, n := range loanNets {
+		if d, err := decimal.NewFromString(n.Net); err == nil {
+			nets[n.LoanPaymentID] = d
+		}
+	}
+	for i := range b.Rows {
+		r := &b.Rows[i]
+		if r.LoanPaymentID != nil && r.LoanPaymentPart != nil && *r.LoanPaymentPart == model.LoanPartReceipt {
+			if net, ok := nets[*r.LoanPaymentID]; ok {
+				r.LoanNet = decimal.NullDecimal{Decimal: net, Valid: true}
+			}
+		}
 	}
 	if err := scope().Unscoped().Where("deleted_by = ? AND kind = ?", model.DeletedByStatement, model.KindFlow).Order("id").Find(&b.Aside).Error; err != nil {
 		return b, err

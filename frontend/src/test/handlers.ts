@@ -98,6 +98,7 @@ export const handlers = [
   http.get(`${API}/dashboard/account-changes`, () => list(fx.accountChanges)),
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),
   http.get(`${API}/dashboard/spend-by-category`, () => list(fx.spendByCategory)),
+  http.get(`${API}/dashboard/principal-paid`, () => item({ complete: false })),
   http.get(`${API}/dashboard/net-worth`, () => list(fx.netWorthTrend)),
   http.get(`${API}/dashboard/allocation`, () => list(fx.allocation)),
   http.get(`${API}/dashboard/top-merchants`, () => list(fx.topMerchants)),

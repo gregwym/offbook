@@ -38,7 +38,6 @@ export type LoanPaymentData = {
   fees?: string
   unapplied?: string
   source?: string
-  principal_transaction_id?: number
 }
 
 export type AmortRow = {

@@ -3,13 +3,13 @@
 // with. It arrives as one, so the cards always show the same days.
 import { useCallback, useEffect, useState } from 'react'
 import { listBudgetSpend } from '../api/budgets'
-import { getCashFlow, getNetWorth, getSpendByCategory, getTopMerchants } from '../api/dashboard'
+import { getCashFlow, getNetWorth, getPrincipalPaid, getSpendByCategory, getTopMerchants } from '../api/dashboard'
 import { type FlowTotals, totalFlow } from '../lib/cashFlow'
 import { budgetsOn } from '../lib/month'
 import type { Period } from '../lib/period'
 import { dayBefore } from '../lib/spendingLink'
 import type { BudgetSpend } from '../types/budget'
-import type { CashFlowStep, MerchantSpendItem, NetWorthPoint, SpendByCategoryItem } from '../types/dashboard'
+import type { CashFlowStep, MerchantSpendItem, NetWorthPoint, PrincipalPaidSummary, SpendByCategoryItem } from '../types/dashboard'
 import type { Scope } from '../types/scope'
 
 // Null is a part that could not be read.
@@ -19,6 +19,8 @@ export type PeriodReport = {
   flow: CashFlowStep[] | null
   categories: SpendByCategoryItem[] | null
   merchants: MerchantSpendItem[] | null
+  // Net of loan payment rows; null until read or when it failed.
+  principal: PrincipalPaidSummary | null
   // Those of the month the period ends in.
   budgets: BudgetSpend[] | null
   // The same figures for period.previous.
@@ -29,15 +31,16 @@ const TOP_MERCHANTS = 10
 const orNull = <T,>(read: Promise<T>) => read.catch(() => null)
 
 async function load(scope: Scope, period: Period): Promise<PeriodReport> {
-  const [net_worth, flow, categories, merchants, budgets, before] = await Promise.all([
+  const [net_worth, flow, categories, merchants, principal, budgets, before] = await Promise.all([
     orNull(getNetWorth(scope, period)),
     orNull(getCashFlow(scope, period)),
     orNull(getSpendByCategory(scope, period)),
     orNull(getTopMerchants(scope, TOP_MERCHANTS, period)),
+    orNull(getPrincipalPaid(scope, period)),
     orNull(budgetsOf(scope, period)),
     orNull(previously(scope, period)),
   ])
-  return { period, net_worth, flow, categories, merchants, budgets, before }
+  return { period, net_worth, flow, categories, merchants, principal, budgets, before }
 }
 
 // These are the budgets the Budgets page shows for that month. A weekly or

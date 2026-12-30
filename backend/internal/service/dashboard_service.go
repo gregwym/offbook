@@ -55,6 +55,17 @@ type DashboardSummary struct {
 	AccountCount     int64                           `json:"account_count"`
 	TransactionCount int64                           `json:"transaction_count"`
 	ByCategory       []DashboardCategorySpendingItem `json:"by_category"`
+	// PrincipalPaid is the net of loan payment rows in the period: the
+	// principal paid, beside spending rather than inside it (#1247).
+	PrincipalPaid         *string `json:"principal_paid,omitempty"`
+	PrincipalPaidComplete *bool   `json:"principal_paid_complete,omitempty"`
+}
+
+// PrincipalPaidSummary is the principal paid of a date range as the
+// dashboard API returns it. PrincipalPaid is nil when the range has none.
+type PrincipalPaidSummary struct {
+	PrincipalPaid *string `json:"principal_paid,omitempty"`
+	Complete      bool    `json:"complete"`
 }
 
 // PeriodWindow uses "from" inclusive, "to" exclusive (documented in the
@@ -184,6 +195,9 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 
 	items := make([]DashboardCategorySpendingItem, 0, len(agg.ByCategory))
 	for _, row := range agg.ByCategory {
+		if row.Amount.IsZero() && row.Complete {
+			continue
+		}
 		items = append(items, DashboardCategorySpendingItem{
 			Complete:   row.Complete,
 			CategoryID: row.CategoryID,
@@ -191,22 +205,34 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 			Amount:     row.Amount.String(),
 		})
 	}
+	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, nil)
+	if err != nil {
+		return nil, err
+	}
+	var principalPaid *string
+	var principalComplete *bool
+	if principal.Present {
+		v, c := principal.Amount.String(), principal.Complete
+		principalPaid, principalComplete = &v, &c
+	}
 
 	return &DashboardSummary{
-		FlowComplete:       agg.FlowComplete,
-		Period:             PeriodWindow{Key: period, From: from, To: to},
-		NetWorth:           worth.total.String(),
-		NetWorthComplete:   worth.complete && !pending,
-		NetWorthUnpriced:   worth.unpriced,
-		NetWorthCurrency:   currency.Symbol,
-		NetWorthPricesFrom: worth.oldestPrice,
-		Income:             agg.Income.String(),
-		Spending:           agg.Spending.String(),
-		HistoryFrom:        dateOrNil(history),
-		FlowsFrom:          dateOrNil(flows),
-		AccountCount:       agg.AccountCount,
-		TransactionCount:   agg.TransactionCount,
-		ByCategory:         items,
+		FlowComplete:          agg.FlowComplete,
+		Period:                PeriodWindow{Key: period, From: from, To: to},
+		NetWorth:              worth.total.String(),
+		NetWorthComplete:      worth.complete && !pending,
+		NetWorthUnpriced:      worth.unpriced,
+		NetWorthCurrency:      currency.Symbol,
+		NetWorthPricesFrom:    worth.oldestPrice,
+		Income:                agg.Income.String(),
+		Spending:              agg.Spending.String(),
+		HistoryFrom:           dateOrNil(history),
+		FlowsFrom:             dateOrNil(flows),
+		AccountCount:          agg.AccountCount,
+		TransactionCount:      agg.TransactionCount,
+		ByCategory:            items,
+		PrincipalPaid:         principalPaid,
+		PrincipalPaidComplete: principalComplete,
 	}, nil
 }
 
@@ -295,6 +321,26 @@ func (s *DashboardService) SpendByCategory(ctx context.Context, book repository.
 			Color:      r.Color,
 			Amount:     r.Amount.String(),
 		})
+	}
+	return out, nil
+}
+
+// PrincipalPaid returns the principal paid by loan payment rows in [from,
+// to). Defaults to the current month when either bound is zero. It is the
+// same figure Reports and Insights show.
+func (s *DashboardService) PrincipalPaid(ctx context.Context, book repository.Book, from, to time.Time) (*PrincipalPaidSummary, error) {
+	if from.IsZero() || to.IsZero() {
+		f, t, _ := resolvePeriod(PeriodCurrentMonth, s.now())
+		from, to = f, t
+	}
+	res, err := s.repo.PrincipalPaid(ctx, book, utcDay(from), utcDay(to), nil)
+	if err != nil {
+		return nil, err
+	}
+	out := &PrincipalPaidSummary{Complete: res.Complete}
+	if res.Present {
+		amount := res.Amount.String()
+		out.PrincipalPaid = &amount
 	}
 	return out, nil
 }

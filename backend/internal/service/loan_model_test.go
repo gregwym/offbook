@@ -624,11 +624,17 @@ func TestLoanImport_PreviewAndOriginalAmountReport(t *testing.T) {
 	if err := g.Where("account_id = ?", acct).Order("payment_date").Find(&pays).Error; err != nil || len(pays) != 2 {
 		t.Fatalf("payments = %+v err=%v, want two", pays, err)
 	}
-	if pays[0].PrincipalTransactionID != nil || pays[0].Total == nil || !pays[0].Total.Equal(dec("5616.69")) {
+	if pays[0].Total == nil || !pays[0].Total.Equal(dec("5616.69")) {
 		t.Fatalf("first payment = %+v", pays[0])
 	}
-	if pays[1].Principal == nil || !pays[1].Principal.Equal(dec("2500")) || pays[1].Total != nil || pays[1].PrincipalTransactionID == nil {
-		t.Fatalf("supplemented payment = %+v, want only principal and linked to principal row", pays[1])
+	var firstRows, secondRows int64
+	g.Model(&model.Transaction{}).Where("loan_payment_id = ? AND deleted_at IS NULL", pays[0].ID).Count(&firstRows)
+	g.Model(&model.Transaction{}).Where("loan_payment_id = ? AND deleted_at IS NULL", pays[1].ID).Count(&secondRows)
+	if firstRows == 0 || secondRows == 0 {
+		t.Fatalf("group rows first=%d second=%d, want both linked", firstRows, secondRows)
+	}
+	if pays[1].Principal == nil || !pays[1].Principal.Equal(dec("2500")) || pays[1].Total != nil {
+		t.Fatalf("supplemented payment = %+v, want only principal", pays[1])
 	}
 	var reports []model.AccountBalanceObservation
 	if err := g.Where("account_id = ? AND source = 'statement'", acct).Order("as_of").Find(&reports).Error; err != nil {
@@ -889,9 +895,14 @@ func TestLoanImport_PaymentSharedByStatementsStaysOne(t *testing.T) {
 		t.Fatalf("balance after undoing first statement = %s, want -999300", view.Balance)
 	}
 	var principals int64
-	g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND amount = 700 AND deleted_at IS NULL", acct, model.KindFlow).Count(&principals)
+	g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND amount = 1000 AND deleted_at IS NULL", acct, model.KindFlow).Count(&principals)
 	if principals != 1 {
-		t.Fatalf("principal entries after undoing first statement = %d, want the one the second still lists", principals)
+		t.Fatalf("receipt rows after undoing first statement = %d, want the one the second still lists", principals)
+	}
+	var net string
+	g.Raw(`SELECT COALESCE(SUM(amount), 0)::text FROM transactions WHERE account_id = ? AND loan_payment_id IS NOT NULL AND deleted_at IS NULL`, acct).Scan(&net)
+	if d, err := decimal.NewFromString(net); err != nil || !d.Equal(dec("700")) {
+		t.Fatalf("payment group net after undoing first statement = %s, want 700", net)
 	}
 
 	// The same statement with two identical printed payments keeps both.

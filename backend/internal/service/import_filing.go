@@ -76,6 +76,16 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			credits[cardCreditRowKey(l.row)] = l
 			continue
 		}
+		if a.AccountType == "loan" && l.row.Symbol == "" && l.row.Cash == nil && l.row.Amount.IsNegative() {
+			// Interest or a fee added to what is owed is spending under its
+			// own category (#1247). A draw or advance stays unfiled.
+			if part := loanDebtChargePart(l.row.Description); part != "" {
+				mortgage := loanBank.Detailed == "LOAN_PAYMENTS_MORTGAGE_PAYMENT" || accountTermsHaveEscrow(ctx, s.db, a.UserID, a.ID)
+				if fileLoanDebtCharge(ctx, s.db, filer, &l.tx, part, mortgage) {
+					continue
+				}
+			}
+		}
 		filer.File(&l.tx, statedCategory(l.row, model.IsPortfolioAccountType(a.AccountType)))
 	}
 	for key, id := range choices {

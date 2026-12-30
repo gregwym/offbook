@@ -150,12 +150,16 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const categoryByID = useMemo(() => mapByID(categories), [categories])
   const assetByID = useMemo(() => mapByID(assets), [assets])
   const currency = details?.currency ?? report.currency
-  const directionName = query.direction === 'spending' ? 'Spending' : query.direction === 'income' ? 'Income' : 'Net'
+  const directionName = query.direction === 'spending' ? 'Spending'
+    : query.direction === 'income' ? 'Income'
+      : query.direction === 'principal' ? 'Principal paid' : 'Net'
   const help = query.direction === 'spending'
     ? 'Spending amounts · Refunds subtract'
     : query.direction === 'income'
       ? 'Income amounts · Money in'
-      : 'Money in (+) and out (−)'
+      : query.direction === 'principal'
+        ? 'Loan payment rows · Received (+) less interest, escrow and fees (−)'
+        : 'Money in (+) and out (−)'
   const range = rangeLabel(query.from, query.to)
   const sub = `Personal · ${range}${details ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''}`
 
@@ -209,7 +213,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
                       </span>
                       <span className="mt-0.5 block text-xs text-sub">
                         {row.categories.length > 0 ? row.categories.join(' + ') : 'Uncategorized'}
-                        {row.principal_repayment ? ' · Principal repayment' : row.refund ? ' · Refund' : ''}{row.split ? ' · Split' : ''}
+                        {row.loan_part === 'receipt' ? ' · Payment received' : row.principal_repayment ? ' · Principal repayment' : row.refund ? ' · Refund' : ''}{row.split ? ' · Split' : ''}
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5">

@@ -184,8 +184,9 @@ func TestManualLoan_TermsPaymentAndImportDedup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create payment: %v", err)
 	}
-	if created.PrincipalTransactionID == nil {
-		t.Fatalf("manual payment principal did not create a transaction: %+v", created)
+	var manualTx model.Transaction
+	if err := e.g.Where("loan_payment_id = ? AND loan_payment_part = ?", created.ID, model.LoanPartReceipt).First(&manualTx).Error; err != nil {
+		t.Fatalf("manual payment receipt row: %v", err)
 	}
 	if got := principalPosition(t, e.g, e); !got.Equal(dec("-99500")) {
 		t.Fatalf("balance after manual payment = %s, want -99500", got)
@@ -193,13 +194,6 @@ func TestManualLoan_TermsPaymentAndImportDedup(t *testing.T) {
 	view, _ = e.loans.View(context.Background(), e.uid, e.loan.ID)
 	if len(view.Payments) != 1 || view.Principal.String() != "99500" {
 		t.Fatalf("view after manual payment payments=%d principal=%s, want 1 and 99500", len(view.Payments), view.Principal)
-	}
-	var manualTx model.Transaction
-	if err := e.g.First(&manualTx, *created.PrincipalTransactionID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if manualTx.Category == nil {
-		e.g.Preload("Category").First(&manualTx, manualTx.ID)
 	}
 	var catSlug string
 	e.g.Table("categories").Select("slug").Where("id = ?", manualTx.CategoryID).Scan(&catSlug)
@@ -353,12 +347,9 @@ func TestManualLoan_DefaultFollowsImportedKindAndExtraPaymentNotMerged(t *testin
 	if err != nil {
 		t.Fatalf("manual payment: %v", err)
 	}
-	if created.PrincipalTransactionID == nil {
-		t.Fatalf("manual payment has no principal entry")
-	}
 	var row struct{ Slug, Method string }
-	e.g.Raw(`SELECT c.slug, t.categorization_method AS method FROM transactions t JOIN categories c ON c.id = t.category_id WHERE t.id = ?`,
-		*created.PrincipalTransactionID).Scan(&row)
+	e.g.Raw(`SELECT c.slug, t.categorization_method AS method FROM transactions t JOIN categories c ON c.id = t.category_id
+		WHERE t.loan_payment_id = ? AND t.loan_payment_part = ?`, created.ID, model.LoanPartReceipt).Scan(&row)
 	if row.Slug != "rent-mortgage" || row.Method != "plaid_default" {
 		t.Fatalf("manual principal category = %q method %q, want rent-mortgage plaid_default", row.Slug, row.Method)
 	}

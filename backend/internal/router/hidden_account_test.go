@@ -70,6 +70,7 @@ var restReads = map[string]read{
 	"GET /dashboard/allocation":         {asks: []string{"/dashboard/allocation"}},
 	"GET /dashboard/cash-flow":          {asks: []string{"/dashboard/cash-flow{year}"}},
 	"GET /dashboard/net-worth":          {asks: []string{"/dashboard/net-worth{year}"}},
+	"GET /dashboard/principal-paid":     {fixed: []string{"/dashboard/principal-paid{year}"}},
 	"GET /dashboard/recurring":          {asks: []string{"/dashboard/recurring"}},
 	"GET /dashboard/spend-by-category":  {asks: []string{"/dashboard/spend-by-category{year}"}},
 	"GET /dashboard/top-merchants":      {asks: []string{"/dashboard/top-merchants{year}"}},

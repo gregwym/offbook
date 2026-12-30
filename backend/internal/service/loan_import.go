@@ -510,11 +510,12 @@ func saveLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, det
 		uid, aid, jobID, jobID).Scan(&prior).Error; err != nil {
 		return err
 	}
-	if prior > 0 {
-		return nil
-	}
+	// A byte-identical import already standing keeps its rows; the payments it
+	// already wrote still remember this import so undoing one statement leaves
+	// them while the other is active.
+	duplicateFile := prior > 0
 	job := jobID
-	if anyLoanTermValue(details) {
+	if !duplicateFile && anyLoanTermValue(details) {
 		effective := details.EffectiveOn
 		if effective == nil {
 			if day, ok := loanStatementDay(ext); ok {
@@ -583,53 +584,295 @@ func saveLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64, det
 	return nil
 }
 
-// linkLoanPayments points imported payments at the principal entry booked by
-// the same import when date and principal match one.
-func linkLoanPayments(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) error {
-	if tx == nil {
+// modelPaymentHasBreakdown reports whether a stored payment states any part
+// of how it was applied.
+func modelPaymentHasBreakdown(p model.LoanPayment) bool {
+	return p.Principal != nil || p.Interest != nil || p.Escrow != nil || p.Fees != nil
+}
+
+// applyLoanImportGroups builds the ledger group of every payment the import
+// created, reusing the principal row the import booked as the receipt row.
+// Payments that were already in the ledger keep their group as it is.
+func applyLoanImportGroups(ctx context.Context, tx *gorm.DB, a *model.Account, ext *ingestion.Extraction, jobID int64, r *ImportResult) error {
+	if tx == nil || ext == nil || ext.Loan == nil {
 		return nil
 	}
-	var txs []model.Transaction
-	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ? AND deleted_at IS NULL AND amount > 0", uid, aid, jobID).
-		Order("transaction_date ASC, id ASC").Find(&txs).Error; err != nil {
-		return err
-	}
 	var payments []model.LoanPayment
-	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ? AND principal_transaction_id IS NULL", uid, aid, jobID).
+	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ?", a.UserID, a.ID, jobID).
 		Order("payment_date ASC, id ASC").Find(&payments).Error; err != nil {
 		return err
 	}
-	used := map[int64]bool{}
-	for i := range payments {
-		p := &payments[i]
-		if p.Principal == nil || !p.Principal.IsPositive() {
-			continue
-		}
-		for _, t := range txs {
-			if used[t.ID] || !t.TransactionDate.Equal(p.PaymentDate) || !t.Amount.Equal(*p.Principal) {
+	if len(payments) == 0 {
+		return nil
+	}
+	var anchors []model.Transaction
+	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ? AND kind = ? AND deleted_at IS NULL AND amount > 0 AND loan_payment_id IS NULL", a.UserID, a.ID, jobID, model.KindFlow).
+		Order("transaction_date ASC, id ASC").Find(&anchors).Error; err != nil {
+		return err
+	}
+	usedAnchor := map[int64]bool{}
+	findAnchor := func(day time.Time, amount decimal.Decimal) *model.Transaction {
+		for i := range anchors {
+			an := &anchors[i]
+			if usedAnchor[an.ID] {
 				continue
 			}
-			used[t.ID] = true
-			p.PrincipalTransactionID = &t.ID
-			if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).Update("principal_transaction_id", t.ID).Error; err != nil {
+			if an.TransactionDate.Format(time.DateOnly) == day.Format(time.DateOnly) && an.Amount.Equal(amount) {
+				usedAnchor[an.ID] = true
+				return an
+			}
+		}
+		return nil
+	}
+	source := ext.Source
+	if source == "" {
+		source = "import"
+	}
+	record := func(anchor *model.Transaction, created []model.Transaction, live []model.Transaction) {
+		r.InsertedCount += len(created)
+		if anchor == nil {
+			return
+		}
+		var updated time.Time
+		for i := range live {
+			if live[i].ID == anchor.ID {
+				updated = live[i].UpdatedAt
+				break
+			}
+		}
+		if updated.IsZero() {
+			return
+		}
+		for i := range r.receipt.Booked {
+			if r.receipt.Booked[i].ID == anchor.ID {
+				r.receipt.Booked[i].Updated = updated
+			}
+		}
+	}
+
+	// Several printed payments whose split is known only for the period become
+	// one group dated at the last payment (#1245, #1247).
+	var unsplit []int
+	for i := range payments {
+		if !modelPaymentHasBreakdown(payments[i]) {
+			unsplit = append(unsplit, i)
+		}
+	}
+	handled := map[int]bool{}
+	period := ext.Loan.PaidInPeriod
+	if len(unsplit) >= 2 && periodHasValue(period) && period.Principal != nil && !period.Principal.IsZero() {
+		last := unsplit[0]
+		for _, i := range unsplit[1:] {
+			if payments[i].PaymentDate.After(payments[last].PaymentDate) || (payments[i].PaymentDate.Equal(payments[last].PaymentDate) && payments[i].ID > payments[last].ID) {
+				last = i
+			}
+		}
+		for _, i := range unsplit {
+			handled[i] = true
+		}
+		if anchor := findAnchor(payments[last].PaymentDate, *period.Principal); anchor != nil {
+			created, live, err := syncLoanPaymentGroup(ctx, tx, a, &payments[last], loanLedgerSync{
+				Ext: ext, EntrySource: source, Anchor: anchor, Period: period,
+			})
+			if err != nil {
 				return err
 			}
-			break
+			record(anchor, created, live)
 		}
+	}
+	for i := range payments {
+		if handled[i] {
+			continue
+		}
+		p := &payments[i]
+		if !modelPaymentHasBreakdown(*p) {
+			continue
+		}
+		hasOther := !decimalOrZero(p.Interest).IsZero() || !decimalOrZero(p.Escrow).IsZero() || !decimalOrZero(p.Fees).IsZero()
+		var anchor *model.Transaction
+		if p.Principal != nil && p.Principal.IsPositive() {
+			anchor = findAnchor(p.PaymentDate, *p.Principal)
+			if anchor == nil {
+				continue
+			}
+		} else if !hasOther {
+			continue
+		}
+		created, live, err := syncLoanPaymentGroup(ctx, tx, a, p, loanLedgerSync{Ext: ext, EntrySource: source, Anchor: anchor})
+		if err != nil {
+			return err
+		}
+		record(anchor, created, live)
 	}
 	return nil
 }
 
-// deleteLoanImport removes what an undone import wrote to the loan tables. A
-// payment another active statement still lists stays and only forgets this
-// import; a manual payment always stays.
-func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) error {
+// presentLoanPreviewRows shows each payment the preview will book as its
+// ledger group: the payment received, what it was used for, and the principal
+// left over. The underlying import still matches on the original statement
+// rows.
+func presentLoanPreviewRows(r *ImportResult, details *ingestion.LoanDetails, a *model.Account, db *gorm.DB, ext *ingestion.Extraction) {
+	if r == nil || details == nil {
+		return
+	}
+	mortgage, _ := loanMortgageKind(context.Background(), db, a, ext)
+	minLine := 0
+	for _, row := range r.Rows {
+		if row.Line < minLine {
+			minLine = row.Line
+		}
+	}
+	nextLine := func() int {
+		minLine--
+		return minLine
+	}
+	eligible := func(row ImportRowResult) bool {
+		return row.Status == ImportNew && row.Amount.IsPositive() && row.Symbol == "" && row.Cash == nil &&
+			row.Activity != "closing" && row.Activity != "opening" && row.Activity != "position" && row.Activity != "valuation"
+	}
+	used := map[int]bool{}
+	findAnchor := func(day time.Time, amount decimal.Decimal) int {
+		for i, row := range r.Rows {
+			if used[i] || !eligible(row) {
+				continue
+			}
+			if row.Date.Format(time.DateOnly) == day.Format(time.DateOnly) && row.Amount.Equal(amount) {
+				used[i] = true
+				return i
+			}
+		}
+		return -1
+	}
+	replacements := map[int][]ImportRowResult{}
+	var appended []ImportRowResult
+	buildRows := func(parts []loanLedgerPart, day time.Time, anchor *ImportRowResult) []ImportRowResult {
+		var out []ImportRowResult
+		for _, d := range parts {
+			if d.Part == model.LoanPartReceipt {
+				var row ImportRowResult
+				if anchor != nil {
+					row = *anchor
+				} else {
+					row = ImportRowResult{Line: nextLine(), Date: day, Status: ImportNew, Confidence: 1}
+				}
+				row.Date = day
+				row.Amount = d.Amount
+				row.Description = loanPartDescription(d.Part, mortgage)
+				row.Status = ImportNew
+				out = append(out, row)
+				continue
+			}
+			row := ImportRowResult{Line: nextLine(), Date: day, Amount: d.Amount, Description: loanPartDescription(d.Part, mortgage), Status: ImportNew, Confidence: 1, NeedsReview: false}
+			if anchor != nil {
+				row.Page = anchor.Page
+				row.SourceText = "Payment breakdown"
+				row.SourceLocator = "payment breakdown"
+			}
+			out = append(out, row)
+		}
+		return out
+	}
+	payments := details.Payments
+	var unsplit []int
+	for i := range payments {
+		if !paymentHasBreakdown(payments[i]) {
+			unsplit = append(unsplit, i)
+		}
+	}
+	handled := map[int]bool{}
+	if len(unsplit) >= 2 && periodHasValue(details.PaidInPeriod) && details.PaidInPeriod.Principal != nil && !details.PaidInPeriod.Principal.IsZero() {
+		last := unsplit[0]
+		for _, i := range unsplit[1:] {
+			if payments[i].Date.After(payments[last].Date) || (payments[i].Date.Equal(payments[last].Date) && i > last) {
+				last = i
+			}
+		}
+		for _, i := range unsplit {
+			handled[i] = true
+		}
+		if idx := findAnchor(payments[last].Date, *details.PaidInPeriod.Principal); idx >= 0 {
+			parts, _ := loanPaymentLedgerParts(nil, nil, nil, nil, details.PaidInPeriod, true)
+			anchor := r.Rows[idx]
+			replacements[idx] = buildRows(parts, payments[last].Date, &anchor)
+		}
+	}
+	for i := range payments {
+		if handled[i] {
+			continue
+		}
+		p := &payments[i]
+		if !paymentHasBreakdown(*p) {
+			continue
+		}
+		hasOther := !decimalOrZero(p.Interest).IsZero() || !decimalOrZero(p.Escrow).IsZero() || !decimalOrZero(p.Fees).IsZero()
+		idx := -1
+		if p.Principal != nil && p.Principal.IsPositive() {
+			idx = findAnchor(p.Date, *p.Principal)
+			if idx < 0 {
+				continue
+			}
+		} else if !hasOther {
+			continue
+		}
+		parts, _ := loanPaymentLedgerParts(p.Principal, p.Interest, p.Escrow, p.Fees, nil, true)
+		var anchor *ImportRowResult
+		if idx >= 0 {
+			anchor = &r.Rows[idx]
+		}
+		rows := buildRows(parts, p.Date, anchor)
+		if idx >= 0 {
+			replacements[idx] = rows
+		} else {
+			appended = append(appended, rows...)
+		}
+	}
+	if len(replacements) == 0 && len(appended) == 0 {
+		return
+	}
+	out := make([]ImportRowResult, 0, len(r.Rows)+len(appended)+4)
+	for i, row := range r.Rows {
+		if rows, ok := replacements[i]; ok {
+			out = append(out, rows...)
+		} else {
+			out = append(out, row)
+		}
+	}
+	out = append(out, appended...)
+	r.Rows = out
+	newCount, dupCount, errCount := 0, 0, 0
+	for _, row := range out {
+		switch row.Status {
+		case ImportNew:
+			newCount++
+		case ImportDuplicate:
+			dupCount++
+		case ImportError:
+			errCount++
+		}
+	}
+	r.NewCount, r.DuplicateCount, r.ErrorCount = newCount, dupCount, errCount
+}
+
+// deleteLoanImport removes what an undone import wrote to the loan tables.
+// A payment another active statement still lists stays and only forgets this
+// import; a manual payment always stays. Ledger rows of a payment that goes
+// are removed with it, and the assets they touched are returned so the caller
+// refreshes their positions.
+func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) ([]int64, error) {
 	if tx == nil {
-		return nil
+		return nil, nil
 	}
 	var payments []model.LoanPayment
 	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).Find(&payments).Error; err != nil {
-		return err
+		return nil, err
+	}
+	var touched []int64
+	addTouched := func(ids ...int64) {
+		for _, id := range ids {
+			if !slices.Contains(touched, id) {
+				touched = append(touched, id)
+			}
+		}
 	}
 	for _, p := range payments {
 		listed := slices.Contains(p.ImportJobIDs, jobID)
@@ -642,14 +885,19 @@ func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) e
 			if listed {
 				if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).
 					Update("import_job_ids", model.LoanJobIDs(rest)).Error; err != nil {
-					return err
+					return nil, err
 				}
 			}
 			continue
 		}
 		if len(rest) == 0 {
+			assets, err := deleteLoanGroupTransactions(tx, uid, aid, p.ID, model.DeletedByImportUndo)
+			if err != nil {
+				return nil, err
+			}
+			addTouched(assets...)
 			if err := tx.WithContext(ctx).Delete(&model.LoanPayment{}, p.ID).Error; err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
@@ -657,21 +905,21 @@ func deleteLoanImport(ctx context.Context, tx *gorm.DB, uid, aid, jobID int64) e
 		if p.ImportJobID == nil || *p.ImportJobID == jobID {
 			updates["import_job_id"] = rest[0]
 		}
-		if p.PrincipalTransactionID != nil {
-			var active int64
-			if err := tx.WithContext(ctx).Raw(`SELECT count(*) FROM transactions WHERE id = ? AND deleted_at IS NULL`,
-				*p.PrincipalTransactionID).Scan(&active).Error; err != nil {
-				return err
-			}
-			if active == 0 {
-				updates["principal_transaction_id"] = nil
-			}
-		}
 		if err := tx.WithContext(ctx).Model(&model.LoanPayment{}).Where("id = ?", p.ID).Updates(updates).Error; err != nil {
-			return err
+			return nil, err
+		}
+		// The rows of the surviving payment now belong to the statement that
+		// still lists it.
+		if err := tx.WithContext(ctx).Model(&model.Transaction{}).
+			Where("user_id = ? AND account_id = ? AND loan_payment_id = ? AND import_job_id = ?", uid, aid, p.ID, jobID).
+			Update("import_job_id", rest[0]).Error; err != nil {
+			return nil, err
 		}
 	}
-	return tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ?", uid, aid, jobID).Delete(&model.LoanTerm{}).Error
+	if err := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND import_job_id = ?", uid, aid, jobID).Delete(&model.LoanTerm{}).Error; err != nil {
+		return nil, err
+	}
+	return touched, nil
 }
 
 func dayOfDate(t time.Time) string { return t.UTC().Format("2006-01-02") }

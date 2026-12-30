@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { useExpandedCategories } from '../../hooks/useCategoryGroups'
 import {
@@ -15,6 +15,10 @@ import { num, share } from '../../lib/money'
 import type { PeriodChoice } from '../../lib/period'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
+import { PrincipalPaid } from '../PrincipalPaid'
+import { ReportTransactions } from '../reports/ReportTransactions'
+import { EMPTY_REPORT_FILTERS } from '../../lib/reports'
+import type { ReportSummary } from '../../types/reports'
 import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { CategoryIcon } from '../CategoryIcon'
@@ -54,7 +58,15 @@ export function SpendingCard({ onOpen, viewKey, ...props }: Props & { onOpen: ()
 
 export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void; viewKey: string }) {
   const { data, view, tab, onTab } = props
+  const [principalOpen, setPrincipalOpen] = useState(false)
   const total = totalOf(view)
+  const principal = view.report?.principal?.principal_paid
+  const principalReport: ReportSummary | null = principal != null ? {
+    from: view.period.from, to: view.period.to, every: 'month', group_by: 'category',
+    currency: data.net_worth_currency ?? 'USD', income: '0', spending: total ?? '0', net: '0',
+    income_complete: true, spending_complete: !view.report?.principal?.complete, complete: !view.report?.principal?.complete,
+    history_from: data.history_from, flows_from: data.flows_from, groups: [], trend: [],
+  } : null
   const reportView = tab === 'merchants'
     ? { groupBy: 'merchant' as const, chart: 'rank' as const }
     : tab === 'trend'
@@ -88,12 +100,32 @@ export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: P
             <div className="flex-1">
               <div className="text-xs text-sub">Total spent</div>
               <div className="text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink"><AmountDisplay amount={total} currency={data.net_worth_currency} headline /></div>
+              <PrincipalPaid
+                amount={principal}
+                complete={view.report?.principal?.complete ?? true}
+                currency={data.net_worth_currency}
+                onOpen={data.scope === 'personal' ? () => setPrincipalOpen(true) : undefined}
+                className="mt-1 text-sm"
+              />
             </div>
             {data.scope === 'personal' && <RowLink to={spendingHref({ start: view.period.from, end: view.period.to, currency: data.net_worth_currency })} label={`${view.period.label} spending transactions`} />}
           </div>
         )}
         <Body {...props} viewKey={viewKey} />
       </div>
+      {data.scope === 'personal' && principalOpen && principalReport && principal != null && (
+        <ReportTransactions
+          scope={data.scope}
+          report={principalReport}
+          query={{ from: view.period.from, to: view.period.to, direction: 'principal', groupBy: 'category', filter: EMPTY_REPORT_FILTERS }}
+          version={0}
+          name="Principal paid"
+          amount={principal}
+          onClose={() => setPrincipalOpen(false)}
+          onChanged={view.retry}
+          onFilterTag={() => { setPrincipalOpen(false) }}
+        />
+      )}
     </DetailSheet>
   )
 }

@@ -1,0 +1,104 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+)
+
+// PrincipalPaid is the net of the ledger rows of loan payment groups in a
+// range: the payment received less the interest, escrow and fees it was used
+// for, which is the principal paid. Present is false when the range has no
+// loan payment row at all. Complete is false when a row had no exchange rate
+// on its day.
+type PrincipalPaid struct {
+	Present  bool
+	Amount   decimal.Decimal
+	Complete bool
+}
+
+func principalPaidLines(db *gorm.DB, book Book, from, to time.Time, accountIDs []int64) *gorm.DB {
+	condition, value := book.Flows.where("tx.user_id", "tx.account_id")
+	lines := db.Table("transactions AS tx").
+		Joins("JOIN accounts a ON a.id = tx.account_id").
+		Joins(chosenAssetJoin).
+		Joins("CROSS JOIN (?) AS quote", reportCurrency(db, book)).
+		Where("tx.kind = ? AND tx.deleted_at IS NULL AND tx.hidden_at IS NULL AND tx.loan_payment_id IS NOT NULL", model.KindFlow).
+		Where("tx.transaction_date >= ? AND tx.transaction_date < ?", from, to).
+		Where(condition, value)
+	if len(accountIDs) > 0 {
+		lines = lines.Where("tx.account_id IN ?", accountIDs)
+	}
+	return lines.Select(`tx.id, tx.user_id, tx.account_id, tx.category_id, tx.transaction_date, tx.amount,
+		tx.loan_payment_part,
+		COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+		tx.tags, tx.amount * ` + reportRateSQL + ` AS reported_amount`)
+}
+
+// PrincipalPaid totals the net of loan payment rows in [from, to). It reads
+// every row of a payment group, including a receipt filed under Transfer, so
+// the net is always the principal the group paid down.
+func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from, to time.Time, accountIDs []int64) (PrincipalPaid, error) {
+	db := r.db.WithContext(ctx)
+	var row struct {
+		Count    int64
+		Amount   decimal.Decimal
+		Complete bool
+	}
+	err := db.Table("(?) AS t", principalPaidLines(db, book, from, to, accountIDs)).
+		Select(`COUNT(*) AS count, COALESCE(SUM(t.reported_amount), 0) AS amount,
+			COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`).
+		Scan(&row).Error
+	if err != nil {
+		return PrincipalPaid{}, err
+	}
+	return PrincipalPaid{Present: row.Count > 0, Amount: row.Amount, Complete: row.Complete}, nil
+}
+
+// PrincipalPaidTransactions returns one page of the loan payment rows whose
+// net PrincipalPaid totals, newest first, with the count and net of every
+// page of the same selection. Unpriced rows are left out so the amounts add
+// up to the converted total.
+func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, book Book, from, to time.Time, accountIDs []int64, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
+	db := r.db.WithContext(ctx)
+	base := db.Table("(?) AS t", principalPaidLines(db, book, from, to, accountIDs)).
+		Joins("LEFT JOIN categories c ON c.id = t.category_id").
+		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
+		Where("t.reported_amount IS NOT NULL OR t.amount = 0")
+	var totals struct {
+		Total  int64
+		Amount decimal.Decimal
+	}
+	if err := base.Session(&gorm.Session{}).
+		Select("COUNT(DISTINCT t.id) AS total, COALESCE(SUM(t.reported_amount), 0) AS amount").
+		Scan(&totals).Error; err != nil {
+		return nil, 0, decimal.Zero, err
+	}
+	if totals.Total == 0 || int64(offset) >= totals.Total {
+		return []ReportTxnRow{}, totals.Total, totals.Amount, nil
+	}
+	var rows []ReportTxnRow
+	err := base.Session(&gorm.Session{}).
+		Select(`t.id AS transaction_id, t.transaction_date AS date, t.merchant, t.account_id,
+			COALESCE(a.name, 'Unknown') AS account_name,
+			SUM(t.reported_amount) AS amount,
+			BOOL_AND(t.amount > 0 AND t.category_id IS NOT NULL
+				AND NOT txn_in_income_category(t.category_id) AND NOT txn_in_uncounted_category(t.category_id)) AS refund,
+			COALESCE(MAX(t.loan_payment_part), '') AS loan_part,
+			ARRAY_AGG(DISTINCT COALESCE(c.name, 'Uncategorized')) AS categories`).
+		Group("t.id, t.transaction_date, t.merchant, t.account_id, a.name").
+		Order("t.transaction_date DESC, t.id DESC").
+		Limit(limit).Offset(offset).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, 0, decimal.Zero, err
+	}
+	for i := range rows {
+		rows[i].Date = rows[i].Date.UTC()
+	}
+	return rows, totals.Total, totals.Amount, nil
+}

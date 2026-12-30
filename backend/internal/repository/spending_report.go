@@ -23,8 +23,9 @@ const chosenAssetJoin = `LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id =
 func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
 		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
-            l.amount * `+reportRateSQL+` AS reported_amount, tx.tags AS tags`).
+            l.amount * `+reportRateSQL+` AS reported_amount, tx.tags AS tags, a.account_type AS account_type`).
 		Joins("JOIN transactions tx ON tx.id = l.id").
+		Joins("JOIN accounts a ON a.id = tx.account_id").
 		Joins(chosenAssetJoin).
 		Joins("CROSS JOIN (?) AS quote", reportingCurrency).
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer")
@@ -142,6 +143,7 @@ func reportCategories(db, lines *gorm.DB, from, to time.Time) ([]CategorySpendIt
             BOOL_AND(t.reported_amount IS NOT NULL) AS complete`).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
 		Group("t.category_id, c.name, " + categoryColorSQL("c")).
+		Having("SUM(-t.reported_amount) <> 0 OR NOT BOOL_AND(t.reported_amount IS NOT NULL)").
 		Order("amount DESC, t.category_id").Scan(&rows).Error
 	return rows, err
 }
@@ -177,6 +179,7 @@ func reportTopMerchants(db, lines *gorm.DB, from, to time.Time, limit int) ([]Me
 		limit = 10
 	}
 	merchants := reportedExpenses(db, lines, from, to).
+		Where("t.account_type <> ?", "loan").
 		Select(`t.merchant, COALESCE(SUM(-t.reported_amount), 0) AS amount,
 			COUNT(DISTINCT t.id) AS count, BOOL_AND(t.reported_amount IS NOT NULL) AS priced`).
 		Group("t.merchant")

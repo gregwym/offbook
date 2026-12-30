@@ -21,6 +21,14 @@ export type DashboardSummary = {
   account_count: number
   transaction_count: number
   by_category: Array<{ complete: boolean; category_id: number | null; name: string; amount: string }>
+  // Net of loan payment rows in the period; absent when there are none.
+  principal_paid?: string
+  principal_paid_complete?: boolean
+}
+
+export type PrincipalPaidSummary = {
+  principal_paid?: string
+  complete: boolean
 }
 
 export type DashboardPeriod = 'current_month' | 'last_30d' | 'ytd'

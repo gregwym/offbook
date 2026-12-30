@@ -174,8 +174,12 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		if err := repository.NewBalanceObservationRepository(ts.db).DeleteByImportJob(ctx, uid, jobID); err != nil {
 			return err
 		}
-		if err := deleteLoanImport(ctx, ts.db, uid, aid, jobID); err != nil {
+		if loanAssets, err := deleteLoanImport(ctx, ts.db, uid, aid, jobID); err != nil {
 			return err
+		} else {
+			for _, id := range loanAssets {
+				touched[id] = true
+			}
 		}
 		standing := slices.DeleteFunc(slices.Clone(b.Receipts), func(r ImportReceipt) bool { return r.JobID == jobID })
 		if len(vestingRefs) > 0 {

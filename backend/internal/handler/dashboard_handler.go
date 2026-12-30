@@ -26,6 +26,7 @@ func NewDashboardHandler(s *service.DashboardService, books Books) *DashboardHan
 func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/summary", h.Summary)
 	g.GET("/dashboard/spend-by-category", h.SpendByCategory)
+	g.GET("/dashboard/principal-paid", h.PrincipalPaid)
 	g.GET("/dashboard/cash-flow", h.CashFlow)
 	g.GET("/dashboard/net-worth", h.NetWorth)
 	g.GET("/dashboard/allocation", h.Allocation)
@@ -111,6 +112,25 @@ func (h *DashboardHandler) SpendByCategory(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
+}
+
+// PrincipalPaid returns the net of loan payment rows in the selected days,
+// beside spending rather than inside it (#1247).
+func (h *DashboardHandler) PrincipalPaid(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	from, to, ok := readFromToParams(c)
+	if !ok {
+		return
+	}
+	item, err := h.svc.PrincipalPaid(c.Request.Context(), book, from, to)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": item})
 }
 
 // readFromToParams parses the shared ?from=YYYY-MM-DD&to=YYYY-MM-DD query

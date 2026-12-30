@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
@@ -83,8 +85,8 @@ func TestLoanPeriod_SupplementFixedPaymentAndParts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	if len(preview.Rows) != 2 || !hasRowAmount(preview, "500") || !hasRowAmount(preview, "250") {
-		t.Fatalf("preview rows = %s, want two principal rows 500 and 250", previewRowAmounts(preview))
+	if len(preview.Rows) != 4 || !hasRowAmount(preview, "250") || !hasRowAmount(preview, "3100") || !hasRowAmount(preview, "-2000") || !hasRowAmount(preview, "-600") {
+		t.Fatalf("preview rows = %s, want the payment groups: receipt 3100, interest -2000, escrow -600 and extra principal 250", previewRowAmounts(preview))
 	}
 	if preview.Loan == nil || len(preview.Loan.Payments) != 2 {
 		t.Fatalf("preview loan = %+v, want two payments", preview.Loan)
@@ -105,18 +107,25 @@ func TestLoanPeriod_SupplementFixedPaymentAndParts(t *testing.T) {
 		t.Fatalf("reconciled = %v, want true for row total 750 against period principal 750", preview.Reconciled)
 	}
 	for _, row := range preview.Rows {
-		if row.Amount.Equal(dec("500")) {
+		if row.Amount.Equal(dec("3100")) {
 			if !strings.Contains(strings.ToLower(row.SourceText), "period total") || row.SourceLocator == "" {
-				t.Errorf("derived row source = %q [%q], want a visible derived source note", row.SourceText, row.SourceLocator)
+				t.Errorf("derived receipt row source = %q [%q], want a visible derived source note", row.SourceText, row.SourceLocator)
 			}
 		}
+	}
+	var receiptTotal decimal.Decimal
+	for _, row := range preview.Rows {
+		receiptTotal = receiptTotal.Add(row.Amount)
+	}
+	if !receiptTotal.Equal(dec("750")) {
+		t.Fatalf("preview row net = %s, want 750 principal", receiptTotal)
 	}
 	saved, err := importLoanExt(t, svc, uid, acct, doc, ext, true)
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	if saved.InsertedCount != 2 {
-		t.Fatalf("inserted = %d, want two principal rows", saved.InsertedCount)
+	if saved.InsertedCount != 4 {
+		t.Fatalf("inserted = %d, want the four ledger rows of the two payment groups", saved.InsertedCount)
 	}
 	var pays []model.LoanPayment
 	if err := g.Where("account_id = ?", acct).Order("principal").Find(&pays).Error; err != nil {
@@ -128,23 +137,31 @@ func TestLoanPeriod_SupplementFixedPaymentAndParts(t *testing.T) {
 	var cat int64
 	for i := range pays {
 		p := pays[i]
-		if p.PrincipalTransactionID == nil {
-			t.Fatalf("payment %+v is not linked to its principal row", p)
-		}
-		var tx model.Transaction
-		if err := g.First(&tx, *p.PrincipalTransactionID).Error; err != nil {
+		var rows []model.Transaction
+		if err := g.Where("loan_payment_id = ? AND deleted_at IS NULL", p.ID).Order("id").Find(&rows).Error; err != nil {
 			t.Fatal(err)
 		}
-		if p.Principal == nil || !tx.Amount.Equal(*p.Principal) {
-			t.Fatalf("linked tx amount = %s, payment principal = %v", tx.Amount, p.Principal)
+		if p.Principal == nil {
+			t.Fatalf("payment %+v has no principal", p)
 		}
-		if tx.CategoryID == nil {
-			t.Fatalf("principal row %s has no category", tx.Amount)
+		var net decimal.Decimal
+		for _, tx := range rows {
+			net = net.Add(tx.Amount)
+		}
+		if len(rows) == 0 || !net.Equal(*p.Principal) {
+			t.Fatalf("payment %+v group rows %+v net = %s, want principal %s", p, rows, net, p.Principal)
+		}
+		var receipt model.Transaction
+		if err := g.Where("loan_payment_id = ? AND loan_payment_part = ?", p.ID, model.LoanPartReceipt).First(&receipt).Error; err != nil {
+			t.Fatalf("payment %+v has no receipt row: %v", p, err)
+		}
+		if receipt.CategoryID == nil {
+			t.Fatalf("receipt row %s has no category", receipt.Amount)
 		}
 		if cat == 0 {
-			cat = *tx.CategoryID
-		} else if *tx.CategoryID != cat {
-			t.Fatalf("principal rows categories = %d and %d, want same", cat, *tx.CategoryID)
+			cat = *receipt.CategoryID
+		} else if *receipt.CategoryID != cat {
+			t.Fatalf("receipt rows categories = %d and %d, want same", cat, *receipt.CategoryID)
 		}
 	}
 	var adjustments int64
@@ -178,18 +195,18 @@ func TestLoanPeriod_MultipleUnsplitPaymentsCombinedRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	if len(preview.Rows) != 1 || !preview.Rows[0].Amount.Equal(dec("601.50")) {
-		t.Fatalf("preview rows = %s, want one combined principal row 601.50", previewRowAmounts(preview))
+	if len(preview.Rows) != 3 || !hasRowAmount(preview, "3000") || !hasRowAmount(preview, "-1998.5") || !hasRowAmount(preview, "-400") {
+		t.Fatalf("preview rows = %s, want one group: receipt 3000, interest -1998.50 and escrow -400", previewRowAmounts(preview))
 	}
 	r := preview.Rows[0]
 	if r.Date.Format(time.DateOnly) != "2031-06-03" {
-		t.Errorf("combined row date = %s, want last payment date 2031-06-03", r.Date.Format(time.DateOnly))
+		t.Errorf("combined group date = %s, want last payment date 2031-06-03", r.Date.Format(time.DateOnly))
 	}
-	if !strings.Contains(strings.ToLower(r.Description), "combined") || !strings.Contains(strings.ToLower(r.Description), "principal") {
-		t.Errorf("combined row description = %q, want it to say combined principal", r.Description)
+	if !strings.Contains(strings.ToLower(r.Description), "received") {
+		t.Errorf("combined receipt description = %q, want payment received", r.Description)
 	}
 	if !strings.Contains(strings.ToLower(r.SourceText), "period total") || r.SourceLocator == "" {
-		t.Errorf("combined row source = %q [%q], want a visible derived source note", r.SourceText, r.SourceLocator)
+		t.Errorf("combined receipt source = %q [%q], want a visible derived source note", r.SourceText, r.SourceLocator)
 	}
 	if preview.Loan == nil || len(preview.Loan.Payments) != 2 {
 		t.Fatalf("preview loan = %+v, want the two payments only", preview.Loan)
@@ -224,8 +241,8 @@ func TestLoanPeriod_TableExcludesSeparateExtraPrincipal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	if len(preview.Rows) != 2 || !hasRowAmount(preview, "500") || !hasRowAmount(preview, "250") {
-		t.Fatalf("preview rows = %s, want two principal rows 500 and 250", previewRowAmounts(preview))
+	if len(preview.Rows) != 4 || !hasRowAmount(preview, "3100") || !hasRowAmount(preview, "-2000") || !hasRowAmount(preview, "-600") || !hasRowAmount(preview, "250") {
+		t.Fatalf("preview rows = %s, want the fixed payment group plus the extra principal row", previewRowAmounts(preview))
 	}
 	fixed := preview.Loan.Payments[0]
 	if fixed.Principal == nil || !fixed.Principal.Equal(dec("500")) || fixed.Interest == nil || !fixed.Interest.Equal(dec("2000")) || fixed.Escrow == nil || !fixed.Escrow.Equal(dec("600")) {
@@ -267,8 +284,8 @@ func TestLoanPeriod_AllPaymentsSplitUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	if len(preview.Rows) != 2 || !hasRowAmount(preview, "500") || !hasRowAmount(preview, "250") {
-		t.Fatalf("preview rows = %s, want the two printed rows only", previewRowAmounts(preview))
+	if len(preview.Rows) != 4 || !hasRowAmount(preview, "3100") || !hasRowAmount(preview, "-2000") || !hasRowAmount(preview, "-600") || !hasRowAmount(preview, "250") {
+		t.Fatalf("preview rows = %s, want the two payment groups only", previewRowAmounts(preview))
 	}
 	if len(preview.Loan.Payments) != 2 || !preview.Loan.Payments[0].Principal.Equal(dec("500")) || !preview.Loan.Payments[1].Principal.Equal(dec("250")) {
 		t.Fatalf("payments = %+v, want the printed breakdowns unchanged", preview.Loan.Payments)
@@ -542,8 +559,8 @@ func TestLoanPeriod_CombinedRowLeavesNoMissingPrincipalNotice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	if len(preview.Rows) != 1 || !hasRowAmount(preview, "601.50") {
-		t.Fatalf("preview rows = %s, want one combined row 601.50", previewRowAmounts(preview))
+	if len(preview.Rows) != 3 || !hasRowAmount(preview, "3000") || !hasRowAmount(preview, "-1998.5") || !hasRowAmount(preview, "-400") {
+		t.Fatalf("preview rows = %s, want one combined payment group netting 601.50", previewRowAmounts(preview))
 	}
 	all := noteText(preview)
 	for _, bad := range []string{"was not printed", "not listed", "no principal transaction rows"} {
@@ -569,8 +586,8 @@ func TestLoanPeriod_ExtraPaymentWithoutSplitUsesItsPrincipalRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	if len(preview.Rows) != 2 || !hasRowAmount(preview, "500") || !hasRowAmount(preview, "250") || len(preview.Loan.Payments) != 2 {
-		t.Fatalf("preview rows = %s payments = %+v, want 500 and 250 for two payments", previewRowAmounts(preview), preview.Loan.Payments)
+	if len(preview.Rows) != 4 || !hasRowAmount(preview, "3100") || !hasRowAmount(preview, "-2000") || !hasRowAmount(preview, "-600") || !hasRowAmount(preview, "250") || len(preview.Loan.Payments) != 2 {
+		t.Fatalf("preview rows = %s payments = %+v, want the two payment groups", previewRowAmounts(preview), preview.Loan.Payments)
 	}
 	if preview.Balance == nil || preview.Balance.Opening == nil || !preview.Balance.Opening.After.Equal(dec("-400000")) {
 		t.Fatalf("preview balance = %+v, want opening -400000", preview.Balance)
