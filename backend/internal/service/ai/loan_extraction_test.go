@@ -213,3 +213,33 @@ func TestReadStatement_InternalFieldNamesNotShown(t *testing.T) {
 		}
 	}
 }
+
+// A loan statement that counts its two payments as one is not a difference:
+// entry counts are not compared with the principal rows (#1258).
+func TestLoanAnswers_CreditCountDoesNotFlagLoan(t *testing.T) {
+	raw := `{"statement":{"account_type":"loan","currency":"USD","page_count":1,"period_start":"2030-06-17","period_end":"2030-07-16","closing_date":"2030-07-16"},
+		"pages":[{"page":1,"kind":"transactions","rows_count":2,"complete":true}],
+		"rows":[
+			{"date":"2030-07-01","amount":"510.08","description":"Payment Received","confidence":0.99,"page":1,"source_text":"07/01 Payment Received","source_locator":"p1:line 1"},
+			{"date":"2030-07-01","amount":"250.00","description":"Principal Curtailment","confidence":0.99,"page":1,"source_text":"07/01 Principal Curtailment","source_locator":"p1:line 2"}],
+		"summary":{"credit_count":1},
+		"closing_balance":"-397224.87","statement_date":"2030-07-16",
+		"loan":{"principal_and_interest":"2500.00","escrow":"600.00","effective_on":"2030-08-01",
+			"paid_in_period":{"total":"3350.00","principal":"760.08","interest":"1989.92","escrow":"600.00","fees":"0.00","unapplied":"0.00"},
+			"payments":[
+				{"date":"2030-07-01","total":"3100.00","principal":"510.08","interest":"1989.92","escrow":"600.00","fees":"0.00"},
+				{"date":"2030-07-01","total":"250.00","principal":"250.00"}]}}`
+	var parsed documentExtraction
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := buildExtraction(&parsed, "pdf", ingestion.Document{}, "page_images")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range ext.Statement.Issues {
+		if issue.Code == "unbalanced" || strings.Contains(strings.ToLower(issue.Message), "counts") {
+			t.Fatalf("unexpected loan count/balance notice: %+v", issue)
+		}
+	}
+}

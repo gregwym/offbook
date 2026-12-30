@@ -137,6 +137,8 @@ Updated by #1242 (December 29, 2026): every loan principal row defaults to the c
 
 Updated by #1247 (December 29, 2026): the loan account books the whole payment received and, as negative rows, its interest, escrow and fees. The category above now cancels to zero, and each part counts in its own category. See [Payments on the ledger](0061-loan-model.md#payments-on-the-ledger-1247).
 
+Updated by #1258 (December 30, 2026): a loan statement is checked by its payments and principal, not by entry counts or whole-payment summary totals: each payment's parts add up to its total, the payment list adds up to the printed period totals, and the principal rows add up to the printed period principal or the opening-to-closing change. The next payment's due amount is only a term and is never compared with what was paid in the same statement. See [ADR 0061](0061-loan-model.md).
+
 ### 9. A long statement is read in parts (December 2026)
 
 One reply had to list every line of a statement, and it stopped at the output limit on a long one. A reasoning model also spends that limit on its thinking, so a statement could fail before the first line was complete. Nothing was saved, and the owner had no way around it.

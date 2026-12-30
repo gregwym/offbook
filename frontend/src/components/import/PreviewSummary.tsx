@@ -241,6 +241,21 @@ export function PreviewSummary({
 // ReconcileNote shows whether the extracted row sum matched a statement total —
 // a cross-check on AI extraction (ADR-0019 §3).
 function ReconcileNote({ result, currency }: { result: ImportResult; currency?: string }) {
+  if (result.loan) {
+    // A loan statement checks payments against printed period totals and the
+    // principal rows against printed principal or the balance change (#1258);
+    // its principal rows are never compared with whole payment amounts.
+    if (result.reconciled === true && result.totals_prove_rows === true) {
+      return <p className="text-xs text-gain">✓ Principal total matches the statement’s principal paid this period.</p>
+    }
+    if (result.reconciled == null) {
+      return <p className="text-xs text-sub">No statement total was found to check the rows against.</p>
+    }
+    if (result.reconciled === true) {
+      return <p className="text-xs text-sub">The statement doesn’t print a total that proves every row.</p>
+    }
+    return null
+  }
   const checks = (result.checks ?? []).filter((c) => c.rows > 0)
   if (checks.length > 0) {
     const matched = checks.filter((c) => c.state === 'matched')

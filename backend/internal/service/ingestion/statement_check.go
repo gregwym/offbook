@@ -140,6 +140,7 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 	m := CashMovement(ext.Rows)
 	s := st.Summary
 	liability := model.IsLiabilityAccountType(strings.ToLower(strings.TrimSpace(st.AccountType)))
+	loanStatement := ext.Loan != nil || strings.EqualFold(strings.TrimSpace(st.AccountType), "loan")
 	note := func(page int, format string, args ...any) {
 		notices = append(notices, StatementIssue{Code: "unbalanced", Page: page, Message: fmt.Sprintf(format, args...)})
 	}
@@ -161,8 +162,38 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		return ledger.Equal(printed) || (liability && ledger.Neg().Equal(printed))
 	}
 
-	if net, ok := figure("net change", s.Net); ok && !same(m.Net, net) && !paymentsAddUpTo(ext.Loan, net.Abs()) {
-		note(0, "The rows add up to %s, but the statement lists a net change of %s: a difference of %s.", m.Net, net, m.Net.Sub(net))
+	if loanStatement {
+		// A loan statement is checked by its payments and principal (#1258):
+		// its summary entry counts, payment totals, fees and escrow outflows
+		// are not principal rows and are never compared with them.
+		if ext.Loan != nil && checkLoanTotals(ext, ext.Loan, note) {
+			checked = true
+		}
+		if s.DebitCount > 0 || s.CreditCount > 0 {
+			checked = true
+		}
+	} else {
+		if net, ok := figure("net change", s.Net); ok && !same(m.Net, net) {
+			note(0, "The rows add up to %s, but the statement lists a net change of %s: a difference of %s.", m.Net, net, m.Net.Sub(net))
+		}
+		if debits, ok := figure("total money out", s.Debits); ok && !debits.Abs().Equal(m.Debits) {
+			note(0, "Money out adds up to %s, but the statement lists %s: a difference of %s.", m.Debits, debits.Abs(), m.Debits.Sub(debits.Abs()))
+		}
+		if credits, ok := figure("total money in", s.Credits); ok && !credits.Abs().Equal(m.Credits) {
+			note(0, "Money in adds up to %s, but the statement lists %s: a difference of %s.", m.Credits, credits.Abs(), m.Credits.Sub(credits.Abs()))
+		}
+		if s.DebitCount > 0 {
+			checked = true
+			if s.DebitCount != m.DebitCount {
+				note(0, "The statement counts %d entries of money out, but %d were read.", s.DebitCount, m.DebitCount)
+			}
+		}
+		if s.CreditCount > 0 {
+			checked = true
+			if s.CreditCount != m.CreditCount {
+				note(0, "The statement counts %d entries of money in, but %d were read.", s.CreditCount, m.CreditCount)
+			}
+		}
 	}
 	var opening, closing decimal.Decimal
 	var haveOpening, haveClosing bool
@@ -175,24 +206,11 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		if liability {
 			gap = decimal.Min(gap.Abs(), change.Add(m.Net).Abs()) // the balance can be printed as what is owed
 		}
-		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.", opening, closing, change, m.Net, gap)
-	}
-	if debits, ok := figure("total money out", s.Debits); ok && !debits.Abs().Equal(m.Debits) {
-		note(0, "Money out adds up to %s, but the statement lists %s: a difference of %s.", m.Debits, debits.Abs(), m.Debits.Sub(debits.Abs()))
-	}
-	if credits, ok := figure("total money in", s.Credits); ok && !credits.Abs().Equal(m.Credits) && !paymentsAddUpTo(ext.Loan, credits.Abs()) {
-		note(0, "Money in adds up to %s, but the statement lists %s: a difference of %s.", m.Credits, credits.Abs(), m.Credits.Sub(credits.Abs()))
-	}
-	if s.DebitCount > 0 {
-		checked = true
-		if s.DebitCount != m.DebitCount {
-			note(0, "The statement counts %d entries of money out, but %d were read.", s.DebitCount, m.DebitCount)
-		}
-	}
-	if s.CreditCount > 0 {
-		checked = true
-		if s.CreditCount != m.CreditCount {
-			note(0, "The statement counts %d entries of money in, but %d were read.", s.CreditCount, m.CreditCount)
+		if loanStatement {
+			note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.",
+				opening.StringFixed(2), closing.StringFixed(2), change.StringFixed(2), m.Net.StringFixed(2), gap.StringFixed(2))
+		} else {
+			note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.", opening, closing, change, m.Net, gap)
 		}
 	}
 
@@ -245,21 +263,109 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 	return checked, notices
 }
 
-// paymentsAddUpTo reports whether the loan payments' whole totals add up to a
-// printed total. A loan's rows hold only the principal of its payments, while
-// the statement can print what was paid altogether.
-func paymentsAddUpTo(loan *LoanDetails, printed decimal.Decimal) bool {
-	if loan == nil || len(loan.Payments) == 0 {
+// loanPaymentHasBreakdown reports whether a payment prints any part of how it
+// was applied.
+func loanPaymentHasBreakdown(p LoanPayment) bool {
+	return p.Principal != nil || p.Interest != nil || p.Escrow != nil || p.Fees != nil || p.Unapplied != nil
+}
+
+// loanPrincipalPaid is the sum of the positive principal entries read.
+func loanPrincipalPaid(rows []ParsedRow) decimal.Decimal {
+	paid := decimal.Zero
+	for _, r := range rows {
+		if r.Valid() && !r.Report() && r.Amount.IsPositive() {
+			paid = paid.Add(r.Amount)
+		}
+	}
+	return paid
+}
+
+// checkLoanTotals applies the two loan totals checks that need the printed
+// period figures: the payment list adds up to the printed period totals, and
+// the principal entries add up to the printed period principal. Each printed
+// figure that cannot be confirmed is one notice naming the item, what the
+// statement prints, what was read and the difference.
+func checkLoanTotals(ext *Extraction, loan *LoanDetails, note func(int, string, ...any)) bool {
+	period := loan.PaidInPeriod
+	if period == nil {
 		return false
 	}
-	paid := decimal.Zero
+	allTotals, allSplit := true, true
 	for _, p := range loan.Payments {
 		if p.Total == nil {
-			return false
+			allTotals = false
 		}
-		paid = paid.Add(*p.Total)
+		if !loanPaymentHasBreakdown(p) {
+			allSplit = false
+		}
 	}
-	return paid.Equal(printed)
+	sum := func(get func(LoanPayment) *decimal.Decimal) decimal.Decimal {
+		total := decimal.Zero
+		for _, p := range loan.Payments {
+			if v := get(p); v != nil {
+				total = total.Add(*v)
+			}
+		}
+		return total
+	}
+	fields := []struct {
+		name    string
+		printed *decimal.Decimal
+		get     func(LoanPayment) *decimal.Decimal
+		known   bool
+	}{
+		{"total paid in this period", period.Total, func(p LoanPayment) *decimal.Decimal { return p.Total }, allTotals},
+		{"principal paid in this period", period.Principal, func(p LoanPayment) *decimal.Decimal { return p.Principal }, allSplit},
+		{"interest paid in this period", period.Interest, func(p LoanPayment) *decimal.Decimal { return p.Interest }, allSplit},
+		{"escrow paid in this period", period.Escrow, func(p LoanPayment) *decimal.Decimal { return p.Escrow }, allSplit},
+		{"fees paid in this period", period.Fees, func(p LoanPayment) *decimal.Decimal { return p.Fees }, allSplit},
+		{"unapplied amount paid in this period", period.Unapplied, func(p LoanPayment) *decimal.Decimal { return p.Unapplied }, allSplit},
+	}
+	for _, f := range fields {
+		if f.printed == nil || !f.known {
+			continue
+		}
+		read := sum(f.get)
+		if !read.Equal(*f.printed) {
+			note(0, "The statement prints %s as %s, but the payments read add up to %s: a difference of %s.",
+				f.name, f.printed.StringFixed(2), read.StringFixed(2), read.Sub(*f.printed).Abs().StringFixed(2))
+		}
+	}
+	if period.Principal != nil {
+		paid := loanPrincipalPaid(ext.Rows)
+		if !paid.Equal(*period.Principal) {
+			note(0, "The statement prints principal paid in this period as %s, but the principal entries read add up to %s: a difference of %s.",
+				period.Principal.StringFixed(2), paid.StringFixed(2), paid.Sub(*period.Principal).Abs().StringFixed(2))
+		}
+	}
+	return true
+}
+
+// loanRowsProven reports whether the loan statement's own printed principal
+// proves its principal rows: either the printed principal paid this period
+// matches the positive principal entries, or the printed opening and closing
+// balances change by the rows' net.
+func loanRowsProven(ext *Extraction) bool {
+	if ext.Statement == nil {
+		return false
+	}
+	if loan := ext.Loan; loan != nil && loan.PaidInPeriod != nil && loan.PaidInPeriod.Principal != nil {
+		if loanPrincipalPaid(ext.Rows).Equal(*loan.PaidInPeriod.Principal) {
+			return true
+		}
+	}
+	s := ext.Statement.Summary
+	if s.Opening == "" || s.Closing == "" {
+		return false
+	}
+	opening, okOpen := printedAmount(s.Opening)
+	closing, okClose := printedAmount(s.Closing)
+	if !okOpen || !okClose {
+		return false
+	}
+	net := CashMovement(ext.Rows).Net
+	change := closing.Sub(opening)
+	return net.Equal(change) || net.Neg().Equal(change)
 }
 
 // RowsAddUp reports whether the statement's own figures prove that every line
@@ -278,8 +384,11 @@ func RowsAddUp(ext *Extraction) bool {
 		return false
 	}
 	s := ext.Statement.Summary
-	// What was paid altogether on a loan is no difference above, but it says
-	// nothing about the principal rows: only a total of the rows proves them.
+	if ext.Loan != nil || strings.EqualFold(strings.TrimSpace(ext.Statement.AccountType), "loan") {
+		// Summary payment totals and counts say nothing about the principal
+		// rows; only the printed principal or the printed balance change does.
+		return loanRowsProven(ext)
+	}
 	m := CashMovement(ext.Rows)
 	proves := func(printed string, rows decimal.Decimal) bool {
 		d, ok := printedAmount(printed)

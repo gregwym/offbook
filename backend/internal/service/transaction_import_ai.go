@@ -215,7 +215,7 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 		if checked, differences := ingestion.CheckTotals(ext); checked && (len(differences) > 0 || !unknown) {
 			res.Reconciled = new(len(differences) == 0)
 		}
-		reconcileLoan(res, ext, net)
+		reconcileLoan(res, ext)
 		return
 	}
 	if len(ext.DocTotals) == 0 {
@@ -240,38 +240,31 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 	}
 }
 
-// reconcileLoan compares the principal rows with the loan statement's printed
-// principal paid in the period. Without that printed total, a payment whose
-// principal was not printed can never be a match.
-func reconcileLoan(res *ImportResult, ext *ingestion.Extraction, net decimal.Decimal) {
+// reconcileLoan keeps a payment whose principal was not printed from showing a
+// match. The printed principal, period totals and balance change are checked in
+// ingestion.CheckTotals and ingestion.RowsAddUp (#1258).
+func reconcileLoan(res *ImportResult, ext *ingestion.Extraction) {
 	loan := ext.Loan
 	if loan == nil {
 		return
 	}
+	blocking := func(issue ingestion.StatementIssue) bool {
+		switch issue.Code {
+		case "loan_payment_mismatch", "loan_principal_mismatch", "loan_payment_missing_principal":
+			return true
+		}
+		return false
+	}
+	if res.Reconciled != nil && *res.Reconciled && ext.Statement != nil && slices.ContainsFunc(ext.Statement.Issues, blocking) {
+		res.Reconciled = new(false)
+		res.TotalsProveRows = false
+	}
 	if loan.PaidInPeriod != nil && loan.PaidInPeriod.Principal != nil {
-		// A draw or interest added to the loan is not part of what was paid.
-		paid := decimal.Zero
-		for _, r := range ext.Rows {
-			if !r.Report() && r.Amount.IsPositive() {
-				paid = paid.Add(r.Amount)
-			}
-		}
-		matched := net.Equal(*loan.PaidInPeriod.Principal) || paid.Equal(*loan.PaidInPeriod.Principal)
-		if res.Reconciled != nil && !*res.Reconciled {
-			matched = false
-		}
-		res.Reconciled = &matched
-		res.TotalsProveRows = matched
-		if !matched {
-			res.ReconcileDifference = ""
-		}
-		if !matched && !net.Equal(*loan.PaidInPeriod.Principal) {
-			res.ReconcileDifference = net.Sub(*loan.PaidInPeriod.Principal).Abs().StringFixed(2)
-		}
 		return
 	}
 	missing := slices.ContainsFunc(loan.Payments, func(p ingestion.LoanPayment) bool { return p.Principal == nil })
 	if missing && res.Reconciled != nil && *res.Reconciled {
 		res.Reconciled = new(false)
+		res.TotalsProveRows = false
 	}
 }
