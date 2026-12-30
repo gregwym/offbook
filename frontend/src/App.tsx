@@ -69,7 +69,8 @@ export default function App() {
           <Route path="/dashboard" element={<Navigate to="/insights" replace />} />
           <Route path="/accounts" element={<LazyRoute><AccountsPage /></LazyRoute>} />
           <Route path="/accounts/add" element={<LazyRoute><AccountsAddPage /></LazyRoute>} />
-          <Route path="/accounts/:id" element={<LazyRoute><AccountActivityPage view="transactions" /></LazyRoute>} />
+          <Route path="/accounts/:id" element={<LazyRoute><AccountActivityPage view="overview" /></LazyRoute>} />
+          <Route path="/accounts/:id/transactions" element={<LazyRoute><AccountActivityPage view="transactions" /></LazyRoute>} />
           <Route path="/accounts/:id/holdings" element={<LazyRoute><AccountActivityPage view="holdings" /></LazyRoute>} />
           <Route path="/accounts/:id/holdings/:assetId" element={<LazyRoute><AccountActivityPage view="asset" /></LazyRoute>} />
           <Route path="/accounts/:id/reconciliation" element={<LazyRoute><AccountActivityPage view="reconciliation" /></LazyRoute>} />
