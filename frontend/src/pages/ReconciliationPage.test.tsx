@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { account1, reconciliationReport, transaction1 } from '../test/fixtures'
 import { server } from '../test/server'
@@ -110,6 +110,22 @@ describe('ReconciliationPage', () => {
     expect(await screen.findByText('1 to check')).toBeInTheDocument()
     expect(screen.getByLabelText('Match evidence #92')).toHaveTextContent('A different transaction, add it')
   })
+
+  it('updates reading statements in the import window opened from reconciliation', async () => {
+    stubWidth(false)
+    const reading = { id: 411, account_id: 1, status: 'processing', phase: 'extracting', source: 'pdf', file_name: 'plan.pdf', dispatch_state: 'received', rows_total: 0, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z', summary: { state: 'reading', new_count: 0 } }
+    const ready = { ...reading, status: 'extracted', phase: 'preview', summary: { state: 'ready', statement_date: '2026-05-16', period_start: '2026-05-01', period_end: '2026-05-16', new_count: 2, closing_balance: '95.50', currency: 'USD' } }
+    server.use(
+      http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [reading], failed: [] })),
+      http.get('/api/v1/imports/411', () => HttpResponse.json({ data: ready })),
+    )
+    renderReconciliation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Import statement' }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(await dialog.findByRole('region', { name: 'Pending statements' })).toHaveTextContent('Reading…')
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'plan.pdf · Ready' })).toBeVisible(), { timeout: 6000 })
+    expect(dialog.getByRole('button', { name: 'Import 1 statement' })).toBeEnabled()
+  }, 10000)
 
   it('reads an ordinary account in one line', async () => {
     stubWidth(false)

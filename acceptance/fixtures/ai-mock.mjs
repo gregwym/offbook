@@ -7,6 +7,8 @@ const port = Number(process.env.PORT ?? 8099)
 let delayMs = 0
 // What the next statements read as, instead of the default one.
 let statement = null
+// A queue of statements for one call each, in order.
+let statements = []
 // A long statement: rows printed on each page, and how many one reply can list
 // before it is cut off. See syntheticLongPDF.
 let long = null
@@ -57,10 +59,10 @@ function longReply(body) {
 }
 
 // partReply gives the rows of the pages that the request asks for.
-function partReply(body) {
-  const { first, last, facts } = askedPages(body, statement.statement.page_count)
+function partReply(body, chosen) {
+  const { first, last, facts } = askedPages(body, chosen.statement.page_count)
   const asked = ({ page }) => page >= first && page <= last
-  const inner = { ...(facts && statement), pages: statement.pages.filter(asked), rows: statement.rows.filter(asked) }
+  const inner = { ...(facts && chosen), pages: chosen.pages.filter(asked), rows: chosen.rows.filter(asked) }
   return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(inner) } }] }
 }
 
@@ -86,8 +88,9 @@ function extractionReply(body) {
     rows_count: index === 0 ? 1 : 0,
     complete: true,
   }))
-  if (statement?.statement.page_count > 1) return partReply(body)
-  const inner = statement ?? {
+  const chosen = statements.length > 0 ? statements.shift() : statement
+  if (chosen?.statement.page_count > 1) return partReply(body, chosen)
+  const inner = chosen ?? {
     statement: {
       institution: 'Example Bank', account_type: 'checking', currency: 'USD', page_count: pages,
       period_start: '2026-05-01', period_end: '2026-05-31',
@@ -175,6 +178,7 @@ const server = http.createServer((req, res) => {
     requests = []
     delayMs = 0
     statement = null
+    statements = []
     long = null
     repeats = []
     csvMapping = null
@@ -192,6 +196,7 @@ const server = http.createServer((req, res) => {
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
         if (Number.isFinite(parsed.delay_ms) && parsed.delay_ms >= 0) delayMs = parsed.delay_ms
         if (parsed.statement) statement = parsed.statement
+        if (Array.isArray(parsed.statements)) statements = parsed.statements
         if (parsed.long) long = parsed.long
         if (parsed.repeats) repeats = parsed.repeats
         if (parsed.csv_mapping) csvMapping = parsed.csv_mapping
