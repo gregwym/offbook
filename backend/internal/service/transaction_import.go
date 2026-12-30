@@ -158,6 +158,8 @@ type ImportResult struct {
 	Statement *ingestion.StatementMetadata `json:"statement,omitempty"`
 	// Loan is what a loan statement printed about its terms and payments.
 	Loan *LoanPreview `json:"loan,omitempty"`
+	// prepared is the extraction after loan reconciliation, for reconcile.
+	prepared *ingestion.Extraction
 }
 
 type importLine struct {
@@ -235,14 +237,14 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		loanPreview = preview
 		copied := *ext
 		copied.Loan, copied.Rows = details, rows
-		if len(issues) > 0 && copied.Statement != nil {
+		if copied.Statement != nil {
 			meta := *copied.Statement
-			meta.Issues = append(append([]ingestion.StatementIssue{}, copied.Statement.Issues...), issues...)
+			meta.Issues = append(filterLoanStatementIssues(copied.Statement.Issues, details), issues...)
 			copied.Statement = &meta
 		}
 		ext = &copied
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets, Loan: loanPreview}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets, Loan: loanPreview, prepared: ext}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false

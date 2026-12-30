@@ -50,6 +50,30 @@ describe('LoanPanel', () => {
     expect(screen.getByText('Save payment')).toBeTruthy()
   })
 
+  it('shows dashes for an empty loan account and Paid off only for a loan that had debt', async () => {
+    const empty: LoanView = {
+      ...view, balance: '0', principal: '0', current_terms: {}, payments: [], balance_history: [],
+      projection: { remaining_interest: '0', total_months: 0 },
+    }
+    server.use(http.get('/api/v1/accounts/1/loan', () => HttpResponse.json({ data: empty })))
+    const { unmount } = render(<LoanPanel account={{ ...account1, id: 1, account_type: 'loan' }} version={0} />)
+    expect(await screen.findByLabelText('Loan summary')).toBeTruthy()
+    expect(screen.queryByText('Paid off')).not.toBeInTheDocument()
+    for (const label of ['Payoff date', 'Remaining interest']) {
+      const value = screen.getByText(label).parentElement?.textContent ?? ''
+      expect(value).toContain('—')
+    }
+    unmount()
+
+    const paid: LoanView = {
+      ...empty, balance: '0', principal: '0', balance_history: [{ date: '2026-01-01', principal: '1000' }, { date: '2026-02-01', principal: '0' }],
+      projection: { paid_off: true, remaining_interest: '0', total_months: 0 },
+    }
+    server.use(http.get('/api/v1/accounts/1/loan', () => HttpResponse.json({ data: paid })))
+    render(<LoanPanel account={{ ...account1, id: 1, account_type: 'loan' }} version={0} />)
+    expect(await screen.findByText('Paid off')).toBeInTheDocument()
+  })
+
   it('posts a hand-entered payment with its principal', async () => {
     let sent: unknown
     server.use(http.get('/api/v1/accounts/1/loan', () => HttpResponse.json({ data: view })))

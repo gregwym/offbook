@@ -138,7 +138,20 @@ type LoanDetails struct {
 	OriginalAmount       *decimal.Decimal `json:"original_amount,omitempty"`
 	CreditLimit          *decimal.Decimal `json:"credit_limit,omitempty"`
 	EscrowBalance        *decimal.Decimal `json:"escrow_balance,omitempty"`
+	PaidInPeriod         *LoanPeriod      `json:"paid_in_period,omitempty"`
 	Payments             []LoanPayment    `json:"payments,omitempty"`
+}
+
+// LoanPeriod is how all payments a statement period received were applied
+// together, when the statement prints only a period total. It is copied from
+// the document and used only to complete payments that lack their own split.
+type LoanPeriod struct {
+	Total     *decimal.Decimal `json:"total,omitempty"`
+	Principal *decimal.Decimal `json:"principal,omitempty"`
+	Interest  *decimal.Decimal `json:"interest,omitempty"`
+	Escrow    *decimal.Decimal `json:"escrow,omitempty"`
+	Fees      *decimal.Decimal `json:"fees,omitempty"`
+	Unapplied *decimal.Decimal `json:"unapplied,omitempty"`
 }
 
 // LoanPayment is one payment and the parts the statement says it paid.

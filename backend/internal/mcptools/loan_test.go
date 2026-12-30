@@ -40,6 +40,16 @@ func TestLoanView_ReadsTermsPaymentsAndProjection(t *testing.T) {
 	contains(t, out, `"rate":"5.5"`)
 }
 
+func TestLoanView_EmptyAccountIsNotPaidOff(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	u := w.user("loan-empty")
+	acct := w.account(u, "empty loan", "loan")
+	c := w.connect(u)
+	out := c.read("loan", obj{"account_id": acct.ID})
+	contains(t, out, `"projection"`, `"remaining_interest":"0"`)
+	lacks(t, out, `"paid_off"`, `"payoff_date"`)
+}
+
 func TestLoanView_RefusesOtherUsersAccount(t *testing.T) {
 	w := newWorld(t, config.Config{})
 	owner := w.user("owner-loan")

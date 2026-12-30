@@ -144,3 +144,72 @@ func TestStatementPrompt_PMIJoinsEscrow(t *testing.T) {
 		}
 	}
 }
+
+func TestStatementPrompt_PaidInPeriodCopied(t *testing.T) {
+	for _, want := range []string{
+		`"paid_in_period":{"total":"","principal":"","interest":"","escrow":"","fees":"","unapplied":""}`,
+		"- loan.paid_in_period: how all payments received in this period were applied together, copied when the document prints it as a total for the period, next to or instead of the year-to-date figures. Such a column can be headed paid last period, paid last month or since your last statement; it means the period of this statement. Leave it blank when it is not printed. Never use year-to-date totals and never add it up yourself.",
+	} {
+		if !strings.Contains(statementSystemPrompt, want) {
+			t.Errorf("statement prompt is missing %q", want)
+		}
+	}
+	props := statementFormat()["properties"].(map[string]any)["loan"].(map[string]any)["properties"].(map[string]any)
+	period, ok := props["paid_in_period"].(map[string]any)
+	if !ok {
+		t.Fatalf("statementFormat loan has no paid_in_period: %+v", props)
+	}
+	for _, field := range []string{"total", "principal", "interest", "escrow", "fees", "unapplied"} {
+		if _, ok := period["properties"].(map[string]any)[field]; !ok {
+			t.Errorf("statementFormat paid_in_period lacks %q", field)
+		}
+	}
+}
+
+func TestLoanAnswers_PaidInPeriodRead(t *testing.T) {
+	raw := `{"statement":{"account_type":"loan","currency":"USD","page_count":1,"period_start":"2031-05-17","period_end":"2031-06-16","closing_date":"2031-06-16"},
+		"pages":[{"page":1,"kind":"transactions","rows_count":1,"complete":true}],
+		"rows":[{"date":"2031-06-01","amount":"250.00","description":"Principal curtailment","confidence":0.99,"page":1,"source_text":"06/01 Principal Curtailment 250.00","source_locator":"p1:line 2"}],
+		"summary":{},"closing_balance":"-399250.00","statement_date":"2031-06-16",
+		"loan":{"paid_in_period":{"total":"3350.00","principal":"750.00","interest":"2000.00","escrow":"600.00","fees":"0.00","unapplied":"0.00"},
+			"payments":[{"date":"2031-06-01","total":"3100.00"},{"date":"2031-06-01","total":"250.00","principal":"250.00"}]}}`
+	var parsed documentExtraction
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := buildExtraction(&parsed, "pdf", ingestion.Document{}, "page_images")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ext.Loan == nil || ext.Loan.PaidInPeriod == nil {
+		t.Fatalf("loan paid_in_period = %+v", ext.Loan)
+	}
+	want := map[string]*decimal.Decimal{
+		"total": ext.Loan.PaidInPeriod.Total, "principal": ext.Loan.PaidInPeriod.Principal,
+		"interest": ext.Loan.PaidInPeriod.Interest, "escrow": ext.Loan.PaidInPeriod.Escrow,
+		"fees": ext.Loan.PaidInPeriod.Fees, "unapplied": ext.Loan.PaidInPeriod.Unapplied,
+	}
+	for name, got := range want {
+		if got == nil {
+			t.Errorf("paid_in_period %s = nil", name)
+		}
+	}
+	if !ext.Loan.PaidInPeriod.Principal.Equal(decimal.RequireFromString("750")) {
+		t.Errorf("paid_in_period principal = %v, want 750", ext.Loan.PaidInPeriod.Principal)
+	}
+	if len(ext.Loan.Payments) != 2 || ext.Loan.Payments[0].Principal != nil {
+		t.Errorf("payments = %+v, want two payments with the first unsplit", ext.Loan.Payments)
+	}
+}
+
+func TestReadStatement_InternalFieldNamesNotShown(t *testing.T) {
+	ext := readAnswer(t, `{"statement":{"account_type":"loan","currency":"USD","page_count":1},
+		"pages":[{"page":1,"kind":"summary","rows_count":0,"complete":true}],
+		"rows":[],"closing_balance":"-120000.00","statement_date":"2026-05-31",
+		"notes":"No principal row was listed because loan.payments is empty and escrow_balance was printed."}`)
+	for _, issue := range ext.Statement.Issues {
+		if strings.Contains(issue.Message, "loan.payments") || strings.Contains(issue.Message, "escrow_balance") {
+			t.Fatalf("issue shows internal field names: %+v", issue)
+		}
+	}
+}
