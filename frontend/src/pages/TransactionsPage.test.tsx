@@ -26,6 +26,22 @@ describe('TransactionsPage smoke', () => {
     await expectHealthySmoke()
   })
 
+  it('updates reading statements in the import window opened from transactions', async () => {
+    const reading = { id: 412, account_id: fx.account1.id, status: 'processing', phase: 'extracting', source: 'pdf', file_name: 'plan.pdf', dispatch_state: 'received', rows_total: 0, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z', summary: { state: 'reading', new_count: 0 } }
+    const ready = { ...reading, status: 'extracted', phase: 'preview', summary: { state: 'ready', statement_date: '2026-05-16', period_start: '2026-05-01', period_end: '2026-05-16', new_count: 2, closing_balance: '95.50', currency: 'USD' } }
+    server.use(
+      http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [reading], failed: [] })),
+      http.get(`${API}/imports/412`, () => HttpResponse.json({ data: ready })),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText(/^Account/), { target: { value: String(fx.account1.id) } })
+    expect(await dialog.findByRole('region', { name: 'Pending statements' })).toHaveTextContent('Reading…')
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'plan.pdf · Ready' })).toBeVisible(), { timeout: 6000 })
+    expect(dialog.getByRole('button', { name: 'Import 1 statement' })).toBeEnabled()
+  }, 10000)
+
   it('has no Possible transfers entry and never requests transfer candidates', async () => {
     let candidateRequests = 0
     server.use(

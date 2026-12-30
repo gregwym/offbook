@@ -27,6 +27,8 @@ Notices the statement totals already cover never make a statement need a look: `
 
 **The account page keeps the same words.** Several waiting statements show as one count that opens the list; one statement says Reading, Ready, needs a look, or Could not be read with its reason. The count opens the list even when only failed statements are left, while the Import button then goes straight to choosing files. Import history keeps previous imports and their undo.
 
+**A list that is open keeps up by itself.** The account page's notice and the pending list use one shared poll (`import/useReadingJobs.ts`) that asks `GET /imports/:id` every two seconds for the statements still being read, one request per statement. A finished row becomes Ready, Needs a look, Could not be read or Imported in place, a row discarded elsewhere leaves the list, and a failed question skips only that row for that round while the others and the next round continue. It never reloads the whole list, stops when nothing is reading or the window closes or the account changes, and the list leaves the statement opened from it to its own preview poll so choices made there are never overwritten.
+
 ## Consequences
 
 - No new tables, columns, settings, flags, dependencies or CI changes. The dialog, account page and list share the server's summary instead of each deciding Ready separately.

@@ -39,6 +39,7 @@ import { signTotals } from './import/signTotals'
 import { Field } from './Field'
 import { inputClass } from './fieldStyles'
 import { keptOriginal, useOriginalDocument } from './import/useOriginalDocument'
+import { useReadingJobs } from './import/useReadingJobs'
 
 type Props = {
   accounts: Account[]
@@ -380,6 +381,29 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [pollingID, receiveJob])
+
+  // The list asks the shared reading poll for each of its own rows that is still
+  // being read; the one open in the preview looks after itself.
+  const listReadingIDs = manifest
+    ? manifest
+      .filter((row) => row.job?.status === 'processing' && !(fromList && job?.id === row.job.id))
+      .map((row) => row.job!.id)
+    : []
+  useReadingJobs(listReadingIDs, (next) => {
+    setManifest((prev) => {
+      if (!prev) return prev
+      const updated = new Map(next.map((item) => [item.id, item]))
+      const rows: ManifestRow[] = []
+      for (const row of prev) {
+        const item = row.job ? updated.get(row.job.id) : undefined
+        if (!item) rows.push(row)
+        else if (item.discarded_at) continue
+        else if (item.status === 'completed') rows.push({ ...row, job: item, local: 'imported', localReason: undefined })
+        else rows.push({ ...row, job: item })
+      }
+      return rows
+    })
+  })
 
   const resumeJob = (active: ImportJob) => {
     if (listOpen) {
