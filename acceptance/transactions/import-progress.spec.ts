@@ -105,7 +105,7 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await expect(dialog.getByText('90 rows read')).toBeVisible()
     await close(dialog)
     await page.reload()
-    await expect(imports).toContainText('“long-statement.pdf” is ready to review', { timeout: 30_000 })
+    await expect(imports).toContainText('“long-statement.pdf” is Ready', { timeout: 30_000 })
     await shot('3-ready')
     await imports.getByRole('button', { name: 'Review' }).click()
     // Six pages of fifteen lines in three requests, and one that compares them.

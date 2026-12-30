@@ -72,6 +72,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const [version, setVersion] = useState(0)
   const [action, setAction] = useState<AccountAction | null>(null)
   const [importJob, setImportJob] = useState<ImportJob>()
+  const [importList, setImportList] = useState(false)
   // Goes up when a dialog closes: an import may have started or ended in it.
   const [closed, setClosed] = useState(0)
   const setHidden = useAccountsStore((s) => s.setHidden)
@@ -153,9 +154,11 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       account={account}
       action={action}
       importJob={importJob}
+      importList={importList}
       onClose={() => {
         setAction(null)
         setImportJob(undefined)
+        setImportList(false)
         setClosed((previous) => previous + 1)
       }}
       onChange={() => {
@@ -171,6 +174,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       version={version + closed}
       onOpen={(job) => {
         setImportJob(job)
+        setImportList(!job)
         setAction('import')
       }}
     />

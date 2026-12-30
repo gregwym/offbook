@@ -114,10 +114,19 @@ type ImportResult struct {
 	//                row sum matched one.
 	//   RowSum     — signed decimal sum of valid rows, for the UI to display.
 	//   DocTotals  — statement totals the extractor detected.
-	JobID      *int64   `json:"job_id,omitempty"`
-	Reconciled *bool    `json:"reconciled,omitempty"`
-	RowSum     string   `json:"row_sum,omitempty"`
-	DocTotals  []string `json:"doc_totals,omitempty"`
+	JobID      *int64 `json:"job_id,omitempty"`
+	Reconciled *bool  `json:"reconciled,omitempty"`
+	// TotalsProveRows is true only when the statement's own printed figures
+	// prove that every row was read: net change, opening plus closing, or
+	// money in and out and their counts (ingestion.RowsAddUp), or a loan's
+	// printed principal paid in the period. It is what Ready rule 1 and the
+	// single-preview hint hiding use.
+	TotalsProveRows bool     `json:"totals_prove_rows,omitempty"`
+	RowSum          string   `json:"row_sum,omitempty"`
+	DocTotals       []string `json:"doc_totals,omitempty"`
+	// ReconcileDifference is the gap to the statement total when Reconciled is
+	// false and the statement's own notices do not name one.
+	ReconcileDifference string `json:"reconcile_difference,omitempty"`
 	// Statement snapshots and remaining differences. Saving a report
 	// does not create a reconciling transaction.
 	Positions      []PositionPreview `json:"positions,omitempty"`

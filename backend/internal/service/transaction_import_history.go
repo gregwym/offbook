@@ -14,6 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 // PriorImport identifies an earlier committed import of byte-identical
@@ -56,9 +57,14 @@ type ImportHistoryEntry struct {
 	DocTotals []string `json:"doc_totals,omitempty"`
 	// Reconciled is nil when the document had no total to compare. When false,
 	// Difference is the smallest magnitude gap to any detected total.
-	Reconciled  *bool      `json:"reconciled"`
-	Difference  string     `json:"difference,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Reconciled *bool  `json:"reconciled"`
+	Difference string `json:"difference,omitempty"`
+	// StatementDate, PeriodStart and PeriodEnd come from the statement's
+	// metadata so the pending list can show gaps next to imported statements.
+	StatementDate string     `json:"statement_date,omitempty"`
+	PeriodStart   string     `json:"period_start,omitempty"`
+	PeriodEnd     string     `json:"period_end,omitempty"`
+	CompletedAt   *time.Time `json:"completed_at,omitempty"`
 	// UndoneAt is set once the import was undone; RowsUndone is how many rows
 	// that removed. Legacy imports (no row linkage) have CanUndo false.
 	UndoneAt   *time.Time `json:"undone_at,omitempty"`
@@ -271,6 +277,17 @@ func historyEntry(j model.IngestionJob) ImportHistoryEntry {
 	}
 	if j.Reconciled != nil && !*j.Reconciled && j.RowSum != nil {
 		e.Difference = totalsDifference(j.RowSum.Abs(), e.DocTotals)
+	}
+	if len(j.StatementMeta) > 0 {
+		var st ingestion.StatementMetadata
+		if json.Unmarshal(j.StatementMeta, &st) == nil {
+			e.PeriodStart = dateOnly(st.PeriodStart)
+			e.PeriodEnd = dateOnly(st.PeriodEnd)
+			e.StatementDate = dateOnly(st.ClosingDate)
+			if e.StatementDate == "" {
+				e.StatementDate = e.PeriodEnd
+			}
+		}
 	}
 	return e
 }

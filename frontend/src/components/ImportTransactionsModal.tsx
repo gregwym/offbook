@@ -15,9 +15,11 @@ import { ModalShell } from './ModalShell'
 import { AssetTypeChooser } from './import/AssetTypeChooser'
 import { ColumnMapper, type AmountShape } from './import/ColumnMapper'
 import { CsvColumnHelp } from './import/CsvColumnHelp'
+import { BatchSendDestination } from './import/BatchSendDestination'
 import { AlreadyImported } from './import/DuplicateNotices'
 import { FileChooser } from './import/FileChooser'
 import { ImportHistoryList } from './import/ImportHistoryList'
+import { ImportManifest } from './import/ImportManifest'
 import { ImportOutcome } from './import/ImportOutcome'
 import { ImportProgress } from './import/ImportProgress'
 import { NotOnStatement } from './import/NotOnStatement'
@@ -30,7 +32,8 @@ import { StatementAssets } from './import/StatementAssets'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
 import { SymbolChanges } from './import/SymbolChanges'
-import { PHASE_LABEL, errMsg, fileMode, importErrMsg, isUnopened, isUnread, jobFailureMessage, jobPhase, openColumnsMessage, sendErrMsg } from './import/importFile'
+import { PHASE_LABEL, errMsg, fileMode, hashFileHex, importErrMsg, isUnopened, isUnread, jobFailureMessage, jobPhase, openColumnsMessage, sendErrMsg } from './import/importFile'
+import { manifestState, sortManifestRows, type ManifestRow } from './import/manifest'
 import { openDecisions } from './import/decisions'
 import { signTotals } from './import/signTotals'
 import { Field } from './Field'
@@ -43,6 +46,8 @@ type Props = {
   initialAccountID?: number
   // Open on this reading: its progress, its preview or why it failed.
   initialJob?: ImportJob
+  // Open on the list of statements to review, also when only failed ones are left.
+  showList?: boolean
   onClose: () => void
   // Called after a successful commit so the caller can refresh its list.
   onImported: (result: ImportResult) => void
@@ -60,9 +65,13 @@ type Reading = { consent: boolean; allowDuplicate?: boolean }
 // imported, discarded or undone. AI reads a PDF or photo and helps with a CSV,
 // only after an explicit click. Notices about a preview inform the owner and never
 // disable Import.
-export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, onClose, onImported, onUndone }: Props) {
+export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, showList = false, onClose, onImported, onUndone }: Props) {
   const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
-  const [file, setFile] = useState<File | null>(() => keptOriginal(initialJob))
+  const [files, setFiles] = useState<File[]>(() => {
+    const keptFile = keptOriginal(initialJob)
+    return keptFile ? [keptFile] : []
+  })
+  const file = files.length === 1 ? files[0] : null
   const [preview, setPreview] = useState<ImportResult | null>(initialJob?.preview ?? null)
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
@@ -84,6 +93,18 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [aiSettingsError, setAiSettingsError] = useState<string | null>(null)
   const historyRef = useRef<HTMLDivElement | null>(null)
   const errorRef = useRef<HTMLDivElement | null>(null)
+  const [listOpen, setListOpen] = useState(false)
+  const [manifest, setManifest] = useState<ManifestRow[] | null>(null)
+  const [fromList, setFromList] = useState(false)
+  const [uploadingBatch, setUploadingBatch] = useState(false)
+  const [savingBatch, setSavingBatch] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null)
+  const [batchDraft, setBatchDraft] = useState(false)
+  const filesRef = useRef<File[]>([])
+  filesRef.current = files
+  const loadedAccount = useRef<string | null>(null)
+  const skipAutoList = useRef(!!initialJob)
+  const saveAbort = useRef<{ stop: boolean } | null>(null)
   // The column chooser of a CSV is open while headers are set.
   const [headers, setHeaders] = useState<string[] | null>(initialJob?.columns?.headers ?? null)
   const [samples, setSamples] = useState<SampleRow[]>(initialJob?.columns?.samples ?? [])
@@ -96,10 +117,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   // runSeq invalidates a preview response when the file, account or dialog
   // changed while it was in flight, so it cannot land on a new selection.
   const runSeq = useRef(0)
-  useEffect(() => () => { runSeq.current++ }, [])
+  useEffect(() => () => { runSeq.current++; if (saveAbort.current) saveAbort.current.stop = true }, [])
 
   const account = useMemo(() => accounts.find((a) => String(a.id) === accountID), [accounts, accountID])
-  const mode: 'csv' | 'ai' = job ? (job.source === 'csv' ? 'csv' : 'ai') : file ? fileMode(file) : 'csv'
+  const multiple = files.length > 1 || (batchDraft && files.length > 0)
+  const batchNeedsAI = multiple && files.some((f) => fileMode(f) === 'ai')
+  const mode: 'csv' | 'ai' = job ? (job.source === 'csv' ? 'csv' : 'ai')
+    : file ? fileMode(file)
+      : multiple ? (files.some((f) => fileMode(f) === 'ai') ? 'ai' : 'csv') : 'csv'
   const original = useOriginalDocument(file, preview && mode === 'ai' ? job?.content_hash : undefined)
   const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
   const history = historyState?.accountID === accountID ? historyState : null
@@ -134,10 +159,26 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     if (!accountID) return
     let cancelled = false
     listImportActivity(Number(accountID))
-      .then((activity) => { if (!cancelled) setHistoryState({ accountID, ...activity, loadFailed: false }) })
+      .then((activity) => {
+        if (cancelled) return
+        setHistoryState({ accountID, ...activity, loadFailed: false })
+        const rows = serverManifestRows(activity)
+        if (loadedAccount.current !== accountID) {
+          loadedAccount.current = accountID
+          // Only a waiting reading or preview opens the list by itself. When
+          // the account has only failed attempts, Import still goes straight
+          // to choosing files, unless the list itself was asked for.
+          if (!skipAutoList.current && filesRef.current.length === 0 && (showList || activity.active.length > 0) && rows.length > 0) {
+            setManifest(rows)
+            setListOpen(true)
+          }
+        } else {
+          setManifest((prev) => prev === null ? prev : mergeManifestRows(rows, prev))
+        }
+      })
       .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], active: [], failed: [], loadFailed: true }) })
     return () => { cancelled = true }
-  }, [accountID, historyVersion])
+  }, [accountID, historyVersion, showList])
 
   const handleUndone = (entry: ImportHistoryEntry) => {
     setHistoryState((h) => h && {
@@ -174,9 +215,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setNotice(null)
     setDuplicate(null)
   }
-  const startOver = (f: File | null) => {
+  const startOver = (next: File[] | File | null) => {
     runSeq.current++
-    setFile(f)
+    const list = next == null ? [] : Array.isArray(next) ? next : [next]
+    setFiles(list)
+    setBatchDraft(list.length > 1)
     setAgain(false)
     show(null, null)
     clearMessages()
@@ -187,6 +230,28 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   // finish closes after a complete import and stays to list anything left out.
   const finish = (result: ImportResult) => {
     onImported(result)
+    if (fromList) {
+      const importedKey = job ? `job-${job.id}` : `imported-${Date.now()}`
+      const importedName = job?.file_name || file?.name || 'Statement'
+      setManifest((prev) => {
+        const rows = prev ?? []
+        const idx = job ? rows.findIndex((r) => r.job?.id === job.id) : -1
+        if (idx >= 0) {
+          const next = [...rows]
+          next[idx] = { ...next[idx], local: 'imported', localReason: undefined }
+          return next
+        }
+        return [...rows, { key: importedKey, fileName: importedName, job: job ?? undefined, local: 'imported' }]
+      })
+      setFromList(false)
+      startOver(null)
+      setListOpen(true)
+      if (result.rows?.some(isUnread) || result.positions?.some(isUnread)) {
+        setNotice('Saved, with some rows left out. Open the import history for details.')
+      }
+      refreshHistory()
+      return
+    }
     if (result.rows?.some(isUnread) || result.positions?.some(isUnread)) {
       startOver(null)
       setOutcome(result)
@@ -317,6 +382,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   }, [pollingID, receiveJob])
 
   const resumeJob = (active: ImportJob) => {
+    if (listOpen) {
+      setListOpen(false)
+      setFromList(true)
+    }
     startOver(keptOriginal(active))
     if (active.account_id) setAccountID(String(active.account_id))
     // A copy, so that the same failure opened twice comes into view twice.
@@ -380,7 +449,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     setError(null)
     try {
       await discardImportJob(job.id)
-      startOver(file)
+      if (fromList) {
+        setManifest((prev) => prev?.filter((r) => r.job?.id !== job.id) ?? prev)
+        setFromList(false)
+        startOver(null)
+        setListOpen(true)
+      } else {
+        startOver(file)
+      }
       setNotice('Preview discarded. Nothing was posted to your ledger.')
       refreshHistory()
     } catch (err) {
@@ -390,21 +466,206 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     }
   }
 
+  const updateManifestRow = (key: string, patch: (row: ManifestRow) => ManifestRow) => {
+    setManifest((prev) => prev?.map((r) => (r.key === key ? patch(r) : r)) ?? prev)
+  }
+
+  const placeJob = (localKey: string, nextJob: ImportJob) => {
+    setManifest((prev) => {
+      if (!prev) return prev
+      const existing = prev.find((r) => r.job?.id === nextJob.id && r.key !== localKey)
+      if (existing) {
+        return prev
+          .filter((r) => r.key !== localKey)
+          .map((r) => (r.key === existing.key ? { ...r, key: `job-${nextJob.id}`, job: nextJob } : r))
+      }
+      return prev.map((r) => (r.key === localKey ? { ...r, key: `job-${nextJob.id}`, job: nextJob } : r))
+    })
+  }
+
+  const returnToList = () => {
+    runSeq.current++
+    setFromList(false)
+    startOver(null)
+    setError(null)
+    setNotice(null)
+    setListOpen(true)
+    setHistoryVersion((v) => v + 1)
+  }
+
+  const openFromList = async (row: ManifestRow) => {
+    if (!row.job || savingBatch || uploadingBatch) return
+    setError(null)
+    setNotice(null)
+    let fetched = row.job
+    if (fetched.status === 'extracted' && !fetched.preview) {
+      setBusy('preview')
+      try {
+        fetched = await getImportJob(fetched.id)
+      } catch (err) {
+        setError(importErrMsg(err))
+        return
+      } finally {
+        setBusy(false)
+      }
+    }
+    setManifest((prev) => prev?.map((r) => (r.job?.id === fetched.id ? { ...r, job: fetched, localReason: undefined } : r)) ?? prev)
+    setFromList(true)
+    startOver(keptOriginal(fetched))
+    if (fetched.account_id) setAccountID(String(fetched.account_id))
+    show(fetched, fetched.preview ?? null)
+    if (fetched.columns) chooseColumns(fetched.columns)
+    setError(jobMessage(fetched))
+    setListOpen(false)
+  }
+
+  // sendBatch sends every listed file once after the one explicit click. Each
+  // file is still an ordinary import job; a duplicate is marked without asking AI.
+  const sendBatch = async () => {
+    if (!multiple || !accountID || uploadingBatch) return
+    if (batchNeedsAI && !extractionTarget) return
+    const batch = files
+    const aiDestination = !!extractionTarget
+    const configVersion = aiSettings?.version
+    const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+    const identities = await Promise.all(batch.map(async (f) => (await hashFileHex(f)) ?? `${f.name}:${f.size}:${f.lastModified}`))
+    const seen = new Set<string>()
+    const localRows: ManifestRow[] = batch.map((f, i) => {
+      const row: ManifestRow = { key: `upload-${nonce}-${i}`, fileName: f.name }
+      if (seen.has(identities[i])) return { ...row, local: 'already_imported', localReason: 'The same file is selected twice.' }
+      seen.add(identities[i])
+      return row
+    })
+    setManifest((prev) => (prev && prev.length ? [...prev, ...localRows] : localRows))
+    setFiles([])
+    setBatchDraft(false)
+    setListOpen(true)
+    setUploadingBatch(true)
+    setBatchProgress({ done: 0, total: batch.length })
+    setError(null)
+    setNotice(null)
+    let remaining: File[] = []
+    for (let i = 0; i < batch.length; i++) {
+      const row = localRows[i]
+      const chosen = batch[i]
+      if (row.local !== 'already_imported') {
+        try {
+          // CSV files are read on the Offbook server in a batch, never sent to
+          // AI; only PDFs and photos carry the consent shown on screen.
+          const fileConsent = aiDestination && fileMode(chosen) === 'ai'
+          const uploaded = await uploadImport(Number(accountID), chosen, {
+            consent: fileConsent,
+            configVersion: fileConsent ? configVersion : undefined,
+          })
+          placeJob(row.key, uploaded)
+        } catch (err) {
+          const code = err instanceof ImportError ? err.code : undefined
+          if (code === 'DUPLICATE_STATEMENT') {
+            updateManifestRow(row.key, (r) => ({ ...r, local: 'already_imported', localReason: 'This file was already imported into this account.' }))
+          } else if (code === 'AI_TARGET_CHANGED' || code === 'AI_IMPORT_UNAVAILABLE') {
+            await loadAISettings()
+            remaining = batch.slice(i)
+            const later = new Set(localRows.slice(i).map((r) => r.key))
+            setManifest((prev) => prev?.filter((r) => !(later.has(r.key) && !r.job)) ?? prev)
+            break
+          } else {
+            const message = await sendErrMsg(err, chosen).catch(() => importErrMsg(err))
+            updateManifestRow(row.key, (r) => ({ ...r, local: 'failed', localReason: message }))
+          }
+        }
+      }
+      setBatchProgress({ done: i + 1, total: batch.length })
+    }
+    setUploadingBatch(false)
+    setBatchProgress(null)
+    if (remaining.length > 0) {
+      setFiles(remaining)
+      setBatchDraft(true)
+      setListOpen(false)
+      setError('AI settings changed before sending. The remaining files were not sent; review the updated destination and click again.')
+    }
+  }
+
+  // importReady saves every Ready statement, oldest first. Each preview is
+  // recomputed just before its save; a statement that changed stays in the list.
+  const importReady = async () => {
+    if (!manifest || savingBatch) return
+    const ready = sortManifestRows(manifest).filter((r) => manifestState(r) === 'ready' && r.job)
+    if (ready.length === 0) return
+    const existingLook = manifest.filter((r) => manifestState(r) === 'needs_look' || manifestState(r) === 'failed').length
+    setSavingBatch(true)
+    setError(null)
+    setNotice(null)
+    const control = { stop: false }
+    saveAbort.current = control
+    let saved = 0
+    let lastResult: ImportResult | null = null
+    for (const row of ready) {
+      if (control.stop) break
+      const id = row.job!.id
+      try {
+        const fresh = await getImportJob(id)
+        setManifest((prev) => prev?.map((r) => (r.key === row.key ? { ...r, job: fresh, localReason: undefined } : r)) ?? prev)
+        if (fresh.status !== 'extracted' || fresh.summary?.state !== 'ready' || !fresh.preview?.version) {
+          if (fresh.status === 'extracted' && fresh.summary?.state === 'ready') {
+            updateManifestRow(row.key, (r) => ({ ...r, localReason: 'Open this statement to review it again.' }))
+          } else if (fresh.status !== 'extracted') {
+            updateManifestRow(row.key, (r) => ({ ...r, localReason: fresh.status === 'failed' ? jobFailureMessage(fresh) : 'This statement is not ready to import.' }))
+          }
+          continue
+        }
+        const result = await commitImportJob(id, { version: fresh.preview.version })
+        saved++
+        lastResult = result
+        updateManifestRow(row.key, (r) => ({ ...r, local: 'imported', localReason: undefined }))
+      } catch (err) {
+        const code = err instanceof ImportError ? err.code : undefined
+        if (code === 'REVIEW_CHANGED' || code === 'DIFFERENCE_CHANGED') {
+          const message = 'The ledger changed; open this statement to review it again.'
+          try {
+            const refreshed = await getImportJob(id)
+            updateManifestRow(row.key, (r) => ({ ...r, job: refreshed, localReason: message }))
+          } catch {
+            updateManifestRow(row.key, (r) => ({ ...r, localReason: message }))
+          }
+        } else if (code === 'IMPORT_JOB_NOT_PENDING') {
+          updateManifestRow(row.key, (r) => ({ ...r, localReason: 'This statement was already imported or changed. Open the list again to refresh.' }))
+        } else {
+          updateManifestRow(row.key, (r) => ({ ...r, localReason: `Couldn’t save this statement: ${importErrMsg(err)}` }))
+        }
+      }
+    }
+    saveAbort.current = null
+    if (lastResult) onImported(lastResult)
+    if (control.stop) return
+    setSavingBatch(false)
+    refreshHistory()
+    const remainingLook = existingLook + (ready.length - saved)
+    setNotice(remainingLook > 0
+      ? `Imported ${saved} statement${saved === 1 ? '' : 's'}. ${remainingLook} still need${remainingLook === 1 ? 's' : ''} a look.`
+      : `Imported ${saved} statement${saved === 1 ? '' : 's'}. Nothing left to look at.`)
+  }
+
   // Offbook keeps the content of a CSV that waits, not of one that failed.
   const canRead = !!file || job?.status === 'extracted'
-  const uploading = busy === 'extract'
-  const phase = uploading ? (uploaded ? 'reading' : 'uploading') : pending ? jobPhase(job) : null
+  const uploadingSingle = busy === 'extract'
+  const uploading = uploadingSingle || uploadingBatch
+  const phase = uploadingSingle ? (uploaded ? 'reading' : 'uploading') : pending ? jobPhase(job) : null
   const working = busy !== false || pending
+  const manifestRows = manifest ? sortManifestRows(manifest) : []
+  const readyCount = manifestRows.filter((r) => manifestState(r) === 'ready').length
   const requestClose = () => {
     if (uploading) return
+    if (savingBatch && saveAbort.current) saveAbort.current.stop = true
+    if (savingBatch) setSavingBatch(false)
     runSeq.current++
     onClose()
   }
   // A CSV keeps the File field free of PDF/photo wording; once picked, the CSV
   // notice is the only pre-Preview message. PDF and photos keep their hint.
-  const fileHint = !file
+  const fileHint = files.length === 0
     ? 'A CSV can list transactions or holdings and is read on the Offbook server. PDF and photos leave this app only after your explicit click below.'
-    : mode === 'ai'
+    : files.length > 1 || mode === 'ai'
       ? 'PDF and photos leave this app only after your explicit click below.'
       : null
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
@@ -448,9 +709,14 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     <ModalShell
       size="lg"
       title="Import transactions"
+      sub={listOpen ? `${account?.name ?? 'Account'} · ${manifestRows.length} file${manifestRows.length === 1 ? '' : 's'}` : undefined}
       onClose={requestClose}
       closeDisabled={uploading}
-      headerExtra={phase && <ImportProgress phase={phase} fileName={job?.file_name || file?.name || 'statement'} job={job} leavable={!uploading} />}
+      headerExtra={listOpen ? (uploadingBatch && (
+        <p role="status" className="mt-2 text-xs text-accent">
+          Uploading {Math.min((batchProgress?.done ?? 0) + 1, batchProgress?.total ?? manifestRows.length)} of {batchProgress?.total ?? manifestRows.length}… You can close this window once every file is sent.
+        </p>
+      )) : phase && <ImportProgress phase={phase} fileName={job?.file_name || file?.name || 'statement'} job={job} leavable={!uploading} />}
     >
       <div className="sheet-body space-y-4">
         {error && (
@@ -472,14 +738,32 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           <div role="status" className="note note-ok">{notice}</div>
         )}
 
-        {outcome ? <ImportOutcome result={outcome} /> : <>
+        {outcome ? <ImportOutcome result={outcome} /> : listOpen ? (
+          <>
+            {manifestRows.length === 0 ? (
+              <p className="text-sm text-sub">No statements are waiting. Choose files to start a new import.</p>
+            ) : (
+              <ImportManifest
+                rows={manifestRows}
+                history={history?.entries ?? []}
+                busy={working || uploadingBatch || savingBatch}
+                onOpen={(row) => void openFromList(row)}
+              />
+            )}
+          </>
+        ) : <>
           <Field label="Account">
             <select
               className={inputClass}
               value={accountID}
-              disabled={working}
+              disabled={working || uploadingBatch || savingBatch}
               onChange={(e) => {
                 setAccountID(e.target.value)
+                loadedAccount.current = null
+                skipAutoList.current = false
+                setManifest(null)
+                setListOpen(false)
+                setFromList(false)
                 startOver(null)
               }}
             >
@@ -491,22 +775,38 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
           <Field
             label="File"
-            after={fileHint && (
-              <p id="import-file-hint" className="mt-1 text-xs text-sub">
-                {fileHint}
-              </p>
-            )}
+            after={<>
+              {fileHint && (
+                <p id="import-file-hint" className="mt-1 text-xs text-sub">
+                  {fileHint}
+                </p>
+              )}
+              <p aria-hidden="true" className="mt-1 text-xs text-sub">Choose one file, or several, or drop them here.</p>
+            </>}
           >
             <FileChooser
-              file={file}
-              disabled={!accountID || working}
+              files={files}
+              disabled={!accountID || working || uploadingBatch || savingBatch}
               describedBy={fileHint ? 'import-file-hint' : undefined}
-              onChoose={startOver}
+              onChoose={(picked) => startOver(picked)}
             />
           </Field>
+          {multiple && (
+            <section aria-label="Selected files" className="rounded-lg border border-line p-3 text-sm">
+              <p className="font-medium text-ink">{files.length} files</p>
+              <ul className="mt-1 space-y-0.5 text-xs text-body">
+                {files.map((f, i) => (
+                  <li key={`${f.name}:${f.size}:${f.lastModified}:${i}`} className="flex justify-between gap-2">
+                    <span className="min-w-0 break-words">{f.name}</span>
+                    <span className="shrink-0 whitespace-nowrap text-sub">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </>}
 
-        {mode === 'csv' && !preview && (file || job) && !phase && !duplicate && (
+        {mode === 'csv' && !multiple && !preview && (file || job) && !phase && !duplicate && (
           <CsvColumnHelp
             key={file ? `${file.name}:${file.size}:${file.lastModified}` : job?.id}
             target={extractionTarget}
@@ -514,7 +814,18 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
             loading={aiSettingsLoading}
           />
         )}
-        {mode === 'ai' && !preview && file && !duplicate && (
+        {multiple && !preview && !duplicate && (
+          <BatchSendDestination
+            files={files}
+            accountName={account?.name}
+            settings={aiSettings}
+            target={extractionTarget}
+            loading={aiSettingsLoading}
+            error={aiSettingsError}
+            onLeave={requestClose}
+          />
+        )}
+        {!multiple && mode === 'ai' && !preview && file && !duplicate && (
           <SendDestination
             file={file}
             accountName={account?.name}
@@ -563,7 +874,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           {mode === 'ai' && <>
             <StatementPreviewHeader result={preview} account={account} />
             {job?.content_hash && <OriginalDocument source={preview.source} url={original.url} error={original.error} onChoose={original.choose} />}
-            <StatementChecks issues={preview.statement?.issues ?? []} />
+            <StatementChecks issues={visibleStatementIssues(preview)} />
           </>}
           <PreviewResult
             result={preview}
@@ -622,7 +933,6 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           <div ref={historyRef}>
             <ImportHistoryList
               entries={history?.entries ?? null}
-              active={history?.active ?? null}
               failed={history?.failed ?? []}
               loadFailed={history?.loadFailed ?? false}
               currency={account?.currency}
@@ -637,24 +947,64 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
       <div className="sheet-foot justify-between!">
         <span className="text-xs text-sub">
-          {phase ? `${PHASE_LABEL[phase]}…` : preview ? readCount(preview) : ''}
+          {listOpen
+            ? (uploadingBatch ? `Uploading ${Math.min((batchProgress?.done ?? 0) + 1, batchProgress?.total ?? manifestRows.length)} of ${batchProgress?.total ?? manifestRows.length}…`
+              : savingBatch ? 'Saving statements…'
+                : readyCount > 0 ? `${readyCount} Ready` : '')
+            : phase ? `${PHASE_LABEL[phase]}…` : preview ? readCount(preview) : ''}
         </span>
-        {outcome ? <button type="button" onClick={onClose} className={PRIMARY}>Done</button> : (
+        {outcome ? <button type="button" onClick={onClose} className={PRIMARY}>Done</button> : listOpen ? (
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={requestClose} disabled={uploading} className="btn">
-              {preview || pending ? 'Close' : 'Cancel'}
+            <button
+              type="button"
+              onClick={() => { setListOpen(false); setError(null); setNotice(null); skipAutoList.current = true }}
+              disabled={uploadingBatch || savingBatch}
+              className="btn"
+            >
+              Add files
+            </button>
+            <button type="button" onClick={requestClose} disabled={uploadingBatch} className="btn">Close</button>
+            <button
+              type="button"
+              onClick={() => void importReady()}
+              disabled={readyCount === 0 || savingBatch || uploadingBatch || busy !== false}
+              className={PRIMARY}
+            >
+              <UploadCloud size={15} />
+              {savingBatch ? 'Importing…' : `Import ${readyCount} statement${readyCount === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={fromList ? returnToList : requestClose}
+              disabled={uploading || savingBatch}
+              className="btn"
+            >
+              {fromList ? 'Back to list' : preview || pending ? 'Close' : 'Cancel'}
             </button>
             {(preview || headers) && job && (
               <button
                 type="button"
                 onClick={() => void discardPreview()}
-                disabled={working}
+                disabled={working || savingBatch}
                 className="btn btn-quiet-danger"
               >
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
             )}
-            {preview ? importButton : mode === 'ai' ? (
+            {multiple ? (
+              <button
+                type="button"
+                onClick={() => void sendBatch()}
+                disabled={working || uploadingBatch || !accountID || aiSettingsLoading || (batchNeedsAI && !extractionTarget)}
+                className={PRIMARY}
+              >
+                <Sparkles size={15} />
+                {uploadingBatch ? 'Sending…' : batchSendLabel(files.length, extractionTarget?.host, batchNeedsAI)}
+              </button>
+            ) : preview ? importButton : mode === 'ai' ? (
               <button type="button" onClick={() => void read({ consent: true })} disabled={working || !file || !extractionTarget} className={PRIMARY}>
                 <Sparkles size={15} />
                 {phase ? `${PHASE_LABEL[phase]}…` : 'Send & preview'}
@@ -704,4 +1054,45 @@ function readCount({ total_rows, positions = [] }: ImportResult): string {
   if (positions.length > 0 && total_rows === 0) return `${holdings} read`
   const rows = `${total_rows} row${total_rows === 1 ? '' : 's'}`
   return positions.length > 0 ? `${rows} and ${holdings} read` : `${rows} read`
+}
+
+
+function batchSendLabel(count: number, host: string | undefined, needsAI: boolean): string {
+  const noun = `${count} file${count === 1 ? '' : 's'}`
+  if (!needsAI) return `Preview ${noun} on this server`
+  return host ? `Send ${noun} to ${host}` : `Send ${noun}`
+}
+
+function visibleStatementIssues(preview: ImportResult) {
+  const issues = preview.statement?.issues ?? []
+  if (preview.reconciled !== true || preview.totals_prove_rows !== true) return issues
+  return issues.filter((issue) => issue.code !== 'source_unverified')
+}
+
+function serverManifestRows(activity: ImportActivity): ManifestRow[] {
+  // A failure only waits for the owner while attention is set: a dismissed,
+  // retried or expired one stays in the import history and never opens the list.
+  const jobs = [...activity.active, ...activity.failed.filter((job) => job.attention)]
+  return jobs.map((job) => ({
+    key: `job-${job.id}`,
+    fileName: job.file_name || `${job.source.toUpperCase()} import`,
+    job,
+  }))
+}
+
+function mergeManifestRows(server: ManifestRow[], local: ManifestRow[]): ManifestRow[] {
+  const localByKey = new Map(local.map((row) => [row.key, row]))
+  const serverIds = new Set(server.map((row) => row.job?.id).filter((id): id is number => id != null))
+  const merged = server
+    .filter((row, index, all) => all.findIndex((other) => other.key === row.key) === index)
+    .map((row) => {
+      const old = localByKey.get(row.key)
+      return old ? { ...row, local: old.local, localReason: old.localReason } : row
+    })
+  for (const row of local) {
+    if (server.some((s) => s.key === row.key)) continue
+    if (row.job && serverIds.has(row.job.id)) continue
+    if (row.local || row.localReason) merged.push(row)
+  }
+  return merged
 }

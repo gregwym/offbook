@@ -41,9 +41,12 @@ type ImportJobView struct {
 	Preview       *ImportResult                `json:"preview,omitempty"`
 	Columns       *OpenColumns                 `json:"columns,omitempty"`
 	Statement     *ingestion.StatementMetadata `json:"statement,omitempty"`
-	CreatedAt     time.Time                    `json:"created_at"`
-	UpdatedAt     time.Time                    `json:"updated_at"`
-	DiscardedAt   *time.Time                   `json:"discarded_at,omitempty"`
+	// Summary is the list view of a pending job: its Ready/Needs a look state,
+	// statement date and the few figures the statement list shows.
+	Summary     *ImportSummary `json:"summary,omitempty"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	DiscardedAt *time.Time     `json:"discarded_at,omitempty"`
 	// Attention is set on a recent failure that the owner has neither
 	// dismissed nor followed with another attempt at the same file.
 	Attention bool `json:"attention,omitempty"`
@@ -110,29 +113,50 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 			v.Statement = &meta
 		}
 	}
+	switch job.Status {
+	case "processing":
+		v.Summary = &ImportSummary{State: ImportStateReading}
+	case "failed":
+		v.Summary = &ImportSummary{State: ImportStateFailed}
+	}
 	if job.Status == "extracted" && job.AccountID != nil && len(job.Extraction) > 0 {
+		// A list only needs the summary, so one preview that cannot be worked
+		// out stays in the list as Needs a look without taking the others down.
+		// Opening that statement still reports the error.
+		unavailable := func(err error) (*ImportJobView, error) {
+			if includePreview {
+				return nil, err
+			}
+			v.Summary = &ImportSummary{State: ImportStateNeedsLook, Reason: "The preview could not be worked out: " + err.Error()}
+			return v, nil
+		}
 		src, err := stagedCSV(job)
 		if err != nil {
-			return nil, err
+			return unavailable(err)
 		}
 		if src != nil && src.Open != nil {
 			v.Phase = "columns"
 			v.Columns = &OpenColumns{UnmappableError: src.Open, AskedAI: job.DispatchState != "not_sent", AIFailure: src.AIFailure}
-			return v, nil
-		}
-		if !includePreview {
+			v.Summary = &ImportSummary{State: ImportStateNeedsLook, Reason: openColumnsReason(v.Columns)}
 			return v, nil
 		}
 		o, err := s.open(ctx, job, nil)
 		if err != nil {
-			return nil, err
+			return unavailable(err)
 		}
 		preview := o.preview
-		v.Preview = preview
 		if preview.Statement == nil {
 			preview.Statement = v.Statement
 		} else {
 			v.Statement = preview.Statement
+		}
+		account, err := s.shownAccount(ctx, userID, *job.AccountID)
+		if err != nil {
+			return unavailable(err)
+		}
+		v.Summary = summaryForPreview(preview, account, s.accountCurrency(ctx, account))
+		if includePreview {
+			v.Preview = preview
 		}
 	}
 	return v, nil
@@ -300,9 +324,11 @@ func (s *TransactionService) shownJob(ctx context.Context, userID, jobID int64) 
 	return job, err
 }
 
-// ListActiveImportJobs returns what is being read and what waits for the owner.
-// It leaves the previews out: each one is worked out against the whole ledger,
-// and GetImportJob has the one that the owner opens.
+// ListActiveImportJobs returns what is being read and what waits for the owner,
+// with each one's summary state. The previews themselves are left out: each
+// summary is worked out against the whole ledger, and GetImportJob returns the
+// preview that the owner opens. A statement whose preview cannot be worked out
+// is still listed as Needs a look with the reason; the others are unaffected.
 func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, accountID int64) ([]ImportJobView, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable

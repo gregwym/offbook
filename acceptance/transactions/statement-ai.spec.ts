@@ -136,7 +136,7 @@ test('global statement extraction works across entries, upload limits, resume an
     await page.waitForTimeout(2_000)
     expect((await mockStats()).count).toBe(1)
     dialog = await openImport(page, 'transactions', accountID, accountName)
-    const resume = dialog.getByRole('button', { name: 'Resume preview' })
+    const resume = dialog.getByRole('button', { name: /synthetic-slow\.png · (Reading…|Ready)/ })
     await expect(resume).toBeVisible({ timeout: 10_000 })
     await resume.click()
     await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 90_000 })

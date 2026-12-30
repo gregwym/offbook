@@ -161,8 +161,8 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		return ledger.Equal(printed) || (liability && ledger.Neg().Equal(printed))
 	}
 
-	if net, ok := figure("net change", s.Net); ok && !same(m.Net, net) {
-		note(0, "The rows add up to %s, but the statement lists a net change of %s.", m.Net, net)
+	if net, ok := figure("net change", s.Net); ok && !same(m.Net, net) && !paymentsAddUpTo(ext.Loan, net.Abs()) {
+		note(0, "The rows add up to %s, but the statement lists a net change of %s: a difference of %s.", m.Net, net, m.Net.Sub(net))
 	}
 	var opening, closing decimal.Decimal
 	var haveOpening, haveClosing bool
@@ -178,10 +178,10 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		note(0, "The balance goes from %s to %s, a change of %s, but the rows add up to %s: a difference of %s.", opening, closing, change, m.Net, gap)
 	}
 	if debits, ok := figure("total money out", s.Debits); ok && !debits.Abs().Equal(m.Debits) {
-		note(0, "Money out adds up to %s, but the statement lists %s.", m.Debits, debits.Abs())
+		note(0, "Money out adds up to %s, but the statement lists %s: a difference of %s.", m.Debits, debits.Abs(), m.Debits.Sub(debits.Abs()))
 	}
-	if credits, ok := figure("total money in", s.Credits); ok && !credits.Abs().Equal(m.Credits) {
-		note(0, "Money in adds up to %s, but the statement lists %s.", m.Credits, credits.Abs())
+	if credits, ok := figure("total money in", s.Credits); ok && !credits.Abs().Equal(m.Credits) && !paymentsAddUpTo(ext.Loan, credits.Abs()) {
+		note(0, "Money in adds up to %s, but the statement lists %s: a difference of %s.", m.Credits, credits.Abs(), m.Credits.Sub(credits.Abs()))
 	}
 	if s.DebitCount > 0 {
 		checked = true
@@ -227,7 +227,7 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 			if liability && last.IsPositive() {
 				lead = last.Sub(moved)
 			}
-			note(row.Page, "Line %d prints a balance of %s, but the rows before it lead to %s.", row.Line, after, lead)
+			note(row.Page, "Line %d prints a balance of %s, but the rows before it lead to %s: a difference of %s.", row.Line, after, lead, after.Sub(lead))
 		}
 		last, moved, known = after, decimal.Zero, true
 	}
@@ -238,11 +238,28 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		if printed, ok := printedAmount(s.Closing); ok {
 			checked = true
 			if !same(*ext.ClosingBalance, printed) {
-				note(0, "The statement gives two closing balances: %s and %s.", *ext.ClosingBalance, printed)
+				note(0, "The statement gives two closing balances: %s and %s: a difference of %s.", *ext.ClosingBalance, printed, ext.ClosingBalance.Sub(printed))
 			}
 		}
 	}
 	return checked, notices
+}
+
+// paymentsAddUpTo reports whether the loan payments' whole totals add up to a
+// printed total. A loan's rows hold only the principal of its payments, while
+// the statement can print what was paid altogether.
+func paymentsAddUpTo(loan *LoanDetails, printed decimal.Decimal) bool {
+	if loan == nil || len(loan.Payments) == 0 {
+		return false
+	}
+	paid := decimal.Zero
+	for _, p := range loan.Payments {
+		if p.Total == nil {
+			return false
+		}
+		paid = paid.Add(*p.Total)
+	}
+	return paid.Equal(printed)
 }
 
 // RowsAddUp reports whether the statement's own figures prove that every line
@@ -261,7 +278,14 @@ func RowsAddUp(ext *Extraction) bool {
 		return false
 	}
 	s := ext.Statement.Summary
-	return s.Net != "" || s.Opening != "" && s.Closing != "" || s.Debits != "" && s.Credits != ""
+	// What was paid altogether on a loan is no difference above, but it says
+	// nothing about the principal rows: only a total of the rows proves them.
+	m := CashMovement(ext.Rows)
+	proves := func(printed string, rows decimal.Decimal) bool {
+		d, ok := printedAmount(printed)
+		return ok && d.Abs().Equal(rows.Abs())
+	}
+	return proves(s.Net, m.Net) || s.Opening != "" && s.Closing != "" || s.Debits != "" && proves(s.Credits, m.Credits)
 }
 
 func holdsSecurities(accountType string, positions []ParsedPosition) bool {

@@ -510,8 +510,8 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 			}
 		}
 		if !sum.Equal(*p.Total) {
-			note("loan_payment_mismatch", fmt.Sprintf("Payment on %s: the parts add up to %s but the printed total is %s. The printed figures are kept.",
-				p.Date.Format(time.DateOnly), sum.StringFixed(2), p.Total.StringFixed(2)))
+			note("loan_payment_mismatch", fmt.Sprintf("Payment on %s: the parts add up to %s but the printed total is %s: a difference of %s. The printed figures are kept.",
+				p.Date.Format(time.DateOnly), sum.StringFixed(2), p.Total.StringFixed(2), sum.Sub(*p.Total).StringFixed(2)))
 		}
 	}
 
@@ -552,8 +552,8 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 			amt.StringFixed(2), r.Date.Format(time.DateOnly)))
 	}
 	if !paymentPrincipal.Equal(positiveSum) {
-		note("loan_principal_mismatch", fmt.Sprintf("The payment list adds up to %s principal but the principal entries add up to %s. The printed figures are kept.",
-			paymentPrincipal.StringFixed(2), positiveSum.StringFixed(2)))
+		note("loan_principal_mismatch", fmt.Sprintf("The payment list adds up to %s principal but the principal entries add up to %s: a difference of %s. The printed figures are kept.",
+			paymentPrincipal.StringFixed(2), positiveSum.StringFixed(2), paymentPrincipal.Sub(positiveSum).StringFixed(2)))
 	}
 
 	// 3. Original amount as a balance report on the loan date, unless this is

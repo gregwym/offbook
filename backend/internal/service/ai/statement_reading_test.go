@@ -173,6 +173,36 @@ func TestReadStatement_RowsAreComparedWhenTheTotalsFit(t *testing.T) {
 	}
 }
 
+// The line of a loan payment prints its whole total; the principal stands in a
+// table of its own. A row is still reported when its day has no such payment.
+func TestReadStatement_LoanPrincipalIsFoundByThePaymentTotal(t *testing.T) {
+	doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{
+		{Number: 1, Text: "03/01 Payment Received $0.00 $3,100.00 $0.00\nPrincipal $500.00\nInterest $2,000.00\nEscrow $600.00"}}}}
+	for _, tc := range []struct{ name, day, total, code string }{
+		{"the payment's own line", "2030-03-01", "3100.00", "source_unverified"},
+		{"another total", "2030-03-01", "3200.00", "source_mismatch"},
+		{"another day", "2030-03-02", "3100.00", "source_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed := &documentExtraction{
+				Pages: []documentPage{{Page: 1, Rows: 1, Complete: true}},
+				Rows:  []extractedRow{{Date: tc.day, Amount: "500.00", Description: "Payment received, principal portion", Page: 1}},
+			}
+			if err := json.Unmarshal([]byte(`{"payments":[{"date":"`+tc.day+`","total":"`+tc.total+`","principal":"500.00","interest":"2000.00","escrow":"600.00"}]}`), &parsed.Loan); err != nil {
+				t.Fatal(err)
+			}
+			parsed.Statement.AccountType, parsed.Statement.PageCount = "loan", 1
+			ext, err := buildExtraction(parsed, "pdf", doc, "native_pdf")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ext.Statement.Issues) != 1 || ext.Statement.Issues[0].Code != tc.code {
+				t.Errorf("issues = %+v, want one %s", ext.Statement.Issues, tc.code)
+			}
+		})
+	}
+}
+
 func readAnswer(t *testing.T, answer string) *ingestion.Extraction {
 	t.Helper()
 	var parsed documentExtraction

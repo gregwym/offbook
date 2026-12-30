@@ -26,9 +26,12 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
   const opens = [result.closing_balance, ...(result.positions ?? [])].some((v) => v?.effect?.kind === 'opening_balance' && !isZero(v.effect.adjustment))
   const drifting = driftingAssets(result, currency)
   const unread = result.review_count ?? 0
+  // The source-check sentence is a hint once the printed totals prove the rows.
+  const proven = result.reconciled === true && result.totals_prove_rows === true
+  const issues = (result.statement?.issues ?? []).filter((issue) => !(proven && issue.code === 'source_unverified'))
   // A file that brings nothing but skipped rows, a failed statement check or an
   // open suggestion speaks for itself.
-  const settled = !(skipped > 0 && !result.new_count) && !result.statement?.issues?.length && !result.not_listed && !result.absent
+  const settled = !(skipped > 0 && !result.new_count) && !issues.length && !result.not_listed && !result.absent
   return (
     <section aria-label="Import result" className="space-y-2 rounded-lg border border-line p-3 text-sm text-body">
       <div className="flex flex-wrap gap-2 text-xs empty:hidden">

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { delay, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { account1, transaction1 } from '../test/fixtures'
@@ -267,7 +267,7 @@ it('shows what a holding cost and how far it has moved, only where the cost is k
   expect(screen.getByLabelText('Holding')).toHaveTextContent('Cost$80.00')
 })
 
-it('shows on every view how a statement is being read, until it can be reviewed', async () => {
+it('shows how statements are being read, then counts the ones ready, and opens the list', async () => {
   const portfolio = { ...account1, account_type: 'investment', positions: [{ asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100' }] }
   const job = { id: 5, account_id: 1, status: 'processing', phase: 'extracting', source: 'pdf', file_name: 'plan.pdf', dispatch_state: 'may_have_sent', rows_total: 0, statement: { processed_pages: 2, page_count: 6 }, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' }
   const preview = {
@@ -275,28 +275,25 @@ it('shows on every view how a statement is being read, until it can be reviewed'
     total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
     rows: [{ line: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
   }
-  // The list never answers a second time: a reading that ends must not wait for it.
   const longer = { ...job, id: 7, file_name: 'longer.csv', source: 'csv', statement: undefined }
   let current: Record<string, unknown> = job
-  let lists = 0
   server.use(
     http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })),
-    http.get('/api/v1/imports', async () => {
-      if (lists++) await delay('infinite')
-      return HttpResponse.json({ data: [], total: 0, active: [longer, job], failed: [] })
-    }),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [longer, current], failed: [] })),
     http.get('/api/v1/imports/5', () => HttpResponse.json({ data: current })),
     http.get('/api/v1/imports/7', () => HttpResponse.json({ data: longer })),
   )
   openAccount('/accounts/1/holdings/22')
-  expect(await screen.findByText('Reading “plan.pdf”…')).toBeVisible()
-  expect(screen.getByText('2 of 6 pages')).toBeVisible()
-  current = { ...job, status: 'extracted', phase: 'preview', preview }
-  expect(await screen.findByText('“plan.pdf” is ready to review', undefined, { timeout: 4000 })).toBeVisible()
-  expect(screen.getByText('Reading “longer.csv”…')).toBeVisible()
-  expect(lists).toBe(1)
-  fireEvent.click(screen.getByRole('button', { name: 'Review' }))
-  expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+  expect(await screen.findByText('2 statements to review')).toBeVisible()
+  expect(screen.getByText('2 reading')).toBeVisible()
+  current = { ...job, status: 'extracted', phase: 'preview', preview, summary: { state: 'ready', statement_date: '2026-05-31', period_start: '2026-05-01', period_end: '2026-05-31', new_count: 1, closing_balance: '95.50', currency: 'USD' } }
+  expect(await screen.findByText('1 Ready · 1 reading', undefined, { timeout: 4000 })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Review statements' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const plan = await dialog.findByRole('button', { name: 'plan.pdf · Ready' })
+  expect(dialog.getByRole('button', { name: 'longer.csv · Reading…' })).toBeVisible()
+  fireEvent.click(plan)
+  expect(await dialog.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
 })
 
 it('says why a statement failed until the owner dismisses it', async () => {
@@ -318,4 +315,18 @@ it('says why a statement failed until the owner dismisses it', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
   await waitFor(() => expect(screen.queryByRole('list', { name: 'Statement imports' })).toBeNull())
   expect(dismissed).toBe(1)
+})
+
+it('opens the list from the count when every statement failed', async () => {
+  const failed = (id: number, name: string) => ({ id, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: name, error_code: 'interrupted', error_message: 'The reading stopped.', dispatch_state: 'may_have_sent', rows_total: 0, attention: true, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' })
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: account1 })),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failed(6, 'may.pdf'), failed(7, 'june.pdf')] })),
+  )
+  openAccount('/accounts/1')
+  fireEvent.click(await screen.findByRole('button', { name: 'Review statements' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const list = await dialog.findByRole('region', { name: 'Pending statements' })
+  expect(list).toHaveTextContent('may.pdf')
+  expect(list).toHaveTextContent('june.pdf')
 })
