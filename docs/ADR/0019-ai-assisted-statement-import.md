@@ -135,6 +135,8 @@ Updated by #1240 (December 2026): a loan's incoming row is principal paid back, 
 
 Updated by #1242 (December 29, 2026): every loan principal row defaults to the category `plaid_category_map` gives the bank payment of the same loan kind (mortgage to Rent/Mortgage, car to Transportation, student to Education, other to Transfer), so the loan account and the bank payment add to the same category and the total is interest, escrow and fees. The owner's rule and earlier choice for the account's principal come first. Reports have no loan branch. See [ADR 0061](0061-loan-model.md).
 
+Updated by #1247 (December 29, 2026): the loan account books the whole payment received and, as negative rows, its interest, escrow and fees. The category above now cancels to zero, and each part counts in its own category. See [Payments on the ledger](0061-loan-model.md#payments-on-the-ledger-1247).
+
 ### 9. A long statement is read in parts (December 2026)
 
 One reply had to list every line of a statement, and it stopped at the output limit on a long one. A reasoning model also spends that limit on its thinking, so a statement could fail before the first line was complete. Nothing was saved, and the owner had no way around it.
