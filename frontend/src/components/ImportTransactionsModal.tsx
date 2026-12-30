@@ -54,6 +54,8 @@ type Props = {
   onImported: (result: ImportResult) => void
   // Called after an import is undone so the caller can refresh its list.
   onUndone?: () => void
+  // Called after a failure is dismissed so the caller can refresh its reminder.
+  onDismissed?: () => void
 }
 
 type History = ImportActivity & { accountID: string; loadFailed: boolean }
@@ -66,7 +68,7 @@ type Reading = { consent: boolean; allowDuplicate?: boolean }
 // imported, discarded or undone. AI reads a PDF or photo and helps with a CSV,
 // only after an explicit click. Notices about a preview inform the owner and never
 // disable Import.
-export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, showList = false, onClose, onImported, onUndone }: Props) {
+export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, showList = false, onClose, onImported, onUndone, onDismissed }: Props) {
   const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
   const [files, setFiles] = useState<File[]>(() => {
     const keptFile = keptOriginal(initialJob)
@@ -89,6 +91,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [duplicate, setDuplicate] = useState<{ prior: PriorImport | null; reading: Reading } | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [historyState, setHistoryState] = useState<History | null>(null)
+  const [dismissing, setDismissing] = useState<number | null>(null)
+  const [dismissFailed, setDismissFailed] = useState<number | null>(null)
   const [aiSettings, setAiSettings] = useState<GlobalAISettings | null>(null)
   const [aiSettingsLoading, setAiSettingsLoading] = useState(true)
   const [aiSettingsError, setAiSettingsError] = useState<string | null>(null)
@@ -188,6 +192,25 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     })
     refreshHistory()
     onUndone?.()
+  }
+
+  // dismissFailure answers a failed attempt: on success its row leaves the
+  // window at once, and the caller refreshes the account reminder; on failure
+  // the row stays with its reason and says so.
+  const dismissFailure = async (jobID: number) => {
+    if (dismissing != null) return
+    setDismissing(jobID)
+    setDismissFailed(null)
+    try {
+      await discardImportJob(jobID)
+      setHistoryState((h) => h && { ...h, failed: h.failed.filter((j) => j.id !== jobID) })
+      setManifest((prev) => prev?.filter((r) => r.job?.id !== jobID) ?? prev)
+      onDismissed?.()
+    } catch {
+      setDismissFailed(jobID)
+    } finally {
+      setDismissing(null)
+    }
   }
 
   // A changed column choice takes the preview away: it was read from others.
@@ -678,6 +701,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const working = busy !== false || pending
   const manifestRows = manifest ? sortManifestRows(manifest) : []
   const readyCount = manifestRows.filter((r) => manifestState(r) === 'ready').length
+  // A failure already listed in the open pending list is not listed again below.
+  const listedIDs = new Set(listOpen ? manifestRows.map((r) => r.job?.id).filter((id): id is number => id != null) : [])
   const requestClose = () => {
     if (uploading) return
     if (savingBatch && saveAbort.current) saveAbort.current.stop = true
@@ -771,7 +796,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
                 rows={manifestRows}
                 history={history?.entries ?? []}
                 busy={working || uploadingBatch || savingBatch}
+                dismissing={dismissing}
+                dismissFailed={dismissFailed}
                 onOpen={(row) => void openFromList(row)}
+                onDismiss={(row) => { if (row.job) void dismissFailure(row.job.id) }}
               />
             )}
           </>
@@ -957,12 +985,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           <div ref={historyRef}>
             <ImportHistoryList
               entries={history?.entries ?? null}
-              failed={history?.failed ?? []}
+              failed={(history?.failed ?? []).filter((j) => !listedIDs.has(j.id))}
               loadFailed={history?.loadFailed ?? false}
               currency={account?.currency}
               onUndone={handleUndone}
               onRefresh={refreshHistory}
               onResume={resumeJob}
+              onDismiss={(job) => void dismissFailure(job.id)}
+              dismissing={dismissing}
+              dismissFailed={dismissFailed}
               busy={working || !!outcome}
             />
           </div>
@@ -1094,9 +1125,9 @@ function visibleStatementIssues(preview: ImportResult) {
 }
 
 function serverManifestRows(activity: ImportActivity): ManifestRow[] {
-  // A failure only waits for the owner while attention is set: a dismissed,
-  // retried or expired one stays in the import history and never opens the list.
-  const jobs = [...activity.active, ...activity.failed.filter((job) => job.attention)]
+  // The server lists only failures that still need the owner; dismissed,
+  // retried and expired ones are not returned.
+  const jobs = [...activity.active, ...activity.failed]
   return jobs.map((job) => ({
     key: `job-${job.id}`,
     fileName: job.file_name || `${job.source.toUpperCase()} import`,

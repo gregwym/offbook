@@ -301,13 +301,12 @@ it('says why a statement failed until the owner dismisses it', async () => {
   let dismissed = 0
   server.use(
     http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: account1 })),
-    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [{ ...failed, attention: true }, { ...failed, id: 4, file_name: 'older.pdf' }] })),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failed] })),
     http.post('/api/v1/imports/6/discard', () => { dismissed++; return HttpResponse.json({ data: failed }) }),
   )
   openAccount('/accounts/1')
   const list = await screen.findByRole('list', { name: 'Statement imports' })
   expect(list).toHaveTextContent(/Could not read “plan.pdf”.*Nothing was posted to your ledger/)
-  expect(list).not.toHaveTextContent('older.pdf')
   fireEvent.click(within(list).getByRole('button', { name: 'Try again' }))
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByRole('alert')).toHaveTextContent(/Choose “plan.pdf” again.*Offbook restarted/)
@@ -317,8 +316,27 @@ it('says why a statement failed until the owner dismisses it', async () => {
   expect(dismissed).toBe(1)
 })
 
+it('removes the account reminder when the failure is dismissed in the import window', async () => {
+  const failed = { id: 6, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: 'plan.pdf', error_code: 'interrupted', error_message: 'Offbook restarted before this reading finished. Nothing was posted to your ledger.', dispatch_state: 'may_have_sent', rows_total: 0, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' }
+  let current = [failed]
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: account1 })),
+    http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: current })),
+    http.post('/api/v1/imports/6/discard', () => { current = []; return HttpResponse.json({ data: failed }) }),
+  )
+  openAccount('/accounts/1')
+  expect(await screen.findByRole('list', { name: 'Statement imports' })).toHaveTextContent('plan.pdf')
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const history = await dialog.findByRole('region', { name: 'Import history' })
+  const row = within(history).getByText('plan.pdf').closest('li')!
+  fireEvent.click(within(row).getByRole('button', { name: 'Dismiss' }))
+  await waitFor(() => expect(screen.queryByRole('list', { name: 'Statement imports' })).toBeNull())
+  expect(within(history).queryByText('plan.pdf')).toBeNull()
+})
+
 it('opens the list from the count when every statement failed', async () => {
-  const failed = (id: number, name: string) => ({ id, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: name, error_code: 'interrupted', error_message: 'The reading stopped.', dispatch_state: 'may_have_sent', rows_total: 0, attention: true, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' })
+  const failed = (id: number, name: string) => ({ id, account_id: 1, status: 'failed', phase: 'failed', source: 'pdf', file_name: name, error_code: 'interrupted', error_message: 'The reading stopped.', dispatch_state: 'may_have_sent', rows_total: 0, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z' })
   server.use(
     http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: account1 })),
     http.get('/api/v1/imports', () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failed(6, 'may.pdf'), failed(7, 'june.pdf')] })),

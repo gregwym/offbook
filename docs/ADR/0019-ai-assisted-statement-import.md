@@ -149,7 +149,7 @@ One reply had to list every line of a statement, and it stopped at the output li
 
 These numbers are ours. They only decide how the work is split, and none of them refuses a statement.
 
-**An import stays in sight.** The Import window shows upload, read and check from the click, and how many pages are read. Every view of the account shows a statement that is being read, a preview that waits, and a failure with its reason. A failure leaves the page when the owner dismisses it, tries the same file again, or after seven days. The last 20 failures stay in the import history. A reading that a restart interrupted is a failure like any other: it is never sent again without the owner.
+**An import stays in sight.** The Import window shows upload, read and check from the click, and how many pages are read. Every view of the account shows a statement that is being read, a preview that waits, and a failure with its reason. A failure leaves the page, the pending list and the Import window when the owner dismisses it, tries the same file again, or after seven days; its reading record stays in the database. `GET /imports` returns only failures that still need the owner, and each failure offers Dismiss next to Try again. A reading that a restart interrupted is a failure like any other: it is never sent again without the owner.
 
 See `internal/service/ai/statement_parts.go` with its tests, and `acceptance/transactions/import-progress.spec.ts`.
 

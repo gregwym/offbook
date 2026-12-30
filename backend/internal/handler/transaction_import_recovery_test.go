@@ -521,16 +521,15 @@ func TestStatementReading_StopsWhenTheAccountIsHidden(t *testing.T) {
 			}
 			hide(false)
 			failed, err := env.svc.ListFailedImports(t.Context(), env.userID, env.accountID)
-			if err != nil || len(failed) != 1 || !failed[0].Attention {
+			if err != nil || len(failed) != 1 || failed[0].ID != job.ID {
 				t.Errorf("failed imports = %+v, %v", failed, err)
 			}
 		})
 	}
 }
 
-// A failed reading stays in the account's import list with its reason, and
-// asks for attention until the owner dismisses it. The same file can be read
-// again.
+// A failed reading stays in the account's import list with its reason until
+// the owner dismisses it. The same file can be read again.
 func TestImportHistory_ListsFailures(t *testing.T) {
 	env := newStatementTestEnv(t)
 	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -543,10 +542,9 @@ func TestImportHistory_ListsFailures(t *testing.T) {
 	env.waitJobDone(t, jobID)
 
 	type failure struct {
-		ID        int64  `json:"id"`
-		Code      string `json:"error_code"`
-		Message   string `json:"error_message"`
-		Attention bool   `json:"attention"`
+		ID      int64  `json:"id"`
+		Code    string `json:"error_code"`
+		Message string `json:"error_message"`
 	}
 	list := func() []failure {
 		t.Helper()
@@ -561,23 +559,23 @@ func TestImportHistory_ListsFailures(t *testing.T) {
 		return body.Failed
 	}
 	got := list()
-	if len(got) != 1 || got[0].ID != jobID || got[0].Code != "incomplete" || got[0].Message == "" || !got[0].Attention {
-		t.Fatalf("failed = %+v, want job %d incomplete that asks for attention", got, jobID)
+	if len(got) != 1 || got[0].ID != jobID || got[0].Code != "incomplete" || got[0].Message == "" {
+		t.Fatalf("failed = %+v, want job %d incomplete", got, jobID)
 	}
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/imports/%d/discard", jobID), nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dismiss = %d %s", rec.Code, rec.Body)
 	}
-	if again := list(); len(again) != 1 || again[0].Code != "incomplete" || again[0].Attention {
-		t.Fatalf("failed after dismissal = %+v, want the reason without attention", again)
+	if again := list(); len(again) != 0 {
+		t.Fatalf("failed after dismissal = %+v, want none listed", again)
 	}
 	code, retryID, _ := env.postExtractJSON(t, "cut.png", syntheticPhoto("cut"), version)
 	if code != http.StatusAccepted || retryID == 0 || retryID == jobID {
 		t.Fatalf("same file again = %d job %d, want a new job after %d", code, retryID, jobID)
 	}
 	env.waitJobDone(t, retryID)
-	if again := list(); len(again) != 2 || again[0].ID != retryID || !again[0].Attention || again[1].Attention {
-		t.Fatalf("failed after the second reading = %+v, want only job %d to ask for attention", again, retryID)
+	if again := list(); len(again) != 1 || again[0].ID != retryID {
+		t.Fatalf("failed after the second reading = %+v, want only job %d listed", again, retryID)
 	}
 }

@@ -72,12 +72,20 @@ func TestIngestionJobRepo_FailuresAndProgress_Tenancy(t *testing.T) {
 		t.Cleanup(func() { g.Unscoped().Delete(&model.IngestionJob{}, job.ID) })
 		return job
 	}
-	first, _, _, last := add("failed", "timeout"), add("failed", "discarded"), add("failed", "superseded"), add("failed", "incomplete")
-	jobs, err := repo.ListFailedByAccount(ctx, userA, account.ID, 20)
-	if err != nil || len(jobs) != 2 || jobs[0].ID != last.ID || jobs[0].Retried || jobs[1].ID != first.ID || !jobs[1].Retried {
-		t.Fatalf("failed = %+v, err = %v", jobs, err)
+	_, _, _, last := add("failed", "timeout"), add("failed", "discarded"), add("failed", "superseded"), add("failed", "incomplete")
+	jobs, err := repo.ListFailedByAccount(ctx, userA, account.ID, time.Now().Add(-time.Hour), 20)
+	if err != nil || len(jobs) != 1 || jobs[0].ID != last.ID {
+		t.Fatalf("failed = %+v, err = %v, want only the latest failure", jobs, err)
 	}
-	if other, err := repo.ListFailedByAccount(ctx, userB, account.ID, 20); err != nil || len(other) != 0 {
+	dismissedAt := time.Now()
+	job := add("failed", "incomplete")
+	if err := g.Model(job).Update("discarded_at", dismissedAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := repo.ListFailedByAccount(ctx, userA, account.ID, time.Now().Add(-time.Hour), 20); err != nil || len(jobs) != 0 {
+		t.Fatalf("after dismissing = %+v, err = %v, want none listed", jobs, err)
+	}
+	if other, err := repo.ListFailedByAccount(ctx, userB, account.ID, time.Now().Add(-time.Hour), 20); err != nil || len(other) != 0 {
 		t.Errorf("another user sees %+v, err = %v", other, err)
 	}
 

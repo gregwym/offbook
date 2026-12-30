@@ -19,6 +19,9 @@ export function ImportHistoryList({
   onUndone,
   onRefresh,
   onResume,
+  onDismiss,
+  dismissing,
+  dismissFailed,
   busy,
 }: {
   entries: ImportHistoryEntry[] | null
@@ -28,6 +31,9 @@ export function ImportHistoryList({
   onUndone: (entry: ImportHistoryEntry) => void
   onRefresh: () => void
   onResume: (job: ImportJob) => void
+  onDismiss: (job: ImportJob) => void
+  dismissing: number | null
+  dismissFailed: number | null
   busy: boolean
 }) {
   // Inline two-step undo: one entry at a time is "confirming"; errors stay on
@@ -78,7 +84,13 @@ export function ImportHistoryList({
                   <span className="text-xs text-sub"><TimeAgo when={job.updated_at} /></span>
                 </div>
                 <p className="mt-0.5 text-xs text-sub">{jobFailureMessage(job)}</p>
-                <button type="button" disabled={busy} onClick={() => onResume(job)} className="btn btn-sm mt-1">Try again</button>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <button type="button" disabled={busy} onClick={() => onResume(job)} className="btn btn-sm">Try again</button>
+                  <button type="button" disabled={busy || dismissing != null} onClick={() => onDismiss(job)} className="btn btn-sm">
+                    {dismissing === job.id ? 'Dismissing…' : 'Dismiss'}
+                  </button>
+                </div>
+                {dismissFailed === job.id && <p role="alert" className="mt-1 text-xs text-loss">Couldn’t dismiss this. Try again.</p>}
               </li>
             ))}
           </ul>
