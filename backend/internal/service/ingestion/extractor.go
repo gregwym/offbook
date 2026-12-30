@@ -140,6 +140,10 @@ type LoanDetails struct {
 	EscrowBalance        *decimal.Decimal `json:"escrow_balance,omitempty"`
 	PaidInPeriod         *LoanPeriod      `json:"paid_in_period,omitempty"`
 	Payments             []LoanPayment    `json:"payments,omitempty"`
+	// UnsplitPeriod is the part of PaidInPeriod left for payments that have
+	// no breakdown of their own, worked out once when an import is prepared
+	// (#1247). It is not read from the document.
+	UnsplitPeriod *LoanPeriod `json:"-"`
 }
 
 // LoanPeriod is how all payments a statement period received were applied

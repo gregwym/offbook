@@ -532,6 +532,7 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 			tx.amount, tx.transaction_date AS date
 		FROM transactions tx
 		JOIN assets own ON own.id = tx.asset_id
+		JOIN accounts acct ON acct.id = tx.account_id AND acct.account_type <> 'loan'
 		`+chosenAssetJoin+`
 		CROSS JOIN (?) AS quote
 		WHERE tx.deleted_at IS NULL

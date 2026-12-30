@@ -121,7 +121,10 @@ type ReportTxnRow struct {
 	Categories         model.Tags
 	Refund             bool
 	PrincipalRepayment bool
-	Split              bool
+	// LoanPart is which part of a loan payment the row is (receipt, interest,
+	// escrow or fees) on a principal-paid detail page.
+	LoanPart string
+	Split    bool
 }
 
 // ReportMissingRow is one original currency of the lines left out of converted

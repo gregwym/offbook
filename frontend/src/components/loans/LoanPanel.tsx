@@ -168,7 +168,7 @@ function PaymentForm({ initial, onSave, onCancel, busy, error }: {
           <input inputMode="decimal" value={form.unapplied} onChange={set('unapplied')} className="input w-full" />
         </Field>
       </div>
-      <p className="text-xs text-sub">A principal amount is also added to the loan account as a principal payment, so the balance follows.</p>
+      <p className="text-xs text-sub">The payment is posted on the loan account as received, with its interest, escrow and fees split out; the rest reduces principal.</p>
       {error && <p role="alert" className="note note-error">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className="btn btn-primary" disabled={busy || !form.date}>{busy ? 'Saving…' : 'Save payment'}</button>
@@ -317,7 +317,7 @@ export function LoanPanel({ account, version }: { account: Account; version: num
   }
 
   async function removePayment(id: number) {
-    if (!window.confirm('Delete this payment? A principal entry it added is removed from the loan account too.')) return
+    if (!window.confirm('Delete this payment? The loan account entries it added are removed too.')) return
     setBusy(true)
     try {
       await deleteLoanPayment(account.id, id)

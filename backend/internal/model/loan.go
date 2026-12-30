@@ -31,6 +31,16 @@ func (a *LoanJobIDs) Scan(src any) error {
 	return nil
 }
 
+// Parts of a loan payment carried by ledger rows (#1247). The receipt is the
+// payment the lender received; interest, escrow and fees are what it was used
+// for. What is left is the principal.
+const (
+	LoanPartReceipt  = "receipt"
+	LoanPartInterest = "interest"
+	LoanPartEscrow   = "escrow"
+	LoanPartFees     = "fees"
+)
+
 // Where a row of loan terms came from. A corrected row is a statement's row
 // the owner changed: it still prints the terms in force now and their due day,
 // but its values are the owner's.
@@ -77,22 +87,21 @@ func (t LoanTerm) ByOwner() bool { return t.Source != LoanTermStatement }
 // LoanPayment is one payment a lender received and how it was applied. A part
 // the statement does not print is nil.
 type LoanPayment struct {
-	ID                     int64            `gorm:"primaryKey" json:"id"`
-	UserID                 int64            `gorm:"not null" json:"user_id"`
-	AccountID              int64            `gorm:"not null" json:"account_id"`
-	PaymentDate            time.Time        `gorm:"type:date;not null" json:"payment_date"`
-	Total                  *decimal.Decimal `gorm:"type:numeric(30,18)" json:"total,omitempty"`
-	Principal              *decimal.Decimal `gorm:"type:numeric(30,18)" json:"principal,omitempty"`
-	Interest               *decimal.Decimal `gorm:"type:numeric(30,18)" json:"interest,omitempty"`
-	Escrow                 *decimal.Decimal `gorm:"type:numeric(30,18)" json:"escrow,omitempty"`
-	Fees                   *decimal.Decimal `gorm:"type:numeric(30,18)" json:"fees,omitempty"`
-	Unapplied              *decimal.Decimal `gorm:"type:numeric(30,18)" json:"unapplied,omitempty"`
-	Source                 string           `gorm:"not null" json:"source"`
-	ImportJobID            *int64           `json:"import_job_id,omitempty"`
-	ImportJobIDs           LoanJobIDs       `gorm:"column:import_job_ids;type:bigint[];not null" json:"-"`
-	PrincipalTransactionID *int64           `json:"principal_transaction_id,omitempty"`
-	CreatedAt              time.Time        `json:"created_at"`
-	UpdatedAt              time.Time        `json:"updated_at"`
+	ID           int64            `gorm:"primaryKey" json:"id"`
+	UserID       int64            `gorm:"not null" json:"user_id"`
+	AccountID    int64            `gorm:"not null" json:"account_id"`
+	PaymentDate  time.Time        `gorm:"type:date;not null" json:"payment_date"`
+	Total        *decimal.Decimal `gorm:"type:numeric(30,18)" json:"total,omitempty"`
+	Principal    *decimal.Decimal `gorm:"type:numeric(30,18)" json:"principal,omitempty"`
+	Interest     *decimal.Decimal `gorm:"type:numeric(30,18)" json:"interest,omitempty"`
+	Escrow       *decimal.Decimal `gorm:"type:numeric(30,18)" json:"escrow,omitempty"`
+	Fees         *decimal.Decimal `gorm:"type:numeric(30,18)" json:"fees,omitempty"`
+	Unapplied    *decimal.Decimal `gorm:"type:numeric(30,18)" json:"unapplied,omitempty"`
+	Source       string           `gorm:"not null" json:"source"`
+	ImportJobID  *int64           `json:"import_job_id,omitempty"`
+	ImportJobIDs LoanJobIDs       `gorm:"column:import_job_ids;type:bigint[];not null" json:"-"`
+	CreatedAt    time.Time        `json:"created_at"`
+	UpdatedAt    time.Time        `json:"updated_at"`
 }
 
 func (LoanPayment) TableName() string { return "loan_payments" }

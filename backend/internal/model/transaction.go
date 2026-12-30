@@ -92,6 +92,16 @@ type Transaction struct {
 	// ImportJobID links a statement-imported row to the ingestion_jobs audit
 	// row that created it, so the import can be undone as a unit.
 	ImportJobID *int64 `json:"import_job_id,omitempty"`
+	// LoanPaymentID points a row of a loan payment's ledger group at the
+	// payment it belongs to, and LoanPaymentPart says which part it is
+	// (#1247). A row added to the loan's principal by the statement (capitalized
+	// interest or fees) may carry a part without a payment.
+	LoanPaymentID   *int64  `json:"loan_payment_id,omitempty"`
+	LoanPaymentPart *string `json:"loan_payment_part,omitempty"`
+	// LoanNet is the net amount of the payment's whole group, set on the
+	// receipt row when a loan account is read so import matching sees the
+	// principal the group represents. Never stored.
+	LoanNet decimal.NullDecimal `gorm:"-" json:"-"`
 	// DeletedBy (#696) records who soft-deleted the row: DeletedByUser,
 	// DeletedBySync, DeletedByImportUndo or DeletedByStatement. Nil on live rows.
 	// Internal only.

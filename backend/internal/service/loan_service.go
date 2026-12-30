@@ -68,17 +68,16 @@ type LoanTermData struct {
 
 // LoanPaymentData is one payment as the API and MCP speak it.
 type LoanPaymentData struct {
-	ID                     int64            `json:"id,omitempty"`
-	Date                   string           `json:"date"`
-	Total                  *decimal.Decimal `json:"total,omitempty"`
-	Principal              *decimal.Decimal `json:"principal,omitempty"`
-	Interest               *decimal.Decimal `json:"interest,omitempty"`
-	Escrow                 *decimal.Decimal `json:"escrow,omitempty"`
-	Fees                   *decimal.Decimal `json:"fees,omitempty"`
-	Unapplied              *decimal.Decimal `json:"unapplied,omitempty"`
-	Source                 string           `json:"source,omitempty"`
-	ImportJobID            *int64           `json:"import_job_id,omitempty"`
-	PrincipalTransactionID *int64           `json:"principal_transaction_id,omitempty"`
+	ID          int64            `json:"id,omitempty"`
+	Date        string           `json:"date"`
+	Total       *decimal.Decimal `json:"total,omitempty"`
+	Principal   *decimal.Decimal `json:"principal,omitempty"`
+	Interest    *decimal.Decimal `json:"interest,omitempty"`
+	Escrow      *decimal.Decimal `json:"escrow,omitempty"`
+	Fees        *decimal.Decimal `json:"fees,omitempty"`
+	Unapplied   *decimal.Decimal `json:"unapplied,omitempty"`
+	Source      string           `json:"source,omitempty"`
+	ImportJobID *int64           `json:"import_job_id,omitempty"`
 }
 
 type loanTermDayJSON struct {
@@ -127,7 +126,7 @@ func paymentData(p model.LoanPayment) LoanPaymentData {
 	return LoanPaymentData{
 		ID: p.ID, Date: dateValue(p.PaymentDate), Total: p.Total, Principal: p.Principal,
 		Interest: p.Interest, Escrow: p.Escrow, Fees: p.Fees, Unapplied: p.Unapplied,
-		Source: p.Source, ImportJobID: p.ImportJobID, PrincipalTransactionID: p.PrincipalTransactionID,
+		Source: p.Source, ImportJobID: p.ImportJobID,
 	}
 }
 
@@ -528,34 +527,6 @@ func validatePaymentInput(in LoanPaymentInput) (*model.LoanPayment, error) {
 	return p, nil
 }
 
-// manualPrincipalTransaction books the principal part of a hand-entered
-// payment as a ledger entry on the loan account and refreshes its balance.
-func (s *LoanService) manualPrincipalTransaction(ctx context.Context, tx *gorm.DB, a *model.Account, day time.Time, amount decimal.Decimal) (*model.Transaction, error) {
-	desc := "Principal payment"
-	t := &model.Transaction{
-		UserID: a.UserID, AccountID: a.ID, AssetID: a.PrimaryQuoteAssetID, Kind: model.KindFlow,
-		Amount: amount, TransactionDate: day, Source: "manual", Description: &desc,
-	}
-	filer, err := LoadFiler(ctx, tx, a.UserID, repository.ShownAccounts(a.UserID))
-	if err != nil {
-		return nil, err
-	}
-	owner := ownerLoanPrincipalCategory(ctx, tx, a.UserID, a.ID)
-	bank := loanBankCategory(a, nil)
-	if bank.Detailed == "LOAN_PAYMENTS_OTHER_PAYMENT" && accountTermsHaveEscrow(ctx, tx, a.UserID, a.ID) {
-		bank = repository.BankCategory{Primary: "LOAN_PAYMENTS", Detailed: "LOAN_PAYMENTS_MORTGAGE_PAYMENT", Confidence: "HIGH"}
-	}
-	prior := priorLoanDefaultCategory(ctx, tx, a.UserID, a.ID)
-	fileLoanPrincipal(filer, t, bank, owner, prior)
-	if err := tx.WithContext(ctx).Create(t).Error; err != nil {
-		return nil, err
-	}
-	if err := RefreshBalance(ctx, tx, a.UserID, a.ID, a.PrimaryQuoteAssetID); err != nil {
-		return nil, err
-	}
-	return t, nil
-}
-
 // CreatePayment adds a manual payment row. Its principal also becomes a
 // principal entry on the loan account. A payment already recorded for the same
 // day and amounts is returned instead of being added twice.
@@ -581,14 +552,13 @@ func (s *LoanService) CreatePayment(ctx context.Context, userID, accountID int64
 				return nil
 			}
 		}
-		if p.Principal != nil && p.Principal.IsPositive() {
-			entry, err := s.manualPrincipalTransaction(ctx, tx, a, p.PaymentDate, *p.Principal)
-			if err != nil {
-				return err
-			}
-			p.PrincipalTransactionID = &entry.ID
-		}
 		if err := tx.Create(p).Error; err != nil {
+			return err
+		}
+		if _, _, err := syncLoanPaymentGroup(ctx, tx, a, p, loanLedgerSync{EntrySource: "manual"}); err != nil {
+			return err
+		}
+		if err := RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID); err != nil {
 			return err
 		}
 		out = paymentData(*p)
@@ -619,44 +589,19 @@ func (s *LoanService) UpdatePayment(ctx context.Context, userID, id int64, in Lo
 	if err != nil {
 		return nil, err
 	}
-	wasManual := existing.Source == "manual"
 	var out LoanPaymentData
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		hasPrincipal := p.Principal != nil && p.Principal.IsPositive()
-		var linked *model.Transaction
-		if existing.PrincipalTransactionID != nil {
-			var t model.Transaction
-			if err := tx.Unscoped().Where("id = ? AND user_id = ?", *existing.PrincipalTransactionID, userID).First(&t).Error; err == nil {
-				linked = &t
-			}
+		group, err := loanGroupOf(ctx, tx, existing)
+		if err != nil {
+			return err
 		}
-		if linked != nil && !linked.DeletedAt.Valid {
-			if hasPrincipal {
-				if err := tx.Model(&model.Transaction{}).Where("id = ?", linked.ID).Updates(map[string]any{
-					"amount": *p.Principal, "transaction_date": p.PaymentDate,
-				}).Error; err != nil {
-					return err
-				}
-				if err := RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID); err != nil {
-					return err
-				}
-			} else if wasManual || linked.Source == "manual" {
-				if err := tx.Model(&model.Transaction{}).Where("id = ?", linked.ID).Updates(map[string]any{
-					"deleted_at": time.Now().UTC(), "deleted_by": model.DeletedByUser,
-				}).Error; err != nil {
-					return err
-				}
-				if err := RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID); err != nil {
-					return err
-				}
-				existing.PrincipalTransactionID = nil
-			}
-		} else if hasPrincipal && (wasManual || linked == nil) {
-			entry, err := s.manualPrincipalTransaction(ctx, tx, a, p.PaymentDate, *p.Principal)
-			if err != nil {
-				return err
-			}
-			existing.PrincipalTransactionID = &entry.ID
+		share, err := takeLoanShare(tx, group, existing.ID)
+		if err != nil {
+			return err
+		}
+		opts := loanLedgerSync{EntrySource: "manual", ManualOwned: true}
+		if !modelPaymentHasBreakdown(existing) && !modelPaymentHasBreakdown(*p) {
+			opts.Period = share // still unsplit: what the period says of it stands
 		}
 		existing.PaymentDate = p.PaymentDate
 		existing.Total, existing.Principal, existing.Interest = p.Total, p.Principal, p.Interest
@@ -665,6 +610,12 @@ func (s *LoanService) UpdatePayment(ctx context.Context, userID, id int64, in Lo
 		existing.ImportJobID = nil
 		existing.ImportJobIDs = model.LoanJobIDs{}
 		if err := tx.Save(&existing).Error; err != nil {
+			return err
+		}
+		if _, _, err := syncLoanPaymentGroup(ctx, tx, a, &existing, opts); err != nil {
+			return err
+		}
+		if err := RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID); err != nil {
 			return err
 		}
 		out = paymentData(existing)
@@ -692,21 +643,20 @@ func (s *LoanService) DeletePayment(ctx context.Context, userID, id int64) error
 		return err
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if existing.PrincipalTransactionID != nil {
-			var t model.Transaction
-			if err := tx.Where("id = ? AND user_id = ? AND deleted_at IS NULL", *existing.PrincipalTransactionID, userID).First(&t).Error; err == nil &&
-				(existing.Source == "manual" || t.Source == "manual") {
-				if err := tx.Model(&model.Transaction{}).Where("id = ?", t.ID).Updates(map[string]any{
-					"deleted_at": time.Now().UTC(), "deleted_by": model.DeletedByUser,
-				}).Error; err != nil {
-					return err
-				}
-				if err := RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID); err != nil {
-					return err
-				}
-			}
+		group, err := loanGroupOf(ctx, tx, existing)
+		if err != nil {
+			return err
 		}
-		return tx.Delete(&model.LoanPayment{}, existing.ID).Error
+		if _, err := takeLoanShare(tx, group, existing.ID); err != nil {
+			return err
+		}
+		if _, err := deleteLoanGroupTransactions(tx, userID, a.ID, existing.ID, model.DeletedByUser); err != nil {
+			return err
+		}
+		if err := tx.Delete(&model.LoanPayment{}, existing.ID).Error; err != nil {
+			return err
+		}
+		return RefreshBalance(ctx, tx, userID, a.ID, a.PrimaryQuoteAssetID)
 	})
 }
 

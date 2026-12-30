@@ -42,9 +42,12 @@ export function ReportSummaryView({ scope, report, tab, options, catalog, viewKe
   const sharedNoFlows = scope === SCOPE_HOUSEHOLD && !sharedEmpty && report.flows_from == null
   // Empty states follow the current tab: a summary with only the other
   // direction's flows has no rows for this tab and is reported as no match.
-  const noRows = tab === 'cash-flow'
+  // A range whose spending nets to zero but has loan payments still shows the
+  // totals card, because Principal paid sits beside the spending total (#1247).
+  const hasPrincipal = tab !== 'income' && report.principal_paid != null
+  const noRows = (tab === 'cash-flow'
     ? report.groups.length === 0
-    : breakdownGroups(report, tab, options, catalog).rows.length === 0
+    : breakdownGroups(report, tab, options, catalog).rows.length === 0) && !hasPrincipal
   const noPriced = personal && noRows && relevantMissing.length > 0
   const noMatching = noRows && relevantMissing.length === 0 && !sharedEmpty && !sharedNoFlows
 

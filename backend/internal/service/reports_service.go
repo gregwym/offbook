@@ -23,9 +23,10 @@ const (
 
 // Directions a report detail reads: money in, money out or their net.
 const (
-	ReportIncome   = repository.ReportIncome
-	ReportSpending = repository.ReportSpending
-	ReportNet      = repository.ReportNet
+	ReportIncome    = repository.ReportIncome
+	ReportSpending  = repository.ReportSpending
+	ReportNet       = repository.ReportNet
+	ReportPrincipal = "principal"
 )
 
 // ErrSharedReportDetail refuses personal transaction detail on a household
@@ -131,12 +132,18 @@ type ReportSummary struct {
 	// transactions, so a balance-only household has neither. Unlike Insights,
 	// HistoryFrom leaves hidden rows out and FlowsFrom follows the summary's
 	// line rules: transfer-only, hidden, non-flow and zero rows do not start it.
-	HistoryFrom *string             `json:"history_from"`
-	FlowsFrom   *string             `json:"flows_from"`
-	Count       int64               `json:"count,omitempty"`
-	Groups      []ReportGroup       `json:"groups"`
-	Trend       []ReportTrendBucket `json:"trend"`
-	Missing     []ReportMissing     `json:"missing,omitempty"`
+	HistoryFrom *string `json:"history_from"`
+	FlowsFrom   *string `json:"flows_from"`
+	// PrincipalPaid is the net of the rows of loan payment groups in the
+	// range: what is left of each payment after interest, escrow and fees,
+	// which is the principal paid. It is absent when the range has no loan
+	// payment row. It is not part of Spending.
+	PrincipalPaid         *string             `json:"principal_paid,omitempty"`
+	PrincipalPaidComplete *bool               `json:"principal_paid_complete,omitempty"`
+	Count                 int64               `json:"count,omitempty"`
+	Groups                []ReportGroup       `json:"groups"`
+	Trend                 []ReportTrendBucket `json:"trend"`
+	Missing               []ReportMissing     `json:"missing,omitempty"`
 }
 
 // ReportsSummary computes the Reports aggregate of a book. It reads the same
@@ -292,6 +299,19 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		return nil, err
 	}
 	out.HistoryFrom, out.FlowsFrom = dateOrNil(history), dateOrNil(flows)
+	var principalAccountIDs []int64
+	if !book.Shared {
+		principalAccountIDs = q.Filter.AccountIDs
+	}
+	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, principalAccountIDs)
+	if err != nil {
+		return nil, err
+	}
+	if principal.Present {
+		amount := principal.Amount.String()
+		complete := principal.Complete
+		out.PrincipalPaid, out.PrincipalPaidComplete = &amount, &complete
+	}
 	if !book.Shared {
 		out.Count, err = s.repo.ReportCount(ctx, book, from, to, filter)
 		if err != nil {
@@ -309,6 +329,11 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 	sort.Strings(groupOrder)
 	for _, key := range groupOrder {
 		g := groups[key]
+		// A group that nets to zero in both directions (a loan payment and
+		// its receipt, for example) takes no place in the ranking (#1247).
+		if g.income.IsZero() && g.spending.IsZero() && g.incomeComplete && g.spendingOk {
+			continue
+		}
 		row := ReportGroup{
 			Key: g.group.Key, ID: g.group.ID, Name: g.group.Name, Color: g.group.Color,
 			Income: g.income.String(), Spending: g.spending.String(),
@@ -455,6 +480,7 @@ type ReportTransaction struct {
 	Categories         []string `json:"categories"`
 	Refund             bool     `json:"refund"`
 	PrincipalRepayment bool     `json:"principal_repayment,omitempty"`
+	LoanPart           string   `json:"loan_part,omitempty"`
 	Split              bool     `json:"split"`
 }
 
@@ -485,9 +511,9 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	}
 	direction := strings.TrimSpace(q.Direction)
 	switch direction {
-	case ReportIncome, ReportSpending, ReportNet:
+	case ReportIncome, ReportSpending, ReportNet, ReportPrincipal:
 	default:
-		return nil, NewInputError("direction must be income, spending or net")
+		return nil, NewInputError("direction must be income, spending, net or principal")
 	}
 	groupBy := strings.TrimSpace(q.GroupBy)
 	if groupBy == "" {
@@ -508,18 +534,46 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	if !from.Before(to) {
 		return nil, NewInputError("from must be before to")
 	}
-	// GroupKey is not trimmed: a legacy merchant name may end with a space,
-	// and its summary group key must select that exact merchant.
-	selection, err := parseReportSelection(groupBy, q.GroupKey)
-	if err != nil {
-		return nil, err
-	}
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 50
 	}
 	if limit > 200 {
 		limit = 200
+	}
+	if direction == ReportPrincipal {
+		var accountIDs []int64
+		if !book.Shared {
+			accountIDs = q.Filter.AccountIDs
+		}
+		currency, err := s.repo.Currency(ctx, book)
+		if err != nil {
+			return nil, err
+		}
+		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, book, from, to, accountIDs, limit, q.Offset)
+		if err != nil {
+			return nil, err
+		}
+		out := &ReportDetails{
+			From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Direction: direction, GroupBy: groupBy,
+			Currency: currency.Symbol, Data: make([]ReportTransaction, 0, len(rows)), Total: total,
+			Limit: limit, Offset: q.Offset, AmountTotal: amount.String(),
+		}
+		for _, row := range rows {
+			out.Data = append(out.Data, ReportTransaction{
+				TransactionID: row.TransactionID, Date: row.Date.Format(time.DateOnly), Merchant: row.Merchant,
+				AccountID: row.AccountID, AccountName: row.AccountName, Amount: row.Amount.String(),
+				Categories: []string(row.Categories), Refund: row.Refund, PrincipalRepayment: row.PrincipalRepayment,
+				LoanPart: row.LoanPart, Split: row.Split,
+			})
+		}
+		return out, nil
+	}
+	// GroupKey is not trimmed: a legacy merchant name may end with a space,
+	// and its summary group key must select that exact merchant.
+	selection, err := parseReportSelection(groupBy, q.GroupKey)
+	if err != nil {
+		return nil, err
 	}
 	currency, err := s.repo.Currency(ctx, book)
 	if err != nil {

@@ -18,7 +18,7 @@ function facts(report: Partial<PeriodReport>, book: Partial<InsightsData> = {}, 
   return notable(data(book), {
     period, loading: false, retry: () => {},
     report: {
-      period, net_worth: null, merchants: null, budgets: [],
+      period, net_worth: null, merchants: null, principal: null, budgets: [],
       flow: [{ from: period.from, to: period.to, ...flow('700') }],
       categories: [spent(1, 'Dining', '200'), spent(2, 'Travel', '500')],
       before: { flow: flow('700'), categories: [spent(1, 'Dining', '200'), spent(2, 'Travel', '500')] },
