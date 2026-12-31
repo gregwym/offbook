@@ -557,7 +557,7 @@ func TestImportListSummaryMatchesEachOpenAndIsolatesBadPreview(t *testing.T) {
 	}
 }
 
-func medianDuration(d []time.Duration) time.Duration {
+func importListMedianDuration(d []time.Duration) time.Duration {
 	cp := slices.Clone(d)
 	slices.Sort(cp)
 	return cp[len(cp)/2]
@@ -588,7 +588,7 @@ func TestImportListMedianPerformanceAgainstSingleOpen(t *testing.T) {
 		}
 		openDur = append(openDur, time.Since(start))
 	}
-	listMed, openMed := medianDuration(listDur), medianDuration(openDur)
+	listMed, openMed := importListMedianDuration(listDur), importListMedianDuration(openDur)
 	t.Logf("list20 median=%v samples=%v; open1 median=%v samples=%v; ratio=%.2f", listMed, listDur, openMed, openDur, float64(listMed)/float64(openMed))
 	if listMed > 2*openMed {
 		t.Fatalf("20 waiting files list median %v is more than 2x one open %v", listMed, openMed)
