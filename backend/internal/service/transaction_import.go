@@ -153,7 +153,7 @@ type ImportResult struct {
 	// owner.
 	AIFailed  string `json:"ai_failed,omitempty"`
 	AIFailure string `json:"ai_failure,omitempty"`
-	// NotListed are the entries a card statement does not list.
+	// NotListed are the entries a card or deposit statement does not list.
 	NotListed *StatementReview `json:"not_listed,omitempty"`
 	// Balance is what the import does to the balance of a cash account.
 	Balance *BalanceChange `json:"balance,omitempty"`
@@ -520,7 +520,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for _, id := range opt.Matches {
 		chosen[id] = id > 0
 	}
-	period := cardPeriod(a, ext)
+	period := statementPeriod(a, ext)
 	if !settled || jobID == nil && commit {
 		period = nil // no receipt would keep the decision
 	}
