@@ -89,32 +89,18 @@ type openingPiece struct {
 	Amount decimal.Decimal
 }
 
-func piecesSQL(pieces []openingPiece) string {
-	if len(pieces) == 0 {
-		return `SELECT NULL::bigint AS id, NULL::date AS counts_from, NULL::numeric AS amount WHERE FALSE`
-	}
-	rows := make([]string, len(pieces))
-	for i, p := range pieces {
-		rows[i] = fmt.Sprintf("(%d, DATE '%s', '%s'::numeric)", p.ID, p.Day.UTC().Format(time.DateOnly), p.Amount.String())
-	}
-	return `SELECT * FROM (VALUES ` + strings.Join(rows, ",") + `) AS piece(id, counts_from, amount)`
-}
-
 // ledgerDays returns the join that puts `began` beside transaction `t`, with
 // every opening adjusted by the one rule: openingDaysSQL for dates, and the
 // split cash openings of rule A for dates and amounts.
 func ledgerDays(ctx context.Context, db *gorm.DB, sets ...AccountSet) (string, error) {
-	pieces, excluded, err := ruleAPieces(ctx, db, sets...)
+	if cache := ledgerDaysCacheFrom(ctx); cache != nil {
+		return cache.join(ctx, db, sets)
+	}
+	rows, err := computeLedgerDays(ctx, db, sets)
 	if err != nil {
 		return "", err
 	}
-	return `LEFT JOIN (
- SELECT id, counts_from, NULL::numeric AS amount FROM (` + openingDaysSQL(excluded) + `) opening_days
- UNION ALL
- SELECT id, counts_from, NULL::numeric AS amount FROM (` + splitDaysSQL + `) split_days
- UNION ALL
- ` + piecesSQL(pieces) + `
-) began ON began.id = t.id`, nil
+	return ledgerDaysJoin(rows), nil
 }
 
 // accountSetUsers finds the users an account set names, so rule A matches
@@ -200,6 +186,7 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 	}
 	usedTransfers := map[int64]bool{}
 	usedBuys := map[int64]bool{}
+	transfersByKey := map[transferKey][]unmatchedTransfer{}
 	var pieces []openingPiece
 	var excluded []int64
 	for _, c := range candidates {
@@ -294,39 +281,29 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 				buys = append(buys, buy{row.ID, amount.Neg(), row.Day})
 			}
 		}
+		transferKey := transferKey{userID: c.UserID, assetID: c.AssetID}
+		unmatched, ok := transfersByKey[transferKey]
+		if !ok {
+			var err error
+			if unmatched, err = loadUnmatchedTransfers(ctx, db, c.UserID, c.AssetID); err != nil {
+				return nil, nil, err
+			}
+			transfersByKey[transferKey] = unmatched
+		}
 		var transfers []struct {
 			ID     int64
 			Amount decimal.Decimal
 			Day    time.Time
 		}
-		var transferRows []struct {
-			ID     int64
-			Amount string
-			Day    time.Time
-		}
-		if err := db.WithContext(ctx).Raw(`
-			SELECT t.id, t.amount::text AS amount, t.transaction_date AS day
-			FROM transactions t
-			JOIN accounts ta ON ta.id=t.account_id AND ta.user_id=? AND ta.is_active AND ta.deleted_at IS NULL
-			WHERE t.account_id <> ? AND t.asset_id = ? AND t.deleted_at IS NULL AND t.hidden_at IS NULL
-			  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND txn_in_transfer_category(t.category_id)
-			  AND `+noMatchingTransferSQL("t")+`
-			ORDER BY t.transaction_date, t.id
-		`, c.UserID, c.AccountID, c.AssetID, unmatchedTransferWindowDays).Scan(&transferRows).Error; err != nil {
-			return nil, nil, err
-		}
-		for _, row := range transferRows {
-			amount, err := decimal.NewFromString(row.Amount)
-			if err != nil {
-				return nil, nil, err
+		for _, row := range unmatched {
+			if row.AccountID == c.AccountID || usedTransfers[row.ID] {
+				continue
 			}
-			if !usedTransfers[row.ID] {
-				transfers = append(transfers, struct {
-					ID     int64
-					Amount decimal.Decimal
-					Day    time.Time
-				}{row.ID, amount.Neg(), row.Day})
-			}
+			transfers = append(transfers, struct {
+				ID     int64
+				Amount decimal.Decimal
+				Day    time.Time
+			}{row.ID, row.Amount, row.Day})
 		}
 		type match struct {
 			BuyID, TransferID int64
@@ -453,6 +430,97 @@ func ruleAPieces(ctx context.Context, db *gorm.DB, sets ...AccountSet) ([]openin
 		}
 	}
 	return pieces, excluded, nil
+}
+
+type transferKey struct {
+	userID, assetID int64
+}
+
+type unmatchedTransfer struct {
+	ID        int64
+	AccountID int64
+	Amount    decimal.Decimal // positive
+	Day       time.Time
+}
+
+// loadUnmatchedTransfers returns the negative transfer rows of a person's
+// shown accounts that have no opposite, unpaired row in another shown account
+// within unmatchedTransferWindowDays. It reads the candidate rows and their
+// possible opposites once instead of checking every candidate against the
+// whole ledger in a correlated subquery.
+func loadUnmatchedTransfers(ctx context.Context, db *gorm.DB, userID, assetID int64) ([]unmatchedTransfer, error) {
+	var negatives []struct {
+		ID        int64
+		AccountID int64
+		Amount    string
+		Day       time.Time
+	}
+	err := db.WithContext(ctx).Raw(`
+		SELECT t.id, t.account_id, t.amount::text AS amount, t.transaction_date AS day
+		FROM transactions t
+		JOIN accounts ta ON ta.id=t.account_id AND ta.user_id=? AND ta.is_active AND ta.deleted_at IS NULL
+		WHERE t.asset_id = ? AND t.deleted_at IS NULL AND t.hidden_at IS NULL
+		  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND txn_in_transfer_category(t.category_id)
+		ORDER BY t.transaction_date, t.id
+	`, userID, assetID).Scan(&negatives).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(negatives) == 0 {
+		return nil, nil
+	}
+	var positives []struct {
+		AccountID int64
+		Amount    string
+		Day       time.Time
+	}
+	err = db.WithContext(ctx).Raw(`
+		SELECT account_id, amount::text AS amount, transaction_date AS day
+		FROM transactions
+		WHERE user_id = ? AND asset_id = ? AND amount > 0
+		  AND transfer_pair_id IS NULL AND deleted_at IS NULL AND `+Shown("account_id")+`
+	`, userID, assetID).Scan(&positives).Error
+	if err != nil {
+		return nil, err
+	}
+	type opposite struct {
+		accountID int64
+		day       time.Time
+	}
+	byAmount := map[string][]opposite{}
+	for _, row := range positives {
+		amount, err := decimal.NewFromString(row.Amount)
+		if err != nil {
+			return nil, err
+		}
+		key := amount.String()
+		byAmount[key] = append(byAmount[key], opposite{row.AccountID, row.Day})
+	}
+	out := make([]unmatchedTransfer, 0, len(negatives))
+	for _, row := range negatives {
+		amount, err := decimal.NewFromString(row.Amount)
+		if err != nil {
+			return nil, err
+		}
+		matched := false
+		for _, other := range byAmount[amount.Neg().String()] {
+			if other.accountID == row.AccountID {
+				continue
+			}
+			diff := int(row.Day.Sub(other.day).Hours() / 24)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= unmatchedTransferWindowDays {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			out = append(out, unmatchedTransfer{ID: row.ID, AccountID: row.AccountID, Amount: amount.Neg(), Day: row.Day})
+		}
+	}
+	return out, nil
 }
 
 // Opening is what an account already held of one asset on the first day the

@@ -165,6 +165,7 @@ func (s *DashboardService) SetClock(fn func() time.Time) {
 // non-cash rows out of the transaction count for limited keys without
 // Investments.
 func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, period string, onlyCash ...bool) (*DashboardSummary, error) {
+	ctx = repository.WithLedgerDays(ctx)
 	from, to, err := resolvePeriod(period, s.now())
 	if err != nil {
 		return nil, err
@@ -394,6 +395,7 @@ func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, s
 // Each point values what the ledger held on that day at that day's prices
 // (#282), so today's agrees with the headline.
 func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, span Span) ([]NetWorthPoint, error) {
+	ctx = repository.WithLedgerDays(ctx)
 	now := s.now()
 	tomorrow := utcDay(now).AddDate(0, 0, 1)
 	steps, err := span.steps()

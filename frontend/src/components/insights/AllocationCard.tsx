@@ -14,7 +14,7 @@ import type { PeriodView } from './view'
 
 export function AllocationCard({ data, onOpen }: { data: InsightsData; onOpen: () => void }) {
   return (
-    <section aria-label="Asset allocation" className="card card-pad">
+    <section aria-label="Asset allocation" className="card card-pad min-w-0">
       <CardHeader title="Asset allocation" detail={data.allocation.length > 0 ? { label: 'Asset allocation details', onOpen } : undefined} />
       <Allocation data={data} />
     </section>

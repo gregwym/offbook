@@ -27,7 +27,7 @@ export function Summary({ data, view, onCompare, onUpcoming }: {
   const facts = notable(data, view, todayISO())
   if (facts.length === 0) return null
   return (
-    <section aria-label="What stands out" className={`card ${whileLoading(view)}`}>
+    <section aria-label="What stands out" className={`card min-w-0 ${whileLoading(view)}`}>
       <ul className="py-0.5 md:flex md:py-0">
         {/* A phone keeps room for net worth and cash flow on its first screen. */}
         {facts.map((fact) => (
