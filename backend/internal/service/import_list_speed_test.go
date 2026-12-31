@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -577,11 +578,13 @@ func TestImportListMedianPerformanceAgainstSingleOpen(t *testing.T) {
 	}
 	var listDur, openDur []time.Duration
 	for i := 0; i < 5; i++ {
+		runtime.GC()
 		start := time.Now()
 		if _, err := svc.ListActiveImportJobs(ctx, uid, acct); err != nil {
 			t.Fatal(err)
 		}
 		listDur = append(listDur, time.Since(start))
+		runtime.GC()
 		start = time.Now()
 		if _, err := svc.GetImportJob(ctx, uid, openID); err != nil {
 			t.Fatal(err)
