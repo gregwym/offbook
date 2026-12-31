@@ -261,9 +261,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	return ext, nil
 }
 
-// readLoan parses printed loan terms and payment breakdowns. Nothing is worked
-// out here: a value that is absent or unreadable stays nil and is mentioned in
-// the preview notes.
+// readLoan parses printed loan terms and payment breakdowns. The model copies
+// printed figures; the only arithmetic here adds separately printed parts
+// (next principal and interest, escrow and PMI). A value that is absent or
+// unreadable stays nil and is mentioned in the preview notes.
 func readLoan(raw *documentLoan) (*ingestion.LoanDetails, []string) {
 	if raw == nil {
 		return nil, nil
@@ -306,11 +307,34 @@ func readLoan(raw *documentLoan) (*ingestion.LoanDetails, []string) {
 		}
 		return &d
 	}
+	sum := func(parts ...*decimal.Decimal) *decimal.Decimal {
+		total := decimal.Zero
+		seen := false
+		for _, part := range parts {
+			if part == nil {
+				continue
+			}
+			total = total.Add(*part)
+			seen = true
+		}
+		if !seen {
+			return nil
+		}
+		return &total
+	}
 	out.EffectiveOn = date("payment due date", raw.EffectiveOn)
 	out.Rate = amount("interest rate", raw.Rate)
 	out.RateChangesOn = date("rate change date", raw.RateChangesOn)
-	out.PrincipalAndInterest = amount("monthly principal and interest", raw.PrincipalAndInterest)
-	out.Escrow = amount("escrow", raw.Escrow)
+	printedPI := amount("monthly principal and interest", raw.PrincipalAndInterest)
+	nextPrincipal := amount("next payment principal", raw.NextPrincipal)
+	nextInterest := amount("next payment interest", raw.NextInterest)
+	if strings.TrimSpace(raw.PrincipalAndInterest) != "" {
+		// A printed combined figure wins even when the parts are also printed.
+		out.PrincipalAndInterest = printedPI
+	} else if nextPrincipal != nil && nextInterest != nil {
+		out.PrincipalAndInterest = sum(nextPrincipal, nextInterest)
+	}
+	out.Escrow = sum(amount("escrow", raw.Escrow), amount("mortgage insurance", raw.PMI))
 	out.MaturesOn = date("maturity date", raw.MaturesOn)
 	out.InterestOnlyUntil = date("interest-only end date", raw.InterestOnlyUntil)
 	out.OpenedOn = date("loan date", raw.OpenedOn)
@@ -324,8 +348,9 @@ func readLoan(raw *documentLoan) (*ingestion.LoanDetails, []string) {
 		}
 		out.Payments = append(out.Payments, ingestion.LoanPayment{
 			Date: *day, Total: amount("payment total", p.Total), Principal: amount("payment principal", p.Principal),
-			Interest: amount("payment interest", p.Interest), Escrow: amount("payment escrow", p.Escrow),
-			Fees: amount("payment fees", p.Fees), Unapplied: amount("payment unapplied", p.Unapplied),
+			Interest: amount("payment interest", p.Interest),
+			Escrow:   sum(amount("payment escrow", p.Escrow), amount("payment mortgage insurance", p.PMI)),
+			Fees:     amount("payment fees", p.Fees), Unapplied: amount("payment unapplied", p.Unapplied),
 		})
 	}
 	if p := raw.PaidInPeriod; p != nil {
