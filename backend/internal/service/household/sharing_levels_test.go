@@ -30,11 +30,6 @@ func incomeCategory(t *testing.T, a *app) *model.Category {
 	return &c
 }
 
-func seedCategoryID(t *testing.T, a *app, name string) *model.Category {
-	t.Helper()
-	return seedCategory(t, a.db, name)
-}
-
 // TestHouseholdSharingLevels_DiningSimulation walks the worked example from
 // the spec: dining 600 fully readable plus 400 reports-only shows as 1,000 in
 // the household report, fully readable lists 1,000 by name, and unsharing
