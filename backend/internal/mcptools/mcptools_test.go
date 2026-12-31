@@ -102,7 +102,8 @@ type client struct {
 
 func (w *world) connect(user int64) client {
 	w.Helper()
-	key, _, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(w.db), secret).Create(w.Context(), user, "")
+	full := true
+	key, _, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(w.db), secret).Create(w.Context(), user, "", &full, nil)
 	w.ok(err)
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(w.Context(), &mcp.StreamableClientTransport{
 		Endpoint: w.url + "/api/v1" + mcpserver.Path, HTTPClient: &http.Client{Transport: bearer(key)}, MaxRetries: -1,
@@ -573,9 +574,9 @@ func TestKeySettings(t *testing.T) {
 	if _, found := list(cookie); len(found) != 0 {
 		t.Fatalf("a new user has %d keys, want 0", len(found))
 	}
-	first, firstPath := create(cookie, `{"name":"Assistant A"}`)
-	second, _ := create(cookie, `{}`)
-	create(otherCookie, `{"name":"Assistant A"}`)
+	first, firstPath := create(cookie, `{"name":"Assistant A","full_access":true}`)
+	second, _ := create(cookie, `{"full_access":true}`)
+	create(otherCookie, `{"name":"Assistant A","full_access":true}`)
 	reads(first, true)
 
 	raw, found := list(cookie)
@@ -590,13 +591,16 @@ func TestKeySettings(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, row := range found {
-		if len(row) != 4 {
+		if len(row) != 5 {
 			fields := make([]string, 0, len(row))
 			for field := range row {
 				fields = append(fields, field)
 			}
 			slices.Sort(fields)
-			t.Fatalf("a key shows %d fields, want name and times; fields %v", len(row), fields)
+			t.Fatalf("a key shows %d fields, want name, scopes and times; fields %v", len(row), fields)
+		}
+		if scopes, ok := row["scopes"].([]any); !ok || len(scopes) != 0 {
+			t.Fatalf("a full-access key shows scopes %v, want []", row["scopes"])
 		}
 	}
 	lacks(t, raw, first, second, "hash", auth.HashToken(first, secret), auth.HashToken(second, secret))
@@ -624,7 +628,7 @@ func TestKeySettings(t *testing.T) {
 	reads(second, true)
 	// Trying again from an old list changes nothing.
 	send(http.MethodDelete, firstPath, "", "Cookie", cookie, http.StatusNotFound)
-	third, _ := create(cookie, `{"name":"Assistant A"}`)
+	third, _ := create(cookie, `{"name":"Assistant A","full_access":true}`)
 	reads(first, false)
 	reads(second, true)
 	reads(third, true)

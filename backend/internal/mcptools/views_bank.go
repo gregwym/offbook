@@ -45,12 +45,12 @@ type currentFilter struct {
 
 func (src Sources) bankViews() []View {
 	return []View{
-		view("sync.connections", "Your bank connections and their sync status. One with status disconnected no longer syncs here, but Plaid still has it.", func(ctx context.Context, userID int64, _ none) (Result, error) {
+		view("sync.connections", "Your bank connections and their sync status. One with status disconnected no longer syncs here, but Plaid still has it.", "source_records", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Plaid.ListItemsWithSyncErrors(ctx, userID))
 		}),
-		view("sync.errors", "Bank records a connection could not import.", src.syncErrors),
-		view("sync.account_links", "Which bank account each of your accounts follows, now and before. A connection only imports the accounts where current is true.", src.accountLinks),
-		view("bank.current", "What the bank connection reports right now, with its own signs. The answer comes from Plaid, not from Offbook.",
+		view("sync.errors", "Bank records a connection could not import.", "source_records", src.syncErrors),
+		view("sync.account_links", "Which bank account each of your accounts follows, now and before. A connection only imports the accounts where current is true.", "source_records", src.accountLinks),
+		view("bank.current", "What the bank connection reports right now, with its own signs. The answer comes from Plaid, not from Offbook.", "source_records",
 			func(ctx context.Context, userID int64, in currentFilter) (Result, error) {
 				from, to, err := in.bounds()
 				if err != nil {
@@ -62,7 +62,7 @@ func (src Sources) bankViews() []View {
 				})
 				return Result{Source: "plaid_current", Data: out, Total: out.Total}, err
 			}),
-		view("bank.originals", "What bank connections and imported files said, exactly as Offbook received it, and the entries it became. One entry can have several.",
+		view("bank.originals", "What bank connections and imported files said, exactly as Offbook received it, and the entries it became. One entry can have several.", "source_records",
 			func(ctx context.Context, userID int64, in originalFilter) (Result, error) {
 				if _, _, err := in.bounds(); err != nil {
 					return Result{}, err
@@ -73,23 +73,23 @@ func (src Sources) bankViews() []View {
 				})
 				return Result{Source: savedOriginals, Data: rows, Total: &total}, err
 			}),
-		view("bank.original", "One saved original in full.", func(ctx context.Context, userID int64, in struct {
+		view("bank.original", "One saved original in full.", "source_records", func(ctx context.Context, userID int64, in struct {
 			accountID
 			ID mcpserver.ID `json:"source_id" jsonschema:"From the bank.originals view."`
 		}) (Result, error) {
 			row, err := src.Originals.Original(ctx, userID, int64(in.AccountID), int64(in.ID))
 			return Result{Source: savedOriginals, Data: row}, err
 		}),
-		view("imports", "Statements and files imported into an account.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
+		view("imports", "Statements and files imported into an account.", "source_records", func(ctx context.Context, userID int64, in accountID) (Result, error) {
 			return one(src.Transactions.ListImportHistory(ctx, userID, int64(in.AccountID)))
 		}),
-		view("imports.jobs", "Every import attempt for an account, with row counts and checks.", func(ctx context.Context, userID int64, in struct {
+		view("imports.jobs", "Every import attempt for an account, with row counts and checks.", "source_records", func(ctx context.Context, userID int64, in struct {
 			mcpserver.Page
 			accountID
 		}) (Result, error) {
 			return stored[importJob](src.importJobs(ctx, userID, in.AccountID), "ingestion_jobs.id DESC", in.Page)
 		}),
-		view("imports.rows", "What was read from one statement.", src.importRows),
+		view("imports.rows", "What was read from one statement.", "source_records", src.importRows),
 	}
 }
 

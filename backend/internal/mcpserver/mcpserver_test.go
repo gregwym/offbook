@@ -19,12 +19,12 @@ import (
 // keys knows one key per user; "broken" makes the store fail.
 type keys map[string]int64
 
-func (k keys) Authenticate(_ context.Context, key string) (int64, bool, error) {
+func (k keys) Authenticate(_ context.Context, key string) (int64, []string, bool, error) {
 	if key == "broken" {
-		return 0, false, errors.New("database password is hunter2")
+		return 0, nil, false, errors.New("database password is hunter2")
 	}
 	id, known := k[key]
-	return id, known, nil
+	return id, nil, known, nil
 }
 
 type sample struct {

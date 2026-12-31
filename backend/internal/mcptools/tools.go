@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -88,16 +89,29 @@ func New(src Sources) []mcpserver.Tool {
 	return []mcpserver.Tool{
 		mcpserver.NewTool("read", "Read", "Read accounts, entries, reports, settings and bank originals. Call it without a view to list what there is.",
 			mcpserver.Effect{}, func(ctx context.Context, userID int64, in readInput) (any, error) {
+				access := AccessFrom(ctx)
 				if in.View == "" {
-					return Result{Source: "offbook", ReadAt: time.Now().UTC(), Data: views}, nil
+					return Result{Source: "offbook", ReadAt: time.Now().UTC(), Data: visibleViews(views, access)}, nil
 				}
 				i := slices.IndexFunc(views, func(v View) bool { return v.Name == in.View })
 				if i < 0 {
 					return nil, service.NewInputError("unknown view %q; call read without a view to list them", in.View)
 				}
-				out, err := views[i].read(ctx, userID, in.Input)
+				v := views[i]
+				if err := v.check(access, in.Input); err != nil {
+					return nil, err
+				}
+				readCtx := withAccess(ctx, access)
+				out, err := v.read(readCtx, userID, in.Input)
 				if errors.Is(err, repository.ErrNotFound) {
 					err = service.NewInputError("no matching record is available")
+				}
+				if err == nil && !access.Full() {
+					book := mcpscope.Personal
+					if v.shared && sharedFlag(in.Input) {
+						book = mcpscope.Household
+					}
+					out.Data = restrictViewData(readCtx, book, v.Name, out.Data)
 				}
 				if out.Source == "" {
 					out.Source = "offbook"

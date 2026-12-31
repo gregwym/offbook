@@ -12,9 +12,9 @@ The owner asked for an assistant that can create, change, delete and refresh eve
 
 ## Decision
 
-**One key** per user. It can do everything its owner can, apart from managing keys and sign-in and reading the web-only identity fields.
+**One key** per user. It can do everything its owner can, apart from managing keys and sign-in and reading the web-only identity fields. [ADR 0060](0060-named-assistant-keys.md) replaces the single key with several named keys; [ADR 0064](0064-mcp-key-scopes.md) adds read-only Limited keys scoped by book and data category beside Full access keys.
 
-**Four tools**: `read`, `change`, `undo`, `refresh`. A view is one function in `internal/mcptools`. Its Go input type is its schema.
+**Four tools**: `read`, `change`, `undo`, `refresh`. A view is one function in `internal/mcptools`. Its Go input type is its schema. A Limited key only gets `read`, and each view declares the category it belongs to.
 
 **One change path**, `internal/service/records`. A request is a list of edits to tables. The ordinary domain services apply them inside one database transaction, so the web app and the assistant follow the same rules. While that transaction has a receipt open, a database trigger writes each row that moved, before and after, to `record_changes`. Side effects such as recomputed positions are included without any code knowing about them.
 

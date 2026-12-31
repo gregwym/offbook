@@ -235,6 +235,14 @@ func (s *CategoryService) UserUsage(ctx context.Context, userID, id int64) (repo
 	return s.repo.Usage(ctx, userID, id)
 }
 
+// UserUsageCash counts only cash transactions and splits when Investments is not granted.
+func (s *CategoryService) UserUsageCash(ctx context.Context, userID, id int64) (repository.CategoryUsage, error) {
+	if err := s.exists(ctx, id); err != nil {
+		return repository.CategoryUsage{}, err
+	}
+	return s.repo.Usage(ctx, userID, id, true)
+}
+
 func (s *CategoryService) exists(ctx context.Context, id int64) error {
 	_, err := s.repo.GetVisible(ctx, nil, id)
 	if errors.Is(err, repository.ErrNotFound) {

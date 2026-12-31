@@ -24,9 +24,16 @@ const (
 	maxSecretLength = 512
 )
 
-// Keys finds the user a presented bearer key belongs to.
+// Principal is who a request acts for and what the key may read. Empty Scopes
+// means full access.
+type Principal struct {
+	UserID int64
+	Scopes []string
+}
+
+// Keys finds the principal a presented bearer key belongs to.
 type Keys interface {
-	Authenticate(ctx context.Context, key string) (userID int64, known bool, err error)
+	Authenticate(ctx context.Context, key string) (userID int64, scopes []string, known bool, err error)
 }
 
 // Tool is one operation offered to a client. Its caller comes from the key,
@@ -76,7 +83,17 @@ type Handler struct {
 	next http.Handler
 }
 
-type userKey struct{}
+type principalKey struct{}
+
+// Scopes returns the presented key's scopes. An empty list means full access.
+func Scopes(ctx context.Context) []string {
+	p, _ := ctx.Value(principalKey{}).(Principal)
+	return p.Scopes
+}
+
+func withPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
 
 func NewHandler(opts Options) *Handler {
 	h := &Handler{Options: opts}
@@ -84,14 +101,18 @@ func NewHandler(opts Options) *Handler {
 	// Stateless: every request gets its own server bound to its own user, so
 	// nothing carries over from one key to the next.
 	h.next = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		userID, ok := r.Context().Value(userKey{}).(int64)
+		p, ok := r.Context().Value(principalKey{}).(Principal)
 		if !ok {
 			return nil
 		}
 		server := mcp.NewServer(&mcp.Implementation{Name: "offbook", Version: opts.Version},
 			&mcp.ServerOptions{Instructions: opts.Instructions, SchemaCache: cache})
 		for _, tool := range opts.Tools {
-			server.AddTool(tool.spec, h.run(tool, userID))
+			// A limited key is read-only: its tool list carries only read-only tools.
+			if len(p.Scopes) > 0 && !tool.spec.Annotations.ReadOnlyHint {
+				continue
+			}
+			server.AddTool(tool.spec, h.run(tool, p))
 		}
 		return server
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxMessageBytes})
@@ -112,7 +133,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "Bearer", "A bearer credential is required.", "MCP_UNAUTHORIZED")
 		return
 	}
-	userID, known, err := h.Keys.Authenticate(r.Context(), secret)
+	userID, scopes, known, err := h.Keys.Authenticate(r.Context(), secret)
 	if err != nil {
 		h.Logf("mcp: check credential: %v", err)
 		writeError(w, http.StatusServiceUnavailable, "", "Credentials cannot be checked right now.", "MCP_UNAVAILABLE")
@@ -122,14 +143,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, `Bearer error="invalid_token"`, "The credential is not valid.", "MCP_UNAUTHORIZED")
 		return
 	}
-	h.next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, userID)))
+	principal := Principal{UserID: userID, Scopes: scopes}
+	h.next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), principal)))
 }
 
 // run calls a tool. Only messages written for the client reach it; other
 // failures are logged by type.
-func (h *Handler) run(tool Tool, userID int64) mcp.ToolHandler {
+func (h *Handler) run(tool Tool, principal Principal) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		out, err := tool.call(ctx, userID, req.Params.Arguments)
+		ctx = withPrincipal(ctx, principal)
+		out, err := tool.call(ctx, principal.UserID, req.Params.Arguments)
 		if err != nil {
 			var input *service.InputError
 			if errors.As(err, &input) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -46,6 +47,37 @@ func (r *MCPKeyRepository) List(ctx context.Context, userID int64) ([]model.MCPK
 	return keys, err
 }
 
+// Find returns one of the user's keys. It returns ErrNotFound when the user has
+// no key with this ID.
+func (r *MCPKeyRepository) Find(ctx context.Context, userID, id int64) (model.MCPKey, error) {
+	var key model.MCPKey
+	err := r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id, userID).First(&key).Error
+	if err == gorm.ErrRecordNotFound {
+		return model.MCPKey{}, ErrNotFound
+	}
+	return key, err
+}
+
+// UpdateScopes replaces the scopes of one of the user's keys. An empty list
+// makes it full access. It returns ErrNotFound when the user has no key with
+// this ID.
+func (r *MCPKeyRepository) UpdateScopes(ctx context.Context, userID, id int64, scopes []string) error {
+	var value any
+	if len(scopes) > 0 {
+		value = model.Scopes(scopes)
+	}
+	result := r.db.WithContext(ctx).Model(&model.MCPKey{}).
+		Where("id = ? AND user_id = ?", id, userID).
+		Update("scopes", value)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // Delete removes one of the user's keys. It returns ErrNotFound when the user
 // has no key with this ID.
 func (r *MCPKeyRepository) Delete(ctx context.Context, userID, id int64) error {
@@ -56,18 +88,25 @@ func (r *MCPKeyRepository) Delete(ctx context.Context, userID, id int64) error {
 	return result.Error
 }
 
-// Use records a use of the key with this digest and returns its user. It
-// returns ErrNotFound when no key has it.
-func (r *MCPKeyRepository) Use(ctx context.Context, hash string) (int64, error) {
-	var ids []int64
+// Use records a use of the key with this digest and returns its user and
+// scopes. It returns ErrNotFound when no key has it.
+func (r *MCPKeyRepository) Use(ctx context.Context, hash string) (int64, []string, error) {
+	var rows []struct {
+		UserID int64
+		Scopes string
+	}
 	err := r.db.WithContext(ctx).
-		Raw("UPDATE mcp_keys SET last_used_at = now() WHERE key_hash = ? RETURNING user_id", hash).
-		Scan(&ids).Error
+		Raw("UPDATE mcp_keys SET last_used_at = now() WHERE key_hash = ? RETURNING user_id, COALESCE(array_to_string(scopes, ','), '') AS scopes", hash).
+		Scan(&rows).Error
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	if len(ids) == 0 {
-		return 0, ErrNotFound
+	if len(rows) == 0 {
+		return 0, nil, ErrNotFound
 	}
-	return ids[0], nil
+	var scopes []string
+	if rows[0].Scopes != "" {
+		scopes = strings.Split(rows[0].Scopes, ",")
+	}
+	return rows[0].UserID, scopes, nil
 }

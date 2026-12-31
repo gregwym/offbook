@@ -12,11 +12,22 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
-// View is one thing a client can read.
+// View is one thing a client can read. category, shared and household are the
+// authorization metadata every view must declare where it is defined.
 type View struct {
 	Name  string            `json:"view"`
 	About string            `json:"about"`
 	Input map[string]string `json:"input,omitempty"`
+
+	// category is the data category a limited key needs to read this view;
+	// mcpscope.Always is for catalogues and display settings.
+	category string
+	// shared marks a view whose shared input selects the household book.
+	shared bool
+	// household marks a view the household book can read (with shared:true
+	// unless either is set).
+	household bool
+	either    bool
 
 	read func(ctx context.Context, userID int64, raw json.RawMessage) (Result, error)
 }
@@ -37,15 +48,36 @@ type Result struct {
 }
 
 // view defines a view whose filters are the JSON fields of I.
-func view[I any](name, about string, read func(ctx context.Context, userID int64, in I) (Result, error)) View {
+func view[I any](name, about, category string, read func(ctx context.Context, userID int64, in I) (Result, error)) View {
+	return newView(name, about, category, false, false, false, read)
+}
+
+// sharedView is a view whose shared input selects the household book.
+func sharedView[I any](name, about, category string, read func(ctx context.Context, userID int64, in I) (Result, error)) View {
+	return newView(name, about, category, true, true, false, read)
+}
+
+// personalSharedView is a view that accepts shared but has no household grant.
+func personalSharedView[I any](name, about, category string, read func(ctx context.Context, userID int64, in I) (Result, error)) View {
+	return newView(name, about, category, true, false, false, read)
+}
+
+// eitherView is readable with the category granted for either book (the
+// household view).
+func eitherView[I any](name, about, category string, read func(ctx context.Context, userID int64, in I) (Result, error)) View {
+	return newView(name, about, category, false, true, true, read)
+}
+
+func newView[I any](name, about, category string, shared, household, either bool, read func(ctx context.Context, userID int64, in I) (Result, error)) View {
 	input := mcpserver.NewInput[I]()
-	return View{Name: name, About: about, Input: describe(input), read: func(ctx context.Context, userID int64, raw json.RawMessage) (Result, error) {
-		in, err := input.Decode(raw)
-		if err != nil {
-			return Result{}, err
-		}
-		return read(ctx, userID, in)
-	}}
+	return View{Name: name, About: about, category: category, shared: shared, household: household, either: either, Input: describe(input),
+		read: func(ctx context.Context, userID int64, raw json.RawMessage) (Result, error) {
+			in, err := input.Decode(raw)
+			if err != nil {
+				return Result{}, err
+			}
+			return read(ctx, userID, in)
+		}}
 }
 
 // describe turns the schema into one short line per filter.
