@@ -273,6 +273,80 @@ describe('loan overview', () => {
     expect(screen.getByText('Feb 1, 2027')).toBeInTheDocument()
   })
 
+  it('keeps every saved term editable even when history lists only real changes', async () => {
+    const termRows = Array.from({ length: 12 }, (_, i) => {
+      const month = String(i + 1).padStart(2, '0')
+      return {
+        id: 100 + i,
+        effective_on: `2050-${month}-01`,
+        source: 'statement',
+        rate: '6',
+        principal_and_interest: '2400',
+        escrow: i >= 5 ? '750' : '600',
+        matures_on: '2080-01-01',
+        escrow_balance: String(1000 + i * 40),
+      }
+    })
+    const shorterHistory: LoanView = {
+      ...view,
+      current_terms: {
+        ...view.current_terms,
+        rate: '6',
+        rate_type: undefined,
+        rate_changes_on: undefined,
+        principal_and_interest: '2400',
+        escrow: '750',
+        matures_on: '2080-01-01',
+        escrow_balance: '1440',
+      },
+      terms_history: [
+        { effective_on: '2050-01-01', terms: { rate: '6', principal_and_interest: '2400', escrow: '600', matures_on: '2080-01-01', escrow_balance: '1000' }, changed: ['rate', 'principal_and_interest', 'escrow', 'matures_on', 'escrow_balance'] },
+        { effective_on: '2050-06-01', terms: { rate: '6', principal_and_interest: '2400', escrow: '750', matures_on: '2080-01-01', escrow_balance: '1400' }, changed: ['escrow'] },
+      ],
+      term_rows: termRows,
+    }
+    renderPanel({ current: shorterHistory })
+    fireEvent.click(await screen.findByRole('button', { name: /^Loan terms/ }))
+    expect(screen.getByRole('heading', { name: 'What changed' })).toBeInTheDocument()
+    expect(screen.getByText('Term records')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Edit term' })).toHaveLength(12)
+    expect(screen.getAllByRole('button', { name: 'Delete term' })).toHaveLength(12)
+  })
+
+  it('shows a rejected term deletion in Loan terms and clears it after a successful retry', async () => {
+    const data = { current: view }
+    let attempts = 0
+    server.use(http.delete('/api/v1/accounts/1/loan/terms/4', () => {
+      attempts += 1
+      if (attempts === 1) {
+        return HttpResponse.json({ error: 'Could not delete this term.', code: 'TERM_DELETE_FAILED' }, { status: 400 })
+      }
+      data.current = { ...view, term_rows: [], terms_history: [] }
+      return new HttpResponse(null, { status: 204 })
+    }))
+    renderPanel(data)
+    fireEvent.click(await screen.findByRole('button', { name: /^Loan terms/ }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete term' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not delete this term.')
+    expect(screen.getByRole('button', { name: 'Delete term' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete term' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(attempts).toBe(2)
+  })
+
+  it('shows a term save error only once while the form is open', async () => {
+    server.use(http.patch('/api/v1/accounts/1/loan/terms/4', () =>
+      HttpResponse.json({ error: 'Could not save this term.', code: 'TERM_SAVE_FAILED' }, { status: 400 })))
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^Loan terms/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit term' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save term' }))
+    expect(await screen.findByText('Could not save this term.')).toBeInTheDocument()
+    expect(screen.getAllByRole('alert').filter((el) => el.textContent?.includes('Could not save this term.'))).toHaveLength(1)
+  })
+
   it('shows the balance chart readable by pointer and keyboard and toggles extra payments', async () => {
     const data = { current: view }
     let sent: unknown

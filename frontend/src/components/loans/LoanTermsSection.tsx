@@ -116,6 +116,7 @@ export function LoanTermsSection({ view, currency, editing, busy, error, onAdd, 
           </div>
         </div>
       )}
+      {error && !editing && <p role="alert" className="note note-error">{error}</p>}
     </div>
   )
 }

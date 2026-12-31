@@ -1,6 +1,8 @@
 package mcptools_test
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -38,6 +40,62 @@ func TestLoanView_ReadsTermsPaymentsAndProjection(t *testing.T) {
 	c.call("change", obj{"edits": []obj{{"table": "loan_terms", "action": "update", "id": term.ID, "fields": obj{"rate": "5.5"}}}})
 	out = c.read("loan", obj{"account_id": acct.ID})
 	contains(t, out, `"rate":"5.5"`)
+}
+
+func TestLoanView_HistoryUsesRealTermChanges(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	u := w.user("loan-history")
+	acct := w.account(u, "mortgage", "loan")
+	principal := decimal.RequireFromString("400000")
+	add(w, model.Transaction{UserID: u, AccountID: acct.ID, AssetID: acct.PrimaryQuoteAssetID, Kind: model.KindOpeningBalance,
+		Source: "manual", TransactionDate: time.Date(2049, 12, 1, 0, 0, 0, 0, time.UTC), Amount: principal.Neg()})
+	pi := decimal.RequireFromString("2400")
+	rate := decimal.RequireFromString("6")
+	matures := time.Date(2080, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, row := range []model.LoanTerm{
+		{UserID: u, AccountID: acct.ID, EffectiveOn: time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC), Rate: &rate,
+			PrincipalAndInterest: &pi, Escrow: decimalPtr("600"), MaturesOn: &matures, EscrowBalance: decimalPtr("1000"), Source: "statement"},
+		{UserID: u, AccountID: acct.ID, EffectiveOn: time.Date(2050, 2, 1, 0, 0, 0, 0, time.UTC), Rate: &rate,
+			PrincipalAndInterest: &pi, Escrow: decimalPtr("600"), MaturesOn: &matures, EscrowBalance: decimalPtr("1400"), Source: "statement"},
+		{UserID: u, AccountID: acct.ID, EffectiveOn: time.Date(2050, 3, 1, 0, 0, 0, 0, time.UTC), Rate: &rate,
+			PrincipalAndInterest: &pi, Escrow: decimalPtr("750"), MaturesOn: &matures, EscrowBalance: decimalPtr("1500"), Source: "statement"},
+	} {
+		add(w, row)
+	}
+	c := w.connect(u)
+	text := c.read("loan", obj{"account_id": acct.ID})
+	var out struct {
+		Data struct {
+			TermsHistory []struct {
+				EffectiveOn string   `json:"effective_on"`
+				Changed     []string `json:"changed"`
+			} `json:"terms_history"`
+			CurrentTerms struct {
+				Escrow        string `json:"escrow"`
+				EscrowBalance string `json:"escrow_balance"`
+			} `json:"current_terms"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("decode loan view: %v", err)
+	}
+	if len(out.Data.TermsHistory) != 2 {
+		t.Fatalf("terms_history = %+v, want only first period and escrow adjustment", out.Data.TermsHistory)
+	}
+	if out.Data.TermsHistory[0].EffectiveOn != "2050-01-01" || out.Data.TermsHistory[1].EffectiveOn != "2050-03-01" {
+		t.Fatalf("terms_history dates = %+v, want 2050-01-01 and 2050-03-01", out.Data.TermsHistory)
+	}
+	if want := []string{"escrow"}; !reflect.DeepEqual(out.Data.TermsHistory[1].Changed, want) {
+		t.Fatalf("adjustment changed = %v, want %v", out.Data.TermsHistory[1].Changed, want)
+	}
+	if out.Data.CurrentTerms.Escrow != "750" || out.Data.CurrentTerms.EscrowBalance != "1500" {
+		t.Fatalf("current terms = %+v, want latest escrow 750 and balance 1500", out.Data.CurrentTerms)
+	}
+}
+
+func decimalPtr(s string) *decimal.Decimal {
+	d := decimal.RequireFromString(s)
+	return &d
 }
 
 func TestLoanView_EmptyAccountIsNotPaidOff(t *testing.T) {
