@@ -65,13 +65,17 @@ export function NetWorthCard({ onOpen, onOpenAfterTax, ...props }: Props & { onO
   const points = pointsOf(props)
   const worth = headline(props)
   const unpriced = view.period.past || data.net_worth_complete ? [] : (data.net_worth_unpriced ?? [])
+  // The headline comes from the summary and the line from the period report.
+  // Until both are here, only this card waits; the other cards stay usable.
+  const waiting = !data.summaryReady || view.report === null || view.report.net_worth === undefined
   return (
-    <section aria-label="Net worth" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
+    <section aria-label="Net worth" aria-busy={waiting || view.loading} className={`card card-pad flex min-w-0 flex-col [overflow-anchor:none] ${waiting ? '' : whileLoading(view)}`}>
       <CardHeader
         title="Net worth"
-        beside={worth?.on && <span className="text-xs text-sub">on <DateDisplay value={worth.on} /></span>}
-        detail={{ label: 'Net worth details', onOpen: () => onOpen(reading.pinned == null ? undefined : points[reading.pinned]?.date) }}
+        beside={!waiting && worth?.on && <span className="text-xs text-sub">on <DateDisplay value={worth.on} /></span>}
+        detail={waiting ? undefined : { label: 'Net worth details', onOpen: () => onOpen(reading.pinned == null ? undefined : points[reading.pinned]?.date) }}
       />
+      {waiting ? <NetWorthLoading /> : <>
       {worth && (
         <div className="mt-1.5 text-[2rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2.5rem]">
           <AmountDisplay amount={worth.total} currency={data.net_worth_currency} headline />
@@ -114,7 +118,26 @@ export function NetWorthCard({ onOpen, onOpenAfterTax, ...props }: Props & { onO
         {points.length > 1 && <span className="flex items-center gap-1.5"><span className="h-0.75 w-4 rounded-full bg-chart" />{INTERVALS[view.period.interval].name}</span>}
         {!view.period.past && <OldestPrice data={data} />}
       </div>
+      </>}
     </section>
+  )
+}
+
+// NetWorthLoading keeps the headline and chart's room while the number and
+// line are on their way, so other cards do not move when they arrive.
+function NetWorthLoading() {
+  const bar = 'rounded-md bg-muted'
+  return (
+    <div role="status" className="flex flex-1 flex-col">
+      <span className="sr-only">Loading…</span>
+      <div aria-hidden="true" className="mt-1.5 flex flex-1 flex-col">
+        <span className={`block h-10 w-44 max-w-full ${bar}`} />
+        <span className={`mt-2 block h-4 w-32 max-w-full ${bar}`} />
+        <span className={`mt-2 block h-4 w-52 max-w-full ${bar}`} />
+        <span className={`mt-4 block min-h-30 flex-1 md:min-h-45 ${bar}`} />
+        <span className={`mt-3 block h-3 w-24 max-w-full ${bar}`} />
+      </div>
+    </div>
   )
 }
 
@@ -161,8 +184,8 @@ function Change(props: Props) {
 function Trend({ height, reading, ...props }: Props & { height?: number; reading: Reading }) {
   const { data, view } = props
   const points = pointsOf(props)
-  if (!view.report) return <p className="empty" role="status">Loading…</p>
-  if (!view.report.net_worth) return <PeriodFailed view={view} what="net worth" />
+  if (!view.report || view.report.net_worth === undefined) return <p className="empty min-h-30 md:min-h-45" role="status">Loading…</p>
+  if (view.report.net_worth === null) return <PeriodFailed view={view} what="net worth" />
   return (
     <div className="mt-4 flex flex-1 flex-col justify-end">
       {points.length === 0 ? (

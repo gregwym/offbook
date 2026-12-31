@@ -34,11 +34,11 @@ export function BudgetsCard({ data, view }: { data: InsightsData; view: PeriodVi
   const month = shortMonth(ends)
   const all = data.scope === 'household' ? '/h/budgets' : '/budgets'
   return (
-    <section aria-label="Budgets" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
+    <section aria-label="Budgets" aria-busy={view.loading} className={`card card-pad flex min-w-0 flex-col ${whileLoading(view)}`}>
       <CardHeader title="Budgets" pick={<span className="text-xs text-sub">{month}</span>} detail={{ label: 'All budgets', to: ends < currentMonth() ? `${all}?month=${ends}` : all }} />
-      {!view.report ? (
-        <p className="empty" role="status">Loading…</p>
-      ) : !view.report.budgets ? (
+      {!view.report || view.report.budgets === undefined ? (
+        <p className="empty min-h-30" role="status">Loading…</p>
+      ) : view.report.budgets === null ? (
         <PeriodFailed view={view} what="budgets" />
       ) : budgets.length === 0 ? (
         <p className="empty">{view.period.past ? `No budgets in ${month}.` : 'No active budgets — create one to start tracking spend.'}</p>
@@ -94,7 +94,7 @@ function barColor(pct: number): string {
 export function GoalsCard({ data }: { data: InsightsData }) {
   const { shown, more } = useFirst(data.goals)
   return (
-    <section aria-label="Goals" className="card card-pad">
+    <section aria-label="Goals" className="card card-pad min-w-0">
       <CardHeader title="Goals" detail={{ label: 'All goals', to: data.scope === 'household' ? '/h/goals' : '/savings-goals' }} />
       {data.goals.length === 0 ? (
         <p className="empty">No goals yet — set a target to start tracking progress.</p>

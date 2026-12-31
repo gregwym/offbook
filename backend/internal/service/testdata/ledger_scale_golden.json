@@ -1,0 +1,3125 @@
+{
+  "account-changes.household": [
+    {
+      "account_id": "account:LGR-Checking-0",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-1",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-2",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-3",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-4",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-5",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-6",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-7",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:EUR-Savings",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:Card",
+      "change": "4.63"
+    }
+  ],
+  "account-changes.personal": [
+    {
+      "account_id": "account:LGR-Checking-0",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-1",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-2",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-3",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-4",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-5",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-6",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-7",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:LGR-Checking-8",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:EUR-Savings",
+      "change": "107.19"
+    },
+    {
+      "account_id": "account:Card",
+      "change": "4.63"
+    },
+    {
+      "account_id": "account:Hidden",
+      "change": "0"
+    }
+  ],
+  "allocation.household": [
+    {
+      "complete": false,
+      "kind": "equity",
+      "value": "57776.25"
+    },
+    {
+      "complete": true,
+      "kind": "fiat",
+      "value": "-1427801.609"
+    },
+    {
+      "complete": false,
+      "kind": "fund",
+      "value": "9420"
+    }
+  ],
+  "allocation.personal": [
+    {
+      "complete": false,
+      "kind": "equity",
+      "value": "57776.25"
+    },
+    {
+      "complete": true,
+      "kind": "fiat",
+      "value": "-1427691.369"
+    },
+    {
+      "complete": false,
+      "kind": "fund",
+      "value": "9420"
+    }
+  ],
+  "net-worth.household.monthly": [
+    {
+      "by_kind": [
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "112150"
+        }
+      ],
+      "complete": true,
+      "date": "2024-12-31",
+      "total": "112150"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-71196.628"
+        }
+      ],
+      "complete": true,
+      "date": "2025-01-31",
+      "total": "-71196.628"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "12625"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-154520.776"
+        }
+      ],
+      "complete": false,
+      "date": "2025-02-28",
+      "joined": [
+        {
+          "account_id": "account:Broker-A",
+          "date": "2025-02-01",
+          "kind": "fiat",
+          "name": "Broker A",
+          "value": "17000"
+        }
+      ],
+      "total": "-141895.776"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "23852.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-256947.844"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "2502.5"
+        }
+      ],
+      "complete": false,
+      "date": "2025-03-31",
+      "joined": [
+        {
+          "account_id": "account:Broker-B",
+          "date": "2025-03-01",
+          "kind": "fiat",
+          "name": "Broker B",
+          "value": "6000"
+        }
+      ],
+      "total": "-230592.844"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "36210"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-364410.122"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "5400"
+        }
+      ],
+      "complete": false,
+      "date": "2025-04-30",
+      "total": "-322800.122"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "36387.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-463990.7"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8700"
+        }
+      ],
+      "complete": false,
+      "date": "2025-05-31",
+      "total": "-418903.2"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "54847.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-551686.878"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8760"
+        }
+      ],
+      "complete": false,
+      "date": "2025-06-30",
+      "total": "-488079.378"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55113.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-642295.966"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8820"
+        }
+      ],
+      "complete": false,
+      "date": "2025-07-31",
+      "total": "-578362.216"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55380"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-733087.464"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8880"
+        }
+      ],
+      "complete": false,
+      "date": "2025-08-31",
+      "total": "-668827.464"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55646.25"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-821053.642"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8940"
+        }
+      ],
+      "complete": false,
+      "date": "2025-09-30",
+      "total": "-756467.392"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55912.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-912058.65"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9000"
+        }
+      ],
+      "complete": false,
+      "date": "2025-10-31",
+      "total": "-847146.15"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56178.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1000177.728"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9060"
+        }
+      ],
+      "complete": false,
+      "date": "2025-11-30",
+      "total": "-934938.978"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56445"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1091417.246"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9120"
+        }
+      ],
+      "complete": false,
+      "date": "2025-12-31",
+      "total": "-1025852.246"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56711.25"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1182693.174"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9180"
+        }
+      ],
+      "complete": false,
+      "date": "2026-01-31",
+      "total": "-1116801.924"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56977.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1265073.762"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9240"
+        }
+      ],
+      "complete": false,
+      "date": "2026-02-28",
+      "total": "-1198856.262"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57243.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1356179.58"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9300"
+        }
+      ],
+      "complete": false,
+      "date": "2026-03-31",
+      "total": "-1289635.83"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1428888.858"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-30",
+      "total": "-1362018.858"
+    }
+  ],
+  "net-worth.personal.daily": [
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57243.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1356069.34"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9300"
+        }
+      ],
+      "complete": false,
+      "date": "2026-03-31",
+      "total": "-1289525.59"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1358217.39"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-01",
+      "total": "-1291347.39"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1361446.231"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-02",
+      "total": "-1294576.231"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1364687.363"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-03",
+      "total": "-1297817.363"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1367017.444"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-04",
+      "total": "-1300147.444"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1370283.158"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-05",
+      "total": "-1303413.158"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1373561.163"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-06",
+      "total": "-1306691.163"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1375863.275"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-07",
+      "total": "-1308993.275"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1379165.862"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-08",
+      "total": "-1312295.862"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1382480.74"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-09",
+      "total": "-1315610.74"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1384745.883"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-10",
+      "total": "-1317875.883"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1388066.243"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-11",
+      "total": "-1321196.243"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1391398.894"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-12",
+      "total": "-1324528.894"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1393636.068"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-13",
+      "total": "-1326766.068"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1396993.301"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-14",
+      "total": "-1330123.301"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1400362.825"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-15",
+      "total": "-1333492.825"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1402571.03"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-16",
+      "total": "-1335701.03"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1405964.136"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-17",
+      "total": "-1339094.136"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1409369.533"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-18",
+      "total": "-1342499.533"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1411540.769"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-19",
+      "total": "-1344670.769"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1414951.648"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-20",
+      "total": "-1348081.648"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1418374.818"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-21",
+      "total": "-1351504.818"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1420518.085"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-22",
+      "total": "-1353648.085"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1423965.837"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-23",
+      "total": "-1357095.837"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1427425.88"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-24",
+      "total": "-1360555.88"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1429541.178"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-25",
+      "total": "-1362671.178"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1429617.003"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-26",
+      "total": "-1362747.003"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1429705.109"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-27",
+      "total": "-1362835.109"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1428778.618"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-28",
+      "total": "-1361908.618"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1428778.618"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-29",
+      "total": "-1361908.618"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1428778.618"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-30",
+      "total": "-1361908.618"
+    }
+  ],
+  "net-worth.personal.monthly": [
+    {
+      "by_kind": [
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "113050"
+        }
+      ],
+      "complete": true,
+      "date": "2024-12-31",
+      "total": "113050"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-70358.328"
+        }
+      ],
+      "complete": true,
+      "date": "2025-01-31",
+      "total": "-70358.328"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "12625"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-153731.836"
+        }
+      ],
+      "complete": false,
+      "date": "2025-02-28",
+      "joined": [
+        {
+          "account_id": "account:Broker-A",
+          "date": "2025-02-01",
+          "kind": "fiat",
+          "name": "Broker A",
+          "value": "17000"
+        }
+      ],
+      "total": "-141106.836"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "23852.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-256208.264"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "2502.5"
+        }
+      ],
+      "complete": false,
+      "date": "2025-03-31",
+      "joined": [
+        {
+          "account_id": "account:Broker-B",
+          "date": "2025-03-01",
+          "kind": "fiat",
+          "name": "Broker B",
+          "value": "6000"
+        }
+      ],
+      "total": "-229853.264"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "36210"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-363719.902"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "5400"
+        }
+      ],
+      "complete": false,
+      "date": "2025-04-30",
+      "total": "-322109.902"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "36387.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-463362.18"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8700"
+        }
+      ],
+      "complete": false,
+      "date": "2025-05-31",
+      "total": "-418274.68"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "54847.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-551107.718"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8760"
+        }
+      ],
+      "complete": false,
+      "date": "2025-06-30",
+      "total": "-487500.218"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55113.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-641778.506"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8820"
+        }
+      ],
+      "complete": false,
+      "date": "2025-07-31",
+      "total": "-577844.756"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55380"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-732619.364"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8880"
+        }
+      ],
+      "complete": false,
+      "date": "2025-08-31",
+      "total": "-668359.364"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55646.25"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-820634.902"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8940"
+        }
+      ],
+      "complete": false,
+      "date": "2025-09-30",
+      "total": "-756048.652"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55912.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-911701.61"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9000"
+        }
+      ],
+      "complete": false,
+      "date": "2025-10-31",
+      "total": "-846789.11"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56178.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-999870.048"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9060"
+        }
+      ],
+      "complete": false,
+      "date": "2025-11-30",
+      "total": "-934631.298"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56445"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1091158.926"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9120"
+        }
+      ],
+      "complete": false,
+      "date": "2025-12-31",
+      "total": "-1025593.926"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56711.25"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1182496.554"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9180"
+        }
+      ],
+      "complete": false,
+      "date": "2026-01-31",
+      "total": "-1116605.304"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56977.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1264926.502"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9240"
+        }
+      ],
+      "complete": false,
+      "date": "2026-02-28",
+      "total": "-1198709.002"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57243.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1356069.34"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9300"
+        }
+      ],
+      "complete": false,
+      "date": "2026-03-31",
+      "total": "-1289525.59"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1428778.618"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-30",
+      "total": "-1361908.618"
+    }
+  ],
+  "net-worth.personal.quarterly": [
+    {
+      "by_kind": [
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "113050"
+        }
+      ],
+      "complete": true,
+      "date": "2024-12-31",
+      "total": "113050"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "23852.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-256208.264"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "2502.5"
+        }
+      ],
+      "complete": false,
+      "date": "2025-03-31",
+      "joined": [
+        {
+          "account_id": "account:Broker-A",
+          "date": "2025-02-01",
+          "kind": "fiat",
+          "name": "Broker A",
+          "value": "17000"
+        },
+        {
+          "account_id": "account:Broker-B",
+          "date": "2025-03-01",
+          "kind": "fiat",
+          "name": "Broker B",
+          "value": "6000"
+        }
+      ],
+      "total": "-229853.264"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "54847.5"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-551107.718"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8760"
+        }
+      ],
+      "complete": false,
+      "date": "2025-06-30",
+      "total": "-487500.218"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "55646.25"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-820634.902"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "8940"
+        }
+      ],
+      "complete": false,
+      "date": "2025-09-30",
+      "total": "-756048.652"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "56445"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1091158.926"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9120"
+        }
+      ],
+      "complete": false,
+      "date": "2025-12-31",
+      "total": "-1025593.926"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57243.75"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1356069.34"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9300"
+        }
+      ],
+      "complete": false,
+      "date": "2026-03-31",
+      "total": "-1289525.59"
+    },
+    {
+      "by_kind": [
+        {
+          "complete": false,
+          "kind": "equity",
+          "value": "57510"
+        },
+        {
+          "complete": true,
+          "kind": "fiat",
+          "value": "-1428778.618"
+        },
+        {
+          "complete": false,
+          "kind": "fund",
+          "value": "9360"
+        }
+      ],
+      "complete": false,
+      "date": "2026-04-30",
+      "total": "-1361908.618"
+    }
+  ],
+  "portfolio.household": {
+    "accounts": [
+      {
+        "account_id": "account:Broker-A",
+        "account_type": "investment",
+        "complete": false,
+        "end": "74635",
+        "name": "Broker A",
+        "owner_user_id": "user:owner",
+        "records_from": "2025-02-01",
+        "selected": true,
+        "start": "29625",
+        "starts_with_balance": true,
+        "value": "74901.25",
+        "visibility": "balance_and_txns"
+      },
+      {
+        "account_id": "account:Broker-B",
+        "account_type": "investment",
+        "complete": false,
+        "end": "15420",
+        "name": "Broker B",
+        "owner_user_id": "user:owner",
+        "records_from": "2025-03-01",
+        "selected": true,
+        "start": "6000",
+        "starts_with_balance": true,
+        "value": "15480",
+        "visibility": "balance_and_txns"
+      }
+    ],
+    "activity": [
+      {
+        "account_id": "account:Broker-B",
+        "asset_id": "asset:USD",
+        "date": "2025-08-15",
+        "kind": "dividend",
+        "label": "broker b dividend",
+        "net_deposit": "0",
+        "quantity": "60",
+        "symbol": "USD",
+        "transaction_id": "txn:5694",
+        "value": "60"
+      },
+      {
+        "account_id": "account:Broker-A",
+        "asset_id": "asset:USD",
+        "date": "2025-07-15",
+        "kind": "dividend",
+        "label": "broker a dividend",
+        "net_deposit": "0",
+        "quantity": "125",
+        "symbol": "USD",
+        "transaction_id": "txn:5693",
+        "value": "125"
+      },
+      {
+        "account_id": "account:Broker-A",
+        "asset_id": "asset:LGRSTK",
+        "date": "2025-06-01",
+        "kind": "split",
+        "label": "scale split",
+        "net_deposit": "0",
+        "quantity": "355",
+        "symbol": "LGRSTK",
+        "transaction_id": "txn:5692",
+        "value": null
+      },
+      {
+        "account_id": "account:Broker-B",
+        "asset_id": "asset:USD",
+        "date": "2025-05-11",
+        "kind": "added",
+        "label": "",
+        "net_deposit": "9000",
+        "quantity": "9000",
+        "symbol": "USD",
+        "transaction_id": "txn:0007",
+        "value": "9000"
+      },
+      {
+        "account_id": "account:Broker-B",
+        "asset_id": "asset:LGRETF",
+        "counter_quantity": "-9000",
+        "counter_symbol": "USD",
+        "date": "2025-05-10",
+        "kind": "buy",
+        "label": "",
+        "net_deposit": "0",
+        "quantity": "90",
+        "symbol": "LGRETF",
+        "transaction_id": "txn:0012",
+        "value": "-9000"
+      }
+    ],
+    "activity_count": 13,
+    "complete": false,
+    "currency": "USD",
+    "current": false,
+    "end": "90055",
+    "from": "2025-03-01",
+    "gain": {
+      "dividends": "185",
+      "fees": "0",
+      "interest": "0",
+      "market": "7245",
+      "rewards": "0",
+      "total": "7430"
+    },
+    "holdings": [
+      {
+        "accounts": [
+          {
+            "account_id": "account:Broker-A",
+            "cost": null,
+            "quantity": "1065",
+            "value": "57510"
+          }
+        ],
+        "asset_id": "asset:LGRSTK",
+        "cost": null,
+        "gain": {
+          "dividends": "0",
+          "fees": "0",
+          "interest": "0",
+          "market": "21885",
+          "rewards": "0",
+          "total": "21885"
+        },
+        "kind": "equity",
+        "name": "LGRSTK",
+        "net_invested": "23000",
+        "price": "54",
+        "price_as_of": "2026-04-01T00:00:00Z",
+        "quantity": "1065",
+        "start": "12625",
+        "symbol": "LGRSTK",
+        "trend": [
+          {
+            "date": "2025-02-28",
+            "price": "50.5"
+          },
+          {
+            "date": "2025-03-18",
+            "price": "50.75"
+          },
+          {
+            "date": "2025-04-06",
+            "price": "51"
+          },
+          {
+            "date": "2025-04-24",
+            "price": "51"
+          },
+          {
+            "date": "2025-05-13",
+            "price": "51.25"
+          },
+          {
+            "date": "2025-05-31",
+            "price": "51.25"
+          },
+          {
+            "date": "2025-06-19",
+            "price": "51.5"
+          },
+          {
+            "date": "2025-07-07",
+            "price": "51.75"
+          },
+          {
+            "date": "2025-07-26",
+            "price": "51.75"
+          },
+          {
+            "date": "2025-08-13",
+            "price": "52"
+          },
+          {
+            "date": "2025-09-01",
+            "price": "52.25"
+          },
+          {
+            "date": "2025-09-19",
+            "price": "52.25"
+          },
+          {
+            "date": "2025-10-08",
+            "price": "52.5"
+          },
+          {
+            "date": "2025-10-26",
+            "price": "52.5"
+          },
+          {
+            "date": "2025-11-14",
+            "price": "52.75"
+          },
+          {
+            "date": "2025-12-02",
+            "price": "53"
+          },
+          {
+            "date": "2025-12-21",
+            "price": "53"
+          },
+          {
+            "date": "2026-01-08",
+            "price": "53.25"
+          },
+          {
+            "date": "2026-01-27",
+            "price": "53.25"
+          },
+          {
+            "date": "2026-02-14",
+            "price": "53.5"
+          },
+          {
+            "date": "2026-03-05",
+            "price": "53.75"
+          },
+          {
+            "date": "2026-03-23",
+            "price": "53.75"
+          },
+          {
+            "date": "2026-04-11",
+            "price": "54"
+          },
+          {
+            "date": "2026-04-30",
+            "price": "54"
+          }
+        ],
+        "unconfirmed": false,
+        "value": "57510"
+      },
+      {
+        "accounts": [
+          {
+            "account_id": "account:Broker-A",
+            "cost": null,
+            "quantity": "17125",
+            "value": "17125"
+          },
+          {
+            "account_id": "account:Broker-B",
+            "cost": null,
+            "quantity": "6060",
+            "value": "6060"
+          }
+        ],
+        "asset_id": "asset:USD",
+        "cost": null,
+        "gain": {
+          "dividends": "185",
+          "fees": "0",
+          "interest": "0",
+          "market": "0",
+          "rewards": "0",
+          "total": "185"
+        },
+        "kind": "fiat",
+        "name": "US Dollar",
+        "net_invested": "0",
+        "price": "1",
+        "price_as_of": null,
+        "quantity": "23185",
+        "start": "23000",
+        "symbol": "USD",
+        "trend": [],
+        "unconfirmed": false,
+        "value": "23185"
+      },
+      {
+        "accounts": [
+          {
+            "account_id": "account:Broker-B",
+            "cost": null,
+            "quantity": "240",
+            "value": "9360"
+          }
+        ],
+        "asset_id": "asset:LGRETF",
+        "cost": null,
+        "gain": {
+          "dividends": "0",
+          "fees": "0",
+          "interest": "0",
+          "market": "-14640",
+          "rewards": "0",
+          "total": "-14640"
+        },
+        "kind": "fund",
+        "name": "LGRETF",
+        "net_invested": "24000",
+        "price": "39",
+        "price_as_of": "2026-04-01T00:00:00Z",
+        "quantity": "240",
+        "start": "0",
+        "symbol": "LGRETF",
+        "trend": [
+          {
+            "date": "2025-02-28",
+            "price": "35.5"
+          },
+          {
+            "date": "2025-03-18",
+            "price": "35.75"
+          },
+          {
+            "date": "2025-04-06",
+            "price": "36"
+          },
+          {
+            "date": "2025-04-24",
+            "price": "36"
+          },
+          {
+            "date": "2025-05-13",
+            "price": "36.25"
+          },
+          {
+            "date": "2025-05-31",
+            "price": "36.25"
+          },
+          {
+            "date": "2025-06-19",
+            "price": "36.5"
+          },
+          {
+            "date": "2025-07-07",
+            "price": "36.75"
+          },
+          {
+            "date": "2025-07-26",
+            "price": "36.75"
+          },
+          {
+            "date": "2025-08-13",
+            "price": "37"
+          },
+          {
+            "date": "2025-09-01",
+            "price": "37.25"
+          },
+          {
+            "date": "2025-09-19",
+            "price": "37.25"
+          },
+          {
+            "date": "2025-10-08",
+            "price": "37.5"
+          },
+          {
+            "date": "2025-10-26",
+            "price": "37.5"
+          },
+          {
+            "date": "2025-11-14",
+            "price": "37.75"
+          },
+          {
+            "date": "2025-12-02",
+            "price": "38"
+          },
+          {
+            "date": "2025-12-21",
+            "price": "38"
+          },
+          {
+            "date": "2026-01-08",
+            "price": "38.25"
+          },
+          {
+            "date": "2026-01-27",
+            "price": "38.25"
+          },
+          {
+            "date": "2026-02-14",
+            "price": "38.5"
+          },
+          {
+            "date": "2026-03-05",
+            "price": "38.75"
+          },
+          {
+            "date": "2026-03-23",
+            "price": "38.75"
+          },
+          {
+            "date": "2026-04-11",
+            "price": "39"
+          },
+          {
+            "date": "2026-04-30",
+            "price": "39"
+          }
+        ],
+        "unconfirmed": false,
+        "value": "9360"
+      }
+    ],
+    "income": [
+      {
+        "dividends": "0",
+        "from": "2025-03-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-04-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-04-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-05-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-05-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-06-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-06-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-07-01"
+      },
+      {
+        "dividends": "125",
+        "from": "2025-07-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-08-01"
+      },
+      {
+        "dividends": "60",
+        "from": "2025-08-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-09-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-09-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-10-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-10-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-11-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-11-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-12-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-12-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-01-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-01-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-02-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-02-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-03-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-03-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-04-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-04-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-05-01"
+      }
+    ],
+    "interval": "month",
+    "limited_by": [
+      "account:Broker-B"
+    ],
+    "net_deposits": {
+      "deposits": "0",
+      "other": "47000",
+      "total": "47000",
+      "withdrawals": "0"
+    },
+    "oldest_price": "2026-04-01T00:00:00Z",
+    "points": [
+      {
+        "complete": true,
+        "date": "2025-02-28",
+        "gain": "0",
+        "net_deposits": "0",
+        "return": "0",
+        "value": "35625"
+      },
+      {
+        "complete": true,
+        "date": "2025-03-31",
+        "gain": "-4270",
+        "net_deposits": "18000",
+        "return": "-0.11986",
+        "value": "49355"
+      },
+      {
+        "complete": true,
+        "date": "2025-04-30",
+        "gain": "-9015",
+        "net_deposits": "38000",
+        "return": "-0.204477",
+        "value": "64610"
+      },
+      {
+        "complete": true,
+        "date": "2025-05-31",
+        "gain": "-14537.5",
+        "net_deposits": "47000",
+        "return": "-0.272473",
+        "value": "68087.5"
+      },
+      {
+        "complete": true,
+        "date": "2025-06-30",
+        "gain": "3982.5",
+        "net_deposits": "47000",
+        "return": "-0.074584",
+        "value": "86607.5"
+      },
+      {
+        "complete": true,
+        "date": "2025-07-31",
+        "gain": "4433.75",
+        "net_deposits": "47000",
+        "return": "-0.069762",
+        "value": "87058.75"
+      },
+      {
+        "complete": true,
+        "date": "2025-08-31",
+        "gain": "4820",
+        "net_deposits": "47000",
+        "return": "-0.065635",
+        "value": "87445"
+      },
+      {
+        "complete": true,
+        "date": "2025-09-30",
+        "gain": "5146.25",
+        "net_deposits": "47000",
+        "return": "-0.062149",
+        "value": "87771.25"
+      },
+      {
+        "complete": true,
+        "date": "2025-10-31",
+        "gain": "5472.5",
+        "net_deposits": "47000",
+        "return": "-0.058663",
+        "value": "88097.5"
+      },
+      {
+        "complete": true,
+        "date": "2025-11-30",
+        "gain": "5798.75",
+        "net_deposits": "47000",
+        "return": "-0.055177",
+        "value": "88423.75"
+      },
+      {
+        "complete": true,
+        "date": "2025-12-31",
+        "gain": "6125",
+        "net_deposits": "47000",
+        "return": "-0.051691",
+        "value": "88750"
+      },
+      {
+        "complete": true,
+        "date": "2026-01-31",
+        "gain": "6451.25",
+        "net_deposits": "47000",
+        "return": "-0.048205",
+        "value": "89076.25"
+      },
+      {
+        "complete": true,
+        "date": "2026-02-28",
+        "gain": "6777.5",
+        "net_deposits": "47000",
+        "return": "-0.044719",
+        "value": "89402.5"
+      },
+      {
+        "complete": true,
+        "date": "2026-03-31",
+        "gain": "7103.75",
+        "net_deposits": "47000",
+        "return": "-0.041233",
+        "value": "89728.75"
+      },
+      {
+        "complete": true,
+        "date": "2026-04-30",
+        "gain": "7430",
+        "net_deposits": "47000",
+        "return": "-0.037747",
+        "value": "90055"
+      }
+    ],
+    "return": "-0.037747",
+    "shared": null,
+    "start": "35625",
+    "to": "2026-04-30",
+    "unpriced": []
+  },
+  "portfolio.personal": {
+    "accounts": [
+      {
+        "account_id": "account:Broker-A",
+        "account_type": "investment",
+        "complete": false,
+        "end": "74635",
+        "name": "Broker A",
+        "owner_user_id": "user:owner",
+        "records_from": "2025-02-01",
+        "selected": true,
+        "start": "29625",
+        "starts_with_balance": true,
+        "value": "74901.25",
+        "visibility": "balance_and_txns"
+      },
+      {
+        "account_id": "account:Broker-B",
+        "account_type": "investment",
+        "complete": false,
+        "end": "15420",
+        "name": "Broker B",
+        "owner_user_id": "user:owner",
+        "records_from": "2025-03-01",
+        "selected": true,
+        "start": "6000",
+        "starts_with_balance": true,
+        "value": "15480",
+        "visibility": "balance_and_txns"
+      }
+    ],
+    "activity": [
+      {
+        "account_id": "account:Broker-B",
+        "asset_id": "asset:USD",
+        "date": "2025-08-15",
+        "kind": "dividend",
+        "label": "broker b dividend",
+        "net_deposit": "0",
+        "quantity": "60",
+        "symbol": "USD",
+        "transaction_id": "txn:5694",
+        "value": "60"
+      },
+      {
+        "account_id": "account:Broker-A",
+        "asset_id": "asset:USD",
+        "date": "2025-07-15",
+        "kind": "dividend",
+        "label": "broker a dividend",
+        "net_deposit": "0",
+        "quantity": "125",
+        "symbol": "USD",
+        "transaction_id": "txn:5693",
+        "value": "125"
+      },
+      {
+        "account_id": "account:Broker-A",
+        "asset_id": "asset:LGRSTK",
+        "date": "2025-06-01",
+        "kind": "split",
+        "label": "scale split",
+        "net_deposit": "0",
+        "quantity": "355",
+        "symbol": "LGRSTK",
+        "transaction_id": "txn:5692",
+        "value": null
+      },
+      {
+        "account_id": "account:Broker-B",
+        "asset_id": "asset:USD",
+        "date": "2025-05-11",
+        "kind": "added",
+        "label": "",
+        "net_deposit": "9000",
+        "quantity": "9000",
+        "symbol": "USD",
+        "transaction_id": "txn:0007",
+        "value": "9000"
+      },
+      {
+        "account_id": "account:Broker-B",
+        "asset_id": "asset:LGRETF",
+        "counter_quantity": "-9000",
+        "counter_symbol": "USD",
+        "date": "2025-05-10",
+        "kind": "buy",
+        "label": "",
+        "net_deposit": "0",
+        "quantity": "90",
+        "symbol": "LGRETF",
+        "transaction_id": "txn:0012",
+        "value": "-9000"
+      }
+    ],
+    "activity_count": 13,
+    "complete": false,
+    "currency": "USD",
+    "current": false,
+    "end": "90055",
+    "from": "2025-03-01",
+    "gain": {
+      "dividends": "185",
+      "fees": "0",
+      "interest": "0",
+      "market": "7245",
+      "rewards": "0",
+      "total": "7430"
+    },
+    "holdings": [
+      {
+        "accounts": [
+          {
+            "account_id": "account:Broker-A",
+            "cost": null,
+            "quantity": "1065",
+            "value": "57510"
+          }
+        ],
+        "asset_id": "asset:LGRSTK",
+        "cost": null,
+        "gain": {
+          "dividends": "0",
+          "fees": "0",
+          "interest": "0",
+          "market": "21885",
+          "rewards": "0",
+          "total": "21885"
+        },
+        "kind": "equity",
+        "name": "LGRSTK",
+        "net_invested": "23000",
+        "price": "54",
+        "price_as_of": "2026-04-01T00:00:00Z",
+        "quantity": "1065",
+        "start": "12625",
+        "symbol": "LGRSTK",
+        "trend": [
+          {
+            "date": "2025-02-28",
+            "price": "50.5"
+          },
+          {
+            "date": "2025-03-18",
+            "price": "50.75"
+          },
+          {
+            "date": "2025-04-06",
+            "price": "51"
+          },
+          {
+            "date": "2025-04-24",
+            "price": "51"
+          },
+          {
+            "date": "2025-05-13",
+            "price": "51.25"
+          },
+          {
+            "date": "2025-05-31",
+            "price": "51.25"
+          },
+          {
+            "date": "2025-06-19",
+            "price": "51.5"
+          },
+          {
+            "date": "2025-07-07",
+            "price": "51.75"
+          },
+          {
+            "date": "2025-07-26",
+            "price": "51.75"
+          },
+          {
+            "date": "2025-08-13",
+            "price": "52"
+          },
+          {
+            "date": "2025-09-01",
+            "price": "52.25"
+          },
+          {
+            "date": "2025-09-19",
+            "price": "52.25"
+          },
+          {
+            "date": "2025-10-08",
+            "price": "52.5"
+          },
+          {
+            "date": "2025-10-26",
+            "price": "52.5"
+          },
+          {
+            "date": "2025-11-14",
+            "price": "52.75"
+          },
+          {
+            "date": "2025-12-02",
+            "price": "53"
+          },
+          {
+            "date": "2025-12-21",
+            "price": "53"
+          },
+          {
+            "date": "2026-01-08",
+            "price": "53.25"
+          },
+          {
+            "date": "2026-01-27",
+            "price": "53.25"
+          },
+          {
+            "date": "2026-02-14",
+            "price": "53.5"
+          },
+          {
+            "date": "2026-03-05",
+            "price": "53.75"
+          },
+          {
+            "date": "2026-03-23",
+            "price": "53.75"
+          },
+          {
+            "date": "2026-04-11",
+            "price": "54"
+          },
+          {
+            "date": "2026-04-30",
+            "price": "54"
+          }
+        ],
+        "unconfirmed": false,
+        "value": "57510"
+      },
+      {
+        "accounts": [
+          {
+            "account_id": "account:Broker-A",
+            "cost": null,
+            "quantity": "17125",
+            "value": "17125"
+          },
+          {
+            "account_id": "account:Broker-B",
+            "cost": null,
+            "quantity": "6060",
+            "value": "6060"
+          }
+        ],
+        "asset_id": "asset:USD",
+        "cost": null,
+        "gain": {
+          "dividends": "185",
+          "fees": "0",
+          "interest": "0",
+          "market": "0",
+          "rewards": "0",
+          "total": "185"
+        },
+        "kind": "fiat",
+        "name": "US Dollar",
+        "net_invested": "0",
+        "price": "1",
+        "price_as_of": null,
+        "quantity": "23185",
+        "start": "23000",
+        "symbol": "USD",
+        "trend": [],
+        "unconfirmed": false,
+        "value": "23185"
+      },
+      {
+        "accounts": [
+          {
+            "account_id": "account:Broker-B",
+            "cost": null,
+            "quantity": "240",
+            "value": "9360"
+          }
+        ],
+        "asset_id": "asset:LGRETF",
+        "cost": null,
+        "gain": {
+          "dividends": "0",
+          "fees": "0",
+          "interest": "0",
+          "market": "-14640",
+          "rewards": "0",
+          "total": "-14640"
+        },
+        "kind": "fund",
+        "name": "LGRETF",
+        "net_invested": "24000",
+        "price": "39",
+        "price_as_of": "2026-04-01T00:00:00Z",
+        "quantity": "240",
+        "start": "0",
+        "symbol": "LGRETF",
+        "trend": [
+          {
+            "date": "2025-02-28",
+            "price": "35.5"
+          },
+          {
+            "date": "2025-03-18",
+            "price": "35.75"
+          },
+          {
+            "date": "2025-04-06",
+            "price": "36"
+          },
+          {
+            "date": "2025-04-24",
+            "price": "36"
+          },
+          {
+            "date": "2025-05-13",
+            "price": "36.25"
+          },
+          {
+            "date": "2025-05-31",
+            "price": "36.25"
+          },
+          {
+            "date": "2025-06-19",
+            "price": "36.5"
+          },
+          {
+            "date": "2025-07-07",
+            "price": "36.75"
+          },
+          {
+            "date": "2025-07-26",
+            "price": "36.75"
+          },
+          {
+            "date": "2025-08-13",
+            "price": "37"
+          },
+          {
+            "date": "2025-09-01",
+            "price": "37.25"
+          },
+          {
+            "date": "2025-09-19",
+            "price": "37.25"
+          },
+          {
+            "date": "2025-10-08",
+            "price": "37.5"
+          },
+          {
+            "date": "2025-10-26",
+            "price": "37.5"
+          },
+          {
+            "date": "2025-11-14",
+            "price": "37.75"
+          },
+          {
+            "date": "2025-12-02",
+            "price": "38"
+          },
+          {
+            "date": "2025-12-21",
+            "price": "38"
+          },
+          {
+            "date": "2026-01-08",
+            "price": "38.25"
+          },
+          {
+            "date": "2026-01-27",
+            "price": "38.25"
+          },
+          {
+            "date": "2026-02-14",
+            "price": "38.5"
+          },
+          {
+            "date": "2026-03-05",
+            "price": "38.75"
+          },
+          {
+            "date": "2026-03-23",
+            "price": "38.75"
+          },
+          {
+            "date": "2026-04-11",
+            "price": "39"
+          },
+          {
+            "date": "2026-04-30",
+            "price": "39"
+          }
+        ],
+        "unconfirmed": false,
+        "value": "9360"
+      }
+    ],
+    "income": [
+      {
+        "dividends": "0",
+        "from": "2025-03-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-04-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-04-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-05-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-05-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-06-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-06-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-07-01"
+      },
+      {
+        "dividends": "125",
+        "from": "2025-07-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-08-01"
+      },
+      {
+        "dividends": "60",
+        "from": "2025-08-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-09-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-09-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-10-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-10-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-11-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-11-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2025-12-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2025-12-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-01-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-01-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-02-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-02-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-03-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-03-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-04-01"
+      },
+      {
+        "dividends": "0",
+        "from": "2026-04-01",
+        "interest": "0",
+        "rewards": "0",
+        "to": "2026-05-01"
+      }
+    ],
+    "interval": "month",
+    "limited_by": [
+      "account:Broker-B"
+    ],
+    "net_deposits": {
+      "deposits": "0",
+      "other": "47000",
+      "total": "47000",
+      "withdrawals": "0"
+    },
+    "oldest_price": "2026-04-01T00:00:00Z",
+    "points": [
+      {
+        "complete": true,
+        "date": "2025-02-28",
+        "gain": "0",
+        "net_deposits": "0",
+        "return": "0",
+        "value": "35625"
+      },
+      {
+        "complete": true,
+        "date": "2025-03-31",
+        "gain": "-4270",
+        "net_deposits": "18000",
+        "return": "-0.11986",
+        "value": "49355"
+      },
+      {
+        "complete": true,
+        "date": "2025-04-30",
+        "gain": "-9015",
+        "net_deposits": "38000",
+        "return": "-0.204477",
+        "value": "64610"
+      },
+      {
+        "complete": true,
+        "date": "2025-05-31",
+        "gain": "-14537.5",
+        "net_deposits": "47000",
+        "return": "-0.272473",
+        "value": "68087.5"
+      },
+      {
+        "complete": true,
+        "date": "2025-06-30",
+        "gain": "3982.5",
+        "net_deposits": "47000",
+        "return": "-0.074584",
+        "value": "86607.5"
+      },
+      {
+        "complete": true,
+        "date": "2025-07-31",
+        "gain": "4433.75",
+        "net_deposits": "47000",
+        "return": "-0.069762",
+        "value": "87058.75"
+      },
+      {
+        "complete": true,
+        "date": "2025-08-31",
+        "gain": "4820",
+        "net_deposits": "47000",
+        "return": "-0.065635",
+        "value": "87445"
+      },
+      {
+        "complete": true,
+        "date": "2025-09-30",
+        "gain": "5146.25",
+        "net_deposits": "47000",
+        "return": "-0.062149",
+        "value": "87771.25"
+      },
+      {
+        "complete": true,
+        "date": "2025-10-31",
+        "gain": "5472.5",
+        "net_deposits": "47000",
+        "return": "-0.058663",
+        "value": "88097.5"
+      },
+      {
+        "complete": true,
+        "date": "2025-11-30",
+        "gain": "5798.75",
+        "net_deposits": "47000",
+        "return": "-0.055177",
+        "value": "88423.75"
+      },
+      {
+        "complete": true,
+        "date": "2025-12-31",
+        "gain": "6125",
+        "net_deposits": "47000",
+        "return": "-0.051691",
+        "value": "88750"
+      },
+      {
+        "complete": true,
+        "date": "2026-01-31",
+        "gain": "6451.25",
+        "net_deposits": "47000",
+        "return": "-0.048205",
+        "value": "89076.25"
+      },
+      {
+        "complete": true,
+        "date": "2026-02-28",
+        "gain": "6777.5",
+        "net_deposits": "47000",
+        "return": "-0.044719",
+        "value": "89402.5"
+      },
+      {
+        "complete": true,
+        "date": "2026-03-31",
+        "gain": "7103.75",
+        "net_deposits": "47000",
+        "return": "-0.041233",
+        "value": "89728.75"
+      },
+      {
+        "complete": true,
+        "date": "2026-04-30",
+        "gain": "7430",
+        "net_deposits": "47000",
+        "return": "-0.037747",
+        "value": "90055"
+      }
+    ],
+    "return": "-0.037747",
+    "shared": null,
+    "start": "35625",
+    "to": "2026-04-30",
+    "unpriced": []
+  },
+  "summary.household": {
+    "account_count": 13,
+    "by_category": [
+      {
+        "amount": "3284.19",
+        "category_id": "category:income",
+        "complete": true,
+        "name": "Income"
+      },
+      {
+        "amount": "-1311.037",
+        "category_id": "category:groceries",
+        "complete": true,
+        "name": "Groceries"
+      },
+      {
+        "amount": "-1193.094",
+        "category_id": "category:shopping",
+        "complete": true,
+        "name": "Shopping"
+      }
+    ],
+    "flow_complete": true,
+    "flows_from": "2025-01-01",
+    "history_from": "2024-12-01",
+    "income": "3284.19",
+    "net_worth": "-1360605.359",
+    "net_worth_complete": false,
+    "net_worth_currency": "USD",
+    "net_worth_prices_from": "2026-05-01T00:00:00Z",
+    "net_worth_unpriced": [],
+    "period": {
+      "from": "2026-05-01T00:00:00Z",
+      "key": "current_month",
+      "to": "2026-06-01T00:00:00Z"
+    },
+    "spending": "2504.131",
+    "transaction_count": 140
+  },
+  "summary.personal": {
+    "account_count": 15,
+    "after_tax": {
+      "after_tax": "-1362534.369",
+      "complete": true,
+      "currency": "USD",
+      "estimated_tax": "2039.25",
+      "holdings": [
+        {
+          "account_id": "account:Broker-A",
+          "account_name": "Broker A",
+          "account_type": "investment",
+          "asset_id": "asset:LGRSTK",
+          "cost": "33000",
+          "gain": "24776.25",
+          "long_term_gain": "24776.2499999999999775",
+          "quantity": "1065",
+          "short_term_gain": "0",
+          "symbol": "LGRSTK",
+          "tax_treatment": "taxable",
+          "term": "long",
+          "value": "57776.25"
+        },
+        {
+          "account_id": "account:Broker-B",
+          "account_name": "Broker B",
+          "account_type": "investment",
+          "asset_id": "asset:LGRETF",
+          "cost": "24000",
+          "gain": "-14580",
+          "long_term_gain": "-14580",
+          "quantity": "240",
+          "short_term_gain": "0",
+          "symbol": "LGRETF",
+          "tax_treatment": "taxable",
+          "term": "long",
+          "value": "9420"
+        }
+      ],
+      "long_term_gain": "10196.2499999999999775",
+      "long_term_rate": "20",
+      "needs_rates": false,
+      "net_worth": "-1360495.119",
+      "short_term_gain": "0",
+      "short_term_rate": "30",
+      "taxed_long_term_gain": "10196.2499999999999775",
+      "taxed_short_term_gain": "0",
+      "taxed_withdrawal_value": "0",
+      "unknown_cost": [],
+      "unused_loss": "0"
+    },
+    "by_category": [
+      {
+        "amount": "3645.09",
+        "category_id": "category:income",
+        "complete": true,
+        "name": "Income"
+      },
+      {
+        "amount": "-1455.107",
+        "category_id": "category:groceries",
+        "complete": true,
+        "name": "Groceries"
+      },
+      {
+        "amount": "-1302.734",
+        "category_id": "category:shopping",
+        "complete": true,
+        "name": "Shopping"
+      }
+    ],
+    "flow_complete": true,
+    "flows_from": "2025-01-01",
+    "history_from": "2024-12-01",
+    "income": "3645.09",
+    "net_worth": "-1360495.119",
+    "net_worth_complete": false,
+    "net_worth_currency": "USD",
+    "net_worth_prices_from": "2026-05-01T00:00:00Z",
+    "net_worth_unpriced": [],
+    "period": {
+      "from": "2026-05-01T00:00:00Z",
+      "key": "current_month",
+      "to": "2026-06-01T00:00:00Z"
+    },
+    "spending": "2757.841",
+    "transaction_count": 154
+  }
+}
