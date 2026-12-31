@@ -1,7 +1,7 @@
 // useScopedInsights loads the Insights page for the active book (see
 // README.md). Both books read the same reports; only the account list differs,
 // because the household sees less about each account than its owner does.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { listAccounts } from '../api/accounts'
 import { listCategories } from '../api/categories'
 import { getAccountBalances, getAllocation, getDashboardSummary, getRecurring } from '../api/dashboard'
@@ -76,6 +76,7 @@ type Result =
 export function useScopedInsights(): Result & { reload: () => void; version: number; scope: Scope; ready: boolean; householdMissing: boolean } {
   const { scope, ready, householdMissing } = useBook()
   const [result, setResult] = useState<Result>({ state: 'loading' })
+  const summaryRef = useRef<{ scope: Scope; data: Awaited<ReturnType<typeof getDashboardSummary>> } | null>(null)
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((n) => n + 1), [])
 
@@ -83,7 +84,10 @@ export function useScopedInsights(): Result & { reload: () => void; version: num
     if (!ready) return
     let cancelled = false
     let base: BaseData | null = null
-    let summary: Awaited<ReturnType<typeof getDashboardSummary>> | null = null
+    // A reload after a refresh keeps the last summary on screen until its
+    // replacement arrives, so net-worth-driven controls do not unmount.
+    let summary: Awaited<ReturnType<typeof getDashboardSummary>> | null =
+      summaryRef.current?.scope === scope ? summaryRef.current.data : null
     let failed: unknown = null
     let recurring: { items: RecurringItem[] | null; failed: boolean } = { items: null, failed: false }
     const publish = () => {
@@ -101,7 +105,7 @@ export function useScopedInsights(): Result & { reload: () => void; version: num
       () => { if (!cancelled) { recurring = { items: [], failed: true }; publish() } },
     )
     getDashboardSummary(scope, 'current_month').then(
-      (data) => { if (!cancelled) { summary = data; publish() } },
+      (data) => { if (!cancelled) { summaryRef.current = { scope, data }; summary = data; publish() } },
       (err: unknown) => { if (!cancelled) { failed = err; setResult({ state: 'error', error: errMsg(err) }) } },
     )
     loadBase(scope).then(

@@ -1236,6 +1236,31 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(screen.queryByText(/historical prices added/)).toBeNull()
   })
 
+  it('keeps the refresh result dismissible while the reloaded summary is still on its way', async () => {
+    let calls = 0
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get('*/dashboard/summary', async () => {
+        calls++
+        if (calls > 1) await gate
+        return HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } })
+      }),
+      http.post('*/prices/refresh', () =>
+        HttpResponse.json({ data: { refreshed: 2, historical: 15, history_incomplete: true, skipped: ['GRT'] } }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
+    const note = await screen.findByText(/15 historical prices added/)
+    // The first reload starts while its new summary is still gated.
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(note).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
+  })
+
   it('shows Refresh prices when the headline is partial', async () => {
     server.use(
       http.get('*/dashboard/summary', () =>
