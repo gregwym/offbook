@@ -59,6 +59,9 @@ type DashboardSummary struct {
 	// principal paid, beside spending rather than inside it (#1247).
 	PrincipalPaid         *string `json:"principal_paid,omitempty"`
 	PrincipalPaidComplete *bool   `json:"principal_paid_complete,omitempty"`
+	// AfterTax is the after-tax net worth estimate for a personal book now
+	// (#1261). It is absent for a household book.
+	AfterTax *AfterTaxSummary `json:"after_tax,omitempty"`
 }
 
 // PrincipalPaidSummary is the principal paid of a date range as the
@@ -216,7 +219,7 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		principalPaid, principalComplete = &v, &c
 	}
 
-	return &DashboardSummary{
+	summary := &DashboardSummary{
 		FlowComplete:          agg.FlowComplete,
 		Period:                PeriodWindow{Key: period, From: from, To: to},
 		NetWorth:              worth.total.String(),
@@ -233,7 +236,14 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		ByCategory:            items,
 		PrincipalPaid:         principalPaid,
 		PrincipalPaidComplete: principalComplete,
-	}, nil
+	}
+	if !book.Shared {
+		summary.AfterTax, err = s.afterTax(ctx, book, worth.total, holdings, currency)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return summary, nil
 }
 
 func dateOrNil(at *time.Time) *string {

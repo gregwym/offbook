@@ -18,13 +18,14 @@ import (
 
 // Domain errors. Handlers map these to HTTP status codes.
 var (
-	ErrAccountNotFound  = inputError("account not found")
-	ErrInvalidAccount   = inputError("invalid account")
-	ErrInvalidType      = inputError("invalid account_type")
-	ErrInvalidCurrency  = inputError("invalid currency")
-	ErrInvalidLastFour  = inputError("last_four must be exactly 4 digits")
-	ErrEmptyName        = inputError("name must not be empty")
-	ErrEmptyInstitution = inputError("institution_slug must not be empty")
+	ErrAccountNotFound     = inputError("account not found")
+	ErrInvalidAccount      = inputError("invalid account")
+	ErrInvalidType         = inputError("invalid account_type")
+	ErrInvalidCurrency     = inputError("invalid currency")
+	ErrInvalidLastFour     = inputError("last_four must be exactly 4 digits")
+	ErrInvalidTaxTreatment = inputError("tax_treatment must be taxable, taxed_on_withdrawal or tax_free")
+	ErrEmptyName           = inputError("name must not be empty")
+	ErrEmptyInstitution    = inputError("institution_slug must not be empty")
 )
 
 // CreateAccountInput is the validated, decoded request payload for account
@@ -38,6 +39,7 @@ type CreateAccountInput struct {
 	OpeningBalance  decimal.Decimal
 	LastFour        *string
 	IsActive        *bool
+	TaxTreatment    *string
 }
 
 // UpdateAccountInput is a sparse patch. Pointer fields distinguish "not provided"
@@ -51,6 +53,7 @@ type UpdateAccountInput struct {
 	Currency        *string
 	LastFour        *string
 	IsActive        *bool
+	TaxTreatment    *string
 }
 
 // AccountService owns business rules for accounts.
@@ -126,6 +129,16 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 	}
 	if in.IsActive != nil {
 		a.IsActive = *in.IsActive
+	}
+	if in.TaxTreatment != nil {
+		t := strings.TrimSpace(*in.TaxTreatment)
+		if t == "" {
+			a.TaxTreatment = nil
+		} else if !model.ValidTaxTreatment(t) {
+			return nil, ErrInvalidTaxTreatment
+		} else {
+			a.TaxTreatment = &t
+		}
 	}
 	if err := validate(a); err != nil {
 		return nil, err
@@ -287,6 +300,16 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 	shown := in.IsActive != nil && *in.IsActive && !a.IsActive
 	if in.IsActive != nil {
 		a.IsActive = *in.IsActive
+	}
+	if in.TaxTreatment != nil {
+		t := strings.TrimSpace(*in.TaxTreatment)
+		if t == "" {
+			a.TaxTreatment = nil
+		} else if !model.ValidTaxTreatment(t) {
+			return nil, ErrInvalidTaxTreatment
+		} else {
+			a.TaxTreatment = &t
+		}
 	}
 
 	if err := validate(a); err != nil {

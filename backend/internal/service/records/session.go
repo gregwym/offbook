@@ -144,6 +144,8 @@ func (s *Service) Row(ctx context.Context, userID int64, table string, id int64)
 	}
 	query := s.db.WithContext(ctx).Table("? AS t", clause.Table{Name: t.store}).Select("to_jsonb(t)").Where("t.id = ?", id)
 	switch t.store {
+	case "user_settings":
+		query = query.Where("t.user_id = ?", userID)
 	case "categories":
 	case "budgets", "savings_goals":
 		book, err := s.household(ctx, userID)

@@ -20,16 +20,19 @@ type Account struct {
 	// PrimaryQuoteAssetID; for a fiat asset assets.symbol IS the currency
 	// code. gorm:"-" keeps it out of reads/writes; the service hydrates it
 	// from the asset on read, and Create/Update set it from the request.
-	Currency            string         `gorm:"-" json:"currency"`
-	PrimaryQuoteAssetID int64          `gorm:"column:primary_quote_asset_id;not null" json:"primary_quote_asset_id"`
-	LastFour            *string        `json:"last_four,omitempty"`
-	PlaidAccountID      *string        `gorm:"column:plaid_account_id" json:"plaid_account_id,omitempty"`
-	PlaidItemID         *string        `gorm:"column:plaid_item_id" json:"plaid_item_id,omitempty"`
-	PlaidPersistentID   *string        `gorm:"column:plaid_persistent_id" json:"-"`
-	IsActive            bool           `gorm:"not null;default:true" json:"is_active"`
-	CreatedAt           time.Time      `json:"created_at"`
-	UpdatedAt           time.Time      `json:"updated_at"`
-	DeletedAt           gorm.DeletedAt `gorm:"index" json:"-"`
+	Currency            string  `gorm:"-" json:"currency"`
+	PrimaryQuoteAssetID int64   `gorm:"column:primary_quote_asset_id;not null" json:"primary_quote_asset_id"`
+	LastFour            *string `json:"last_four,omitempty"`
+	PlaidAccountID      *string `gorm:"column:plaid_account_id" json:"plaid_account_id,omitempty"`
+	PlaidItemID         *string `gorm:"column:plaid_item_id" json:"plaid_item_id,omitempty"`
+	PlaidPersistentID   *string `gorm:"column:plaid_persistent_id" json:"-"`
+	IsActive            bool    `gorm:"not null;default:true" json:"is_active"`
+	// TaxTreatment is how the after-tax net worth estimate treats this
+	// account (#1261): taxable (nil/default), taxed_on_withdrawal or tax_free.
+	TaxTreatment *string        `gorm:"column:tax_treatment" json:"tax_treatment,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // AccountTypes are the kinds of account, as in the CHECK constraint on the
@@ -56,3 +59,27 @@ func IsBankAccountType(accountType string) bool {
 }
 
 func (Account) TableName() string { return "accounts" }
+
+// Account tax treatments for after-tax net worth (#1261).
+const (
+	TaxTreatmentTaxable           = "taxable"
+	TaxTreatmentTaxedOnWithdrawal = "taxed_on_withdrawal"
+	TaxTreatmentTaxFree           = "tax_free"
+)
+
+// EffectiveTaxTreatment is the stored treatment or taxable when unset.
+func (a Account) EffectiveTaxTreatment() string {
+	if a.TaxTreatment == nil || *a.TaxTreatment == "" {
+		return TaxTreatmentTaxable
+	}
+	return *a.TaxTreatment
+}
+
+// ValidTaxTreatment reports whether s names one of the three treatments.
+func ValidTaxTreatment(s string) bool {
+	switch s {
+	case TaxTreatmentTaxable, TaxTreatmentTaxedOnWithdrawal, TaxTreatmentTaxFree:
+		return true
+	}
+	return false
+}

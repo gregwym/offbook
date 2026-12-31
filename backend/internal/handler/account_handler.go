@@ -49,6 +49,7 @@ type createAccountRequest struct {
 	Balance         *decimal.Decimal `json:"balance"`
 	LastFour        *string          `json:"last_four"`
 	IsActive        *bool            `json:"is_active"`
+	TaxTreatment    *string          `json:"tax_treatment"`
 }
 
 func (h *AccountHandler) Create(c *gin.Context) {
@@ -64,6 +65,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 		Currency:        req.Currency,
 		LastFour:        req.LastFour,
 		IsActive:        req.IsActive,
+		TaxTreatment:    req.TaxTreatment,
 	}
 	if req.Balance != nil {
 		in.OpeningBalance = *req.Balance
@@ -155,6 +157,7 @@ type updateAccountRequest struct {
 	Currency        *string `json:"currency"`
 	LastFour        *string `json:"last_four"`
 	IsActive        *bool   `json:"is_active"`
+	TaxTreatment    *string `json:"tax_treatment"`
 }
 
 func (h *AccountHandler) Update(c *gin.Context) {
@@ -270,6 +273,7 @@ func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 		errors.Is(err, service.ErrInvalidType),
 		errors.Is(err, service.ErrInvalidCurrency),
 		errors.Is(err, service.ErrInvalidLastFour),
+		errors.Is(err, service.ErrInvalidTaxTreatment),
 		errors.Is(err, service.ErrInvalidAccount):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ACCOUNT"})
 	case errors.Is(err, service.ErrBalanceAsOfInFuture), errors.Is(err, service.ErrBalanceNeedsHoldings):

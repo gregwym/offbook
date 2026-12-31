@@ -137,5 +137,6 @@ func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset in
 		Updates(map[string]any{
 			"amount":           gorm.Expr("amount - ?", h.Net),
 			"transaction_date": gorm.Expr("least(transaction_date, ?::date)", h.FirstDay),
+			"total_cost":       gorm.Expr("CASE WHEN ?::numeric = 0 THEN total_cost ELSE NULL END", h.Net),
 		}).Error
 }

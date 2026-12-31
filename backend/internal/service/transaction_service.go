@@ -14,6 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
 // Domain errors for transactions.
@@ -337,7 +338,107 @@ func (s *TransactionService) List(ctx context.Context, userID int64, f repositor
 	if err := s.applyReconciliationCategory(ctx, rows); err != nil {
 		return nil, 0, err
 	}
+	if err := s.markTotalCostFillable(ctx, userID, rows); err != nil {
+		return nil, 0, err
+	}
 	return rows, total, nil
+}
+
+// markTotalCostFillable flags income and employee-purchase inflows whose cost
+// rules find no close in their window, so the edit sheet offers Total cost for
+// them like any other unpriced single-sided inflow (#1261).
+func (s *TransactionService) markTotalCostFillable(ctx context.Context, userID int64, rows []model.Transaction) error {
+	if s.db == nil || s.categoryRepo == nil || len(rows) == 0 {
+		return nil
+	}
+	candidates := make([]int, 0)
+	for i := range rows {
+		r := &rows[i]
+		if r.TotalCost != nil || r.Kind == model.KindTradeLeg || r.TransferPairID != nil || !r.Amount.IsPositive() {
+			continue
+		}
+		candidates = append(candidates, i)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	categories, err := s.categoryRepo.List(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("load categories: %w", err)
+	}
+	byID := make(map[int64]model.Category, len(categories))
+	for _, c := range categories {
+		byID[c.ID] = c
+	}
+	priced := func(categoryID *int64) bool {
+		if categoryID == nil {
+			return false
+		}
+		c, ok := byID[*categoryID]
+		if !ok {
+			return false
+		}
+		slug := c.Slug
+		parent := ""
+		if c.ParentID != nil {
+			parent = byID[*c.ParentID].Slug
+		}
+		return slug == model.IncomeCategorySlug || parent == model.IncomeCategorySlug ||
+			slug == model.InvestmentBuysCategorySlug || parent == model.InvestmentBuysCategorySlug
+	}
+	filtered := make([]int, 0, len(candidates))
+	for _, i := range candidates {
+		if priced(rows[i].CategoryID) {
+			filtered = append(filtered, i)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	var primary int64
+	if err := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).Pluck("primary_currency_asset_id", &primary).Error; err != nil {
+		return fmt.Errorf("load primary currency: %w", err)
+	}
+	accountIDs := make([]int64, 0, len(filtered))
+	seenAccount := map[int64]bool{}
+	for _, i := range filtered {
+		if !seenAccount[rows[i].AccountID] {
+			seenAccount[rows[i].AccountID] = true
+			accountIDs = append(accountIDs, rows[i].AccountID)
+		}
+	}
+	var accounts []struct {
+		ID                  int64
+		PrimaryQuoteAssetID int64
+	}
+	if err := s.db.WithContext(ctx).Table("accounts").Select("id, primary_quote_asset_id").
+		Where("user_id = ? AND id IN ?", userID, accountIDs).Scan(&accounts).Error; err != nil {
+		return fmt.Errorf("load accounts: %w", err)
+	}
+	cashAsset := make(map[int64]int64, len(accounts))
+	for _, a := range accounts {
+		cashAsset[a.ID] = a.PrimaryQuoteAssetID
+	}
+	prices := repository.NewPriceRepository(s.db)
+	for _, i := range filtered {
+		r := &rows[i]
+		if r.AssetID == cashAsset[r.AccountID] {
+			continue
+		}
+		asOf := r.TransactionDate.UTC().Add(24*time.Hour - time.Second)
+		price, err := prices.LatestPriceAt(ctx, r.AssetID, primary, asOf)
+		if errors.Is(err, repository.ErrNotFound) {
+			r.TotalCostFillable = true
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("load cost close: %w", err)
+		}
+		if !valuation.CloseWithinWindow(r.TransactionDate, price.AsOf) {
+			r.TotalCostFillable = true
+		}
+	}
+	return nil
 }
 
 // The category on a legacy row is a read default. Apply it to the response
@@ -372,6 +473,9 @@ func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model
 		if err := repository.AttachPaymentPlatforms(ctx, s.db, t.UserID, rows); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.markTotalCostFillable(ctx, t.UserID, rows); err != nil {
+		return nil, err
 	}
 	return &rows[0], nil
 }

@@ -125,6 +125,13 @@ type Holding struct {
 	// AccountCurrency is its symbol, empty when it is not a real currency.
 	AccountCurrencyID int64
 	AccountCurrency   string
+	// Cost basis and ownership details used by the after-tax estimate (#1261).
+	CostBasis      *decimal.Decimal
+	UnitsDiffer    bool
+	AccountOwnerID int64
+	AccountName    string
+	AccountType    string
+	TaxTreatment   string
 }
 
 // DashboardRepository runs the read-only queries behind reports. Every query
@@ -266,7 +273,9 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT p.account_id, p.asset_id, p.quantity, p.mapped, held.kind, held.symbol,
 		       `+currentUnconfirmedSQL+` AS balance_unconfirmed,
-		       a.primary_quote_asset_id AS account_currency_id, currency.symbol AS account_currency
+		       a.primary_quote_asset_id AS account_currency_id, currency.symbol AS account_currency,
+		       p.cost_basis, p.units_differ, a.user_id AS account_owner_id, a.name AS account_name,
+		       a.account_type, COALESCE(a.tax_treatment, 'taxable') AS tax_treatment
 		FROM `+currentPositionsSQL+`
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
 		JOIN assets held ON held.id = p.asset_id

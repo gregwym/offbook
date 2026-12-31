@@ -490,7 +490,8 @@ func (b *accountBinder) create(row DiscoveredAccount, link accountLink) (*accoun
 	account := model.Account{
 		UserID: b.item.UserID, Name: row.Name, InstitutionSlug: b.institution,
 		AccountType: link.AccountType, PrimaryQuoteAssetID: quote.ID, LastFour: row.Mask, IsActive: true,
-		PlaidItemID: &b.item.PlaidItemID, PlaidAccountID: &row.PlaidAccountID, PlaidPersistentID: strPtr(row.PersistentID),
+		TaxTreatment: TaxTreatmentForAccount(row.Type, row.Subtype),
+		PlaidItemID:  &b.item.PlaidItemID, PlaidAccountID: &row.PlaidAccountID, PlaidPersistentID: strPtr(row.PersistentID),
 	}
 	if err := repository.NewAccountRepository(b.tx).Create(b.ctx, &account); err != nil {
 		return nil, err
@@ -540,9 +541,17 @@ func (b *accountBinder) follow(row DiscoveredAccount, link accountLink, account 
 	if account.PlaidPersistentID == nil {
 		account.PlaidPersistentID = strPtr(row.PersistentID)
 	}
-	err := b.tx.Model(&model.Account{}).Where("user_id = ? AND id = ?", account.UserID, account.ID).Updates(map[string]any{
+	updates := map[string]any{
 		"plaid_item_id": account.PlaidItemID, "plaid_account_id": account.PlaidAccountID, "plaid_persistent_id": account.PlaidPersistentID,
-	}).Error
+	}
+	// Auto-select the treatment only until the owner has chosen one.
+	if account.TaxTreatment == nil {
+		if tax := TaxTreatmentForAccount(row.Type, row.Subtype); tax != nil {
+			updates["tax_treatment"] = *tax
+			account.TaxTreatment = tax
+		}
+	}
+	err := b.tx.Model(&model.Account{}).Where("user_id = ? AND id = ?", account.UserID, account.ID).Updates(updates).Error
 	return &accountBinding{reported: row, account: account}, err
 }
 

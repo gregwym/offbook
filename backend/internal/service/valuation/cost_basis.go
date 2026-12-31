@@ -30,6 +30,9 @@ type RecomputeResult struct {
 	Quantity     decimal.Decimal
 	CostBasis    decimal.Decimal
 	HasCostBasis bool
+	// UnknownInflows lists the single-sided inflow rows whose cost is unknown
+	// and can be filled by the owner (#1261), oldest first.
+	UnknownInflows []int64
 }
 
 type actionKind int
@@ -101,6 +104,7 @@ func Recompute(
 	cb := decimal.Zero
 	hasCB := false
 	unknown := false // some held units came without a cost
+	var unknownIDs []int64
 	noRate := false
 
 	for i := 0; i < len(entries); {
@@ -110,7 +114,7 @@ func Recompute(
 			j++
 		}
 		if qty.IsZero() {
-			cb, hasCB, unknown = decimal.Zero, false, false
+			cb, hasCB, unknown, unknownIDs = decimal.Zero, false, false, nil
 		}
 		actions := make([]costAction, 0, j-i)
 		for _, e := range entries[i:j] {
@@ -183,12 +187,15 @@ func Recompute(
 			case actionUnknownIn:
 				qty = qty.Add(a.Amount)
 				unknown = true
+				if !a.noRate {
+					unknownIDs = append(unknownIDs, a.ID)
+				}
 			}
 		}
 		if qty.IsZero() {
 			cb = decimal.Zero
 			if !newRemQty.IsPositive() {
-				hasCB, unknown = false, false
+				hasCB, unknown, unknownIDs = false, false, nil
 			}
 		}
 		if newRemQty.IsPositive() {
@@ -202,7 +209,7 @@ func Recompute(
 	}
 
 	if noRate || (unknown && !qty.IsZero()) {
-		return RecomputeResult{Quantity: qty}, nil
+		return RecomputeResult{Quantity: qty, UnknownInflows: unknownIDs}, nil
 	}
 	// Quantity bottomed out — reset basis. Otherwise rounding noise can
 	// leave a few satoshi of basis sitting on a closed position.
@@ -286,6 +293,10 @@ func isIncomeEntry(e costAction) bool {
 func isInvestmentBuyEntry(e costAction) bool {
 	return e.CategorySlug == model.InvestmentBuysCategorySlug || e.CategoryParentSlug == model.InvestmentBuysCategorySlug
 }
+
+// CloseWithinWindow reports whether a close dated asOf is on the entry's day
+// or at most seven days before it, the window the cost rules use.
+func CloseWithinWindow(entryDay, asOf time.Time) bool { return withinCloseWindow(entryDay, asOf) }
 
 // withinCloseWindow reports whether a close dated asOf is on the entry's day or
 // at most closeLookback days before it.

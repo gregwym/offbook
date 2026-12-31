@@ -11,7 +11,7 @@ import { institutionLabel } from '../lib/accountGroups'
 import { errMsg } from '../lib/errors'
 import type { UnpricedAsset } from '../types/account'
 import type { Category } from '../types/category'
-import type { AssetClassAllocation, RecurringItem } from '../types/dashboard'
+import type { AfterTaxSummary, AssetClassAllocation, RecurringItem } from '../types/dashboard'
 import type { SavingsGoal } from '../types/savingsGoal'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 import { useBook } from './useBook'
@@ -44,6 +44,8 @@ export type InsightsData = {
   net_worth_unpriced?: UnpricedAsset[]
   net_worth_prices_from?: string
   net_worth_currency?: string
+  // After-tax estimate of the headline (personal book only, absent for a household).
+  after_tax?: AfterTaxSummary
   // The first day with any entry, and the first with income or spending.
   history_from: string | null
   flows_from: string | null
@@ -115,6 +117,7 @@ async function loadCore(scope: Scope): Promise<InsightsData> {
     net_worth_unpriced: summary.net_worth_unpriced,
     net_worth_prices_from: summary.net_worth_prices_from,
     net_worth_currency: summary.net_worth_currency,
+    after_tax: summary.after_tax,
     history_from: summary.history_from,
     flows_from: summary.flows_from,
     allocation,

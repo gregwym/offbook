@@ -24,6 +24,59 @@ export type DashboardSummary = {
   // Net of loan payment rows in the period; absent when there are none.
   principal_paid?: string
   principal_paid_complete?: boolean
+  // After-tax net worth estimate for a personal book now (#1261).
+  after_tax?: AfterTaxSummary
+}
+
+export type AfterTaxHolding = {
+  account_id: number
+  account_name: string
+  asset_id: number
+  symbol: string
+  account_type: string
+  tax_treatment: string
+  quantity: string
+  value: string
+  cost?: string
+  gain?: string
+  term?: 'long' | 'short' | 'mixed' | ''
+  long_term_gain?: string
+  short_term_gain?: string
+}
+
+export type AfterTaxFillRow = {
+  id: number
+  date: string
+  description?: string
+  amount: string
+}
+
+export type AfterTaxUnknown = {
+  account_id: number
+  account_name: string
+  asset_id: number
+  symbol: string
+  value: string
+  rows: AfterTaxFillRow[]
+}
+
+export type AfterTaxSummary = {
+  currency: string
+  net_worth: string
+  estimated_tax?: string
+  after_tax?: string
+  needs_rates: boolean
+  complete: boolean
+  long_term_rate?: string
+  short_term_rate?: string
+  long_term_gain: string
+  short_term_gain: string
+  unused_loss: string
+  taxed_long_term_gain: string
+  taxed_short_term_gain: string
+  taxed_withdrawal_value: string
+  holdings: AfterTaxHolding[]
+  unknown_cost: AfterTaxUnknown[]
 }
 
 export type PrincipalPaidSummary = {
