@@ -43,9 +43,9 @@ func (p statementPart) prompt() string {
 	if p.first == p.last {
 		pages = fmt.Sprintf("page %d", p.first)
 	}
-	rest := `Leave every other field empty.`
+	rest := fmt.Sprintf(`List in "positions" only the lots or plans printed on %s, and leave every other field empty.`, pages)
 	if p.facts {
-		rest = `Read every other field, such as statement, summary, balances, doc_totals, positions and closing_balance, from the whole document.`
+		rest = fmt.Sprintf(`Read every other field, such as statement, summary, balances, doc_totals, position_totals and closing_balance, from the whole document. List in "positions" only the lots or plans printed on %s.`, pages)
 	}
 	return fmt.Sprintf(`This statement has %d pages and is read in parts. For this part, "rows" and "pages" cover only %s, and page numbers are those of the whole document. Use the whole document to decide what is one event and where its place is. List every event whose place is on %s and none whose place is on another page. %s Output only the JSON object described.`,
 		p.pages, pages, pages, rest)
@@ -130,6 +130,7 @@ func (r *statementReader) statement(ctx context.Context, doc ingestion.Document,
 			several = true
 			joined.Rows = append(joined.Rows, answer.Rows...)
 			joined.Pages = append(joined.Pages, answer.Pages...)
+			joined.Positions = append(joined.Positions, answer.Positions...)
 			if note := strings.TrimSpace(answer.Notes); note != "" {
 				if joined.Notes != "" {
 					joined.Notes += "\n"
@@ -224,6 +225,16 @@ func (p statementPart) keepOwn(answer *documentExtraction) {
 		}
 	}
 	answer.Rows, answer.Pages = rows, pages
+	positions := answer.Positions[:0]
+	for _, position := range answer.Positions {
+		if position.Page == 0 && p.first == p.last {
+			position.Page = p.first
+		}
+		if position.Page == 0 || position.Page >= p.first && position.Page <= p.last {
+			positions = append(positions, position)
+		}
+	}
+	answer.Positions = positions
 }
 
 func (r *statementReader) finished(part statementPart, pages int) {

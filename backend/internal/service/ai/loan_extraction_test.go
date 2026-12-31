@@ -63,8 +63,8 @@ func TestLoanAnswers_PrintedTermsAndPayments(t *testing.T) {
 			payments: []pay{{"2030-09-01", "5616.69", "0.00", "4406.25", "1210.44", "", "0.00"}, {"2030-09-09", "2500.00", "2500.00", "0.00", "0.00", "", "0.00"}, {"2030-09-15", "150.00", "0.00", "0.00", "0.00", "", "150.00"}}},
 		{name: "f", rate: "7.250", pi: "2120.15", escrow: "410.00", effective: "2032-07-01", matures: "2057-05-01", opened: "2027-05-15", original: "380000.00",
 			payments: []pay{{"2032-06-05", "2530.15", "1163.12", "1367.03", "0.00", "0.00", ""}, {"2032-06-20", "2530.15", "1000.00", "1120.15", "410.00", "0.00", ""}}},
-		// g prints PMI on its own line; the model adds it to escrow for both
-		// the terms and the payment, leaving principal and P&I untouched.
+		// g prints escrow and PMI apart; the code adds them into escrow for
+		// both the terms and the payment, leaving principal and P&I untouched.
 		{name: "g", rate: "6.000", pi: "2500.00", escrow: "500.00", effective: "2032-09-01", matures: "2057-08-01",
 			payments: []pay{{"2032-08-15", "3000.00", "1000.00", "1500.00", "500.00", "", ""}}},
 	}
@@ -135,9 +135,10 @@ func TestLoanAnswers_PrintedTermsAndPayments(t *testing.T) {
 
 func TestStatementPrompt_PMIJoinsEscrow(t *testing.T) {
 	for _, want := range []string{
-		"Mortgage insurance (PMI) printed on its own line belongs in escrow for both the loan terms and each payment",
-		"it never reduces principal and is not part of principal_and_interest",
-		"escrow (including mortgage insurance (PMI) when printed on its own line)",
+		"escrow: the escrow part of the next monthly payment, copied as printed.",
+		"mortgage_insurance: mortgage insurance (PMI) printed on its own line, copied as printed",
+		"Never add mortgage insurance to escrow yourself; it never reduces principal and is not part of principal_and_interest",
+		"escrow, mortgage_insurance (mortgage insurance (PMI) printed on its own line, copied apart and never added to escrow yourself)",
 	} {
 		if !strings.Contains(statementSystemPrompt, want) {
 			t.Errorf("statement prompt is missing %q", want)
