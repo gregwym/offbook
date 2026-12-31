@@ -99,7 +99,7 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 	if settings != nil {
 		longRate, shortRate = settings.LongTermTaxRate, settings.ShortTermTaxRate
 	}
-	entries, err := s.repo.PortfolioEntries(ctx, book.Balances, at)
+	entries, err := s.repo.PortfolioEntriesOf(ctx, book.Balances, taxedHoldings(holdings), at)
 	if err != nil {
 		return nil, fmt.Errorf("after tax: entries: %w", err)
 	}
@@ -142,7 +142,7 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 			accountTotals[h.AccountID] = &accountTotal{treatment: treatment}
 		}
 		accountTotals[h.AccountID].value = accountTotals[h.AccountID].value.Add(priced.Value)
-		if model.AllocationKind(h.Kind, h.Symbol) == model.AssetKindFiat {
+		if !hasTaxableGain(h) {
 			continue
 		}
 		cost, err := positionCost(ctx, model.Position{

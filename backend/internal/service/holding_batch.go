@@ -75,10 +75,31 @@ func (s *DashboardService) prepareHoldingRequest(ctx context.Context, book repos
 	return req, nil
 }
 
+// hasTaxableGain tells whether the after-tax estimate needs the cost and dates
+// of a holding: something other than cash that an investment account has now.
+func hasTaxableGain(h repository.Holding) bool {
+	return model.IsPortfolioAccountType(h.AccountType) && h.CountedQuantityValue().IsPositive() &&
+		model.AllocationKind(h.Kind, h.Symbol) != model.AssetKindFiat
+}
+
+// taxedHoldings names those holdings, so their ledger rows are read without the
+// rest of the ledger: bank and card rows are most of it and say nothing here.
+func taxedHoldings(holdings []repository.Holding) repository.AccountAssets {
+	var out repository.AccountAssets
+	for _, h := range holdings {
+		if hasTaxableGain(h) {
+			out.Add(h.AccountID, h.AssetID)
+		}
+	}
+	return out
+}
+
 func (s *DashboardService) prepareBatchCost(ctx context.Context, userID int64, holdings []repository.Holding, primaryAssetID int64) (*batchCostSource, error) {
 	targets := make(map[holdingKey]int64, len(holdings))
 	for _, h := range holdings {
-		targets[holdingKey{h.AccountID, h.AssetID}] = primaryAssetID
+		if hasTaxableGain(h) {
+			targets[holdingKey{h.AccountID, h.AssetID}] = primaryAssetID
+		}
 	}
 	return prepareBatchCostTargets(ctx, s.repo.DB(), map[int64]bool{userID: true}, targets)
 }
@@ -86,7 +107,8 @@ func (s *DashboardService) prepareBatchCost(ctx context.Context, userID int64, h
 // prepareBatchCostTargets reads the cost-basis entries, closing prices and
 // bank-reported costs once for every holding in targets, each in its own
 // primary currency. userIDs are the people whose ledgers the holdings belong
-// to, so a household report stays one read too (#1297).
+// to, so a household report stays one read too (#1297). The ledger rows are
+// narrowed to targets, like #1299 does for the after-tax estimate.
 func prepareBatchCostTargets(ctx context.Context, db *gorm.DB, userIDs map[int64]bool, targets map[holdingKey]int64) (*batchCostSource, error) {
 	out := &batchCostSource{
 		entries:  map[holdingKey][]repository.CostEntry{},
@@ -97,7 +119,11 @@ func prepareBatchCostTargets(ctx context.Context, db *gorm.DB, userIDs map[int64
 		return out, nil
 	}
 	users := sortedAssetIDs(userIDs)
-	all, err := repository.ListForCostBasisForUsers(ctx, db, users)
+	var holdings repository.AccountAssets
+	for key := range targets {
+		holdings.Add(key.account, key.asset)
+	}
+	all, err := repository.ListForCostBasisOfUsers(ctx, db, users, holdings)
 	if err != nil {
 		return nil, fmt.Errorf("holdings: cost entries: %w", err)
 	}
