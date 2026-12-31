@@ -197,6 +197,7 @@ type documentLoan struct {
 	NextInterest         string                `json:"next_interest"`
 	Escrow               string                `json:"escrow"`
 	PMI                  string                `json:"pmi"`
+	NextPaymentTotal     string                `json:"next_payment_total"`
 	EffectiveOn          string                `json:"effective_on"`
 	MaturesOn            string                `json:"matures_on"`
 	InterestOnlyUntil    string                `json:"interest_only_until"`

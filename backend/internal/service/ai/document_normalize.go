@@ -335,6 +335,7 @@ func readLoan(raw *documentLoan) (*ingestion.LoanDetails, []string) {
 		out.PrincipalAndInterest = sum(nextPrincipal, nextInterest)
 	}
 	out.Escrow = sum(amount("escrow", raw.Escrow), amount("mortgage insurance", raw.PMI))
+	out.NextPaymentTotal = amount("regular monthly payment total", raw.NextPaymentTotal)
 	out.MaturesOn = date("maturity date", raw.MaturesOn)
 	out.InterestOnlyUntil = date("interest-only end date", raw.InterestOnlyUntil)
 	out.OpenedOn = date("loan date", raw.OpenedOn)

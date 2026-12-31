@@ -439,3 +439,131 @@ func TestLoanCheck_OrderUndoAndReimportKeepChecks(t *testing.T) {
 	}
 	commitStatement(t, svc, uid, again)
 }
+
+// Supplement 16:53 acceptance 5-7: the printed regular monthly payment total
+// is checked against the next payment terms; a mismatch needs a look with the
+// printed, read and difference figures, and a missing total or part skips it.
+func TestLoanCheck_NextPaymentRegularTotal(t *testing.T) {
+	base := func() (*ingestion.Document, *ingestion.Extraction) {
+		w := batchLoanWant[4]
+		ext := batchLoanExtraction(w)
+		ext.Loan.PrincipalAndInterest = dptr("2500.00")
+		ext.Loan.Escrow = dptr("600.00")
+		ext.Loan.EffectiveOn = dayptr("2030-09-01")
+		doc := batchLoanDoc(w)
+		return &doc, ext
+	}
+	t.Run("mismatch needs a look and can still be saved", func(t *testing.T) {
+		svc, uid, acct, _ := loanCheckEnv(t)
+		ctx := context.Background()
+		doc, ext := base()
+		ext.Loan.NextPaymentTotal = dptr("3110.00")
+		view := stagedDocument(t, svc, uid, acct, *doc, ext, false)
+		if view.Summary == nil || view.Summary.State != service.ImportStateNeedsLook {
+			t.Fatalf("summary = %+v, want needs_look", view.Summary)
+		}
+		reason := view.Summary.Reason
+		for _, want := range []string{"regular monthly payment", "3110.00", "3100.00", "10.00"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("reason = %q, want %q", reason, want)
+			}
+		}
+		active, err := svc.ListActiveImportJobs(ctx, uid, acct)
+		if err != nil || len(active) != 1 || active[0].Summary == nil || active[0].Summary.State != service.ImportStateNeedsLook || active[0].Summary.Reason != reason {
+			t.Fatalf("list = %+v err=%v, want same needs_look reason", active, err)
+		}
+		job, err := svc.GetImportJob(ctx, uid, view.ID)
+		if err != nil || job.Preview == nil {
+			t.Fatalf("get job: %+v err=%v", job, err)
+		}
+		found := false
+		for _, msg := range previewIssueMessages(job.Preview) {
+			if msg == reason {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("preview issues %q do not carry list reason %q", previewIssueMessages(job.Preview), reason)
+		}
+		commitStatement(t, svc, uid, job)
+	})
+	for _, tc := range []struct {
+		name  string
+		apply func(*ingestion.LoanDetails)
+	}{
+		{"matching total is ready", func(l *ingestion.LoanDetails) { l.NextPaymentTotal = dptr("3100.00") }},
+		{"old preview without total is ready", func(l *ingestion.LoanDetails) { l.NextPaymentTotal = nil }},
+		{"late fee total left blank is ready", func(l *ingestion.LoanDetails) { l.NextPaymentTotal = nil }},
+		{"missing escrow skips the check", func(l *ingestion.LoanDetails) {
+			l.Escrow = nil
+			l.NextPaymentTotal = dptr("3100.00")
+		}},
+		{"missing principal and interest skips the check", func(l *ingestion.LoanDetails) {
+			l.PrincipalAndInterest = nil
+			l.NextPaymentTotal = dptr("3100.00")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, uid, acct, _ := loanCheckEnv(t)
+			doc, ext := base()
+			tc.apply(ext.Loan)
+			view := stagedDocument(t, svc, uid, acct, *doc, ext, false)
+			if view.Summary == nil || view.Summary.State != service.ImportStateReady || view.Summary.Reason != "" {
+				t.Fatalf("summary = %+v, want ready with no reason", view.Summary)
+			}
+			for _, msg := range previewIssueMessages(view.Preview) {
+				if strings.Contains(msg, "regular monthly payment") {
+					t.Fatalf("unexpected notice %q", msg)
+				}
+			}
+		})
+	}
+}
+
+// Supplement 16:53 acceptance 9: undo an imported statement, select the same
+// file again and re-read it; the terms take the new read, payments do not
+// duplicate, and the ending balance matches the balance before undo.
+func TestLoanCheck_UndoAndReselectSameFileUsesNewRead(t *testing.T) {
+	svc, uid, acct, g := loanCheckEnv(t)
+	ctx := context.Background()
+	w := batchLoanWant[0]
+	doc := batchLoanDoc(w)
+	read := func(pi, escrow, total string) *ingestion.Extraction {
+		ext := batchLoanExtraction(w)
+		ext.Loan.PrincipalAndInterest = dptr(pi)
+		ext.Loan.Escrow = dptr(escrow)
+		ext.Loan.NextPaymentTotal = dptr(total)
+		ext.Loan.EffectiveOn = dayptr("2030-04-01")
+		return ext
+	}
+	first := stagedDocument(t, svc, uid, acct, doc, read("2500.00", "600.00", "3100.00"), false)
+	if first.Summary == nil || first.Summary.State != service.ImportStateReady || first.Summary.Reason != "" {
+		t.Fatalf("first summary = %+v, want ready", first.Summary)
+	}
+	commitStatement(t, svc, uid, first)
+	before := loanPositionQuantity(t, g, uid, acct)
+	if _, err := svc.UndoImport(ctx, uid, first.ID); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	second := stagedDocument(t, svc, uid, acct, doc, read("2600.00", "600.00", "3200.00"), false)
+	if second.Summary == nil || second.Summary.State != service.ImportStateReady || second.Summary.Reason != "" {
+		t.Fatalf("second summary = %+v, want ready", second.Summary)
+	}
+	commitStatement(t, svc, uid, second)
+	var terms []model.LoanTerm
+	if err := g.Where("account_id = ?", acct).Find(&terms).Error; err != nil || len(terms) != 1 {
+		t.Fatalf("terms = %+v err=%v, want one", terms, err)
+	}
+	if terms[0].PrincipalAndInterest == nil || !terms[0].PrincipalAndInterest.Equal(dec("2600.00")) ||
+		terms[0].Escrow == nil || !terms[0].Escrow.Equal(dec("600.00")) {
+		t.Fatalf("terms after re-read = %+v, want principal_and_interest 2600.00 and escrow 600.00", terms[0])
+	}
+	var payments int64
+	if err := g.Model(&model.LoanPayment{}).Where("account_id = ?", acct).Count(&payments).Error; err != nil || payments != 1 {
+		t.Fatalf("payments = %d err=%v, want 1 without duplication", payments, err)
+	}
+	after := loanPositionQuantity(t, g, uid, acct)
+	if !after.Equal(before) {
+		t.Fatalf("ending balance after undo and re-import = %s, want %s", after, before)
+	}
+}

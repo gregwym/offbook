@@ -30,7 +30,8 @@ func cloneLoanDetails(in *ingestion.LoanDetails) *ingestion.LoanDetails {
 	out := &ingestion.LoanDetails{
 		EffectiveOn: in.EffectiveOn, Rate: copyDecimalPtr(in.Rate), RateType: in.RateType,
 		RateChangesOn: in.RateChangesOn, PrincipalAndInterest: copyDecimalPtr(in.PrincipalAndInterest),
-		Escrow: copyDecimalPtr(in.Escrow), MaturesOn: in.MaturesOn, InterestOnlyUntil: in.InterestOnlyUntil,
+		Escrow: copyDecimalPtr(in.Escrow), NextPaymentTotal: copyDecimalPtr(in.NextPaymentTotal),
+		MaturesOn: in.MaturesOn, InterestOnlyUntil: in.InterestOnlyUntil,
 		OpenedOn: in.OpenedOn, OriginalAmount: copyDecimalPtr(in.OriginalAmount),
 		CreditLimit: copyDecimalPtr(in.CreditLimit), EscrowBalance: copyDecimalPtr(in.EscrowBalance),
 	}

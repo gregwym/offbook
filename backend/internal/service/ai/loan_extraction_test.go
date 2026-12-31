@@ -161,6 +161,7 @@ func TestStatementPrompt_NextPaymentPartsCopiedNotAdded(t *testing.T) {
 	for _, want := range []string{
 		"principal_and_interest: the printed combined regular principal and interest part of the next monthly payment, without escrow, fees or past due amounts; copy it when printed and leave it blank when principal and interest are printed only apart.",
 		"next_principal and next_interest: the printed separate principal and interest parts of that next monthly payment; copy each when printed apart and leave it blank when the statement prints only their combined figure. Never add them yourself.",
+		"next_payment_total: the printed regular monthly payment total for the next payment",
 	} {
 		if !strings.Contains(statementSystemPrompt, want) {
 			t.Errorf("statement prompt is missing %q", want)
@@ -374,7 +375,7 @@ func TestLoanAnswers_OldEscrowAndNewFormatFields(t *testing.T) {
 		t.Fatalf("old escrow = %+v, want 500.00", ext.Loan)
 	}
 	loanProps := statementFormat()["properties"].(map[string]any)["loan"].(map[string]any)["properties"].(map[string]any)
-	for _, field := range []string{"next_principal", "next_interest", "pmi"} {
+	for _, field := range []string{"next_principal", "next_interest", "pmi", "next_payment_total"} {
 		if _, ok := loanProps[field]; !ok {
 			t.Errorf("statementFormat loan lacks %q", field)
 		}
@@ -382,5 +383,72 @@ func TestLoanAnswers_OldEscrowAndNewFormatFields(t *testing.T) {
 	payProps := loanProps["payments"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	if _, ok := payProps["pmi"]; !ok {
 		t.Errorf("statementFormat loan.payments lacks pmi")
+	}
+}
+
+// Supplement 16:53 acceptance 5: a fixed model answer whose next interest is
+// copied 10.00 wrong is caught against the printed regular monthly payment.
+func TestLoanAnswers_NextPaymentTotalMismatchFlagged(t *testing.T) {
+	ext := parseLoanExtraction(t, loanOnlyJSON(`{"principal_and_interest":"","next_principal":"1,234.56","next_interest":"2,335.67","escrow":"600.00","next_payment_total":"4,180.23","effective_on":"2031-06-01"}`), "pdf", "page_images")
+	if ext.Loan == nil || ext.Loan.PrincipalAndInterest == nil || ext.Loan.NextPaymentTotal == nil {
+		t.Fatalf("loan = %+v, want summed principal_and_interest and printed next_payment_total", ext.Loan)
+	}
+	if !ext.Loan.PrincipalAndInterest.Equal(decimal.RequireFromString("3570.23")) {
+		t.Fatalf("principal_and_interest = %s, want 3570.23", ext.Loan.PrincipalAndInterest)
+	}
+	_, notices := ingestion.CheckTotals(ext)
+	if len(notices) != 1 {
+		t.Fatalf("notices = %+v, want one regular monthly payment mismatch", notices)
+	}
+	for _, want := range []string{"regular monthly payment", "4180.23", "4170.23", "10.00"} {
+		if !strings.Contains(notices[0].Message, want) {
+			t.Errorf("notice = %q, want %q", notices[0].Message, want)
+		}
+	}
+}
+
+// Supplement 16:53 acceptance 6/7: the check compares only a printed regular
+// monthly total and skips when the total or a part is missing (late fees,
+// old previews, incomplete terms).
+func TestLoanAnswers_NextPaymentTotalSkippedWhenNotComparable(t *testing.T) {
+	cases := []struct {
+		name string
+		loan string
+	}{
+		{"late fee total not copied", `{"next_principal":"1,234.56","next_interest":"2,345.67","escrow":"600.00","next_payment_total":""}`},
+		{"old preview without total", `{"principal_and_interest":"2,500.00","escrow":"600.00"}`},
+		{"missing escrow", `{"principal_and_interest":"2,500.00","next_payment_total":"3,100.00"}`},
+		{"missing next interest", `{"next_principal":"1,234.56","escrow":"600.00","next_payment_total":"3,100.00"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := parseLoanExtraction(t, loanOnlyJSON(tc.loan), "pdf", "page_images")
+			if _, notices := ingestion.CheckTotals(ext); len(notices) != 0 {
+				t.Fatalf("notices = %+v, want none", notices)
+			}
+		})
+	}
+}
+
+func TestLoanAnswers_NextPaymentTotalCombinedAndMatching(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		loan string
+		bad  bool
+	}{
+		{"combined matches", `{"principal_and_interest":"2,500.00","escrow":"600.00","next_payment_total":"3,100.00"}`, false},
+		{"combined differs", `{"principal_and_interest":"2,500.00","escrow":"600.00","next_payment_total":"3,110.00"}`, true},
+		{"separate matches", `{"next_principal":"1,234.56","next_interest":"2,345.67","escrow":"600.00","next_payment_total":"4,180.23"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ext := parseLoanExtraction(t, loanOnlyJSON(c.loan), "pdf", "page_images")
+			_, notices := ingestion.CheckTotals(ext)
+			if c.bad && (len(notices) != 1 || !strings.Contains(notices[0].Message, "10.00")) {
+				t.Fatalf("notices = %+v, want one 10.00 mismatch", notices)
+			}
+			if !c.bad && len(notices) != 0 {
+				t.Fatalf("notices = %+v, want none", notices)
+			}
+		})
 	}
 }
