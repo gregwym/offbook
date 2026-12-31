@@ -740,25 +740,33 @@ func (r *replay) holding(asset int64, prices func(int64, time.Time) dayPrice) Po
 // owner's primary currency (ADR 0013), and money has none.
 func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun) error {
 	entries, prices := s.repo.CostSources()
-	costs := map[holdingKey]*decimal.Decimal{}
+	costs, unowned := map[holdingKey]*decimal.Decimal{}, map[holdingKey]bool{}
 	for _, p := range run.positions {
 		a := run.replay.assets[p.AssetID]
-		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat ||
-			(p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())) {
+		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat {
 			continue
 		}
-		cost, err := PositionCost(ctx, s.repo.DB(), entries, prices, model.Position{UserID: p.OwnerUserID, AccountID: p.AccountID,
-			AssetID: p.AssetID, Quantity: p.Quantity, CostBasis: p.CostBasis, Mapped: p.Mapped}, p.CostCurrencyID)
+		held := model.Position{UserID: p.OwnerUserID, AccountID: p.AccountID,
+			AssetID: p.AssetID, Quantity: p.Quantity, CostBasis: p.CostBasis, Mapped: p.Mapped,
+			VestingTracked: p.VestingTracked, VestedQuantity: p.VestedQuantity, UnvestedQuantity: p.UnvestedQuantity,
+			UnknownVestingQuantity: p.UnknownVestingQuantity, VestingState: p.VestingState, VestingReason: p.VestingReason}
+		cost, err := PositionCost(ctx, s.repo.DB(), entries, prices, held, p.CostCurrencyID)
 		if err != nil {
 			return err
 		}
-		costs[holdingKey{p.AccountID, p.AssetID}] = cost
+		key := holdingKey{p.AccountID, p.AssetID}
+		costs[key], unowned[key] = cost, ownsNone(held)
 	}
 	for i := range run.report.Holdings {
 		h := &run.report.Holdings[i]
-		sum, known := decimal.Zero, len(h.Accounts) > 0
+		sum, owned, known := decimal.Zero, false, true
 		for j := range h.Accounts {
-			cost := costs[holdingKey{h.Accounts[j].AccountID, h.AssetID}]
+			key := holdingKey{h.Accounts[j].AccountID, h.AssetID}
+			if unowned[key] {
+				continue
+			}
+			owned = true
+			cost := costs[key]
 			h.Accounts[j].Cost = cost
 			if cost == nil {
 				known = false
@@ -766,7 +774,7 @@ func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun)
 			}
 			sum = sum.Add(*cost)
 		}
-		if known {
+		if owned && known {
 			h.Cost = &sum
 		}
 	}

@@ -12,14 +12,17 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
-// PositionCost is the cost shown for a current holding. The bank's saved
-// report wins when it covers exactly the units held; otherwise the ledger is
-// walked now from the transactions and the prices on hand, and counts only when
-// it holds those same units. A merged holding (Mapped) carries the bank's cost
-// and quantity itself; for any other, the cost cached on positions is never
-// trusted, so a price that arrives later or an edit that changes the history
-// shows up without a write to the position. Every surface — Investments, the
-// account page, MCP positions and the after-tax view — calls this.
+// PositionCost is the cost shown for a current holding. For a tracked vesting
+// holding the cost belongs to the units the owner holds, the vested ones:
+// partial or unknown vesting cannot say how many those are, so the cost is
+// unknown, and the bank's saved report or merged cost wins only when it covers
+// exactly those owned units. Otherwise the ledger is walked now from the
+// transactions and the prices on hand, and counts only when it holds those same
+// units. A holding without vesting information keeps the reported total and the
+// same cost as before. The cost cached on positions is never trusted, so a
+// price that arrives later or an edit that changes the history shows up without
+// a write to the position. Every surface — Investments, the account page, MCP
+// positions and the after-tax view — calls this.
 func PositionCost(
 	ctx context.Context,
 	db *gorm.DB,
@@ -28,19 +31,32 @@ func PositionCost(
 	held model.Position,
 	primaryAssetID int64,
 ) (*decimal.Decimal, error) {
-	if held.Mapped && held.CostBasis != nil {
+	owned := held.CountedQuantity()
+	if held.VestingTracked {
+		if held.VestingState != model.VestingComplete || held.UnknownVestingQuantity.IsPositive() || !owned.IsPositive() {
+			return nil, nil
+		}
+		if held.Mapped && held.CostBasis != nil && held.Quantity.Equal(owned) {
+			return held.CostBasis, nil
+		}
+	} else if held.Mapped && held.CostBasis != nil {
 		return held.CostBasis, nil
 	}
 	result, err := valuation.Recompute(ctx, entries, prices, held.UserID, held.AccountID, held.AssetID, primaryAssetID)
 	if err != nil {
 		return nil, fmt.Errorf("cost of asset %d: %w", held.AssetID, err)
 	}
-	if held.Mapped {
+	if held.VestingTracked {
+		if !result.Quantity.Equal(owned) {
+			return nil, nil
+		}
+	} else if held.Mapped {
 		// The history of a merged holding may sit under another code.
 		if !result.Quantity.Equal(held.Quantity) {
 			return nil, nil
 		}
-	} else {
+	}
+	if !held.Mapped {
 		bank, err := repository.ReportedCost(ctx, db, held.AccountID, held.AssetID, result.Quantity)
 		if err != nil {
 			return nil, fmt.Errorf("cost of asset %d: reported cost: %w", held.AssetID, err)
@@ -53,6 +69,13 @@ func PositionCost(
 		return nil, nil
 	}
 	return &result.CostBasis, nil
+}
+
+// ownsNone reports a holding known to be entirely unvested. Nothing in it is
+// owned yet, so it has no cost and leaves none unknown in a total.
+func ownsNone(held model.Position) bool {
+	return held.VestingTracked && held.VestingState == model.VestingComplete &&
+		held.UnknownVestingQuantity.IsZero() && held.CountedQuantity().IsZero()
 }
 
 // RefreshCost recomputes the ledger's cost for one (account, asset) pair and

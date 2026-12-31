@@ -143,8 +143,8 @@ function Change(props: Props) {
     return joined.length > 0 ? <p className="mt-1.5 text-xs text-warn">{INCOMPLETE_HISTORY}</p> : null
   }
   const change = subDecimal(worth.total, first.total)
-  const fraction = isZero(first.total) ? null : num(change) / num(first.total)
-  const down = fraction != null && fraction < 0
+  const fraction = isZero(first.total) ? null : num(change) / Math.abs(num(first.total))
+  const down = num(change) < 0
   const Icon = down ? TrendingDown : TrendingUp
   return (
     <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-sub">
