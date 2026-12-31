@@ -300,3 +300,45 @@ func TestOwnedCost_HouseholdSharedLedgerUsesSameRule(t *testing.T) {
 		t.Errorf("balance-only portfolio exposes cost: %s", raw)
 	}
 }
+
+// Vested shares moved to a broker leave only unvested ones in the stock plan.
+// Those have no cost and do not hide the cost of the shares owned elsewhere.
+func TestOwnedCost_AccountWithOnlyUnvestedSharesDoesNotHideTheRest(t *testing.T) {
+	p := newPortfolio(t)
+	stock := stockAsset(t, p.g, "DOWNED8")
+	p.prices(stock, on(5, 1), "10", on(5, 14), "12")
+	broker := p.account("Broker", "investment")
+	p.entry(broker, p.usd, on(5, 1), "1000", model.KindOpeningBalance)
+	p.trade(broker, on(5, 1), stock, "40", p.usd, "400")
+	plan := p.account("Equity plan", "investment")
+	p.entry(plan, stock, on(5, 1), "60", model.IncomeCategorySlug)
+	other := stockAsset(t, p.g, "DOWNED9")
+	p.prices(other, on(5, 1), "5", on(5, 14), "6")
+	p.entry(plan, other, on(5, 1), "10", model.IncomeCategorySlug)
+	p.settle()
+	seedVestComplete(t, p.g, p.user, plan, stock, on(5, 14).Add(12*time.Hour), "60", "0")
+	t.Cleanup(func() { p.g.Unscoped().Where("account_id = ?", plan).Delete(&model.HoldingVestingEvidence{}) })
+
+	cost := func() *decimal.Decimal {
+		return holdingOf(t, p.read(service.PortfolioQuery{Span: year()}), stock).Cost
+	}
+	wantCost(t, "shares owned at the broker", cost(), "400")
+	seedVestComplete(t, p.g, p.user, plan, other, on(5, 14).Add(12*time.Hour), "10", "10")
+	if gain := accountPage(t, p, plan).HoldingsGain; gain == nil || gain.Unknown != 0 || !gain.Cost.Equal(decimal.NewFromInt(50)) {
+		t.Errorf("plan account holdings gain = %+v, want cost 50 and none unknown", gain)
+	}
+
+	seedVestUnknown(t, p.g, p.user, plan, stock, on(5, 14).Add(13*time.Hour), "60", "Vesting details missing from this report", true)
+	wantCost(t, "unclear vesting in the plan", cost(), "")
+
+	if err := p.g.Unscoped().Where("account_id = ? AND as_of = ?", plan, on(5, 14).Add(13*time.Hour)).Delete(&model.HoldingVestingEvidence{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := p.g.Where("account_id = ? AND asset_id = ?", broker, stock).Delete(&model.Position{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := p.g.Where("account_id = ?", broker).Delete(&model.Transaction{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	wantCost(t, "nothing owned anywhere", cost(), "")
+}

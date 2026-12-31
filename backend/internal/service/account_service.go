@@ -676,6 +676,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		switch {
 		case detail.AllocationKind == model.AssetKindFiat:
 			detail.Cost, detail.Gain = nil, nil
+		case ownsNone(p):
 		case detail.Gain == nil:
 			total.Unknown++
 		default:

@@ -71,6 +71,13 @@ func PositionCost(
 	return &result.CostBasis, nil
 }
 
+// ownsNone reports a holding known to be entirely unvested. Nothing in it is
+// owned yet, so it has no cost and leaves none unknown in a total.
+func ownsNone(held model.Position) bool {
+	return held.VestingTracked && held.VestingState == model.VestingComplete &&
+		held.UnknownVestingQuantity.IsZero() && held.CountedQuantity().IsZero()
+}
+
 // RefreshCost recomputes the ledger's cost for one (account, asset) pair and
 // saves it on the position. A bank-reported cost that covers the same units is
 // kept; when the ledger cannot tell the cost, a saved ledger cost is cleared so
