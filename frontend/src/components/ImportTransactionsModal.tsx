@@ -26,6 +26,7 @@ import { ImportProgress } from './import/ImportProgress'
 import { NotOnStatement } from './import/NotOnStatement'
 import { OriginalDocument } from './import/OriginalDocument'
 import { PreviewResult } from './import/PreviewResult'
+import { HIDDEN_WHEN_PROVEN } from './import/statementIssues'
 import { PreviewSummary } from './import/PreviewSummary'
 import { SendDestination } from './import/SendDestination'
 import { AmountColumns, FlipSigns, SignCheck } from './import/SignCheck'
@@ -1137,7 +1138,7 @@ function batchSendLabel(count: number, host: string | undefined, needsAI: boolea
 function visibleStatementIssues(preview: ImportResult) {
   const issues = preview.statement?.issues ?? []
   if (preview.reconciled !== true || preview.totals_prove_rows !== true) return issues
-  return issues.filter((issue) => issue.code !== 'source_unverified')
+  return issues.filter((issue) => !HIDDEN_WHEN_PROVEN.has(issue.code))
 }
 
 function serverManifestRows(activity: ImportActivity): ManifestRow[] {

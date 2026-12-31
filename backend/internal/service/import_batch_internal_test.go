@@ -79,9 +79,6 @@ func TestReadinessNeedsLookReasons(t *testing.T) {
 		{"incomplete page", func(p *ImportResult) {
 			p.Statement.Issues = []ingestion.StatementIssue{{Code: "incomplete", Message: "Page 1 could not be read completely."}}
 		}, account, "USD", "could not be read completely"},
-		{"source mismatch", func(p *ImportResult) {
-			p.Statement.Issues = []ingestion.StatementIssue{{Code: "source_mismatch", Message: "Line 1: amount was not found on a source line."}}
-		}, account, "USD", "amount was not found"},
 		{"leaves out an existing entry", func(p *ImportResult) {
 			p.NotListed = &StatementReview{Entries: []UnlistedEntry{{ID: 1, LeaveOut: true}}}
 		}, account, "USD", "stop 1 existing entry"},
@@ -136,7 +133,7 @@ func TestReadinessNeedsLookReasons(t *testing.T) {
 
 func TestReadinessIgnoresHintsWhenTotalsProveRows(t *testing.T) {
 	account := &model.Account{LastFour: new("4821")}
-	for _, code := range []string{"source_unverified", "image_only", "statement_note", "repeats_left_out", "repeats_unchecked", "loan_payment_missing", "sold_without_money"} {
+	for _, code := range []string{"source_unverified", "source_mismatch", "image_only", "statement_note", "repeats_left_out", "repeats_unchecked", "loan_payment_missing", "sold_without_money"} {
 		p := readyPreview()
 		p.Statement.Issues = []ingestion.StatementIssue{{Code: code, Message: "AI note"}}
 		if state, reason := readiness(p, account, "USD"); state != ImportStateReady {
@@ -149,6 +146,63 @@ func TestOpenColumnsReason(t *testing.T) {
 	got := openColumnsReason(&OpenColumns{UnmappableError: &ingestion.UnmappableError{Missing: []string{"currency"}}})
 	if !strings.Contains(got, "currency") {
 		t.Fatalf("reason = %q", got)
+	}
+}
+
+// A source mismatch is only a hint once the totals prove every row; without
+// them it still asks the owner to look. A date that does not match the source
+// line always asks for a look, even when the totals fit.
+func TestReadinessSourceMismatchAndDate(t *testing.T) {
+	account := &model.Account{LastFour: new("4821")}
+	unproven := readyPreview()
+	unproven.TotalsProveRows = false
+	unproven.Statement.Issues = []ingestion.StatementIssue{{Code: "source_mismatch", Message: "Line 1: amount was not found on a source line."}}
+	if state, reason := readiness(unproven, account, "USD"); state != ImportStateNeedsLook || !strings.Contains(reason, "amount was not found") {
+		t.Fatalf("unproven mismatch = %q / %q, want needs look naming the amount", state, reason)
+	}
+	dated := readyPreview()
+	dated.Statement.Issues = []ingestion.StatementIssue{{Code: "source_date_mismatch", Message: "Line 1: the printed date is neither the transaction date nor the posting date."}}
+	if state, reason := readiness(dated, account, "USD"); state != ImportStateNeedsLook || !strings.Contains(reason, "printed date") {
+		t.Fatalf("proven date mismatch = %q / %q, want needs look naming the date", state, reason)
+	}
+}
+
+// Direction is not proven by totals that accept the opposite overall sign;
+// an opposite-direction notice keeps the statement waiting for a look.
+func TestReadinessOppositeDirectionNeedsLook(t *testing.T) {
+	account := &model.Account{LastFour: new("4821")}
+	p := readyPreview()
+	p.Statement.AccountType = "credit_card"
+	p.Statement.Issues = []ingestion.StatementIssue{{Code: "source_direction_mismatch", Message: "Line 1: the amount direction does not match the statement line."}}
+	if state, reason := readiness(p, account, "USD"); state != ImportStateNeedsLook || !strings.Contains(reason, "direction") {
+		t.Fatalf("opposite direction = %q / %q, want needs look naming the direction", state, reason)
+	}
+}
+
+// Overlay: an investment statement whose cash totals fit but whose holdings
+// are not checked is still not Ready, even when the source mismatch would be
+// a hint for a cash account.
+func TestReadinessInvestmentHoldingsNotProven(t *testing.T) {
+	account := &model.Account{LastFour: new("4821")}
+	p := readyPreview()
+	p.Statement.AccountType = "investment"
+	p.Statement.Issues = []ingestion.StatementIssue{{Code: "source_mismatch", Message: "Line 1: amount was not found on a source line."}}
+	p.Reconciled = nil
+	p.TotalsProveRows = true
+	if state, reason := readiness(p, account, "USD"); state != ImportStateNeedsLook || reason == "" {
+		t.Fatalf("investment without holdings proof = %q / %q, want needs look", state, reason)
+	}
+}
+
+// Overlay: a statement that only prints its closing balance is not proven, so
+// a source mismatch still shows instead of being treated as a hint.
+func TestReadinessClosingOnlyKeepsSourceMismatch(t *testing.T) {
+	account := &model.Account{LastFour: new("4821")}
+	p := readyPreview()
+	p.TotalsProveRows = false
+	p.Statement.Issues = []ingestion.StatementIssue{{Code: "source_mismatch", Message: "Line 1: amount was not found on a source line."}}
+	if state, reason := readiness(p, account, "USD"); state != ImportStateNeedsLook || !strings.Contains(reason, "amount was not found") {
+		t.Fatalf("closing-only with mismatch = %q / %q, want needs look naming the amount", state, reason)
 	}
 }
 

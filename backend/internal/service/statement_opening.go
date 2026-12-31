@@ -26,6 +26,9 @@ type StatementDifference struct {
 	Difference  decimal.Decimal `json:"difference"`
 	MissingFrom *time.Time      `json:"missing_from,omitempty"`
 	MissingTo   *time.Time      `json:"missing_to,omitempty"`
+	// Deferred marks a difference whose missing days are all covered by other
+	// pending statements of the account. Saving those first will check it again.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 type depositStatement struct {

@@ -8,8 +8,10 @@ const MOVES = ['wheel', 'touchstart', 'pointerdown', 'keydown']
 
 // keepScroll notes how far `box` is scrolled under `key` and first puts it back
 // where that key had it. A page loads its content again, so it holds the place
-// until the content is as long as it was, or the user moves. `source` is what
-// the scroll events arrive on, for a page the window.
+// until the content is as long as it was, or the user moves. A page whose parts
+// arrive one by one can be that long and then change again, so it carries
+// `data-filling` until the last part is in. `source` is what the scroll events
+// arrive on, for a page the window.
 export function keepScroll(key: string, box: Element, source: EventTarget = box): () => void {
   const kept = places.get(key)
   const until = performance.now() + PATIENCE
@@ -21,7 +23,8 @@ export function keepScroll(key: string, box: Element, source: EventTarget = box)
   }
   const hold = (at: Place) => {
     box.scrollTop = at.top
-    frame = box.scrollHeight < at.height && performance.now() < until ? requestAnimationFrame(() => hold(at)) : 0
+    const loading = box.scrollHeight < at.height || document.querySelector('[data-filling]') != null
+    frame = loading && performance.now() < until ? requestAnimationFrame(() => hold(at)) : 0
   }
   if (kept) hold(kept)
   else note()

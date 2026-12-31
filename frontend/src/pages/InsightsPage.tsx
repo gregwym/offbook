@@ -56,12 +56,12 @@ export function InsightsPage() {
   // The days on screen. Where they do not fit on one line, each date stays whole.
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
 
-  // While the page fills in its cards on the first load, keep the browser's
-  // scroll anchoring from moving a restored place; once every card is settled
-  // the normal anchoring keeps a card in place when the period changes.
-  const settled = result.state === 'ready' && result.data.summaryReady && result.data.recurring !== null && periodComplete
+  // Cards arrive one by one and their heights change as they do; keepScroll
+  // holds a restored place until the last one is in.
+  const filling = result.state === 'loading' ||
+    (result.state === 'ready' && !(result.data.summaryReady && result.data.recurring !== null && periodComplete))
   return (
-    <div className={settled ? undefined : '[overflow-anchor:none]'}>
+    <div data-filling={filling || undefined}>
       {/* The header stays in view while the cards it sets the days of do. */}
       <div>
         <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>

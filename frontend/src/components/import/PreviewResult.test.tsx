@@ -80,6 +80,16 @@ describe('PreviewResult (#1203)', () => {
     expect(screen.getByText('Conflicting transaction ID')).toBeInTheDocument()
   })
 
+  it('hides source-check hints only when the totals prove the rows', () => {
+    const issue = (code: string, message: string) => ({ code, message, page: 1 })
+    const proven = (issues: object[]) => result({ reconciled: true, totals_prove_rows: true, statement: { issues } })
+    expect(show(proven([issue('source_mismatch', 'Line 1: amount was not found on a source line.')]))).toHaveTextContent('Nothing to decide.')
+    cleanup()
+    expect(show(proven([issue('source_date_mismatch', 'Line 1: the printed date is neither the transaction date nor the posting date.')]))).not.toHaveTextContent('Nothing to decide.')
+    cleanup()
+    expect(show(result({ reconciled: false, totals_prove_rows: false, statement: { issues: [issue('source_mismatch', 'Line 1: amount was not found.')] } }))).not.toHaveTextContent('Nothing to decide.')
+  })
+
   it('warns when past bank reports stop matching', () => {
     const effect = (id: number, day: string, reported: string, before_difference: string, difference: string) => ({ id, day: `2026-05-${day}T1${id}:00:00Z`, reported, before_difference, difference })
     const change = { day: '2026-05-01', start: '2026-04-01', before: '7.50', after: '5' }

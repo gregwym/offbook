@@ -478,6 +478,28 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     expect(posts[1]).toEqual({ consent: 'true', config: 'v1' })
   })
 
+  it('hides a source mismatch on proven totals but keeps a wrong-date notice', async () => {
+    const stmt = job(143, 'mismatch.pdf', {
+      preview: preview({
+        reconciled: true,
+        totals_prove_rows: true,
+        statement: {
+          page_count: 1, processed_pages: 1,
+          issues: [
+            { code: 'source_mismatch', message: 'Line 1: amount was not found on a source line.', page: 1 },
+            { code: 'source_date_mismatch', message: 'Line 2: the printed date needs a look.', page: 1 },
+          ],
+        },
+      }),
+    })
+    const { container } = renderModal()
+    server.use(http.post(`${API}/imports`, () => HttpResponse.json({ data: stmt })))
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [pdf('mismatch.pdf')] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Send & preview' }))
+    expect(await screen.findByText(/the printed date needs a look/)).toBeVisible()
+    expect(screen.queryByText(/amount was not found on a source line/)).toBeNull()
+  })
+
   it('keeps the source-check sentence when reconciled is true but no printed total proves the rows', async () => {
     const stmt = job(142, 'closing-only.pdf', {
       preview: preview({
