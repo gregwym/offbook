@@ -23,7 +23,7 @@ export function NotOnStatement({ review, currency, onChange }: {
     <section aria-label="Not on this statement" className="space-y-2 rounded-lg border border-line p-3 text-body">
       <h3 className="font-medium text-ink">Not on this statement ({entries.length})</h3>
       <p>Your ledger has {entries.length === 1 ? 'an entry' : 'entries'} the statement does not list. Leave one out and it no longer counts in your balance and spending. The bank’s record stays, and undoing this import brings the entry back.</p>
-      {!verified && group.length > 0 && <p className="text-xs text-warn">The file does not prove that every line was read, so nothing is selected.</p>}
+      {!verified && <p className="text-xs text-warn">The file does not prove that every line was read, so nothing is selected.</p>}
       {group.length > 0 && (
         <label className="flex items-start gap-2 font-medium text-ink">
           <input

@@ -24,7 +24,7 @@ The issuer's statement does tell. Offbook already compared each statement line w
 
 **The decision belongs to the import.** Its receipt keeps the period, the entries left out and the ones the owner chose to keep. The entries stay in the table as deleted (`deleted_by = 'statement'`), as adjustments do in ADR 0051, with their bank records. After every import and undo the receipts that stand are applied again:
 
-- Undoing the import brings the entries back.
+- Undoing the import brings the entries back. If another import that made an entry is undone after a statement left it out, its removal becomes that import's undo and stays when the statement is undone, unless the owner changed it or another source still lists it.
 - A later statement that lists an entry brings it back.
 - An entry the owner kept is not suggested again.
 - A bank sync that sends the record again files it with the entry and changes nothing, also through a new connection to the bank. If the bank withdraws the record, undo no longer brings the entry back.

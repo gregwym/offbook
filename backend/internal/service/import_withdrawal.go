@@ -102,6 +102,18 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 				preserved[t.ID] = true
 			}
 		}
+		// An entry a statement set aside still belongs to the import that made
+		// it; withdrawing that import retires it instead of leaving the
+		// statement to bring it back later.
+		for _, t := range b.Aside {
+			if t.ImportJobID != nil && *t.ImportJobID == jobID {
+				affected[t.ID] = true
+			}
+			d, ok := entries[t.ID]
+			if !ok || !d.unedited(t) || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
+				preserved[t.ID] = true
+			}
+		}
 		var splits []int64
 		if err := ts.db.Model(&model.TransactionSplit{}).Where("user_id=? AND transaction_id IN (SELECT id FROM transactions WHERE user_id=? AND account_id=?)", uid, uid, aid).Distinct().Pluck("transaction_id", &splits).Error; err != nil {
 			return err
@@ -116,6 +128,18 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 		}
 		removed := map[int64]bool{}
 		for _, t := range b.Rows {
+			if !affected[t.ID] {
+				continue
+			}
+			if preserved[t.ID] {
+				result.Preserved++
+				continue
+			}
+			removed[t.ID] = true
+			receipt.Removed = append(receipt.Removed, t.ID)
+			touched[t.AssetID] = true
+		}
+		for _, t := range b.Aside {
 			if !affected[t.ID] {
 				continue
 			}
@@ -155,7 +179,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			return err
 		}
 		if len(receipt.Removed) > 0 {
-			res := ts.db.Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND id IN ?", uid, aid, receipt.Removed).Updates(map[string]any{"deleted_at": now, "deleted_by": model.DeletedByImportUndo})
+			res := ts.db.Unscoped().Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND id IN ?", uid, aid, receipt.Removed).Updates(map[string]any{"deleted_at": now, "deleted_by": model.DeletedByImportUndo})
 			if res.Error != nil {
 				return res.Error
 			}

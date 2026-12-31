@@ -191,6 +191,85 @@ func TestDepositStatement_UnprovenListsWithoutSelecting(t *testing.T) {
 	}
 }
 
+// Undoing the CSV import first and the statement second does not bring back
+// the entry the statement had left out. The CSV import's undo owns its removal.
+func TestDepositStatement_UndoCSVThenStatementDoesNotReviveUnlisted(t *testing.T) {
+	b := newStatementBook(t)
+	csv := b.add("ledger.csv", mustExtract(t,
+		"Date,Description,Amount\n2026-02-05,Grocer,-100.00\n2026-02-15,Coffee,-50.00\n2026-02-20,Pay,200.00\n"))
+	extra := b.entry("-50")
+	stmt := b.add("feb", printedBank("2026-02-01", "2026-02-28", "1000.00", "1100.00",
+		"2026-02-05 -100.00 Grocer", "2026-02-20 200.00 Pay"))
+	if gone := b.entry("-50"); !gone.DeletedAt.Valid || gone.DeletedBy == nil || *gone.DeletedBy != model.DeletedByStatement {
+		t.Fatalf("unlisted entry before undo = %+v, want set aside by statement", gone)
+	}
+	b.undo(csv)
+	b.undo(stmt)
+	got := b.entry("-50")
+	if got.ID != extra.ID || !got.DeletedAt.Valid || got.DeletedBy == nil || *got.DeletedBy != model.DeletedByImportUndo {
+		t.Errorf("unlisted entry after undoing CSV then statement = %+v, want still gone by import undo", got)
+	}
+	var live int64
+	b.ok(b.db.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND deleted_at IS NULL", b.aid, model.KindFlow).Count(&live).Error)
+	if live != 0 {
+		t.Errorf("live flows after undoing both imports = %d, want 0", live)
+	}
+}
+
+// Undoing the CSV import does not take ownership of an entry the owner
+// changed or another current source still supports.
+func TestDepositStatement_UndoCSVPreservesEditedAndOtherSources(t *testing.T) {
+	t.Run("owner edited", func(t *testing.T) {
+		b := newStatementBook(t)
+		csv := b.add("ledger.csv", mustExtract(t,
+			"Date,Description,Amount\n2026-02-05,Grocer,-100.00\n2026-02-15,Coffee,-50.00\n2026-02-20,Pay,200.00\n"))
+		extra := b.entry("-50")
+		merchant := "Corner Market"
+		tags := []string{"weekly"}
+		if _, err := b.svc.Update(t.Context(), b.uid, extra.ID, service.UpdateTransactionInput{
+			MerchantName: &merchant, Tags: &tags,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		stmt := b.add("feb", printedBank("2026-02-01", "2026-02-28", "1000.00", "1100.00",
+			"2026-02-05 -100.00 Grocer", "2026-02-20 200.00 Pay"))
+		b.undo(csv)
+		if got := b.entry("-50"); got.DeletedBy == nil || *got.DeletedBy != model.DeletedByStatement {
+			t.Errorf("edited entry after undo CSV = %+v, want still left out by statement", got)
+		}
+		b.undo(stmt)
+		got := b.entry("-50")
+		if got.ID != extra.ID || got.DeletedAt.Valid || got.MerchantName == nil || *got.MerchantName != merchant || !slices.Equal([]string(got.Tags), tags) {
+			t.Errorf("edited entry after undo statement = %+v, want live with its merchant and tags", got)
+		}
+	})
+
+	t.Run("other source", func(t *testing.T) {
+		b := newStatementBook(t)
+		first := b.add("ledger.csv", mustExtract(t,
+			"Date,Description,Amount\n2026-02-05,Grocer,-100.00\n2026-02-15,Coffee,-50.00\n2026-02-20,Pay,200.00\n"))
+		extra := b.entry("-50")
+		second := b.add("other.csv", mustExtract(t, "Date,Description,Amount\n2026-02-15,Coffee,-50.00\n"))
+		if second.InsertedCount != 0 || second.DuplicateCount != 1 {
+			t.Fatalf("second CSV inserted=%d duplicate=%d, want linked to the existing entry", second.InsertedCount, second.DuplicateCount)
+		}
+		stmt := b.add("feb", printedBank("2026-02-01", "2026-02-28", "1000.00", "1100.00",
+			"2026-02-05 -100.00 Grocer", "2026-02-20 200.00 Pay"))
+		b.undo(first)
+		if got := b.entry("-50"); got.DeletedBy == nil || *got.DeletedBy != model.DeletedByStatement {
+			t.Errorf("supported entry after undo first CSV = %+v, want still left out by statement", got)
+		}
+		b.undo(stmt)
+		if got := b.entry("-50"); got.ID != extra.ID || got.DeletedAt.Valid {
+			t.Errorf("supported entry after undo statement = %+v, want live", got)
+		}
+		b.undo(second)
+		if got := b.entry("-50"); !got.DeletedAt.Valid || got.DeletedBy == nil || *got.DeletedBy != model.DeletedByImportUndo {
+			t.Errorf("entry after its last source is undone = %+v, want gone by import undo", got)
+		}
+	})
+}
+
 // A matched entry keeps the category, merchant and tags the owner gave it,
 // on both checking and savings accounts.
 func TestDepositStatement_MatchedEntryKeepsFields(t *testing.T) {
