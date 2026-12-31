@@ -24,4 +24,16 @@ describe('LoanPreview', () => {
     expect(container.textContent).toContain('$3,000.00')
     expect(container.textContent).toContain('$500.00')
   })
+
+  it('hides the changed block when there are no previous terms or no real change', () => {
+    const loan = {
+      effective_on: '2032-01-01',
+      terms: { rate: '6', principal_and_interest: '2500', escrow: '500', escrow_balance: '1400' },
+      payments: [],
+    }
+    const { rerender } = render(<LoanPreview currency="USD" loan={loan} />)
+    expect(screen.queryByText('Changed from the previous terms')).toBeNull()
+    rerender(<LoanPreview currency="USD" loan={{ ...loan, previous: { rate: '6', escrow: '500' }, changed: [] }} />)
+    expect(screen.queryByText('Changed from the previous terms')).toBeNull()
+  })
 })

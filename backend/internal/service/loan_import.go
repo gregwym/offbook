@@ -605,12 +605,12 @@ func prepareLoanImport(ext *ingestion.Extraction, previousTerms []model.LoanTerm
 		preview.EffectiveOn = details.EffectiveOn.Format(time.DateOnly)
 		if len(previousTerms) > 0 {
 			prev := EffectiveLoanTerms(previousTerms, details.EffectiveOn.AddDate(0, 0, -1))
-			prevJSON := loanPartsJSON(prev)
-			preview.Previous = &prevJSON
-			preview.Changed = loanTermFields(&prev, &parts)
+			if changed := loanTermFields(&prev, &parts); len(changed) > 0 {
+				prevJSON := loanPartsJSON(prev)
+				preview.Previous = &prevJSON
+				preview.Changed = changed
+			}
 		}
-	} else {
-		preview.Changed = loanTermFields(nil, &parts)
 	}
 	for _, p := range details.Payments {
 		preview.Payments = append(preview.Payments, LoanPaymentData{

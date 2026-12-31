@@ -118,43 +118,37 @@ func LoanTermHistory(rows []model.LoanTerm) []LoanTermDay {
 	for _, key := range keys {
 		cur := EffectiveLoanTerms(rows, days[key])
 		if prev == nil {
-			out = append(out, LoanTermDay{EffectiveOn: key, Terms: cur, Changed: loanTermFields(nil, &cur)})
-			c := cur
-			prev = &c
-			continue
-		}
-		changed := loanTermFields(prev, &cur)
-		if len(changed) > 0 {
+			out = append(out, LoanTermDay{EffectiveOn: key, Terms: cur, Changed: presentLoanTermFields(&cur)})
+		} else if changed := loanTermFields(prev, &cur); len(changed) > 0 {
 			out = append(out, LoanTermDay{EffectiveOn: key, Terms: cur, Changed: changed})
-			c := cur
-			prev = &c
 		}
+		c := cur
+		prev = &c
 	}
 	return out
 }
 
+// loanTermFields lists the term fields present on both sides whose values
+// differ. A field that first appears or stops being printed is not a change,
+// and escrow_balance is a balance that moves monthly, not a term.
 func loanTermFields(a, b *LoanTermParts) []string {
+	if a == nil || b == nil {
+		return nil
+	}
 	var out []string
-	diff := func(name string, same bool) {
-		if !same {
+	diff := func(name string, changed bool) {
+		if changed {
 			out = append(out, name)
 		}
 	}
 	dec := func(x, y *decimal.Decimal) bool {
-		if x == nil || y == nil {
-			return x == nil && y == nil
-		}
-		return x.Equal(*y)
+		return x != nil && y != nil && !x.Equal(*y)
 	}
 	day := func(x, y *time.Time) bool {
-		if x == nil || y == nil {
-			return x == nil && y == nil
-		}
-		return x.Format(time.DateOnly) == y.Format(time.DateOnly)
+		return x != nil && y != nil && x.Format(time.DateOnly) != y.Format(time.DateOnly)
 	}
-	str := func(x, y string) bool { return x == y }
-	if a == nil {
-		a = &LoanTermParts{}
+	str := func(x, y string) bool {
+		return x != "" && y != "" && x != y
 	}
 	diff("rate", dec(a.Rate, b.Rate))
 	diff("rate_type", str(a.RateType, b.RateType))
@@ -166,7 +160,32 @@ func loanTermFields(a, b *LoanTermParts) []string {
 	diff("opened_on", day(a.OpenedOn, b.OpenedOn))
 	diff("original_amount", dec(a.OriginalAmount, b.OriginalAmount))
 	diff("credit_limit", dec(a.CreditLimit, b.CreditLimit))
-	diff("escrow_balance", dec(a.EscrowBalance, b.EscrowBalance))
+	return out
+}
+
+// presentLoanTermFields lists every term value then in force. It is the first
+// history period's baseline, which has no earlier terms to compare against.
+func presentLoanTermFields(p *LoanTermParts) []string {
+	if p == nil {
+		return nil
+	}
+	var out []string
+	add := func(name string, present bool) {
+		if present {
+			out = append(out, name)
+		}
+	}
+	add("rate", p.Rate != nil)
+	add("rate_type", p.RateType != "")
+	add("rate_changes_on", p.RateChangesOn != nil)
+	add("principal_and_interest", p.PrincipalAndInterest != nil)
+	add("escrow", p.Escrow != nil)
+	add("matures_on", p.MaturesOn != nil)
+	add("interest_only_until", p.InterestOnlyUntil != nil)
+	add("opened_on", p.OpenedOn != nil)
+	add("original_amount", p.OriginalAmount != nil)
+	add("credit_limit", p.CreditLimit != nil)
+	add("escrow_balance", p.EscrowBalance != nil)
 	return out
 }
 
