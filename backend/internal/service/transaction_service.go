@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -420,21 +421,34 @@ func (s *TransactionService) markTotalCostFillable(ctx context.Context, userID i
 		cashAsset[a.ID] = a.PrimaryQuoteAssetID
 	}
 	prices := repository.NewPriceRepository(s.db)
+	lastDay := map[int64]time.Time{}
 	for _, i := range filtered {
 		r := &rows[i]
 		if r.AssetID == cashAsset[r.AccountID] {
 			continue
 		}
 		asOf := r.TransactionDate.UTC().Add(24*time.Hour - time.Second)
-		price, err := prices.LatestPriceAt(ctx, r.AssetID, primary, asOf)
-		if errors.Is(err, repository.ErrNotFound) {
-			r.TotalCostFillable = true
+		if asOf.After(lastDay[r.AssetID]) {
+			lastDay[r.AssetID] = asOf
+		}
+	}
+	cached := map[int64][]model.Price{}
+	for _, i := range filtered {
+		r := &rows[i]
+		if r.AssetID == cashAsset[r.AccountID] {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("load cost close: %w", err)
+		series, loaded := cached[r.AssetID]
+		if !loaded {
+			series, err = prices.HistoryThrough(ctx, r.AssetID, primary, lastDay[r.AssetID])
+			if err != nil {
+				return fmt.Errorf("load cost close: %w", err)
+			}
+			cached[r.AssetID] = series
 		}
-		if !valuation.CloseWithinWindow(r.TransactionDate, price.AsOf) {
+		asOf := r.TransactionDate.UTC().Add(24*time.Hour - time.Second)
+		idx := sort.Search(len(series), func(i int) bool { return series[i].AsOf.After(asOf) }) - 1
+		if idx < 0 || !valuation.CloseWithinWindow(r.TransactionDate, series[idx].AsOf) {
 			r.TotalCostFillable = true
 		}
 	}

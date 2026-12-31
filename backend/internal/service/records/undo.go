@@ -141,8 +141,17 @@ func (s *session) splitsAsLeft(rows []changeRow) error {
 	return nil
 }
 
+// rowColumn is the primary key column a table's rows are noted under.
+func rowColumn(table string) string {
+	if table == "user_settings" {
+		return "user_id"
+	}
+	return "id"
+}
+
 func (s *session) reverseRow(r changeRow) error {
 	table := clause.Table{Name: r.TableName}
+	key := rowColumn(r.TableName)
 	if err := s.liveCategory(&r); err != nil {
 		return err
 	}
@@ -153,7 +162,7 @@ func (s *session) reverseRow(r changeRow) error {
 	// Later edits win, whether the receipt added the row or changed it. The
 	// lock keeps one from being saved between the comparison and the undo.
 	var changed []string
-	if err := s.tx.Raw(`WITH stored AS (SELECT to_jsonb(t) AS row FROM ? t WHERE t.id = ? FOR UPDATE)
+	if err := s.tx.Raw(`WITH stored AS (SELECT to_jsonb(t) AS row FROM ? t WHERE t.`+key+` = ? FOR UPDATE)
 		SELECT e.key FROM jsonb_each(?::jsonb) e
 		WHERE e.key <> 'updated_at' AND e.value IS DISTINCT FROM (SELECT row FROM stored) -> e.key ORDER BY e.key`,
 		table, r.RowID, string(r.After)).Scan(&changed).Error; err != nil {
@@ -207,13 +216,13 @@ func (s *session) remove(table clause.Table, r changeRow) error {
 		}
 	}
 	if !slices.Contains(softDeleted, r.TableName) {
-		return s.tx.Exec("DELETE FROM ? WHERE id = ?", table, r.RowID).Error
+		return s.tx.Exec("DELETE FROM ? WHERE "+rowColumn(r.TableName)+" = ?", table, r.RowID).Error
 	}
 	by := ""
 	if r.TableName == "transactions" {
 		by = ", deleted_by = 'user'"
 	}
-	return s.tx.Exec("UPDATE ? SET deleted_at = now(), updated_at = now()"+by+" WHERE id = ?", table, r.RowID).Error
+	return s.tx.Exec("UPDATE ? SET deleted_at = now(), updated_at = now()"+by+" WHERE "+rowColumn(r.TableName)+" = ?", table, r.RowID).Error
 }
 
 // restore puts back the columns an update changed.
@@ -233,7 +242,7 @@ func (s *session) restore(table clause.Table, r changeRow) error {
 	}
 	args = append(args, table, string(r.Before), r.RowID)
 	return s.tx.Exec("UPDATE ? AS t SET "+strings.Join(sets, ", ")+
-		" FROM jsonb_populate_record(NULL::?, ?::jsonb) AS old WHERE t.id = ?", args...).Error
+		" FROM jsonb_populate_record(NULL::?, ?::jsonb) AS old WHERE t."+rowColumn(r.TableName)+" = ?", args...).Error
 }
 
 // reversePosition folds the quantity from the ledger again and puts back the

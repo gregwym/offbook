@@ -883,3 +883,47 @@ func TestStatementsSettleChanges(t *testing.T) {
 	b.change(edit("transactions", "delete", adjustment.ID, nil))
 	b.holds(account, usd, "80")
 }
+
+// Settings are keyed by user_id, so preview, receipt and undo have to find
+// the row without an id column like other editable tables.
+func TestChange_SettingsTaxRatesPreviewReceiptUndoAndRow(t *testing.T) {
+	b := newBook(t)
+	update := edit("settings", "update", b.user, fields{"long_term_tax_rate": "20", "short_term_tax_rate": "35.5"})
+
+	seen, err := b.svc.Change(b.Context(), b.user, records.Request{Preview: true, Edits: []records.Edit{update}})
+	b.ok(err)
+	if !seen.Preview || len(seen.Changes) != 1 || seen.Changes[0].Table != "user_settings" ||
+		seen.Changes[0].ID != b.user || fmt.Sprint(seen.Changes[0].After["long_term_tax_rate"]) != "20" {
+		t.Fatalf("preview %+v", seen)
+	}
+	if _, err := b.svc.Row(b.Context(), b.user, "settings", b.user); !errors.Is(err, records.ErrRecordNotFound) {
+		t.Fatalf("a preview kept settings: %v", err)
+	}
+
+	applied := b.change(update)
+	if len(applied.Changes) != 1 || applied.Changes[0].Table != "user_settings" || applied.Changes[0].ID != b.user {
+		t.Fatalf("receipt %+v", applied)
+	}
+	b.has("settings", b.user, fields{"long_term_tax_rate": "20", "short_term_tax_rate": "35.5"})
+	if _, err := b.svc.Row(b.Context(), b.withUser(false).user, "settings", b.user); !errors.Is(err, records.ErrRecordNotFound) {
+		t.Fatalf("another user read settings: %v", err)
+	}
+
+	undone := b.undo(applied)
+	if len(undone.Changes) != 1 || undone.Changes[0].Table != "user_settings" {
+		t.Fatalf("undo receipt %+v", undone)
+	}
+	b.has("settings", b.user, fields{"long_term_tax_rate": nil, "short_term_tax_rate": nil})
+
+	b.undo(undone) // redo
+	b.has("settings", b.user, fields{"long_term_tax_rate": "20", "short_term_tax_rate": "35.5"})
+
+	changed := b.change(edit("settings", "update", b.user, fields{"long_term_tax_rate": "22", "short_term_tax_rate": nil}))
+	if len(changed.Changes) != 1 || fmt.Sprint(changed.Changes[0].Before["long_term_tax_rate"]) != "20" ||
+		fmt.Sprint(changed.Changes[0].Before["short_term_tax_rate"]) != "35.5" {
+		t.Fatalf("rate change receipt %+v", changed)
+	}
+	b.has("settings", b.user, fields{"long_term_tax_rate": "22", "short_term_tax_rate": nil})
+	b.undo(changed)
+	b.has("settings", b.user, fields{"long_term_tax_rate": "20", "short_term_tax_rate": "35.5"})
+}
