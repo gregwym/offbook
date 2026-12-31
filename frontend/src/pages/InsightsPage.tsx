@@ -57,7 +57,7 @@ export function InsightsPage() {
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
 
   return (
-    <>
+    <div className="[overflow-anchor:none]">
       {/* The header stays in view while the cards it sets the days of do. */}
       <div>
         <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>
@@ -75,7 +75,7 @@ export function InsightsPage() {
       </div>
       {started && <TodayCards data={loaded} reload={result.reload} />}
       {started && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} reload={result.reload} />}
-    </>
+    </div>
   )
 }
 
