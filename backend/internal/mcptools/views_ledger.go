@@ -8,6 +8,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -76,7 +77,7 @@ type reconciliationFilter struct {
 
 func (src Sources) ledgerViews() []View {
 	return []View{
-		view("accounts", "Your accounts with balances, bank sync status and the last balance report. On a card, open_difference is what the bank reports less the ledger; it waits for this period's statement and is not an error.",
+		view("accounts", "Your accounts with balances, bank sync status and the last balance report. On a card, open_difference is what the bank reports less the ledger; it waits for this period's statement and is not an error.", "accounts",
 			func(ctx context.Context, userID int64, in accountFilter) (Result, error) {
 				f := repository.AccountFilter{
 					AccountType: in.Type, InstitutionSlug: in.Institution, Limit: in.Size(), Offset: in.Skip(),
@@ -88,12 +89,12 @@ func (src Sources) ledgerViews() []View {
 				rows, total, err := src.Accounts.ListResponse(ctx, userID, f)
 				return Result{Data: rows, Total: &total}, err
 			}),
-		view("account", "One account, with its holdings.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
+		view("account", "One account, with its holdings.", "accounts", func(ctx context.Context, userID int64, in accountID) (Result, error) {
 			return one(src.Accounts.GetResponse(ctx, userID, int64(in.AccountID)))
 		}),
-		view("balance_at", "What an account held and was worth at the end of a past day, worked out from the ledger and saved prices. A null balance means there is no history that far back.",
+		view("balance_at", "What an account held and was worth at the end of a past day, worked out from the ledger and saved prices. A null balance means there is no history that far back.", "accounts",
 			src.balanceAt),
-		view("loan", "One loan account: its effective terms, term history, payment breakdowns, remaining principal, past balance curve and projected payoff, remaining interest and schedule. Nothing here is saved except the term and payment rows.",
+		view("loan", "One loan account: its effective terms, term history, payment breakdowns, remaining principal, past balance curve and projected payoff, remaining interest and schedule. Nothing here is saved except the term and payment rows.", "accounts",
 			func(ctx context.Context, userID int64, in accountID) (Result, error) {
 				if src.Loans == nil {
 					return Result{}, errors.New("loans are not available")
@@ -101,19 +102,36 @@ func (src Sources) ledgerViews() []View {
 				out, err := src.Loans.View(ctx, userID, int64(in.AccountID))
 				return Result{Data: out}, err
 			}),
-		view("positions", "Your holdings with quantity, cost basis and today's value in your primary currency.", src.positions),
-		view("prices", "Saved prices of one asset.", src.prices),
-		view("transactions", "Ledger entries, newest first: bank entries, trades, openings and adjustments, with splits, tags, notes and links to their source.",
+		view("positions", "Your holdings with quantity, cost basis and today's value in your primary currency.", "investments", src.positions),
+		view("prices", "Saved prices of one asset.", "investments", src.prices),
+		view("transactions", "Ledger entries, newest first: bank entries, trades, openings and adjustments, with splits, tags, notes and links to their source.", "transactions",
 			src.transactions),
-		view("transaction", "One ledger entry.", func(ctx context.Context, userID int64, in struct {
+		view("transaction", "One ledger entry.", "transactions", func(ctx context.Context, userID int64, in struct {
 			ID mcpserver.ID `json:"transaction_id"`
 		}) (Result, error) {
-			return one(src.Transactions.Get(ctx, userID, int64(in.ID)))
+			id := int64(in.ID)
+			rows, _, err := src.Transactions.List(ctx, userID, repository.TransactionFilter{
+				TransactionID: &id, Limit: 1, OnlyCash: !allows(ctx, mcpscope.Investments),
+			})
+			if err != nil {
+				return Result{}, err
+			}
+			if len(rows) == 0 {
+				return Result{}, repository.ErrNotFound
+			}
+			wrapped, err := src.withAccountNames(ctx, userID, rows)
+			if err != nil {
+				return Result{}, err
+			}
+			return one(wrapped[0], nil)
 		}),
-		view("tags", "Your tags and how many entries use each.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			return one(src.Transactions.ListTags(ctx, userID))
+		view("tags", "Your tags and how many entries use each.", "transactions", func(ctx context.Context, userID int64, _ none) (Result, error) {
+			if allows(ctx, mcpscope.Investments) {
+				return one(src.Transactions.ListTags(ctx, userID))
+			}
+			return one(src.Transactions.ListTagsCash(ctx, userID))
 		}),
-		view("reconciliation", "Every balance report for an account next to what the ledger said at that time, and the adjustments that explain the difference. open_difference on a card waits for this period's statement.",
+		view("reconciliation", "Every balance report for an account next to what the ledger said at that time, and the adjustments that explain the difference. open_difference on a card waits for this period's statement.", "source_records",
 			src.reconciliation),
 	}
 }
@@ -224,8 +242,13 @@ func (src Sources) transactions(ctx context.Context, userID int64, in transactio
 	for _, id := range in.SubcategoryIDs {
 		f.SubcategoryIDs = append(f.SubcategoryIDs, int64(id))
 	}
+	f.OnlyCash = !allows(ctx, mcpscope.Investments)
 	rows, total, err := src.Transactions.List(ctx, userID, f)
-	out := Result{Data: append([]model.Transaction{}, rows...), Total: &total}
+	if err != nil {
+		return Result{Total: &total}, err
+	}
+	wrapped, err := src.withAccountNames(ctx, userID, rows)
+	out := Result{Data: wrapped, Total: &total}
 	if err != nil || !in.Spending {
 		return out, err
 	}
@@ -342,5 +365,65 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 		out.Positions = append(out.Positions, row)
 	}
 	out.Balance = &total
+	if !allows(ctx, mcpscope.Investments) {
+		out.Positions = []heldThen{}
+	}
 	return one(out, nil)
+}
+
+// transactionRow is one entry as the assistant reads it: the account name keeps
+// an entry readable even when Accounts is not granted. No balance is attached.
+type transactionRow struct {
+	model.Transaction
+	AccountName string `json:"account_name,omitempty"`
+}
+
+func (src Sources) withAccountNames(ctx context.Context, userID int64, rows []model.Transaction) ([]transactionRow, error) {
+	out := make([]transactionRow, 0, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.AccountID)
+	}
+	var accounts []struct {
+		ID   int64
+		Name string
+	}
+	if err := src.DB.WithContext(ctx).Unscoped().Model(&model.Account{}).
+		Select("id, name").Where("user_id = ? AND id IN ?", userID, ids).Scan(&accounts).Error; err != nil {
+		return nil, err
+	}
+	names := make(map[int64]string, len(accounts))
+	for _, a := range accounts {
+		names[a.ID] = a.Name
+	}
+	for _, r := range rows {
+		out = append(out, transactionRow{Transaction: r, AccountName: names[r.AccountID]})
+	}
+	return out, nil
+}
+
+// investmentTransactionIDs returns which of ids belong to investment accounts
+// or non-cash assets, the rows a Transactions-only key must not see.
+func (src Sources) investmentTransactionIDs(ctx context.Context, userID int64, ids []int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var found []int64
+	err := src.DB.WithContext(ctx).Raw(`
+		SELECT t.id FROM transactions t
+		JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+		JOIN assets s ON s.id = t.asset_id
+		WHERE t.user_id = ? AND t.id IN ? AND (a.account_type IN ('investment', 'crypto') OR s.kind <> 'fiat')`,
+		userID, ids).Scan(&found).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
 }

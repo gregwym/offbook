@@ -46,8 +46,11 @@ type TransactionFilter struct {
 	// (such as a budget's USD fallback). Empty or unknown uses the book currency.
 	Currency    string
 	GroupTrades bool
-	Limit       int
-	Offset      int
+	// OnlyCash leaves out investment accounts and non-cash assets. A limited
+	// key without Investments reads only cash accounts and fiat transactions.
+	OnlyCash bool
+	Limit    int
+	Offset   int
 }
 
 // merchantLabelSQL is the merchant label Top merchants groups by, over
@@ -156,6 +159,10 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	}
 	if f.Tag != "" {
 		q = q.Where("tags @> ARRAY[?]::text[]", f.Tag)
+	}
+	if f.OnlyCash {
+		q = q.Where("account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto'))", userID)
+		q = q.Where("asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')")
 	}
 	return q, nil
 }
@@ -304,14 +311,21 @@ type TagCount struct {
 	Count int64  `json:"count"`
 }
 
-func (r *transactionRepo) ListTags(ctx context.Context, userID int64) ([]TagCount, error) {
+func (r *transactionRepo) ListTags(ctx context.Context, userID int64, onlyCash ...bool) ([]TagCount, error) {
 	out := []TagCount{}
 	own, value := ShownAccounts(userID).where("t.user_id", "t.account_id")
+	args := []any{value}
+	cash := ""
+	if len(onlyCash) > 0 && onlyCash[0] {
+		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto'))
+			AND t.asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')`
+		args = append(args, userID)
+	}
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT tag AS name, COUNT(*) AS count
 		FROM transactions t, unnest(t.tags) AS tag
-		WHERE `+own+` AND t.deleted_at IS NULL
+		WHERE `+own+` AND t.deleted_at IS NULL`+cash+`
 		GROUP BY tag
-		ORDER BY lower(tag), tag`, value).Scan(&out).Error
+		ORDER BY lower(tag), tag`, args...).Scan(&out).Error
 	return out, err
 }

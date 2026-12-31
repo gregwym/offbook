@@ -102,7 +102,7 @@ func TestMigration000101_NamedMCPKeys(t *testing.T) {
 		user, auth.HashToken(session, secret), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/me/mcp-keys", strings.NewReader(`{"name":"Second"}`))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/me/mcp-keys", strings.NewReader(`{"name":"Second","full_access":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}

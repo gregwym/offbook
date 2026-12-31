@@ -80,3 +80,8 @@ func canonicalizeTags(ctx context.Context, repo repository.TransactionRepository
 func (s *TransactionService) ListTags(ctx context.Context, userID int64) ([]repository.TagCount, error) {
 	return s.repo.ListTags(ctx, userID)
 }
+
+// ListTagsCash returns tag counts over cash accounts and fiat rows only.
+func (s *TransactionService) ListTagsCash(ctx context.Context, userID int64) ([]repository.TagCount, error) {
+	return s.repo.ListTags(ctx, userID, true)
+}

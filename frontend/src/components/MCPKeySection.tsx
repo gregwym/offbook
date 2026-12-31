@@ -1,5 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { createMCPKey, listMCPKeys, mcpEndpoint, revokeMCPKey, type MCPKey } from '../api/mcpKey'
+import {
+  createMCPKey, listMCPKeys, mcpEndpoint, MCP_CATEGORIES, orderedScopes, revokeMCPKey, scopeKey, scopeSummary,
+  updateMCPKey, type MCPBook, type MCPKey, type MCPKeyAccess,
+} from '../api/mcpKey'
+import { useScopeStore } from '../store/scopeStore'
 import { SettingsCard } from './settings/SettingsCard'
 
 function NewKey({ value, onDone }: { value: string; onDone: () => void }) {
@@ -26,9 +30,123 @@ function Times({ created_at, last_used_at }: MCPKey) {
   return <p className="text-xs text-sub">{created_at ? `Created ${at(created_at)}` : 'Created: unknown'} · {used}</p>
 }
 
+type Draft = { full: boolean; scopes: Set<string> }
+
+const defaultDraft = (): Draft => ({ full: false, scopes: new Set([scopeKey('personal', 'totals')]) })
+const draftFromKey = (key: MCPKey): Draft => {
+  const scopes = key.scopes ?? []
+  return scopes.length === 0 ? { full: true, scopes: new Set() } : { full: false, scopes: new Set(scopes) }
+}
+const accessFromDraft = (draft: Draft): MCPKeyAccess =>
+  draft.full ? { full_access: true } : { full_access: false, scopes: orderedScopes(draft.scopes) }
+const draftValid = (draft: Draft) => draft.full || draft.scopes.size > 0
+
+function ScopeTable({ inHousehold, scopes, onToggle, idPrefix }: {
+  inHousehold: boolean
+  scopes: Set<string>
+  onToggle: (key: string, checked: boolean) => void
+  idPrefix: string
+}) {
+  const columns: Array<{ book: MCPBook; label: string }> = inHousehold
+    ? [{ book: 'personal', label: 'Mine' }, { book: 'household', label: 'Household' }]
+    : [{ book: 'personal', label: 'Mine' }]
+  return (
+    <table className="w-full table-fixed border-collapse text-left">
+      <caption className="sr-only">Data this key can read</caption>
+      <thead>
+        <tr className="text-xs text-sub">
+          <th scope="col" className="py-1.5 pl-2.5 pr-2 font-medium"><span className="sr-only">Category</span></th>
+          {columns.map((col) => (
+            <th key={col.book} scope="col" className={`py-1.5 text-center font-medium ${col.book === 'household' ? 'w-16' : 'w-14'}`}>{col.label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {MCP_CATEGORIES.map((category) => (
+          <tr key={category.key} className="border-t border-line">
+            <th scope="row" className="py-2 pl-2.5 pr-2 align-middle font-normal">
+              <span className="block text-[0.8125rem] font-medium text-ink">{category.label}</span>
+              <span className="block text-xs text-sub">{category.hint}</span>
+            </th>
+            {columns.map((col) => {
+              const key = scopeKey(col.book, category.key)
+              const available = col.book === 'personal' || category.household
+              const inputId = `${idPrefix}-${col.book}-${category.key}`
+              return (
+                <td key={col.book} className="p-0 text-center align-middle">
+                  {available
+                    ? (
+                      <label htmlFor={inputId} className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg hover:bg-muted">
+                        <input
+                          id={inputId}
+                          type="checkbox"
+                          className="size-4 cursor-pointer"
+                          aria-label={`${category.label} ${col.label}`}
+                          checked={scopes.has(key)}
+                          onChange={(e) => onToggle(key, e.target.checked)}
+                        />
+                      </label>
+                    )
+                    : <span className="text-sm text-sub" aria-label={`${category.label} Household not available`}>—</span>}
+                </td>
+              )
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function AccessFields({ draft, setDraft, inHousehold, namePrefix }: {
+  draft: Draft
+  setDraft: (update: (draft: Draft) => Draft) => void
+  inHousehold: boolean
+  namePrefix: string
+}) {
+  const chooseLimited = () => setDraft((d) => d.full
+    ? { full: false, scopes: d.scopes.size > 0 ? d.scopes : new Set([scopeKey('personal', 'totals')]) }
+    : d)
+  const chooseFull = () => setDraft((d) => ({ ...d, full: true }))
+  const toggle = (key: string, checked: boolean) => setDraft((d) => {
+    const scopes = new Set(d.scopes)
+    if (checked) scopes.add(key)
+    else scopes.delete(key)
+    return { ...d, scopes }
+  })
+  return (
+    <div className="min-w-0 space-y-2">
+      <fieldset>
+        <legend className="text-[0.8125rem] font-medium text-ink">Access</legend>
+        <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1.5 text-[0.8125rem]">
+          <label className="flex items-center gap-2">
+            <input type="radio" name={namePrefix} checked={!draft.full} onChange={chooseLimited} /> Limited
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name={namePrefix} checked={draft.full} onChange={chooseFull} /> Full access
+          </label>
+        </div>
+        <p className="mt-1 text-xs text-sub">
+          {draft.full
+            ? 'Can read and change all your records, undo changes and refresh data.'
+            : 'Read-only, limited to the books and data types you check below.'}
+        </p>
+      </fieldset>
+      {!draft.full && (
+        <div className="overflow-hidden rounded-lg border border-line">
+          <ScopeTable inHousehold={inHousehold} scopes={draft.scopes} onToggle={toggle} idPrefix={namePrefix} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function MCPKeySection() {
+  const inHousehold = useScopeStore((s) => s.available.includes('household') || s.householdId !== null)
   const [keys, setKeys] = useState<MCPKey[] | null>(null)
   const [name, setName] = useState('')
+  const [draft, setDraft] = useState<Draft>(defaultDraft)
+  const [editing, setEditing] = useState<{ id: number; draft: Draft } | null>(null)
   const [created, setCreated] = useState<{ id: number; key: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -57,12 +175,28 @@ export function MCPKeySection() {
 
   function create(event: FormEvent) {
     event.preventDefault()
+    if (!draftValid(draft)) return
     void change(async () => {
       setCreated(null)
-      const { key, ...item } = await createMCPKey(name)
+      const { key, ...item } = await createMCPKey(name, accessFromDraft(draft))
       setCreated({ id: item.id, key })
       setKeys((now) => now && [...now, item])
       setName('')
+      setDraft(defaultDraft())
+    })
+  }
+
+  function startEdit(key: MCPKey) {
+    setEditing({ id: key.id, draft: draftFromKey(key) })
+  }
+
+  function saveEdit() {
+    if (!editing || !draftValid(editing.draft)) return
+    const id = editing.id
+    void change(async () => {
+      const updated = await updateMCPKey(id, accessFromDraft(editing.draft))
+      setKeys((now) => now && now.map((k) => (k.id === id ? { ...k, ...updated } : k)))
+      setEditing(null)
     })
   }
 
@@ -70,20 +204,26 @@ export function MCPKeySection() {
     void change(async () => {
       await revokeMCPKey(id)
       setCreated((shown) => shown?.id === id ? null : shown)
+      setEditing((shown) => shown?.id === id ? null : shown)
       setKeys((now) => now && now.filter((k) => k.id !== id))
     })
   }
 
   return (
-    <SettingsCard title="AI assistant access (MCP)" sub="An assistant with a key can read and change your records. Each change can be undone. Give each assistant its own key, so you can revoke one without disconnecting the others.">
+    <SettingsCard title="AI assistant access (MCP)" sub="An assistant with a key acts for you. Limited keys are read-only and only see the books and data types you choose; Full access keys can also change records, undo changes and refresh data. Give each assistant its own key, so you can revoke one without disconnecting the others.">
       {keys !== null && (
         <>
-          <form className="flex flex-wrap items-end gap-2" onSubmit={create}>
-            <label className="min-w-0 flex-1 basis-48 font-medium text-ink">Name
-              <input className="input input-sm mt-1 w-full" value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} />
-            </label>
-            <button type="submit" className={keys.length ? 'btn' : 'btn btn-primary'} disabled={busy}>Create key</button>
-          </form>
+          {editing === null && (
+            <form className="space-y-3" onSubmit={create}>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="min-w-0 flex-1 basis-48 font-medium text-ink">Name
+                  <input className="input input-sm mt-1 w-full" value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} />
+                </label>
+                <button type="submit" className={keys.length ? 'btn' : 'btn btn-primary'} disabled={busy || !draftValid(draft)}>Create key</button>
+              </div>
+              <AccessFields draft={draft} setDraft={setDraft} inHousehold={inHousehold} namePrefix="create-key-access" />
+            </form>
+          )}
           {created && <NewKey key={created.id} value={created.key} onDone={() => setCreated(null)} />}
           {keys.length === 0
             ? <p aria-live="polite" className="mt-4 text-sub">No keys yet.</p>
@@ -95,15 +235,42 @@ export function MCPKeySection() {
                 </p>
                 <ul className="mt-2 divide-y divide-line">
                   {keys.map((k) => (
-                    <li key={k.id} className="flex items-center justify-between gap-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="flex flex-wrap items-center gap-x-2">
-                          <span className="min-w-0 font-medium text-ink wrap-anywhere">{k.name}</span>
-                          <span className="badge">MCP</span>
-                        </p>
-                        <Times {...k} />
-                      </div>
-                      <button type="button" className="btn btn-sm btn-ghost btn-quiet-danger shrink-0" aria-label={`Revoke ${k.name}`} disabled={busy} onClick={() => revoke(k.id)}>Revoke</button>
+                    <li key={k.id} className="py-2.5">
+                      {editing?.id === k.id
+                        ? (
+                          <div className="min-w-0 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                              <span className="min-w-0 font-medium text-ink wrap-anywhere">{k.name}</span>
+                              <span className="text-xs text-sub">{scopeSummary(k.scopes)}</span>
+                            </div>
+                            <AccessFields
+                              draft={editing.draft}
+                              setDraft={(update) => setEditing((shown) => shown && shown.id === k.id ? { ...shown, draft: update(shown.draft) } : shown)}
+                              inHousehold={inHousehold}
+                              namePrefix={`edit-key-${k.id}-access`}
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <button type="button" className="btn btn-sm btn-primary" disabled={busy || !draftValid(editing.draft)} onClick={saveEdit}>Save</button>
+                              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
+                            </div>
+                          </div>
+                        )
+                        : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="flex flex-wrap items-center gap-x-2">
+                                <span className="min-w-0 font-medium text-ink wrap-anywhere">{k.name}</span>
+                                <span className="badge">MCP</span>
+                              </p>
+                              <p className="text-xs text-sub wrap-anywhere">{scopeSummary(k.scopes)}</p>
+                              <Times {...k} />
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button type="button" className="btn btn-sm btn-ghost" aria-label={`Edit ${k.name}`} disabled={busy} onClick={() => startEdit(k)}>Edit</button>
+                              <button type="button" className="btn btn-sm btn-ghost btn-quiet-danger" aria-label={`Revoke ${k.name}`} disabled={busy} onClick={() => revoke(k.id)}>Revoke</button>
+                            </div>
+                          </div>
+                        )}
                     </li>
                   ))}
                 </ul>

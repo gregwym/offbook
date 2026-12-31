@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -65,9 +66,9 @@ type scoped interface{ pick() scope }
 
 func (s scope) pick() scope { return s }
 
-// report defines a view of one book.
-func report[I scoped, T any](src Sources, name, about string, read func(ctx context.Context, book repository.Book, in I) (T, error)) View {
-	return view(name, about, func(ctx context.Context, userID int64, in I) (Result, error) {
+// report defines a view of one book. The household book is shared:true.
+func report[I scoped, T any](src Sources, name, about, category string, read func(ctx context.Context, book repository.Book, in I) (T, error)) View {
+	return sharedView(name, about, category, func(ctx context.Context, userID int64, in I) (Result, error) {
 		book, err := src.book(ctx, userID, in.pick())
 		if err != nil {
 			return Result{}, err
@@ -78,22 +79,27 @@ func report[I scoped, T any](src Sources, name, about string, read func(ctx cont
 
 func (src Sources) reportViews() []View {
 	return []View{
-		report(src, "reports.summary", "Net worth, income and spending.", func(ctx context.Context, book repository.Book, in periodInput) (*service.DashboardSummary, error) {
-			return src.Dashboard.Summarize(ctx, book, in.Period)
+		report(src, "reports.summary", "Net worth, income and spending.", "totals", func(ctx context.Context, book repository.Book, in periodInput) (*service.DashboardSummary, error) {
+			bookName := mcpscope.Personal
+			if in.Shared {
+				bookName = mcpscope.Household
+			}
+			onlyCash := !AccessFrom(ctx).Can(bookName, mcpscope.Investments)
+			return src.Dashboard.Summarize(ctx, book, in.Period, onlyCash)
 		}),
-		report(src, "reports.accounts", "Accounts with their balances and who owns them.", func(ctx context.Context, book repository.Book, _ scope) ([]service.AccountBalance, error) {
+		report(src, "reports.accounts", "Accounts with their balances and who owns them.", "accounts", func(ctx context.Context, book repository.Book, _ scope) ([]service.AccountBalance, error) {
 			return src.Dashboard.Accounts(ctx, book)
 		}),
-		report(src, "reports.allocation", "Value by asset class.", func(ctx context.Context, book repository.Book, _ scope) ([]service.KindValue, error) {
+		report(src, "reports.allocation", "Value by asset class.", "totals", func(ctx context.Context, book repository.Book, _ scope) ([]service.KindValue, error) {
 			return src.Dashboard.Allocation(ctx, book)
 		}),
-		report(src, "reports.net_worth", "Net worth at each month end. joined is what accounts already held when their history starts, which a change between points can include as newly counted balances. One without a value never had a price.", func(ctx context.Context, book repository.Book, in struct {
+		report(src, "reports.net_worth", "Net worth at each month end. joined is what accounts already held when their history starts, which a change between points can include as newly counted balances. One without a value never had a price.", "totals", func(ctx context.Context, book repository.Book, in struct {
 			scope
 			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
 		}) ([]service.NetWorthPoint, error) {
 			return src.Dashboard.NetWorth(ctx, book, src.Dashboard.LastMonths(time.Time{}, monthsInput{Months: in.Months}.count()))
 		}),
-		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]cashFlowMonth, error) {
+		report(src, "reports.cash_flow", "Income and spending by month.", "totals", func(ctx context.Context, book repository.Book, in monthsInput) ([]cashFlowMonth, error) {
 			steps, err := src.Dashboard.CashFlow(ctx, book, src.Dashboard.LastMonths(day(in.To), in.count()))
 			months := make([]cashFlowMonth, 0, len(steps))
 			for _, s := range steps {
@@ -101,41 +107,41 @@ func (src Sources) reportViews() []View {
 			}
 			return months, err
 		}),
-		report(src, "reports.spending", "Spending by category. This month when no days are given.", func(ctx context.Context, book repository.Book, in scopedDays) ([]service.SpendByCategoryItem, error) {
+		report(src, "reports.spending", "Spending by category. This month when no days are given.", "spending", func(ctx context.Context, book repository.Book, in scopedDays) ([]service.SpendByCategoryItem, error) {
 			from, until, err := in.period()
 			if err != nil {
 				return nil, err
 			}
 			return src.Dashboard.SpendByCategory(ctx, book, from, until)
 		}),
-		report(src, "reports.category_trend", "Spending by category and month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CategoryTrendItem, error) {
+		report(src, "reports.category_trend", "Spending by category and month.", "spending", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CategoryTrendItem, error) {
 			return src.Dashboard.CategoryTrend(ctx, book, day(in.To), in.count())
 		}),
-		report(src, "reports.merchants", "The merchants with the most spending. This month when no days are given.", func(ctx context.Context, book repository.Book, in merchantsInput) ([]service.MerchantSpendItem, error) {
+		report(src, "reports.merchants", "The merchants with the most spending. This month when no days are given.", "spending", func(ctx context.Context, book repository.Book, in merchantsInput) ([]service.MerchantSpendItem, error) {
 			from, until, err := in.period()
 			if err != nil {
 				return nil, err
 			}
 			return src.Dashboard.TopMerchants(ctx, book, from, until, in.count())
 		}),
-		report(src, "reports.recurring", "Charges that repeat.", func(ctx context.Context, book repository.Book, _ scope) ([]service.RecurringItem, error) {
+		report(src, "reports.recurring", "Charges that repeat.", "spending", func(ctx context.Context, book repository.Book, _ scope) ([]service.RecurringItem, error) {
 			return src.Dashboard.Recurring(ctx, book)
 		}),
-		report(src, "reports.trades", "What was bought and sold. This month when no days are given.", func(ctx context.Context, book repository.Book, in scopedDays) (*service.TradeSummary, error) {
+		report(src, "reports.trades", "What was bought and sold. This month when no days are given.", "investments", func(ctx context.Context, book repository.Book, in scopedDays) (*service.TradeSummary, error) {
 			from, until, err := in.period()
 			if err != nil {
 				return nil, err
 			}
 			return src.Dashboard.Trades(ctx, book, from, until)
 		}),
-		report(src, "reports.portfolio", "What investment and crypto accounts are worth and earned: start + net deposits + gain = end, with holdings, income, a time-weighted return and what is missing. The last twelve months when no days are given. limited_by names accounts whose records start later than that.", func(ctx context.Context, book repository.Book, in portfolioInput) (*service.Portfolio, error) {
+		report(src, "reports.portfolio", "What investment and crypto accounts are worth and earned: start + net deposits + gain = end, with holdings, income, a time-weighted return and what is missing. The last twelve months when no days are given. limited_by names accounts whose records start later than that.", "investments", func(ctx context.Context, book repository.Book, in portfolioInput) (*service.Portfolio, error) {
 			query, err := in.query(src)
 			if err != nil {
 				return nil, err
 			}
 			return src.Dashboard.Portfolio(ctx, book, query)
 		}),
-		view("reports.portfolio_activity", "Purchases, sales, income, deposits and withdrawals of investment accounts, newest first. The days are those of reports.portfolio.", func(ctx context.Context, userID int64, in struct {
+		sharedView("reports.portfolio_activity", "Purchases, sales, income, deposits and withdrawals of investment accounts, newest first. The days are those of reports.portfolio.", "investments", func(ctx context.Context, userID int64, in struct {
 			portfolioInput
 			AssetID mcpserver.ID `json:"asset_id,omitempty"`
 			Kind    string       `json:"kind,omitempty" jsonschema:"income, deposits (all that counts as a net deposit), or one kind such as buy, sell or fee."`
@@ -182,10 +188,10 @@ func (in portfolioInput) query(src Sources) (service.PortfolioQuery, error) {
 
 func (src Sources) householdViews() []View {
 	return []View{
-		view("household", "Your household, its members and what each may do.", func(ctx context.Context, userID int64, _ none) (Result, error) {
+		eitherView("household", "Your household, its members and what each may do.", "accounts", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Household.Get(ctx, userID))
 		}),
-		view("account_shares", "Who can see one of your accounts.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
+		view("account_shares", "Who can see one of your accounts.", "accounts", func(ctx context.Context, userID int64, in accountID) (Result, error) {
 			return one(src.Household.ListShares(ctx, userID, int64(in.AccountID)))
 		}),
 	}

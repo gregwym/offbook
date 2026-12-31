@@ -260,7 +260,7 @@ func newShelf(t *testing.T) *shelf {
 	s.ok(s.db.Model(s.owner).Update("is_admin", true).Error) // and may change the shared categories
 	for _, u := range []*model.User{s.owner, s.member} {
 		s.cookie[u.ID] = s.do(nil, "POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, u.Email, shelfPassword)).Result().Cookies()[0]
-		key, _, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(s.db), cfg.SessionSecret).Create(t.Context(), u.ID, "")
+		key, _, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(s.db), cfg.SessionSecret).Create(t.Context(), u.ID, "", new(true), nil)
 		s.ok(err)
 		session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{
 			Endpoint: s.server.URL + "/api/v1" + mcpserver.Path, HTTPClient: &http.Client{Transport: bearer(key)}, MaxRetries: -1,

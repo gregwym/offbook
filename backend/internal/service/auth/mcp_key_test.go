@@ -30,7 +30,8 @@ func TestMCPKey(t *testing.T) {
 	user, other := newUser("owner"), newUser("other")
 	create := func(user *model.User, name string) (string, model.MCPKey) {
 		t.Helper()
-		secret, key, err := keys.Create(ctx, user.ID, name)
+		full := true
+		secret, key, err := keys.Create(ctx, user.ID, name, &full, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,7 +39,8 @@ func TestMCPKey(t *testing.T) {
 	}
 	check := func(secret string, want *model.User) {
 		t.Helper()
-		id, known, err := keys.Authenticate(ctx, secret)
+		id, scopes, known, err := keys.Authenticate(ctx, secret)
+		_ = scopes
 		if err != nil || known != (want != nil) || want != nil && id != want.ID {
 			t.Fatalf("user %d, known %t, %v", id, known, err)
 		}

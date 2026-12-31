@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -21,7 +22,7 @@ type deletedFilter struct {
 
 // deleted defines a view of removed rows; T is the row with its deletion time.
 func deleted[T any](src Sources, name, about string, table any, account string) View {
-	return view("deleted."+name, about, func(ctx context.Context, userID int64, in deletedFilter) (Result, error) {
+	return view("deleted."+name, about, mcpscope.SourceRecords, func(ctx context.Context, userID int64, in deletedFilter) (Result, error) {
 		from, to, err := in.bounds()
 		if err != nil {
 			return Result{}, err
@@ -44,20 +45,20 @@ func deleted[T any](src Sources, name, about string, table any, account string) 
 func (src Sources) historyViews() []View {
 	changes := records.New(src.DB, src.Household.Book)
 	return []View{
-		view("records", "The tables the change tool can edit, with their fields.", func(context.Context, int64, none) (Result, error) {
+		view("records", "The tables the change tool can edit, with their fields.", "source_records", func(context.Context, int64, none) (Result, error) {
 			return one(records.Tables(), nil)
 		}),
-		view("record", "One record as stored.", func(ctx context.Context, userID int64, in struct {
+		view("record", "One record as stored.", "source_records", func(ctx context.Context, userID int64, in struct {
 			Table string       `json:"table"`
 			ID    mcpserver.ID `json:"id"`
 		}) (Result, error) {
 			return one(changes.Row(ctx, userID, in.Table, int64(in.ID)))
 		}),
-		view("receipts", "What was changed or undone in one step, by you, in bulk, by the rules, by Organize or automatically, newest first.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
+		view("receipts", "What was changed or undone in one step, by you, in bulk, by the rules, by Organize or automatically, newest first.", "source_records", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
 			rows, total, err := changes.Receipts(ctx, userID, in.Size(), in.Skip())
 			return Result{Data: rows, Total: &total}, err
 		}),
-		view("receipt", "Every row one change touched, before and after.", func(ctx context.Context, userID int64, in struct {
+		view("receipt", "Every row one change touched, before and after.", "source_records", func(ctx context.Context, userID int64, in struct {
 			ID          mcpserver.ID `json:"receipt_id,omitempty"`
 			OperationID string       `json:"operation_id,omitempty" jsonschema:"The one sent with the change. Give this or receipt_id."`
 		}) (Result, error) {

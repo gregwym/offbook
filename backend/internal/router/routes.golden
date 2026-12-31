@@ -78,6 +78,7 @@ PATCH /api/v1/categories/:id
 PATCH /api/v1/categorization-rules/:id
 PATCH /api/v1/household
 PATCH /api/v1/household/members/:userID
+PATCH /api/v1/me/mcp-keys/:id
 PATCH /api/v1/me/scope
 PATCH /api/v1/me/settings
 PATCH /api/v1/plaid/items/:item_id/preferences

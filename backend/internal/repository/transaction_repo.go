@@ -23,7 +23,7 @@ type TransactionRepository interface {
 	List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error)
 	// ListTags returns the user's distinct tags on live rows with how many
 	// rows carry each, alphabetical (case-insensitive) (#544).
-	ListTags(ctx context.Context, userID int64) ([]TagCount, error)
+	ListTags(ctx context.Context, userID int64, onlyCash ...bool) ([]TagCount, error)
 	// SpendTotal converts the spending-lens allocations of List(f)'s rows with
 	// the report's historical rates and currency (#571, #1187).
 	SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (SpendingTotal, error)

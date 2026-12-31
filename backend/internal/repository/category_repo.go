@@ -30,7 +30,7 @@ type CategoryRepository interface {
 	Update(ctx context.Context, id int64, in CategoryUpdate) error
 	// Usage counts one owner's references to a category. Internal calls use
 	// this so another user's ledger never leaks into per-user feature data.
-	Usage(ctx context.Context, userID, id int64) (CategoryUsage, error)
+	Usage(ctx context.Context, userID, id int64, onlyCash ...bool) (CategoryUsage, error)
 	// GlobalUsage counts every reference across the instance for admin review.
 	GlobalUsage(ctx context.Context, id int64) (CategoryUsage, error)
 	// IsAdmin reports the current persisted administrator flag for an actor.
@@ -164,14 +164,19 @@ func (r *categoryRepo) Update(ctx context.Context, id int64, in CategoryUpdate) 
 	return nil
 }
 
-func (r *categoryRepo) Usage(ctx context.Context, userID, id int64) (CategoryUsage, error) {
+func (r *categoryRepo) Usage(ctx context.Context, userID, id int64, onlyCash ...bool) (CategoryUsage, error) {
 	var u CategoryUsage
+	cash := ""
+	if len(onlyCash) > 0 && onlyCash[0] {
+		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = @u AND account_type NOT IN ('investment', 'crypto'))
+			AND t.asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')`
+	}
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT
-		  (SELECT count(*) FROM transactions
-		    WHERE user_id = @u AND category_id = @c AND deleted_at IS NULL) AS transactions,
+		  (SELECT count(*) FROM transactions t
+		    WHERE t.user_id = @u AND t.category_id = @c AND t.deleted_at IS NULL`+cash+`) AS transactions,
 		  (SELECT count(*) FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
-		    WHERE s.user_id = @u AND s.category_id = @c AND t.deleted_at IS NULL) AS splits,
+		    WHERE s.user_id = @u AND s.category_id = @c AND t.deleted_at IS NULL`+cash+`) AS splits,
 		  (SELECT count(*) FROM categorization_rules
 		    WHERE user_id = @u AND category_id = @c AND deleted_at IS NULL) AS rules,
 		  (SELECT count(*) FROM budgets
