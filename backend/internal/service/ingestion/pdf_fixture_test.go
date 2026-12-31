@@ -18,8 +18,12 @@ func (p *pdfBuilder) add(body string) int {
 }
 
 func (p *pdfBuilder) bytes() []byte {
+	return p.bytesWithHeader("%PDF-1.4\n")
+}
+
+func (p *pdfBuilder) bytesWithHeader(header string) []byte {
 	var out bytes.Buffer
-	out.WriteString("%PDF-1.4\n")
+	out.WriteString(header)
 	offsets := make([]int, len(p.objects))
 	for i, body := range p.objects {
 		offsets[i] = out.Len()
@@ -53,6 +57,10 @@ func pdfTextStream(lines []string) string {
 
 // normalTwoPagePDF has two pages of ordinary Helvetica text.
 func normalTwoPagePDF() []byte {
+	return normalTwoPagePDFWithHeader("%PDF-1.4\n")
+}
+
+func normalTwoPagePDFWithHeader(header string) []byte {
 	p := &pdfBuilder{}
 	// Reserve object numbers: 1 catalog, 2 pages, 3 font.
 	p.add("")
@@ -71,7 +79,7 @@ func normalTwoPagePDF() []byte {
 	}
 	p.objects[0] = "<< /Type /Catalog /Pages 2 0 R >>"
 	p.objects[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(kids))
-	return p.bytes()
+	return p.bytesWithHeader(header)
 }
 
 // badTextLayerPDF has two pages. Its font maps the letter A to U+0003, an XML

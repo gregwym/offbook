@@ -36,9 +36,8 @@ func MediaType(declared, filename string) string {
 func StatementKind(doc Document) (string, error) {
 	switch MediaType(doc.MIME, doc.Filename) {
 	case "application/pdf":
-		if !strings.HasPrefix(string(doc.Data[:min(len(doc.Data), 5)]), "%PDF-") {
-			return "", ErrInvalidPDF
-		}
+		// The header is not checked here: Prepare lets pdfinfo decide whether
+		// the PDF can be read, including files whose header is missing or late.
 		return "pdf", nil
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		return "photo", nil

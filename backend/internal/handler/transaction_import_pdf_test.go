@@ -6,22 +6,30 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/testutil/statementfile"
 )
 
 // syntheticHandlerPDF writes a small valid PDF. When badText is set the font
 // maps A to U+0003, so the first page's bbox text layer is not valid XML.
 func syntheticHandlerPDF(badText bool) []byte {
+	return syntheticHandlerPDFWithHeader(badText, "%PDF-1.4\n")
+}
+
+func syntheticHandlerPDFWithHeader(badText bool, header string) []byte {
 	var objects []string
 	add := func(body string) int {
 		objects = append(objects, body)
@@ -59,7 +67,7 @@ func syntheticHandlerPDF(badText bool) []byte {
 	objects[0] = "<< /Type /Catalog /Pages 2 0 R >>"
 	objects[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(kids))
 	var out bytes.Buffer
-	out.WriteString("%PDF-1.4\n")
+	out.WriteString(header)
 	offsets := make([]int, len(objects))
 	for i, body := range objects {
 		offsets[i] = out.Len()
@@ -72,6 +80,39 @@ func syntheticHandlerPDF(badText bool) []byte {
 	}
 	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
 	return out.Bytes()
+}
+
+func offsetPDFAnswer() []byte {
+	inner := map[string]any{
+		"statement": map[string]any{"institution": "Example Bank", "account_type": "checking", "currency": "USD", "page_count": 2},
+		"pages": []any{
+			map[string]any{"page": 1, "kind": "transactions", "rows_count": 1, "complete": true},
+			map[string]any{"page": 2, "kind": "summary", "rows_count": 0, "complete": true},
+		},
+		"rows": []any{map[string]any{
+			"date": "2026-05-15", "amount": "-4.50", "description": "Coffee", "confidence": 0.95,
+			"page": 1, "source_text": "05/15 Coffee -4.50",
+		}},
+		"summary":         map[string]any{"opening": "100.00", "net": "-4.50", "closing": "95.50"},
+		"closing_balance": "95.50", "statement_date": "2026-05-31",
+	}
+	content, _ := json.Marshal(inner)
+	reply, _ := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{
+			"finish_reason": "stop",
+			"message":       map[string]any{"role": "assistant", "content": string(content)},
+		}},
+	})
+	return reply
+}
+
+func requireRealPopplerTools(t *testing.T) {
+	t.Helper()
+	for _, tool := range []string{"pdfinfo", "pdftotext", "pdftoppm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not installed; the real poppler upload check runs where poppler exists", tool)
+		}
+	}
 }
 
 func catalogPDFAnswer() []byte {
@@ -207,11 +248,13 @@ func TestImportPDF_BadTextLayerReadsWithImagesAndLogsReason(t *testing.T) {
 	}
 }
 
-// Acceptance 3: content that is not a PDF and a password-protected PDF keep
-// their existing messages and send nothing.
+// Content that is not a PDF and a password-protected PDF keep their existing
+// messages and send nothing. A non-PDF now starts a job and fails in local
+// reading, the same as a broken PDF (#1269 supplement 12/30 19:22).
 func TestImportPDF_InvalidAndEncryptedKeepMessagesAndSendNothing(t *testing.T) {
 	t.Run("not a pdf header", func(t *testing.T) {
 		env := newStatementTestEnv(t)
+		installPDFTools(t, "echo 'Syntax Error: May not be a PDF file' >&2\nexit 1", "exit 1", "")
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
@@ -219,9 +262,15 @@ func TestImportPDF_InvalidAndEncryptedKeepMessagesAndSendNothing(t *testing.T) {
 		}))
 		defer srv.Close()
 		_, version := env.bindExtraction(t, srv.URL, "mock-vision")
-		rec := env.postExtract(t, "plain.pdf", []byte("this is not a pdf"), version)
-		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "IMPORT_INVALID_FILE") || !strings.Contains(rec.Body.String(), "this file is not a readable PDF") {
-			t.Fatalf("upload = %d %s, want the existing invalid file message", rec.Code, rec.Body.String())
+		code, jobID, status := env.postExtractJSON(t, "plain.pdf", []byte("this is not a pdf"), version)
+		if code != http.StatusAccepted || jobID == 0 || status != "processing" {
+			t.Fatalf("upload = code %d job %d status %q, want a new processing job", code, jobID, status)
+		}
+		done := env.waitJobDone(t, jobID)
+		if done.Status != "failed" || done.ErrorCode == nil || *done.ErrorCode != "invalid_file" ||
+			done.ErrorMessage == nil || *done.ErrorMessage != "This PDF could not be read. Check that it opens in a PDF viewer and choose it again. Nothing was sent." ||
+			done.DispatchState != "not_sent" {
+			t.Fatalf("job = %+v, want the existing invalid file failure", done)
 		}
 		if calls.Load() != 0 {
 			t.Fatalf("model calls = %d, want 0", calls.Load())
@@ -338,6 +387,176 @@ func TestImportPDF_OldFailureRetriedWithNewRules(t *testing.T) {
 	for _, f := range failed {
 		if f.ID == oldJob.ID {
 			t.Fatalf("old failure is still listed after the retry succeeded: %+v", f)
+		}
+	}
+}
+
+// Acceptance 1, the 12/30 supplement and overlay 1: every PDF that poppler can
+// open creates a job, reads the same pages and text as the original through
+// real poppler, and keeps its original hash. The old rejection left no job to
+// migrate.
+func TestImportPDF_HeaderOffsetAcceptedAndReadsLikeOriginal(t *testing.T) {
+	requireRealPopplerTools(t)
+	env := newStatementTestEnv(t)
+	var mu sync.Mutex
+	var bodies [][]byte
+	reply := offsetPDFAnswer()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	}))
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-vision")
+
+	var before int64
+	if err := env.g.Model(&model.IngestionJob{}).Where("account_id = ?", env.accountID).Count(&before).Error; err != nil || before != 0 {
+		t.Fatalf("jobs before upload = %d, err %v, want none", before, err)
+	}
+	base := syntheticHandlerPDF(false)
+	prepend := func(prefix []byte) []byte {
+		return append(append([]byte(nil), prefix...), base...)
+	}
+	samples := []struct {
+		name string
+		data []byte
+	}{
+		{"baseline", base},
+		{"CRLF", prepend([]byte("\r\n"))},
+		{"UTF-8 BOM", prepend([]byte{0xEF, 0xBB, 0xBF})},
+		{"300 newlines", prepend(bytes.Repeat([]byte("\n"), 300))},
+		{"5000 newlines", prepend(bytes.Repeat([]byte("\n"), 5000))},
+		{"no PDF header", syntheticHandlerPDFWithHeader(false, "")},
+		{"PostScript header", syntheticHandlerPDFWithHeader(false, "%!PS-Adobe-3.0 PDF-1.4\n")},
+		{"HTTP response header", prepend([]byte("HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: 1234\r\n\r\n"))},
+	}
+	for i, tc := range samples {
+		t.Run(tc.name, func(t *testing.T) {
+			data := append([]byte(nil), tc.data...)
+			code, jobID, status := env.postExtractJSON(t, "statement.pdf", data, version)
+			if code != http.StatusAccepted || jobID == 0 || status != "processing" {
+				t.Fatalf("upload = code %d job %d status %q, want a new processing job", code, jobID, status)
+			}
+			done := env.waitJobDone(t, jobID)
+			if done.Status != "extracted" || done.ErrorCode != nil {
+				t.Fatalf("job = %+v, want extracted", done)
+			}
+			job := env.jobState(t, jobID)
+			sum := sha256.Sum256(data)
+			if job.Source != "pdf" || job.ContentHash == nil || *job.ContentHash != hex.EncodeToString(sum[:]) {
+				t.Fatalf("job source=%q hash=%v, want pdf with hash of the original bytes %x", job.Source, job.ContentHash, sum)
+			}
+			view, err := env.svc.GetImportJob(t.Context(), env.userID, jobID)
+			if err != nil || view.Preview == nil || view.Preview.Statement == nil {
+				t.Fatalf("view = %+v, err %v", view, err)
+			}
+			st := view.Preview.Statement
+			if st.PageCount != 2 || len(st.Pages) != 2 || !st.Pages[0].TextAvailable || !st.Pages[1].TextAvailable {
+				t.Fatalf("pages = %+v (count %d), want two pages with readable text", st.Pages, st.PageCount)
+			}
+			mu.Lock()
+			if len(bodies) != i+1 {
+				mu.Unlock()
+				t.Fatalf("model requests = %d, want %d", len(bodies), i+1)
+			}
+			body := append([]byte(nil), bodies[i]...)
+			mu.Unlock()
+			for _, text := range []string{"Example Bank", "05/15 Coffee -4.50", "Closing balance 95.50"} {
+				if !bytes.Contains(body, []byte(text)) {
+					t.Fatalf("model request is missing page text %q", text)
+				}
+			}
+		})
+	}
+}
+
+// Supplement 12/30 19:22: a file that is not a PDF starts a job and fails in
+// local reading with the existing message, sending nothing to the model.
+func TestImportPDF_NotPDFCreatesJobAndFailsWithoutModelRequest(t *testing.T) {
+	requireRealPopplerTools(t)
+	env := newStatementTestEnv(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-vision")
+	for _, tc := range []struct {
+		name, filename string
+		data           []byte
+	}{
+		{"HTML renamed to PDF", "statement.html.pdf", []byte("<!doctype html><html><body><h1>Example Bank</h1></body></html>")},
+		{"empty file", "empty.pdf", []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, jobID, status := env.postExtractJSON(t, tc.filename, tc.data, version)
+			if code != http.StatusAccepted || jobID == 0 || status != "processing" {
+				t.Fatalf("upload = code %d job %d status %q, want a new processing job", code, jobID, status)
+			}
+			done := env.waitJobDone(t, jobID)
+			if done.Status != "failed" || done.ErrorCode == nil || *done.ErrorCode != "invalid_file" ||
+				done.ErrorMessage == nil || *done.ErrorMessage != "This PDF could not be read. Check that it opens in a PDF viewer and choose it again. Nothing was sent." ||
+				done.DispatchState != "not_sent" {
+				t.Fatalf("job = %+v, want the existing invalid file failure", done)
+			}
+			view, err := env.svc.GetImportJob(t.Context(), env.userID, jobID)
+			if err != nil || view.Status != "failed" || view.Preview != nil {
+				t.Fatalf("view = %+v, err %v, want a failed job without preview", view, err)
+			}
+		})
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("model calls = %d, want 0", calls.Load())
+	}
+	var txns int64
+	if err := env.g.Model(&model.Transaction{}).Where("account_id = ?", env.accountID).Count(&txns).Error; err != nil || txns != 0 {
+		t.Fatalf("ledger rows = %d, err %v, want none", txns, err)
+	}
+}
+
+// Overlay 2: choosing several files sends each one to the same import route.
+// A prefixed PDF in that batch is accepted like it is when chosen alone.
+func TestImportPDF_PrefixedFileInMultiFileBatchUsesSameRule(t *testing.T) {
+	env := newStatementTestEnv(t)
+	installBadLayerTools(t)
+	reply := catalogPDFAnswer()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	}))
+	defer srv.Close()
+	_, version := env.bindExtraction(t, srv.URL, "mock-vision")
+	pdf := syntheticHandlerPDF(true)
+	for _, file := range []struct {
+		name string
+		data []byte
+	}{
+		{"first.pdf", pdf},
+		{"bom-in-batch.pdf", append([]byte{0xEF, 0xBB, 0xBF}, pdf...)},
+		{"crlf-in-batch.pdf", append([]byte("\r\n"), pdf...)},
+		{"http-in-batch.pdf", append([]byte("HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\n\r\n"), pdf...)},
+	} {
+		req := statementfile.Multipart(t, fmt.Sprintf("/api/v1/imports?account_id=%d", env.accountID), file.name, file.data, map[string]string{
+			"consent": "true", "config_version": version,
+		})
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+		var resp struct {
+			Data struct {
+				ID     int64  `json:"id"`
+				Status string `json:"status"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		if rec.Code != http.StatusAccepted || resp.Data.ID == 0 || resp.Data.Status != "processing" {
+			t.Fatalf("%s upload = %d %s, want a new processing job", file.name, rec.Code, rec.Body.String())
+		}
+		if done := env.waitJobDone(t, resp.Data.ID); done.Status != "extracted" {
+			t.Fatalf("%s job = %+v, want extracted", file.name, done)
 		}
 	}
 }
