@@ -75,6 +75,11 @@ export function ImportManifest({ rows, history, updating = false, busy, dismissi
           const newCount = summary?.new_count ?? row.job?.preview?.new_count ?? 0
           const openable = !!row.job && state !== 'imported' && state !== 'already_imported'
           const detail = state === 'ready' || state === 'imported'
+          // A saved statement is no longer waiting for earlier files, so its
+          // old deferred hint is stale; unsaved rows keep it.
+          const differences = state === 'imported'
+            ? summary?.differences?.filter((d) => !d.deferred)
+            : summary?.differences
           const progress = state === 'reading' && row.job ? partRead(row.job) : null
           return (
             <li key={row.key}>
@@ -110,7 +115,7 @@ export function ImportManifest({ rows, history, updating = false, busy, dismissi
                       <span className={state === 'needs_look' || state === 'failed' ? 'text-warn' : 'text-sub'}>{reason}</span>
                     ) : null}
                   </span>
-                  {summary?.differences?.map((d, i) => (
+                  {differences?.map((d, i) => (
                     <span key={`${d.day}-${d.kind}-${i}`} className="mt-1 block text-xs text-warn">
                       <StatementDifferenceLine d={d} currency={currency || undefined} />
                     </span>

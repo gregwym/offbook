@@ -191,7 +191,7 @@ func (r ClassificationRepository) Rows(ctx context.Context, uid int64, everythin
 		Where(ShownAccounts(uid).where("transactions.user_id", "transactions.account_id"))
 	if everything {
 		q = wholeFlows(q).Where(unsettledCategory + ` OR transactions.categorization_method NOT IN ('manual', 'rule')
-			AND NOT txn_in_uncounted_category(transactions.category_id)`)
+			AND ` + notUncountedCategory("transactions.category_id"))
 	} else {
 		q = unsettled(q)
 	}

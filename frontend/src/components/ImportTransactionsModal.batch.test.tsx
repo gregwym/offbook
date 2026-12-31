@@ -255,6 +255,35 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     expect(await screen.findByText('Imported 1 statement. 1 still needs a look.')).toBeVisible()
   })
 
+  it('drops the earlier-files note from an imported statement after a partial batch save', async () => {
+    const deferred = { day: '2026-04-01T00:00:00Z', kind: 'opening', reported: '1000', ledger: '900', difference: '100',
+      missing_from: '2026-03-01T00:00:00Z', missing_to: '2026-03-31T00:00:00Z', deferred: true }
+    const rows = [
+      job(101, 'oct.pdf', { summary: readySummary('2026-10-16', { differences: [deferred] }) }),
+      job(102, 'nov.pdf', { summary: readySummary('2026-11-16', { differences: [deferred] }) }),
+    ]
+    const committed: number[] = []
+    server.use(
+      http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: rows, failed: [] })),
+      http.get(`${API}/imports/:id`, ({ params }) => HttpResponse.json({ data: { ...rows.find((r) => r.id === Number(params.id))!, preview: preview({ version: `v-${params.id}` }) } })),
+      http.post(`${API}/imports/101/commit`, () => HttpResponse.json({ code: 'REVIEW_CHANGED', error: 'The records changed.' }, { status: 409 })),
+      http.post(`${API}/imports/102/commit`, () => {
+        committed.push(102)
+        return HttpResponse.json({ data: { committed: true, source: 'pdf', total_rows: 4, new_count: 4, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 4, rows: [] } })
+      }),
+    )
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 statements' }))
+    await waitFor(() => expect(committed).toEqual([102]))
+    expect(await screen.findByText('Imported 1 statement. 1 still needs a look.')).toBeVisible()
+    const list = screen.getByRole('region', { name: 'Pending statements' })
+    const imported = within(list).getByRole('button', { name: 'nov.pdf · Imported' })
+    const unsaved = within(list).getByRole('button', { name: 'oct.pdf · Needs a look' })
+    expect(imported).not.toHaveTextContent('Once the earlier files are saved, this will be checked again.')
+    expect(unsaved).toHaveTextContent('Once the earlier files are saved, this will be checked again.')
+    expect(within(list).getAllByText('Once the earlier files are saved, this will be checked again.')).toHaveLength(1)
+  })
+
   it('keeps saved statements and leaves the rest to save after a disconnect', async () => {
     let activeNow = [
       job(201, 'a.pdf', { summary: readySummary('2026-09-16') }),

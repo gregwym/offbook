@@ -142,7 +142,7 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 			}
 			day := latest.AsOf.UTC().Format(time.DateOnly)
 			for _, r := range entries {
-				if r.Kind == model.KindFlow && !r.Pending && r.TransactionDate.Format(time.DateOnly) == day {
+				if r.Kind == model.KindFlow && !r.Pending && countedOn(r) == day {
 					return ErrDifferenceChanged
 				}
 			}
