@@ -16,10 +16,12 @@ const (
 // Account share visibility levels. Absence of an account_shares row = "private".
 // VisibilityPrivate is an API-level value: sending it on PUT clears the share.
 // It is never stored — the CHECK constraint only permits the other two.
+// ReportsOnly counts the account in every household report; FullRead also
+// lets the household read its transactions, merchants and holdings.
 const (
-	VisibilityPrivate        = "private"
-	VisibilityBalanceOnly    = "balance_only"
-	VisibilityBalanceAndTxns = "balance_and_txns"
+	VisibilityPrivate     = "private"
+	VisibilityReportsOnly = "reports_only"
+	VisibilityFullRead    = "full_read"
 )
 
 type Household struct {

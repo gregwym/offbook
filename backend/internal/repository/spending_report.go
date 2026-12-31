@@ -41,7 +41,15 @@ func (s AccountSet) lines(query *gorm.DB) *gorm.DB {
 	return query.Where(condition, value)
 }
 
+// spendLines are the priced flow lines whose numbers count in a book's
+// reports. Every shared account counts; a personal book counts its own.
 func spendLines(db *gorm.DB, book Book) *gorm.DB {
+	return book.Balances.lines(pricedSpendLines(db, reportCurrency(db, book)))
+}
+
+// namedSpendLines are the priced flow lines whose names may be shown: only
+// accounts whose transactions are readable in full.
+func namedSpendLines(db *gorm.DB, book Book) *gorm.DB {
 	return book.Flows.lines(pricedSpendLines(db, reportCurrency(db, book)))
 }
 
@@ -77,7 +85,7 @@ func budgetQuote(db, reportingCurrency *gorm.DB, on time.Time) (BudgetQuote, err
 }
 
 func budgetSpendLines(db *gorm.DB, book Book, quoteID int64) *gorm.DB {
-	return book.Flows.lines(pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quoteID)))
+	return book.Balances.lines(pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quoteID)))
 }
 
 const cashFlowTotals = `COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS inflow,

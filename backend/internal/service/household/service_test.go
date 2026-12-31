@@ -167,7 +167,7 @@ func TestSharing(t *testing.T) {
 	home := a.family(t, owner, partner).ID
 	acct := seedAccount(t, a.db, partner, "Checking")
 
-	for _, visibility := range []string{model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns, model.VisibilityPrivate, model.VisibilityPrivate} {
+	for _, visibility := range []string{model.VisibilityReportsOnly, model.VisibilityFullRead, model.VisibilityPrivate, model.VisibilityPrivate} {
 		a.share(t, acct, visibility)
 		shares, err := a.households.ListShares(ctx, partner, acct.ID)
 		if err != nil {
@@ -183,12 +183,12 @@ func TestSharing(t *testing.T) {
 	}
 	_, err := a.households.SetShare(ctx, partner, acct.ID, home, "everything")
 	wantErr(t, "unknown visibility", err, household.ErrInvalidVisibility)
-	_, err = a.households.SetShare(ctx, owner, acct.ID, home, model.VisibilityBalanceOnly)
+	_, err = a.households.SetShare(ctx, owner, acct.ID, home, model.VisibilityReportsOnly)
 	wantErr(t, "share another's account", err, household.ErrAccountNotOwned)
 	_, err = a.households.ListShares(ctx, owner, acct.ID)
 	wantErr(t, "read another's shares", err, household.ErrAccountNotOwned)
 	single := seedUser(t, a.db, "single")
-	_, err = a.households.SetShare(ctx, single, seedAccount(t, a.db, single, "Alone").ID, home, model.VisibilityBalanceOnly)
+	_, err = a.households.SetShare(ctx, single, seedAccount(t, a.db, single, "Alone").ID, home, model.VisibilityReportsOnly)
 	wantErr(t, "share without a household", err, service.ErrNoHousehold)
 }
 
@@ -211,8 +211,8 @@ func TestSharingEndsWithMembership(t *testing.T) {
 			owner, partner := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner")
 			home := a.family(t, owner, partner).ID
 			mine, theirs := seedAccount(t, a.db, owner, "Mine"), seedAccount(t, a.db, partner, "Theirs")
-			a.share(t, mine, model.VisibilityBalanceAndTxns)
-			a.share(t, theirs, model.VisibilityBalanceAndTxns)
+			a.share(t, mine, model.VisibilityFullRead)
+			a.share(t, theirs, model.VisibilityFullRead)
 			if err := end(a, t, owner, partner, home); err != nil {
 				t.Fatal(err)
 			}
@@ -261,7 +261,7 @@ func TestShareNeedsAMember(t *testing.T) {
 	}
 	saved := make(chan error, 1)
 	go func() {
-		_, err := a.households.SetShare(ctx, partner, acct.ID, home.ID, model.VisibilityBalanceAndTxns)
+		_, err := a.households.SetShare(ctx, partner, acct.ID, home.ID, model.VisibilityFullRead)
 		saved <- err
 	}()
 	select {
@@ -274,7 +274,7 @@ func TestShareNeedsAMember(t *testing.T) {
 	}
 	wantErr(t, "share while leaving", <-saved, service.ErrNoHousehold)
 
-	create(t, a.db, &model.AccountShare{AccountID: acct.ID, HouseholdID: home.ID, Visibility: model.VisibilityBalanceAndTxns})
+	create(t, a.db, &model.AccountShare{AccountID: acct.ID, HouseholdID: home.ID, Visibility: model.VisibilityFullRead})
 	book, err := a.households.Book(ctx, owner)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +295,7 @@ func TestAnOldPageCannotReachAnotherHousehold(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.family(t, mover, partner)
-	a.share(t, acct, model.VisibilityBalanceOnly)
+	a.share(t, acct, model.VisibilityReportsOnly)
 
 	share := fmt.Sprintf("/accounts/%d/shares", acct.ID)
 	for _, page := range []struct {
@@ -303,7 +303,7 @@ func TestAnOldPageCannotReachAnotherHousehold(t *testing.T) {
 		method, path, body string
 		want               int
 	}{
-		{mover, http.MethodPut, share, fmt.Sprintf(`{"household_id":%d,"visibility":"balance_and_txns"}`, old), http.StatusConflict},
+		{mover, http.MethodPut, share, fmt.Sprintf(`{"household_id":%d,"visibility":"full_read"}`, old), http.StatusConflict},
 		{mover, http.MethodPut, share, fmt.Sprintf(`{"household_id":%d,"visibility":"private"}`, old), http.StatusConflict},
 		{mover, http.MethodDelete, fmt.Sprintf("/household?household_id=%d", old), "", http.StatusConflict},
 		{partner, http.MethodDelete, fmt.Sprintf("/household/members/me?household_id=%d", old), "", http.StatusConflict},
@@ -320,7 +320,7 @@ func TestAnOldPageCannotReachAnotherHousehold(t *testing.T) {
 		t.Fatalf("the new household: %+v, %v", detail, err)
 	}
 	shares, err := a.households.ListShares(ctx, mover, acct.ID)
-	if err != nil || len(shares) != 1 || shares[0].Visibility != model.VisibilityBalanceOnly {
+	if err != nil || len(shares) != 1 || shares[0].Visibility != model.VisibilityReportsOnly {
 		t.Fatalf("shares: %+v, %v", shares, err)
 	}
 }

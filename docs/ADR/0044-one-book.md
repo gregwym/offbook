@@ -15,7 +15,7 @@ Membership followed a commercial model. Someone who left stayed in a grace perio
 **A book is what a report or plan covers** (`repository.Book`). It holds the accounts whose value counts, the accounts whose transactions may be read, the reporting currency and the owner of the budgets and goals. There are two ways to get one:
 
 - `PersonalBook(userID)` covers everything a person owns, except accounts they hid ([ADR 0059](0059-hidden-accounts.md)).
-- `household.Service.Book` covers the accounts members share. A `balance_only` share adds to the balances. A `balance_and_txns` share adds to both. Private accounts are in neither.
+- `household.Service.Book` covers the accounts members share. Every share counts in the numbers (`Balances`); only a `full_read` share is also in `Flows`, whose merchants, holdings and line detail may be named. `reports_only` adds to the numbers alone. Private accounts are in neither. See [ADR 0065](0065-household-sharing-levels.md).
 
 Reports, budgets, goals and MCP take a book and never ask whose it is. A query cannot read an account the book does not name, so a new report respects sharing without a rule of its own.
 
@@ -23,7 +23,7 @@ Reports, budgets, goals and MCP take a book and never ask whose it is. A query c
 
 **A person is in a household or not.** Leaving, or being removed, ends membership and sharing at once. Coming back takes a new invite and a new choice of what to share. An owner transfers ownership before leaving, or deletes the household. There is no grace period, purge or daily job.
 
-**What a household never sees** stays the same: private accounts, the transactions behind a total, what a `balance_only` account holds, and conversations that were not shared. A missing price counts as partial even when its name may not be shown.
+**What a household never sees**: private accounts, conversations that were not shared, and anything named by or stored in a `reports_only` account — its transactions, merchants, recurring charges, holdings and investment activity. Those accounts still count in the totals. A missing price counts as partial even when its name may not be shown.
 
 ## Alternatives
 

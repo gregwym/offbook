@@ -16,7 +16,7 @@ M0–M2 modeled Offbook as a single-user app. A self-hosted family instance need
 
 The two route lists are **mutually exclusive** in the sidebar — switching scope replaces the navigation entirely. Default scope at login is Household if the user has one, else Personal. The user's last choice persists.
 
-**Visibility is per-account, not per-transaction.** Sharing an account shares all of its transactions. Three visibility levels per account: `private` (default), `balance_only`, `balance_and_txns`. No row in `account_shares` = `private`.
+**Visibility is per-account, not per-transaction.** Since [ADR 0065](0065-household-sharing-levels.md) an account is not shared (`private`, default), shared for reports (`reports_only`) or fully readable (`full_read`). No row in `account_shares` = `private`.
 
 **Roles within a household:** `owner`, `contributor`, `view_only`. Only owners can invite and dissolve.
 
@@ -28,7 +28,7 @@ The two route lists are **mutually exclusive** in the sidebar — switching scop
 
 - **Why at most one household per user?** The hi-fi scope picker is a binary toggle. Multi-household membership would require a 3+ way picker and ambiguous defaults; the product spec explicitly closes this door.
 - **Why per-account visibility (not per-transaction)?** Per-transaction sharing forces the user to make hundreds of decisions and creates a constant leak risk on import. Per-account makes the unit of trust legible: "this account is shared with my household, balance + transactions."
-- **Why three visibility levels (not two)?** `balance_only` enables joint net-worth math without surfacing transaction history — a recurring real-world request ("she can see my 401k is healthy but not what I spend on"). Cost is one extra chip state. Worth it.
+- **Why two shared levels (not more)?** `reports_only` delivers joint financial reports without surfacing transaction history, and `full_read` adds line detail when both people want it. The old `balance_only` level kept an account out of income, spending, budgets and returns, so the household report was incomplete; ADR 0065 replaced it.
 - **Why mutually exclusive route lists (not a unified sidebar)?** Avoids ambient context bleed. When you're acting on shared data you should *know* you are. The scope picker is the only mode signal users need.
 - **Why `invite_only` as default?** Even on a home box, default-open signup means a misconfigured port-forward becomes an account-takeover surface. `local_multi_tenant` is opt-in.
 

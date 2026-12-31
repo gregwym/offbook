@@ -421,7 +421,7 @@ func (s *Service) SetShare(ctx context.Context, userID, accountID, seen int64, v
 		switch visibility {
 		case model.VisibilityPrivate:
 			return st.Unshare(ctx, accountID, m.HouseholdID)
-		case model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns:
+		case model.VisibilityReportsOnly, model.VisibilityFullRead:
 			share, err = st.Share(ctx, accountID, m.HouseholdID, visibility)
 			return err
 		default:

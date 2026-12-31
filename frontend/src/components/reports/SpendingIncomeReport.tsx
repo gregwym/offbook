@@ -334,7 +334,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
             <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
             <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>
             <p><b className="font-semibold text-ink">{currency}</b> uses the book’s exchange rate as of each transaction date. Missing rates are flagged.</p>
-            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Only accounts set to Balance + transactions contribute.'}</p>
+            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts.'}</p>
           </div>
         </ModalShell>
       )}

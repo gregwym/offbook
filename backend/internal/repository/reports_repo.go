@@ -136,8 +136,10 @@ type ReportMissingRow struct {
 	Count    int64
 }
 
+// reportLines are the priced lines whose numbers a report summary adds up:
+// every account that counts in the book, whether or not it may be named.
 func reportLines(db *gorm.DB, book Book) *gorm.DB {
-	return book.Flows.lines(pricedSpendLines(db, reportCurrency(db, book)))
+	return book.Balances.lines(pricedSpendLines(db, reportCurrency(db, book)))
 }
 
 func reportRange(lines *gorm.DB, from, to time.Time, filter ReportLineFilter) *gorm.DB {
@@ -147,9 +149,10 @@ func reportRange(lines *gorm.DB, from, to time.Time, filter ReportLineFilter) *g
 
 // reportVisibleLines are the lines a book reports on, without pricing them.
 // Options use it so they offer only values that appear in a visible income,
-// spending or refund line of the book's flow accounts.
+// spending or refund line of the book's counted accounts. A shared book asks
+// only for categories, whose totals it shows; personal lists use named lines.
 func reportVisibleLines(db *gorm.DB, book Book) *gorm.DB {
-	return book.Flows.lines(db.Table("spend_lines AS l").
+	return book.Balances.lines(db.Table("spend_lines AS l").
 		Joins("JOIN transactions tx ON tx.id = l.id").
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer").
 		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant, tx.tags AS tags`))

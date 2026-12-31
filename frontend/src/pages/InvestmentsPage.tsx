@@ -2,14 +2,13 @@ import { useEffect, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import type { PortfolioQuery } from '../api/portfolio'
 import { BackLink } from '../components/BackLink'
-import { AmountDisplay } from '../components/AmountDisplay'
 import { PageHeader } from '../components/PageHeader'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { PortfolioCard, type Metric } from '../components/investments/PortfolioCard'
 import { AllocationCard } from '../components/investments/AllocationCard'
 import { HoldingsCard, IncomeCard, ActivityCard } from '../components/investments/Cards'
 import { PortfolioDetails } from '../components/investments/PortfolioDetails'
-import { type GroupBy, accountName, selected, spanLabel } from '../components/investments/view'
+import { type GroupBy, accountName, spanLabel } from '../components/investments/view'
 import { usePortfolio } from '../hooks/usePortfolio'
 import { usePanels } from '../hooks/usePanels'
 import { bookForPath } from '../lib/bookRoutes'
@@ -39,9 +38,9 @@ export function InvestmentsPage() {
     next.delete('interval')
     setParams(next, { replace: true, state: location.state })
   }
-  const first = report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
+  const first = report?.from ?? report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
   const view = report && { scope, report, query: { ...query, from: report.from }, panels }
-  const detailed = report?.accounts.filter(a => a.visibility !== 'balance_only') ?? []
+  const detailed = report?.accounts.filter(a => a.visibility === 'full_read') ?? []
   // An account that is no longer listed, such as a hidden one, narrows nothing.
   const lapsed = !loading && !!report && query.account_id != null && !detailed.some(a => a.account_id === query.account_id)
   useEffect(() => {
@@ -69,12 +68,7 @@ export function InvestmentsPage() {
       : !report || !view ? <p role="status">Loading investments…</p>
       : !report.accounts.length ? <p className="card card-pad">No investment or crypto accounts yet.</p>
       : <div aria-busy={loading} className="grid min-w-0 gap-4 aria-busy:pointer-events-none aria-busy:opacity-60">
-        {report.shared && <section className="card card-pad">
-          <h2 className="text-sm text-sub">Household investments today{!report.shared.complete && ' · Partial'}</h2>
-          <p className="text-2xl font-semibold"><AmountDisplay amount={report.shared.value} currency={report.currency} /></p>
-          <p className="text-sm text-sub">Balance only · {report.accounts.filter(a => a.visibility === 'balance_only').map(a => a.name).join(', ')}. Holdings and returns below cover only accounts sharing transactions.</p>
-        </section>}
-        {selected(report).length > 0 && (!report.points.length
+        {(detailed.length > 0 || report.points.length > 0) && (!report.points.length
           ? <>
             <p className="card card-pad">
               {report.from > report.to

@@ -33,6 +33,9 @@ type InsightsAccountRow = {
   institution: string | null
   // The #370 unacknowledged-adjustment flag; personal scope only.
   needs_attention?: boolean
+  // Household scope: reports_only counts in totals; full_read also names
+  // merchants, recurring charges and holdings.
+  visibility?: 'reports_only' | 'full_read'
 }
 
 export type InsightsData = {
@@ -165,5 +168,6 @@ async function householdAccounts(scope: Scope): Promise<InsightsAccountRow[]> {
     prices_from: a.prices_from,
     balance_checked_on: a.balance_checked_on,
     institution: null,
+    visibility: a.visibility,
   }))
 }

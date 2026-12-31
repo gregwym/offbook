@@ -738,9 +738,10 @@ func TestLoanEntries_CombinedPaymentsUpdateKeepsLedgerInStep(t *testing.T) {
 	})
 }
 
-// Acceptance 10: a household member who sees only the loan balance sees no
-// interest, escrow or Principal paid from it.
-func TestLoanEntries_BalanceOnlyHouseholdShareHidesBreakdown(t *testing.T) {
+// Acceptance 10 (ADR 0065): a reports-only household share counts the loan's
+// principal paid and category totals, while making the share private removes
+// them from the household book at once.
+func TestLoanEntries_ReportsOnlyHouseholdShareCountsTotalsAndPrivateHidesThem(t *testing.T) {
 	e := newLoanEnv(t)
 	ctx := context.Background()
 	partner := seedTestUser(t, e.g)
@@ -763,7 +764,7 @@ func TestLoanEntries_BalanceOnlyHouseholdShareHidesBreakdown(t *testing.T) {
 	if _, err := homes.AcceptInvite(ctx, partner, invite.Token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := homes.SetShare(ctx, e.uid, e.loan.ID, home.ID, model.VisibilityBalanceOnly); err != nil {
+	if _, err := homes.SetShare(ctx, e.uid, e.loan.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 		t.Fatal(err)
 	}
 	book, err := homes.Book(ctx, partner)
@@ -772,21 +773,40 @@ func TestLoanEntries_BalanceOnlyHouseholdShareHidesBreakdown(t *testing.T) {
 	}
 	from, to := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC)
 	res, err := e.repoPrincipalPaid(t, book, from, to)
-	if err != nil || res.Present {
-		t.Fatalf("balance-only partner principal paid = %+v err=%v, want none", res, err)
+	if err != nil || !res.Present || !res.Amount.Equal(dec("500")) {
+		t.Fatalf("reports-only partner principal paid = %+v err=%v, want 500", res, err)
 	}
 	dash := newLoanDash(t, e.g)
 	rep, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.PrincipalPaid != nil {
-		t.Fatalf("balance-only partner sees principal paid %q", *rep.PrincipalPaid)
+	if rep.PrincipalPaid == nil || *rep.PrincipalPaid != "500" {
+		t.Fatalf("reports-only partner sees principal paid %v, want 500", rep.PrincipalPaid)
 	}
+	sawBreakdown := false
 	for _, g := range rep.Groups {
-		if g.Name == "Mortgage Interest" || g.Name == "Escrow" {
-			t.Fatalf("balance-only partner sees loan breakdown: %+v", rep.Groups)
-		}
+		sawBreakdown = sawBreakdown || g.Name == "Mortgage Interest" || g.Name == "Escrow"
+	}
+	if !sawBreakdown {
+		t.Fatalf("reports-only partner sees category totals only, got %+v", rep.Groups)
+	}
+	if _, err := homes.SetShare(ctx, e.uid, e.loan.ID, home.ID, model.VisibilityPrivate); err != nil {
+		t.Fatal(err)
+	}
+	book, err = homes.Book(ctx, partner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err = e.repoPrincipalPaid(t, book, from, to); err != nil || res.Present {
+		t.Fatalf("private partner principal paid = %+v err=%v, want none", res, err)
+	}
+	rep, err = dash.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.PrincipalPaid != nil || len(rep.Groups) != 0 {
+		t.Fatalf("private partner sees loan data: principal %v groups %+v", rep.PrincipalPaid, rep.Groups)
 	}
 }
 

@@ -35,7 +35,7 @@ test('the days, the row and a closed notice survive the way back, and the househ
   await spend(own, '1.00', day(14, 5), kinds[0].id)
   for (const [i, kind] of kinds.entries()) await spend(own, `${700 + i * 10}.00`, day(2, i + 1), kind.id)
   await spend(shared, '41.00', day(2, 20), kinds[0].id)
-  await call(cookie, 'PUT', `/accounts/${shared}/shares`, { household_id: householdID, visibility: 'balance_and_txns' })
+  await call(cookie, 'PUT', `/accounts/${shared}/shares`, { household_id: householdID, visibility: 'full_read' })
   await withQAClient(async (client) => {
     const item = `qa-context-${randomBytes(6).toString('hex')}`
     await client.query(

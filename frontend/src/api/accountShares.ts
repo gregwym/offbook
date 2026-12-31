@@ -2,7 +2,7 @@ import { apiClient, type ApiItem, type ApiList } from './client'
 
 // Visibility values mirror backend model.VisibilityPrivate etc. 'private'
 // is the API-only sentinel for "clear the row" — never stored.
-export type AccountShareVisibility = 'private' | 'balance_only' | 'balance_and_txns'
+export type AccountShareVisibility = 'private' | 'reports_only' | 'full_read'
 
 export type AccountShare = {
   id: number

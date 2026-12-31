@@ -291,8 +291,8 @@ func newShelf(t *testing.T) *shelf {
 	portfolio := s.account("portfolio", "Portfolio", "investment", false)
 	s.open(portfolio, "500", 4)
 	s.trade(portfolio, fund.ID, 3)
-	s.share(checking, model.VisibilityBalanceAndTxns)
-	s.share(portfolio, model.VisibilityBalanceOnly)
+	s.share(checking, model.VisibilityFullRead)
+	s.share(portfolio, model.VisibilityReportsOnly)
 
 	put(s, "budget", model.Budget{UserID: &s.owner.ID, CategoryID: s.id("food"), Period: "monthly", Amount: decimal.NewFromInt(100), IsActive: true})
 	put(s, "", model.Budget{HouseholdID: &home.ID, CategoryID: s.id("food"), Period: "monthly", Amount: decimal.NewFromInt(200), IsActive: true})
@@ -404,8 +404,8 @@ func (s *shelf) addAccounts() {
 	s.open(portfolio, "800", 11)
 	s.trade(portfolio, s.id("fund"), 10)
 	s.trade(portfolio, s.id("gold"), 2)
-	s.share(card, model.VisibilityBalanceAndTxns)
-	s.share(portfolio, model.VisibilityBalanceAndTxns)
+	s.share(card, model.VisibilityFullRead)
+	s.share(portfolio, model.VisibilityFullRead)
 }
 
 func (s *shelf) do(as *model.User, method, path, body string) *httptest.ResponseRecorder {

@@ -807,7 +807,7 @@ func TestVestingVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := p.g.Create(&model.AccountShare{AccountID: plan, HouseholdID: home.ID, Visibility: model.VisibilityBalanceOnly}).Error; err != nil {
+	if err := p.g.Create(&model.AccountShare{AccountID: plan, HouseholdID: home.ID, Visibility: model.VisibilityReportsOnly}).Error; err != nil {
 		t.Fatal(err)
 	}
 	homeSvc := household.NewService(p.g, "secret")
@@ -819,8 +819,8 @@ func TestVestingVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shared.Shared == nil || shared.Shared.Value != "400" || len(shared.Holdings) != 0 {
-		t.Errorf("shared portfolio = shared %+v holdings %+v", shared.Shared, shared.Holdings)
+	if shared.End.String() != "400" || len(shared.Holdings) != 0 {
+		t.Errorf("shared portfolio = end %s holdings %+v, want end 400 and no holdings", shared.End, shared.Holdings)
 	}
 	raw, err := json.Marshal(shared)
 	if err != nil {
@@ -829,13 +829,6 @@ func TestVestingVisibility(t *testing.T) {
 	for _, secret := range []string{"NVEST9", "vested", "unvested", "vesting", "holding_sources"} {
 		if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(secret)) {
 			t.Errorf("shared portfolio exposes %q: %s", secret, raw)
-		}
-	}
-	if len(shared.Shared.Points) > 0 {
-		for _, point := range shared.Shared.Points {
-			if len(point.ByKind) != 0 || len(point.Joined) != 0 {
-				t.Errorf("shared point has details: %+v", point)
-			}
 		}
 	}
 	// A household member and a stranger cannot open the owner's account detail.

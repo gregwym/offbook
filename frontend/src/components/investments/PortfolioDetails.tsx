@@ -11,7 +11,7 @@ import { GainAmount, ReturnBadge } from './Change'
 import { EntryRow, EntryValue } from './EntryRow'
 import { HoldingIcon } from './HoldingIcon'
 import { PanelRow } from './PanelRow'
-import { accountName, entryTitle, groupsOf, incomeOf, INCOME, selected, sinceBought, spanLabel, unitsText, type GroupBy, type PortfolioView } from './view'
+import { accountName, entryTitle, groupsOf, incomeOf, INCOME, reportsOnlyAccounts, selected, sinceBought, spanLabel, unitsText, type GroupBy, type PortfolioView } from './view'
 
 const titles: Record<Panel, string> = {
   performance: 'Performance', start: 'Start value', deposits: 'Net deposits', contributors: 'Investment gain',
@@ -74,13 +74,16 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
         {r.return == null && <p className="note note-warn">No comparable return. A missing value or a day without a positive starting investment can prevent a comparison.</p>}
         <button className="link" onClick={go('coverage')}>See coverage</button>
       </div>
-    case 'coverage':
+    case 'coverage': {
+      const reportsOnly = reportsOnlyAccounts(r)
       return <>
-        <p>Only the dates with overlapping records are compared. Holdings already in an account when its history starts are not gains.</p>
+        <p>Only the dates with overlapping records are compared. Holdings already in an account when its history starts are not gains. Accounts shared for reports only count in totals; their holdings are not listed.</p>
         <ul>{accounts.map(a => <PanelRow key={a.account_id} title={a.name} sub={a.records_from ? 'Records from ' + a.records_from : 'No history'} value={a.complete ? undefined : 'Partial'} />)}
+          {reportsOnly.map(a => <PanelRow key={a.account_id} title={a.name} sub="Shared for reports only" value={a.complete ? undefined : 'Incomplete'} />)}
           {r.unpriced.map(u => <PanelRow key={u.asset_id} title={u.symbol} sub={u.priced_from ? 'First price on ' + u.priced_from : 'No price available'} />)}
         </ul>
       </>
+    }
     case 'start':
       return <ul>{accounts.map(a => <PanelRow key={a.account_id} title={a.name} value={amount(a.start)} sub={a.records_from ? 'Records from ' + a.records_from : undefined} />)}
         <PanelRow title="Total" value={amount(r.start)} /></ul>

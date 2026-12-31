@@ -191,7 +191,7 @@ func (h *cardCreditHarness) shareHousehold(accounts ...model.Account) {
 		h.t.Fatal(err)
 	}
 	for _, a := range accounts {
-		if err := h.db.Create(&model.AccountShare{HouseholdID: hh.ID, AccountID: a.ID, Visibility: model.VisibilityBalanceAndTxns}).Error; err != nil {
+		if err := h.db.Create(&model.AccountShare{HouseholdID: hh.ID, AccountID: a.ID, Visibility: model.VisibilityFullRead}).Error; err != nil {
 			h.t.Fatal(err)
 		}
 	}

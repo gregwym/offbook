@@ -529,7 +529,9 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 	invStock := add(w, model.Asset{Symbol: w.unique("HSK"), Kind: model.AssetKindEquity})
 	add(w, model.Position{UserID: h.owner, AccountID: ownerInv.ID, AssetID: invStock.ID, Quantity: decimal.NewFromInt(10)})
 	add(w, model.Price{AssetID: invStock.ID, QuoteAssetID: w.usd, AsOf: today(), Price: decimal.NewFromInt(50), Source: "manual"})
-	add(w, model.AccountShare{AccountID: ownerInv.ID, HouseholdID: h.id, Visibility: model.VisibilityBalanceOnly})
+	add(w, model.Transaction{UserID: h.owner, AccountID: ownerInv.ID, AssetID: invStock.ID, Kind: model.KindOpeningBalance, Source: "manual",
+		Amount: decimal.NewFromInt(10), TransactionDate: today().AddDate(0, 0, -2)})
+	add(w, model.AccountShare{AccountID: ownerInv.ID, HouseholdID: h.id, Visibility: model.VisibilityReportsOnly})
 	memberCookie := w.keySession(h.member)
 	hh, _, _ := w.limitedKey(h.member, memberCookie, []string{"household:accounts"})
 	hh.refuses("accounts", nil, "Mine (personal) Accounts")
@@ -537,12 +539,13 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 	hh.refuses("reports.accounts", nil, "shared: true")
 	contains(t, hh.read("reports.accounts", obj{"shared": true}), "owner-brokerage", `"balance":"500"`)
 	contains(t, hh.read("household", nil), `"members"`)
-	// Household Accounts + Investments: portfolio is readable but excludes the balance-only account.
+	// Household Accounts + Investments: the reports-only portfolio counts its
+	// value in the totals, but shows no holding, activity or holding name.
 	hhInv, _, _ := w.limitedKey(h.member, memberCookie, []string{"household:accounts", "household:investments"})
 	contains(t, hhInv.read("reports.accounts", obj{"shared": true}), "owner-brokerage", `"balance":"500"`)
 	port := hhInv.read("reports.portfolio", obj{"shared": true})
-	contains(t, port, `"holdings":[]`, `"shared":{"value":"500"`)
-	lacks(t, port, invStock.Symbol)
+	contains(t, port, `"holdings":[]`, `"activity":[]`, `"end":"500"`, `"value":"500"`, `"visibility":"reports_only"`)
+	lacks(t, port, invStock.Symbol, `"quantity":"10"`)
 	// Without Accounts the portfolio also hides which account it is.
 	hhInvNoAccounts, _, _ := w.limitedKey(h.member, memberCookie, []string{"household:investments"})
 	port = hhInvNoAccounts.read("reports.portfolio", obj{"shared": true})

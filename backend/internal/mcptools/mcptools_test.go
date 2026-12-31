@@ -22,6 +22,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -202,8 +203,8 @@ func (w *world) household() household {
 	h.balance = w.account(h.owner, "owner-balance-account", "checking")
 	h.shared = w.account(h.owner, "owner-shared-account", "checking")
 	h.theirs = w.account(h.member, "member-private-account", "checking")
-	add(w, model.AccountShare{AccountID: h.balance.ID, HouseholdID: h.id, Visibility: model.VisibilityBalanceOnly})
-	add(w, model.AccountShare{AccountID: h.shared.ID, HouseholdID: h.id, Visibility: model.VisibilityBalanceAndTxns})
+	add(w, model.AccountShare{AccountID: h.balance.ID, HouseholdID: h.id, Visibility: model.VisibilityReportsOnly})
+	add(w, model.AccountShare{AccountID: h.shared.ID, HouseholdID: h.id, Visibility: model.VisibilityFullRead})
 	for _, a := range []*model.Account{h.private, h.balance, h.shared, h.theirs} {
 		w.entry(a, strings.Replace(a.Name, "account", "merchant", 1), "-21.5", today())
 		add(w, model.Position{UserID: a.UserID, AccountID: a.ID, AssetID: w.usd, Quantity: decimal.RequireFromString("-21.5")})
@@ -291,10 +292,10 @@ func TestEveryView(t *testing.T) {
 		contains(t, found[name], want)
 	}
 	for name, want := range map[string]string{
-		"reports.summary": `"spending":"21.5"`, "reports.accounts": "owner-balance-account", "reports.merchants": "owner-shared-merchant",
+		"reports.summary": `"spending":"43"`, "reports.accounts": "owner-balance-account", "reports.merchants": "owner-shared-merchant",
 		"reports.portfolio": `"accounts":[]`, "reports.portfolio_activity": `"data":[]`,
 		"reports.net_worth": `"total":"-43"`, "reports.recurring": `"data":[]`, "reports.trades": `"source":"`, "reports.allocation": `"source":"`,
-		"reports.cash_flow": `"outflow":"21.5"`, "reports.spending": `"21.5"`, "reports.category_trend": `"source":"`,
+		"reports.cash_flow": `"outflow":"43"`, "reports.spending": `"43"`, "reports.category_trend": `"source":"`,
 		"budgets": `"data":[]`, "budgets.spend": `"data":[]`, "savings_goals": "Shared boat", "savings_goals.contributions": `"data":[]`,
 		"advisor.threads": "owner-shared-thread",
 	} {
@@ -647,4 +648,44 @@ func TestKeySettings(t *testing.T) {
 	if _, found := list(cookie); len(found) != 2 {
 		t.Fatalf("keys after the refused create: %d keys, want 2", len(found))
 	}
+}
+
+// TestHouseholdSharingLevels_MCPFollowsBook reads shared reports through MCP:
+// a reports-only account counts in totals but names no merchant, holding or
+// activity, and making it private removes it on the next read.
+func TestHouseholdSharingLevels_MCPFollowsBook(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	h := w.household()
+	inv := w.account(h.owner, "owner-reports-brokerage", "investment")
+	stock := add(w, model.Asset{Symbol: w.unique("HINV"), Kind: model.AssetKindEquity})
+	add(w, model.Position{UserID: h.owner, AccountID: inv.ID, AssetID: stock.ID, Quantity: decimal.NewFromInt(4)})
+	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: today(), Price: decimal.NewFromInt(25), Source: "manual"})
+	opening := add(w, model.Transaction{UserID: h.owner, AccountID: inv.ID, AssetID: stock.ID, Kind: model.KindOpeningBalance, Source: "manual",
+		Amount: decimal.NewFromInt(4), TransactionDate: today().AddDate(0, 0, -2)})
+	add(w, model.AccountShare{AccountID: inv.ID, HouseholdID: h.id, Visibility: model.VisibilityReportsOnly})
+	c := w.connect(h.member)
+	shared := obj{"shared": true}
+
+	summary := c.read("reports.summary", shared)
+	contains(t, summary, `"spending":"43"`, `"transaction_count":1`)
+	lacks(t, summary, "owner-balance-merchant", "owner-private")
+	merchants := c.read("reports.merchants", shared)
+	contains(t, merchants, "owner-shared-merchant", service.ReportsOnlyMerchant)
+	lacks(t, merchants, "owner-balance-merchant")
+	accounts := c.read("reports.accounts", shared)
+	contains(t, accounts, "owner-reports-brokerage", `"visibility":"reports_only"`, `"balance":"100"`)
+	port := c.read("reports.portfolio", shared)
+	contains(t, port, `"end":"100"`, `"holdings":[]`, `"activity":[]`, `"visibility":"reports_only"`)
+	lacks(t, port, stock.Symbol, `"quantity":"4"`)
+	activity := c.read("reports.portfolio_activity", shared)
+	contains(t, activity, `"data":[]`)
+	lacks(t, activity, stock.Symbol)
+
+	// Making it private removes the account and its value from the next read.
+	w.ok(w.db.Where("account_id = ?", inv.ID).Delete(&model.AccountShare{}).Error)
+	accounts = c.read("reports.accounts", shared)
+	lacks(t, accounts, "owner-reports-brokerage", stock.Symbol)
+	port = c.read("reports.portfolio", shared)
+	lacks(t, port, stock.Symbol, `"end":"100"`)
+	_ = opening
 }

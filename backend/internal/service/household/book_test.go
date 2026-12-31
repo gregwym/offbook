@@ -30,16 +30,17 @@ func shared(path string) string {
 	return path + "?scope=household"
 }
 
-// Every report of a household covers the accounts its members share and no
-// other: an account that shares only its balance keeps its transactions and
-// holdings to its owner, and private accounts do not appear at all.
+// Every report of a household counts every shared account and no private
+// one. An account shared for reports only counts its numbers, while its
+// merchants, merchants' names, holdings and line detail stay with its owner;
+// only a fully readable account names them.
 func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	a, db := newApp(t), testutil.OpenTestDB(t)
 	owner, partner, stranger := seedUser(t, db, "owner"), seedUser(t, db, "partner"), seedUser(t, db, "stranger")
 	home := a.family(t, owner, partner)
 	a.family(t, stranger)
 	usd := testutil.LookupUSDAssetID(t, db)
-	food, secret := seedCategory(t, db, "Shared food"), seedCategory(t, db, "SECRET category")
+	food, savings, secret := seedCategory(t, db, "Shared food"), seedCategory(t, db, "Savings"), seedCategory(t, db, "SECRET category")
 
 	account := func(userID int64, name, visibility, balance string) *model.Account {
 		acct := seedAccount(t, db, userID, name)
@@ -49,13 +50,13 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		}
 		return acct
 	}
-	full := account(owner, "Joint", model.VisibilityBalanceAndTxns, "1000")
-	partnerFull := account(partner, "Partner card", model.VisibilityBalanceAndTxns, "200")
-	balanceOnly := account(partner, "Partner savings", model.VisibilityBalanceOnly, "30")
+	full := account(owner, "Joint", model.VisibilityFullRead, "1000")
+	partnerFull := account(partner, "Partner card", model.VisibilityFullRead, "200")
+	balanceOnly := account(partner, "Partner savings", model.VisibilityReportsOnly, "30")
 	private := account(partner, "SECRET private", "", "7777")
 	outside := seedAccount(t, db, stranger, "SECRET outside")
 	hold(t, db, outside, usd, "8888")
-	a.share(t, outside, model.VisibilityBalanceAndTxns)
+	a.share(t, outside, model.VisibilityFullRead)
 
 	// The balance-only account holds a stock without a price.
 	hold(t, db, balanceOnly, seedAsset(t, db, "SECRETSTOCK", model.AssetKindEquity, usd), "3")
@@ -71,7 +72,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	}
 	spend(full, "Joint market", food, 10)
 	spend(partnerFull, "Partner market", food, 5)
-	spend(balanceOnly, "SECRET savings shop", secret, 111)
+	spend(balanceOnly, "Savings shop", savings, 111)
 	spend(private, "SECRET private shop", secret, 222)
 	create(t, db, &model.Transaction{UserID: partner, AccountID: balanceOnly.ID, AssetID: usd, Kind: model.KindFlow, Source: "manual",
 		Amount: decimal.NewFromInt(-111), TransactionDate: month.AddDate(-1, 0, 0)})
@@ -89,19 +90,30 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		for _, path := range reportPaths {
 			var ignored any
 			body := a.get(t, reader, shared(path), &ignored)
-			if strings.Contains(body, "SECRET") {
-				t.Errorf("%s names something that is not shared: %s", path, body)
+			for _, forbidden := range []string{"SECRET", "Savings shop"} {
+				if strings.Contains(body, forbidden) {
+					t.Errorf("%s names %q, which is not shared by name: %s", path, forbidden, body)
+				}
 			}
-			for _, amount := range []int64{111, 222, 333, 7777, 8888} {
+			for _, amount := range []int64{222, 333, 7777, 8888} {
 				if strings.Contains(body, fmt.Sprintf("%q", fmt.Sprint(amount))) {
 					t.Errorf("%s includes the amount %d, which is not shared: %s", path, amount, body)
 				}
 			}
 		}
+		var merchants []service.MerchantSpendItem
+		body := a.get(t, reader, "/dashboard/top-merchants?scope=household", &merchants)
+		if len(merchants) != 3 || merchants[0].Merchant != "Joint market" || merchants[2].Merchant != service.ReportsOnlyMerchant ||
+			merchants[2].Amount != "111" || !merchants[2].ReportsOnly {
+			t.Errorf("top merchants for %d = %+v", reader, merchants)
+		}
+		if strings.Contains(body, "Savings shop") {
+			t.Errorf("top merchants name a reports-only merchant: %s", body)
+		}
 		var summary service.DashboardSummary
 		a.get(t, reader, "/dashboard/summary?scope=household", &summary)
 		if summary.NetWorth != "1230" || summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 0 ||
-			summary.Spending != "15" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
+			summary.Spending != "126" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
 			t.Errorf("summary for %d: %+v", reader, summary)
 		}
 		// When a balance-only account began is a date of its transactions.
@@ -110,8 +122,8 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		}
 		var accounts []service.AccountBalance
 		a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)
-		if len(accounts) != 3 || accounts[0].OwnerUserID != owner || accounts[0].Visibility != model.VisibilityBalanceAndTxns ||
-			accounts[2].AccountID != balanceOnly.ID || accounts[2].Visibility != model.VisibilityBalanceOnly || accounts[2].Balance != "30" || accounts[2].Complete {
+		if len(accounts) != 3 || accounts[0].OwnerUserID != owner || accounts[0].Visibility != model.VisibilityFullRead ||
+			accounts[2].AccountID != balanceOnly.ID || accounts[2].Visibility != model.VisibilityReportsOnly || accounts[2].Balance != "30" || accounts[2].Complete {
 			t.Errorf("accounts for %d: %+v", reader, accounts)
 		}
 		var budgets []service.BudgetSpend

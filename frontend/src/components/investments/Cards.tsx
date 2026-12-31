@@ -13,13 +13,15 @@ import { HoldingIcon } from './HoldingIcon'
 import { PanelRow } from './PanelRow'
 import { Sparkline } from './Sparkline'
 import { splitVesting } from '../../lib/vesting'
-import { awards, held, INCOME, incomeOf, isMoney, sold, unitsText, type PortfolioView } from './view'
+import { awards, held, INCOME, incomeOf, isMoney, reportsOnlyAccounts, sold, unitsText, type PortfolioView } from './view'
 
 type Props = { view: PortfolioView }
 
 export function ActivityCard({ view: { report, panels } }: Props) {
+  const reportsOnly = reportsOnlyAccounts(report)
   return <section aria-label="Activity" className="card card-pad">
     <CardHeader title="Activity" detail={{ label: 'All activity', onOpen: () => panels.open({ panel: 'activity' }) }} />
+    {reportsOnly.length > 0 && <p className="mt-2 text-xs text-sub">Accounts shared for reports only count in totals; their activity isn’t listed.</p>}
     {!report.activity.length && <p className="empty">No activity in this period.</p>}
     <ul>{report.activity.slice(0, 5).map((entry, i) => <EntryRow key={i} report={report} entry={entry}
       onOpen={() => panels.open({ panel: 'entry' }, entry)} />)}</ul>
@@ -48,6 +50,7 @@ export function IncomeCard({ view: { report, panels } }: Props) {
 }
 
 export function HoldingsCard({ view: { report, panels } }: Props) {
+  const reportsOnly = reportsOnlyAccounts(report)
   const [search, setSearch] = useState('')
   const [showSold, setShowSold] = useState(false)
   const [sort, setSort] = useState('value')
@@ -94,6 +97,7 @@ export function HoldingsCard({ view: { report, panels } }: Props) {
         <input type="search" aria-label="Search holdings" placeholder="Search holdings" className="input input-sm w-48 max-w-full" value={search} onChange={e => setSearch(e.target.value)} />
       </div>
     </div>
+    {reportsOnly.length > 0 && <p className="mt-2 text-xs text-sub">Accounts shared for reports only count in totals; their holdings aren’t listed.</p>}
     <div className={grid + ' mt-2 text-xs text-sub'}>
       <div className="text-left">{order('name', 'Holding')}</div>
       <div className="max-md:hidden">{order('quantity', 'Quantity')}</div><span className="max-md:hidden">Price trend</span>

@@ -71,7 +71,7 @@ func TestTransactionList_AccountAssetScope(t *testing.T) {
 	portfolio, other := newAccount("First portfolio"), newAccount("Second portfolio")
 	check(db.Create(&model.HouseholdMember{HouseholdID: household.ID, UserID: owner.ID, Role: model.RoleOwner, JoinedAt: time.Now()}).Error)
 	check(db.Create(&model.HouseholdMember{HouseholdID: household.ID, UserID: member.ID, Role: model.RoleViewOnly, JoinedAt: time.Now()}).Error)
-	check(db.Create(&model.AccountShare{HouseholdID: household.ID, AccountID: portfolio.ID, Visibility: model.VisibilityBalanceOnly}).Error)
+	check(db.Create(&model.AccountShare{HouseholdID: household.ID, AccountID: portfolio.ID, Visibility: model.VisibilityReportsOnly}).Error)
 
 	repo := repository.NewTransactionRepository(db)
 	trade := func(accountID, assetID int64, desc string, daysAgo int) (*model.Transaction, *model.Transaction) {

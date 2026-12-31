@@ -311,7 +311,7 @@ func missingPrice(book repository.Book, h repository.Holding, err error) (Unpric
 	if h.AccountCurrency != "" && (h.AssetID == h.AccountCurrencyID || (missingRate && rate.From == h.AccountCurrencyID)) {
 		return UnpricedAsset{AssetID: h.AccountCurrencyID, Symbol: h.AccountCurrency, Kind: model.AssetKindFiat}, true
 	}
-	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}, book.NamesHoldings(h.AccountID)
+	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}, book.Names(h.AccountID)
 }
 
 // SpendByCategory returns the pie-chart payload for [from, to). Defaults
@@ -551,7 +551,7 @@ func joinedValues(book repository.Book, joins []join) []JoinedValue {
 	sums := map[JoinedValue]decimal.Decimal{}
 	for _, j := range joins {
 		var row JoinedValue
-		if book.NamesHoldings(j.AccountID) {
+		if book.Names(j.AccountID) {
 			row.Kind = model.AllocationKind(j.Kind, j.Symbol)
 			row.AccountID, row.Name, row.Date = j.AccountID, j.AccountName, j.Day.Format(time.DateOnly)
 		}

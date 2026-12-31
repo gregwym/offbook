@@ -161,18 +161,27 @@ func (s *DashboardService) CategoryTrend(ctx context.Context, book repository.Bo
 	return items, nil
 }
 
+// ReportsOnlyMerchant is the merchant label of the total row that stands for
+// spending in household accounts shared for reports only.
+const ReportsOnlyMerchant = "From accounts shared for reports only"
+
 // MerchantSpendItem is one row of the top-merchants view (#367). Amount is
-// a positive decimal string (outflow sign flipped).
+// a positive decimal string (outflow sign flipped). ReportsOnly marks the
+// closing total of accounts whose merchants may not be named; it has no
+// transaction count.
 type MerchantSpendItem struct {
-	Complete bool   `json:"complete"`
-	Merchant string `json:"merchant"`
-	Amount   string `json:"amount"`
-	Count    int64  `json:"count"`
+	Complete    bool   `json:"complete"`
+	Merchant    string `json:"merchant"`
+	Amount      string `json:"amount"`
+	Count       int64  `json:"count"`
+	ReportsOnly bool   `json:"reports_only,omitempty"`
 }
 
 // TopMerchants returns the top-spending merchants for [from, to), capped
 // at `limit` (default 10). Defaults to the current calendar month if
-// either bound is zero, same convention as SpendByCategory.
+// either bound is zero, same convention as SpendByCategory. In a household
+// book, spending of accounts shared for reports only closes the list as one
+// total row, so the rows add up to the book's spending.
 func (s *DashboardService) TopMerchants(ctx context.Context, book repository.Book, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
 	if from.IsZero() || to.IsZero() {
 		f, t, _ := resolvePeriod(PeriodCurrentMonth, s.now())
@@ -185,9 +194,16 @@ func (s *DashboardService) TopMerchants(ctx context.Context, book repository.Boo
 	if err != nil {
 		return nil, err
 	}
-	out := make([]MerchantSpendItem, 0, len(rows))
+	out := make([]MerchantSpendItem, 0, len(rows)+1)
 	for _, r := range rows {
 		out = append(out, MerchantSpendItem{Complete: r.Complete, Merchant: r.Merchant, Amount: r.Amount.String(), Count: r.Count})
+	}
+	rest, err := s.repo.ReportsOnlySpending(ctx, book, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if rest.Present && (!rest.Amount.IsZero() || !rest.Complete) {
+		out = append(out, MerchantSpendItem{Complete: rest.Complete, Merchant: ReportsOnlyMerchant, Amount: rest.Amount.String(), ReportsOnly: true})
 	}
 	return out, nil
 }

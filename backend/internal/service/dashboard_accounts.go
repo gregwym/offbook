@@ -44,9 +44,9 @@ func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) (
 		if err != nil {
 			return nil, err
 		}
-		visibility := model.VisibilityBalanceOnly
-		if book.NamesHoldings(a.ID) {
-			visibility = model.VisibilityBalanceAndTxns
+		visibility := model.VisibilityReportsOnly
+		if book.Names(a.ID) {
+			visibility = model.VisibilityFullRead
 		}
 		out = append(out, AccountBalance{
 			AccountID: a.ID, Name: a.Name, AccountType: a.AccountType, Currency: a.Currency,

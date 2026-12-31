@@ -374,19 +374,27 @@ function Merchants({ data, view, brief }: Pick<Rows, 'data' | 'view'> & { brief:
   const merchants = view.report!.merchants!
   const rows = brief ? merchants.slice(0, 5) : merchants
   const most = num(rows[0]?.amount ?? '0')
+  const hasReportsOnly = data.scope === 'household' && data.accounts.some((a) => a.visibility === 'reports_only')
   return (
-    <ul aria-label="Top merchants" className={brief ? 'mt-3' : ''}>
-      {rows.map((m) => (
-        <BarRow
-          key={m.merchant}
-          name={m.merchant}
-          beside={`×${m.count}`}
-          to={merchantHref(data, view, m.merchant)}
-          fill={num(m.amount) / (most || 1)}
-          side={<AmountDisplay amount={m.amount} currency={data.net_worth_currency} className="font-medium text-ink" />}
-        />
-      ))}
-    </ul>
+    <>
+      <ul aria-label="Top merchants" className={brief ? 'mt-3' : ''}>
+        {rows.map((m) => (
+          <BarRow
+            key={m.reports_only ? 'reports-only' : m.merchant}
+            name={m.merchant}
+            beside={m.reports_only ? undefined : `×${m.count}`}
+            to={m.reports_only ? undefined : merchantHref(data, view, m.merchant)}
+            fill={num(m.amount) / (most || 1)}
+            side={<AmountDisplay amount={m.amount} currency={data.net_worth_currency} className="font-medium text-ink" />}
+          />
+        ))}
+      </ul>
+      {hasReportsOnly && (
+        <p className="mt-2 text-xs text-sub">
+          Spending on accounts shared for reports only is included in totals and shown as one row, not by merchant.
+        </p>
+      )}
+    </>
   )
 }
 
