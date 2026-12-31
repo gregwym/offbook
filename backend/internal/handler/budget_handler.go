@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -71,7 +72,7 @@ func (h *BudgetHandler) List(c *gin.Context) {
 	}
 	items, err := h.svc.List(c.Request.Context(), book.Plans)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -198,6 +199,6 @@ func (h *BudgetHandler) writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrInvalidRolloverStart):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ROLLOVER_START"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }

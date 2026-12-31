@@ -206,7 +206,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			r.Page = 1
 		}
 		if r.Page < 1 || r.Page > pageCount {
-			notes.add(r, "missing_source_page", "no valid source page")
+			notes.add(r, "missing_source_page", "no valid statement page; check the page number for this line")
 		}
 	}
 
@@ -888,19 +888,19 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 					continue
 				}
 				occupied[i] = true
-				notes.add(r, "source_unverified", "could not be verified against a dated source line")
+				notes.add(r, "source_unverified", "no dated source line could be matched")
 				return
 			}
 		}
 		if anyOpposite {
-			notes.add(r, "source_mismatch", "amount direction does not match the source line")
+			notes.add(r, "source_mismatch", "the amount direction does not match the statement line")
 			return
 		}
 		if anyAmountFound {
-			notes.add(r, "source_mismatch", "date, amount and description are not on the same source line")
+			notes.add(r, "source_mismatch", "the date, amount and description are not on the same statement line")
 			return
 		}
-		notes.add(r, "source_mismatch", "amount was not found on a source line")
+		notes.add(r, "source_mismatch", "the amount was not found on a statement line")
 		return
 	}
 	best := candidates[0]
@@ -910,7 +910,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 		}
 	}
 	if best.score == 0 {
-		notes.add(r, "source_mismatch", "description does not match the source line")
+		notes.add(r, "source_mismatch", "the description does not match the statement line")
 		return
 	}
 	occupied[best.index] = true
@@ -918,7 +918,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 		occupied[j] = true
 	}
 	if best.weak || best.score == 1 {
-		notes.add(r, "source_unverified", "a source check is needed")
+		notes.add(r, "source_unverified", "the match to the statement line is uncertain")
 	}
 }
 
@@ -927,7 +927,13 @@ type rowNotes []rowNote
 
 type rowNote struct {
 	code, reason string
-	lines, pages []int
+	rows         []rowNoteRow
+}
+
+type rowNoteRow struct {
+	line, page int
+	day        string
+	amount     string
 }
 
 func (n *rowNotes) add(r *ingestion.ParsedRow, code, reason string) {
@@ -937,22 +943,66 @@ func (n *rowNotes) add(r *ingestion.ParsedRow, code, reason string) {
 		*n = append(*n, rowNote{code: code, reason: reason})
 	}
 	note := &(*n)[i]
-	note.lines, note.pages = append(note.lines, r.Line), append(note.pages, r.Page)
+	row := rowNoteRow{line: r.Line, page: r.Page, amount: r.Amount.StringFixed(2)}
+	if !r.Date.IsZero() {
+		row.day = r.Date.Format(time.DateOnly)
+	}
+	if !r.Amount.Sub(r.Amount.Round(2)).IsZero() {
+		row.amount = r.Amount.String()
+	}
+	note.rows = append(note.rows, row)
 }
 
 func (n rowNotes) issues() []ingestion.StatementIssue {
 	var out []ingestion.StatementIssue
 	for _, note := range n {
-		slices.Sort(note.lines)
-		label, page := "Line", note.pages[0]
-		if len(note.lines) > 1 {
+		slices.SortFunc(note.rows, func(a, b rowNoteRow) int { return cmp.Compare(a.line, b.line) })
+		lines := make([]int, len(note.rows))
+		for i, r := range note.rows {
+			lines[i] = r.line
+		}
+		label, page := "Line", note.rows[0].page
+		if len(note.rows) > 1 {
 			label = "Lines"
 		}
-		if slices.ContainsFunc(note.pages, func(p int) bool { return p != page }) {
+		if slices.ContainsFunc(note.rows, func(r rowNoteRow) bool { return r.page != page }) {
 			page = 0
 		}
-		lines := strings.Trim(strings.ReplaceAll(fmt.Sprint(note.lines), " ", ", "), "[]")
-		out = append(out, ingestion.StatementIssue{Code: note.code, Message: label + " " + lines + ": " + note.reason + ".", Page: page})
+		lineList := strings.Trim(strings.ReplaceAll(fmt.Sprint(lines), " ", ", "), "[]")
+		message := label + " " + lineList
+		switch note.code {
+		case "source_unverified", "source_mismatch":
+			verb := "need"
+			if len(note.rows) == 1 {
+				verb = "needs"
+			}
+			if note.code == "source_unverified" {
+				message += " " + verb + " a source check: " + note.reason + "."
+			} else {
+				if len(note.rows) == 1 {
+					verb = "does"
+				} else {
+					verb = "do"
+				}
+				message += " " + verb + " not match the statement: " + note.reason + "."
+			}
+			details := make([]string, len(note.rows))
+			for i, r := range note.rows {
+				parts := []string{}
+				if r.day != "" {
+					parts = append(parts, r.day)
+				}
+				parts = append(parts, r.amount)
+				if r.page > 0 {
+					parts = append(parts, fmt.Sprintf("page %d", r.page))
+				}
+				details[i] = fmt.Sprintf("Line %d: %s", r.line, strings.Join(parts, ", "))
+			}
+			message += " " + strings.Join(details, "; ") + ". Compare the date and amount of each line with the same line on the statement."
+		default:
+			message += ": " + note.reason + "."
+		}
+		out = append(out, ingestion.StatementIssue{Code: note.code, Message: message, Page: page})
 	}
 	return out
 }

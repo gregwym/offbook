@@ -46,12 +46,12 @@ func (l valueFreeLog) ParamsFilter(_ context.Context, sql string, _ ...any) (str
 func init() { logger.RecorderParamsFilter = valueFreeLog{}.ParamsFilter }
 
 func (l valueFreeLog) Trace(ctx context.Context, begin time.Time, query func() (string, int64), err error) {
-	l.Interface.Trace(ctx, begin, query, withoutValues(err))
+	l.Interface.Trace(ctx, begin, query, WithoutValues(err))
 }
 
-// withoutValues names an error. PostgreSQL and its driver quote the value they
-// refuse.
-func withoutValues(err error) error {
+// WithoutValues names an error without the record values it may quote.
+// PostgreSQL and its driver quote the value they refuse.
+func WithoutValues(err error) error {
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return fmt.Errorf("SQLSTATE %s %s", pg.Code, pg.ConstraintName)
 	}

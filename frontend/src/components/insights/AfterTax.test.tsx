@@ -201,4 +201,12 @@ describe('After tax (#1261)', () => {
     renderPage(<AccountFormModal mode="edit" account={{ ...account, account_type: 'checking' }} onClose={vi.fn()} onSubmit={vi.fn()} />)
     expect(screen.queryByLabelText('Tax')).not.toBeInTheDocument()
   })
+
+  it('announces a failed account save as an alert', async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new Error('That did not finish. Please try again.'))
+    const account = { id: 1, name: 'Broker', institution_slug: 'fixture', account_type: 'checking', currency: 'USD' } as Account
+    renderPage(<AccountFormModal mode="edit" account={account} onClose={vi.fn()} onSubmit={onSubmit} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('That did not finish. Please try again.')
+  })
 })

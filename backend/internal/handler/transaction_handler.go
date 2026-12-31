@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -194,7 +195,7 @@ func (h *TransactionHandler) List(c *gin.Context) {
 
 	transactions, total, err := h.svc.List(c.Request.Context(), auth.MustUserID(c.Request.Context()), f)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	resp := gin.H{
@@ -206,7 +207,7 @@ func (h *TransactionHandler) List(c *gin.Context) {
 	if f.Spending {
 		spent, err := h.svc.SpendTotal(c.Request.Context(), auth.MustUserID(c.Request.Context()), f)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+			apierror.Internal(c, err)
 			return
 		}
 		resp["spend_total"] = spent.Amount.String()
@@ -220,7 +221,7 @@ func (h *TransactionHandler) List(c *gin.Context) {
 func (h *TransactionHandler) ListTags(c *gin.Context) {
 	tags, err := h.svc.ListTags(c.Request.Context(), auth.MustUserID(c.Request.Context()))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": tags, "total": len(tags)})
@@ -412,7 +413,7 @@ func (h *TransactionHandler) writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrInvalidSplits), errors.Is(err, service.ErrSplitAmountLocked):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_SPLITS"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }
 

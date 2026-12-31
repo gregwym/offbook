@@ -133,8 +133,8 @@ func Brokerage() *Statement {
 	s.line(last+2, "%s", strings.Repeat("This page has terms of the account. ", 6))
 	s.Facts = Row{"institution": "Fernhill Securities", "account_type": "brokerage", "account_last4": "7730", "currency": "USD"}
 	s.Notices = []string{
-		"Lines 1, 3, 4, 7, 12, 13, 14, 15, 17, 18, 19, 25, 26, 27, 28, 30, 33, 39, 40, 41: could not be verified against a dated source line.",
-		"Lines 5, 6, 31, 32: amount was not found on a source line.",
+		"Lines 1, 3, 4, 7, 12, 13, 14, 15, 17, 18, 19, 25, 26, 27, 28, 30, 33, 39, 40, 41 need a source check: no dated source line could be matched. Line 1: 2026-09-02, 500.00, page 4; Line 3: 2026-09-08, 18.40, page 4; Line 4: 2026-09-09, 9.45, page 4; Line 7: 2026-09-15, 62.18, page 4; Line 12: 2026-09-24, -5.00, page 4; Line 13: 2026-09-28, -200.00, page 4; Line 14: 2026-09-30, 2.12, page 4; Line 15: 2026-10-02, 500.00, page 4; Line 17: 2026-10-08, 18.40, page 4; Line 18: 2026-10-09, 9.50, page 4; Line 19: 2026-10-15, 62.49, page 5; Line 25: 2026-10-24, -5.00, page 5; Line 26: 2026-10-28, -225.00, page 5; Line 27: 2026-10-30, 2.19, page 5; Line 28: 2026-11-02, 500.00, page 5; Line 30: 2026-11-08, 18.40, page 5; Line 33: 2026-11-15, 62.80, page 5; Line 39: 2026-11-24, -5.00, page 6; Line 40: 2026-11-28, -250.00, page 6; Line 41: 2026-11-30, 2.26, page 6. Compare the date and amount of each line with the same line on the statement.",
+		"Lines 5, 6, 31, 32 do not match the statement: the amount was not found on a statement line. Line 5: 2026-09-11, 41.25, page 4; Line 6: 2026-09-11, -6.19, page 4; Line 31: 2026-11-11, 41.25, page 5; Line 32: 2026-11-11, -6.19, page 5. Compare the date and amount of each line with the same line on the statement.",
 	}
 	return s
 }

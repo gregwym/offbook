@@ -16,7 +16,7 @@ export function Field({ label, error, plain, after, className = 'block', childre
     <Wrapper className={`${className} text-sm`}>
       <span className="mb-1 block field-label">{label}</span>
       {children}
-      {error && <span className="mt-1 block text-xs text-loss">{error}</span>}
+      {error && <span role="alert" className="mt-1 block text-xs text-loss">{error}</span>}
     </Wrapper>
   )
   return after ? <div>{field}{after}</div> : field

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
@@ -55,6 +56,8 @@ func serve(t *testing.T, logged *[]string) *httptest.Server {
 					return nil, service.NewInputError("no record %s", in.Name)
 				case "crash":
 					return nil, errors.New("row belongs to jane@example.test")
+				case "sql":
+					return nil, fmt.Errorf("save account: %w", &pgconn.PgError{Code: "23514", ConstraintName: "accounts_private_check", Message: "new row violates check constraint", Detail: "Key (name)=(PRIVATE-SQL-9184)"})
 				case "huge":
 					return strings.Repeat("x", 1<<20), nil
 				}
@@ -172,6 +175,7 @@ func TestFailuresAreSafeToShow(t *testing.T) {
 	for _, tc := range []struct{ tool, name, want string }{
 		{"look", "missing", "no record missing"},
 		{"look", "crash", "could not complete this read"},
+		{"look", "sql", "could not complete this read"},
 		{"look", "huge", "too large"},
 		{"write", "", "could not confirm the result"},
 	} {
@@ -181,6 +185,12 @@ func TestFailuresAreSafeToShow(t *testing.T) {
 		}
 		if text, failed := call(t, session, tc.tool, args); !failed || !strings.Contains(text, tc.want) {
 			t.Errorf("%s %s: %s", tc.tool, tc.name, text)
+		} else if tc.name == "sql" {
+			for _, leak := range []string{"SQLSTATE", "23514", "accounts_private_check", "PRIVATE-SQL-9184", "pgconn"} {
+				if strings.Contains(text, leak) {
+					t.Errorf("tool error leaked %q: %s", leak, text)
+				}
+			}
 		}
 	}
 	if out := strings.Join(logged, "\n"); !strings.Contains(out, "look failed") || strings.Contains(out, "jane@") || strings.Contains(out, "connection lost") {

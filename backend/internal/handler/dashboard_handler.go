@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
@@ -47,7 +48,7 @@ func (h *DashboardHandler) Accounts(c *gin.Context) {
 	}
 	items, err := h.svc.Accounts(c.Request.Context(), book)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -74,7 +75,7 @@ func (h *DashboardHandler) AccountChanges(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -89,7 +90,7 @@ func (h *DashboardHandler) Allocation(c *gin.Context) {
 	}
 	items, err := h.svc.Allocation(c.Request.Context(), book)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -108,7 +109,7 @@ func (h *DashboardHandler) SpendByCategory(c *gin.Context) {
 	}
 	items, err := h.svc.SpendByCategory(c.Request.Context(), book, from, to)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -127,7 +128,7 @@ func (h *DashboardHandler) PrincipalPaid(c *gin.Context) {
 	}
 	item, err := h.svc.PrincipalPaid(c.Request.Context(), book, from, to)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": item})
@@ -182,7 +183,7 @@ func (h *DashboardHandler) TopMerchants(c *gin.Context) {
 	}
 	items, err := h.svc.TopMerchants(c.Request.Context(), book, from, to, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -196,7 +197,7 @@ func (h *DashboardHandler) Recurring(c *gin.Context) {
 	}
 	items, err := h.svc.Recurring(c.Request.Context(), book)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -227,7 +228,7 @@ func overTime[T any](c *gin.Context, books Books, read func(context.Context, rep
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
@@ -258,7 +259,7 @@ func (h *DashboardHandler) Summary(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": summary})

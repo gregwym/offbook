@@ -86,7 +86,7 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
   return (
     <ModalShell title={mode === 'create' ? `New ${noun}` : `Edit ${noun}`} onClose={onClose} closeDisabled={submitting}>
       <div className="sheet-body space-y-4">
-        {error && <div className="note note-error">{error}</div>}
+        {error && <div role="alert" className="note note-error">{error}</div>}
         <Field label="Category" plain error={categoryError}>
           <CategoryPicker
             label="Category"

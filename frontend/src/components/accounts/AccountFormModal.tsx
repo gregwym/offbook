@@ -62,7 +62,7 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
   return (
     <ModalShell title={mode === 'create' ? 'Add account' : `Edit "${account?.name}"`} onClose={onClose} closeDisabled={submitting}>
       <div className="sheet-body space-y-4">
-        {error && <div className="note note-error">{error}</div>}
+        {error && <div role="alert" className="note note-error">{error}</div>}
         <Field label="Name">
           <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>

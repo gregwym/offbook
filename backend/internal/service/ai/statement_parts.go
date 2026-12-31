@@ -153,7 +153,7 @@ func (r *statementReader) statement(ctx context.Context, doc ingestion.Document,
 	answer, err := r.request(ctx, repeatsPrompt(ext, joined.Rows), repeatsFormat, retryWaits)
 	if err != nil || answer.Repeats == nil {
 		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{Code: "repeats_unchecked",
-			Message: "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."})
+			Message: "The lines could not be compared with each other. Check the statement for an event printed twice before importing; it may be listed twice."})
 		return ext, nil
 	}
 	repeats := confirmRepeats(ext.Rows, answer.Repeats)

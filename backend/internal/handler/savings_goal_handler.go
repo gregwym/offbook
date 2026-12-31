@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -78,7 +79,7 @@ func (h *SavingsGoalHandler) List(c *gin.Context) {
 	}
 	goals, err := h.svc.List(c.Request.Context(), book.Plans)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	views := make([]service.GoalView, 0, len(goals))
@@ -212,7 +213,7 @@ func (h *SavingsGoalHandler) writeServiceError(c *gin.Context, err error) {
 		errors.Is(err, service.ErrZeroContribution):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_GOAL"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }
 
