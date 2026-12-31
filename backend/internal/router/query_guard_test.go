@@ -18,6 +18,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -71,12 +72,15 @@ func guardExtra(t *testing.T, s *shelf, kind guardKind, n int) {
 // the categories, rates and assets they seeded.
 func newGuardShelf(t *testing.T, rec *testutil.SQLRecorder) *shelf {
 	t.Helper()
-	// A configured Plaid service keeps the local relink and connection reads
-	// working; nothing here calls Plaid over the network.
-	s := newShelfWithConfig(t, config.Config{
+	// Plaid is a local server that reports the bank records the shelf holds.
+	var s *shelf
+	bank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.guardBank(w, r) }))
+	t.Cleanup(bank.Close)
+	tokenKey := make([]byte, 32)
+	s = newShelfWithConfig(t, config.Config{
 		SessionSecret: "hidden-account-test", FrontendURL: "http://localhost",
 		PlaidClientID: "guard-client", PlaidSecret: "guard-secret",
-		PlaidEnv: "http://127.0.0.1:1", PlaidTokenKey: make([]byte, 32),
+		PlaidEnv: bank.URL, PlaidTokenKey: tokenKey,
 	}, rec)
 	t.Cleanup(func() {
 		for _, name := range []string{"animals", "pets"} {
@@ -110,6 +114,16 @@ func newGuardShelf(t *testing.T, rec *testutil.SQLRecorder) *shelf {
 	// sync.* views.
 	var item model.PlaidItem
 	s.ok(s.db.Where("user_id = ? AND plaid_item_id = ?", s.owner.ID, s.ids["connection"]).First(&item).Error)
+	box, err := crypto.NewSecretBox(tokenKey)
+	s.ok(err)
+	token, err := box.Encrypt([]byte("guard-token"))
+	s.ok(err)
+	s.ok(s.db.Model(&item).Updates(map[string]any{"access_token_enc": token, "investment_transactions_enabled": true}).Error)
+	broker := s.account("broker", "Linked portfolio", "investment", true)
+	s.open(broker, "500", 4)
+	guardAddBankRow(s, "broker", "investment", 0)
+	guardAddBankRow(s, "checking", "bank", 0)
+	s.ids["bankrow"] = guardBankRowID(s, "checking", 0)
 	syncErr := put(s, "", model.PlaidSyncError{
 		UserID: s.owner.ID, PlaidItemID: item.ID, RawPayload: json.RawMessage(`{}`),
 		ErrorCode: model.PlaidSyncErrorCodeValidation, ErrorMessage: "guard sample", OccurredAt: time.Now().UTC(),
@@ -149,6 +163,60 @@ func newGuardShelf(t *testing.T, rec *testutil.SQLRecorder) *shelf {
 		s.db.Unscoped().Where("id = ?", receipt.ID).Delete(&model.ChangeReceipt{})
 	})
 	return s
+}
+
+// guardBank answers as Plaid for the shelf's connection: one row for each bank
+// record saved for the requested account.
+func (s *shelf) guardBank(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Options struct {
+			Accounts []string `json:"account_ids"`
+		} `json:"options"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		s.Errorf("%s: %v", r.URL.Path, err)
+	}
+	reply := map[string]any{"request_id": "guard", "item": map[string]any{
+		"item_id": s.ids["connection"], "billed_products": []string{"transactions", "investments"}}}
+	if len(in.Options.Accounts) == 1 {
+		account := in.Options.Accounts[0]
+		var keys []string
+		if err := s.db.Model(&model.SourceRecord{}).Joins("JOIN accounts a ON a.id = source_records.account_id").
+			Where("a.user_id = ? AND a.plaid_account_id = ?", s.owner.ID, account).Order("source_records.id").Pluck("source_key", &keys).Error; err != nil {
+			s.Error(err)
+		}
+		bankRows, trades, holdings := []any{}, []any{}, []any{}
+		for _, key := range keys {
+			bankRows = append(bankRows, map[string]any{"transaction_id": key, "account_id": account, "name": "Guard", "amount": 3, "date": "2026-01-01", "pending": false})
+			trades = append(trades, map[string]any{"investment_transaction_id": key, "account_id": account, "date": "2026-01-01", "amount": 3, "type": "cash"})
+			holdings = append(holdings, map[string]any{"account_id": account, "security_id": key, "quantity": 1, "institution_value": 1})
+		}
+		reply["transactions"], reply["total_transactions"] = bankRows, len(keys)
+		reply["investment_transactions"], reply["total_investment_transactions"] = trades, len(keys)
+		reply["holdings"], reply["securities"] = holdings, []any{}
+		reply["accounts"] = []any{map[string]any{"account_id": account, "balances": map[string]any{"current": 0}}}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(reply); err != nil {
+		s.Error(err)
+	}
+}
+
+func guardBankRowID(s *shelf, account string, i int) string {
+	return fmt.Sprintf("guard-%s-%d-%d", account, s.owner.ID, i)
+}
+
+// guardAddBankRow books one more entry that the bank connection reports.
+func guardAddBankRow(s *shelf, account, product string, i int) {
+	s.Helper()
+	var a model.Account
+	s.ok(s.db.First(&a, s.id(account)).Error)
+	var item model.PlaidItem
+	s.ok(s.db.Where("user_id = ? AND plaid_item_id = ?", s.owner.ID, s.ids["connection"]).First(&item).Error)
+	event := map[string]string{"bank": "added", "investment": "investment"}[product]
+	record := testutil.SeedBankRecord(s, s.db, s.flow(&a, fmt.Sprintf("Bank row %d", i), "-3", 1, "food"), guardBankRowID(s, account, i))
+	s.ok(s.db.Model(record).Updates(map[string]any{"product": product, "event": event,
+		"plaid_item_id": item.ID, "provider_account_id": *a.PlaidAccountID}).Error)
 }
 
 // guardAddHolding adds one priced holding to the portfolio. quote says which
@@ -214,8 +282,8 @@ func guardExtraMembers(t *testing.T, s *shelf, n int) {
 }
 
 // guardVariant is one way to add rows while comparing the same reads. The
-// first four are the four data kinds; the rest cover old data and other
-// household members.
+// first four are the four data kinds; the rest cover old data, what the bank
+// reports live and other household members.
 type guardVariant struct {
 	name          string
 	householdOnly bool
@@ -238,6 +306,12 @@ func guardVariants() []guardVariant {
 		guardVariant{name: "priced holdings with a foreign-quote-only third", add: func(t *testing.T, s *shelf) {
 			guardAddHolding(t, s, 0, "usd")
 			guardAddHolding(t, s, 1, "foreign")
+		}},
+		guardVariant{name: "rows the bank reports", add: func(_ *testing.T, s *shelf) {
+			for i := range 2 {
+				guardAddBankRow(s, "checking", "bank", i+1)
+				guardAddBankRow(s, "broker", "investment", i+1)
+			}
 		}},
 		guardVariant{name: "household members", householdOnly: true, add: func(t *testing.T, s *shelf) {
 			guardExtraMembers(t, s, 2)
@@ -269,6 +343,12 @@ var guardMoreSamples = map[string][]string{
 	"GET /accounts/:id/loan":               {"/accounts/{loan}/loan"},
 	"GET /savings-goals/:id/contributions": {"/savings-goals/{householdgoal}/contributions"},
 
+	"MCP bank.current": {
+		`{"account_id":{checking},"records":"bank_transactions","from":"{january}","to":"{lastmonth}"}`,
+		`{"account_id":{checking},"records":"bank_transactions","plaid_transaction_id":"{bankrow}"}`,
+		`{"account_id":{broker},"records":"investment_transactions","from":"{january}","to":"{lastmonth}"}`,
+		`{"account_id":{broker},"records":"holdings"}`,
+	},
 	"MCP loan":                        {`{"account_id":{loan}}`},
 	"MCP budgets.limits":              {`{"budget_id":{householdbudget}}`},
 	"MCP savings_goals.contributions": {`{"goal_id":{householdgoal}}`},
@@ -287,8 +367,7 @@ var guardMoreSamples = map[string][]string{
 // server is stateless, so its GET returns 405 by protocol; the actual MCP
 // reads are the views in mcpReads, each covered by its own sample.
 var guardNoSample = map[string]string{
-	"GET /mcp":         "stateless MCP endpoint: GET returns 405 by protocol; its reads are the mcpReads views",
-	"MCP bank.current": "reads the live Plaid API; the guard shelf has no Plaid client, so it cannot succeed locally (covered with a fake Plaid client in mcptools/bank_test.go)",
+	"GET /mcp": "stateless MCP endpoint: GET returns 405 by protocol; its reads are the mcpReads views",
 }
 
 func guardSamples() []guardSample {
@@ -708,7 +787,7 @@ type seqScanException struct {
 var seqScanExceptions = []seqScanException{
 	{
 		read: "MCP deleted.transactions", table: "transactions", contains: "deleted_at IS NOT NULL",
-		reason: "transactions indexes are partial on deleted_at IS NULL or lack user_id; deleted entries need a new partial index on (user_id, deleted_at DESC, id DESC) WHERE deleted_at IS NOT NULL. No migration in this change: Kazari to open a follow-up issue (listed in the PR).",
+		reason: "transactions indexes are partial on deleted_at IS NULL or lack user_id; deleted entries need a new partial index on (user_id, deleted_at DESC, id DESC) WHERE deleted_at IS NOT NULL. Follow-up: #1302.",
 	},
 }
 

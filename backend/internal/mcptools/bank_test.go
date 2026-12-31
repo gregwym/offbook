@@ -66,11 +66,13 @@ func (b *bank) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{%s,"accounts":[{"account_id":"%s-account","balances":{"available":null,"current":0}}],"securities":[],
 			"holdings":[{"account_id":"%[2]s-account","security_id":"s","quantity":-0.1234567890123456789,"institution_value":-12}]}`, item, in.Token)
 	case "/investments/transactions/get":
-		fmt.Fprintf(w, `{%s,"securities":[],"total_investment_transactions":1,"investment_transactions":[
-			{"investment_transaction_id":"sale","account_id":"%s-account","date":"2026-12-01","quantity":null,"amount":-9.1250000000000001,"type":"sell"}]}`, item, in.Token)
+		fmt.Fprintf(w, `{%s,"securities":[],"total_investment_transactions":2,"investment_transactions":[
+			{"investment_transaction_id":"sale","account_id":"%s-account","date":"2026-12-01","quantity":null,"amount":-9.1250000000000001,"type":"sell"},
+			{"investment_transaction_id":"undo","cancel_transaction_id":"sale","account_id":"%[2]s-account","date":"2026-12-01","quantity":null,"amount":9,"type":"cancel"}]}`, item, in.Token)
 	case "/transactions/get":
-		fmt.Fprintf(w, `{%s,"total_transactions":1,"transactions":[
-			{"transaction_id":"lunch","account_id":"%s-account","original_description":"bank-memo","account_owner":"bank-owner","name":"Lunch","amount":7.1250000000000001,"date":"2026-12-01","pending":false}]}`, item, in.Token)
+		fmt.Fprintf(w, `{%s,"total_transactions":2,"transactions":[
+			{"transaction_id":"lunch","account_id":"%s-account","original_description":"bank-memo","account_owner":"bank-owner","name":"Lunch","amount":7.1250000000000001,"date":"2026-12-01","pending":false},
+			{"transaction_id":"snack","account_id":"%[2]s-account","name":"Snack","amount":2,"date":"2026-12-01","pending":false}]}`, item, in.Token)
 	case "/accounts/get":
 		fmt.Fprintf(w, `{%s,"accounts":[{"account_id":"%s-account","name":"Card","type":"credit","subtype":"credit card","balances":{"current":null,"iso_currency_code":"USD"}}]}`, item, in.Token)
 	case "/transactions/sync":
@@ -122,7 +124,8 @@ func TestBankCurrent(t *testing.T) {
 	broker, brokerItem := b.connection(user, "broker", "investment")
 	untouched, _ := b.connection(user, "untouched", "investment")
 	foreign, _ := b.connection(b.user("other"), "foreign", "credit_card")
-	b.original(broker, brokerItem, "sale", "investment", `{"investment_transaction_id":"sale"}`, nil)
+	sold := b.booked(broker, "sale", "9")
+	b.original(broker, brokerItem, "sale", "investment", `{"investment_transaction_id":"sale"}`, &sold.ID)
 	entry := b.booked(card, "lunch", "-7")
 	day := obj{"from": "2026-12-01", "to": "2026-12-01"}
 	ask := func(a *model.Account, records string, more obj) obj {
@@ -144,12 +147,18 @@ func TestBankCurrent(t *testing.T) {
 	b.product = "transactions"
 	lunch := c.read("bank.current", ask(card, "bank_transactions", obj{"plaid_transaction_id": "lunch"}))
 	contains(t, lunch, `"source":"plaid_current"`, `"amount":"7.1250000000000001"`, fmt.Sprintf(`"offbook_transaction_ids":[%d]`, entry.ID))
-	lacks(t, lunch, "bank-memo", "bank-owner", "bank-secret", "saved-cursor")
+	lacks(t, lunch, "bank-memo", "bank-owner", "bank-secret", "saved-cursor", "Snack")
+	// Each row of a page keeps its own entries, and one not in Offbook has none.
+	contains(t, c.read("bank.current", ask(card, "bank_transactions", day)), fmt.Sprintf(`"offbook_transaction_ids":[%d]`, entry.ID), `"offbook_transaction_ids":[]`)
 	c.refuses("bank.current", ask(broker, "holdings", nil), "does not already use")
 
 	b.product = "investments"
 	contains(t, c.read("bank.current", ask(broker, "holdings", nil)), `"quantity":"-0.1234567890123456789"`, `"available":null`)
-	contains(t, c.read("bank.current", ask(broker, "investment_transactions", day)), `"amount":"-9.1250000000000001"`, `"quantity":null`)
+	trades := c.read("bank.current", ask(broker, "investment_transactions", day))
+	contains(t, trades, `"amount":"-9.1250000000000001"`, `"quantity":null`)
+	if n := strings.Count(trades, fmt.Sprintf(`"offbook_transaction_ids":[%d]`, sold.ID)); n != 2 {
+		t.Errorf("the sale and its cancellation should both show entry %d: %s", sold.ID, trades)
+	}
 }
 
 func TestBankOriginals(t *testing.T) {

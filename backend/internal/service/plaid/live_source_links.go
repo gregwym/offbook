@@ -33,19 +33,24 @@ func (b liveBindings) date(product, id string) (time.Time, error) {
 	return time.Parse(time.DateOnly, days[0])
 }
 
-// ledgerIDs returns the live entries behind a bank ID, both sides of a trade.
-func (b liveBindings) ledgerIDs(ctx context.Context, id string) ([]int64, error) {
-	out := []int64{}
-	found, err := sources.New(b.db).Entries(ctx, b.userID, []int64{b.accountID}, []string{id})
+// ledgerIDs returns the live entries behind each bank ID, both sides of a
+// trade. An ID without an entry has an empty list.
+func (b liveBindings) ledgerIDs(ctx context.Context, ids []string) (map[string][]int64, error) {
+	found, err := sources.New(b.db).Entries(ctx, b.userID, []int64{b.accountID}, ids)
 	if err != nil {
 		return nil, err
 	}
-	booked := found[sources.Key{AccountID: b.accountID, ID: id}]
-	for _, entry := range []*model.Transaction{&booked.Entry, booked.Cash} {
-		if entry != nil && entry.ID != 0 && !entry.DeletedAt.Valid {
-			out = append(out, entry.ID)
+	out := make(map[string][]int64, len(ids))
+	for _, id := range ids {
+		entries := []int64{}
+		booked := found[sources.Key{AccountID: b.accountID, ID: id}]
+		for _, entry := range []*model.Transaction{&booked.Entry, booked.Cash} {
+			if entry != nil && entry.ID != 0 && !entry.DeletedAt.Valid {
+				entries = append(entries, entry.ID)
+			}
 		}
+		slices.Sort(entries)
+		out[id] = entries
 	}
-	slices.Sort(out)
 	return out, nil
 }
