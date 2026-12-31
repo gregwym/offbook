@@ -77,6 +77,9 @@ type Candidate struct {
 	Day     string           `json:"day,omitempty"`
 	Total   *decimal.Decimal `json:"total,omitempty"`
 	Entries []int64          `json:"entries,omitempty"`
+	// dayMatch ranks how many of the line's and entry's days agree: 2 when
+	// both are the same, 1 when one day agrees, 0 when none do.
+	dayMatch int
 }
 
 func checksum(v ...any) string {
@@ -87,21 +90,60 @@ func checksum(v ...any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
+func (e ActivityEvidence) days() []string {
+	var days []string
+	if e.BookedDate != "" {
+		days = append(days, e.BookedDate)
+	}
+	if !e.Original.PostedDate.IsZero() {
+		if d := e.Original.PostedDate.Format(time.DateOnly); !slices.Contains(days, d) {
+			days = append(days, d)
+		}
+	}
+	return days
+}
+
+func entryDayNames(r model.Transaction) []string {
+	days := []string{r.TransactionDate.Format(time.DateOnly)}
+	if r.PostedDate != nil {
+		if d := r.PostedDate.Format(time.DateOnly); !slices.Contains(days, d) {
+			days = append(days, d)
+		}
+	}
+	return days
+}
+
+func dayMatch(line, entry []string) int {
+	shared := 0
+	for _, d := range line {
+		if slices.Contains(entry, d) {
+			shared++
+		}
+	}
+	if shared == 0 {
+		return 0
+	}
+	if shared == len(line) && shared == len(entry) {
+		return 2
+	}
+	return 1
+}
+
 func (e ActivityEvidence) compatible(r model.Transaction) bool {
-	day := e.BookedDate
 	matches := r.Amount.Equal(e.Amount) ||
 		(r.LoanPaymentPart != nil && *r.LoanPaymentPart == model.LoanPartReceipt && r.LoanNet.Valid && r.LoanNet.Decimal.Equal(e.Amount))
 	return r.AssetID == e.AssetID && (r.Kind == model.KindFlow || r.Kind == model.KindTradeLeg) && matches &&
-		(r.TransactionDate.Format(time.DateOnly) == day || r.PostedDate != nil && r.PostedDate.Format(time.DateOnly) == day)
+		dayMatch(e.days(), entryDayNames(r)) > 0
 }
 
 func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
 	var out []Candidate
+	candidateDays := e.days()
 	for _, r := range rows {
 		if !e.compatible(r) || (e.Source == "plaid" && r.Source == "plaid") {
 			continue
 		}
-		c := Candidate{ID: r.ID, Source: r.Source, Description: r.Description, Pending: r.Pending}
+		c := Candidate{ID: r.ID, Source: r.Source, Description: r.Description, Pending: r.Pending, dayMatch: dayMatch(candidateDays, entryDayNames(r))}
 		if r.Kind == model.KindTradeLeg && r.TransferPairID != nil {
 			for i := range rows {
 				if rows[i].ID == *r.TransferPairID {
@@ -154,29 +196,67 @@ func likeness(a, b string) float64 {
 }
 
 // pairByName gives each description at most one of its candidates, and each
-// candidate to one description. The closest names go first, whatever their
-// order. What is left still pairs up, oldest first, because sources word one
-// purchase differently. An id is 0 where nothing is left.
+// candidate to one description. The closest names go first, then exact days
+// before a single shared day, whatever their order. What is left still pairs
+// up, oldest first, because sources word one purchase differently. An id is 0
+// where nothing is left.
 func pairByName(descriptions []string, candidates [][]Candidate) []int64 {
 	type pair struct {
 		line  int
 		id    int64
 		score float64
+		day   int
 	}
+	edges := make([][]pair, len(descriptions))
 	var pairs []pair
 	for i, list := range candidates {
+		seen := map[int64]bool{}
 		for _, c := range list {
-			pairs = append(pairs, pair{i, c.ID, likeness(descriptions[i], value(c.Description))})
+			if seen[c.ID] {
+				continue
+			}
+			seen[c.ID] = true
+			p := pair{i, c.ID, likeness(descriptions[i], value(c.Description)), c.dayMatch}
+			edges[i] = append(edges[i], p)
+			pairs = append(pairs, p)
 		}
+		slices.SortFunc(edges[i], func(a, b pair) int {
+			return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(b.day, a.day), cmp.Compare(a.id, b.id))
+		})
 	}
 	slices.SortFunc(pairs, func(a, b pair) int {
-		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.line, b.line), cmp.Compare(a.id, b.id))
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(b.day, a.day), cmp.Compare(a.line, b.line), cmp.Compare(a.id, b.id))
 	})
 	out := make([]int64, len(descriptions))
-	taken := map[int64]bool{}
+	owner := map[int64]int{}
 	for _, p := range pairs {
-		if out[p.line] == 0 && !taken[p.id] {
-			out[p.line], taken[p.id] = p.id, true
+		if _, taken := owner[p.id]; out[p.line] == 0 && !taken {
+			out[p.line], owner[p.id] = p.id, p.line
+		}
+	}
+	// A line that claimed several candidates may have taken the only one an
+	// earlier-looking line could use; move it to another candidate when it can.
+	var assign func(line int, seen map[int64]bool, visited map[int]bool) bool
+	assign = func(line int, seen map[int64]bool, visited map[int]bool) bool {
+		if visited[line] {
+			return false
+		}
+		visited[line] = true
+		for _, p := range edges[line] {
+			if seen[p.id] {
+				continue
+			}
+			seen[p.id] = true
+			if prev, taken := owner[p.id]; !taken || assign(prev, seen, visited) {
+				out[line], owner[p.id] = p.id, line
+				return true
+			}
+		}
+		return false
+	}
+	for line := range descriptions {
+		if out[line] == 0 {
+			assign(line, map[int64]bool{}, map[int]bool{})
 		}
 	}
 	return out
@@ -426,6 +506,9 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 	uid, aid := row.UserID, row.AccountID
 	input := arrivalRow(rec, row, cash)
 	e := ActivityEvidence{SourceRecord: model.SourceRecord{BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
+	if row.PostedDate != nil {
+		e.Original.PostedDate = *row.PostedDate
+	}
 	held := func(outcome, reason string, entry *model.Transaction) (*ingestion.ParsedRow, error) {
 		ShareArrival{Record: rec, Entry: row}.hold(input, outcome, reason, entry)
 		return &input, nil
@@ -475,8 +558,12 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 	}
 	claimed := reports().Where("s.plaid_item_id=? AND s.outcome<>? AND (s.transaction_id=transactions.id OR s.total_of @> to_jsonb(transactions.id))", rec.PlaidItemID, model.SourceCancelled)
 	cancelled := reports().Where("s.outcome=? AND s.transaction_id=transactions.id", model.SourceCancelled)
+	providerDays := []time.Time{row.TransactionDate}
+	if row.PostedDate != nil && row.PostedDate.UTC().Format(time.DateOnly) != row.TransactionDate.UTC().Format(time.DateOnly) {
+		providerDays = append(providerDays, *row.PostedDate)
+	}
 	var candidates []model.Transaction
-	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND amount=? AND (transaction_date=? OR posted_date=?) AND (source<>'plaid' OR EXISTS (?)) AND NOT EXISTS (?)", uid, aid, row.AssetID, row.Amount, row.TransactionDate, row.TransactionDate, cancelled, claimed).
+	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND amount=? AND (transaction_date IN ? OR posted_date IN ?) AND (source<>'plaid' OR EXISTS (?)) AND NOT EXISTS (?)", uid, aid, row.AssetID, row.Amount, providerDays, providerDays, cancelled, claimed).
 		Order("id").Find(&candidates).Error; err != nil {
 		return nil, err
 	}
