@@ -104,8 +104,8 @@ func TestLimitedKeyScopeMatrix(t *testing.T) {
 		"account_shares":              account, "advisor.messages": {"thread_id": h.ownThread},
 		"sync.errors": bank, "sync.account_links": bank,
 		"bank.originals": account, "imports": account, "imports.jobs": account,
-		"imports.rows":  {"account_id": h.theirs.ID, "job_id": job.ID},
-		"record":        {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"},
+		"imports.rows": {"account_id": h.theirs.ID, "job_id": job.ID},
+		"record":       {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"},
 	}
 	_ = goal
 	b.product = "transactions"
