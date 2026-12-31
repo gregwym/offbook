@@ -477,8 +477,14 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.read = row
 		l.tx = buildImportTxn(uid, a, source, row, jobID)
 		l.tx.AssetID = l.asset
+		// A summary is not written to the ledger, so a row's digest is only
+		// needed when an earlier link or an undone entry is checked against it.
+		digest := ""
+		if !s.summaryOnly {
+			digest = checksum(row)
+		}
 		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
-			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
+			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: digest, ReferenceDigest: referenceDigest(uid, aid, row),
 			JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly), Current: true,
 		}}
 		keys = append(keys, sourceKey)
@@ -510,6 +516,18 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	undone, err := s.undoneLines(ctx, uid, aid, source, keys)
 	if err != nil {
 		return nil, err
+	}
+	if s.summaryOnly {
+		hasUndone := map[string]bool{}
+		for k := range undone {
+			hasUndone[k[0]] = true
+		}
+		for i := range lines {
+			e := &lines[i].evidence
+			if e.Digest == "" && (hasUndone[e.SourceKey] || b.link(source, e.SourceKey) != nil) {
+				e.Digest = checksum(lines[i].read)
+			}
+		}
 	}
 	used := map[int64]bool{}
 	// An owner's choice keeps its entry even when an earlier line would

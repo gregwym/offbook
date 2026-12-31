@@ -564,6 +564,12 @@ func importListMedianDuration(d []time.Duration) time.Duration {
 	return cp[len(cp)/2]
 }
 
+func importListMedianDurationFloat(d []float64) float64 {
+	cp := slices.Clone(d)
+	slices.Sort(cp)
+	return cp[len(cp)/2]
+}
+
 func TestImportListMedianPerformanceAgainstSingleOpen(t *testing.T) {
 	svc, uid, g, _ := newListService(t)
 	acct, jobs := checkingScenario(t, svc, uid, g, 20)
@@ -577,6 +583,7 @@ func TestImportListMedianPerformanceAgainstSingleOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	var listDur, openDur []time.Duration
+	var ratios []float64
 	for i := 0; i < 5; i++ {
 		runtime.GC()
 		start := time.Now()
@@ -590,11 +597,14 @@ func TestImportListMedianPerformanceAgainstSingleOpen(t *testing.T) {
 			t.Fatal(err)
 		}
 		openDur = append(openDur, time.Since(start))
+		ratios = append(ratios, float64(listDur[i])/float64(openDur[i]))
 	}
 	listMed, openMed := importListMedianDuration(listDur), importListMedianDuration(openDur)
-	t.Logf("list20 median=%v samples=%v; open1 median=%v samples=%v; ratio=%.2f", listMed, listDur, openMed, openDur, float64(listMed)/float64(openMed))
-	if listMed > 2*openMed {
-		t.Fatalf("20 waiting files list median %v is more than 2x one open %v", listMed, openMed)
+	ratioMed := importListMedianDurationFloat(ratios)
+	t.Logf("list20 median=%v samples=%v; open1 median=%v samples=%v; ratioOfMedians=%.2f; pairedRatioMedian=%.2f pairedRatios=%v",
+		listMed, listDur, openMed, openDur, float64(listMed)/float64(openMed), ratioMed, ratios)
+	if ratioMed > 2 {
+		t.Fatalf("20 waiting files list takes %.2fx one open (paired median); want at most 2x", ratioMed)
 	}
 }
 
