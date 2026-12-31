@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -26,18 +28,25 @@ func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
 }
 
 type userPreferencesView struct {
-	UserID                    int64  `json:"user_id"`
-	AutoPriceRefresh          bool   `json:"auto_price_refresh"`
-	ClassificationPreferences string `json:"classification_preferences"`
+	UserID                    int64            `json:"user_id"`
+	AutoPriceRefresh          bool             `json:"auto_price_refresh"`
+	ClassificationPreferences string           `json:"classification_preferences"`
+	LongTermTaxRate           *decimal.Decimal `json:"long_term_tax_rate,omitempty"`
+	ShortTermTaxRate          *decimal.Decimal `json:"short_term_tax_rate,omitempty"`
 }
 
 func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err error) {
+	if errors.Is(err, service.ErrInvalidTaxRate) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_TAX_RATE"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read or save settings", "code": "INTERNAL"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{
 		UserID: s.UserID, AutoPriceRefresh: s.AutoPriceRefresh, ClassificationPreferences: s.ClassificationPreferences,
+		LongTermTaxRate: s.LongTermTaxRate, ShortTermTaxRate: s.ShortTermTaxRate,
 	}})
 }
 

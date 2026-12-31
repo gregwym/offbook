@@ -87,6 +87,8 @@ export type Account = {
   plaid_account_id?: string | null
   plaid_item_id?: string | null
   is_active: boolean
+  // How after-tax net worth treats an investment account; nil/absent = taxable.
+  tax_treatment?: 'taxable' | 'taxed_on_withdrawal' | 'tax_free' | null
   created_at: string
   updated_at: string
   last_sync_status: SyncStatus | null
@@ -183,6 +185,7 @@ export type CreateAccountInput = {
   balance?: string
   last_four?: string | null
   is_active?: boolean
+  tax_treatment?: 'taxable' | 'taxed_on_withdrawal' | 'tax_free' | null
 }
 
 // UpdateAccountInput is a sparse patch; only provided fields are mutated.

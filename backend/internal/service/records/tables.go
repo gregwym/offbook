@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -64,6 +65,7 @@ var tables = []Table{
 			_, err := s.accounts.Create(s.ctx, s.userID, service.CreateAccountInput{
 				Name: f.Name.Or(""), InstitutionSlug: f.Institution.Or(""), AccountType: f.Type.Or(""), Currency: f.Currency.Or(""),
 				LastFour: f.LastFour.Value, IsActive: f.Active.Value, OpeningBalance: f.Opening.Or(Amount{}).Decimal,
+				TaxTreatment: f.TaxTreatment.Value,
 			})
 			return err
 		},
@@ -73,11 +75,44 @@ var tables = []Table{
 			}
 			_, err := s.accounts.Update(s.ctx, s.userID, id, service.UpdateAccountInput{
 				Name: f.Name.Value, InstitutionSlug: f.Institution.Value, AccountType: f.Type.Value, Currency: f.Currency.Value,
-				LastFour: f.LastFour.Value, IsActive: f.Active.Value,
+				LastFour: f.LastFour.Value, IsActive: f.Active.Value, TaxTreatment: f.TaxTreatment.Value,
 			})
 			return err
 		},
 		delete: func(s *session, id int64, _ accountFields) error { return s.accounts.SoftDelete(s.ctx, s.userID, id) },
+	}),
+	define("settings", "user_settings", "Your preferences, including the two tax rates for after-tax net worth. Use your user_id as the record id.", actions[settingsFields]{
+		update: func(s *session, id int64, f settingsFields) error {
+			if id != s.userID {
+				return ErrRecordNotFound
+			}
+			set := map[string]any{}
+			put := func(column string, v Field[Amount]) error {
+				if !v.Set {
+					return nil
+				}
+				if v.Cleared() {
+					set[column] = nil
+					return nil
+				}
+				r := v.Value.Decimal
+				if r.IsNegative() || r.GreaterThan(decimal.NewFromInt(100)) {
+					return service.NewInputError("%s must be between 0 and 100", column)
+				}
+				set[column] = r
+				return nil
+			}
+			if err := put("long_term_tax_rate", f.LongTermTaxRate); err != nil {
+				return err
+			}
+			if err := put("short_term_tax_rate", f.ShortTermTaxRate); err != nil {
+				return err
+			}
+			if len(set) == 0 {
+				return nil
+			}
+			return repository.NewUserSettingsRepository(s.tx).Update(s.ctx, s.userID, set)
+		},
 	}),
 	define("transactions", "transactions", "Every ledger entry, including openings, adjustments and both sides of a trade. "+
 		"To explain a difference in the reconciliation view, create an adjustment for that amount with its observation_id. "+
@@ -367,14 +402,20 @@ var tables = []Table{
 	}),
 }
 
+type settingsFields struct {
+	LongTermTaxRate  Field[Amount] `json:"long_term_tax_rate" use:"update null" about:"Percent 0 to 100 for long-term gains, federal and state combined."`
+	ShortTermTaxRate Field[Amount] `json:"short_term_tax_rate" use:"update null" about:"Percent 0 to 100 for short-term gains and retirement withdrawals, federal and state combined."`
+}
+
 type accountFields struct {
-	Name        Field[string] `json:"name" use:"create update required"`
-	Institution Field[string] `json:"institution_slug" use:"create update required" about:"Short lowercase bank name, such as chase."`
-	Type        Field[string] `json:"account_type" use:"create update required" about:"checking, savings, credit_card, loan, investment, crypto, cash or other."`
-	Currency    Field[string] `json:"currency" about:"Three-letter code; USD when left out."`
-	LastFour    Field[string] `json:"last_four" use:"create update null"`
-	Active      Field[bool]   `json:"is_active" about:"false hides the account from every view and total while its bank keeps syncing; true shows it again."`
-	Opening     Field[Amount] `json:"opening_balance" use:"create" about:"What the account holds today. Debts are negative."`
+	Name         Field[string] `json:"name" use:"create update required"`
+	Institution  Field[string] `json:"institution_slug" use:"create update required" about:"Short lowercase bank name, such as chase."`
+	Type         Field[string] `json:"account_type" use:"create update required" about:"checking, savings, credit_card, loan, investment, crypto, cash or other."`
+	Currency     Field[string] `json:"currency" about:"Three-letter code; USD when left out."`
+	LastFour     Field[string] `json:"last_four" use:"create update null"`
+	Active       Field[bool]   `json:"is_active" about:"false hides the account from every view and total while its bank keeps syncing; true shows it again."`
+	TaxTreatment Field[string] `json:"tax_treatment" use:"create update null" about:"How after-tax net worth treats this investment account: taxable (default when null), taxed_on_withdrawal (401(k), traditional IRA) or tax_free (Roth, HSA)."`
+	Opening      Field[Amount] `json:"opening_balance" use:"create" about:"What the account holds today. Debts are negative."`
 }
 
 type transactionFields struct {

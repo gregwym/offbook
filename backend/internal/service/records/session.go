@@ -142,17 +142,23 @@ func (s *Service) Row(ctx context.Context, userID int64, table string, id int64)
 	if err != nil {
 		return nil, err
 	}
-	query := s.db.WithContext(ctx).Table("? AS t", clause.Table{Name: t.store}).Select("to_jsonb(t)").Where("t.id = ?", id)
+	query := s.db.WithContext(ctx).Table("? AS t", clause.Table{Name: t.store}).Select("to_jsonb(t)")
 	switch t.store {
+	case "user_settings":
+		if id != userID {
+			return nil, ErrRecordNotFound
+		}
+		query = query.Where("t.user_id = ?", userID)
 	case "categories":
+		query = query.Where("t.id = ?", id)
 	case "budgets", "savings_goals":
 		book, err := s.household(ctx, userID)
 		if err != nil && !errors.Is(err, service.ErrNoHousehold) {
 			return nil, err
 		}
-		query = query.Where("t.user_id = ? OR t.household_id = ?", userID, book.Plans.HouseholdID)
+		query = query.Where("t.id = ? AND (t.user_id = ? OR t.household_id = ?)", id, userID, book.Plans.HouseholdID)
 	default:
-		query = query.Where("t.user_id = ?", userID)
+		query = query.Where("t.id = ? AND t.user_id = ?", id, userID)
 	}
 	var raw []byte
 	err = query.Row().Scan(&raw)

@@ -105,7 +105,7 @@ func New(src Sources) []mcpserver.Tool {
 				out.ReadAt = time.Now().UTC()
 				return out, err
 			}),
-		mcpserver.NewTool("change", "Change records", "Create, update or delete accounts, entries, trades, balance reports, categories, rules, budgets and savings goals. Returns a receipt with every row before and after.",
+		mcpserver.NewTool("change", "Change records", "Create, update or delete accounts, entries, trades, balance reports, categories, rules, budgets, savings goals and settings. Returns a receipt with every row before and after.",
 			mcpserver.Effect{Writes: true, Destroys: true}, func(ctx context.Context, userID int64, in changeInput) (any, error) {
 				return changes.Change(ctx, userID, records.Request{Edits: in.Edits, OperationID: in.OperationID, Preview: in.Preview})
 			}),

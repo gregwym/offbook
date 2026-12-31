@@ -22,6 +22,12 @@ describe('showsTotalCost (#1261)', () => {
     expect(showsTotalCost({ ...base, category_id: 1, total_cost: '40' }, account, categories)).toBe(true)
   })
 
+  it('offers it for a priced inflow whose close is missing, never for cash', () => {
+    expect(showsTotalCost({ ...base, category_id: 2, total_cost_fillable: true }, account, categories)).toBe(true)
+    expect(showsTotalCost({ ...base, category_id: 4, total_cost_fillable: true }, account, categories)).toBe(true)
+    expect(showsTotalCost({ ...base, asset_id: 1, category_id: 2, total_cost_fillable: true }, account, categories)).toBe(false)
+  })
+
   it('hides it for priced inflows, cash, outflows and trades', () => {
     expect(showsTotalCost({ ...base, category_id: 2 }, account, categories)).toBe(false)
     expect(showsTotalCost({ ...base, category_id: 4 }, account, categories)).toBe(false)

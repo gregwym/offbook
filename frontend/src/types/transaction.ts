@@ -47,6 +47,9 @@ export type Transaction = {
   // total_cost (#1261): what a single-sided inflow of units cost in total, in
   // the owner's primary currency. Absent/null = not filled.
   total_cost?: string | null
+  // total_cost_fillable (#1261): derived on read; an income or employee-purchase
+  // inflow has no close in its window, so the edit sheet offers Total cost.
+  total_cost_fillable?: boolean
   // caused_by_observation_id/acknowledged_* are reconciliation metadata
   // (#370), meaningful only on kind='adjustment'/'opening_balance' rows.
   caused_by_observation_id?: number | null

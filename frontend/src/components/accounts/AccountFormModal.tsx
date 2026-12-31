@@ -23,6 +23,7 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
   const [accountType, setAccountType] = useState<AccountType>(account?.account_type ?? 'checking')
   const [currency, setCurrency] = useState(account?.currency ?? 'USD')
   const [lastFour, setLastFour] = useState(account?.last_four ?? '')
+  const [taxTreatment, setTaxTreatment] = useState(account?.tax_treatment ?? 'taxable')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -49,6 +50,7 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         account_type: accountType,
         currency: currency.trim().toUpperCase(),
         last_four: lastFour.trim() === '' ? null : lastFour.trim(),
+        ...(accountType === 'investment' || accountType === 'crypto' ? { tax_treatment: taxTreatment } : {}),
       })
     } catch (err) {
       setError(errMsg(err))
@@ -84,6 +86,16 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         <Field label="Last 4 (optional)">
           <input className={inputClass} value={lastFour ?? ''} maxLength={4} onChange={(e) => setLastFour(e.target.value)} />
         </Field>
+        {(accountType === 'investment' || accountType === 'crypto') && (
+          <Field label="Tax">
+            <select className={inputClass} value={taxTreatment} onChange={(e) => setTaxTreatment(e.target.value as typeof taxTreatment)}>
+              <option value="taxable">Taxable</option>
+              <option value="taxed_on_withdrawal">Taxed on withdrawal</option>
+              <option value="tax_free">Tax-free</option>
+            </select>
+            <p className="mt-1 text-xs text-sub">Taxed on withdrawal: 401(k), traditional IRA. Tax-free: Roth, HSA.</p>
+          </Field>
+        )}
         {mode === 'edit' && account && <AccountIdentityPanel accountID={account.id} />}
       </div>
       <div className="sheet-foot">

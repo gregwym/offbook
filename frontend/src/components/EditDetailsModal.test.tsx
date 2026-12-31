@@ -116,6 +116,13 @@ describe('EditDetailsModal (#569)', () => {
     expect(bodies).toEqual([{ total_cost: '400' }])
   })
 
+  it('does not ask for the total cost in units of the holding', () => {
+    render(<EditDetailsModal tx={tx} currency="BTC" suggestions={suggestions} showTotalCost onClose={vi.fn()} onSaved={vi.fn()} />)
+    const input = screen.getByLabelText('Total cost')
+    expect(input).toHaveAttribute('placeholder', 'What this batch cost in total')
+    expect(input).toHaveAccessibleDescription(/in your primary currency/)
+  })
+
   it('clears a filled total cost and rejects a negative one', async () => {
     const bodies = capturePatch()
     const onSaved = vi.fn()

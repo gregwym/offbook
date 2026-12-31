@@ -93,6 +93,10 @@ type Transaction struct {
 	// owner's primary currency (#1261). Nil means not filled: the cost comes
 	// from the cash leg, the market close, or is unknown.
 	TotalCost *decimal.Decimal `gorm:"type:numeric(30,18)" json:"total_cost,omitempty"`
+	// TotalCostFillable is derived on read (#1261): true when this single-sided
+	// income or employee-purchase inflow has no close in its pricing window, so
+	// the owner can fill Total cost. Never persisted.
+	TotalCostFillable bool `gorm:"-" json:"total_cost_fillable,omitempty"`
 	// ImportJobID links a statement-imported row to the ingestion_jobs audit
 	// row that created it, so the import can be undone as a unit.
 	ImportJobID *int64 `json:"import_job_id,omitempty"`

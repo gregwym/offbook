@@ -12,6 +12,7 @@ import { AccountsCard } from '../components/insights/AccountsCard'
 import { AllocationCard, AllocationDetail } from '../components/insights/AllocationCard'
 import { CashFlowCard, CashFlowDetail } from '../components/insights/CashFlowCard'
 import { NetWorthCard, NetWorthDetail } from '../components/insights/NetWorthCard'
+import { AfterTaxDetail } from '../components/insights/AfterTaxDetail'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
 import { RecurringCard, RecurringDetail, UpcomingDetail } from '../components/insights/RecurringCard'
@@ -72,12 +73,12 @@ export function InsightsPage() {
         {loaded && (started ? <PeriodCards data={loaded} view={view} viewKey={viewKey} /> : <FreshSignupEmpty />)}
       </div>
       {started && <TodayCards data={loaded} reload={result.reload} />}
-      {started && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} />}
+      {started && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} reload={result.reload} />}
     </>
   )
 }
 
-const DETAILS = ['net-worth', 'cash-flow', 'spending', 'allocation', 'recurring', 'compare', 'upcoming'] as const
+const DETAILS = ['net-worth', 'after-tax', 'cash-flow', 'spending', 'allocation', 'recurring', 'compare', 'upcoming'] as const
 type Detail = (typeof DETAILS)[number]
 
 // What is open is kept in the address, so the way back from a page behind it
@@ -108,7 +109,7 @@ function PeriodCards({ data, view, viewKey }: { data: InsightsData; view: Period
       <Summary data={data} view={view} onCompare={(id) => write({ detail: 'compare', category: String(id ?? 'none') })} onUpcoming={() => open('upcoming')} />
       {/* A short phone shows both figures first, then what stands out. */}
       <div className="grid gap-3 *:min-w-0 short:contents short:*:nth-[-n+2]:order-first md:gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
-        <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} />
+        <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} onOpenAfterTax={() => open('after-tax')} />
         <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
         <SpendingCard data={data} view={view} viewKey={viewKey} tab={tab} onTab={onTab} onOpen={() => open('spending')} />
         <BudgetsCard data={data} view={view} />
@@ -136,11 +137,12 @@ function TodayCards({ data, reload }: { data: InsightsData; reload: () => void }
   )
 }
 
-function Details({ data, view, viewKey, choice, picker }: { data: InsightsData; view: PeriodView; viewKey: string; choice: PeriodChoice; picker: ReactNode }) {
+function Details({ data, view, viewKey, choice, picker, reload }: { data: InsightsData; view: PeriodView; viewKey: string; choice: PeriodChoice; picker: ReactNode; reload: () => void }) {
   const { params, write, tab, onTab } = useOpened()
   const close = () => write({ detail: undefined, day: undefined, category: undefined })
   switch (DETAILS.find((d) => d === params.get('detail'))) {
     case 'net-worth': return <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />
+    case 'after-tax': return <AfterTaxDetail data={data} view={view} onClose={close} onSaved={reload} />
     case 'cash-flow': return <CashFlowDetail data={data} view={view} choice={choice} picker={picker} onClose={close} />
     case 'spending': return <SpendingDetail data={data} view={view} viewKey={viewKey} choice={choice} tab={tab} onTab={onTab} picker={picker} onClose={close} />
     case 'allocation': return <AllocationDetail data={data} view={view} onClose={close} />

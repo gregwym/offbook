@@ -27,6 +27,8 @@ type PortfolioEntry struct {
 	ParentSlug string
 	PairID     *int64
 	Label      string
+	// HasTotalCost marks a row with an owner-filled total cost (#1261).
+	HasTotalCost bool
 }
 
 // PortfolioEntries lists every ledger row of the accounts up to a day, oldest
@@ -47,6 +49,7 @@ func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts Acc
 			            ELSE `+ledgerDaySQL+` END AS day,
 			       t.kind, `+ledgerAmountSQL+` AS amount, COALESCE(c.slug, '') AS slug, COALESCE(parent.slug, '') AS parent_slug,
 			       t.transfer_pair_id AS pair_id,
+			       t.total_cost IS NOT NULL AS has_total_cost,
 			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label
 			FROM transactions t `+join+`
 			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id

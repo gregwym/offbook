@@ -127,13 +127,14 @@ export function EditDetailsModal({ tx, currency, suggestions, showTotalCost = fa
               <label htmlFor="edit-details-total-cost" className="field-label">Total cost</label>
               <input
                 id="edit-details-total-cost"
+                aria-describedby="edit-details-total-cost-hint"
                 inputMode="decimal"
                 value={totalCost}
                 onChange={(e) => setTotalCost(e.target.value)}
-                placeholder={`What this batch cost in total (${currency})`}
+                placeholder="What this batch cost in total"
                 className="input mt-1 block w-full"
               />
-              <p className="mt-1 text-xs text-sub">
+              <p id="edit-details-total-cost-hint" className="mt-1 text-xs text-sub">
                 What these shares cost in total, in your primary currency. Used for cost basis and after-tax net worth.
               </p>
             </div>

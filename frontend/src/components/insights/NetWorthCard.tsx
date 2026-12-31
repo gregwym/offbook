@@ -59,7 +59,7 @@ function headline(props: Props): { total: string; complete: boolean; on?: string
 }
 
 // The details open on the point being read, if any.
-export function NetWorthCard({ onOpen, ...props }: Props & { onOpen: (date?: string) => void }) {
+export function NetWorthCard({ onOpen, onOpenAfterTax, ...props }: Props & { onOpen: (date?: string) => void; onOpenAfterTax: () => void }) {
   const { data, view } = props
   const reading = useReading()
   const points = pointsOf(props)
@@ -79,6 +79,21 @@ export function NetWorthCard({ onOpen, ...props }: Props & { onOpen: (date?: str
             <span className="tracking-normal"><PartialBadge label={data.scope === 'personal' && !worth.on && unpriced.length === 0 ? 'balances unconfirmed' : undefined} /></span>
           )}
         </div>
+      )}
+      {data.scope === 'personal' && !view.period.past && data.after_tax && (
+        <button
+          type="button"
+          onClick={onOpenAfterTax}
+          className="mt-1 flex max-w-full items-center gap-1.5 whitespace-nowrap text-left text-sm text-sub hover:text-ink"
+        >
+          <span>After tax</span>
+          {data.after_tax.needs_rates ? (
+            <span className="font-semibold text-ink underline decoration-dotted underline-offset-2">Set tax rates</span>
+          ) : (
+            <span className="font-semibold text-ink"><AmountDisplay amount={data.after_tax.after_tax} currency={data.net_worth_currency} /></span>
+          )}
+          {!data.after_tax.complete && <PartialBadge title="Some taxable holdings have no cost yet. Open after tax for details." />}
+        </button>
       )}
       <Change {...props} />
       {unpriced.length > 0 && (
