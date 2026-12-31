@@ -254,10 +254,28 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		copied.Loan, copied.Rows = details, rows
 		if copied.Statement != nil {
 			meta := *copied.Statement
-			meta.Issues = append(filterLoanStatementIssues(copied.Statement.Issues, details, issues), issues...)
+			kept := make([]ingestion.StatementIssue, 0, len(meta.Issues))
+			for _, issue := range meta.Issues {
+				// Totals and balance notices are worked out again from the
+				// prepared extraction below, so older previews reopen under the
+				// current rules without being read again (#1258).
+				if issue.Code == "unbalanced" {
+					continue
+				}
+				kept = append(kept, issue)
+			}
+			meta.Issues = append(filterLoanStatementIssues(kept, details, issues), issues...)
 			copied.Statement = &meta
 		}
 		ext = &copied
+		if ext.Statement != nil {
+			_, notices := ingestion.CheckTotals(ext)
+			if len(notices) > 0 {
+				meta := *ext.Statement
+				meta.Issues = append(meta.Issues, notices...)
+				ext.Statement = &meta
+			}
+		}
 		prepared = ext
 	}
 	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Samples: ext.Samples, Rows: []ImportRowResult{}, Notes: ext.Notes, TotalRows: len(ext.Rows), Statement: ext.Statement, Assets: assetViews, AccountAssets: accountAssets, Loan: loanPreview, prepared: prepared}

@@ -137,6 +137,8 @@ Updated by #1242 (December 29, 2026): every loan principal row defaults to the c
 
 Updated by #1247 (December 29, 2026): the loan account books the whole payment received and, as negative rows, its interest, escrow and fees. The category above now cancels to zero, and each part counts in its own category. See [Payments on the ledger](0061-loan-model.md#payments-on-the-ledger-1247).
 
+Updated by #1258 (December 30, 2026): a loan statement is checked by its payments and principal, not by entry counts or whole-payment summary totals: each payment's parts add up to its total, the payment list adds up to the printed period totals, and the principal rows add up to the printed period principal or the opening-to-closing change. The next payment's due amount is only a term and is never compared with what was paid in the same statement. See [ADR 0061](0061-loan-model.md).
+
 ### 9. A long statement is read in parts (December 2026)
 
 One reply had to list every line of a statement, and it stopped at the output limit on a long one. A reasoning model also spends that limit on its thinking, so a statement could fail before the first line was complete. Nothing was saved, and the owner had no way around it.
@@ -149,7 +151,7 @@ One reply had to list every line of a statement, and it stopped at the output li
 
 These numbers are ours. They only decide how the work is split, and none of them refuses a statement.
 
-**An import stays in sight.** The Import window shows upload, read and check from the click, and how many pages are read. Every view of the account shows a statement that is being read, a preview that waits, and a failure with its reason. A failure leaves the page when the owner dismisses it, tries the same file again, or after seven days. The last 20 failures stay in the import history. A reading that a restart interrupted is a failure like any other: it is never sent again without the owner.
+**An import stays in sight.** The Import window shows upload, read and check from the click, and how many pages are read. Every view of the account shows a statement that is being read, a preview that waits, and a failure with its reason. A failure leaves the page, the pending list and the Import window when the owner dismisses it, tries the same file again, or after seven days; its reading record stays in the database. `GET /imports` returns only failures that still need the owner, and each failure offers Dismiss next to Try again. A reading that a restart interrupted is a failure like any other: it is never sent again without the owner.
 
 See `internal/service/ai/statement_parts.go` with its tests, and `acceptance/transactions/import-progress.spec.ts`.
 

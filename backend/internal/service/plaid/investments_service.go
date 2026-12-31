@@ -354,7 +354,10 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		position.incompleteCostBasis = position.incompleteCostBasis || h.MissingCost
 		position.foreignCostBasis = position.foreignCostBasis || (!h.CostBasis.IsZero() && h.IsoCurrencyCode != primary)
 		if !h.InstitutionPrice.IsZero() {
-			currency := security.IsoCurrencyCode
+			currency := h.IsoCurrencyCode
+			if currency == "" {
+				currency = security.IsoCurrencyCode
+			}
 			if currency == "" {
 				currency = "USD"
 			}

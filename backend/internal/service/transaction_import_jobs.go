@@ -47,9 +47,6 @@ type ImportJobView struct {
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	DiscardedAt *time.Time     `json:"discarded_at,omitempty"`
-	// Attention is set on a recent failure that the owner has neither
-	// dismissed nor followed with another attempt at the same file.
-	Attention bool `json:"attention,omitempty"`
 }
 
 // OpenColumns is a CSV whose columns are not known yet. AIFailure says why AI
@@ -351,12 +348,12 @@ func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, a
 	return out, nil
 }
 
-// failureAttention is how long an unanswered failure stays in view. It then
-// remains in the import history only, like a preview that expired.
+// failureAttention is how long an unanswered failure stays in view.
 const failureAttention = DefaultAIStagingRetention
 
-// ListFailedImports returns the attempts that ended without a preview, newest
-// first. Previews that the owner discarded are not failures.
+// ListFailedImports returns the failed attempts that still need the owner,
+// newest first: not dismissed, not followed by another attempt at the same
+// file, and less than seven days old. The rows themselves stay in the database.
 func (s *TransactionService) ListFailedImports(ctx context.Context, userID, accountID int64) ([]ImportJobView, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
@@ -364,17 +361,16 @@ func (s *TransactionService) ListFailedImports(ctx context.Context, userID, acco
 	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
-	jobs, err := s.jobRepo.ListFailedByAccount(ctx, userID, accountID, 20)
+	jobs, err := s.jobRepo.ListFailedByAccount(ctx, userID, accountID, time.Now().UTC().Add(-failureAttention), 20)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]ImportJobView, 0, len(jobs))
 	for i := range jobs {
-		v, err := s.jobView(ctx, userID, &jobs[i].IngestionJob, false)
+		v, err := s.jobView(ctx, userID, &jobs[i], false)
 		if err != nil {
 			return nil, err
 		}
-		v.Attention = v.DiscardedAt == nil && !jobs[i].Retried && time.Since(v.UpdatedAt) < failureAttention
 		out = append(out, *v)
 	}
 	return out, nil
@@ -573,8 +569,9 @@ func (s *TransactionService) FailImportJob(ctx context.Context, userID, jobID in
 }
 
 // DiscardImportJob discards the waiting preview; committed rows are never
-// touched and the job remains in history as failed with an explicit reason. On
-// a failed job it only puts the notice away: the reason stays in the history.
+// touched and the job remains as failed with an explicit reason. On a failed
+// job it only puts the notice away: the reason stays on the row, which is then
+// no longer listed.
 func (s *TransactionService) DiscardImportJob(ctx context.Context, userID, jobID int64) (*ImportJobView, error) {
 	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
 	if errors.Is(err, repository.ErrNotFound) {

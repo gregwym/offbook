@@ -1339,8 +1339,8 @@ func TestStatementVestingEvidence(t *testing.T) {
 	})
 }
 
-// A reading that failed stays in view until the owner answers it, and in the
-// history after that.
+// A reading that failed stays in view only until the owner dismisses it, tries
+// the same file again, or a week passes. Its row stays in the database.
 func TestFailedImportsWaitForTheOwner(t *testing.T) {
 	svc, uid, aid, g, _ := newEquityImportSvc(t)
 	ctx, now := context.Background(), time.Now()
@@ -1366,25 +1366,33 @@ func TestFailedImportsWaitForTheOwner(t *testing.T) {
 		}
 		return list
 	}
-	if list := failed(); len(list) != 1 || list[0].ID != view.ID || !list[0].Attention {
+	if list := failed(); len(list) != 1 || list[0].ID != view.ID || list[0].ErrorCode != "incomplete" {
 		t.Fatalf("failed = %+v", list)
 	}
-	// Putting the notice away keeps the reason in the history.
+	// Putting the notice away takes it out of the list and keeps the reason.
 	if _, err := svc.DiscardImportJob(ctx, uid, view.ID); err != nil {
 		t.Fatal(err)
 	}
-	if list := failed(); len(list) != 1 || list[0].Attention || list[0].ErrorCode != "incomplete" {
-		t.Errorf("after dismissing: %+v", list)
+	if list := failed(); len(list) != 0 {
+		t.Errorf("after dismissing: %+v, want none listed", list)
+	}
+	var kept model.IngestionJob
+	if err := g.First(&kept, view.ID).Error; err != nil || kept.ErrorCode == nil || *kept.ErrorCode != "incomplete" || kept.DiscardedAt == nil {
+		t.Fatalf("dismissed row = %+v, err = %v, want kept with its reason", kept, err)
 	}
 
-	// Another attempt at the same file also answers the notice.
+	// Another attempt at the same file is the only failure listed now.
 	second := attempt()
 	if err := svc.FailImportJob(ctx, uid, second.ID, "incomplete", "The reply was cut off.", ""); err != nil {
 		t.Fatal(err)
 	}
+	if list := failed(); len(list) != 1 || list[0].ID != second.ID {
+		t.Errorf("after another failure: %+v, want only the newest", list)
+	}
+	// Starting another reading answers the notice too.
 	ai := attempt()
-	if list := failed(); len(list) != 2 || list[0].Attention || list[1].Attention {
-		t.Errorf("after another attempt: %+v", list)
+	if list := failed(); len(list) != 0 {
+		t.Errorf("after the retry started: %+v, want none listed", list)
 	}
 	// A restart fails the running attempt, and that is new again.
 	if err := svc.RecordImportProgress(ctx, uid, ai.ID, 2, 9); err != nil {
@@ -1397,14 +1405,14 @@ func TestFailedImportsWaitForTheOwner(t *testing.T) {
 	if _, err := service.RecoverInterruptedImports(ctx, repository.NewIngestionJobRepository(g), now); err != nil {
 		t.Fatal(err)
 	}
-	if list := failed(); len(list) != 3 || list[0].ErrorCode != "interrupted" || !list[0].Attention {
+	if list := failed(); len(list) != 1 || list[0].ID != ai.ID || list[0].ErrorCode != "interrupted" {
 		t.Errorf("after a restart: %+v", list)
 	}
 	if err := g.Exec("UPDATE ingestion_jobs SET updated_at = ? WHERE id = ?", now.AddDate(0, 0, -8), ai.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if list := failed(); len(list) != 3 || list[0].Attention {
-		t.Errorf("a week later: %+v", list)
+	if list := failed(); len(list) != 0 {
+		t.Errorf("a week later: %+v, want none listed", list)
 	}
 	if _, err := svc.ListFailedImports(ctx, seedTestUser(t, g), aid); err == nil {
 		t.Error("another user could list the failures")

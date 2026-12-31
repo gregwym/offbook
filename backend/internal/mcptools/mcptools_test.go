@@ -372,6 +372,16 @@ func TestTransactionsView(t *testing.T) {
 	contains(t, c.read("transactions", obj{"group_trades": true, "limit": 1}), `"amount":"-48"`, `"amount":"2"`, `"total":4`)
 	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: today(), Price: decimal.NewFromInt(25), Source: "manual"})
 	contains(t, c.read("prices", obj{"asset_id": stock.ID, "to": today().AddDate(0, 0, 1).Format(time.DateOnly)}), `"price":"25"`, `"total":1`)
+
+	// A past last day on its own starts at the first of its own month.
+	for day, price := range map[string]int64{"2024-02-29": 7, "2024-03-10": 8, "2024-04-01": 9} {
+		asOf, err := time.Parse(time.DateOnly, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: asOf, Price: decimal.NewFromInt(price), Source: "manual"})
+	}
+	contains(t, c.read("prices", obj{"asset_id": stock.ID, "to": "2024-03-31"}), `"price":"8"`, `"total":1`)
 }
 
 func TestTransactionsView_SpendingConvertsAssetUnits(t *testing.T) {

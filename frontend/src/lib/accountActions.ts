@@ -4,6 +4,11 @@ export function accountTransactionsHref(id: number): string {
   return `/accounts/${id}`
 }
 
+// A loan's ledger has its own tab; every other account's ledger is its home.
+export function accountTransactionsTabHref(account: Pick<Account, 'id' | 'account_type'>): string {
+  return account.account_type === 'loan' ? `/accounts/${account.id}/transactions` : `/accounts/${account.id}`
+}
+
 export function accountHoldingsHref(id: number): string {
   return `${accountTransactionsHref(id)}/holdings`
 }

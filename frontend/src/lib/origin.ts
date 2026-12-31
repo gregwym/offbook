@@ -11,6 +11,7 @@ const PAGES: [RegExp, string][] = [
   [/^\/transactions$/, 'Transactions'],
   [/^\/accounts$/, 'Accounts'],
   [/^\/accounts\/\d+$/, 'Account'],
+  [/^\/accounts\/\d+\/transactions$/, 'Account'],
   [/^\/accounts\/\d+\/holdings\/\d+$/, 'Holding'],
   [/^\/accounts\/\d+\/holdings$/, 'Holdings'],
   [/^\/accounts\/\d+\/reconciliation$/, 'Reconciliation'],

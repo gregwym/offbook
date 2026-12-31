@@ -3,7 +3,7 @@ import { investmentLink } from '../lib/investmentLink'
 import { type ReactNode, useEffect, useState } from 'react'
 import { isAxiosError } from 'axios'
 import { ChartLine, Eye, Upload, Wallet } from 'lucide-react'
-import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { NavLink, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getAccount, listHiddenAccounts } from '../api/accounts'
 import { AccountHoldings } from '../components/AccountHoldings'
 import { AccountFigure } from '../components/accounts/AccountFigure'
@@ -23,7 +23,7 @@ import { PageHeader } from '../components/PageHeader'
 import { PriceDate } from '../components/PriceDate'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
-import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
+import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, accountTransactionsTabHref, isBrokerage } from '../lib/accountActions'
 import { errMsg } from '../lib/errors'
 import { priceDigits } from '../lib/money'
 import { useTabState } from '../lib/origin'
@@ -37,7 +37,7 @@ import type { ImportJob } from '../types/transaction'
 import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
-type View = { kind: 'transactions' | 'holdings' | 'reconciliation' } | { kind: 'asset'; assetId: number | null }
+type View = { kind: 'overview' | 'transactions' | 'holdings' | 'reconciliation' } | { kind: 'asset'; assetId: number | null }
 type AccountLoad = { status: 'loading' | 'error' } | { status: 'hidden'; account: HiddenAccount } | { status: 'ready'; account: Account; stale: boolean }
 
 export function AccountActivityPage({ view }: { view: View['kind'] }) {
@@ -65,6 +65,7 @@ function positiveID(value: string | undefined) {
 
 function AccountActivity({ accountId, view }: { accountId: number; view: View }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const tab = useTabState()
   const [load, setLoad] = useState<AccountLoad>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -146,8 +147,22 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const refreshAccount = () => setAttempt((previous) => previous + 1)
   const outdated = stale && <div className="mb-4"><LoadFailed what="the latest figures for this account" retry={refreshAccount} /></div>
   const transactionsPath = accountTransactionsHref(account.id)
+  const ledgerPath = accountTransactionsTabHref(account)
+  const loan = account.account_type === 'loan'
+  const onLedgerPath = location.pathname === `/accounts/${account.id}/transactions`
   const brokerage = isBrokerage(account)
   if ((view.kind === 'holdings' || view.kind === 'asset') && !brokerage) return <Navigate to={transactionsPath} replace />
+  // A loan opens on Overview. Old links into its ledger keep their filters and
+  // opened transaction; other accounts keep their ledger at /accounts/:id.
+  if ((view.kind === 'overview' || view.kind === 'transactions') && loan && !onLedgerPath && location.search) {
+    return <Navigate to={`${ledgerPath}${location.search}`} state={location.state} replace />
+  }
+  if (view.kind === 'transactions' && !loan && onLedgerPath) {
+    return <Navigate to={`${transactionsPath}${location.search}`} state={location.state} replace />
+  }
+  const shown: 'overview' | 'transactions' | 'holdings' | 'reconciliation' = view.kind === 'holdings' || view.kind === 'reconciliation'
+    ? view.kind
+    : loan && !onLedgerPath ? 'overview' : 'transactions'
 
   const dialog = action && (
     <AccountDialog
@@ -203,7 +218,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       <BackLink to="/accounts" label="Accounts" />
       <section aria-label={`Account ${account.name}`}>
         <PageHeader
-          key={view.kind}
+          key={shown}
           focus
           title={account.name}
           sub={[accountTypeLabel(account.account_type), account.last_four && `••${account.last_four}`].filter(Boolean).join(' · ')}
@@ -219,15 +234,22 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         {imports}
         <Standing account={account} stale={stale} />
         <nav aria-label="Account views" className="tabbar my-4">
-          <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Transactions</NavLink>
+          {loan ? (
+            <>
+              <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Overview</NavLink>
+              <NavLink to={ledgerPath} state={tab(ledgerPath)}>Transactions</NavLink>
+            </>
+          ) : (
+            <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Transactions</NavLink>
+          )}
           {brokerage && <NavLink to={accountHoldingsHref(account.id)} state={tab(accountHoldingsHref(account.id))}>Holdings</NavLink>}
           <NavLink to={accountReconciliationHref(account.id)} state={tab(accountReconciliationHref(account.id))}>Reconciliation</NavLink>
         </nav>
       </section>
-      {view.kind === 'transactions' && account.account_type === 'loan' && <LoanPanel account={account} version={version} />}
-      {view.kind === 'transactions' && <TransactionsPage scope={{ account, version, refreshAccount }} />}
-      {view.kind === 'holdings' && <AccountHoldings account={account} refreshAccount={refreshAccount} />}
-      {view.kind === 'reconciliation' && <ReconciliationPage key={version} account={account} refreshAccount={refreshAccount} />}
+      {shown === 'overview' && <LoanPanel account={account} version={version} onChanged={refreshAccount} />}
+      {shown === 'transactions' && <TransactionsPage scope={{ account, version, refreshAccount }} />}
+      {shown === 'holdings' && <AccountHoldings account={account} refreshAccount={refreshAccount} />}
+      {shown === 'reconciliation' && <ReconciliationPage key={version} account={account} refreshAccount={refreshAccount} />}
       {dialog}
     </>
   )
