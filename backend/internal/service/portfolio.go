@@ -747,12 +747,10 @@ func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun)
 			(p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())) {
 			continue
 		}
-		cost := p.CostBasis
-		if p.UnitsDiffer {
-			var err error
-			if cost, err = tradedCost(ctx, entries, prices, p.OwnerUserID, p.AccountID, p.AssetID, p.CostCurrencyID); err != nil {
-				return err
-			}
+		cost, err := PositionCost(ctx, s.repo.DB(), entries, prices, model.Position{UserID: p.OwnerUserID, AccountID: p.AccountID,
+			AssetID: p.AssetID, Quantity: p.Quantity, CostBasis: p.CostBasis, Mapped: p.Mapped}, p.CostCurrencyID)
+		if err != nil {
+			return err
 		}
 		costs[holdingKey{p.AccountID, p.AssetID}] = cost
 	}

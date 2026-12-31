@@ -225,7 +225,8 @@ func TestPortfolioUnpairedBuyThroughHTTPAndRecategorization(t *testing.T) {
 		!portfolio.Data.Activity[0].ValueEstimated || portfolio.Data.Activity[0].Value == nil || *portfolio.Data.Activity[0].Value != "-1000" {
 		t.Fatalf("portfolio after recategorizing = %+v", portfolio.Data)
 	}
-	if len(portfolio.Data.Holdings) != 1 || portfolio.Data.Holdings[0].Quantity != "20" || portfolio.Data.Holdings[0].Cost != nil {
+	if len(portfolio.Data.Holdings) != 1 || portfolio.Data.Holdings[0].Quantity != "20" ||
+		portfolio.Data.Holdings[0].Cost == nil || *portfolio.Data.Holdings[0].Cost != "1000" {
 		t.Fatalf("holding after recategorizing = %+v", portfolio.Data.Holdings)
 	}
 	if p := readActivity("deposits"); p.Total != 1 || len(p.Data) != 1 || p.Data[0].TransactionID == nil || *p.Data[0].TransactionID != tx.ID {

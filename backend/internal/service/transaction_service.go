@@ -28,6 +28,7 @@ var (
 	ErrMissingDate         = inputError("transaction_date is required")
 	ErrInvalidSplits       = inputError("invalid splits")
 	ErrSplitAmountLocked   = inputError("transaction is split; clear its splits before changing the amount")
+	ErrInvalidTotalCost    = inputError("total cost must be zero or more")
 )
 
 // validSources mirrors the transactions.source CHECK constraint (migration
@@ -61,6 +62,9 @@ type CreateTransactionInput struct {
 	PostedDate      *time.Time
 	Source          string
 	Notes           *string
+	// TotalCost is what a single-sided inflow of units cost in total, in the
+	// owner's primary currency (#1261).
+	TotalCost *decimal.Decimal
 }
 
 // UpdateTransactionInput is a sparse patch. Moving a row to an account in
@@ -86,6 +90,10 @@ type UpdateTransactionInput struct {
 	// Tags replaces the row's tags (#544); nil leaves them alone, an empty
 	// slice clears them. Metadata only.
 	Tags *[]string
+	// TotalCost sets what this single-sided inflow cost in total (#1261);
+	// nil leaves it alone. ClearTotalCost removes a filled cost.
+	TotalCost      *decimal.Decimal
+	ClearTotalCost bool
 }
 
 // TransactionService owns business rules for transactions.
@@ -154,6 +162,9 @@ func (s *TransactionService) newTransaction(ctx context.Context, userID int64, i
 	if in.Amount.IsZero() {
 		return nil, ErrInvalidAmount
 	}
+	if in.TotalCost != nil && in.TotalCost.IsNegative() {
+		return nil, ErrInvalidTotalCost
+	}
 	if in.TransactionDate.IsZero() {
 		return nil, ErrMissingDate
 	}
@@ -167,6 +178,7 @@ func (s *TransactionService) newTransaction(ctx context.Context, userID int64, i
 		PostedDate:      in.PostedDate,
 		Source:          src,
 		Notes:           in.Notes,
+		TotalCost:       in.TotalCost,
 	}
 	kind := cmp.Or(in.Kind, model.KindFlow)
 	if err := s.place(ctx, t, UpdateTransactionInput{
@@ -272,6 +284,15 @@ func (s *TransactionService) refreshPosition(ctx context.Context, userID, accoun
 		return nil
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var acct model.Account
+		if err := tx.WithContext(ctx).Unscoped().Select("account_type", "primary_quote_asset_id").
+			Where("id = ?", accountID).First(&acct).Error; err != nil {
+			return err
+		}
+		if model.IsPortfolioAccountType(acct.AccountType) && assetID != acct.PrimaryQuoteAssetID {
+			_, err := RefreshCost(ctx, tx, userID, accountID, assetID)
+			return err
+		}
 		return RefreshBalance(ctx, tx, userID, accountID, assetID)
 	})
 }
@@ -400,6 +421,7 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		t.CategorizationRuleID = nil
 	}
 
+	amountChanged := false
 	if in.Amount != nil {
 		if in.Amount.IsZero() {
 			return nil, ErrInvalidAmount
@@ -407,7 +429,20 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		if len(t.Splits) > 0 && !in.Amount.Equal(t.Amount) {
 			return nil, ErrSplitAmountLocked
 		}
+		amountChanged = !in.Amount.Equal(t.Amount)
 		t.Amount = *in.Amount
+	}
+	if in.ClearTotalCost {
+		t.TotalCost = nil
+	} else if in.TotalCost != nil {
+		if in.TotalCost.IsNegative() {
+			return nil, ErrInvalidTotalCost
+		}
+		cost := *in.TotalCost
+		t.TotalCost = &cost
+	} else if amountChanged && t.TotalCost != nil {
+		// The filled cost was for the old quantity of this batch.
+		t.TotalCost = nil
 	}
 	if in.Description != nil {
 		t.Description = trimPtr(in.Description)
@@ -475,7 +510,10 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 	cacheStale := t.Source == "csv" && t.Kind == model.KindFlow &&
 		(trimValue(previous.Description) != trimValue(t.Description) || previous.Amount.IsNegative() != t.Amount.IsNegative())
 	// The day an entry counts from decides which statement it belongs to.
-	recounted := moved || in.Amount != nil || in.Kind != nil || countedOn(*t) != countedOn(previous)
+	categoryChanged := !sameID(t.CategoryID, previous.CategoryID)
+	totalCostChanged := (t.TotalCost == nil) != (previous.TotalCost == nil) ||
+		(t.TotalCost != nil && !t.TotalCost.Equal(*previous.TotalCost))
+	recounted := moved || in.Amount != nil || in.Kind != nil || categoryChanged || totalCostChanged || countedOn(*t) != countedOn(previous)
 	restated := t.Kind == model.KindOpeningBalance && (!t.Amount.Equal(previous.Amount) || !t.TransactionDate.Equal(previous.TransactionDate))
 
 	var result *model.Transaction
@@ -617,13 +655,38 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 			return nil, err
 		}
 	}
-	res, err := s.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
-		CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden,
+	var out *BulkEditResult
+	err := s.inTx(ctx, func(ts *TransactionService) error {
+		res, err := ts.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
+			CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden,
+		})
+		if err != nil {
+			return fmt.Errorf("bulk edit: %w", err)
+		}
+		if ts.db != nil && (in.CategoryID != nil || in.ClearCategory) {
+			var pairs []struct {
+				AccountID int64
+				AssetID   int64
+			}
+			if err := ts.db.WithContext(ctx).Model(&model.Transaction{}).
+				Select("DISTINCT account_id, asset_id").
+				Where("user_id = ? AND id IN ?", userID, ids).
+				Scan(&pairs).Error; err != nil {
+				return fmt.Errorf("bulk edit: affected positions: %w", err)
+			}
+			for _, p := range pairs {
+				if err := ts.refreshPosition(ctx, userID, p.AccountID, p.AssetID); err != nil {
+					return err
+				}
+			}
+		}
+		out = new(BulkEditResult(res))
+		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("bulk edit: %w", err)
+		return nil, err
 	}
-	return new(BulkEditResult(res)), nil
+	return out, nil
 }
 
 // SoftDelete removes an entry. The two sides of a trade go together.
@@ -716,4 +779,12 @@ func trimValue(s *string) string {
 		return ""
 	}
 	return strings.TrimSpace(*s)
+}
+
+// sameID compares optional category IDs.
+func sameID(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

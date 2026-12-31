@@ -12,6 +12,9 @@ type Props = {
   currency: string
   // The user's tags, to pick from.
   suggestions: TagCount[]
+  // showsTotalCost offers "Total cost" for a single-sided inflow of units whose
+  // cost is unknown or already filled (#1261).
+  showTotalCost?: boolean
   onClose: () => void
   onSaved: () => void
 }
@@ -24,9 +27,10 @@ const MAX_NOTES_LENGTH = 1000
 // merchant the user types is kept when the bank syncs again or a rule renames
 // (the backend pins it); a blank merchant hands the name back to the bank.
 // Amount, date and category are not edited here — money never changes.
-export function EditDetailsModal({ tx, currency, suggestions, onClose, onSaved }: Props) {
+export function EditDetailsModal({ tx, currency, suggestions, showTotalCost = false, onClose, onSaved }: Props) {
   const [merchant, setMerchant] = useState(tx.merchant_name ?? '')
   const [notes, setNotes] = useState(tx.notes ?? '')
+  const [totalCost, setTotalCost] = useState(tx.total_cost ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [tags, setTags] = useState(tx.tags ?? [])
@@ -54,6 +58,20 @@ export function EditDetailsModal({ tx, currency, suggestions, onClose, onSaved }
     if (merchant.trim() !== (tx.merchant_name ?? '').trim()) patch.merchant_name = merchant.trim()
     if (notes.trim() !== (tx.notes ?? '').trim()) patch.notes = notes.trim()
     if (nextTags.join('\n') !== (tx.tags ?? []).join('\n')) patch.tags = nextTags
+    if (showTotalCost) {
+      const cost = totalCost.trim()
+      if (cost !== (tx.total_cost ?? '')) {
+        if (cost === '') {
+          if (tx.total_cost != null) patch.clear_total_cost = true
+        } else {
+          if (!/^\d+(\.\d+)?$/.test(cost)) {
+            setError('Total cost must be a number zero or more.')
+            return
+          }
+          patch.total_cost = cost
+        }
+      }
+    }
     if (Object.keys(patch).length === 0) {
       onClose()
       return
@@ -104,6 +122,22 @@ export function EditDetailsModal({ tx, currency, suggestions, onClose, onSaved }
                 : 'Shown in the list and in Top merchants. Rules won’t rename it.'}
             </p>
           </div>
+          {showTotalCost && (
+            <div>
+              <label htmlFor="edit-details-total-cost" className="field-label">Total cost</label>
+              <input
+                id="edit-details-total-cost"
+                inputMode="decimal"
+                value={totalCost}
+                onChange={(e) => setTotalCost(e.target.value)}
+                placeholder={`What this batch cost in total (${currency})`}
+                className="input mt-1 block w-full"
+              />
+              <p className="mt-1 text-xs text-sub">
+                What these shares cost in total, in your primary currency. Used for cost basis and after-tax net worth.
+              </p>
+            </div>
+          )}
           <div>
             <label htmlFor="edit-details-notes" className="field-label">Notes</label>
             <textarea

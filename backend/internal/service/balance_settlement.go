@@ -463,8 +463,13 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 		if t.Amount.Equal(e.amount) && dayOf(t.TransactionDate) == dayOf(e.day) {
 			return nil
 		}
+		updates := map[string]any{"amount": e.amount, "transaction_date": e.day}
+		if !t.Amount.Equal(e.amount) {
+			// A cost filled for the old quantity no longer describes this batch.
+			updates["total_cost"] = nil
+		}
 		return db.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", t.ID, t.UserID).
-			Updates(map[string]any{"amount": e.amount, "transaction_date": e.day}).Error
+			Updates(updates).Error
 	}
 	add := func(e balanceEntry, kind, description string) error {
 		t := model.Transaction{

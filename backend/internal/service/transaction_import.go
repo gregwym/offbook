@@ -1166,7 +1166,7 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 
 func (s *TransactionService) writeRevision(ctx context.Context, a *model.Account, v OpeningChange) error {
 	write := func(c Revision, kind string, day time.Time) error {
-		result := s.db.WithContext(ctx).Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND asset_id=? AND id=? AND kind=? AND amount=? AND transaction_date=?::date", a.UserID, a.ID, v.AssetID, c.ID, kind, c.Before, c.Day).Updates(map[string]any{"amount": c.After, "transaction_date": day})
+		result := s.db.WithContext(ctx).Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND asset_id=? AND id=? AND kind=? AND amount=? AND transaction_date=?::date", a.UserID, a.ID, v.AssetID, c.ID, kind, c.Before, c.Day).Updates(map[string]any{"amount": c.After, "transaction_date": day, "total_cost": nil})
 		if result.Error != nil {
 			return result.Error
 		}

@@ -1,0 +1,94 @@
+package service
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
+)
+
+// PositionCost is the cost shown for a current holding. The bank's saved
+// report wins when it covers exactly the units held; otherwise the ledger is
+// walked now from the transactions and the prices on hand, and counts only when
+// it holds those same units. A merged holding (Mapped) carries the bank's cost
+// and quantity itself; for any other, the cost cached on positions is never
+// trusted, so a price that arrives later or an edit that changes the history
+// shows up without a write to the position. Every surface — Investments, the
+// account page, MCP positions and the after-tax view — calls this.
+func PositionCost(
+	ctx context.Context,
+	db *gorm.DB,
+	entries repository.TransactionRepository,
+	prices repository.PriceRepository,
+	held model.Position,
+	primaryAssetID int64,
+) (*decimal.Decimal, error) {
+	if held.Mapped && held.CostBasis != nil {
+		return held.CostBasis, nil
+	}
+	result, err := valuation.Recompute(ctx, entries, prices, held.UserID, held.AccountID, held.AssetID, primaryAssetID)
+	if err != nil {
+		return nil, fmt.Errorf("cost of asset %d: %w", held.AssetID, err)
+	}
+	if held.Mapped {
+		// The history of a merged holding may sit under another code.
+		if !result.Quantity.Equal(held.Quantity) {
+			return nil, nil
+		}
+	} else {
+		bank, err := repository.ReportedCost(ctx, db, held.AccountID, held.AssetID, result.Quantity)
+		if err != nil {
+			return nil, fmt.Errorf("cost of asset %d: reported cost: %w", held.AssetID, err)
+		}
+		if bank != nil {
+			return bank, nil
+		}
+	}
+	if !result.HasCostBasis {
+		return nil, nil
+	}
+	return &result.CostBasis, nil
+}
+
+// RefreshCost recomputes the ledger's cost for one (account, asset) pair and
+// saves it on the position. A bank-reported cost that covers the same units is
+// kept; when the ledger cannot tell the cost, a saved ledger cost is cleared so
+// stale numbers do not survive an edit such as recategorizing an inflow.
+func RefreshCost(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
+	user, err := repository.NewUserRepository(tx).GetByID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("refresh cost: load user: %w", err)
+	}
+	result, err := valuation.Recompute(ctx, repository.NewTransactionRepository(tx), repository.NewPriceRepository(tx), userID, accountID, assetID, user.PrimaryCurrencyAssetID)
+	if err != nil {
+		return nil, fmt.Errorf("refresh cost: recompute: %w", err)
+	}
+	bank, err := repository.ReportedCost(ctx, tx, accountID, assetID, result.Quantity)
+	if err != nil {
+		return nil, fmt.Errorf("refresh cost: reported cost: %w", err)
+	}
+	position := &model.Position{UserID: userID, AccountID: accountID, AssetID: assetID, Quantity: result.Quantity}
+	switch {
+	case bank != nil:
+		position.CostBasis = bank
+	case result.HasCostBasis:
+		cb := result.CostBasis
+		position.CostBasis = &cb
+	}
+	if err := repository.NewPositionRepository(tx).Upsert(ctx, position); err != nil {
+		return nil, fmt.Errorf("refresh cost: save position: %w", err)
+	}
+	if position.CostBasis == nil {
+		if err := tx.WithContext(ctx).Model(&model.Position{}).
+			Where("user_id = ? AND account_id = ? AND asset_id = ? AND deleted_at IS NULL", userID, accountID, assetID).
+			Update("cost_basis", nil).Error; err != nil {
+			return nil, fmt.Errorf("refresh cost: clear cost: %w", err)
+		}
+	}
+	return position, nil
+}

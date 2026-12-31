@@ -242,8 +242,18 @@ func RefreshTraded(ctx context.Context, tx *gorm.DB, userID, accountID, assetID 
 		return nil, fmt.Errorf("trade: load account currency: %w", err)
 	}
 	position := &model.Position{UserID: userID, AccountID: accountID, AssetID: assetID, Quantity: result.Quantity}
-	if result.HasCostBasis && assetID != cash {
-		position.CostBasis = &result.CostBasis
+	if assetID != cash {
+		bank, err := repository.ReportedCost(ctx, tx, accountID, assetID, result.Quantity)
+		if err != nil {
+			return nil, fmt.Errorf("trade: reported cost: %w", err)
+		}
+		switch {
+		case bank != nil:
+			position.CostBasis = bank
+		case result.HasCostBasis:
+			cb := result.CostBasis
+			position.CostBasis = &cb
+		}
 	}
 	if err := repository.NewPositionRepository(tx).Upsert(ctx, position); err != nil {
 		return nil, fmt.Errorf("trade: save position: %w", err)

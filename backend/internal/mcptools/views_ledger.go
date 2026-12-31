@@ -169,6 +169,13 @@ func (src Sources) positions(ctx context.Context, userID int64, in positionFilte
 		if values[i] != nil {
 			row.Value = &values[i].Value
 		}
+		if byID[p.AssetID].Kind != model.AssetKindFiat && p.AssetID != user.PrimaryCurrencyAssetID {
+			row.CostBasis, err = service.PositionCost(ctx, src.DB, repository.NewTransactionRepository(src.DB), repository.NewPriceRepository(src.DB),
+				p, user.PrimaryCurrencyAssetID)
+			if err != nil {
+				return Result{}, err
+			}
+		}
 		rows = append(rows, row)
 	}
 	return page(rows, in.Page, nil)

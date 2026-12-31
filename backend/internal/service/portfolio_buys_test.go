@@ -88,8 +88,8 @@ func TestPortfolio_ExplicitUnpairedBuyAndRecategorization(t *testing.T) {
 		!buyEntry.ValueEstimated || buyEntry.CounterSymbol != "" || buyEntry.CounterQuantity != nil {
 		t.Fatalf("unpaired buy activity = %+v", buyEntry)
 	}
-	if len(after.Holdings) != 1 || after.Holdings[0].Cost != nil || !after.Holdings[0].Quantity.Equal(decimal.NewFromInt(20)) {
-		t.Fatalf("buy inferred a cost or changed the holding: %+v", after.Holdings)
+	if len(after.Holdings) != 1 || after.Holdings[0].Cost == nil || !after.Holdings[0].Cost.Equal(decimal.NewFromInt(1000)) || !after.Holdings[0].Quantity.Equal(decimal.NewFromInt(20)) {
+		t.Fatalf("employee purchase should cost that day's close (20 × 50) without changing the holding: %+v", after.Holdings)
 	}
 	trades, err := p.svc.Trades(t.Context(), repository.PersonalBook(p.user), on(1, 1), on(2, 1))
 	if err != nil || trades.TotalLegs != 1 || len(trades.ByKind) != 1 || trades.ByKind[0].LegCount != 1 ||

@@ -24,6 +24,7 @@ import type { ReportDetailQuery } from '../../lib/reports'
 import { mapByID, uncounted } from '../../lib/transactionRows'
 import { txDisplayName } from '../../lib/txName'
 import { useAccountsStore } from '../../store/accountsStore'
+import { showsTotalCost } from '../../lib/totalCost'
 import { useAssetsStore } from '../../store/assetsStore'
 import { useAuthStore } from '../../store/authStore'
 import { useCategoriesStore } from '../../store/categoriesStore'
@@ -313,6 +314,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
           tx={dialog.tx}
           currency={txCurrency(dialog.tx)}
           suggestions={tags}
+          showTotalCost={showsTotalCost(dialog.tx, accountByID.get(dialog.tx.account_id), categoryByID)}
           onClose={() => setDialog(null)}
           onSaved={changed}
         />

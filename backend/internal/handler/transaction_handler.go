@@ -242,6 +242,7 @@ type createTransactionRequest struct {
 	PostedDate      *string          `json:"posted_date"`
 	Source          string           `json:"source"`
 	Notes           *string          `json:"notes"`
+	TotalCost       *decimal.Decimal `json:"total_cost"`
 }
 
 func (h *TransactionHandler) Create(c *gin.Context) {
@@ -267,6 +268,7 @@ func (h *TransactionHandler) Create(c *gin.Context) {
 		TransactionDate: txDate,
 		Source:          req.Source,
 		Notes:           req.Notes,
+		TotalCost:       req.TotalCost,
 	}
 	if req.PostedDate != nil {
 		pd, ok := parseFlexibleDate(c, *req.PostedDate, "posted_date")
@@ -299,6 +301,8 @@ type updateTransactionRequest struct {
 	Notes           *string          `json:"notes"`
 	Hidden          *bool            `json:"hidden"`
 	Tags            *[]string        `json:"tags"`
+	TotalCost       *decimal.Decimal `json:"total_cost"`
+	ClearTotalCost  bool             `json:"clear_total_cost"`
 }
 
 func (h *TransactionHandler) Update(c *gin.Context) {
@@ -312,14 +316,16 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 		return
 	}
 	in := service.UpdateTransactionInput{
-		CategoryID:    req.CategoryID,
-		ClearCategory: req.ClearCategory,
-		Amount:        req.Amount,
-		Description:   req.Description,
-		MerchantName:  req.MerchantName,
-		Notes:         req.Notes,
-		Hidden:        req.Hidden,
-		Tags:          req.Tags,
+		CategoryID:     req.CategoryID,
+		ClearCategory:  req.ClearCategory,
+		Amount:         req.Amount,
+		Description:    req.Description,
+		MerchantName:   req.MerchantName,
+		Notes:          req.Notes,
+		Hidden:         req.Hidden,
+		Tags:           req.Tags,
+		TotalCost:      req.TotalCost,
+		ClearTotalCost: req.ClearTotalCost,
 	}
 	if req.TransactionDate != nil {
 		td, ok := parseFlexibleDate(c, *req.TransactionDate, "transaction_date")
@@ -398,6 +404,7 @@ func (h *TransactionHandler) writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrInvalidAmount),
 		errors.Is(err, service.ErrInvalidSource),
 		errors.Is(err, service.ErrMissingDate),
+		errors.Is(err, service.ErrInvalidTotalCost),
 		errors.Is(err, service.ErrInvalidCurrency):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_TRANSACTION"})
 	case errors.Is(err, service.ErrInvalidTags):

@@ -2,8 +2,8 @@ package valuation
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -12,8 +12,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// errNoRate marks a cash leg whose trade-date rate isn't in `prices`.
-var errNoRate = errors.New("cost basis: no FX rate for trade date")
+// closeLookback is how many days before an entry a market close still prices
+// shares received as income or bought through a payroll plan. Seven days
+// covers long weekends without reaching into an unrelated older quote.
+const closeLookback = 7
 
 // RecomputeResult is what Recompute returns for one (account × asset)
 // after walking the full trade history. Quantity always reflects the
@@ -21,40 +23,54 @@ var errNoRate = errors.New("cost basis: no FX rate for trade date")
 // canonical, never approximated. CostBasis is denominated in the
 // user's primary currency.
 //
-// HasCostBasis is false when no trade contributed to the running cost
-// basis, when some of the units came without a price, or when a trade has no
-// exchange rate for its date. Callers then store position.cost_basis as NULL:
-// unknown.
+// HasCostBasis is false when some of the units held have no known cost, or
+// when a trade has no exchange rate for its date. Callers then treat the
+// position's cost as unknown.
 type RecomputeResult struct {
 	Quantity     decimal.Decimal
 	CostBasis    decimal.Decimal
 	HasCostBasis bool
 }
 
+type actionKind int
+
+const (
+	actionBuy actionKind = iota
+	actionOutflow
+	actionSplitIn
+	actionSplitOut
+	actionUnknownIn
+	actionNewLot
+)
+
+// costAction is one classified ledger row: its kind plus the cost it brings.
+type costAction struct {
+	repository.CostEntry
+	kind actionKind
+	// cashCost is the paired cash leg in primary currency (actionBuy).
+	cashCost decimal.Decimal
+	// lotCost is the total cost of the units received today (actionNewLot).
+	lotCost decimal.Decimal
+	// noRate marks a buy whose cash leg has no FX rate for its date.
+	noRate bool
+}
+
 // Recompute walks every non-deleted transaction for (userID, accountID,
-// assetID) in chronological order and re-derives quantity + average-
-// cost basis from scratch. Pure-ish — reads only; never writes.
+// assetID) and re-derives quantity + average-cost basis from scratch. Reads
+// only; never writes.
 //
-// Method (per ADR-0013 §4):
-//   - Buy (security leg amount > 0, paired cash leg):
-//     cost_basis += |cash_leg.amount| × fx(cash_asset → primary, trade_date)
-//   - Sell (security leg amount < 0, paired cash leg):
-//     cost_basis -= (cost_basis / quantity_before) × |sold_qty|
-//   - Unpaired inflow (transfer in, dividend-as-shares): quantity++. What
-//     the added units cost is unknown, and so is the cost of the holding
-//     until all of it is gone.
-//   - Unpaired outflow (transfer out): proportional cost-basis removal,
-//     same shape as a sell.
+// The cost of an inflow is the first one available (ADR-0013 §4):
+//   - the paired cash leg, converted to primary at the trade date;
+//   - the total cost the owner filled on this row (single-sided inflows);
+//   - a stock split adds units and leaves the total cost unchanged;
+//   - shares received under Income (vesting, rewards, share dividends) and
+//     single-sided Investment Buys (employee purchases) at the day's close,
+//     or the latest close within seven days before it;
+//   - otherwise the holding's cost is unknown until all of it is gone.
 //
-// FX uses prices.LatestPriceAt at the trade date with no age
-// gate — trade-date FX is the canonical lookup. If no price row exists
-// for the (cash_asset → primary) pair at-or-before the trade date, the
-// quantity is still counted and the cost basis is unknown. When
-// cash_asset == primary the hop is skipped entirely.
-//
-// userID + assetID are required for tenant scoping; primaryAssetID is
-// the user's primary_currency_asset_id (read once by the caller).
-// txRepo, prices, and an asset-loader for partner lookups are injected.
+// Units received and taken out on the same day pass through each other:
+// the day's outflow consumes the day's newly received costed units first, so
+// their cost comes and goes together whatever the row order.
 func Recompute(
 	ctx context.Context,
 	txRepo repository.TransactionRepository,
@@ -71,128 +87,252 @@ func Recompute(
 		return RecomputeResult{Quantity: qty}, nil
 	}
 
-	txns, err := txRepo.ListByAccountAndAsset(ctx, userID, accountID, assetID)
+	entries, err := txRepo.ListForCostBasis(ctx, userID, accountID, assetID)
 	if err != nil {
 		return RecomputeResult{}, fmt.Errorf("cost basis: list txns: %w", err)
 	}
+	if len(entries) == 0 {
+		return RecomputeResult{}, nil
+	}
+	through := atEndOfDay(entries[len(entries)-1].TransactionDate)
+	pc := &priceCache{prices: prices, through: through, series: map[priceKey][]model.Price{}}
 
 	qty := decimal.Zero
 	cb := decimal.Zero
 	hasCB := false
+	unknown := false // some held units came without a cost
 	noRate := false
-	unpriced := false // some of the units held came without a price
 
-	for _, t := range txns {
-		if t.Amount.IsZero() {
-			continue
+	for i := 0; i < len(entries); {
+		day := entries[i].TransactionDate.UTC().Format(time.DateOnly)
+		j := i
+		for j < len(entries) && entries[j].TransactionDate.UTC().Format(time.DateOnly) == day {
+			j++
 		}
 		if qty.IsZero() {
-			cb, hasCB, unpriced = decimal.Zero, false, false
+			cb, hasCB, unknown = decimal.Zero, false, false
 		}
-		// Paired trade — try to derive a priced cash leg.
-		if t.TransferPairID != nil {
-			cashAmtPrimary, hadCash, err := pairedCashInPrimary(ctx, txRepo, prices, t, primaryAssetID)
-			if errors.Is(err, errNoRate) {
-				noRate = true
-				qty = qty.Add(t.Amount)
+		actions := make([]costAction, 0, j-i)
+		for _, e := range entries[i:j] {
+			if e.Amount.IsZero() {
 				continue
 			}
+			a, err := classifyCostAction(ctx, e, pc, primaryAssetID)
 			if err != nil {
 				return RecomputeResult{}, err
 			}
-			if hadCash {
-				switch {
-				case t.Amount.IsPositive():
-					// Buy: add cash to cost basis, qty up.
-					cb = cb.Add(cashAmtPrimary)
-					qty = qty.Add(t.Amount)
-					hasCB = true
-				case t.Amount.IsNegative():
-					// Sell: proportional cost-basis removal.
-					if qty.IsPositive() {
-						perUnit := cb.Div(qty)
-						removed := perUnit.Mul(t.Amount.Abs())
+			if a.kind == actionBuy && a.noRate {
+				noRate = true
+				a.kind = actionUnknownIn
+			}
+			actions = append(actions, a)
+		}
+		i = j
+
+		// The day's costed receipts can leave the same day whatever the row
+		// order: outflows consume those units before any older holding.
+		// Everything else stays in ledger order, so a buy or split affects
+		// only the sells that follow it.
+		newRemQty, newRemCost := decimal.Zero, decimal.Zero
+		for _, a := range actions {
+			if a.kind == actionNewLot {
+				newRemQty = newRemQty.Add(a.Amount)
+				newRemCost = newRemCost.Add(a.lotCost)
+			}
+		}
+		for _, a := range actions {
+			switch a.kind {
+			case actionOutflow:
+				out := a.Amount.Abs()
+				if newRemQty.IsPositive() {
+					take := minDecimal(out, newRemQty)
+					removed := newRemCost.Mul(take).Div(newRemQty)
+					newRemCost = newRemCost.Sub(removed)
+					newRemQty = newRemQty.Sub(take)
+					out = out.Sub(take)
+				}
+				if out.IsPositive() {
+					if qty.IsPositive() && hasCB {
+						removed := cb.Div(qty).Mul(out)
 						cb = cb.Sub(removed)
 						if cb.IsNegative() {
 							cb = decimal.Zero
 						}
 					}
-					qty = qty.Add(t.Amount)
-					hasCB = true
+					qty = qty.Sub(out)
 				}
-				continue
+			case actionNewLot:
+				// Counted in the day's receipt pool and joined below if left.
+			case actionBuy:
+				cb = cb.Add(a.cashCost)
+				qty = qty.Add(a.Amount)
+				hasCB = true
+			case actionSplitIn:
+				// A split adds units and no money: the total cost stands.
+				qty = qty.Add(a.Amount)
+			case actionSplitOut:
+				out := a.Amount.Abs()
+				if qty.IsPositive() && hasCB {
+					removed := cb.Div(qty).Mul(out)
+					cb = cb.Sub(removed)
+					if cb.IsNegative() {
+						cb = decimal.Zero
+					}
+				}
+				qty = qty.Sub(out)
+			case actionUnknownIn:
+				qty = qty.Add(a.Amount)
+				unknown = true
 			}
-			// Paired with a non-cash row (e.g. share-for-share swap).
-			// Fall through to the unpaired path: quantity only.
 		}
-		// Unpaired leg: quantity-only update with proportional cost-basis
-		// removal on outflow (we know lots are leaving even without a cash
-		// partner).
-		if t.Amount.IsNegative() && qty.IsPositive() && hasCB {
-			perUnit := cb.Div(qty)
-			removed := perUnit.Mul(t.Amount.Abs())
-			cb = cb.Sub(removed)
-			if cb.IsNegative() {
-				cb = decimal.Zero
+		if qty.IsZero() {
+			cb = decimal.Zero
+			if !newRemQty.IsPositive() {
+				hasCB, unknown = false, false
 			}
 		}
-		if t.Amount.IsPositive() {
-			unpriced = true
+		if newRemQty.IsPositive() {
+			qty = qty.Add(newRemQty)
+			cb = cb.Add(newRemCost)
+			hasCB = true
 		}
-		qty = qty.Add(t.Amount)
+		if qty.IsZero() {
+			cb = decimal.Zero
+		}
 	}
 
-	if noRate || (unpriced && !qty.IsZero()) {
+	if noRate || (unknown && !qty.IsZero()) {
 		return RecomputeResult{Quantity: qty}, nil
 	}
-
 	// Quantity bottomed out — reset basis. Otherwise rounding noise can
 	// leave a few satoshi of basis sitting on a closed position.
 	if qty.IsZero() {
 		cb = decimal.Zero
 	}
-
 	return RecomputeResult{Quantity: qty, CostBasis: cb, HasCostBasis: hasCB}, nil
 }
 
-// pairedCashInPrimary loads `t`'s partner transaction and, if the
-// partner is a same-account row in a fiat asset, returns |partner|
-// converted to the user's primary currency at the trade date. Returns
-// (_, false, nil) when the partner is not a recognizable cash leg —
-// caller should treat as unpaired.
-func pairedCashInPrimary(
-	ctx context.Context,
-	txRepo repository.TransactionRepository,
-	prices repository.PriceRepository,
-	t model.Transaction,
-	primaryAssetID int64,
-) (decimal.Decimal, bool, error) {
-	if t.TransferPairID == nil {
-		return decimal.Zero, false, nil
-	}
-	pair, err := txRepo.GetWithHidden(ctx, t.UserID, *t.TransferPairID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return decimal.Zero, false, nil
+func classifyCostAction(ctx context.Context, e repository.CostEntry, pc *priceCache, primaryAssetID int64) (costAction, error) {
+	a := costAction{CostEntry: e}
+	if e.TransferPairID != nil && e.PairAssetID != nil && e.PairAccountID != nil &&
+		*e.PairAccountID == e.AccountID && *e.PairAssetID != e.AssetID && e.PairAmount != nil {
+		// Paired with a cash row in the same account: its magnitude is the cost
+		// on a buy and the proceeds ignored on a sell.
+		if e.Amount.IsPositive() {
+			if *e.PairAssetID == primaryAssetID {
+				a.kind, a.cashCost = actionBuy, e.PairAmount.Abs()
+				return a, nil
+			}
+			rate, _, ok, err := pc.latest(ctx, *e.PairAssetID, primaryAssetID, atEndOfDay(e.TransactionDate))
+			if err != nil {
+				return a, err
+			}
+			if !ok {
+				a.kind, a.noRate = actionBuy, true
+				return a, nil
+			}
+			a.kind, a.cashCost = actionBuy, e.PairAmount.Abs().Mul(rate)
+			return a, nil
 		}
-		return decimal.Zero, false, err
+		a.kind = actionOutflow
+		return a, nil
 	}
-	if pair.AccountID != t.AccountID || pair.AssetID == t.AssetID {
-		return decimal.Zero, false, nil
-	}
-	amtAbs := pair.Amount.Abs()
-	if pair.AssetID == primaryAssetID {
-		return amtAbs, true, nil
-	}
-	rate, err := prices.LatestPriceAt(ctx, pair.AssetID, primaryAssetID, atEndOfDay(t.TransactionDate))
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return decimal.Zero, false, fmt.Errorf("%w: %d → %d on %s",
-				errNoRate, pair.AssetID, primaryAssetID, t.TransactionDate.Format("2006-01-02"))
+	// Unpaired row (or a pair without a cash leg, such as a share swap).
+	if e.Amount.IsNegative() {
+		if isSplitEntry(a) {
+			a.kind = actionSplitOut
+		} else {
+			a.kind = actionOutflow
 		}
-		return decimal.Zero, false, fmt.Errorf("cost basis: fx lookup: %w", err)
+		return a, nil
 	}
-	return amtAbs.Mul(rate.Price), true, nil
+	if e.TotalCost != nil {
+		a.kind, a.lotCost = actionNewLot, *e.TotalCost
+		return a, nil
+	}
+	if isSplitEntry(a) {
+		a.kind = actionSplitIn
+		return a, nil
+	}
+	if isIncomeEntry(a) || isInvestmentBuyEntry(a) {
+		price, asOf, ok, err := pc.latest(ctx, e.AssetID, primaryAssetID, atEndOfDay(e.TransactionDate))
+		if err != nil {
+			return a, err
+		}
+		if ok && withinCloseWindow(e.TransactionDate, asOf) {
+			a.kind, a.lotCost = actionNewLot, e.Amount.Mul(price)
+			return a, nil
+		}
+	}
+	a.kind = actionUnknownIn
+	return a, nil
+}
+
+func minDecimal(a, b decimal.Decimal) decimal.Decimal {
+	if a.LessThan(b) {
+		return a
+	}
+	return b
+}
+
+func isSplitEntry(e costAction) bool {
+	return e.CategorySlug == model.StockSplitsCategorySlug || e.CategoryParentSlug == model.StockSplitsCategorySlug
+}
+
+func isIncomeEntry(e costAction) bool {
+	return e.CategorySlug == model.IncomeCategorySlug || e.CategoryParentSlug == model.IncomeCategorySlug
+}
+
+func isInvestmentBuyEntry(e costAction) bool {
+	return e.CategorySlug == model.InvestmentBuysCategorySlug || e.CategoryParentSlug == model.InvestmentBuysCategorySlug
+}
+
+// withinCloseWindow reports whether a close dated asOf is on the entry's day or
+// at most closeLookback days before it.
+func withinCloseWindow(entryDay, asOf time.Time) bool {
+	d := utcMidnight(entryDay).Sub(utcMidnight(asOf))
+	days := int(d.Hours() / 24)
+	return days >= 0 && days <= closeLookback
+}
+
+func utcMidnight(t time.Time) time.Time {
+	y, m, d := t.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+type priceKey struct{ asset, quote int64 }
+
+// priceCache answers latest-price-at lookups from one query per market pair,
+// so walking a long history never asks per row.
+type priceCache struct {
+	prices  repository.PriceRepository
+	through time.Time
+	series  map[priceKey][]model.Price
+}
+
+// latest returns the most recent price of asset in quote at or before asOf,
+// and the instant it was observed. ok is false when none exists.
+func (c *priceCache) latest(ctx context.Context, asset, quote int64, asOf time.Time) (decimal.Decimal, time.Time, bool, error) {
+	k := priceKey{asset, quote}
+	series, loaded := c.series[k]
+	if !loaded {
+		end := c.through
+		if asOf.After(end) {
+			end = asOf
+		}
+		rows, err := c.prices.HistoryThrough(ctx, asset, quote, end)
+		if err != nil {
+			return decimal.Zero, time.Time{}, false, fmt.Errorf("cost basis: prices: %w", err)
+		}
+		series = rows
+		c.series[k] = series
+	}
+	// Last observation at or before asOf; ties keep the later inserted row.
+	idx := sort.Search(len(series), func(i int) bool { return series[i].AsOf.After(asOf) }) - 1
+	if idx < 0 {
+		return decimal.Zero, time.Time{}, false, nil
+	}
+	return series[idx].Price, series[idx].AsOf, true, nil
 }
 
 // sumQty totals `transactions.amount` for the (user, account, asset)

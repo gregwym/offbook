@@ -116,9 +116,12 @@ Tax-lot precision (FIFO/LIFO/specific identification) is deferred. For now:
 - `positions.cost_basis` is the running total cost basis using the **average-cost** method, denominated in the user's `primary_currency_asset_id`.
 - On a buy: `cost_basis += price × qty × fx_to_primary` (using trade-date FX from `prices`).
 - On a sell: `cost_basis -= (cost_basis / quantity_before) × qty_sold` (proportional reduction).
-- On corporate actions (splits, mergers): manual adjustment, no automation.
+- Each inflow takes the first cost available (#1261): (a) the paired cash leg converted to primary at the trade date; (b) `transactions.total_cost`, filled by the owner on a single-sided inflow (including openings); (c) a stock split, which adds units and leaves the total cost unchanged; (d) an unpaired inflow under Income (vesting, rewards, share dividends) or under Investment Buys (employee purchases) at that day's close × quantity, or the latest close up to seven days before it; (e) otherwise the holding's cost is unknown until all of it is sold.
+- Shares received and taken out on the same day pass through each other: the day's outflow consumes the day's newly received costed units first, so their cost comes and goes together whatever the row order.
+- A cost the bank reported counts when it covers the units held exactly; otherwise the ledger's recomputed cost is used, if the ledger holds those same units. That also goes for a holding merged from several bank rows. Investments, the account page, MCP and after-tax net worth show that one result. Rebuilding positions never replaces a bank-reported cost.
+- On corporate actions (splits, mergers): splits are recorded under Stock Splits as units only; other mergers remain a manual adjustment.
 
-Promotion path: a future `tax_lots` table supersedes `positions.cost_basis` for users who opt in. Single-flag in user settings. Not blocking.
+Promotion path: a future `tax_lots` table supersedes `positions.cost_basis` for users who opt in. Single-flag in user settings. Not blocking. The after-tax net worth view derives holding periods FIFO from the ledger without changing this average-cost basis (ADR-0063).
 
 Why primary currency, not trade currency: it's what the user sees on the unrealized-G/L line, and it matches IRS treatment (basis in reporting currency at trade-date FX). The deterministic-quantity / derived-valuation split (constraint #5) is preserved — only `quantity` is a per-trade fact; `cost_basis` is derived at trade time and cached on the position.
 
