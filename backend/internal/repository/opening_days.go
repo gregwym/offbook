@@ -460,7 +460,7 @@ func loadUnmatchedTransfers(ctx context.Context, db *gorm.DB, userID, assetID in
 		FROM transactions t
 		JOIN accounts ta ON ta.id=t.account_id AND ta.user_id=? AND ta.is_active AND ta.deleted_at IS NULL
 		WHERE t.asset_id = ? AND t.deleted_at IS NULL AND t.hidden_at IS NULL
-		  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND txn_in_transfer_category(t.category_id)
+		  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND t.category_id IN (SELECT id FROM categories WHERE txn_in_transfer_category(id))
 		ORDER BY t.transaction_date, t.id
 	`, userID, assetID).Scan(&negatives).Error
 	if err != nil {

@@ -37,6 +37,7 @@ GET /api/v1/dashboard/account-changes
 GET /api/v1/dashboard/accounts
 GET /api/v1/dashboard/allocation
 GET /api/v1/dashboard/cash-flow
+GET /api/v1/dashboard/history
 GET /api/v1/dashboard/net-worth
 GET /api/v1/dashboard/portfolio
 GET /api/v1/dashboard/portfolio/activity

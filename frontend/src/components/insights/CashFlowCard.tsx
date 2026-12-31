@@ -32,9 +32,8 @@ export function CashFlowCard({ onOpen, ...props }: Props & { onOpen: () => void 
   )
 }
 
-// The steps of the period that have data behind them. Until the summary says
-// where the flow history starts, show every step the cash-flow read returned.
-const stepsOf = ({ data, view }: Props) => flowPeriods(view.report?.flow ?? [], view.period.interval, data.summaryReady ? data.flows_from : '0000-01-01')
+// The steps of the period that have data behind them.
+const stepsOf = ({ data, view }: Props) => flowPeriods(view.report?.flow ?? [], view.period.interval, data.flows_from)
 
 function Flow({ height, ...props }: Props & { height?: number }) {
   const { data, view } = props

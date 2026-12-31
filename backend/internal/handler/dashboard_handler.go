@@ -26,6 +26,7 @@ func NewDashboardHandler(s *service.DashboardService, books Books) *DashboardHan
 
 func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/summary", h.Summary)
+	g.GET("/dashboard/history", h.History)
 	g.GET("/dashboard/spend-by-category", h.SpendByCategory)
 	g.GET("/dashboard/principal-paid", h.PrincipalPaid)
 	g.GET("/dashboard/cash-flow", h.CashFlow)
@@ -37,6 +38,21 @@ func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/account-changes", h.AccountChanges)
 	g.GET("/dashboard/portfolio", h.Portfolio)
 	g.GET("/dashboard/portfolio/activity", h.PortfolioActivity)
+}
+
+// History returns the first ledger day and the first day with income or
+// spending, so Insights need not wait for the slow summary to place its cards.
+func (h *DashboardHandler) History(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	bounds, err := h.svc.HistoryBounds(c.Request.Context(), book)
+	if err != nil {
+		apierror.Internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": bounds})
 }
 
 // Accounts lists the book's accounts with their balances. For a household

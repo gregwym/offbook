@@ -65,6 +65,7 @@ var restReads = map[string]read{
 	"GET /transactions/tags": {asks: []string{"/transactions/tags"}},
 
 	"GET /dashboard/summary":            {asks: []string{"/dashboard/summary", "/dashboard/summary?period=ytd", "/dashboard/summary?period=last_30d"}},
+	"GET /dashboard/history":            {asks: []string{"/dashboard/history"}},
 	"GET /dashboard/accounts":           {asks: []string{"/dashboard/accounts"}},
 	"GET /dashboard/account-changes":    {asks: []string{"/dashboard/account-changes?from={lastmonth}"}},
 	"GET /dashboard/allocation":         {asks: []string{"/dashboard/allocation"}},

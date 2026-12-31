@@ -365,7 +365,7 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 	if run.replay.assets, err = s.repo.Assets(ctx, ids); err != nil {
 		return nil, err
 	}
-	prices, failed := s.dailyPrices(ctx, currency, last, at)
+	prices, failed := s.dailyPrices(ctx, currency, last, at, since.AddDate(0, 0, -1))
 	run.replay.price = func(asset int64, day time.Time) (decimal.Decimal, bool) {
 		p := prices(asset, day)
 		return p.Value, p.known
@@ -488,12 +488,12 @@ type dayPrice struct {
 
 // dailyPrices reads the close of a unit on any day up to `last`, which counts
 // with the prices of the instant `at`. The second function is the first error.
-func (s *DashboardService) dailyPrices(ctx context.Context, currency model.Asset, last, at time.Time) (func(int64, time.Time) dayPrice, func() error) {
+func (s *DashboardService) dailyPrices(ctx context.Context, currency model.Asset, last, at, from time.Time) (func(int64, time.Time) dayPrice, func() error) {
 	type key struct {
 		asset int64
 		day   time.Time
 	}
-	val := s.val.ForSeries(at)
+	val := s.val.ForSeriesBetween(from, at)
 	seen := map[key]dayPrice{}
 	var failed error
 	read := func(asset int64, day time.Time) dayPrice {

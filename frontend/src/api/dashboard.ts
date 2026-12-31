@@ -25,6 +25,13 @@ const days = ({ from, to }: DateSpan) => ({ from, to })
 export const getDashboardSummary = (scope: Scope, period: DashboardPeriod) =>
   unwrap(apiClient.get<ApiItem<DashboardSummary>>('/dashboard/summary', inScope(scope, { period })))
 
+export type HistoryBounds = { history_from: string | null; flows_from: string | null }
+
+// The first ledger day and first day with income or spending. The summary
+// carries the same values; this light read lets Insights place its cards first.
+export const getHistoryBounds = (scope: Scope) =>
+  unwrap(apiClient.get<ApiItem<HistoryBounds>>('/dashboard/history', inScope(scope)))
+
 export const getAccountBalances = (scope: Scope) => unwrap(apiClient.get<ApiItem<AccountBalance[]>>('/dashboard/accounts', inScope(scope)))
 
 // How far each account's balance moved since the day before `from` ended.

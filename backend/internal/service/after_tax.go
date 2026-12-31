@@ -12,7 +12,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
 // AfterTaxSummary estimates what the personal net worth would be after tax if
@@ -90,7 +89,7 @@ func absDecimal(d decimal.Decimal) decimal.Decimal {
 
 // afterTax computes the estimate from the same current holdings and values as
 // the pre-tax headline.
-func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, netWorth decimal.Decimal, holdings []repository.Holding, currency model.Asset) (*AfterTaxSummary, error) {
+func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, netWorth decimal.Decimal, holdings []repository.Holding, currency model.Asset, at time.Time, req *holdingRequest) (*AfterTaxSummary, error) {
 	userID := book.CurrencyOf
 	settings, err := s.repo.TaxSettings(ctx, userID)
 	if err != nil {
@@ -100,8 +99,6 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 	if settings != nil {
 		longRate, shortRate = settings.LongTermTaxRate, settings.ShortTermTaxRate
 	}
-	txRepo, priceRepo := s.repo.CostSources()
-	at := s.now()
 	entries, err := s.repo.PortfolioEntries(ctx, book.Balances, at)
 	if err != nil {
 		return nil, fmt.Errorf("after tax: entries: %w", err)
@@ -133,7 +130,7 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 		if !qty.IsPositive() {
 			continue
 		}
-		priced, err := s.val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: qty}, at, currency.ID)
+		priced, err := req.val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: qty}, at, currency.ID)
 		if err != nil {
 			continue
 		}
@@ -148,12 +145,12 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 		if model.AllocationKind(h.Kind, h.Symbol) == model.AssetKindFiat {
 			continue
 		}
-		cost, err := PositionCost(ctx, s.repo.DB(), txRepo, priceRepo, model.Position{
+		cost, err := positionCost(ctx, model.Position{
 			UserID: userID, AccountID: h.AccountID, AssetID: h.AssetID, Quantity: h.Quantity,
 			CostBasis: h.CostBasis, Mapped: h.Mapped, UnitsDiffer: h.UnitsDiffer,
 			VestingTracked: h.VestingTracked, VestedQuantity: h.CountedQuantity, UnvestedQuantity: h.UnvestedQuantity,
 			UnknownVestingQuantity: h.UnknownVestingQuantity, VestingState: h.VestingState, VestingReason: h.VestingReason,
-		}, currency.ID)
+		}, currency.ID, req.cost)
 		if err != nil {
 			return nil, fmt.Errorf("after tax: cost %d/%d: %w", h.AccountID, h.AssetID, err)
 		}
@@ -168,20 +165,20 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 		if cost == nil && treatment == model.TaxTreatmentTaxable {
 			out.Complete = false
 			unknown := AfterTaxUnknown{AccountID: h.AccountID, AccountName: h.AccountName, AssetID: h.AssetID, Symbol: h.Symbol, Value: priced.Value, Rows: []AfterTaxFillRow{}}
-			recomputed, err := valuation.Recompute(ctx, txRepo, priceRepo, userID, h.AccountID, h.AssetID, currency.ID)
+			recomputed, err := req.cost.recompute(ctx, userID, h.AccountID, h.AssetID, currency.ID)
 			if err != nil {
 				return nil, fmt.Errorf("after tax: unknown cost rows: %w", err)
 			}
-			briefs, err := s.repo.TransactionBriefs(ctx, userID, recomputed.UnknownInflows)
-			if err != nil {
-				return nil, fmt.Errorf("after tax: fill rows: %w", err)
-			}
-			for _, b := range briefs {
-				desc := ""
-				if b.Description != nil {
-					desc = *b.Description
+			for _, id := range recomputed.UnknownInflows {
+				e, ok := req.cost.byID[id]
+				if !ok {
+					continue
 				}
-				unknown.Rows = append(unknown.Rows, AfterTaxFillRow{ID: b.ID, Date: b.TransactionDate.Format(time.DateOnly), Description: desc, Amount: b.Amount})
+				desc := ""
+				if e.Description != nil {
+					desc = *e.Description
+				}
+				unknown.Rows = append(unknown.Rows, AfterTaxFillRow{ID: e.ID, Date: e.TransactionDate.Format(time.DateOnly), Description: desc, Amount: e.Amount})
 			}
 			out.UnknownCost = append(out.UnknownCost, unknown)
 			continue

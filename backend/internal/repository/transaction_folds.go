@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -71,6 +72,30 @@ func (r *transactionRepo) ListForCostBasis(ctx context.Context, userID, accountI
 		WHERE t.deleted_at IS NULL AND t.user_id = ? AND t.account_id = ? AND t.asset_id = ?
 		ORDER BY t.transaction_date ASC, t.id ASC
 	`, userID, accountID, assetID).Scan(&out).Error
+	return out, err
+}
+
+// ListForCostBasisForUser reads every cost-basis entry of a person's live
+// ledger in one query, ordered by pair and date, so a report can walk all
+// holdings from one read instead of one query per holding (#1294).
+func ListForCostBasisForUser(ctx context.Context, db *gorm.DB, userID int64) ([]CostEntry, error) {
+	var out []CostEntry
+	err := db.WithContext(ctx).Raw(`
+		SELECT t.id, t.user_id, t.account_id, t.asset_id, t.category_id, t.kind, t.amount,
+		       t.transaction_date, t.source, t.transfer_pair_id, t.total_cost, t.deleted_at,
+		       t.description,
+		       COALESCE(c.slug, '') AS category_slug,
+		       COALESCE(p.slug, '') AS category_parent_slug,
+		       pair.account_id AS pair_account_id,
+		       pair.asset_id AS pair_asset_id,
+		       pair.amount AS pair_amount
+		FROM transactions t
+		LEFT JOIN categories c ON c.id = t.category_id AND c.deleted_at IS NULL
+		LEFT JOIN categories p ON p.id = c.parent_id AND p.deleted_at IS NULL
+		LEFT JOIN transactions pair ON pair.id = t.transfer_pair_id AND pair.deleted_at IS NULL
+		WHERE t.deleted_at IS NULL AND t.user_id = ?
+		ORDER BY t.account_id ASC, t.asset_id ASC, t.transaction_date ASC, t.id ASC
+	`, userID).Scan(&out).Error
 	return out, err
 }
 

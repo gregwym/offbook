@@ -5,9 +5,11 @@ import (
 	"errors"
 	"time"
 
-	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // PriceRepository is the data-access contract for the prices time series.
@@ -104,6 +106,85 @@ func (r *priceRepo) HistoryThrough(ctx context.Context, assetID, quoteAssetID in
 		Where("asset_id = ? AND quote_asset_id = ? AND as_of <= ?", assetID, quoteAssetID, asOf).
 		Order("as_of ASC, id ASC").
 		Find(&rows).Error
+	return rows, err
+}
+
+// PricePair is one market pair to read prices for.
+type PricePair struct {
+	AssetID      int64
+	QuoteAssetID int64
+}
+
+// PriceAtQuery asks for the latest price of one pair at or before AsOf.
+type PriceAtQuery struct {
+	PricePair
+	AsOf time.Time
+}
+
+// PricesForRange reads every price of the pairs within [from, to], plus the
+// latest price of each pair before from so a lookup at the start of the span
+// still carries the last close forward. All pairs are read in one statement.
+// Rows are ordered as ListHistory orders them: as_of ASC, id DESC.
+func PricesForRange(ctx context.Context, db *gorm.DB, pairs []PricePair, from, to time.Time) ([]model.Price, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	assets := make([]int64, len(pairs))
+	quotes := make([]int64, len(pairs))
+	for i, p := range pairs {
+		assets[i], quotes[i] = p.AssetID, p.QuoteAssetID
+	}
+	var rows []model.Price
+	err := db.WithContext(ctx).Raw(`
+		WITH pairs AS (
+			SELECT * FROM unnest(?::bigint[], ?::bigint[]) AS p(asset_id, quote_asset_id)
+		), in_range AS (
+			SELECT p.* FROM prices p
+			JOIN pairs q ON q.asset_id = p.asset_id AND q.quote_asset_id = p.quote_asset_id
+			WHERE p.as_of >= ? AND p.as_of <= ?
+		), prior AS (
+			SELECT p.* FROM pairs q
+			CROSS JOIN LATERAL (
+				SELECT * FROM prices p
+				WHERE p.asset_id = q.asset_id AND p.quote_asset_id = q.quote_asset_id AND p.as_of < ?
+				ORDER BY p.as_of DESC, p.id ASC
+				LIMIT 1
+			) p
+		)
+		SELECT * FROM (SELECT * FROM in_range UNION ALL SELECT * FROM prior) prices
+		ORDER BY asset_id, quote_asset_id, as_of ASC, id DESC
+	`, pq.Array(assets), pq.Array(quotes), from, to, from).Scan(&rows).Error
+	return rows, err
+}
+
+// PricesAt reads the latest price at or before AsOf for each query in one
+// statement. newestTie keeps the latest inserted row on equal timestamps
+// (the cost walk reads HISTORY_THROUGH in id ASC order), otherwise the oldest
+// one is kept (the order ListHistory and ForSeries use).
+func PricesAt(ctx context.Context, db *gorm.DB, queries []PriceAtQuery, newestTie bool) ([]model.Price, error) {
+	if len(queries) == 0 {
+		return nil, nil
+	}
+	assets := make([]int64, len(queries))
+	quotes := make([]int64, len(queries))
+	asOfs := make([]time.Time, len(queries))
+	for i, q := range queries {
+		assets[i], quotes[i], asOfs[i] = q.AssetID, q.QuoteAssetID, q.AsOf
+	}
+	tie := "ASC"
+	if newestTie {
+		tie = "DESC"
+	}
+	var rows []model.Price
+	err := db.WithContext(ctx).Raw(`
+		SELECT p.* FROM unnest(?::bigint[], ?::bigint[], ?::timestamptz[]) AS q(asset_id, quote_asset_id, as_of)
+		CROSS JOIN LATERAL (
+			SELECT * FROM prices p
+			WHERE p.asset_id = q.asset_id AND p.quote_asset_id = q.quote_asset_id AND p.as_of <= q.as_of
+			ORDER BY p.as_of DESC, p.id `+tie+`
+			LIMIT 1
+		) p
+	`, pq.Array(assets), pq.Array(quotes), pq.Array(asOfs)).Scan(&rows).Error
 	return rows, err
 }
 

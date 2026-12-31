@@ -53,3 +53,67 @@ func ReportedCost(ctx context.Context, db *gorm.DB, accountID, assetID int64, le
 	}
 	return &cost, nil
 }
+
+// AccountReportedCost is the cost total saved reports give for one
+// (account, asset), with the quantity those parts add up to.
+type AccountReportedCost struct {
+	AccountID int64
+	AssetID   int64
+	Quantity  decimal.Decimal
+	Cost      *decimal.Decimal
+}
+
+// ListReportedCosts reads the bank's saved cost totals for every holding of
+// one person in a single query, keyed by account and asset (#1294). It does
+// not compare the quantity with the ledger; callers do that per holding.
+func ListReportedCosts(ctx context.Context, db *gorm.DB, userID int64) ([]AccountReportedCost, error) {
+	var rows []struct {
+		AccountID int64
+		AssetID   int64
+		Parts     int64
+		Qty       string
+		Cost      *string
+		HasQty    bool
+	}
+	err := db.WithContext(ctx).Raw(`
+		WITH parts AS (
+			SELECT h.account_id,
+			       COALESCE(h.chosen_asset_id, CASE WHEN NOT h.ambiguous THEN h.source_asset_id END) AS asset_id,
+			       part
+			FROM plaid_holding_links h
+			JOIN accounts a ON a.id = h.account_id AND a.deleted_at IS NULL
+			JOIN plaid_items i ON i.id = h.plaid_item_id AND i.user_id = a.user_id AND i.deleted_at IS NULL
+			CROSS JOIN LATERAL jsonb_array_elements(h.parts) part
+			WHERE h.present AND a.user_id = i.user_id
+			  AND a.account_type IN ('investment', 'crypto')
+			  AND a.user_id = ?
+			  AND COALESCE(part->>'reason', 'total') = 'total'
+		)
+		SELECT account_id, asset_id, COUNT(*) AS parts,
+		       COALESCE(SUM((part->>'quantity')::numeric), 0)::text AS qty,
+		       CASE WHEN COUNT(*) > 0 AND bool_and(part->>'cost' IS NOT NULL)
+		            THEN SUM((part->>'cost')::numeric)::text END AS cost,
+		       COALESCE(bool_and(part->>'quantity' IS NOT NULL), false) AS has_qty
+		FROM parts WHERE asset_id IS NOT NULL
+		GROUP BY account_id, asset_id
+	`, userID).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AccountReportedCost, 0, len(rows))
+	for _, row := range rows {
+		if row.Parts == 0 || !row.HasQty || row.Cost == nil {
+			continue
+		}
+		qty, err := decimal.NewFromString(row.Qty)
+		if err != nil {
+			return nil, err
+		}
+		cost, err := decimal.NewFromString(*row.Cost)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AccountReportedCost{AccountID: row.AccountID, AssetID: row.AssetID, Quantity: qty, Cost: &cost})
+	}
+	return out, nil
+}
