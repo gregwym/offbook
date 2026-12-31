@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,7 +20,7 @@ func Open(databaseURL string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("DATABASE_URL is empty")
 	}
 
-	gormDB, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{
+	gormDB, err := gorm.Open(postgres.Open(withJITOff(databaseURL)), &gorm.Config{
 		SkipDefaultTransaction: true,
 		Logger:                 valueFreeLog{logger.Default},
 	})
@@ -25,6 +28,28 @@ func Open(databaseURL string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("gorm open: %w", err)
 	}
 	return gormDB, nil
+}
+
+var jitDSN = regexp.MustCompile(`(?i)(^|\s)jit\s*=\s*('(?:[^']|'')*'|\S+)`)
+
+// withJITOff adds jit=off to the connection parameters, keeping every other
+// parameter and replacing an existing jit setting. The app's own connection
+// does not pay for JIT compiling each large report query; migrations and
+// backups use their own connections.
+func withJITOff(databaseURL string) string {
+	if u, err := url.Parse(databaseURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		q := u.Query()
+		q.Set("jit", "off")
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	if jitDSN.MatchString(databaseURL) {
+		return jitDSN.ReplaceAllString(databaseURL, "${1}jit=off")
+	}
+	if strings.TrimSpace(databaseURL) == "" {
+		return databaseURL
+	}
+	return databaseURL + " jit=off"
 }
 
 // valueFreeLog logs slow and failed statements without the values in them. The
