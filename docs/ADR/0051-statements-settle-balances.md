@@ -14,6 +14,8 @@ A CSV export often shows the balance after each line. It was read past.
 
 **The opening and the adjustments follow from the statements and the entries.** They are worked out again after every change to either, so the order of arrival does not matter. The opening is what the account held before its first entry. Between two statements in a row there is one adjustment, dated to the later one, or none when the entries explain the change. After the last statement the entries count.
 
+**A printed opening is fixed.** When a deposit account statement prints both its opening and closing and its rows add up to the change, the opening is that printed figure, dated before its period starts. Entries before the period and a closing the entries do not explain stay visible as differences (the printed balance against the ledger on that day, with any days no statement covers), in the preview and again on the reconciliation page and MCP reconciliation. An adjustment keeps the current balance at the latest reported figure; it never raises the opening to hide the difference. Statements that print no opening keep the earlier rule, and an opening the owner confirmed only changes when a statement prints its own.
+
 **One balance per day counts.** What the owner confirmed for a card comes first, then a statement before an export, then the file that shows more entries, then the newer one.
 
 **An entry can be on its way.** One that a statement does not list, dated in its last ten days, may belong to the next statement. Both readings are tried and the one with fewer adjustments is used. If that does not decide it, the entry waits only when a file that goes on after the close shows it. Otherwise it counts, and the balance is the one on the statement.

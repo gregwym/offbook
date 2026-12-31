@@ -147,6 +147,7 @@ type checkpoint struct {
 	quantity decimal.Decimal
 	excluded []int64
 	job      int64
+	opening  bool
 }
 
 func (b *balanceBook) checkpoints() []checkpoint {
@@ -162,16 +163,43 @@ func (b *balanceBook) checkpoints() []checkpoint {
 		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b checkpoint) int { return cmp.Compare(a.day, b.day) })
-	// A file can also say what the account held before its first line. That
-	// matters only when no statement covers an earlier day.
-	var first *checkpoint
+	// A file can also print the balance before its period. Each printed opening
+	// speaks for the close of the day before its period starts.
+	var opens []checkpoint
+	seen := map[string]bool{}
 	for _, o := range b.reports {
-		if day := dayOf(o.AsOf.AddDate(0, 0, -1)); statementOpening(o) && (first == nil || day <= first.day) {
-			first = &checkpoint{report: o.ID, day: day, quantity: o.ObservedQuantity}
+		if !statementOpening(o) {
+			continue
 		}
+		day := dayOf(o.AsOf.AddDate(0, 0, -1))
+		key := day + "|" + o.ObservedQuantity.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		opens = append(opens, checkpoint{report: o.ID, day: day, quantity: o.ObservedQuantity, opening: true})
 	}
-	if first != nil && (len(out) == 0 || first.day < out[0].day) {
-		out = slices.Insert(out, 0, *first)
+	slices.SortFunc(opens, func(a, b checkpoint) int {
+		if c := cmp.Compare(a.day, b.day); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.report, b.report)
+	})
+	if len(opens) > 0 {
+		merged := make([]checkpoint, 0, len(out)+len(opens))
+		i, j := 0, 0
+		for i < len(out) && j < len(opens) {
+			if out[i].day <= opens[j].day {
+				merged = append(merged, out[i])
+				i++
+			} else {
+				merged = append(merged, opens[j])
+				j++
+			}
+		}
+		merged = append(merged, out[i:]...)
+		merged = append(merged, opens[j:]...)
+		out = merged
 	}
 	if b.anchor == nil {
 		return out
@@ -198,8 +226,15 @@ type balanceEntry struct {
 
 // balancePlan is what the statements ask the ledger to hold.
 type balancePlan struct {
-	opening     balanceEntry
-	adjustments []balanceEntry
+	opening       balanceEntry
+	adjustments   []balanceEntry
+	pinnedOpening bool
+}
+
+// confirmedOpening reports whether the owner wrote or changed the opening.
+// Only a statement that prints its own opening may change it.
+func confirmedOpening(o *model.Transaction) bool {
+	return o != nil && (o.Source != "system" || o.AcknowledgedAt != nil || o.ImportJobID != nil)
 }
 
 // written reports whether settling wrote this adjustment. The others are the
@@ -375,9 +410,35 @@ func (b *balanceBook) plan() *balancePlan {
 		c = from[k][c]
 	}
 
-	out := &balancePlan{opening: balanceEntry{report: points[0].report, day: start, amount: chosen[0]}}
-	if b.anchor != nil {
-		out.opening.report = b.anchor.ObservationID
+	out := &balancePlan{}
+	var firstGap decimal.Decimal
+	o := b.opening()
+	switch {
+	case points[0].opening:
+		// A printed opening is fixed. Entries before it and any disagreement
+		// stay visible as an adjustment instead of raising the opening.
+		openingDay, _ := time.Parse(time.DateOnly, points[0].day)
+		out.opening = balanceEntry{report: points[0].report, day: openingDay, amount: points[0].quantity}
+		out.pinnedOpening = true
+		firstGap = chosen[0].Sub(points[0].quantity)
+		if !firstGap.IsZero() {
+			out.opening.report = 0
+		}
+	case confirmedOpening(o):
+		out.opening = balanceEntry{day: o.TransactionDate, amount: o.Amount}
+		if o.CausedByObservationID != nil {
+			out.opening.report = *o.CausedByObservationID
+		}
+		firstGap = chosen[0].Sub(o.Amount)
+	default:
+		out.opening = balanceEntry{report: points[0].report, day: start, amount: chosen[0]}
+		if b.anchor != nil {
+			out.opening.report = b.anchor.ObservationID
+		}
+	}
+	if !firstGap.IsZero() {
+		day, _ := time.Parse(time.DateOnly, points[0].day)
+		out.adjustments = append(out.adjustments, balanceEntry{report: points[0].report, day: day, amount: firstGap})
 	}
 	for k := 1; k < len(points); k++ {
 		if gap := chosen[k].Sub(chosen[k-1]); !gap.IsZero() {
@@ -474,7 +535,10 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 	add := func(e balanceEntry, kind, description string) error {
 		t := model.Transaction{
 			UserID: b.account.UserID, AccountID: b.account.ID, AssetID: b.asset, Source: "system", Kind: kind,
-			Amount: e.amount, TransactionDate: e.day, Description: &description, CausedByObservationID: &e.report,
+			Amount: e.amount, TransactionDate: e.day, Description: &description,
+		}
+		if e.report != 0 {
+			t.CausedByObservationID = &e.report
 		}
 		if kind == model.KindAdjustment {
 			t.AcknowledgedAt = new(time.Now().UTC())
@@ -492,6 +556,14 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 		err = drop(o)
 	case o != nil:
 		err = put(o, p.opening)
+		if err == nil && p.pinnedOpening {
+			var cause any
+			if p.opening.report != 0 {
+				cause = p.opening.report
+			}
+			err = db.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", o.ID, o.UserID).
+				Update("caused_by_observation_id", cause).Error
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("settle opening: %w", err)

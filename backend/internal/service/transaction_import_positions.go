@@ -653,10 +653,40 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 			*ext.ClosingBalanceAt,
 		})
 	}
+	obs := repository.NewBalanceObservationRepository(s.db)
+	if ds, ok := printedDepositOpening(ext, account.AccountType); ok {
+		for _, r := range []struct {
+			kind string
+			day  time.Time
+			qty  decimal.Decimal
+		}{{"opening", ds.Start, ds.Opening}, {"closing", ds.End, ds.Closing}} {
+			if r.kind == "closing" && slices.ContainsFunc(targets, func(t target) bool {
+				return t.assetID == closing && t.quantity.Equal(r.qty) && dayOf(t.asOf) == dayOf(r.day)
+			}) {
+				continue
+			}
+			var count int64
+			if err := s.db.WithContext(ctx).Model(&model.AccountBalanceObservation{}).
+				Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'statement' AND report_kind = ? AND (as_of AT TIME ZONE 'UTC')::date = ? AND observed_quantity = ?",
+					userID, account.ID, closing, r.kind, r.day.Format(time.DateOnly), r.qty).
+				Count(&count).Error; err != nil {
+				return fmt.Errorf("check printed statement balance: %w", err)
+			}
+			if count > 0 {
+				continue
+			}
+			if err := obs.Insert(ctx, &model.AccountBalanceObservation{UserID: userID, AccountID: account.ID, AssetID: closing, AsOf: r.day, Source: "statement", ReportKind: r.kind, ObservedQuantity: r.qty, ImportJobID: jobID}); err != nil {
+				return err
+			}
+			if err := s.refreshPosition(ctx, userID, account.ID, closing); err != nil {
+				return err
+			}
+			res.PositionsReconciled++
+		}
+	}
 	if len(targets) == 0 {
 		return nil
 	}
-	obs := repository.NewBalanceObservationRepository(s.db)
 	for _, t := range targets {
 		kind := "position"
 		if t.assetID == closing {

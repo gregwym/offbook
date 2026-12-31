@@ -76,9 +76,25 @@ func (c *AssetCheck) compare() {
 }
 
 // CheckAssets checks every asset of a statement with holdings. The cash is last.
+// A deposit account without holdings checks its printed cash balances too.
 func CheckAssets(ext *Extraction) []AssetCheck {
-	if ext.Statement == nil || !holdsSecurities(ext.Statement.AccountType, ext.Positions) {
+	if ext.Statement == nil {
 		return nil
+	}
+	if !holdsSecurities(ext.Statement.AccountType, ext.Positions) {
+		kind := strings.ToLower(strings.TrimSpace(ext.Statement.AccountType))
+		if model.IsPortfolioAccountType(kind) || model.IsLiabilityAccountType(kind) {
+			return nil
+		}
+		opening, opens := printedAmount(ext.Statement.Summary.Opening)
+		closing, closes := printedAmount(ext.Statement.Summary.Closing)
+		if !opens || !closes {
+			return nil
+		}
+		m := CashMovement(ext.Rows)
+		cash := AssetCheck{Changes: m.Net, Rows: len(m.Rows), Opening: &opening, Closing: &closing}
+		cash.compare()
+		return []AssetCheck{cash}
 	}
 	var checks []AssetCheck
 	find := func(symbol, name string) *AssetCheck {

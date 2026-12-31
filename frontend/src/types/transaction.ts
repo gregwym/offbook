@@ -356,6 +356,7 @@ export type ImportSummary = {
   new_count: number
   closing_balance?: string
   currency?: string
+  differences?: StatementDifference[]
 }
 
 export type ImportResult = {
@@ -525,11 +526,21 @@ export type BalancePreview = {
 // What a file or its undo does to the balance of a bank or card account.
 // Zero before means the entry is new, zero after that it goes away.
 export type BalanceMove = { day: string; before: string; after: string }
+export type StatementDifference = {
+  day: string
+  kind?: string
+  reported: string
+  ledger: string
+  difference: string
+  missing_from?: string
+  missing_to?: string
+}
 export type BalanceChange = {
   before: string
   after: string
   opening?: BalanceMove
   adjustments?: BalanceMove[]
+  differences?: StatementDifference[]
 }
 
 export type PriorImport = {

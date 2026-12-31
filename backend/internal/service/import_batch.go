@@ -23,6 +23,9 @@ type ImportSummary struct {
 	NewCount       int    `json:"new_count"`
 	ClosingBalance string `json:"closing_balance,omitempty"`
 	Currency       string `json:"currency,omitempty"`
+	// Differences are printed statement balances the ledger does not add up
+	// to. They are a hint and never stop a statement from being Ready.
+	Differences []StatementDifference `json:"differences,omitempty"`
 }
 
 // The two states of a preview that the batch rule gives it.
@@ -223,6 +226,9 @@ func summaryForPreview(preview *ImportResult, account *model.Account, accountCur
 	out := &ImportSummary{State: state, Reason: reason, NewCount: preview.NewCount}
 	if preview.ClosingBalance != nil {
 		out.ClosingBalance = preview.ClosingBalance.Reported.String()
+	}
+	if preview.Balance != nil {
+		out.Differences = preview.Balance.Differences
 	}
 	if preview.Statement != nil {
 		st := preview.Statement

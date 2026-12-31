@@ -112,7 +112,8 @@ func TestCheckAssets(t *testing.T) {
 			[]ParsedPosition{held("ACME", units(5), 8)}, []ParsedRow{row("ACME", 2, nil)}, "ACME different 1"},
 		{"only an account value is printed", "brokerage", "", "900",
 			[]ParsedPosition{held("ACME", units(5), 5)}, []ParsedRow{row("", 10, nil)}, "ACME matched 0, cash unchecked 1"},
-		{"a bank account", "checking", "100", "90", nil, []ParsedRow{row("", -10, nil)}, ""},
+		// A deposit account now checks its printed opening and closing too.
+		{"a bank account", "checking", "100", "90", nil, []ParsedRow{row("", -10, nil)}, "cash matched 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ext := &Extraction{Rows: tc.rows, Positions: tc.positions, Statement: &StatementMetadata{AccountType: tc.account, Summary: StatementSummary{Opening: tc.opening, Closing: tc.closing}}}
