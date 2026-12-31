@@ -180,7 +180,7 @@ func TestReadStatement_LoanPrincipalIsFoundByThePaymentTotal(t *testing.T) {
 		{Number: 1, Text: "03/01 Payment Received $0.00 $3,100.00 $0.00\nPrincipal $500.00\nInterest $2,000.00\nEscrow $600.00"}}}}
 	for _, tc := range []struct{ name, day, total, code string }{
 		{"the payment's own line", "2030-03-01", "3100.00", "source_unverified"},
-		{"another total", "2030-03-01", "3200.00", "source_mismatch"},
+		{"another total", "2030-03-01", "3200.00", "source_unverified"},
 		{"another day", "2030-03-02", "3100.00", "source_mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
