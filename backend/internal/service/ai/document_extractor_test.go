@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -105,6 +106,71 @@ func TestOpenAIPDFInput(t *testing.T) {
 	if err != ErrRejected || calls.Load() != 1 || strings.Contains(err.Error(), "official-key") {
 		t.Fatalf("reject err=%v calls=%d", err, calls.Load())
 	}
+}
+
+// Acceptance 3: a direct-PDF provider gets the uploaded bytes exactly as they
+// were chosen, including any extra bytes before the PDF header, and the
+// document keeps its original bytes after extraction.
+func TestNativePDFForwardingPreservesLeadingBytes(t *testing.T) {
+	original := []byte("\r\n%PDF-1.4 synthetic prefixed bytes")
+	answer := `{"rows":[{"date":"2026-05-15","amount":"-4.50","description":"Coffee","confidence":0.95}]}`
+	t.Run("openai", func(t *testing.T) {
+		var got map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(body, &got)
+			reply := map[string]any{"choices": []any{map[string]any{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": answer},
+			}}}
+			_ = json.NewEncoder(w).Encode(reply)
+		}))
+		defer srv.Close()
+		doc := ingestion.Document{Filename: "stmt.pdf", MIME: "application/pdf", Data: append([]byte(nil), original...)}
+		ex := reader(NewDocumentExtractor(&service.ResolvedProvider{Provider: "openai", Token: "official-key", Endpoint: srv.URL + "/v1", Model: "gpt-6-luna"}))
+		if _, err := ex.Extract(context.Background(), doc); err != nil {
+			t.Fatalf("Extract: %v", err)
+		}
+		msgs, _ := got["messages"].([]any)
+		userMsg, _ := msgs[1].(map[string]any)
+		parts, _ := userMsg["content"].([]any)
+		file, _ := parts[0].(map[string]any)["file"].(map[string]any)
+		data, _ := file["file_data"].(string)
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(data, "data:application/pdf;base64,"))
+		if err != nil || !bytes.Equal(raw, original) {
+			t.Fatalf("sent PDF = %q (err %v), want original bytes %q", raw, err, original)
+		}
+		if !bytes.Equal(doc.Data, original) {
+			t.Fatalf("Extract changed the document bytes")
+		}
+	})
+	t.Run("claude", func(t *testing.T) {
+		var gotReq claudeRequest
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(body, &gotReq)
+			writeExtractText(t, w, answer)
+		}))
+		defer srv.Close()
+		doc := ingestion.Document{Filename: "stmt.pdf", MIME: "application/pdf", Data: append([]byte(nil), original...)}
+		ex, err := NewDocumentExtractor(&service.ResolvedProvider{Provider: "claude", Token: "sk-test", Endpoint: srv.URL})
+		if err != nil {
+			t.Fatalf("NewDocumentExtractor: %v", err)
+		}
+		if _, err := ex.Extract(context.Background(), doc); err != nil {
+			t.Fatalf("Extract: %v", err)
+		}
+		if len(gotReq.Messages) != 1 || len(gotReq.Messages[0].Content) == 0 || gotReq.Messages[0].Content[0].Source == nil {
+			t.Fatalf("request = %+v, want a document block", gotReq)
+		}
+		raw, err := base64.StdEncoding.DecodeString(gotReq.Messages[0].Content[0].Source.Data)
+		if err != nil || !bytes.Equal(raw, original) {
+			t.Fatalf("sent PDF = %q (err %v), want original bytes %q", raw, err, original)
+		}
+		if !bytes.Equal(doc.Data, original) {
+			t.Fatalf("Extract changed the document bytes")
+		}
+	})
 }
 
 func hasIssue(ext *ingestion.Extraction, code string) bool {

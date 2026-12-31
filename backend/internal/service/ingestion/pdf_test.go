@@ -1,6 +1,7 @@
 package ingestion
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -367,5 +368,55 @@ func TestPrepare_RealPopplerRendersBadTextLayer(t *testing.T) {
 		if !strings.HasPrefix(string(img), "\x89PNG") {
 			t.Errorf("page %d is not a PNG", i+1)
 		}
+	}
+}
+
+// Acceptance 1: a PDF whose header sits after extra bytes is read like the
+// original file by the same poppler path: same page count and text, rendered
+// page images, and the original bytes are kept untouched.
+func TestPrepare_RealPopplerAcceptsPDFHeaderOffsetAndKeepsBytes(t *testing.T) {
+	requireRealPoppler(t)
+	base := normalTwoPagePDF()
+	baseline := Document{Filename: "statement.pdf", MIME: "application/pdf", Data: append([]byte(nil), base...)}
+	if err := baseline.Prepare(true); err != nil {
+		t.Fatalf("Prepare baseline: %v", err)
+	}
+	if baseline.PDF == nil || len(baseline.PDF.Pages) != 2 || len(baseline.PageImages) != 2 {
+		t.Fatalf("baseline = %+v images=%d, want 2 pages with 2 images", baseline.PDF, len(baseline.PageImages))
+	}
+	for _, tc := range []struct {
+		name   string
+		prefix []byte
+	}{
+		{"CRLF", []byte("\r\n")},
+		{"UTF-8 BOM", []byte{0xEF, 0xBB, 0xBF}},
+		{"300 newlines", bytes.Repeat([]byte("\n"), 300)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := append(append([]byte(nil), tc.prefix...), base...)
+			doc := Document{Filename: "statement.pdf", MIME: "application/pdf", Data: append([]byte(nil), original...)}
+			if err := doc.Prepare(true); err != nil {
+				t.Fatalf("Prepare: %v", err)
+			}
+			if !bytes.Equal(doc.Data, original) {
+				t.Fatalf("Prepare changed the original bytes")
+			}
+			if doc.PDF == nil || len(doc.PDF.Pages) != len(baseline.PDF.Pages) {
+				t.Fatalf("pages = %+v, want %d", doc.PDF, len(baseline.PDF.Pages))
+			}
+			for i, page := range doc.PDF.Pages {
+				if page.Text != baseline.PDF.Pages[i].Text {
+					t.Errorf("page %d text = %q, want %q", i+1, page.Text, baseline.PDF.Pages[i].Text)
+				}
+			}
+			if len(doc.PageImages) != len(baseline.PageImages) {
+				t.Fatalf("rendered pages = %d, want %d", len(doc.PageImages), len(baseline.PageImages))
+			}
+			for i, img := range doc.PageImages {
+				if len(img) == 0 || !strings.HasPrefix(string(img), "\x89PNG") {
+					t.Errorf("page %d is not a rendered PNG", i+1)
+				}
+			}
+		})
 	}
 }

@@ -1,9 +1,46 @@
 package ingestion
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 )
+
+// A PDF reader may meet a header anywhere in the first 1024 bytes (PDF spec,
+// implementation note 13). The upload check accepts the same bytes poppler
+// accepts and still refuses anything else with the existing error.
+func TestStatementKind_PDFHeaderWithinFirst1024Bytes(t *testing.T) {
+	pdf := []byte("%PDF-1.4\nbody")
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want error
+	}{
+		{"at the first byte", pdf, nil},
+		{"after CRLF", append([]byte("\r\n"), pdf...), nil},
+		{"after UTF-8 BOM", append([]byte{0xEF, 0xBB, 0xBF}, pdf...), nil},
+		{"after 300 newlines", append(bytes.Repeat([]byte("\n"), 300), pdf...), nil},
+		{"ending at byte 1024", append(bytes.Repeat([]byte(" "), 1019), pdf...), nil},
+		{"starting at byte 1024", append(bytes.Repeat([]byte(" "), 1024), pdf...), ErrInvalidPDF},
+		{"after 1024 bytes", append(bytes.Repeat([]byte("\n"), 1100), pdf...), ErrInvalidPDF},
+		{"HTML renamed to pdf", []byte("<!doctype html><html><body>Statement</body></html>"), ErrInvalidPDF},
+		{"empty file", []byte{}, ErrInvalidPDF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := Document{Filename: "statement.pdf", MIME: "application/pdf", Data: tc.data}
+			kind, err := StatementKind(doc)
+			if tc.want == nil {
+				if err != nil || kind != "pdf" {
+					t.Fatalf("StatementKind = %q, %v, want pdf, nil", kind, err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) || kind != "" {
+				t.Fatalf("StatementKind = %q, %v, want %v", kind, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestStatementKind(t *testing.T) {
 	for _, tc := range []struct {

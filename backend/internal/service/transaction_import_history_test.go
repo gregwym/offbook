@@ -2,7 +2,9 @@ package service_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -110,6 +112,33 @@ func TestStage_DuplicateStopsBeforeEgress(t *testing.T) {
 	h, _ := svc.ListImportHistory(ctx, userID, accountID)
 	if len(h) != 1 || h[0].Reconciled == nil || *h[0].Reconciled || h[0].Difference != "95.5" {
 		t.Errorf("history = %+v, want 1 entry mismatch diff 95.5", h)
+	}
+}
+
+// Overlay 3: a PDF with bytes before its header is imported from its own bytes
+// and the same file chosen again is still recognized as a duplicate.
+func TestStage_DuplicateRecognizesPDFWithLeadingBytes(t *testing.T) {
+	svc, userID, accountID, _ := newImportSvc(t)
+	ctx := context.Background()
+	now := time.Now()
+	data := []byte("\r\n%PDF-1.4 synthetic prefixed duplicate")
+	doc := ingestion.Document{Filename: "prefixed.pdf", MIME: "application/pdf", Data: data}
+	ext := &ingestion.Extraction{
+		Source:    "pdf",
+		DocTotals: []string{"-4.50"},
+		Rows:      []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.96)},
+	}
+	view := stagedDocument(t, svc, userID, accountID, doc, ext, false)
+	wantHash := sha256.Sum256(data)
+	if view.ContentHash != fmt.Sprintf("%x", wantHash) {
+		t.Fatalf("content hash = %q, want hash of the original bytes %x", view.ContentHash, wantHash)
+	}
+	commitStatement(t, svc, userID, view)
+
+	_, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v1", false)
+	var dup *service.DuplicateStatementError
+	if !errors.As(err, &dup) || dup.Prior.JobID != view.ID {
+		t.Fatalf("second upload err = %v, want DuplicateStatementError for job %d", err, view.ID)
 	}
 }
 
