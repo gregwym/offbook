@@ -27,8 +27,9 @@ export function InsightsPage() {
   const choice = readChoice(params)
   const loaded = result.state === 'ready' ? result.data : null
   const chosen = periodOf(choice, todayISO(), loaded?.history_from)
-  // Only all time needs to know where the history starts.
-  const known = result.ready && (choice.key !== 'all' || loaded != null)
+  // Only all time needs to know where the history starts; until the slow
+  // summary brings it, the rest of the page can still load and show.
+  const known = result.ready && (choice.key !== 'all' || (loaded?.summaryReady ?? false))
   const { report, loading, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
   const viewKey = useCategoryViewKey(result.scope)
@@ -43,9 +44,9 @@ export function InsightsPage() {
     )
   }
 
-  const needsPrices = result.state === 'ready' && hasPriceableAssets(result.data)
+  const needsPrices = result.state === 'ready' && result.data.summaryReady && hasPriceableAssets(result.data)
   // The trend can be complete while the refresh still reports missing days.
-  const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
+  const needsHistory = result.state === 'ready' && result.data.summaryReady && result.data.scope === 'personal' &&
     !isFreshSignup(result.data) && (historyIncomplete || (report?.net_worth ?? []).some((p) => !p.complete))
 
   const pick = (next: PeriodChoice) => setParams((now) => writeChoice(now, next), { replace: true })

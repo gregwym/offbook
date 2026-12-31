@@ -1958,3 +1958,134 @@ describe('InsightsPage category groups', () => {
     expect(await within(list).findByText('Groceries')).toBeVisible()
   })
 })
+
+// #1287: the slow summary and net-worth chart each wait in their own card
+// instead of holding the rest of Insights, and changing the days only touches
+// the cards that follow the dates.
+describe('InsightsPage progressive cards', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  it('shows the other cards while the summary is still loading, then fills in net worth', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.get('*/dashboard/summary', async () => {
+      await gate
+      return HttpResponse.json({ data: fx.dashboardSummary })
+    }))
+    renderPage(<InsightsPage />)
+
+    expect(await within(await card('Asset allocation')).findByText(/\$10,000\.00/)).toBeVisible()
+    expect(await within(await card('Recurring charges')).findByText('Netflix')).toBeVisible()
+    expect(within(await card('Accounts')).getByText('Checking')).toBeVisible()
+    const cash = await card('Cash flow')
+    expect(within(cash).queryByRole('status')).toBeNull()
+    expect(cash).toHaveTextContent('$5,000.00')
+    const spending = await card('Spending')
+    expect(within(spending).queryByRole('status')).toBeNull()
+    expect(spending).toHaveTextContent('Groceries')
+    expect(await card('Budgets')).toHaveTextContent('Groceries')
+    const net = await card('Net worth')
+    expect(within(net).getByRole('status')).toHaveTextContent('Loading…')
+    expect(net).toHaveAttribute('aria-busy', 'true')
+
+    release()
+    await waitFor(() => expect(net).toHaveTextContent('$10,000.00'))
+    expect(within(net).queryByRole('status')).toBeNull()
+    expect(net).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('shows the other cards while net worth is late, then draws the line in its own card', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(http.get('*/dashboard/net-worth', async () => {
+      await gate
+      return json(fx.netWorthTrend)
+    }))
+    renderPage(<InsightsPage />)
+
+    expect(await within(await card('Spending')).findByText('Groceries')).toBeVisible()
+    expect(within(await card('Cash flow')).queryByRole('status')).toBeNull()
+    expect(within(await card('Asset allocation')).getByText(/\$10,000\.00/)).toBeVisible()
+    expect(within(await card('Budgets')).queryByRole('status')).toBeNull()
+    const net = await card('Net worth')
+    expect(within(net).getByRole('status')).toHaveTextContent('Loading…')
+    expect(net).toHaveAttribute('aria-busy', 'true')
+
+    release()
+    await waitFor(() => expect(net).toHaveTextContent('$10,000.00'))
+    await waitFor(() => expect(net).toHaveAttribute('aria-busy', 'false'))
+    expect(within(net).queryByRole('status')).toBeNull()
+  })
+
+  it('keeps the other cards when net worth fails, and says so only in the net worth card', async () => {
+    server.use(http.get('*/dashboard/net-worth', () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })))
+    renderPage(<InsightsPage />)
+
+    const net = await card('Net worth')
+    expect(await within(net).findByRole('alert')).toHaveTextContent(/Couldn’t load net worth/)
+    expect(within(await card('Cash flow')).queryByRole('alert')).toBeNull()
+    expect(await within(await card('Spending')).findByText('Groceries')).toBeVisible()
+    expect(within(await card('Budgets')).queryByRole('alert')).toBeNull()
+    expect(within(await card('Asset allocation')).getByText(/\$10,000\.00/)).toBeVisible()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.queryByText(/No net worth|No spending in these days|No income or spending/)).toBeNull()
+  })
+
+  it('updates only the date-driven cards when the period changes', async () => {
+    const asked: string[] = []
+    const record = ({ request }: { request: Request }) => {
+      const url = new URL(request.url)
+      if (!url.pathname.includes('/dashboard/') && !url.pathname.includes('/savings-goals')) return
+      asked.push(url.pathname.replace('/api/v1', ''))
+    }
+    server.events.on('request:start', record)
+    renderPage(<InsightsPage />)
+    await within(await card('Spending')).findByText('Groceries')
+    await within(await card('Asset allocation')).findByText(/\$10,000\.00/)
+    asked.length = 0
+
+    pick('Last month')
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0))
+    await waitFor(() => expect(within(screen.getByRole('heading', { name: 'Cash flow' }).closest('section') as HTMLElement).queryByRole('status')).toBeNull())
+    server.events.removeListener('request:start', record)
+
+    for (const notDate of ['/dashboard/allocation', '/dashboard/accounts', '/dashboard/recurring', '/dashboard/summary', '/savings-goals']) {
+      expect(asked).not.toContain(notDate)
+    }
+    expect(asked.some((p) => p === '/dashboard/net-worth' || p === '/dashboard/cash-flow' || p === '/dashboard/spend-by-category')).toBe(true)
+    expect(await within(await card('Asset allocation')).findByText(/\$10,000\.00/)).toBeVisible()
+    expect(within(await card('Accounts')).getByText('Checking')).toBeVisible()
+    expect(within(await card('Goals')).getByText('Emergency fund')).toBeVisible()
+  })
+
+  it('fits the loaded, loading and failed cards in a 390px column', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false, media: query, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false },
+    }) as unknown as MediaQueryList)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get('*/dashboard/summary', async () => { await gate; return HttpResponse.json({ data: fx.dashboardSummary }) }),
+      http.get('*/dashboard/net-worth', () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })),
+    )
+    renderPage(<InsightsPage />)
+    await within(await card('Asset allocation')).findByText(/\$10,000\.00/)
+    for (const section of document.querySelectorAll<HTMLElement>('section[aria-label]')) {
+      expect(section.className).toContain('min-w-0')
+      for (const el of section.querySelectorAll<HTMLElement>('*')) {
+        expect(el.style.minWidth === '' || parseInt(el.style.minWidth, 10) <= 390).toBe(true)
+        expect(el.style.width === '' || el.style.width.endsWith('%') || parseInt(el.style.width, 10) <= 390).toBe(true)
+      }
+    }
+    // The loading placeholder keeps the net worth card in the same column
+    // until the summary arrives.
+    const net = await card('Net worth')
+    expect(within(net).getByRole('status')).toHaveTextContent('Loading…')
+    release()
+    await waitFor(() => expect(net).toHaveTextContent('$10,000.00'))
+    expect(within(await card('Asset allocation')).getByText(/\$10,000\.00/)).toBeVisible()
+  })
+})

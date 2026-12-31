@@ -1,7 +1,8 @@
 // usePeriodReport loads everything on Insights that belongs to the chosen
 // days: net worth over time, cash flow, spending, and the days to compare
-// with. It arrives as one, so the cards always show the same days.
-import { useCallback, useEffect, useState } from 'react'
+// with. Each part shows as soon as it arrives, so one slow chart or figure
+// never holds the rest of the days back.
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { listBudgetSpend } from '../api/budgets'
 import { getCashFlow, getNetWorth, getPrincipalPaid, getSpendByCategory, getTopMerchants } from '../api/dashboard'
 import { type FlowTotals, totalFlow } from '../lib/cashFlow'
@@ -12,40 +13,25 @@ import type { BudgetSpend } from '../types/budget'
 import type { CashFlowStep, MerchantSpendItem, NetWorthPoint, PrincipalPaidSummary, SpendByCategoryItem } from '../types/dashboard'
 import type { Scope } from '../types/scope'
 
-// Null is a part that could not be read.
+// A part that has not arrived yet is undefined; null is a part that could not
+// be read.
 export type PeriodReport = {
   period: Period
-  net_worth: NetWorthPoint[] | null
-  flow: CashFlowStep[] | null
-  categories: SpendByCategoryItem[] | null
-  merchants: MerchantSpendItem[] | null
-  // Net of loan payment rows; null until read or when it failed.
-  principal: PrincipalPaidSummary | null
+  net_worth: NetWorthPoint[] | null | undefined
+  flow: CashFlowStep[] | null | undefined
+  categories: SpendByCategoryItem[] | null | undefined
+  merchants: MerchantSpendItem[] | null | undefined
+  // Net of loan payment rows; null when it failed, undefined until read.
+  principal: PrincipalPaidSummary | null | undefined
   // Those of the month the period ends in.
-  budgets: BudgetSpend[] | null
+  budgets: BudgetSpend[] | null | undefined
   // The same figures for period.previous.
-  before: { flow: FlowTotals; categories: SpendByCategoryItem[] } | null
+  before: { flow: FlowTotals; categories: SpendByCategoryItem[] } | null | undefined
 }
 
 const TOP_MERCHANTS = 10
 const orNull = <T,>(read: Promise<T>) => read.catch(() => null)
 
-async function load(scope: Scope, period: Period): Promise<PeriodReport> {
-  const [net_worth, flow, categories, merchants, principal, budgets, before] = await Promise.all([
-    orNull(getNetWorth(scope, period)),
-    orNull(getCashFlow(scope, period)),
-    orNull(getSpendByCategory(scope, period)),
-    orNull(getTopMerchants(scope, TOP_MERCHANTS, period)),
-    orNull(getPrincipalPaid(scope, period)),
-    orNull(budgetsOf(scope, period)),
-    orNull(previously(scope, period)),
-  ])
-  return { period, net_worth, flow, categories, merchants, principal, budgets, before }
-}
-
-// These are the budgets the Budgets page shows for that month. A weekly or
-// annual one belongs to them only while its own week or year is going on (#577)
-// and the chosen days reach into it.
 async function budgetsOf(scope: Scope, { to }: Period) {
   const last = dayBefore(to)
   const on = budgetsOn(last.slice(0, 7))
@@ -62,9 +48,12 @@ async function previously(scope: Scope, { previous }: Period) {
 }
 
 // period null means the days are not known yet. While other days load, the
-// last report stays and `loading` is true.
+// last complete report stays and `loading` is true. On the first load each part
+// appears as soon as it arrives, with the parts still pending marked undefined.
 export function usePeriodReport(scope: Scope, period: Period | null, version: number) {
   const [loaded, setLoaded] = useState<{ key: string; scope: Scope; report: PeriodReport } | null>(null)
+  const loadedRef = useRef<{ key: string; scope: Scope; report: PeriodReport } | null>(null)
+  useEffect(() => { loadedRef.current = loaded }, [loaded])
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
   const key = period && [scope, period.key, period.from, period.to, version, attempt].join()
@@ -72,9 +61,41 @@ export function usePeriodReport(scope: Scope, period: Period | null, version: nu
   useEffect(() => {
     if (!period || !key) return
     let cancelled = false
-    void load(scope, period).then((report) => {
-      if (!cancelled) setLoaded({ key, scope, report })
-    })
+    const previous = loadedRef.current?.scope === scope ? loadedRef.current : null
+    const report: PeriodReport = {
+      period,
+      net_worth: undefined,
+      flow: undefined,
+      categories: undefined,
+      merchants: undefined,
+      principal: undefined,
+      budgets: undefined,
+      before: undefined,
+    }
+    let remaining = 7
+    const publish = () => {
+      if (cancelled) return
+      // The first read fills each card in place. When the days change, hold
+      // the complete report already on screen until every new part is here.
+      if (previous && remaining > 0) return
+      setLoaded({ key, scope, report: { ...report } })
+    }
+    // Each part is null when its read failed, never left pending.
+    const settle = <T,>(read: Promise<T | null>, apply: (value: T | null) => void) => {
+      void orNull(read).then((value) => {
+        if (cancelled) return
+        apply(value)
+        remaining--
+        publish()
+      })
+    }
+    settle(getNetWorth(scope, period), (v) => { report.net_worth = v })
+    settle(getCashFlow(scope, period), (v) => { report.flow = v })
+    settle(getSpendByCategory(scope, period), (v) => { report.categories = v })
+    settle(getTopMerchants(scope, TOP_MERCHANTS, period), (v) => { report.merchants = v })
+    settle(getPrincipalPaid(scope, period), (v) => { report.principal = v })
+    settle(budgetsOf(scope, period), (v) => { report.budgets = v })
+    settle(previously(scope, period), (v) => { report.before = v })
     return () => { cancelled = true }
     // The key says when the days change; period is a new object on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
