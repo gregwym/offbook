@@ -401,12 +401,15 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 			named.replay = &replay{
 				since: since, last: last, entries: slicePortfolioEntries(entries, namedSet), assets: run.replay.assets, currency: currency,
 				price: run.replay.price, vesting: run.replay.vesting,
-				now: map[holdingKey]decimal.Decimal{}, mapped: map[holdingKey]bool{},
 			}
-			for _, p := range named.positions {
-				key := holdingKey{p.AccountID, p.AssetID}
-				named.replay.now[key] = named.replay.now[key].Add(p.Quantity)
-				named.replay.mapped[key] = p.Mapped
+			// Past days end with what the ledger says, not with what is held now.
+			if report.Current {
+				named.replay.now, named.replay.mapped = map[holdingKey]decimal.Decimal{}, map[holdingKey]bool{}
+				for _, p := range named.positions {
+					key := holdingKey{p.AccountID, p.AssetID}
+					named.replay.now[key] = named.replay.now[key].Add(p.Quantity)
+					named.replay.mapped[key] = p.Mapped
+				}
 			}
 			named.result = named.replay.run()
 		}

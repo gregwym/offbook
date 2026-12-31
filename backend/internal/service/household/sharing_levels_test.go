@@ -626,6 +626,25 @@ func TestHouseholdInvestments_Levels(t *testing.T) {
 		}
 	}
 
+	// Days that are over end with what the ledger held then, also when only some
+	// accounts may be named: 100 + 10*10 of 100+100 and 50+100.
+	var past service.Portfolio
+	a.get(t, owner, fmt.Sprintf("/dashboard/portfolio?scope=household&from=%s&to=%s&interval=day", day0.Format(time.DateOnly), day1.Format(time.DateOnly)), &past)
+	pastEnd, pastHeld := "", ""
+	for _, row := range past.Accounts {
+		if row.AccountID == fullBroker.ID {
+			pastEnd = row.End.String()
+		}
+	}
+	for _, h := range past.Holdings {
+		if h.Symbol == "FULLAAA" {
+			pastHeld = h.Quantity.String()
+		}
+	}
+	if past.Current || past.End.String() != "350" || pastEnd != "200" || pastHeld != "10" {
+		t.Errorf("past days: current=%t end=%s, full broker end=%s holds %s, want false / 350 / 200 / 10", past.Current, past.End, pastEnd, pastHeld)
+	}
+
 	// Raising the reports-only broker to full read names its holding on the next read.
 	if _, err := a.households.SetShare(ctx, partner, reportBroker.ID, home.ID, model.VisibilityFullRead); err != nil {
 		t.Fatal(err)
