@@ -7,7 +7,7 @@ import type { StatementReview, UnlistedEntry } from '../../types/transaction'
 // list this entry.
 const repeats = (e: UnlistedEntry) => !!e.like && !e.open
 
-// NotOnStatement lists what the ledger has and a card statement does not. The
+// NotOnStatement lists what the ledger has and a statement does not. The
 // choice is made for the whole group; a single entry can still go its own way.
 export function NotOnStatement({ review, currency, onChange }: {
   review: StatementReview

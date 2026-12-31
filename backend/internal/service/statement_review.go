@@ -23,7 +23,7 @@ import (
 // for all entries it does not list, and that decision lives and goes with the
 // import (ADR 0052).
 
-// StatementReview lists the ledger entries that a card statement leaves out.
+// StatementReview lists the ledger entries that a card or deposit statement leaves out.
 type StatementReview struct {
 	// Verified: the lines read from the statement add up to its own totals.
 	// Without that a line may be missing, so nothing is selected.
@@ -61,13 +61,32 @@ type StatementPeriod struct {
 	// that a line may be missing, and then an entry it does not list can still
 	// be on it.
 	proven bool
+	// Deposit: a checking or savings statement, which covers its first day and
+	// decides about every entry its period covers.
+	Deposit bool `json:"deposit,omitempty"`
+	// includesFrom is true when the first day belongs to this statement.
+	includesFrom bool
 }
 
-func (p StatementPeriod) holds(day time.Time) bool { return day.After(p.From) && !day.After(p.To) }
+func (p StatementPeriod) holds(day time.Time) bool {
+	after := day.After(p.From) || p.includesFrom && day.Equal(p.From)
+	return after && !day.After(p.To)
+}
 
-// cardPeriod is the period of a card statement, or nil for any other file.
-func cardPeriod(a *model.Account, ext *ingestion.Extraction) *StatementPeriod {
-	if a.AccountType != "credit_card" || ext.ClosingBalance == nil || ext.ClosingBalanceAt == nil {
+// statementPeriod is the period of a card or deposit statement, or nil for any
+// other file.
+func statementPeriod(a *model.Account, ext *ingestion.Extraction) *StatementPeriod {
+	switch a.AccountType {
+	case "credit_card":
+		return cardPeriod(ext)
+	case "checking", "savings":
+		return depositPeriod(a, ext)
+	}
+	return nil
+}
+
+func cardPeriod(ext *ingestion.Extraction) *StatementPeriod {
+	if ext.ClosingBalance == nil || ext.ClosingBalanceAt == nil {
 		return nil
 	}
 	p := &StatementPeriod{To: calendarDay(*ext.ClosingBalanceAt), proven: ingestion.RowsAddUp(ext)}
@@ -82,6 +101,38 @@ func cardPeriod(a *model.Account, ext *ingestion.Extraction) *StatementPeriod {
 		if day := calendarDay(r.Date); r.Valid() && !r.Report() && day.Before(p.From) {
 			p.From = day
 		}
+	}
+	return p
+}
+
+// depositPeriod is the period of a checking or savings statement. Its own
+// printed opening and closing prove the lines; without them the entries are
+// listed but nothing is selected.
+func depositPeriod(a *model.Account, ext *ingestion.Extraction) *StatementPeriod {
+	if ext.Statement == nil {
+		return nil
+	}
+	toText := cmp.Or(strings.TrimSpace(ext.Statement.PeriodEnd), strings.TrimSpace(ext.Statement.ClosingDate))
+	to, err := time.Parse(time.DateOnly, toText)
+	if err != nil {
+		if ext.ClosingBalanceAt == nil {
+			return nil
+		}
+		to = calendarDay(*ext.ClosingBalanceAt)
+	}
+	p := &StatementPeriod{To: to, Deposit: true, includesFrom: true}
+	if from, err := time.Parse(time.DateOnly, strings.TrimSpace(ext.Statement.PeriodStart)); err == nil && !from.After(to) {
+		p.From = from
+	} else {
+		p.From = p.To
+		for _, r := range ext.Rows {
+			if day := calendarDay(r.Date); r.Valid() && !r.Report() && day.Before(p.From) {
+				p.From = day
+			}
+		}
+	}
+	if _, ok := printedDepositOpening(ext, a.AccountType); ok && ingestion.RowsAddUp(ext) {
+		p.proven = true
 	}
 	return p
 }
@@ -151,11 +202,12 @@ func entryDays(t model.Transaction) []time.Time {
 
 func lineDays(r ingestion.ParsedRow) []time.Time { return []time.Time{r.Date, r.PostedDate} }
 
-// onFiles are the entries that a file already lists.
-func (b accountBook) onFiles() map[int64]bool {
+// onFiles are the entries that a file already lists. A deposit statement
+// judges the CSV flows too, so a CSV record does not count as listing them.
+func (b accountBook) onFiles(skipCSV bool) map[int64]bool {
 	out := map[int64]bool{}
 	for _, e := range b.Links {
-		if e.Source == model.SourcePlaid {
+		if e.Source == model.SourcePlaid || skipCSV && e.Source == "csv" {
 			continue
 		}
 		for _, id := range []*int64{e.TransactionID, e.CashTransactionID} {
@@ -196,7 +248,7 @@ func merchantMatch(a, b string) int {
 // differ. Unless every statement around it is here, an entry can belong to
 // another one, and then the name has to agree as well.
 func (b accountBook) nearby(l *importLine, period StatementPeriod, taken func(int64) bool) []model.Transaction {
-	covered, listed := b.covered(period), b.onFiles()
+	covered, listed := b.covered(period), b.onFiles(period.Deposit)
 	var out []model.Transaction
 	consider := func(t model.Transaction, named bool) {
 		if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || !t.Amount.Equal(l.row.Amount) || listed[t.ID] || taken(t.ID) ||
@@ -277,10 +329,10 @@ func (l *importLine) matchEntry(t model.Transaction) {
 	}
 }
 
-// reviewStatement lists the entries that a card statement leaves out. chosen
+// reviewStatement lists the entries that a card or deposit statement leaves out. chosen
 // is what the owner wants left out, or nil to take the suggestion.
 func (b accountBook) reviewStatement(period StatementPeriod, asset int64, lines []importLine, chosen []int64) (*StatementReview, error) {
-	covered, before := b.covered(period), b.onFiles()
+	covered, before := b.covered(period), b.onFiles(period.Deposit)
 	listed := maps.Clone(before)
 	type line struct {
 		ListedLine
@@ -335,10 +387,10 @@ func (b accountBook) reviewStatement(period StatementPeriod, asset int64, lines 
 				best, nearest, e.Like = score, days, new(l.ListedLine)
 			}
 		}
-		if e.Open && e.Like == nil {
+		if e.Open && e.Like == nil && !period.Deposit {
 			continue
 		}
-		e.suggested = covered.decided(day) && e.Like != nil
+		e.suggested = covered.decided(day) && (period.Deposit || e.Like != nil)
 		e.LeaveOut = e.suggested
 		if chosen != nil {
 			e.LeaveOut = slices.Contains(chosen, t.ID)
@@ -362,24 +414,36 @@ func (b accountBook) reviewStatement(period StatementPeriod, asset int64, lines 
 // the assets it touched.
 func settleAside(ctx context.Context, tx *gorm.DB, uid, aid int64, receipts []ImportReceipt) ([]int64, error) {
 	left := map[int64]bool{}
+	depositLeft := map[int64]bool{}
 	for _, r := range receipts {
-		if !r.Undone {
-			for _, id := range r.LeftOut {
-				left[id] = true
+		if r.Undone {
+			continue
+		}
+		for _, id := range r.LeftOut {
+			left[id] = true
+			if r.Covers != nil && r.Covers.Deposit {
+				depositLeft[id] = true
 			}
 		}
 	}
 	db := func() *gorm.DB {
 		return tx.WithContext(ctx).Unscoped().Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND kind = ?", uid, aid, model.KindFlow)
 	}
-	var shown []int64
+	var shown []model.SourceRecord
 	if err := tx.WithContext(ctx).Model(&model.SourceRecord{}).
+		Select("source", "transaction_id").
 		Where("user_id = ? AND account_id = ? AND source <> ? AND current AND transaction_id IS NOT NULL", uid, aid, model.SourcePlaid).
-		Pluck("transaction_id", &shown).Error; err != nil {
+		Find(&shown).Error; err != nil {
 		return nil, err
 	}
-	for _, id := range shown {
-		delete(left, id)
+	for _, rec := range shown {
+		if rec.TransactionID == nil {
+			continue
+		}
+		if rec.Source == "csv" && depositLeft[*rec.TransactionID] {
+			continue
+		}
+		delete(left, *rec.TransactionID)
 	}
 	ids := make([]int64, 0, len(left))
 	for id := range left {

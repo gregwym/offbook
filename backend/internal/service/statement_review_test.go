@@ -412,7 +412,8 @@ func TestCardStatement_NotVerified(t *testing.T) {
 	}
 }
 
-// Only a card statement says what is not in it.
+// A deposit statement lists what is not in it too, but this one prints no
+// opening or closing, so it lists the entry without selecting it.
 func TestCardStatement_OnlyCardsAndStatements(t *testing.T) {
 	f := cardFile{"2026-03-01", "2026-03-31", "-100", []string{"2026-03-02 -100 Shoe Shop"}}
 	both := []string{"2026-03-02 -100 Shoe Shop", "2026-03-06 -100 Shoe Shop"}
@@ -420,7 +421,7 @@ func TestCardStatement_OnlyCardsAndStatements(t *testing.T) {
 
 	b := newStatementBook(t)
 	b.bank(both...)
-	b.offers(b.add("march", f.extraction()))
+	b.offers(b.add("march", f.extraction()), "[ ] 03-06 -100 Shoe Shop like 03-02")
 	b.shows(counted...)
 
 	b = newCardBook(t)
