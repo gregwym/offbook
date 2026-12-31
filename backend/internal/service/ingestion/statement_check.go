@@ -166,8 +166,11 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		// A loan statement is checked by its payments and principal (#1258):
 		// its summary entry counts, payment totals, fees and escrow outflows
 		// are not principal rows and are never compared with them.
-		if ext.Loan != nil && checkLoanTotals(ext, ext.Loan, note) {
-			checked = true
+		if ext.Loan != nil {
+			if checkLoanTotals(ext, ext.Loan, note) {
+				checked = true
+			}
+			checkLoanNextPayment(ext.Loan, note)
 		}
 		if s.DebitCount > 0 || s.CreditCount > 0 {
 			checked = true
@@ -339,6 +342,22 @@ func checkLoanTotals(ext *Extraction, loan *LoanDetails, note func(int, string, 
 		}
 	}
 	return true
+}
+
+// checkLoanNextPayment compares the printed regular monthly payment total
+// with the next payment terms: principal and interest plus escrow. A missing
+// total or any missing part skips the check, and a total that includes past
+// due amounts, late fees or other fees is never copied into that field.
+func checkLoanNextPayment(loan *LoanDetails, note func(int, string, ...any)) {
+	if loan == nil || loan.NextPaymentTotal == nil || loan.PrincipalAndInterest == nil || loan.Escrow == nil {
+		return
+	}
+	read := loan.PrincipalAndInterest.Add(*loan.Escrow)
+	if read.Equal(*loan.NextPaymentTotal) {
+		return
+	}
+	note(0, "The statement prints the regular monthly payment as %s, but the next payment terms read add up to %s: a difference of %s.",
+		loan.NextPaymentTotal.StringFixed(2), read.StringFixed(2), read.Sub(*loan.NextPaymentTotal).Abs().StringFixed(2))
 }
 
 // loanRowsProven reports whether the loan statement's own printed principal

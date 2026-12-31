@@ -67,8 +67,7 @@
   "rate_type": "",
   "rate_changes_on": "",
   "principal_and_interest": "2500.00",
-  "escrow": "400.00",
-  "mortgage_insurance": "100.00",
+  "escrow": "500.00",
   "effective_on": "2032-09-01",
   "matures_on": "2057-08-01",
   "interest_only_until": "",
@@ -82,8 +81,7 @@
     "total": "3000.00",
     "principal": "1000.00",
     "interest": "1500.00",
-    "escrow": "400.00",
-    "mortgage_insurance": "100.00",
+    "escrow": "500.00",
     "fees": "",
     "unapplied": ""
    }

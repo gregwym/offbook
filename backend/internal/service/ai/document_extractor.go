@@ -200,8 +200,11 @@ type documentLoan struct {
 	RateType             string                `json:"rate_type"`
 	RateChangesOn        string                `json:"rate_changes_on"`
 	PrincipalAndInterest string                `json:"principal_and_interest"`
+	NextPrincipal        string                `json:"next_principal"`
+	NextInterest         string                `json:"next_interest"`
 	Escrow               string                `json:"escrow"`
-	MortgageInsurance    string                `json:"mortgage_insurance"`
+	PMI                  string                `json:"pmi"`
+	NextPaymentTotal     string                `json:"next_payment_total"`
 	EffectiveOn          string                `json:"effective_on"`
 	MaturesOn            string                `json:"matures_on"`
 	InterestOnlyUntil    string                `json:"interest_only_until"`
@@ -223,14 +226,14 @@ type documentLoanPeriod struct {
 }
 
 type documentLoanPayment struct {
-	Date              string `json:"date"`
-	Total             string `json:"total"`
-	Principal         string `json:"principal"`
-	Interest          string `json:"interest"`
-	Escrow            string `json:"escrow"`
-	MortgageInsurance string `json:"mortgage_insurance"`
-	Fees              string `json:"fees"`
-	Unapplied         string `json:"unapplied"`
+	Date      string `json:"date"`
+	Total     string `json:"total"`
+	Principal string `json:"principal"`
+	Interest  string `json:"interest"`
+	Escrow    string `json:"escrow"`
+	PMI       string `json:"pmi"`
+	Fees      string `json:"fees"`
+	Unapplied string `json:"unapplied"`
 }
 
 type documentCreditCard struct {

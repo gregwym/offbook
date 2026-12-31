@@ -132,6 +132,7 @@ type LoanDetails struct {
 	RateChangesOn        *time.Time       `json:"rate_changes_on,omitempty"`
 	PrincipalAndInterest *decimal.Decimal `json:"principal_and_interest,omitempty"`
 	Escrow               *decimal.Decimal `json:"escrow,omitempty"`
+	NextPaymentTotal     *decimal.Decimal `json:"next_payment_total,omitempty"`
 	MaturesOn            *time.Time       `json:"matures_on,omitempty"`
 	InterestOnlyUntil    *time.Time       `json:"interest_only_until,omitempty"`
 	OpenedOn             *time.Time       `json:"opened_on,omitempty"`

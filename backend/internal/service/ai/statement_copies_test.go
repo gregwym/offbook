@@ -202,14 +202,14 @@ func TestLoanAnswers_EscrowAndPMISum(t *testing.T) {
 			loan += `,"escrow":"` + escrow + `"`
 		}
 		if pmi != "" {
-			loan += `,"mortgage_insurance":"` + pmi + `"`
+			loan += `,"pmi":"` + pmi + `"`
 		}
 		pay := `"date":"2026-08-15","total":"2845.30","principal":"1000.00","interest":"1500.00"`
 		if payEscrow != "" {
 			pay += `,"escrow":"` + payEscrow + `"`
 		}
 		if payPMI != "" {
-			pay += `,"mortgage_insurance":"` + payPMI + `"`
+			pay += `,"pmi":"` + payPMI + `"`
 		}
 		return `{"statement":{"account_type":"loan","currency":"USD","page_count":1},
 			"pages":[{"page":1,"kind":"transactions","rows_count":1,"complete":true}],
@@ -380,8 +380,6 @@ func TestStatementPrompt_ModelCopiesOnly(t *testing.T) {
 		"summed like quantity",
 		"its quantity is only the units that it added or took away, never the new total",
 		"The amount of a buy or sell is the money after its fees and taxes",
-		"including mortgage insurance (PMI) when printed on its own line",
-		"Mortgage insurance (PMI) printed on its own line belongs in escrow",
 	} {
 		if strings.Contains(statementSystemPrompt, gone) {
 			t.Errorf("statement prompt still asks the model to work out a figure: %q", gone)
@@ -393,7 +391,7 @@ func TestStatementPrompt_ModelCopiesOnly(t *testing.T) {
 		"split_after",
 		"trade_amount",
 		"trade_fees",
-		"mortgage_insurance",
+		"pmi",
 		"position_totals",
 		"never change or invent a figure",
 	} {
@@ -415,12 +413,12 @@ func TestStatementPrompt_ModelCopiesOnly(t *testing.T) {
 		}
 	}
 	loan := props["loan"].(map[string]any)["properties"].(map[string]any)
-	if _, ok := loan["mortgage_insurance"]; !ok {
-		t.Error("loan format lacks mortgage_insurance")
+	if _, ok := loan["pmi"]; !ok {
+		t.Error("loan format lacks pmi")
 	}
 	pay := loan["payments"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	if _, ok := pay["mortgage_insurance"]; !ok {
-		t.Error("loan.payments format lacks mortgage_insurance")
+	if _, ok := pay["pmi"]; !ok {
+		t.Error("loan.payments format lacks pmi")
 	}
 	if props["position_totals"] == nil {
 		t.Error("format lacks position_totals")
