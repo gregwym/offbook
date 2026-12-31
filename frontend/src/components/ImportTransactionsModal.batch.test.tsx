@@ -373,69 +373,53 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     expect(screen.getByRole('region', { name: 'Pending statements' })).toHaveTextContent('Imported')
   })
 
-  it('keeps dismissed, retried and expired failures in history without opening the pending list', async () => {
-    const failed = (id: number, name: string) => job(id, name, {
+  it('opens the file chooser and lists a fresh failure in history without opening the pending list', async () => {
+    const failed = job(154, 'fresh.pdf', {
       status: 'failed', phase: 'failed', error_code: 'incomplete',
-      error_message: 'The reading stopped before the end.', attention: false,
+      error_message: 'The reading stopped before the end.',
     })
     server.use(http.get(`${API}/imports`, () => HttpResponse.json({
-      data: [], total: 0, active: [], failed: [failed(150, 'dismissed.pdf'), failed(151, 'retried.pdf'), failed(152, 'expired.pdf')],
-    })))
-    renderModal()
-    expect(await screen.findByRole('heading', { name: 'Could not be read' })).toBeVisible()
-    expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
-    expect(screen.getByLabelText('Account')).toBeEnabled()
-    expect(screen.getByLabelText('File', { exact: true })).toBeVisible()
-    expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
-  })
-
-  it('opens the file chooser when only failed records remain and keeps them in history', async () => {
-    const failed = (id: number, name: string, attention: boolean) => job(id, name, {
-      status: 'failed', phase: 'failed', error_code: 'incomplete',
-      error_message: 'The reading stopped before the end.', attention,
-    })
-    server.use(http.get(`${API}/imports`, () => HttpResponse.json({
-      data: [], total: 0, active: [], failed: [failed(154, 'fresh.pdf', true), failed(155, 'old.pdf', false)],
+      data: [], total: 0, active: [], failed: [failed],
     })))
     renderModal()
     const history = await screen.findByRole('region', { name: 'Import history' })
-    expect(within(history).getByText('fresh.pdf')).toBeVisible()
-    expect(within(history).getByText('old.pdf')).toBeVisible()
+    const row = within(history).getByText('fresh.pdf').closest('li')!
+    expect(within(row).getByRole('button', { name: 'Try again' })).toBeVisible()
+    expect(within(row).getByRole('button', { name: 'Dismiss' })).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
     expect(screen.getByLabelText('File', { exact: true })).toBeVisible()
     expect(screen.getByLabelText('Account')).toBeEnabled()
   })
 
-  it('lists only failures that still need attention next to active statements', async () => {
-    const failed = (id: number, name: string, attention: boolean) => job(id, name, {
+  it('lists a fresh failure once in the pending list next to active statements, not again below', async () => {
+    const failed = job(154, 'fresh.pdf', {
       status: 'failed', phase: 'failed', error_code: 'incomplete',
-      error_message: 'The reading stopped before the end.', attention,
+      error_message: 'The reading stopped before the end.',
     })
     const active = job(156, 'waiting.pdf', { summary: readySummary('2026-11-16') })
     server.use(http.get(`${API}/imports`, () => HttpResponse.json({
-      data: [], total: 0, active: [active], failed: [failed(154, 'fresh.pdf', true), failed(155, 'old.pdf', false)],
+      data: [], total: 0, active: [active], failed: [failed],
     })))
     renderModal()
     const list = await screen.findByRole('region', { name: 'Pending statements' })
     expect(list).toHaveTextContent('waiting.pdf')
     expect(list).toHaveTextContent('fresh.pdf')
-    expect(list).not.toHaveTextContent('old.pdf')
     expect(screen.getByRole('button', { name: 'fresh.pdf · Could not be read' })).toBeVisible()
-    // The retried failure is not a pending row; it stays in the history below.
-    expect(within(list).queryByText('old.pdf')).toBeNull()
-    expect(within(screen.getByRole('region', { name: 'Import history' })).getByText('old.pdf')).toBeVisible()
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getAllByText('fresh.pdf')).toHaveLength(1)
+    const history = within(dialog).getByRole('region', { name: 'Import history' })
+    expect(within(history).queryByText('fresh.pdf')).toBeNull()
   })
 
   it('leaves the list for the file chooser when a failure in the history is tried again', async () => {
     const failed = job(154, 'fresh.pdf', {
       status: 'failed', phase: 'failed', error_code: 'incomplete',
-      error_message: 'The reading stopped before the end.', attention: true,
+      error_message: 'The reading stopped before the end.',
     })
-    const active = job(156, 'waiting.pdf', { summary: readySummary('2026-11-16') })
-    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [active], failed: [failed] })))
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [], failed: [failed] })))
     renderModal()
-    await screen.findByRole('region', { name: 'Pending statements' })
-    fireEvent.click(within(screen.getByRole('region', { name: 'Import history' })).getByRole('button', { name: 'Try again' }))
+    const history = await screen.findByRole('region', { name: 'Import history' })
+    fireEvent.click(within(history).getByRole('button', { name: 'Try again' }))
     expect(screen.getByLabelText('File', { exact: true })).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Pending statements' })).toBeNull()
     expect(screen.getByRole('alert')).toHaveTextContent('fresh.pdf')

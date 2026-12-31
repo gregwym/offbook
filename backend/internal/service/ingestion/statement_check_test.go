@@ -43,36 +43,44 @@ func TestCheckTotals_RunningBalance(t *testing.T) {
 	}
 }
 
-// A loan lists only the principal of its payments, while the statement can
-// print what was paid altogether. That total is no difference, but it proves
-// nothing about the principal either.
-func TestCheckTotals_LoanPaymentsPrintedWhole(t *testing.T) {
+// A loan lists only the principal of its payments; summary payment totals
+// and entry counts are not compared with those principal rows and neither
+// raise a difference nor prove them (#1258). Only a printed period principal
+// or opening-to-closing change can prove the rows.
+func TestCheckTotals_LoanSummaryNotComparedWithPrincipal(t *testing.T) {
 	money := func(s string) *decimal.Decimal { return new(decimal.RequireFromString(s)) }
-	for _, tc := range []struct {
-		summary StatementSummary
-		total   *decimal.Decimal
-		differs bool
-		adds    bool
-	}{
-		{StatementSummary{Debits: "0.00", Credits: "3100.00"}, money("3100"), false, false},
-		{StatementSummary{Debits: "0.00", Credits: "500.00"}, money("3100"), false, true},
-		{StatementSummary{Debits: "0.00", Credits: "3000.00"}, money("3100"), true, false},
-		{StatementSummary{Debits: "0.00", Credits: "3100.00"}, nil, true, false},
-		{StatementSummary{Net: "3100.00"}, money("3100"), false, false},
-		{StatementSummary{Net: "-500.00"}, money("3100"), false, true},
-		{StatementSummary{Net: "3000.00"}, money("3100"), true, false},
-	} {
-		ext := &Extraction{
+	build := func(summary StatementSummary, period *LoanPeriod) *Extraction {
+		return &Extraction{
 			Rows:      []ParsedRow{NewRow(1, "2030-03-01", "500.00", "Payment received", 1)},
-			Loan:      &LoanDetails{Payments: []LoanPayment{{Date: time.Date(2030, 3, 1, 0, 0, 0, 0, time.UTC), Total: tc.total, Principal: money("500")}}},
-			Statement: &StatementMetadata{AccountType: "loan", Summary: tc.summary},
+			Loan:      &LoanDetails{Payments: []LoanPayment{{Date: time.Date(2030, 3, 1, 0, 0, 0, 0, time.UTC), Total: money("3100"), Principal: money("500")}}, PaidInPeriod: period},
+			Statement: &StatementMetadata{AccountType: "loan", Summary: summary},
 		}
-		if _, notices := CheckTotals(ext); len(notices) > 0 != tc.differs {
-			t.Errorf("%+v: notices %+v", tc.summary, notices)
+	}
+	for _, summary := range []StatementSummary{
+		{Debits: "0.00", Credits: "3100.00"},
+		{Debits: "0.00", Credits: "500.00"},
+		{Debits: "0.00", Credits: "3000.00"},
+		{Debits: "3100.00", Credits: "0.00"},
+		{Credits: "3100.00"},
+		{Net: "3100.00"},
+		{Net: "-500.00"},
+		{Net: "3000.00"},
+		{DebitCount: 1, CreditCount: 1},
+	} {
+		ext := build(summary, nil)
+		if _, notices := CheckTotals(ext); len(notices) > 0 {
+			t.Errorf("%+v: notices %+v, want none from summary totals or counts", summary, notices)
 		}
-		if got := RowsAddUp(ext); got != tc.adds {
-			t.Errorf("%+v: rows add up = %v, want %v", tc.summary, got, tc.adds)
+		if RowsAddUp(ext) {
+			t.Errorf("%+v: summary totals/counts proved the principal rows", summary)
 		}
+	}
+	ext := build(StatementSummary{}, &LoanPeriod{Total: money("3100"), Principal: money("500")})
+	if _, notices := CheckTotals(ext); len(notices) > 0 {
+		t.Errorf("printed period principal: notices %+v, want none", notices)
+	}
+	if !RowsAddUp(ext) {
+		t.Error("printed period principal matching the principal rows did not prove them")
 	}
 }
 
@@ -114,6 +122,28 @@ func TestCheckAssets(t *testing.T) {
 			}
 			if strings.Join(got, ", ") != tc.want {
 				t.Errorf("checks = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// Non-loan statements keep checking entry counts against their rows.
+func TestCheckTotals_NonLoanCountsStillChecked(t *testing.T) {
+	for _, account := range []string{"checking", "credit_card", "investment"} {
+		t.Run(account, func(t *testing.T) {
+			ext := &Extraction{
+				Rows: []ParsedRow{
+					NewRow(1, "2026-05-15", "10.00", "In one", 1),
+					NewRow(2, "2026-05-16", "5.00", "In two", 1),
+				},
+				Statement: &StatementMetadata{AccountType: account, Summary: StatementSummary{CreditCount: 1}},
+			}
+			checked, notices := CheckTotals(ext)
+			if !checked || len(notices) != 1 {
+				t.Fatalf("checked=%v notices=%+v, want one count notice", checked, notices)
+			}
+			if !strings.Contains(notices[0].Message, "counts 1 entries of money in, but 2 were read") {
+				t.Errorf("notice = %q", notices[0].Message)
 			}
 		})
 	}

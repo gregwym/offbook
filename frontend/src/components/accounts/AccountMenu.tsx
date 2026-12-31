@@ -71,7 +71,7 @@ export function AccountDialog({ account, action, importJob, importList, onClose,
     case 'balance':
       return <UpdateBalanceModal account={account} onClose={onClose} onUpdated={onChange} />
     case 'import':
-      return <ImportTransactionsModal accounts={accounts.some((a) => a.id === account.id) ? accounts : [account]} initialAccountID={account.id} initialJob={importJob} showList={importList} onClose={onClose} onImported={onChange} onUndone={onChange} />
+      return <ImportTransactionsModal accounts={accounts.some((a) => a.id === account.id) ? accounts : [account]} initialAccountID={account.id} initialJob={importJob} showList={importList} onClose={onClose} onImported={onChange} onUndone={onChange} onDismissed={onChange} />
     case 'sources':
       return <SourceRecordsModal title="Sources" sub={account.name} accountID={account.id} onClose={onClose} />
     case 'edit':

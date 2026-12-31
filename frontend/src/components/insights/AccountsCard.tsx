@@ -39,7 +39,7 @@ export function AccountsCard({ data }: { data: InsightsData }) {
                   <div className="text-xs font-normal text-sub">Balance checked <DateDisplay value={a.balance_checked_on} hideYearWhenCurrent={false} /></div>
                 )}
               </div>
-              {personal && <RowLink to={`/accounts/${a.id}`} label={`${a.name} transactions`} />}
+              {personal && <RowLink to={`/accounts/${a.id}`} label={a.account_type === 'loan' ? `${a.name} overview` : `${a.name} transactions`} />}
             </li>
           ))}
         </ul>

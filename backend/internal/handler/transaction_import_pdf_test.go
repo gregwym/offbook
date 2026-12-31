@@ -294,7 +294,7 @@ func TestImportPDF_InvalidAndEncryptedKeepMessagesAndSendNothing(t *testing.T) {
 }
 
 // Overlay 1: a file that failed under the old code is read again with the new
-// rules from the same bytes, and the old failure stops asking for attention.
+// rules from the same bytes, and the old failure is no longer listed.
 func TestImportPDF_OldFailureRetriedWithNewRules(t *testing.T) {
 	env := newStatementTestEnv(t)
 	installBadLayerTools(t)
@@ -336,8 +336,8 @@ func TestImportPDF_OldFailureRetriedWithNewRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range failed {
-		if f.ID == oldJob.ID && f.Attention {
-			t.Fatalf("old failure still asks for attention after the retry succeeded: %+v", f)
+		if f.ID == oldJob.ID {
+			t.Fatalf("old failure is still listed after the retry succeeded: %+v", f)
 		}
 	}
 }

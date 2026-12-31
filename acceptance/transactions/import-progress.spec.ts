@@ -141,12 +141,10 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await dialog.getByRole('heading', { name: 'Could not be read' }).scrollIntoViewIfNeeded()
     await shot('6-history')
     await close(dialog)
-    await imports.getByRole('button', { name: 'Dismiss' }).click()
-    await expect(imports).toBeHidden()
     await page.reload()
     await page.getByRole('button', { name: 'Import', exact: true }).click()
     await expect(dialog.getByRole('heading', { name: 'Could not be read' })).toBeVisible()
-    await expect(imports).toBeHidden()
+    await expect(imports).toBeVisible()
 
     // The history starts another try. It fails too, with the file at hand.
     const path = testInfo.outputPath('cut-off.pdf')
@@ -194,6 +192,21 @@ test('a statement stays in sight while it is read, when it is ready and when it 
     await expect(sendButton).toBeEnabled()
     await close(dialog)
     await expect(imports).toBeHidden()
+
+    // Dismissing a failure removes it from the window and the account page, also after a reload.
+    await mock('config', { long: { rows: 15, max_rows: 1 } })
+    const dismissedDialog = await send(page, 'dismiss-me.pdf', syntheticLongPDF({ pages: 1, rows: 15 }))
+    await expect(dismissedDialog.getByRole('heading', { name: 'Could not be read' })).toBeVisible({ timeout: 15_000 })
+    await close(dismissedDialog)
+    await page.goto(home)
+    await expect(imports).toBeVisible()
+    await imports.getByRole('button', { name: 'Dismiss' }).click()
+    await expect(imports).toBeHidden()
+    await page.reload()
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: 'Could not be read' })).toBeHidden()
+    await expect(imports).toBeHidden()
+    await close(dialog)
   } finally {
     await mock('reset').catch(() => undefined)
     await lock.query('SELECT pg_advisory_unlock(960961)').catch(() => undefined)

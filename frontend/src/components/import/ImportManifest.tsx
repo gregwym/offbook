@@ -46,11 +46,14 @@ function Range({ row }: { row: ManifestRow }) {
 
 // ImportManifest is the account's pending statements: one row per file, sorted
 // by statement date, with what each will add and whether it is Ready.
-export function ImportManifest({ rows, history, busy, onOpen }: {
+export function ImportManifest({ rows, history, busy, dismissing, dismissFailed, onOpen, onDismiss }: {
   rows: ManifestRow[]
   history: ImportHistoryEntry[]
   busy: boolean
+  dismissing: number | null
+  dismissFailed: number | null
   onOpen: (row: ManifestRow) => void
+  onDismiss: (row: ManifestRow) => void
 }) {
   const gaps = gapNotices(rows, history)
   return (
@@ -72,38 +75,53 @@ export function ImportManifest({ rows, history, busy, onOpen }: {
           const progress = state === 'reading' && row.job ? partRead(row.job) : null
           return (
             <li key={row.key}>
-              <button
-                type="button"
-                disabled={busy || !openable}
-                onClick={() => onOpen(row)}
-                aria-label={`${row.fileName} · ${STATUS_TEXT[state]}`}
-                className={`block w-full px-3 py-2.5 text-left transition-colors ${openable && !busy ? 'hover:bg-tint disabled:opacity-100' : 'disabled:opacity-100'}`}
-              >
-                <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    {date && <span className="whitespace-nowrap font-medium text-ink">{formatStatementDay(date)}</span>}
-                    <span className={`min-w-0 break-words ${date ? 'text-xs text-sub' : 'font-medium text-ink'}`}>{row.fileName}</span>
-                  </span>
-                  <Status state={state} />
-                </span>
-                <span className="mt-1 block text-xs text-body">
-                  {detail ? (
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <Range row={row} />
-                      {!!summary && <RangeSeparator enabled={!!(summary.period_start || summary.period_end)} />}
-                      <span className="whitespace-nowrap">{newCount} new</span>
-                      {closing != null && closing !== '' && <>
-                        <span aria-hidden="true">·</span>
-                        <span className="whitespace-nowrap">closing <AmountDisplay amount={closing} currency={currency || undefined} signed /></span>
-                      </>}
+              <div className="flex flex-wrap items-start">
+                <button
+                  type="button"
+                  disabled={busy || !openable}
+                  onClick={() => onOpen(row)}
+                  aria-label={`${row.fileName} · ${STATUS_TEXT[state]}`}
+                  className={`block min-w-0 flex-1 px-3 py-2.5 text-left transition-colors ${openable && !busy ? 'hover:bg-tint disabled:opacity-100' : 'disabled:opacity-100'}`}
+                >
+                  <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                      {date && <span className="whitespace-nowrap font-medium text-ink">{formatStatementDay(date)}</span>}
+                      <span className={`min-w-0 break-words ${date ? 'text-xs text-sub' : 'font-medium text-ink'}`}>{row.fileName}</span>
                     </span>
-                  ) : state === 'reading' ? (
-                    <span>{progress ?? 'Reading the statement…'}</span>
-                  ) : reason ? (
-                    <span className={state === 'needs_look' || state === 'failed' ? 'text-warn' : 'text-sub'}>{reason}</span>
-                  ) : null}
-                </span>
-              </button>
+                    <Status state={state} />
+                  </span>
+                  <span className="mt-1 block text-xs text-body">
+                    {detail ? (
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <Range row={row} />
+                        {!!summary && <RangeSeparator enabled={!!(summary.period_start || summary.period_end)} />}
+                        <span className="whitespace-nowrap">{newCount} new</span>
+                        {closing != null && closing !== '' && <>
+                          <span aria-hidden="true">·</span>
+                          <span className="whitespace-nowrap">closing <AmountDisplay amount={closing} currency={currency || undefined} signed /></span>
+                        </>}
+                      </span>
+                    ) : state === 'reading' ? (
+                      <span>{progress ?? 'Reading the statement…'}</span>
+                    ) : reason ? (
+                      <span className={state === 'needs_look' || state === 'failed' ? 'text-warn' : 'text-sub'}>{reason}</span>
+                    ) : null}
+                  </span>
+                </button>
+                {state === 'failed' && row.job && (
+                  <button
+                    type="button"
+                    disabled={busy || dismissing != null}
+                    onClick={() => onDismiss(row)}
+                    className="btn btn-sm mr-3 mt-2.5 shrink-0"
+                  >
+                    {dismissing === row.job.id ? 'Dismissing…' : 'Dismiss'}
+                  </button>
+                )}
+              </div>
+              {state === 'failed' && row.job && dismissFailed === row.job.id && (
+                <p role="alert" className="px-3 pb-2.5 text-xs text-loss">Couldn’t dismiss this. Try again.</p>
+              )}
             </li>
           )
         })}
