@@ -381,73 +381,125 @@ func TestProvenRows_DatedOnceStatementReadyAndMutationsNeedLook(t *testing.T) {
 	}
 }
 
-// Acceptance 1 again with dates inside continuation lines and descriptions:
-// the statement is still Ready, without a wrong-date notice.
-func TestProvenRows_DatesInContinuationStayReady(t *testing.T) {
-	text := strings.Join([]string{
-		"Opening balance                                  100.00",
-		"03/01  Card purchase STORE A                     -12.00   88.00",
-		"       authorized on 02/27 ref 123",
-		"       02/27",
-		"       02/27 promotion note",
-		"       PURCHASE 02/27 STORE B                     -8.00   80.00",
-		"       Card purchase STORE C                      -5.00   75.00",
-		"Closing balance                                   75.00",
-	}, "\n")
-	answer, err := json.Marshal(map[string]any{
-		"statement": map[string]any{
-			"institution": "Example Bank", "account_type": "checking", "currency": "USD",
-			"period_start": "2026-03-01", "period_end": "2026-03-31", "closing_date": "2026-03-31", "page_count": 1,
-		},
-		"pages": []any{map[string]any{"page": 1, "kind": "transactions", "rows_count": 3, "complete": true}},
-		"rows": []any{
-			map[string]any{"date": "2026-03-01", "amount": "-12.00", "description": "Card purchase STORE A", "confidence": 1, "page": 1},
-			map[string]any{"date": "2026-03-01", "amount": "-8.00", "description": "PURCHASE 02/27 STORE B", "confidence": 1, "page": 1},
-			map[string]any{"date": "2026-03-01", "amount": "-5.00", "description": "Card purchase STORE C", "confidence": 1, "page": 1},
-		},
-		"summary":         map[string]any{"opening": "100.00", "net": "-25.00", "closing": "75.00"},
-		"closing_balance": "75.00", "statement_date": "2026-03-31",
-	})
-	if err != nil {
-		t.Fatal(err)
+// Statements that were read rightly are Ready however they print dates and
+// signs: only a line whose day is certain can say that a row's date is wrong,
+// and a card prints a payment as negative.
+func TestProvenRows_OtherPrintedLayoutsStayReady(t *testing.T) {
+	row := func(date, amount, description string) map[string]any {
+		return map[string]any{"date": date, "amount": amount, "description": description, "confidence": 1, "page": 1}
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
-			"finish_reason": "stop",
-			"message":       map[string]any{"role": "assistant", "content": string(answer)},
-		}}})
-	}))
-	defer srv.Close()
-	doc := ingestion.Document{
-		Filename: "dated-in-description.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 dated in description"),
-		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: text}}},
-	}
-	svc, uid, acct, _ := newAtomicImportSvc(t)
-	extractor, err := aiNewExtractor(t, srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC()
-	job, _, err := svc.StartStatementExtraction(t.Context(), uid, acct, 0, doc, &now, "cfg", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CompleteExtraction(t.Context(), uid, job.ID, doc, extractor); err != nil {
-		t.Fatal(err)
-	}
-	view, err := svc.GetImportJob(t.Context(), uid, job.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if view.Summary == nil || view.Summary.State != service.ImportStateReady || view.Summary.Reason != "" {
-		t.Fatalf("summary = %+v, want ready", view.Summary)
-	}
-	if view.Preview == nil || len(view.Preview.Rows) != 3 {
-		t.Fatalf("rows = %+v, want 3", view.Preview)
-	}
-	for _, issue := range view.Statement.Issues {
-		if issue.Code != "statement_note" {
-			t.Errorf("unexpected notice: %s %s", issue.Code, issue.Message)
-		}
+	for _, tc := range []struct {
+		name, account, opening, closing string
+		lines                           []string
+		rows                            []any
+	}{
+		{"dates in continuation lines and descriptions", "checking", "100.00", "75.00", []string{
+			"03/01  Card purchase STORE A                     -12.00   88.00",
+			"       authorized on 02/27 ref 123",
+			"       02/27",
+			"       02/27 promotion note",
+			"       PURCHASE 02/27 STORE B                     -8.00   80.00",
+			"       Card purchase STORE C                      -5.00   75.00",
+		}, []any{
+			row("2026-03-01", "-12.00", "Card purchase STORE A"),
+			row("2026-03-01", "-8.00", "PURCHASE 02/27 STORE B"),
+			row("2026-03-01", "-5.00", "Card purchase STORE C"),
+		}},
+		{"check number before the date", "checking", "100.00", "30.00", []string{
+			"03/01  Coffee Shop      -10.00",
+			"Checks paid",
+			"1023   03/05   50.00",
+			"1024   03/09   10.00",
+		}, []any{
+			row("2026-03-01", "-10.00", "Coffee Shop"),
+			row("2026-03-05", "-50.00", "Check 1023"),
+			row("2026-03-09", "-10.00", "Check 1024"),
+		}},
+		{"date on a line of its own", "checking", "100.00", "70.00", []string{
+			"03/01  Coffee Shop      -10.00",
+			"03/05",
+			"Book Store              -15.00",
+			"Bakery                   -5.00",
+		}, []any{
+			row("2026-03-01", "-10.00", "Coffee Shop"),
+			row("2026-03-05", "-15.00", "Book Store"),
+			row("2026-03-05", "-5.00", "Bakery"),
+		}},
+		{"amount wrapped below the date", "checking", "100.00", "75.00", []string{
+			"03/01  Coffee Shop      -10.00",
+			"03/05  Book Store",
+			"       Main Street      -15.00",
+		}, []any{
+			row("2026-03-01", "-10.00", "Coffee Shop"),
+			row("2026-03-05", "-15.00", "Book Store Main Street"),
+		}},
+		{"card payment printed as negative", "credit_card", "1000.00", "512.00", []string{
+			"03/01  Payment - thank you     -500.00",
+			"03/02  Coffee Shop               12.00",
+		}, []any{
+			row("2026-03-01", "500.00", "Payment - thank you"),
+			row("2026-03-02", "-12.00", "Coffee Shop"),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			closing := tc.closing
+			if tc.account == "credit_card" {
+				closing = "-" + closing
+			}
+			answer, err := json.Marshal(map[string]any{
+				"statement": map[string]any{
+					"institution": "Example Bank", "account_type": tc.account, "currency": "USD",
+					"period_start": "2026-03-01", "period_end": "2026-03-31", "closing_date": "2026-03-31", "page_count": 1,
+				},
+				"pages":           []any{map[string]any{"page": 1, "kind": "transactions", "rows_count": len(tc.rows), "complete": true}},
+				"rows":            tc.rows,
+				"summary":         map[string]any{"opening": tc.opening, "closing": tc.closing},
+				"closing_balance": closing, "statement_date": "2026-03-31",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": string(answer)},
+				}}})
+			}))
+			defer srv.Close()
+			doc := ingestion.Document{
+				Filename: "layout.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 " + tc.name),
+				PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: strings.Join(tc.lines, "\n")}}},
+			}
+			svc, uid, acct, g := newCardImportSvc(t, tc.account)
+			// The owner has said what a card payment is, so no question is open.
+			transfer := categorySlugID(t, g, "transfer")
+			rule := model.CategorizationRule{UserID: uid, Pattern: "Payment - thank you", MatchType: "contains", CategoryID: &transfer, IsActive: true}
+			if err := g.Create(&rule).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { g.Unscoped().Delete(&model.CategorizationRule{}, rule.ID) })
+			extractor, err := aiNewExtractor(t, srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			job, _, err := svc.StartStatementExtraction(t.Context(), uid, acct, 0, doc, &now, "cfg", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.CompleteExtraction(t.Context(), uid, job.ID, doc, extractor); err != nil {
+				t.Fatal(err)
+			}
+			view, err := svc.GetImportJob(t.Context(), uid, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view.Summary == nil || view.Summary.State != service.ImportStateReady || view.Summary.Reason != "" {
+				t.Fatalf("summary = %+v, want ready; issues=%+v", view.Summary, view.Statement.Issues)
+			}
+			if view.Preview == nil || len(view.Preview.Rows) != len(tc.rows) {
+				t.Fatalf("preview = %+v, want %d rows", view.Preview, len(tc.rows))
+			}
+		})
 	}
 }

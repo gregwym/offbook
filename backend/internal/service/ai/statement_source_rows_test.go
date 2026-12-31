@@ -2,6 +2,7 @@ package ai
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -306,33 +307,65 @@ func TestReadStatement_DatesInContinuationAndDescriptionDoNotOverride(t *testing
 	}
 }
 
-// A row whose amount is printed in the opposite direction is still a source
-// mismatch, but a different notice that keeps needing a look even when the
-// totals fit (credit card and loan totals accept the opposite overall sign).
-func TestReadStatement_OppositeAmountDirectionKeepsItsOwnNotice(t *testing.T) {
-	doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
-		Number: 1, Text: "Opening balance 100.00\n03/01/2026 Coffee -4.50 95.50\nClosing balance 95.50",
-	}}}}
-	parsed := &documentExtraction{
-		Statement: documentStatement{AccountType: "credit_card", Currency: "USD", PeriodStart: "2026-03-01", PeriodEnd: "2026-03-31", ClosingDate: "2026-03-31", PageCount: 1},
-		Pages:     []documentPage{{Page: 1, Kind: "transactions", Rows: 1, Complete: true}},
-		Rows:      []extractedRow{{Date: "2026-03-01", Amount: "4.50", Description: "Coffee", Confidence: 1, Page: 1}},
-		Summary:   documentSummary{Opening: "100.00", Net: "-4.50", Closing: "95.50"},
+// A card prints a payment as negative, so its sign contradicts the money in
+// that was read. That is a misreading only when the rows say the debt went down
+// while the printed balance owed went up, or the reverse.
+func TestReadStatement_OppositeSignNeedsALookOnlyWhenTheDebtMovesBackwards(t *testing.T) {
+	const payment = "03/01/2026 Payment - thank you -500.00"
+	const purchase = "03/01/2026 Coffee -4.50"
+	for _, tc := range []struct {
+		name, account, line, description, amount, opening, closing string
+		want                                                       bool
+	}{
+		{"card payment", "credit_card", payment, "Payment - thank you", "500.00", "1000.00", "500.00", false},
+		{"card payment, debt as negative", "credit_card", payment, "Payment - thank you", "500.00", "-1000.00", "-500.00", false},
+		{"loan payment", "loan", "03/01/2026 Principal payment -500.00", "Principal payment", "500.00", "1000.00", "500.00", false},
+		{"card purchase read as money in", "credit_card", purchase, "Coffee", "4.50", "100.00", "104.50", true},
+		{"same, debt as negative", "credit_card", purchase, "Coffee", "4.50", "-100.00", "-104.50", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: tc.line}}}}
+			ext, err := buildExtraction(&documentExtraction{
+				Statement: documentStatement{AccountType: tc.account, Currency: "USD", PeriodStart: "2026-03-01", PeriodEnd: "2026-03-31", ClosingDate: "2026-03-31", PageCount: 1},
+				Pages:     []documentPage{{Page: 1, Kind: "transactions", Rows: 1, Complete: true}},
+				Rows:      []extractedRow{{Date: "2026-03-01", Amount: tc.amount, Description: tc.description, Confidence: 1, Page: 1}},
+				Summary:   documentSummary{Opening: tc.opening, Closing: tc.closing},
+			}, "pdf", doc, "native_pdf")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ingestion.RowsAddUp(ext) {
+				t.Fatalf("totals do not prove the row: %+v", sourceIssues(ext))
+			}
+			got := slices.ContainsFunc(sourceIssues(ext), func(i ingestion.StatementIssue) bool { return i.Code == "source_direction_mismatch" })
+			if got != tc.want {
+				t.Errorf("direction notice = %v, want %v; issues=%+v", got, tc.want, sourceIssues(ext))
+			}
+		})
 	}
-	ext, err := buildExtraction(parsed, "pdf", doc, "native_pdf")
+}
+
+// A day goes on over a page break: the first line of the next page prints no
+// date, and a like line of a later day on that page is not taken for it.
+func TestReadStatement_DayGoesOnOverPageBreak(t *testing.T) {
+	doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{
+		{Number: 1, Text: "Opening balance 100.00\n03/05/2026  Bakery  -8.00  92.00"},
+		{Number: 2, Text: "            Coffee Shop  -4.50  87.50\n03/07/2026  Coffee Shop  -4.50  83.00\nClosing balance 83.00"},
+	}}}
+	ext, err := buildExtraction(&documentExtraction{
+		Statement: documentStatement{AccountType: "checking", Currency: "USD", PeriodStart: "2026-03-01", PeriodEnd: "2026-03-31", ClosingDate: "2026-03-31", PageCount: 2},
+		Pages:     []documentPage{{Page: 1, Kind: "transactions", Rows: 1, Complete: true}, {Page: 2, Kind: "transactions", Rows: 2, Complete: true}},
+		Rows: []extractedRow{
+			{Date: "2026-03-05", Amount: "-8.00", Description: "Bakery", Confidence: 1, Page: 1},
+			{Date: "2026-03-05", Amount: "-4.50", Description: "Coffee Shop", Confidence: 1, Page: 2},
+			{Date: "2026-03-07", Amount: "-4.50", Description: "Coffee Shop", Confidence: 1, Page: 2},
+		},
+		Summary: documentSummary{Opening: "100.00", Closing: "83.00"},
+	}, "pdf", doc, "native_pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, issue := range sourceIssues(ext) {
-		if issue.Code == "source_direction_mismatch" {
-			found = true
-		}
-		if issue.Code == "source_mismatch" {
-			t.Errorf("direction mismatch was folded into the hidden source_mismatch: %+v", issue)
-		}
-	}
-	if !found {
-		t.Errorf("issues = %+v, want a source_direction_mismatch", sourceIssues(ext))
+	if issues := sourceIssues(ext); len(issues) != 0 {
+		t.Errorf("issues = %+v, want none", issues)
 	}
 }

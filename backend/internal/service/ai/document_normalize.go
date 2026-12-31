@@ -210,10 +210,29 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 
+	for _, b := range meta.Balances {
+		switch strings.ToLower(strings.TrimSpace(b.Kind)) {
+		case "opening":
+			if meta.Summary.Opening == "" {
+				meta.Summary.Opening = b.Amount
+			}
+		case "closing":
+			if meta.Summary.Closing == "" {
+				meta.Summary.Closing = b.Amount
+			}
+		}
+	}
+	ext.Statement = meta
+
 	// On pages with readable text, match each row's date, amount and
 	// description to its own source line. Occupancy prevents one line from being
 	// reused for several rows while still allowing genuinely repeated same-day
 	// same-amount lines.
+	oppositeCode := "source_mismatch"
+	if ingestion.RowsMoveDebtBackwards(ext) {
+		oppositeCode = "source_direction_mismatch"
+	}
+	var above []printedDate // a day can go on from one page to the next
 	for page := 1; page <= pageCount; page++ {
 		if doc.PDF == nil || page > len(doc.PDF.Pages) {
 			continue
@@ -222,14 +241,15 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		if strings.TrimSpace(pg.Text) == "" {
 			continue
 		}
-		lines := pageSourceLines(pg)
+		var lines []sourceLine
+		lines, above = analyzeSourceLines(pageSourceLines(pg), above)
 		occupied := make([]bool, len(lines))
 		for i := range ext.Rows {
 			r := &ext.Rows[i]
 			if r.Page != page || !r.Valid() || r.Report() || r.Symbol != "" {
 				continue
 			}
-			checkRowAgainstLines(r, printedAmounts(r, ext.Loan), lines, occupied, meta.AccountType, &notes)
+			checkRowAgainstLines(r, printedAmounts(r, ext.Loan), lines, occupied, oppositeCode, &notes)
 		}
 	}
 	meta.Issues = append(meta.Issues, notes.issues()...)
@@ -256,19 +276,6 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		}
 	}
 
-	for _, b := range meta.Balances {
-		switch strings.ToLower(strings.TrimSpace(b.Kind)) {
-		case "opening":
-			if meta.Summary.Opening == "" {
-				meta.Summary.Opening = b.Amount
-			}
-		case "closing":
-			if meta.Summary.Closing == "" {
-				meta.Summary.Closing = b.Amount
-			}
-		}
-	}
-	ext.Statement = meta
 	_, differences := ingestion.CheckTotals(ext)
 	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
@@ -717,70 +724,72 @@ func parsePrintedDate(line string, loc []int) (printedDate, bool) {
 	return d, true
 }
 
-// lineLeadingDates reads dates in the date column at the start of a line.
-// Dates later in a description or on a continuation line are text, not the
-// date that labels the line or the rows below it.
-func lineLeadingDates(line string) []printedDate {
-	var out []printedDate
+// lineDates reads the dates printed on a line, and how many of them stand in
+// the date column at its start.
+func lineDates(line string) (printed []printedDate, leading int) {
 	end := 0
 	for i, loc := range dateTokenRE.FindAllStringSubmatchIndex(line, -1) {
-		if strings.TrimSpace(line[end:loc[0]]) != "" {
-			break
-		}
-		if i == 0 && strings.TrimSpace(line[:loc[0]]) != "" {
-			break
-		}
 		d, ok := parsePrintedDate(line, loc)
 		if !ok {
-			break
+			continue
 		}
-		out = append(out, d)
-		end = loc[1]
+		if leading == i && strings.TrimSpace(line[end:loc[0]]) == "" {
+			leading++
+			end = loc[1]
+		}
+		printed = append(printed, d)
 	}
-	return out
+	return printed, leading
 }
 
-// sourceLine is one printed line and what it says on its own. An undated line
-// that prints its own amount is a transaction on the most recent printed date
-// above it; a line with no amount only continues the description above.
+// sourceLine is one printed line and what it says on its own. A line that
+// prints its own amount is a transaction; a line with no amount only continues
+// the description above.
 type sourceLine struct {
-	text         string
-	masked       string
-	amounts      []lineAmount
-	printedDates []printedDate
-	dates        []printedDate // printed on this line, or else inherited from above
-	ownAmount    bool
+	text      string
+	masked    string
+	amounts   []lineAmount
+	ownAmount bool
+	ownDate   bool          // prints a date itself
+	dates     []printedDate // every day the line may be about
+	// dateKnown means that dates holds the line's own date column, or the one
+	// above it with no other date printed in between. Only such a line can say
+	// that a row's date is wrong.
+	dateKnown bool
 }
 
-func analyzeSourceLines(lines []string) []sourceLine {
+// analyzeSourceLines reads the lines of one page. above holds the dates that
+// the page before may carry over, and the dates for the next page come back.
+func analyzeSourceLines(lines []string, above []printedDate) ([]sourceLine, []printedDate) {
 	out := make([]sourceLine, len(lines))
-	var last []printedDate
+	aboveKnown := false
 	for i, raw := range lines {
 		text := strings.TrimSpace(raw)
 		masked := maskDates(text)
-		tokens := extractLineAmounts(masked)
-		leading := lineLeadingDates(text)
-		own := len(leading) > 0 && len(tokens) > 0
-		for _, tok := range tokens {
-			if tok.money {
-				own = true
-			}
+		line := sourceLine{text: text, masked: masked, amounts: extractLineAmounts(masked)}
+		printed, leading := lineDates(text)
+		money := slices.ContainsFunc(line.amounts, func(a lineAmount) bool { return a.money })
+		line.ownAmount = money || leading > 0 && len(line.amounts) > 0
+		line.ownDate = len(printed) > 0
+		switch {
+		case !line.ownAmount:
+		case leading > 0:
+			line.dates, line.dateKnown = printed, true
+		default:
+			line.dates = slices.Concat(above, printed)
+			line.dateKnown = aboveKnown && len(printed) == 0
 		}
-		info := sourceLine{text: text, masked: masked, amounts: tokens, ownAmount: own}
-		if !own {
-			out[i] = info
-			continue
+		out[i] = line
+		switch {
+		case leading > 0 && money:
+			above, aboveKnown = printed[:leading], true
+		case len(printed) > 0:
+			// A date on a line of its own, in a wrapped description or after a
+			// check number: it may or may not be the day of the lines below.
+			above, aboveKnown = slices.Concat(above, printed), false
 		}
-		if len(leading) > 0 {
-			info.printedDates = leading
-			last = leading
-			info.dates = leading
-		} else {
-			info.dates = last
-		}
-		out[i] = info
 	}
-	return out
+	return out, above
 }
 
 func descriptionTokens(description string, memo []string) []string {
@@ -843,22 +852,14 @@ func amountAgainstRow(token lineAmount, amounts []decimal.Decimal) (strong, weak
 }
 
 type candidate struct {
-	index   int
-	end     int
-	score   int
-	weak    bool
-	context string
+	index int
+	end   int
+	score int
+	weak  bool
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lines []string, occupied []bool, accountType string, notes *rowNotes) {
-	infoLines := analyzeSourceLines(lines)
-	pageHasAnyDate := false
-	for _, info := range infoLines {
-		if len(info.printedDates) > 0 {
-			pageHasAnyDate = true
-			break
-		}
-	}
+func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, infoLines []sourceLine, occupied []bool, oppositeCode string, notes *rowNotes) {
+	pageHasAnyDate := slices.ContainsFunc(infoLines, func(l sourceLine) bool { return l.ownAmount && l.ownDate })
 	rowDays := []time.Time{r.Date}
 	if !r.PostedDate.IsZero() {
 		rowDays = append(rowDays, r.PostedDate)
@@ -876,7 +877,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 	}
 	candidateAt := func(index int, weak bool) candidate {
 		// Description may continue on following non-transactional lines until
-		// the next line that carries its own date or amount.
+		// the next line that carries its own amount.
 		ctxParts := []string{infoLines[index].text}
 		end := index
 		for j := index + 1; j < len(infoLines); j++ {
@@ -884,7 +885,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 			if occupied[j] || strings.TrimSpace(info.text) == "" {
 				break
 			}
-			if info.ownAmount || len(info.printedDates) > 0 {
+			if info.ownAmount {
 				break
 			}
 			ctxParts = append(ctxParts, info.text)
@@ -908,7 +909,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 		} else {
 			score = 1
 		}
-		return candidate{index: index, end: end, score: score, weak: weak, context: ctx}
+		return candidate{index: index, end: end, score: score, weak: weak}
 	}
 	anyAmountFound := false
 	anyOpposite := false
@@ -938,7 +939,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 		}
 		if dateMatches {
 			candidates = append(candidates, candidateAt(i, weak && !strong))
-		} else if info.ownAmount && len(info.dates) > 0 {
+		} else if info.ownAmount {
 			otherLines = append(otherLines, i)
 		}
 	}
@@ -963,7 +964,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 				tied = true
 			}
 		}
-		if bestIndex >= 0 && !tied {
+		if bestIndex >= 0 && !tied && infoLines[found[bestIndex].index].dateKnown {
 			best := found[bestIndex]
 			occupied[best.index] = true
 			for j := best.index + 1; j <= best.end && j < len(occupied); j++ {
@@ -1012,9 +1013,9 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 			}
 		}
 		if anyOpposite {
-			// Totals of a credit card or loan statement may be read in the
-			// opposite sign, so a proven total does not prove a row's direction.
-			notes.add(r, "source_direction_mismatch", "the amount direction does not match the statement line")
+			// A card prints a payment as negative, so an opposite sign alone does
+			// not mean that the row was read the wrong way round.
+			notes.add(r, oppositeCode, "the amount direction does not match the statement line")
 			return
 		}
 		if anyAmountFound {
@@ -1026,7 +1027,8 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 	}
 	best := candidates[0]
 	for _, c := range candidates[1:] {
-		if c.score > best.score || (c.score == best.score && best.weak && !c.weak) {
+		known, bestKnown := infoLines[c.index].dateKnown, infoLines[best.index].dateKnown
+		if c.score > best.score || c.score == best.score && (best.weak && !c.weak || best.weak == c.weak && known && !bestKnown) {
 			best = c
 		}
 	}
