@@ -220,3 +220,30 @@ func TestRecompute_CashLegBeatsFilledTotalCost(t *testing.T) {
 	}
 	expectCost(t, recompute(t, g, userID, accountID, asset, usd), "10", "1000")
 }
+
+func TestRecompute_SameDayBuyThenSellKeepsRowOrder(t *testing.T) {
+	t.Run("empty then buy and sell", func(t *testing.T) {
+		g := openTestDB(t)
+		userID, accountID, usd, asset := seedTradeAccount(t, g)
+		createPair(t, g, userID, accountID, asset, usd, "buy", decimal.NewFromInt(10), decimal.NewFromInt(100), day(2026, 1, 5))
+		createPair(t, g, userID, accountID, asset, usd, "sell", decimal.NewFromInt(5), decimal.NewFromInt(120), day(2026, 1, 5))
+		expectCost(t, recompute(t, g, userID, accountID, asset, usd), "5", "500")
+	})
+	t.Run("existing plus buy then sell", func(t *testing.T) {
+		g := openTestDB(t)
+		userID, accountID, usd, asset := seedTradeAccount(t, g)
+		createPair(t, g, userID, accountID, asset, usd, "buy", decimal.NewFromInt(10), decimal.NewFromInt(100), day(2026, 1, 2))
+		createPair(t, g, userID, accountID, asset, usd, "buy", decimal.NewFromInt(10), decimal.NewFromInt(200), day(2026, 1, 5))
+		createPair(t, g, userID, accountID, asset, usd, "sell", decimal.NewFromInt(10), decimal.NewFromInt(220), day(2026, 1, 5))
+		expectCost(t, recompute(t, g, userID, accountID, asset, usd), "10", "1500")
+	})
+	t.Run("split then sell", func(t *testing.T) {
+		g := openTestDB(t)
+		userID, accountID, usd, asset := seedTradeAccount(t, g)
+		createPair(t, g, userID, accountID, asset, usd, "buy", decimal.NewFromInt(100), decimal.NewFromInt(50), day(2026, 1, 2))
+		split := categoryID(t, g, model.StockSplitsCategorySlug)
+		seedFlow(t, g, userID, accountID, asset, day(2026, 4, 22), "300", &split)
+		createPair(t, g, userID, accountID, asset, usd, "sell", decimal.NewFromInt(100), decimal.NewFromInt(70), day(2026, 4, 22))
+		expectCost(t, recompute(t, g, userID, accountID, asset, usd), "300", "3750")
+	})
+}

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -67,27 +66,28 @@ func RebuildPositions(
 				Quantity:  rc.Quantity,
 			}
 			// A cost the bank reported for exactly these units is not replaced
-			// by the ledger's own figure; the rebuild only fills what is unknown.
-			bank, err := repository.ReportedCost(ctx, db, p.AccountID, p.AssetID, rc.Quantity)
+			// by the ledger's own figure; otherwise the rebuilt ledger figure
+			// replaces any older cached one, including with nothing.
+			bank, err := repository.ReportedCost(ctx, tx, p.AccountID, p.AssetID, rc.Quantity)
 			if err != nil {
 				return fmt.Errorf("rebuild positions: reported cost: %w", err)
-			}
-			var saved model.Position
-			savedErr := tx.WithContext(ctx).Where("user_id = ? AND account_id = ? AND asset_id = ? AND deleted_at IS NULL", userID, p.AccountID, p.AssetID).First(&saved).Error
-			if savedErr != nil && !errors.Is(savedErr, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("rebuild positions: read saved cost: %w", savedErr)
 			}
 			switch {
 			case bank != nil:
 				pos.CostBasis = bank
-			case saved.ID != 0 && saved.CostBasis != nil && saved.Quantity.Equal(rc.Quantity):
-				pos.CostBasis = saved.CostBasis
 			case rc.HasCostBasis:
 				cb := rc.CostBasis
 				pos.CostBasis = &cb
 			}
 			if err := posRepo.Upsert(ctx, pos); err != nil {
 				return fmt.Errorf("rebuild positions: upsert (acct=%d asset=%d): %w", p.AccountID, p.AssetID, err)
+			}
+			if pos.CostBasis == nil {
+				if err := tx.WithContext(ctx).Model(&model.Position{}).
+					Where("user_id = ? AND account_id = ? AND asset_id = ? AND deleted_at IS NULL", userID, p.AccountID, p.AssetID).
+					Update("cost_basis", nil).Error; err != nil {
+					return fmt.Errorf("rebuild positions: clear cost: %w", err)
+				}
 			}
 			res.Updated++
 		}

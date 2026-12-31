@@ -170,10 +170,13 @@ func (src Sources) positions(ctx context.Context, userID int64, in positionFilte
 			row.Value = &values[i].Value
 		}
 		if byID[p.AssetID].Kind != model.AssetKindFiat && p.AssetID != user.PrimaryCurrencyAssetID {
-			cost, err := service.PositionCost(ctx, repository.NewTransactionRepository(src.DB), repository.NewPriceRepository(src.DB),
-				userID, p.AccountID, p.AssetID, user.PrimaryCurrencyAssetID, p.CostBasis, p.UnitsDiffer)
-			if err != nil {
-				return Result{}, err
+			cost := p.CostBasis
+			if !p.Mapped {
+				cost, err = service.PositionCost(ctx, src.DB, repository.NewTransactionRepository(src.DB), repository.NewPriceRepository(src.DB),
+					userID, p.AccountID, p.AssetID, user.PrimaryCurrencyAssetID)
+				if err != nil {
+					return Result{}, err
+				}
 			}
 			row.CostBasis = cost
 		}

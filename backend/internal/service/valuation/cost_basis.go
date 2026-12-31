@@ -129,53 +129,40 @@ func Recompute(
 		}
 		i = j
 
-		// The day's new costed units receive their cost and can leave the same
-		// day. Outflows consume them first, whatever order the rows are in.
-		newQty, newCost := decimal.Zero, decimal.Zero
+		// The day's costed receipts can leave the same day whatever the row
+		// order: outflows consume those units before any older holding.
+		// Everything else stays in ledger order, so a buy or split affects
+		// only the sells that follow it.
+		newRemQty, newRemCost := decimal.Zero, decimal.Zero
 		for _, a := range actions {
 			if a.kind == actionNewLot {
-				newQty = newQty.Add(a.Amount)
-				newCost = newCost.Add(a.lotCost)
+				newRemQty = newRemQty.Add(a.Amount)
+				newRemCost = newRemCost.Add(a.lotCost)
 			}
 		}
-		newRemQty, newRemCost := newQty, newCost
-		for _, a := range actions {
-			if a.kind != actionOutflow {
-				continue
-			}
-			out := a.Amount.Abs()
-			if newRemQty.IsPositive() {
-				take := minDecimal(out, newRemQty)
-				removed := newRemCost.Mul(take).Div(newRemQty)
-				newRemCost = newRemCost.Sub(removed)
-				newRemQty = newRemQty.Sub(take)
-				out = out.Sub(take)
-			}
-			if out.IsPositive() {
-				if qty.IsPositive() && hasCB {
-					removed := cb.Div(qty).Mul(out)
-					cb = cb.Sub(removed)
-					if cb.IsNegative() {
-						cb = decimal.Zero
-					}
-				}
-				qty = qty.Sub(out)
-			}
-		}
-		if qty.IsZero() {
-			cb = decimal.Zero
-			if !newRemQty.IsPositive() {
-				hasCB, unknown = false, false
-			}
-		}
-		if newRemQty.IsPositive() {
-			qty = qty.Add(newRemQty)
-			cb = cb.Add(newRemCost)
-			hasCB = true
-		}
-
 		for _, a := range actions {
 			switch a.kind {
+			case actionOutflow:
+				out := a.Amount.Abs()
+				if newRemQty.IsPositive() {
+					take := minDecimal(out, newRemQty)
+					removed := newRemCost.Mul(take).Div(newRemQty)
+					newRemCost = newRemCost.Sub(removed)
+					newRemQty = newRemQty.Sub(take)
+					out = out.Sub(take)
+				}
+				if out.IsPositive() {
+					if qty.IsPositive() && hasCB {
+						removed := cb.Div(qty).Mul(out)
+						cb = cb.Sub(removed)
+						if cb.IsNegative() {
+							cb = decimal.Zero
+						}
+					}
+					qty = qty.Sub(out)
+				}
+			case actionNewLot:
+				// Counted in the day's receipt pool and joined below if left.
 			case actionBuy:
 				cb = cb.Add(a.cashCost)
 				qty = qty.Add(a.Amount)
@@ -197,6 +184,17 @@ func Recompute(
 				qty = qty.Add(a.Amount)
 				unknown = true
 			}
+		}
+		if qty.IsZero() {
+			cb = decimal.Zero
+			if !newRemQty.IsPositive() {
+				hasCB, unknown = false, false
+			}
+		}
+		if newRemQty.IsPositive() {
+			qty = qty.Add(newRemQty)
+			cb = cb.Add(newRemCost)
+			hasCB = true
 		}
 		if qty.IsZero() {
 			cb = decimal.Zero

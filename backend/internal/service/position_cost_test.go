@@ -2,10 +2,13 @@ package service_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -82,6 +85,22 @@ func TestRecords_TotalCostChangeAndUndo(t *testing.T) {
 	}
 }
 
+// seedBankCost records a bank-reported cost for the whole position in the
+// saved Plaid report, the only place the app treats as the bank's figure.
+func seedBankCost(t *testing.T, g *gorm.DB, userID, accountID, assetID int64, quantity, cost string) {
+	t.Helper()
+	item := model.PlaidItem{UserID: userID, PlaidItemID: "bankcost-" + time.Now().Format("150405.000000000"), AccessTokenEnc: []byte("fixture")}
+	if err := g.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&item) })
+	if err := g.Exec(`INSERT INTO plaid_holding_links (account_id, plaid_item_id, security_id, symbol, security_name, source_asset_id, ambiguous, as_of, present, quantity, parts)
+		VALUES (?, ?, 'bankcost', 'PBANKCOST', 'Bank cost', ?, false, ?, true, ?, ?)`,
+		accountID, item.ID, assetID, time.Now().UTC(), quantity, fmt.Sprintf(`[{"quantity":"%s","cost":"%s"}]`, quantity, cost)).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A purchase the bank reported a cost for keeps that cost when the ledger is
 // rebuilt with the new income and split rules.
 func TestRebuildPositions_KeepsBankReportedCost(t *testing.T) {
@@ -93,11 +112,7 @@ func TestRebuildPositions_KeepsBankReportedCost(t *testing.T) {
 	p.entry(broker, p.usd, on(1, 1), "10000", model.KindOpeningBalance)
 	p.trade(broker, on(1, 2), stock, "6", p.usd, "600")
 	p.settle()
-	// The bank reported a different cost for the same six units.
-	bank := decimal.NewFromInt(630)
-	if err := g.Exec("UPDATE positions SET cost_basis = ? WHERE account_id = ? AND asset_id = ?", bank, broker, stock).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedBankCost(t, g, p.user, broker, stock, "6", "630")
 	if _, err := service.RebuildPositions(t.Context(), g, repository.NewPriceRepository(g), repository.NewUserRepository(g), p.user); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
@@ -113,5 +128,102 @@ func TestRebuildPositions_KeepsBankReportedCost(t *testing.T) {
 	}
 	if resp.HoldingsGain == nil || !resp.HoldingsGain.Cost.Equal(decimal.NewFromInt(630)) {
 		t.Fatalf("account holdings gain = %+v, want cost 630", resp.HoldingsGain)
+	}
+}
+
+// A close that arrives the day after the entry updates the cost shown by the
+// portfolio, the account page and a rebuild, even though the ledger had saved
+// an earlier guess from the previous close.
+func TestPositionCost_CloseAddedLaterUpdatesReadsAndRebuild(t *testing.T) {
+	p := newPortfolio(t)
+	g := p.g
+	stock := stockAsset(t, g, "PCLOSELATE")
+	p.prices(stock, on(3, 12), "40", on(5, 1), "50")
+	broker := p.account("Broker", "investment")
+	p.entry(broker, p.usd, on(1, 1), "10000", model.KindOpeningBalance)
+	p.entry(broker, stock, on(3, 16), "8", model.RewardsCategorySlug)
+	p.settle()
+	if _, err := service.RefreshCost(t.Context(), g, p.user, broker, stock); err != nil {
+		t.Fatalf("refresh cost: %v", err)
+	}
+	stored := func() string {
+		t.Helper()
+		var cost decimal.NullDecimal
+		if err := g.Raw("SELECT cost_basis FROM positions WHERE account_id = ? AND asset_id = ?", broker, stock).Row().Scan(&cost); err != nil {
+			t.Fatal(err)
+		}
+		if !cost.Valid {
+			return "unknown"
+		}
+		return cost.Decimal.String()
+	}
+	wantText := func(what, got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s = %s, want %s", what, got, want)
+		}
+	}
+	wantText("stored before the close arrives", stored(), "320")
+	want(t, "portfolio before the close arrives", *holdingOf(t, p.read(service.PortfolioQuery{Span: year()}), stock).Cost, "320")
+
+	// The entry day's close is stored on the next day.
+	p.prices(stock, on(3, 16), "50")
+	want(t, "portfolio after the close arrives", *holdingOf(t, p.read(service.PortfolioQuery{Span: year()}), stock).Cost, "400")
+	accounts := service.NewAccountService(g, repository.NewAccountRepository(g), repository.NewAssetRepository(g), repository.NewCurrentPositionRepository(g)).
+		WithValuation(valuation.NewService(repository.NewCurrentPositionRepository(g), repository.NewPriceRepository(g), repository.NewAssetRepository(g), repository.NewAccountRepository(g)))
+	resp, err := accounts.GetResponse(t.Context(), p.user, broker)
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if resp.HoldingsGain == nil || !resp.HoldingsGain.Cost.Equal(decimal.NewFromInt(400)) {
+		t.Fatalf("account holdings gain = %+v, want cost 400", resp.HoldingsGain)
+	}
+	if _, err := service.RebuildPositions(t.Context(), g, repository.NewPriceRepository(g), repository.NewUserRepository(g), p.user); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	wantText("stored after rebuild", stored(), "400")
+}
+
+// Recategorizing a single-sided inflow through bulk edit updates the cost
+// shown, and moves the saved basis with it.
+func TestBulkEdit_RecategorizeInflowUpdatesCost(t *testing.T) {
+	p := newPortfolio(t)
+	g := p.g
+	stock := stockAsset(t, g, "PBULKCOST")
+	p.prices(stock, on(3, 16), "20", on(5, 1), "20")
+	broker := p.account("Broker", "investment")
+	p.entry(broker, p.usd, on(1, 1), "10000", model.KindOpeningBalance)
+	transfer := p.entry(broker, stock, on(3, 16), "8", model.TransferCategorySlug)
+	p.settle()
+	if _, err := service.RefreshCost(t.Context(), g, p.user, broker, stock); err != nil {
+		t.Fatalf("refresh cost: %v", err)
+	}
+	txSvc := service.NewTransactionService(
+		repository.NewTransactionRepository(g),
+		repository.NewAccountRepository(g),
+		repository.NewCategoryRepository(g),
+	).WithStatementPositions(g, repository.NewAssetRepository(g))
+	rewards := categorySlugID(t, g, model.RewardsCategorySlug)
+	if _, err := txSvc.BulkEdit(t.Context(), p.user, []int64{transfer.ID}, service.BulkEditInput{CategoryID: &rewards}); err != nil {
+		t.Fatalf("bulk edit to rewards: %v", err)
+	}
+	h := holdingOf(t, p.read(service.PortfolioQuery{Span: year()}), stock)
+	if h.Cost == nil || !h.Cost.Equal(decimal.NewFromInt(160)) {
+		t.Fatalf("cost after rewards = %v, want 160", h.Cost)
+	}
+	transferID := categorySlugID(t, g, model.TransferCategorySlug)
+	if _, err := txSvc.BulkEdit(t.Context(), p.user, []int64{transfer.ID}, service.BulkEditInput{CategoryID: &transferID}); err != nil {
+		t.Fatalf("bulk edit back to transfer: %v", err)
+	}
+	h = holdingOf(t, p.read(service.PortfolioQuery{Span: year()}), stock)
+	if h.Cost != nil {
+		t.Fatalf("cost after transfer = %v, want unknown", *h.Cost)
+	}
+	var saved decimal.NullDecimal
+	if err := g.Raw("SELECT cost_basis FROM positions WHERE account_id = ? AND asset_id = ?", broker, stock).Row().Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Valid {
+		t.Fatalf("saved cost after transfer = %s, want cleared", saved.Decimal)
 	}
 }

@@ -555,19 +555,6 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 	return nil
 }
 
-// tradedCost is what the entries say the units in the ledger cost, or nil when
-// they don't say it for every unit.
-func tradedCost(ctx context.Context, entries repository.TransactionRepository, prices repository.PriceRepository, userID, accountID, assetID, primaryAssetID int64) (*decimal.Decimal, error) {
-	result, err := valuation.Recompute(ctx, entries, prices, userID, accountID, assetID, primaryAssetID)
-	if err != nil {
-		return nil, fmt.Errorf("cost of asset %d: %w", assetID, err)
-	}
-	if !result.HasCostBasis {
-		return nil, nil
-	}
-	return &result.CostBasis, nil
-}
-
 func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r *AccountResponse) error {
 	if s.valuationSvc == nil {
 		r.UnpricedAssets = []UnpricedAsset{}
@@ -656,8 +643,8 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			}
 			cost := p.CostBasis
 			partialVesting := p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())
-			if cost == nil || p.UnitsDiffer {
-				if cost, err = PositionCost(ctx, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary, p.CostBasis, p.UnitsDiffer); err != nil {
+			if !p.Mapped {
+				if cost, err = PositionCost(ctx, s.db, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary); err != nil {
 					return err
 				}
 			}

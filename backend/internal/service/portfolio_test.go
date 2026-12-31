@@ -362,9 +362,11 @@ func TestPortfolio_CommonPeriodAndUnexplained(t *testing.T) {
 	p.entry(young, fund, on(4, 1), "2", model.KindTradeLeg) // The other side is missing.
 	p.entry(young, fund, on(4, 20), "3", model.KindOpeningBalance)
 	p.settle()
-	if err := p.g.Exec("UPDATE positions SET quantity = quantity + 1, cost_basis = 90 WHERE account_id = ? AND asset_id = ?", old, fund).Error; err != nil {
+	if err := p.g.Exec("UPDATE positions SET quantity = quantity + 1 WHERE account_id = ? AND asset_id = ?", old, fund).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The bank reported a cost for the ten units the ledger explains.
+	seedBankCost(t, p.g, p.user, old, fund, "10", "90")
 
 	r := p.read(service.PortfolioQuery{Span: year()})
 	if r.From != "2026-04-01" || !slices.Equal(r.LimitedBy, []int64{young}) {

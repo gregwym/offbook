@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -533,13 +534,36 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 	}
 
 	// A gain needs the cost of every unit, so it goes when units come without one.
+	// The cost is the bank's saved report covering exactly the ledger's units.
+	item := model.PlaidItem{UserID: userID, PlaidItemID: "unpriced-" + tcSuffix(11), AccessTokenEnc: []byte("fixture")}
+	if err := g.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	ledger := &model.Transaction{UserID: userID, AccountID: acct.ID, AssetID: asset.ID, Amount: decimal.NewFromInt(2),
+		TransactionDate: time.Now().UTC(), Kind: model.KindFlow, Source: "manual"}
+	if err := g.Create(ledger).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, step := range []struct{ quantity, cost, wantCost, wantGain string }{
 		{"2", "", "", ""},
 		{"2", "60", "60", "40.5"},
-		{"2", "", "60", "40.5"},
+		{"2", "", "", ""},
 		{"3", "", "", ""},
 		{"4", "250", "250", "-49"},
 	} {
+		if err := g.Model(ledger).Update("amount", decimal.RequireFromString(step.quantity)).Error; err != nil {
+			t.Fatal(err)
+		}
+		parts := fmt.Sprintf(`[{"quantity":"%s"}]`, step.quantity)
+		if step.cost != "" {
+			parts = fmt.Sprintf(`[{"quantity":"%s","cost":"%s"}]`, step.quantity, step.cost)
+		}
+		if err := g.Exec(`INSERT INTO plaid_holding_links (account_id, plaid_item_id, security_id, symbol, security_name, source_asset_id, ambiguous, as_of, present, quantity, parts)
+			VALUES (?, ?, 'unpriced', ?, ?, ?, false, now(), true, ?, ?)
+			ON CONFLICT (account_id, security_id) DO UPDATE SET quantity = EXCLUDED.quantity, parts = EXCLUDED.parts, present = true`,
+			acct.ID, item.ID, symbol, symbol, asset.ID, step.quantity, parts).Error; err != nil {
+			t.Fatal(err)
+		}
 		position := &model.Position{UserID: userID, AccountID: acct.ID, AssetID: asset.ID, Quantity: decimal.RequireFromString(step.quantity)}
 		if step.cost != "" {
 			cost := decimal.RequireFromString(step.cost)

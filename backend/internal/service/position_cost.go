@@ -12,22 +12,36 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
-// PositionCost is the cost shown for a current holding. A stored cost whose
-// units are the ledger's (the bank reported it, or no recompute was needed)
-// wins; otherwise the ledger's own answer is used. Every surface — Investments,
-// the account page, MCP positions and the after-tax view — calls this.
+// PositionCost is the cost shown for a current holding. The bank's saved
+// report wins when it covers exactly the ledger's units; otherwise the ledger
+// is walked now from the transactions and the prices on hand. A cost cached on
+// positions is never trusted here, so a price that arrives later or an edit
+// that changes the history shows up without a write to the position. Every
+// surface — Investments, the account page, MCP positions and the after-tax
+// view — calls this.
 func PositionCost(
 	ctx context.Context,
+	db *gorm.DB,
 	entries repository.TransactionRepository,
 	prices repository.PriceRepository,
 	userID, accountID, assetID, primaryAssetID int64,
-	stored *decimal.Decimal,
-	unitsDiffer bool,
 ) (*decimal.Decimal, error) {
-	if stored != nil && !unitsDiffer {
-		return stored, nil
+	result, err := valuation.Recompute(ctx, entries, prices, userID, accountID, assetID, primaryAssetID)
+	if err != nil {
+		return nil, fmt.Errorf("cost of asset %d: %w", assetID, err)
 	}
-	return tradedCost(ctx, entries, prices, userID, accountID, assetID, primaryAssetID)
+	bank, err := repository.ReportedCost(ctx, db, accountID, assetID, result.Quantity)
+	if err != nil {
+		return nil, fmt.Errorf("cost of asset %d: reported cost: %w", assetID, err)
+	}
+	if bank != nil {
+		return bank, nil
+	}
+	if !result.HasCostBasis {
+		return nil, nil
+	}
+	cb := result.CostBasis
+	return &cb, nil
 }
 
 // RefreshCost recomputes the ledger's cost for one (account, asset) pair and

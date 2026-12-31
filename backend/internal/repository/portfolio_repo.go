@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -148,3 +149,7 @@ func (r *DashboardRepository) Assets(ctx context.Context, ids []int64) (map[int6
 func (r *DashboardRepository) CostSources() (TransactionRepository, PriceRepository) {
 	return NewTransactionRepository(r.db), NewPriceRepository(r.db)
 }
+
+// DB returns the database handle so callers can read saved reports beside
+// the cost sources.
+func (r *DashboardRepository) DB() *gorm.DB { return r.db }

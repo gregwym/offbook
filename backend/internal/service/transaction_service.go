@@ -655,13 +655,38 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 			return nil, err
 		}
 	}
-	res, err := s.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
-		CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden,
+	var out *BulkEditResult
+	err := s.inTx(ctx, func(ts *TransactionService) error {
+		res, err := ts.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
+			CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden,
+		})
+		if err != nil {
+			return fmt.Errorf("bulk edit: %w", err)
+		}
+		if ts.db != nil && (in.CategoryID != nil || in.ClearCategory) {
+			var pairs []struct {
+				AccountID int64
+				AssetID   int64
+			}
+			if err := ts.db.WithContext(ctx).Model(&model.Transaction{}).
+				Select("DISTINCT account_id, asset_id").
+				Where("user_id = ? AND id IN ?", userID, ids).
+				Scan(&pairs).Error; err != nil {
+				return fmt.Errorf("bulk edit: affected positions: %w", err)
+			}
+			for _, p := range pairs {
+				if err := ts.refreshPosition(ctx, userID, p.AccountID, p.AssetID); err != nil {
+					return err
+				}
+			}
+		}
+		out = new(BulkEditResult(res))
+		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("bulk edit: %w", err)
+		return nil, err
 	}
-	return new(BulkEditResult(res)), nil
+	return out, nil
 }
 
 // SoftDelete removes an entry. The two sides of a trade go together.
