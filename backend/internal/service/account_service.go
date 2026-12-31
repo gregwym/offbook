@@ -664,12 +664,11 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 					detail.Price, detail.PriceAsOf = &market.Value, market.AsOf
 				}
 			}
-			partialVesting := p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())
 			cost, err := PositionCost(ctx, s.db, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), p, primary)
 			if err != nil {
 				return err
 			}
-			if cost != nil && primary == r.PrimaryQuoteAssetID && !partialVesting {
+			if cost != nil && primary == r.PrimaryQuoteAssetID {
 				gain := priced.Value.Sub(*cost)
 				detail.Cost, detail.Gain = cost, &gain
 			}
@@ -677,6 +676,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		switch {
 		case detail.AllocationKind == model.AssetKindFiat:
 			detail.Cost, detail.Gain = nil, nil
+		case ownsNone(p):
 		case detail.Gain == nil:
 			total.Unknown++
 		default:

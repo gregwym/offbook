@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import * as fx from '../test/fixtures'
@@ -208,8 +208,12 @@ describe('InsightsPage net-worth change', () => {
     ['zero opening loss', '0', '-500', '−$500.00', null],
     ['gain', '1000', '1100', '+$100.00', '+10.0%'],
     ['loss', '1000', '900', '−$100.00', '−10.0%'],
-    ['negative opening gain', '-1000', '-500', '+$500.00', '−50.0%'],
-    ['negative opening loss', '-1000', '-1500', '−$500.00', '+50.0%'],
+    ['negative opening gain', '-1000', '-500', '+$500.00', '+50.0%'],
+    ['negative opening loss', '-1000', '-1500', '−$500.00', '−50.0%'],
+    ['negative opening larger loss', '-100', '-220', '−$120.00', '−120.0%'],
+    ['negative opening smaller loss', '-100', '-40', '+$60.00', '+60.0%'],
+    ['negative opening turns positive', '-100', '50', '+$150.00', '+150.0%'],
+    ['positive opening turns negative', '100', '-20', '−$120.00', '−120.0%'],
   ])('%s keeps each true sign and hides the percentage only from a zero opening', async (_, from, to, change, pct) => {
     const kinds = (value: string) => [{ kind: 'fiat', value, complete: true }]
     server.use(
@@ -225,6 +229,35 @@ describe('InsightsPage net-worth change', () => {
     if (pct) expect(net).toHaveTextContent(pct)
     else expect(net).not.toHaveTextContent('%')
     expect(net).not.toHaveTextContent(/History is incomplete/)
+  })
+
+  it('points the percentage arrow and colour the same way as the amount when the opening is negative', async () => {
+    const kinds = (value: string) => [{ kind: 'fiat', value, complete: true }]
+    const show = async (from: string, to: string) => {
+      server.use(
+        read('net-worth', () => [
+          { date: '2026-08-31', total: from, complete: true, by_kind: kinds(from) },
+          { date: '2026-09-30', total: to, complete: true, by_kind: kinds(to) },
+        ]),
+      )
+      renderPage(<InsightsPage />, '/?period=last-month')
+      return card('Net worth')
+    }
+    const loss = await show('-100', '-220')
+    expect(await within(loss).findByText('−120.0%')).toBeInTheDocument()
+    expect(loss.querySelector('.badge-loss')).toHaveTextContent('−120.0%')
+    expect(loss.querySelector('.badge-loss svg')).toHaveClass('lucide-trending-down')
+    expect(loss.querySelector('.badge-gain')).not.toBeInTheDocument()
+    cleanup()
+
+    const gain = await show('-100', '-40')
+    expect(await within(gain).findByText('+60.0%')).toBeInTheDocument()
+    expect(gain.querySelector('.badge-gain')).toHaveTextContent('+60.0%')
+    expect(gain.querySelector('.badge-gain svg')).toHaveClass('lucide-trending-up')
+    expect(gain.querySelector('.badge-loss')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Net worth details' }))
+    const details = await screen.findByRole('dialog')
+    expect(details.querySelector('.badge-gain')).toHaveTextContent('+60.0%')
   })
 
   it('keeps hiding the change when an endpoint is partial, but still flags incomplete history', async () => {
