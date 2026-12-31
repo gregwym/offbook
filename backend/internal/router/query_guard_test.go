@@ -1,10 +1,13 @@
 package router_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -67,13 +71,82 @@ func guardExtra(t *testing.T, s *shelf, kind guardKind, n int) {
 // the categories, rates and assets they seeded.
 func newGuardShelf(t *testing.T, rec *testutil.SQLRecorder) *shelf {
 	t.Helper()
-	s := newShelf(t, rec)
+	// A configured Plaid service keeps the local relink and connection reads
+	// working; nothing here calls Plaid over the network.
+	s := newShelfWithConfig(t, config.Config{
+		SessionSecret: "hidden-account-test", FrontendURL: "http://localhost",
+		PlaidClientID: "guard-client", PlaidSecret: "guard-secret",
+		PlaidEnv: "http://127.0.0.1:1", PlaidTokenKey: make([]byte, 32),
+	}, rec)
 	t.Cleanup(func() {
 		for _, name := range []string{"animals", "pets"} {
 			if id, ok := s.ids[name].(int64); ok {
 				s.db.Unscoped().Where("id = ?", id).Delete(&model.Category{})
 			}
 		}
+	})
+
+	// A local provider lets GET /ai/connections/:id/models succeed without
+	// reaching the network.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"guard-model"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	created := s.do(s.owner, "POST", "/ai/connections", fmt.Sprintf(
+		`{"name":"Guard provider","protocol":"openai","endpoint":%q,"api_key":"guard-key"}`, upstream.URL+"/v1"))
+	if created.Code != http.StatusCreated {
+		s.Fatalf("create guard AI connection: %d %s", created.Code, created.Body)
+	}
+	var aiConn struct {
+		Data struct {
+			ID int64 `json:"id"`
+		} `json:"data"`
+	}
+	s.ok(json.Unmarshal(created.Body.Bytes(), &aiConn))
+	s.ids["aiconn"] = aiConn.Data.ID
+	t.Cleanup(func() { s.db.Unscoped().Where("id = ?", aiConn.Data.ID).Delete(&model.AIConnection{}) })
+
+	// Bank state for /plaid/items, its errors and relink review, and the
+	// sync.* views.
+	var item model.PlaidItem
+	s.ok(s.db.Where("user_id = ? AND plaid_item_id = ?", s.owner.ID, s.ids["connection"]).First(&item).Error)
+	syncErr := put(s, "", model.PlaidSyncError{
+		UserID: s.owner.ID, PlaidItemID: item.ID, RawPayload: json.RawMessage(`{}`),
+		ErrorCode: model.PlaidSyncErrorCodeValidation, ErrorMessage: "guard sample", OccurredAt: time.Now().UTC(),
+	})
+	t.Cleanup(func() { s.db.Unscoped().Where("id = ?", syncErr.ID).Delete(&model.PlaidSyncError{}) })
+	externalID := fmt.Sprintf("guard-unresolved-%d", s.owner.ID)
+	s.ok(s.db.Exec(`INSERT INTO plaid_account_links
+		(user_id, plaid_item_id, external_id, institution, name, account_type, currency)
+		VALUES (?, ?, ?, 'sample', 'Old checking', 'checking', 'USD')`,
+		s.owner.ID, item.ID, externalID).Error)
+	t.Cleanup(func() {
+		s.db.Unscoped().Exec(`DELETE FROM plaid_account_links WHERE user_id = ? AND external_id = ?`, s.owner.ID, externalID)
+	})
+
+	// A household budget and goal, so the household pass of budgets.limits and
+	// savings_goals.contributions is a real request too.
+	var householdBudget model.Budget
+	s.ok(s.db.Where("household_id = ?", s.id("home")).First(&householdBudget).Error)
+	s.ids["householdbudget"] = householdBudget.ID
+	householdGoal := put(s, "householdgoal", model.SavingsGoal{HouseholdID: new(s.id("home")), Name: "Household trip", TargetAmount: decimal.NewFromInt(1200)})
+	t.Cleanup(func() { s.db.Unscoped().Where("id = ?", householdGoal.ID).Delete(&model.SavingsGoal{}) })
+
+	// A loan account, so both loan reads succeed on a real book.
+	loan := s.account("loan", "Mortgage", "loan", false)
+	s.open(loan, "-100000", 12)
+
+	// A change receipt with one changed transaction, for MCP records, receipt
+	// and receipts and GET /changes/runs.
+	receipt := put(s, "receipt", model.ChangeReceipt{
+		UserID: s.owner.ID, Origin: model.OriginBulkEdit,
+		OperationHash: bytes.Repeat([]byte{3}, 32), RequestDigest: bytes.Repeat([]byte{4}, 32),
+	})
+	s.ok(s.db.Exec(`INSERT INTO record_changes (receipt_id, table_name, row_id, owner_id, after)
+		VALUES (?, 'transactions', ?, ?, '{"id":0}'::jsonb)`, receipt.ID, s.id("pay"), s.owner.ID).Error)
+	t.Cleanup(func() {
+		s.db.Exec(`DELETE FROM record_changes WHERE receipt_id = ?`, receipt.ID)
+		s.db.Unscoped().Where("id = ?", receipt.ID).Delete(&model.ChangeReceipt{})
 	})
 	return s
 }
@@ -181,22 +254,110 @@ type guardSample struct {
 	verb string // REST method
 }
 
+// guardMoreSamples gives the reads whose hidden-account rule is "except" a
+// successful request for the guard. They live here instead of in restReads /
+// mcpReads so the hidden-account tests keep only their own samples.
+var guardMoreSamples = map[string][]string{
+	"GET /plaid/items":                     {"/plaid/items"},
+	"GET /plaid/items/:item_id/errors":     {"/plaid/items/{connection}/errors"},
+	"GET /plaid/items/:item_id/relink":     {"/plaid/items/{connection}/relink"},
+	"GET /categories/:id/usage":            {"/categories/{food}/usage"},
+	"GET /changes/runs":                    {"/changes/runs"},
+	"GET /ai/connections/:id/models":       {"/ai/connections/{aiconn}/models"},
+	"GET /health":                          {"/health"},
+	"GET /me/mcp-keys":                     {"/me/mcp-keys"},
+	"GET /accounts/:id/loan":               {"/accounts/{loan}/loan"},
+	"GET /savings-goals/:id/contributions": {"/savings-goals/{householdgoal}/contributions"},
+
+	"MCP loan":                        {`{"account_id":{loan}}`},
+	"MCP budgets.limits":              {`{"budget_id":{householdbudget}}`},
+	"MCP savings_goals.contributions": {`{"goal_id":{householdgoal}}`},
+	"MCP sync.connections":            {`{}`},
+	"MCP sync.errors":                 {`{"item_id":"{connection}"}`},
+	"MCP sync.account_links":          {`{"item_id":"{connection}"}`},
+	"MCP category_usage":              {`{"category_id":{food}}`},
+	"MCP records":                     {`{}`},
+	"MCP record":                      {`{"table":"transactions","id":{pay}}`},
+	"MCP receipts":                    {`{}`},
+	"MCP receipt":                     {`{"receipt_id":{receipt}}`},
+}
+
+// guardNoSample names a registered read that cannot have a successful request
+// sample, with the reason. GET /mcp is the transport endpoint itself: the
+// server is stateless, so its GET returns 405 by protocol; the actual MCP
+// reads are the views in mcpReads, each covered by its own sample.
+var guardNoSample = map[string]string{
+	"GET /mcp":         "stateless MCP endpoint: GET returns 405 by protocol; its reads are the mcpReads views",
+	"MCP bank.current": "reads the live Plaid API; the guard shelf has no Plaid client, so it cannot succeed locally (covered with a fake Plaid client in mcptools/bank_test.go)",
+}
+
 func guardSamples() []guardSample {
 	var out []guardSample
 	for _, kind := range slices.Sorted(maps.Keys(restReads)) {
 		r := restReads[kind]
 		verb, path, _ := strings.Cut(kind, " ")
-		for _, ask := range slices.Concat(r.asks, r.fixed, r.names) {
+		for _, ask := range slices.Concat(r.asks, r.fixed, guardMoreSamples[kind]) {
 			out = append(out, guardSample{read: kind, ask: ask, rest: true, verb: verb, name: path})
 		}
 	}
 	for _, view := range slices.Sorted(maps.Keys(mcpReads)) {
 		r := mcpReads[view]
-		for _, ask := range slices.Concat(r.asks, r.fixed, r.names) {
+		for _, ask := range slices.Concat(r.asks, r.fixed, guardMoreSamples["MCP "+view]) {
 			out = append(out, guardSample{read: "MCP " + view, ask: ask, name: view})
 		}
 	}
 	return out
+}
+
+// mcpSharedViews returns the MCP views whose input accepts shared, read from
+// the server's own view list. Only those can run a household pass.
+func (s *shelf) mcpSharedViews() map[string]bool {
+	s.Helper()
+	text, isErr := s.view(s.owner, "", "")
+	if isErr {
+		s.Fatalf("list MCP views: %s", text)
+	}
+	var list struct {
+		Data []struct {
+			View  string            `json:"view"`
+			Input map[string]string `json:"input"`
+		} `json:"data"`
+	}
+	s.ok(json.Unmarshal([]byte(text), &list))
+	out := map[string]bool{}
+	for _, v := range list.Data {
+		if _, ok := v.Input["shared"]; ok {
+			out[v.View] = true
+		}
+	}
+	return out
+}
+
+// guardScopeOverrides narrows a sample that only works in one book: a
+// household report rejects group_by=merchant or the full transaction list, and
+// the personal goal/budget sample is not visible in the household book (or the
+// other way around).
+var guardScopeOverrides = map[string][]bool{
+	"GET /reports/summary\x00/reports/summary{year}&group_by=merchant":                     {false},
+	"GET /reports/transactions\x00/reports/transactions{year}&direction=spending":          {false},
+	"GET /savings-goals/:id/contributions\x00/savings-goals/{goal}/contributions":          {false},
+	"GET /savings-goals/:id/contributions\x00/savings-goals/{householdgoal}/contributions": {true},
+	"MCP budgets.limits\x00{\"budget_id\":{budget}}":                                       {false},
+	"MCP budgets.limits\x00{\"budget_id\":{householdbudget}}":                              {true},
+	"MCP savings_goals.contributions\x00{\"goal_id\":{goal}}":                              {false},
+	"MCP savings_goals.contributions\x00{\"goal_id\":{householdgoal}}":                     {true},
+}
+
+// guardScopes is personal for every sample, and household for REST requests
+// and for MCP views that accept shared, unless the sample names one book.
+func guardScopes(sample guardSample, sharedMCP map[string]bool) []bool {
+	if scopes, ok := guardScopeOverrides[sample.read+"\x00"+sample.ask]; ok {
+		return scopes
+	}
+	if sample.rest || sharedMCP[sample.name] {
+		return []bool{false, true}
+	}
+	return []bool{false}
 }
 
 // guardFill puts placeholders into a request for the counting shelf. Hidden
@@ -217,8 +378,9 @@ func (s *shelf) guardFill(ask string) string {
 }
 
 // runGuardSample issues the request as the owner in the personal book, or in
-// the household book when household is true.
-func (s *shelf) runGuardSample(sample guardSample, household bool) {
+// the household book when household is true. It fails when the request itself
+// fails, so a rejected sample cannot quietly pass with no SQL.
+func (s *shelf) runGuardSample(sample guardSample, household bool) error {
 	s.Helper()
 	ask := s.guardFill(sample.ask)
 	if sample.rest {
@@ -230,8 +392,15 @@ func (s *shelf) runGuardSample(sample guardSample, household bool) {
 			}
 			path += sep + "scope=household"
 		}
-		s.do(s.owner, sample.verb, path, body)
-		return
+		res := s.do(s.owner, sample.verb, path, body)
+		if res.Code < 200 || res.Code >= 300 {
+			body := strings.TrimSpace(res.Body.String())
+			if len(body) > 200 {
+				body = body[:200]
+			}
+			return fmt.Errorf("HTTP %d: %s", res.Code, body)
+		}
+		return nil
 	}
 	input := ask
 	if household {
@@ -242,7 +411,14 @@ func (s *shelf) runGuardSample(sample guardSample, household bool) {
 		s.ok(err)
 		input = string(raw)
 	}
-	s.view(s.owner, sample.name, input)
+	text, isErr := s.view(s.owner, sample.name, input)
+	if isErr {
+		if len(text) > 200 {
+			text = text[:200]
+		}
+		return fmt.Errorf("MCP error: %s", text)
+	}
+	return nil
 }
 
 func scopeName(household bool) string {
@@ -297,10 +473,50 @@ var (
 	numberLiteral      = regexp.MustCompile(`\b\d+(?:\.\d+)?\b`)
 )
 
+func TestQueryGuard_EveryReadHasASample(t *testing.T) {
+	seen := map[string]int{}
+	for _, sample := range guardSamples() {
+		seen[sample.read]++
+	}
+	for _, kind := range slices.Sorted(maps.Keys(restReads)) {
+		checkGuardSample(t, kind, seen, guardNoSample)
+	}
+	for _, view := range slices.Sorted(maps.Keys(mcpReads)) {
+		checkGuardSample(t, "MCP "+view, seen, guardNoSample)
+	}
+	for read, reason := range guardNoSample {
+		if _, ok := seen[read]; ok {
+			t.Errorf("%s has samples, so remove it from guardNoSample", read)
+		}
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("%s is in guardNoSample without a reason", read)
+		}
+		if strings.HasPrefix(read, "MCP ") {
+			if _, ok := mcpReads[strings.TrimPrefix(read, "MCP ")]; !ok {
+				t.Errorf("guardNoSample %s is not a registered MCP view", read)
+			}
+		} else if _, ok := restReads[read]; !ok {
+			t.Errorf("guardNoSample %s is not a registered route", read)
+		}
+	}
+}
+
+func checkGuardSample(t *testing.T, read string, seen map[string]int, noSample map[string]string) {
+	t.Helper()
+	if seen[read] > 0 {
+		return
+	}
+	if reason := strings.TrimSpace(noSample[read]); reason != "" {
+		return
+	}
+	t.Errorf("read %s has no guard sample that succeeds: add one to guardMoreSamples or list why in guardNoSample", read)
+}
+
 func TestQueryGuard_QueryCountDoesNotGrowWithData(t *testing.T) {
 	samples := guardSamples()
 	baseRec := testutil.NewSQLRecorder()
 	base := newGuardShelf(t, baseRec)
+	sharedMCP := base.mcpSharedViews()
 	type namedVariant struct {
 		variant guardVariant
 		rec     *testutil.SQLRecorder
@@ -321,9 +537,11 @@ func TestQueryGuard_QueryCountDoesNotGrowWithData(t *testing.T) {
 	}
 	baseline := map[key][]string{}
 	for i, sample := range samples {
-		for _, household := range []bool{false, true} {
+		for _, household := range guardScopes(sample, sharedMCP) {
 			baseRec.Reset()
-			base.runGuardSample(sample, household)
+			if err := base.runGuardSample(sample, household); err != nil {
+				t.Fatalf("guard sample %s %s (%s scope) failed: %v", sample.read, sample.ask, scopeName(household), err)
+			}
 			baseline[key{i, household}] = baseRec.Statements()
 		}
 	}
@@ -331,13 +549,15 @@ func TestQueryGuard_QueryCountDoesNotGrowWithData(t *testing.T) {
 	for _, b := range built {
 		for i, sample := range samples {
 			read := sample.read + " " + sample.ask
-			scopes := []bool{false, true}
-			if b.variant.householdOnly {
-				scopes = []bool{true}
-			}
-			for _, household := range scopes {
+			for _, household := range guardScopes(sample, sharedMCP) {
+				if b.variant.householdOnly && !household {
+					continue
+				}
 				b.rec.Reset()
-				b.shelf.runGuardSample(sample, household)
+				if err := b.shelf.runGuardSample(sample, household); err != nil {
+					t.Errorf("guard sample %s %s on %s (%s scope) failed: %v", sample.read, sample.ask, b.variant.name, scopeName(household), err)
+					continue
+				}
 				got := b.rec.Statements()
 				want := baseline[key{i, household}]
 				kindLabel := guardKind(b.variant.name)
@@ -548,6 +768,7 @@ func TestQueryGuard_NoSeqScanOnGrowingTables(t *testing.T) {
 	samples := guardSamples()
 	rec := testutil.NewSQLRecorder()
 	s := newGuardShelf(t, rec)
+	sharedMCP := s.mcpSharedViews()
 	conn := openExplainTransaction(t)
 
 	type verdict struct {
@@ -557,9 +778,11 @@ func TestQueryGuard_NoSeqScanOnGrowingTables(t *testing.T) {
 	cache := map[string]verdict{}
 	reported := map[string]bool{}
 	for _, sample := range samples {
-		for _, household := range []bool{false, true} {
+		for _, household := range guardScopes(sample, sharedMCP) {
 			rec.Reset()
-			s.runGuardSample(sample, household)
+			if err := s.runGuardSample(sample, household); err != nil {
+				t.Fatalf("guard sample %s %s (%s scope) failed: %v", sample.read, sample.ask, scopeName(household), err)
+			}
 			for _, q := range rec.Statements() {
 				if !isReadQuery(q) {
 					continue
