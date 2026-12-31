@@ -3,6 +3,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { createThrowawayUser, request, signin } from '../fixtures/state.mjs'
 import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { navigateMain } from '../fixtures/nav.mjs'
 
 test('account and transaction rows share document scroll and fit on a phone', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE ??= 'qa'
@@ -39,9 +40,7 @@ test('account and transaction rows share document scroll and fit on a phone', as
   const viewport = page.viewportSize()
   if (!viewport) throw new Error('Expected a browser viewport')
   const mobile = viewport.width < 768
-  const navigate = async (name: string) => {
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }).click()
-  }
+  const navigate = (name: string) => navigateMain(page, name)
 
   await navigate('Accounts')
   const main = page.getByRole('main')

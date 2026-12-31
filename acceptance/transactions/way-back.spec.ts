@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
+import { navigateMain } from '../fixtures/nav.mjs'
 
 // The user opens what is behind a figure and comes back: the days, the open
 // detail and the place on the page are as they were (#1098). Any other way to
@@ -41,7 +42,7 @@ test('going back finds the page as it was left', async ({ page }) => {
 
   await signIn(page, user.email, user.password)
   const main = page.getByRole('main')
-  const nav = (name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }).click()
+  const nav = (name: string) => navigateMain(page, name)
   const banner = page.getByRole('region', { name: 'Spending drill-down' })
   const search = (words: string) => Promise.all([
     page.waitForResponse((r) => new URL(r.url()).searchParams.get('search') === words),
@@ -163,7 +164,7 @@ test('the way back shows the next user nothing of the last one', async ({ page }
   })
   const main = page.getByRole('main')
   const row = main.getByText('Row of the last user').filter({ visible: true })
-  const nav = (name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }).click()
+  const nav = (name: string) => navigateMain(page, name)
 
   await signIn(page, last.email, last.password)
   await nav('Transactions')

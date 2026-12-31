@@ -322,22 +322,22 @@ describe('book routes', () => {
     expect(screen.getByRole('button', { name: 'More' })).not.toHaveClass('text-sub')
   })
 
-  it('Reports entries: desktop after Investments or Goals, phone under More with the four quick links kept', async () => {
+  it('Reports entries: both books list Reports after Investments and keep it in the four quick links', async () => {
     installBookHandlers({ active: 'personal' })
     const personal = renderAt('/reports')
     expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
     expect(path()).toBe('/reports')
     const personalLabels = within(sidebarNav()).getAllByRole('link').map((link) => link.getAttribute('title'))
-    expect(personalLabels).toEqual(['Insights', 'Accounts', 'Transactions', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings'])
+    expect(personalLabels).toEqual(['Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings'])
     expect(navLink('Reports')).toHaveAttribute('href', '/reports')
     expect(navLink('Reports')).toHaveAttribute('aria-current', 'page')
     expect(requested('GET', '/reports/options')).toBe(true)
     expect(requested('GET', '/reports/summary')).toBe(true)
     const personalDock = document.querySelector('nav.fixed[aria-label="Main"]') as HTMLElement
-    expect(within(personalDock).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['Insights', 'Accounts', 'Transactions', 'Investments'])
-    expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-accent')
+    expect(within(personalDock).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['Insights', 'Accounts', 'Investments', 'Reports'])
+    expect(navLink('Reports')).toHaveAttribute('aria-current', 'page')
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(within(screen.getByRole('menu', { name: 'More pages' })).getByRole('menuitem', { name: /Reports/ })).toBeInTheDocument()
+    expect(within(screen.getByRole('menu', { name: 'More pages' })).getByRole('menuitem', { name: /Transactions/ })).toBeInTheDocument()
     personal.unmount()
 
     requests = []
@@ -347,17 +347,16 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
     expect(path()).toBe('/h/reports')
     const householdLabels = within(sidebarNav()).getAllByRole('link').map((link) => link.getAttribute('title'))
-    expect(householdLabels).toEqual(['Insights', 'Investments', 'Budgets', 'Goals', 'Reports', 'Members', 'Settings'])
+    expect(householdLabels).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Members', 'Settings'])
     expect(navLink('Reports')).toHaveAttribute('href', '/h/reports')
     expect(navLink('Reports')).toHaveAttribute('aria-current', 'page')
     expect(requested('GET', '/reports/options?scope=household')).toBe(true)
     expect(requested('GET', '/reports/summary?scope=household')).toBe(true)
     expect(requested('GET', '/reports/options')).toBe(false)
     const householdDock = document.querySelector('nav.fixed[aria-label="Main"]') as HTMLElement
-    expect(within(householdDock).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['Insights', 'Investments', 'Budgets', 'Goals'])
-    expect(screen.getByRole('button', { name: 'More' })).toHaveClass('text-accent')
+    expect(within(householdDock).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual(['Insights', 'Investments', 'Reports', 'Budgets'])
     fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(within(screen.getByRole('menu', { name: 'More pages' })).getByRole('menuitem', { name: /Reports/ })).toBeInTheDocument()
+    expect(within(screen.getByRole('menu', { name: 'More pages' })).getByRole('menuitem', { name: /Goals/ })).toBeInTheDocument()
     household.unmount()
   })
 
