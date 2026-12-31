@@ -1,7 +1,6 @@
 package ingestion
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 	"os"
@@ -37,11 +36,8 @@ func MediaType(declared, filename string) string {
 func StatementKind(doc Document) (string, error) {
 	switch MediaType(doc.MIME, doc.Filename) {
 	case "application/pdf":
-		// The PDF spec allows the header to appear within the first 1024 bytes
-		// of the file, and poppler reads it there too.
-		if !bytes.Contains(doc.Data[:min(len(doc.Data), 1024)], []byte("%PDF-")) {
-			return "", ErrInvalidPDF
-		}
+		// The header is not checked here: Prepare lets pdfinfo decide whether
+		// the PDF can be read, including files whose header is missing or late.
 		return "pdf", nil
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 		return "photo", nil

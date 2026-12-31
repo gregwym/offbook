@@ -310,13 +310,17 @@ func TestPrepare_BadTextLayerStillRendersPages(t *testing.T) {
 }
 
 func TestPrepare_NotAPDFStaysInvalid(t *testing.T) {
+	toolShim(t, map[string]*string{
+		"pdfinfo":   script("echo 'Syntax Error: May not be a PDF file' >&2\nexit 1"),
+		"pdftotext": script("exit 1"),
+	})
 	var notes []string
 	doc := Document{Filename: "not-a-pdf.pdf", MIME: "application/pdf", Data: []byte("not a pdf")}
 	doc.LocalLog = func(step, kind string) { notes = append(notes, step+":"+kind) }
 	if err := doc.Prepare(true); !errors.Is(err, ErrInvalidPDF) {
 		t.Fatalf("Prepare error = %v, want ErrInvalidPDF", err)
 	}
-	if len(notes) == 0 || !strings.Contains(notes[0], "statement_kind") {
+	if len(notes) == 0 || !strings.Contains(notes[0], "pdfinfo") {
 		t.Fatalf("local notes = %v, want the failing step and kind", notes)
 	}
 }
@@ -371,12 +375,16 @@ func TestPrepare_RealPopplerRendersBadTextLayer(t *testing.T) {
 	}
 }
 
-// Acceptance 1: a PDF whose header sits after extra bytes is read like the
-// original file by the same poppler path: same page count and text, rendered
-// page images, and the original bytes are kept untouched.
+// Acceptance 1 and the 12/30 supplement: every PDF that poppler can open is
+// read like the original file: same page count and text, rendered page images,
+// and the original bytes kept untouched. This includes files with no PDF header
+// at all or a PostScript header.
 func TestPrepare_RealPopplerAcceptsPDFHeaderOffsetAndKeepsBytes(t *testing.T) {
 	requireRealPoppler(t)
 	base := normalTwoPagePDF()
+	prepend := func(prefix []byte) []byte {
+		return append(append([]byte(nil), prefix...), base...)
+	}
 	baseline := Document{Filename: "statement.pdf", MIME: "application/pdf", Data: append([]byte(nil), base...)}
 	if err := baseline.Prepare(true); err != nil {
 		t.Fatalf("Prepare baseline: %v", err)
@@ -385,15 +393,19 @@ func TestPrepare_RealPopplerAcceptsPDFHeaderOffsetAndKeepsBytes(t *testing.T) {
 		t.Fatalf("baseline = %+v images=%d, want 2 pages with 2 images", baseline.PDF, len(baseline.PageImages))
 	}
 	for _, tc := range []struct {
-		name   string
-		prefix []byte
+		name string
+		data []byte
 	}{
-		{"CRLF", []byte("\r\n")},
-		{"UTF-8 BOM", []byte{0xEF, 0xBB, 0xBF}},
-		{"300 newlines", bytes.Repeat([]byte("\n"), 300)},
+		{"CRLF", prepend([]byte("\r\n"))},
+		{"UTF-8 BOM", prepend([]byte{0xEF, 0xBB, 0xBF})},
+		{"300 newlines", prepend(bytes.Repeat([]byte("\n"), 300))},
+		{"5000 newlines", prepend(bytes.Repeat([]byte("\n"), 5000))},
+		{"no PDF header", normalTwoPagePDFWithHeader("")},
+		{"PostScript header", normalTwoPagePDFWithHeader("%!PS-Adobe-3.0 PDF-1.4\n")},
+		{"HTTP response header", prepend([]byte("HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: 1234\r\n\r\n"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			original := append(append([]byte(nil), tc.prefix...), base...)
+			original := append([]byte(nil), tc.data...)
 			doc := Document{Filename: "statement.pdf", MIME: "application/pdf", Data: append([]byte(nil), original...)}
 			if err := doc.Prepare(true); err != nil {
 				t.Fatalf("Prepare: %v", err)
