@@ -74,15 +74,30 @@ func (s *DashboardService) prepareHoldingRequest(ctx context.Context, book repos
 	return req, nil
 }
 
+// hasTaxableGain tells whether the after-tax estimate needs the cost and dates
+// of a holding: something other than cash that an investment account has now.
+func hasTaxableGain(h repository.Holding) bool {
+	return model.IsPortfolioAccountType(h.AccountType) && h.CountedQuantityValue().IsPositive() &&
+		model.AllocationKind(h.Kind, h.Symbol) != model.AssetKindFiat
+}
+
+// taxedHoldings names those holdings, so their ledger rows are read without the
+// rest of the ledger: bank and card rows are most of it and say nothing here.
+func taxedHoldings(holdings []repository.Holding) repository.AccountAssets {
+	var out repository.AccountAssets
+	for _, h := range holdings {
+		if hasTaxableGain(h) {
+			out.Add(h.AccountID, h.AssetID)
+		}
+	}
+	return out
+}
+
 func (s *DashboardService) prepareBatchCost(ctx context.Context, userID int64, holdings []repository.Holding, primaryAssetID int64) (*batchCostSource, error) {
 	db := s.repo.DB()
-	all, err := repository.ListForCostBasisForUser(ctx, db, userID)
+	entries, err := repository.ListForCostBasisOf(ctx, db, userID, taxedHoldings(holdings))
 	if err != nil {
 		return nil, fmt.Errorf("holdings: cost entries: %w", err)
-	}
-	targets := make(map[holdingKey]bool, len(holdings))
-	for _, h := range holdings {
-		targets[holdingKey{h.AccountID, h.AssetID}] = true
 	}
 	out := &batchCostSource{
 		entries:  map[holdingKey][]repository.CostEntry{},
@@ -96,11 +111,8 @@ func (s *DashboardService) prepareBatchCost(ctx context.Context, userID int64, h
 		}
 		queries[repository.PriceAtQuery{PricePair: repository.PricePair{AssetID: assetID, QuoteAssetID: primaryAssetID}, AsOf: asOf}] = true
 	}
-	for _, e := range all {
+	for _, e := range entries {
 		key := holdingKey{e.AccountID, e.AssetID}
-		if !targets[key] {
-			continue
-		}
 		out.entries[key] = append(out.entries[key], e)
 		out.byID[e.ID] = e
 		asOf := valuation.EndOfDay(e.TransactionDate)
