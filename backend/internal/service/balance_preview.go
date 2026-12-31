@@ -15,10 +15,11 @@ import (
 // BalanceChange is what an import does to the balance of a cash account: to
 // the total, the opening and the adjustments between statements.
 type BalanceChange struct {
-	Before      decimal.Decimal `json:"before"`
-	After       decimal.Decimal `json:"after"`
-	Opening     *BalanceMove    `json:"opening,omitempty"`
-	Adjustments []BalanceMove   `json:"adjustments,omitempty"`
+	Before      decimal.Decimal       `json:"before"`
+	After       decimal.Decimal       `json:"after"`
+	Opening     *BalanceMove          `json:"opening,omitempty"`
+	Adjustments []BalanceMove         `json:"adjustments,omitempty"`
+	Differences []StatementDifference `json:"differences,omitempty"`
 }
 
 // BalanceMove is an entry the system writes, changes or removes. Zero before
@@ -88,6 +89,7 @@ func (b *balanceBook) change(added []model.Transaction, left map[int64]bool) *Ba
 		}
 	}
 	slices.SortFunc(c.Adjustments, func(a, b BalanceMove) int { return a.Day.Compare(b.Day) })
+	c.Differences = b.statementDifferences(p)
 	return c
 }
 
@@ -147,6 +149,17 @@ func (s *TransactionService) previewBalance(ctx context.Context, a *model.Accoun
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
 		report("closing", *ext.ClosingBalanceAt, *ext.ClosingBalance)
+	}
+	if ds, ok := printedDepositOpening(ext, a.AccountType); ok {
+		for _, r := range []struct {
+			kind string
+			day  time.Time
+			qty  decimal.Decimal
+		}{{"opening", ds.Start, ds.Opening}, {"closing", ds.End, ds.Closing}} {
+			if !hasBalanceReport(b.reports, r.kind, r.day, r.qty) {
+				b.reports = append(b.reports, model.AccountBalanceObservation{ID: b.newReport(), Source: "statement", ReportKind: r.kind, AsOf: r.day, ObservedQuantity: r.qty, ImportJobID: &job})
+			}
+		}
 	}
 	left := map[int64]bool{}
 	if r.NotListed != nil {

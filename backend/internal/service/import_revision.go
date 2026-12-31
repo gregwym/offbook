@@ -25,6 +25,22 @@ type ImportReceipt struct {
 	Covers  *StatementPeriod `json:"covers,omitempty"`
 	LeftOut []int64          `json:"left_out,omitempty"`
 	Kept    []int64          `json:"kept,omitempty"`
+	// OpeningBefore is the owner-confirmed opening a printed statement
+	// replaced, so undoing that statement restores it.
+	OpeningBefore *OpeningSnapshot `json:"opening_before,omitempty"`
+}
+
+type OpeningSnapshot struct {
+	ID                    int64           `json:"id"`
+	AssetID               int64           `json:"asset_id"`
+	Amount                decimal.Decimal `json:"amount"`
+	Day                   time.Time       `json:"day"`
+	Source                string          `json:"source,omitempty"`
+	Description           *string         `json:"description,omitempty"`
+	ImportJobID           *int64          `json:"import_job_id,omitempty"`
+	AcknowledgedAt        *time.Time      `json:"acknowledged_at,omitempty"`
+	AcknowledgedNote      *string         `json:"acknowledged_note,omitempty"`
+	CausedByObservationID *int64          `json:"caused_by_observation_id,omitempty"`
 }
 
 type BookedEntry struct {

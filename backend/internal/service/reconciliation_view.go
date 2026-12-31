@@ -105,7 +105,10 @@ type ReconciliationReport struct {
 	AccountID      int64                      `json:"account_id"`
 	Related        map[int64][]RelatedEntry   `json:"related,omitempty"`
 	Checkpoints    []ReconciliationCheckpoint `json:"checkpoints"`
-	NeedsAttention bool                       `json:"needs_attention"`
+	// StatementDifferences are printed statement balances the ledger does not
+	// add up to without the adjustments settling wrote.
+	StatementDifferences []StatementDifference `json:"statement_differences,omitempty"`
+	NeedsAttention       bool                  `json:"needs_attention"`
 }
 
 // ReconciliationService builds the read-only reconciliation view and handles
@@ -211,8 +214,11 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	if err != nil {
 		return nil, fmt.Errorf("list observations: %w", err)
 	}
-	// A note about the start of a period only dates the opening.
-	observations = slices.DeleteFunc(observations, func(o model.AccountBalanceObservation) bool { return o.ReportKind == "opening" })
+	// A note about the start of a period only dates the opening. Printed
+	// statement openings stay visible beside their closing.
+	observations = slices.DeleteFunc(observations, func(o model.AccountBalanceObservation) bool {
+		return o.ReportKind == "opening" && o.Source != "statement"
+	})
 	balances, err := s.settledBalances(ctx, account, observations)
 	if err != nil {
 		return nil, fmt.Errorf("statement balances: %w", err)
@@ -306,6 +312,10 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 				}
 			}
 		}
+		if o.ReportKind == "opening" && o.Source == "statement" {
+			day := o.AsOf.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+			cp.Ledger = closedLedger(comparison.rows, day, nil)
+		}
 		if balance, ok := balances[o.ID]; ok {
 			cp.Ledger, cp.CutoffUncertain = balance, false
 		}
@@ -313,7 +323,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		cp.PriorFold, cp.Delta = cp.Ledger, cp.Difference
 		if tx != nil {
 			cp.Delta = tx.Amount
-			if _, ok := balances[o.ID]; ok {
+			if _, ok := balances[o.ID]; ok || (o.ReportKind == "opening" && o.Source == "statement") {
 				// The statement decides which entries count by its close.
 				cp.PriorFold = cp.Ledger.Sub(tx.Amount)
 			} else if cp.PriorFold, err = s.txRepo.FoldBeforeReconciliation(ctx, tx); err != nil {
@@ -429,10 +439,33 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			related[id] = comparison.related()
 		}
 	}
+	var statementDiffs []StatementDifference
+	for _, o := range observations {
+		if o.Source != "statement" || (o.ReportKind != "opening" && o.ReportKind != "closing") {
+			continue
+		}
+		tx := byObservation[o.ID]
+		if tx == nil || tx.Kind != model.KindAdjustment || tx.Amount.IsZero() {
+			continue
+		}
+		if o.ReportKind == "closing" && !hasStatementOpening(observations, o.AssetID) {
+			continue
+		}
+		d := StatementDifference{Day: dayTime(o.AsOf), Kind: o.ReportKind, Reported: o.ObservedQuantity, Difference: tx.Amount}
+		d.Ledger = d.Reported.Sub(d.Difference)
+		var rows []model.Transaction
+		if c := comparisons[o.AssetID]; c != nil {
+			rows = c.rows
+		}
+		d.MissingFrom, d.MissingTo = missingSpan(observations, rows, o)
+		statementDiffs = append(statementDiffs, d)
+	}
+	sortStatementDifferences(statementDiffs)
 	return &ReconciliationReport{AsOf: now, Totals: totals, Related: related, StatementStatus: status, OpenDifference: open,
-		AccountID:      accountID,
-		Checkpoints:    checkpoints,
-		NeedsAttention: anyFlagged,
+		AccountID:            accountID,
+		Checkpoints:          checkpoints,
+		StatementDifferences: statementDiffs,
+		NeedsAttention:       anyFlagged,
 	}, nil
 }
 

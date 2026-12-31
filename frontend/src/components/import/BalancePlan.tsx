@@ -1,7 +1,7 @@
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { subDecimal } from '../../lib/decimal'
-import type { BalanceChange, BalanceMove } from '../../types/transaction'
+import type { BalanceChange, BalanceMove, StatementDifference } from '../../types/transaction'
 
 // BalancePlan shows what a statement does to the balance of a bank or card
 // account. The system decides all of it, so there is nothing to choose.
@@ -28,6 +28,23 @@ export function BalancePlan({ plan, currency, owed }: { plan: BalanceChange; cur
       {plan.adjustments?.some((move) => move.after !== '0') && (
         <dd className="col-span-2 text-xs text-sub">An adjustment covers what the transactions before that statement do not explain. It changes by itself when you add what is missing.</dd>
       )}
+      {plan.differences?.map((d, i) => (
+        <dd key={`${d.day}-${d.kind}-${i}`} className="col-span-2 text-xs text-warn">
+          <StatementDifferenceLine d={d} currency={currency} owed={owed} />
+        </dd>
+      ))}
     </dl>
+  )
+}
+
+// StatementDifferenceLine states which printed statement balance the ledger
+// does not add up to, and by how much.
+export function StatementDifferenceLine({ d, currency, owed }: { d: StatementDifference; currency?: string; owed?: boolean }) {
+  const money = (amount: string) => <AmountDisplay amount={owed ? subDecimal('0', amount) : amount} currency={currency} />
+  return (
+    <span>
+      {d.missing_from && d.missing_to && <>No statement covers <DateDisplay value={d.missing_from} /> to <DateDisplay value={d.missing_to} />. </>}
+      On <DateDisplay value={d.day} /> the statement reports {money(d.reported)} while your ledger has {money(d.ledger)} (difference {money(d.difference)}).
+    </span>
   )
 }

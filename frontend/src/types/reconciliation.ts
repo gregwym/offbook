@@ -1,4 +1,5 @@
 import type { Vesting } from '../lib/vesting'
+import type { StatementDifference } from './transaction'
 
 // Mirrors backend service.ReconciliationCheckpoint / ReconciliationReport
 // (#370). Money/quantity fields are decimal strings — format via
@@ -67,6 +68,7 @@ export type ReconciliationReport = {
   open_difference?: string
   related?: Record<number, RelatedEntry[]>
   checkpoints: ReconciliationCheckpoint[]
+  statement_differences?: StatementDifference[]
   needs_attention: boolean
 }
 

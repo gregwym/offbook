@@ -653,10 +653,32 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 			*ext.ClosingBalanceAt,
 		})
 	}
+	obs := repository.NewBalanceObservationRepository(s.db)
+	if ds, ok := printedDepositOpening(ext, account.AccountType); ok {
+		for _, r := range []struct {
+			kind string
+			day  time.Time
+			qty  decimal.Decimal
+		}{{"opening", ds.Start, ds.Opening}, {"closing", ds.End, ds.Closing}} {
+			if r.kind == "closing" && slices.ContainsFunc(targets, func(t target) bool {
+				return t.assetID == closing && t.quantity.Equal(r.qty) && dayOf(t.asOf) == dayOf(r.day)
+			}) {
+				continue
+			}
+			// Each import keeps its own printed opening so undoing one leaves
+			// the same period's other statement as evidence.
+			if err := obs.Insert(ctx, &model.AccountBalanceObservation{UserID: userID, AccountID: account.ID, AssetID: closing, AsOf: r.day, Source: "statement", ReportKind: r.kind, ObservedQuantity: r.qty, ImportJobID: jobID}); err != nil {
+				return err
+			}
+			if err := s.refreshPosition(ctx, userID, account.ID, closing); err != nil {
+				return err
+			}
+			res.PositionsReconciled++
+		}
+	}
 	if len(targets) == 0 {
 		return nil
 	}
-	obs := repository.NewBalanceObservationRepository(s.db)
 	for _, t := range targets {
 		kind := "position"
 		if t.assetID == closing {

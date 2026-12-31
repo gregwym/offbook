@@ -81,8 +81,9 @@ test('several statements finish in the open list and save in one click', async (
       'March Coffee', 'March Payroll',
     ])
     expect((await get(cookie, `/accounts/${id}`)).data.balance).toBe('1286.5')
+    // Each statement now keeps its printed opening beside its closing.
     const checkpoints = (await get(cookie, `/accounts/${id}/reconciliation`)).data.checkpoints
-    expect(checkpoints).toHaveLength(3)
+    expect(checkpoints).toHaveLength(6)
     for (const checkpoint of checkpoints) expect(Number(checkpoint.difference)).toBe(0)
   })
 })

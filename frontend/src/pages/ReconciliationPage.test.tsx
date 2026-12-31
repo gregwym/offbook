@@ -143,6 +143,17 @@ describe('ReconciliationPage', () => {
     expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible()
   })
 
+  it('shows the printed statement balance difference on the reconciliation page', async () => {
+    server.use(http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport,
+      totals: [total({ posted: '215', pending: '0' })],
+      checkpoints: [{ ...flagged.checkpoints[1], transaction_id: null, kind: undefined, needs_attention: false, latest: true, source: 'statement', report_kind: 'closing', as_of: '2026-02-28T00:00:00Z', ledger: '220', observed_quantity: '220', difference: '0', delta: '5000' }],
+      statement_differences: [{ day: '2026-02-28T00:00:00Z', kind: 'closing', reported: '220', ledger: '-4780', difference: '5000' }],
+    } })))
+    renderReconciliation()
+    const note = await screen.findByRole('region', { name: 'Statement differences' })
+    expect(note).toHaveTextContent(/On .*Feb 28.* the statement reports \$220\.00 while your ledger has .\$4,780\.00 \(difference \$5,000\.00\)\./)
+  })
+
   it('sets a linked card’s live report beside its last statement', async () => {
     const cp = { ...flagged.checkpoints[1], transaction_id: null, kind: undefined, needs_attention: false }
     server.use(

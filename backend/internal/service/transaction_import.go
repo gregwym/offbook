@@ -865,6 +865,9 @@ replan:
 				return nil, err
 			}
 		}
+		if _, ok := printedDepositOpening(ext, a.AccountType); ok {
+			r.receipt.OpeningBefore = openingBeforeStatement(b, closing)
+		}
 	}
 	r.receipt.Version = r.Version
 	r.receipt.Review = opt

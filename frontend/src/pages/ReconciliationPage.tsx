@@ -8,6 +8,7 @@ import { BalanceHistory } from '../components/reconciliation/BalanceHistory'
 import { countDifferences, openDifferences } from '../components/reconciliation/holdings'
 import { CashReports, HoldingReports, SettleAll, type Settling } from '../components/reconciliation/LedgerReports'
 import type { QuantityAsset } from '../components/reconciliation/Quantity'
+import { StatementDifferenceLine } from '../components/import/BalancePlan'
 import { isBrokerage } from '../lib/accountActions'
 import { formatReportedAt } from '../lib/reportedBalance'
 import type { ReconciliationCheckpoint, ReconciliationReport } from '../types/reconciliation'
@@ -119,6 +120,16 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           </p>
         )}
       </section>
+      {!!report?.statement_differences?.length && (
+        <section aria-label="Statement differences" className="note note-warn space-y-1">
+          <p className="font-medium">Statement balance differs from your ledger</p>
+          <ul className="list-disc space-y-0.5 pl-5 text-xs text-warn">
+            {report.statement_differences.map((d, i) => (
+              <li key={`${d.day}-${d.kind}-${i}`}><StatementDifferenceLine d={d} currency={account.currency} /></li>
+            ))}
+          </ul>
+        </section>
+      )}
       {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={imported} onUndone={imported} />}
 
       {error && <p role="alert" className="note note-error">{error}</p>}
