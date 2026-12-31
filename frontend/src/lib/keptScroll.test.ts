@@ -33,6 +33,26 @@ it('holds the place until the content is as long as it was', () => {
   stop()
 })
 
+it('holds the place while a page is still filling in, even when it is long enough', () => {
+  vi.useFakeTimers()
+  leaveAt('filling', 400, 1000)
+  const page = document.createElement('div')
+  page.setAttribute('data-filling', 'true')
+  document.body.append(page)
+  const { el, size } = box(1030) // placeholders are taller than the cards
+  const stop = keepScroll('filling', el)
+  el.scrollTop = 373 // the browser clamps it when the cards arrive
+  size.height = 1000
+  vi.advanceTimersByTime(50)
+  expect(el.scrollTop).toBe(400)
+  page.remove()
+  vi.advanceTimersByTime(50)
+  el.scrollTop = 10
+  vi.advanceTimersByTime(50)
+  expect(el.scrollTop).toBe(10)
+  stop()
+})
+
 it('leaves the place alone once the user moves', () => {
   vi.useFakeTimers()
   leaveAt('moved', 400, 1000)

@@ -86,9 +86,22 @@ test('going back finds the page as it was left', async ({ page }) => {
     await expect(page).toHaveURL(/\/reconciliation$/)
     // The tab that is open already is not another step.
     await main.getByRole('link', { name: 'Reconciliation', exact: true }).click()
+    // The cards arrive one by one, the slow net worth last, and each can change
+    // how long the page is.
+    const slow = [['**/dashboard/summary*', 400], ['**/dashboard/net-worth*', 800]] as const
+    for (const [url, ms] of slow) {
+      await page.route(url, async (route) => {
+        await new Promise((done) => setTimeout(done, ms))
+        await route.continue()
+      })
+    }
+    const last = page.waitForResponse('**/dashboard/net-worth*')
     await main.getByRole('link', { name: 'Back to Insights' }).click()
     await expect(page).toHaveURL(/\/insights\?.*period=last-month/)
+    await last
+    await expect(page.locator('[data-filling]')).toHaveCount(0)
     await expect.poll(() => pageTop(page)).toEqual(near(left))
+    for (const [url] of slow) await page.unroute(url)
   })
 
   await test.step('with the browser, from the plain list to the drill-down before it', async () => {
