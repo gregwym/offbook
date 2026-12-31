@@ -12,13 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -31,58 +29,10 @@ import (
 
 var captureImportListGolden = flag.Bool("capture-import-list-golden", false, "print the import list golden JSON instead of comparing")
 
-type sqlCounter struct {
-	logger.Interface
-	mu    sync.Mutex
-	n     int
-	stmts []string
-}
-
-func (c *sqlCounter) LogMode(logger.LogLevel) logger.Interface { return c }
-
-func (c *sqlCounter) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
-	sql, _ := fc()
-	c.mu.Lock()
-	c.n++
-	c.stmts = append(c.stmts, sql)
-	c.mu.Unlock()
-}
-
-func (c *sqlCounter) reset() {
-	c.mu.Lock()
-	c.n, c.stmts = 0, nil
-	c.mu.Unlock()
-}
-
-func (c *sqlCounter) matching(parts ...string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	n := 0
-	for _, stmt := range c.stmts {
-		ok := true
-		for _, part := range parts {
-			if !strings.Contains(stmt, part) {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			n++
-		}
-	}
-	return n
-}
-
-func (c *sqlCounter) count() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.n
-}
-
-func newListService(t *testing.T) (*service.TransactionService, int64, *gorm.DB, *sqlCounter) {
+func newListService(t *testing.T) (*service.TransactionService, int64, *gorm.DB, *testutil.SQLRecorder) {
 	t.Helper()
 	g := openTestDB(t)
-	counter := &sqlCounter{Interface: logger.Discard}
+	counter := testutil.NewSQLRecorder()
 	g.Logger = counter
 	svc := service.NewTransactionService(
 		repository.NewTransactionRepository(g),
@@ -499,21 +449,21 @@ func TestImportListReadsLedgerOnceForOneAndTwentyFiles(t *testing.T) {
 	commitCheckingHistory(t, svc, uid, acct, 3, 30)
 	stageWaitingPDF(t, svc, uid, acct, "counting-00.pdf", waitingPDFExtraction("checking", 0, 11, history))
 
-	counter.reset()
+	counter.Reset()
 	if views, err := svc.ListActiveImportJobs(context.Background(), uid, acct); err != nil || len(views) != 1 {
 		t.Fatalf("list one: len=%d err=%v", len(views), err)
 	}
-	one := counter.count()
+	one := counter.Count()
 
 	for j := 1; j < 20; j++ {
 		stageWaitingPDF(t, svc, uid, acct, fmt.Sprintf("counting-%02d.pdf", j), waitingPDFExtraction("checking", j, 11+(j%16), history))
 	}
-	counter.reset()
+	counter.Reset()
 	views, err := svc.ListActiveImportJobs(context.Background(), uid, acct)
 	if err != nil || len(views) != 20 {
 		t.Fatalf("list twenty: len=%d err=%v", len(views), err)
 	}
-	twenty := counter.count()
+	twenty := counter.Count()
 	if diff := twenty - one; diff < -2 || diff > 2 {
 		t.Fatalf("SQL statements for 1 waiting file = %d, for 20 = %d (difference %d); ledger is reread per file", one, twenty, diff)
 	}
@@ -620,21 +570,21 @@ func TestOpenAndCommitSingleFileReadEachSourceOnce(t *testing.T) {
 	commitCheckingHistory(t, svc, uid, acct, 1, 10)
 
 	view := stageWaitingPDF(t, svc, uid, acct, "single-open.pdf", waitingPDFExtraction("checking", 0, 12, history))
-	counter.reset()
+	counter.Reset()
 	opened, err := svc.GetImportJob(ctx, uid, view.ID)
 	if err != nil || opened.Preview == nil {
 		t.Fatalf("open: %+v, %v", opened, err)
 	}
-	if n := counter.matching(`FROM "accounts"`); n != 1 {
+	if n := counter.Matching(`FROM "accounts"`); n != 1 {
 		t.Fatalf("opening one file read accounts %d times, want 1", n)
 	}
-	if n := counter.matching(`FROM "transactions"`, `"transactions"."deleted_at" IS NULL ORDER BY id`); n != 1 {
+	if n := counter.Matching(`FROM "transactions"`, `"transactions"."deleted_at" IS NULL ORDER BY id`); n != 1 {
 		t.Fatalf("opening one file read the ledger %d times, want 1", n)
 	}
-	if n := counter.matching(`transaction_date ASC, id ASC`); n != 1 {
+	if n := counter.Matching(`transaction_date ASC, id ASC`); n != 1 {
 		t.Fatalf("opening one file listed its asset transactions %d times, want 1", n)
 	}
-	if n := counter.matching(`SELECT * FROM "assets" WHERE "assets"."id"`); n != 1 {
+	if n := counter.Matching(`SELECT * FROM "assets" WHERE "assets"."id"`); n != 1 {
 		t.Fatalf("opening one file read the account's asset %d times, want 1", n)
 	}
 
@@ -663,17 +613,17 @@ func TestOpenAndCommitSingleFileReadEachSourceOnce(t *testing.T) {
 	if err != nil || fresh.Status != "extracted" {
 		t.Fatalf("job after refused stale save = %+v, %v", fresh, err)
 	}
-	counter.reset()
+	counter.Reset()
 	res, err := svc.Reviewing(service.ImportReview{Version: fresh.Preview.Version}).CommitJob(ctx, uid, save.ID, nil)
 	if err != nil || res.InsertedCount == 0 {
 		t.Fatalf("save: inserted=%d err=%v", res.InsertedCount, err)
 	}
-	if n := counter.matching(`"transactions"."deleted_at" IS NULL`, `ORDER BY id`); n != 1 {
+	if n := counter.Matching(`"transactions"."deleted_at" IS NULL`, `ORDER BY id`); n != 1 {
 		t.Fatalf("saving one file read the ledger %d times, want 1", n)
 	}
 	// Only the balance settlement inside the transaction reads the asset's
 	// entries; the old pre-transaction preview read them twice more.
-	if n := counter.matching(`transaction_date ASC, id ASC`); n > 2 {
+	if n := counter.Matching(`transaction_date ASC, id ASC`); n > 2 {
 		t.Fatalf("saving one file read asset transactions %d times, want at most 2 (settlement only)", n)
 	}
 }

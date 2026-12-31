@@ -34,6 +34,33 @@ func PositionCost(
 	return positionCost(ctx, held, primaryAssetID, dbCostSource{ctx: ctx, db: db, entries: entries, prices: prices})
 }
 
+// PositionCostBatch answers PositionCost for a set of positions with the
+// ledger entries, closing prices and bank-reported costs read once for the
+// whole request (#1297).
+type PositionCostBatch struct {
+	src            *batchCostSource
+	primaryAssetID int64
+}
+
+// NewPositionCostBatch prepares the cost of positions held by userID in one
+// primary currency.
+func NewPositionCostBatch(ctx context.Context, db *gorm.DB, userID int64, positions []model.Position, primaryAssetID int64) (*PositionCostBatch, error) {
+	targets := make(map[holdingKey]int64, len(positions))
+	for _, p := range positions {
+		targets[holdingKey{p.AccountID, p.AssetID}] = primaryAssetID
+	}
+	src, err := prepareBatchCostTargets(ctx, db, map[int64]bool{userID: true}, targets)
+	if err != nil {
+		return nil, err
+	}
+	return &PositionCostBatch{src: src, primaryAssetID: primaryAssetID}, nil
+}
+
+// Cost returns the cost of one holding prepared with NewPositionCostBatch.
+func (b *PositionCostBatch) Cost(ctx context.Context, held model.Position) (*decimal.Decimal, error) {
+	return positionCost(ctx, held, b.primaryAssetID, b.src)
+}
+
 // costSource is where PositionCost reads the ledger walk and the bank's saved
 // cost from. The single-holding path reads the database; a report batch reads
 // what it already loaded for every holding of the request (#1294).

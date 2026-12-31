@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -75,38 +76,50 @@ func (s *DashboardService) prepareHoldingRequest(ctx context.Context, book repos
 }
 
 func (s *DashboardService) prepareBatchCost(ctx context.Context, userID int64, holdings []repository.Holding, primaryAssetID int64) (*batchCostSource, error) {
-	db := s.repo.DB()
-	all, err := repository.ListForCostBasisForUser(ctx, db, userID)
-	if err != nil {
-		return nil, fmt.Errorf("holdings: cost entries: %w", err)
-	}
-	targets := make(map[holdingKey]bool, len(holdings))
+	targets := make(map[holdingKey]int64, len(holdings))
 	for _, h := range holdings {
-		targets[holdingKey{h.AccountID, h.AssetID}] = true
+		targets[holdingKey{h.AccountID, h.AssetID}] = primaryAssetID
 	}
+	return prepareBatchCostTargets(ctx, s.repo.DB(), map[int64]bool{userID: true}, targets)
+}
+
+// prepareBatchCostTargets reads the cost-basis entries, closing prices and
+// bank-reported costs once for every holding in targets, each in its own
+// primary currency. userIDs are the people whose ledgers the holdings belong
+// to, so a household report stays one read too (#1297).
+func prepareBatchCostTargets(ctx context.Context, db *gorm.DB, userIDs map[int64]bool, targets map[holdingKey]int64) (*batchCostSource, error) {
 	out := &batchCostSource{
 		entries:  map[holdingKey][]repository.CostEntry{},
 		byID:     map[int64]repository.CostEntry{},
 		reported: map[holdingKey]reportedCostTotal{},
 	}
-	queries := map[repository.PriceAtQuery]bool{}
-	addQuery := func(assetID int64, asOf time.Time) {
-		if assetID == primaryAssetID {
-			return
-		}
-		queries[repository.PriceAtQuery{PricePair: repository.PricePair{AssetID: assetID, QuoteAssetID: primaryAssetID}, AsOf: asOf}] = true
+	if len(targets) == 0 {
+		return out, nil
 	}
+	users := sortedAssetIDs(userIDs)
+	all, err := repository.ListForCostBasisForUsers(ctx, db, users)
+	if err != nil {
+		return nil, fmt.Errorf("holdings: cost entries: %w", err)
+	}
+	queries := map[repository.PriceAtQuery]bool{}
 	for _, e := range all {
 		key := holdingKey{e.AccountID, e.AssetID}
-		if !targets[key] {
+		primaryAssetID, ok := targets[key]
+		if !ok {
 			continue
 		}
 		out.entries[key] = append(out.entries[key], e)
 		out.byID[e.ID] = e
 		asOf := valuation.EndOfDay(e.TransactionDate)
-		addQuery(e.AssetID, asOf)
+		addQuery := func(assetID int64) {
+			if assetID == primaryAssetID {
+				return
+			}
+			queries[repository.PriceAtQuery{PricePair: repository.PricePair{AssetID: assetID, QuoteAssetID: primaryAssetID}, AsOf: asOf}] = true
+		}
+		addQuery(e.AssetID)
 		if e.PairAssetID != nil {
-			addQuery(*e.PairAssetID, asOf)
+			addQuery(*e.PairAssetID)
 		}
 	}
 	priceQueries := make([]repository.PriceAtQuery, 0, len(queries))
@@ -128,7 +141,7 @@ func (s *DashboardService) prepareBatchCost(ctx context.Context, userID int64, h
 		return nil, fmt.Errorf("holdings: cost prices: %w", err)
 	}
 	out.prices = valuation.NewHistoryPrices(priceRows)
-	reported, err := repository.ListReportedCosts(ctx, db, userID)
+	reported, err := repository.ListReportedCostsForUsers(ctx, db, users)
 	if err != nil {
 		return nil, fmt.Errorf("holdings: reported costs: %w", err)
 	}
@@ -156,10 +169,16 @@ func sortedAssets(assets map[int64]model.Asset) []model.Asset {
 	return out
 }
 
-// valuationPairs lists every market pair value lookups for assetIDs in quote
-// can ask for: the direct pair, plus the native quote and its rate when the
-// asset is quoted in another currency.
+// valuationPairs lists every market pair value lookups for assetIDs in one
+// quote currency can ask for: the direct pair, plus the native quote and its
+// rate when the asset is quoted in another currency.
 func valuationPairs(assetIDs map[int64]bool, assets map[int64]model.Asset, quoteID int64) []repository.PricePair {
+	return valuationPairsFor(assetIDs, assets, []int64{quoteID})
+}
+
+// valuationPairsFor lists every market pair value lookups for assetIDs in any
+// of quoteIDs can ask for (#1297).
+func valuationPairsFor(assetIDs map[int64]bool, assets map[int64]model.Asset, quoteIDs []int64) []repository.PricePair {
 	seen := map[repository.PricePair]bool{}
 	add := func(asset, quote int64) {
 		if asset != 0 && asset != quote {
@@ -167,15 +186,17 @@ func valuationPairs(assetIDs map[int64]bool, assets map[int64]model.Asset, quote
 		}
 	}
 	for id := range assetIDs {
-		add(id, quoteID)
-		asset, ok := assets[id]
-		if !ok || asset.QuoteCurrencyAssetID == nil {
-			continue
-		}
-		native := *asset.QuoteCurrencyAssetID
-		if native != id && native != quoteID {
-			add(id, native)
-			add(native, quoteID)
+		for _, quoteID := range quoteIDs {
+			add(id, quoteID)
+			asset, ok := assets[id]
+			if !ok || asset.QuoteCurrencyAssetID == nil {
+				continue
+			}
+			native := *asset.QuoteCurrencyAssetID
+			if native != id && native != quoteID {
+				add(id, native)
+				add(native, quoteID)
+			}
 		}
 	}
 	out := make([]repository.PricePair, 0, len(seen))

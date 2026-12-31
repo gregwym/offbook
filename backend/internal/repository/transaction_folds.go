@@ -40,6 +40,22 @@ func (r *transactionRepo) ListByAccountAndAsset(ctx context.Context, userID, acc
 	return out, nil
 }
 
+func (r *transactionRepo) ListByAccount(ctx context.Context, userID, accountID int64) ([]model.Transaction, error) {
+	if err := r.db.WithContext(ctx).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('position:%s:%s', ?::bigint, asset_id), 0))
+		FROM (SELECT DISTINCT asset_id FROM transactions WHERE user_id = ? AND account_id = ? AND deleted_at IS NULL) a`,
+		accountID, userID, accountID).Error; err != nil {
+		return nil, err
+	}
+	var out []model.Transaction
+	if err := r.db.WithContext(ctx).
+		Where("user_id = ? AND account_id = ?", userID, accountID).
+		Order("transaction_date ASC, id ASC").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CostEntry is one ledger row the cost-basis walk reads: the row itself plus
 // its category's slugs and, for a trade leg, its partner's account, asset and
 // amount (already joined, never queried per row).
@@ -79,6 +95,15 @@ func (r *transactionRepo) ListForCostBasis(ctx context.Context, userID, accountI
 // ledger in one query, ordered by pair and date, so a report can walk all
 // holdings from one read instead of one query per holding (#1294).
 func ListForCostBasisForUser(ctx context.Context, db *gorm.DB, userID int64) ([]CostEntry, error) {
+	return ListForCostBasisForUsers(ctx, db, []int64{userID})
+}
+
+// ListForCostBasisForUsers reads the live cost-basis entries of several people
+// in one query, for a report over a household book (#1297).
+func ListForCostBasisForUsers(ctx context.Context, db *gorm.DB, userIDs []int64) ([]CostEntry, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
 	var out []CostEntry
 	err := db.WithContext(ctx).Raw(`
 		SELECT t.id, t.user_id, t.account_id, t.asset_id, t.category_id, t.kind, t.amount,
@@ -93,9 +118,9 @@ func ListForCostBasisForUser(ctx context.Context, db *gorm.DB, userID int64) ([]
 		LEFT JOIN categories c ON c.id = t.category_id AND c.deleted_at IS NULL
 		LEFT JOIN categories p ON p.id = c.parent_id AND p.deleted_at IS NULL
 		LEFT JOIN transactions pair ON pair.id = t.transfer_pair_id AND pair.deleted_at IS NULL
-		WHERE t.deleted_at IS NULL AND t.user_id = ?
+		WHERE t.deleted_at IS NULL AND t.user_id IN ?
 		ORDER BY t.account_id ASC, t.asset_id ASC, t.transaction_date ASC, t.id ASC
-	`, userID).Scan(&out).Error
+	`, userIDs).Scan(&out).Error
 	return out, err
 }
 

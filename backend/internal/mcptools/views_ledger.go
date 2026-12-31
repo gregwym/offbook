@@ -156,9 +156,28 @@ func (src Sources) positions(ctx context.Context, userID int64, in positionFilte
 	for _, a := range assets {
 		byID[a.ID] = a
 	}
-	_, values, err := src.Valuation.ValuePositionsWithDetails(ctx, held, time.Now().UTC(), user.PrimaryCurrencyAssetID)
+	now := time.Now().UTC()
+	assetIDs := make([]int64, 0, len(held))
+	costPositions := make([]model.Position, 0, len(held))
+	for _, p := range held {
+		assetIDs = append(assetIDs, p.AssetID)
+		if byID[p.AssetID].Kind != model.AssetKindFiat && p.AssetID != user.PrimaryCurrencyAssetID {
+			costPositions = append(costPositions, p)
+		}
+	}
+	val, err := service.PreloadValuation(ctx, src.DB, src.Valuation, assetIDs, []int64{user.PrimaryCurrencyAssetID}, now, now)
 	if err != nil {
 		return Result{}, err
+	}
+	_, values, err := val.ValuePositionsWithDetails(ctx, held, now, user.PrimaryCurrencyAssetID)
+	if err != nil {
+		return Result{}, err
+	}
+	var costBatch *service.PositionCostBatch
+	if len(costPositions) > 0 {
+		if costBatch, err = service.NewPositionCostBatch(ctx, src.DB, userID, costPositions, user.PrimaryCurrencyAssetID); err != nil {
+			return Result{}, err
+		}
 	}
 	rows := make([]position, 0, len(held))
 	for i, p := range held {
@@ -188,8 +207,7 @@ func (src Sources) positions(ctx context.Context, userID int64, in positionFilte
 			row.Value = &values[i].Value
 		}
 		if byID[p.AssetID].Kind != model.AssetKindFiat && p.AssetID != user.PrimaryCurrencyAssetID {
-			row.CostBasis, err = service.PositionCost(ctx, src.DB, repository.NewTransactionRepository(src.DB), repository.NewPriceRepository(src.DB),
-				p, user.PrimaryCurrencyAssetID)
+			row.CostBasis, err = costBatch.Cost(ctx, p)
 			if err != nil {
 				return Result{}, err
 			}
@@ -325,6 +343,14 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 		}
 		return one(out, err)
 	}
+	assetIDs := make([]int64, 0, len(held))
+	for _, h := range held {
+		assetIDs = append(assetIDs, h.AssetID)
+	}
+	val, err := service.PreloadValuation(ctx, src.DB, src.Valuation, assetIDs, []int64{account.PrimaryQuoteAssetID}, asOf, asOf)
+	if err != nil {
+		return Result{}, err
+	}
 	total := decimal.Zero
 	out.PricesComplete = true
 	for _, h := range held {
@@ -349,7 +375,7 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 				}
 			}
 		}
-		v, err := src.Valuation.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, asOf, account.PrimaryQuoteAssetID)
+		v, err := val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, asOf, account.PrimaryQuoteAssetID)
 		switch {
 		case err == nil:
 			row.Value = &v.Value

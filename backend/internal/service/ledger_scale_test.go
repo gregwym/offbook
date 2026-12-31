@@ -9,13 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -360,37 +358,8 @@ func dashboardServiceWithDB(g *gorm.DB) *service.DashboardService {
 	return svc
 }
 
-// sqlRecorder keeps every statement GORM sends through it.
-type sqlRecorder struct {
-	mu      sync.Mutex
-	queries []string
-}
-
-func (r *sqlRecorder) reset() {
-	r.mu.Lock()
-	r.queries = nil
-	r.mu.Unlock()
-}
-
-func (r *sqlRecorder) snapshot() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.queries...)
-}
-
-func (r *sqlRecorder) LogMode(logger.LogLevel) logger.Interface { return r }
-func (r *sqlRecorder) Info(context.Context, string, ...any)     {}
-func (r *sqlRecorder) Warn(context.Context, string, ...any)     {}
-func (r *sqlRecorder) Error(context.Context, string, ...any)    {}
-func (r *sqlRecorder) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
-	sql, _ := fc()
-	r.mu.Lock()
-	r.queries = append(r.queries, sql)
-	r.mu.Unlock()
-}
-
-func recordedService(s *scaleLedger) (*service.DashboardService, *sqlRecorder) {
-	rec := &sqlRecorder{}
+func recordedService(s *scaleLedger) (*service.DashboardService, *testutil.SQLRecorder) {
+	rec := testutil.NewSQLRecorder()
 	db := s.g.Session(&gorm.Session{Logger: rec})
 	return dashboardServiceWithDB(db), rec
 }
@@ -413,11 +382,11 @@ func TestLedgerScale_LedgerDaysComputedOncePerRequest(t *testing.T) {
 	ctx := context.Background()
 	book := repository.PersonalBook(s.user)
 
-	rec.reset()
+	rec.Reset()
 	if _, err := svc.Summarize(ctx, book, service.PeriodCurrentMonth); err != nil {
 		t.Fatal(err)
 	}
-	summary := rec.snapshot()
+	summary := rec.Statements()
 	if got := countContaining(summary, "AS counts_from"); got != 1 {
 		t.Errorf("summary ledger-day reads = %d, want 1 (%d SQL statements)", got, len(summary))
 	}
@@ -425,11 +394,11 @@ func TestLedgerScale_LedgerDaysComputedOncePerRequest(t *testing.T) {
 		t.Errorf("summary rule A scope reads = %d, want 1", got)
 	}
 
-	rec.reset()
+	rec.Reset()
 	if _, err := svc.NetWorth(ctx, book, service.Span{From: scaleDate(2026, time.April, 1), To: scaleDate(2026, time.May, 1), Every: service.EveryDay}); err != nil {
 		t.Fatal(err)
 	}
-	worth := rec.snapshot()
+	worth := rec.Statements()
 	if got := countContaining(worth, "AS counts_from"); got != 1 {
 		t.Errorf("net-worth ledger-day reads = %d, want 1 (%d SQL statements)", got, len(worth))
 	}
@@ -451,16 +420,16 @@ func TestLedgerScale_LedgerDaysComputedOncePerRequest(t *testing.T) {
 	bookOf := func(ids []int64) repository.Book {
 		return repository.Book{Plans: repository.UserOwner(s.user), CurrencyOf: s.user, Balances: repository.Accounts(ids...), Flows: repository.Accounts(ids...)}
 	}
-	rec.reset()
+	rec.Reset()
 	if _, err := svc.AccountChanges(ctx, bookOf(small), scaleDate(2026, time.May, 1)); err != nil {
 		t.Fatal(err)
 	}
-	few := len(rec.snapshot())
-	rec.reset()
+	few := len(rec.Statements())
+	rec.Reset()
 	if _, err := svc.AccountChanges(ctx, bookOf(large), scaleDate(2026, time.May, 1)); err != nil {
 		t.Fatal(err)
 	}
-	many := len(rec.snapshot())
+	many := len(rec.Statements())
 	if few != many {
 		t.Errorf("account-changes statements changed with account count: 4 accounts %d, 10 accounts %d", few, many)
 	}
@@ -911,16 +880,16 @@ func TestLedgerScale_QueryCountsDoNotGrowWithHoldings(t *testing.T) {
 	book := repository.PersonalBook(s.user)
 	measure := func() (summary, netWorth int) {
 		svc, rec := recordedService(s)
-		rec.reset()
+		rec.Reset()
 		if _, err := svc.Summarize(ctx, book, service.PeriodCurrentMonth); err != nil {
 			t.Fatal(err)
 		}
-		summary = len(rec.snapshot())
-		rec.reset()
+		summary = len(rec.Statements())
+		rec.Reset()
 		if _, err := svc.NetWorth(ctx, book, service.Span{From: scaleDate(2026, time.May, 1), To: scaleDate(2026, time.June, 1), Every: service.EveryDay}); err != nil {
 			t.Fatal(err)
 		}
-		netWorth = len(rec.snapshot())
+		netWorth = len(rec.Statements())
 		return summary, netWorth
 	}
 	baseSummary, baseNetWorth := measure()
@@ -959,13 +928,13 @@ func TestLedgerScale_MeasureHoldings(t *testing.T) {
 		var times []time.Duration
 		var statements int
 		for i := 0; i < 5; i++ {
-			rec.reset()
+			rec.Reset()
 			start := time.Now()
 			if err := run.fn(); err != nil {
 				t.Fatal(err)
 			}
 			times = append(times, time.Since(start))
-			statements = len(rec.snapshot())
+			statements = len(rec.Statements())
 		}
 		t.Logf("HOLDINGS %s median=%s samples=%v statements=%d", run.name, medianDuration(times), times, statements)
 	}
@@ -1056,14 +1025,14 @@ func TestLedgerScale_NextRequestUsesAddedPriceAndChangedCost(t *testing.T) {
 func TestLedgerScale_TransferCategoryCheckedOncePerCategory(t *testing.T) {
 	s := makeScaleLedger(t)
 	ctx := context.Background()
-	rec := &sqlRecorder{}
+	rec := testutil.NewSQLRecorder()
 	db := s.g.Session(&gorm.Session{Logger: rec})
 	svc := dashboardServiceWithDB(db)
-	rec.reset()
+	rec.Reset()
 	if _, err := svc.Summarize(ctx, repository.PersonalBook(s.user), service.PeriodCurrentMonth); err != nil {
 		t.Fatal(err)
 	}
-	summary := rec.snapshot()
+	summary := rec.Statements()
 	if got := countContaining(summary, "SELECT id FROM categories WHERE txn_in_transfer_category(id)"); got == 0 {
 		t.Errorf("summary never checked transfer categories per category (%d statements)", len(summary))
 	}
@@ -1071,12 +1040,12 @@ func TestLedgerScale_TransferCategoryCheckedOncePerCategory(t *testing.T) {
 		t.Errorf("summary still called txn_in_transfer_category for each transfer row (%d times)", got)
 	}
 
-	rec.reset()
+	rec.Reset()
 	repo := repository.NewTransactionRepository(db)
 	if _, err := repo.ListUnmatchedTransfers(ctx, s.user, s.accounts["LGR Checking 0"], s.usd, nil, scaleDate(2026, time.May, 1)); err != nil {
 		t.Fatal(err)
 	}
-	list := rec.snapshot()
+	list := rec.Statements()
 	if got := countContaining(list, "category_id IN (SELECT id FROM categories WHERE txn_in_transfer_category(id))"); got == 0 {
 		t.Errorf("ListUnmatchedTransfers never checked transfer categories per category (%d statements)", len(list))
 	}
@@ -1153,13 +1122,13 @@ func TestLedgerScale_Measure(t *testing.T) {
 		var times []time.Duration
 		var statements int
 		for i := 0; i < 5; i++ {
-			rec.reset()
+			rec.Reset()
 			start := time.Now()
 			if err := r.fn(); err != nil {
 				t.Fatalf("%s: %v", r.name, err)
 			}
 			times = append(times, time.Since(start))
-			statements = len(rec.snapshot())
+			statements = len(rec.Statements())
 		}
 		t.Logf("MEASURE %s median=%s samples=%v statements=%d", r.name, medianDuration(times), times, statements)
 	}
