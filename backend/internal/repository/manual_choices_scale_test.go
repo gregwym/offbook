@@ -14,9 +14,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// At production scale (the production log read 2,008 rows per call), the
-// category tree is checked once per category by an uncorrelated subplan, not
-// once per ledger row (#1301).
+// At a few thousand ledger rows across 24 categories, the category tree is
+// checked once per category by an uncorrelated subplan, not once per ledger
+// row (#1301).
 func TestManualChoicesAtProductionScale(t *testing.T) {
 	g := openTestDB(t)
 	ctx := context.Background()
@@ -50,9 +50,9 @@ func TestManualChoicesAtProductionScale(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		cats = append(cats, mk(fmt.Sprintf("Scale Transfer %d", i), fmt.Sprintf("scale-transfer-%d-%d", tag, i), &transferRoot))
 	}
-	// 2,408 manual rows over 24 categories: 2,008 spending rows and 400
-	// Transfer rows, the number of rows production's ManualChoices returned.
-	rows := make([]model.Transaction, 2408)
+	// 2,376 manual rows over 24 categories: 1,980 spending rows and 396
+	// Transfer rows.
+	rows := make([]model.Transaction, 2376)
 	day := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	for i := range rows {
 		method := "manual"
@@ -71,8 +71,8 @@ func TestManualChoicesAtProductionScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqls := rec.snapshot()
-	if len(out) != 2008 || len(sqls) != 1 {
-		t.Fatalf("rows=%d statements=%d, want 2008 and 1", len(out), len(sqls))
+	if len(out) != 1980 || len(sqls) != 1 {
+		t.Fatalf("rows=%d statements=%d, want 1980 and 1", len(out), len(sqls))
 	}
 	if !strings.Contains(sqls[0], "txn_in_uncounted_category(id)") || strings.Contains(sqls[0], "txn_in_uncounted_category(transactions.category_id)") {
 		t.Errorf("ManualChoices SQL still checks the tree per row: %s", sqls[0])
@@ -86,7 +86,7 @@ func TestManualChoicesAtProductionScale(t *testing.T) {
 		t.Errorf("ManualChoices plan has no once-per-category subplan:\n%s", text)
 	}
 	for _, line := range plan {
-		if strings.Contains(line, "txn_in_uncounted_category") && strings.Contains(line, "loops=2008") {
+		if strings.Contains(line, "txn_in_uncounted_category") && strings.Contains(line, "loops=1980") {
 			t.Errorf("function still runs once per ledger row: %s", line)
 		}
 	}
