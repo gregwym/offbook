@@ -160,9 +160,31 @@ describe('After tax (#1261)', () => {
     const sheet = await screen.findByRole('dialog', { name: 'After tax' })
     fireEvent.click(within(sheet).getByRole('button', { name: /PUNKNOWN/ }))
     const edit = await screen.findByRole('dialog', { name: 'Edit details' })
+    // The batch is a number of units, never that many dollars.
+    expect(edit).toHaveTextContent('5.00 PUNKNOWN')
+    expect(edit).not.toHaveTextContent('$5')
     fireEvent.change(within(edit).getByLabelText('Total cost'), { target: { value: '400' } })
     fireEvent.click(within(edit).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patches).toEqual([{ total_cost: '400' }]))
+  })
+
+  it('lists several unpriced batches in units of the holding', async () => {
+    server.use(summaryWith({
+      ...rateSummary, complete: false, holdings: [],
+      unknown_cost: [{
+        account_id: 1, account_name: 'Wallet', asset_id: 2, symbol: 'BTC', value: '1000',
+        rows: [
+          { id: 9, date: '2026-02-02', description: 'Transfer in', amount: '0.5' },
+          { id: 10, date: '2026-03-02', description: 'Transfer in', amount: '0.00012' },
+        ],
+      }],
+    }))
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /After tax/ }))
+    const sheet = await screen.findByRole('dialog', { name: 'After tax' })
+    fireEvent.click(within(sheet).getByRole('button', { name: /BTC/ }))
+    expect(within(sheet).getByRole('button', { name: /2026-02-02/ })).toHaveTextContent('0.5 BTC')
+    expect(within(sheet).getByRole('button', { name: /2026-03-02/ })).toHaveTextContent('0.00012 BTC')
   })
 
   it('offers Tax only for investment accounts and saves the chosen treatment', async () => {

@@ -38,7 +38,7 @@ export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
   const [shortRate, setShortRate] = useState(at?.short_term_rate ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [editing, setEditing] = useState<Transaction | null>(null)
+  const [editing, setEditing] = useState<{ tx: Transaction; symbol: string } | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
 
@@ -84,14 +84,14 @@ export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
     }
   }
 
-  const openFill = async (id: number) => {
+  const openFill = async (id: number, symbol: string) => {
     setOpening(true)
     setError(null)
     try {
       const found = await listTransactions({ transaction_id: id, limit: 1 })
       const tx = found.items[0]
       if (!tx) throw new Error('That entry could not be read.')
-      setEditing(tx)
+      setEditing({ tx, symbol })
     } catch (err) {
       setError(errMsg(err))
     } finally {
@@ -102,7 +102,7 @@ export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
   const pickUnknown = (u: AfterTaxUnknown) => {
     const key = `${u.account_id}-${u.asset_id}`
     if (u.rows.length === 1) {
-      void openFill(u.rows[0].id)
+      void openFill(u.rows[0].id, u.symbol)
     } else if (u.rows.length > 1) {
       setExpanded((current) => (current === key ? null : key))
     }
@@ -198,9 +198,9 @@ export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
                         <ul className="mb-2 space-y-1 pl-2">
                           {u.rows.map((r) => (
                             <li key={r.id}>
-                              <button type="button" onClick={() => void openFill(r.id)} disabled={opening} className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted">
+                              <button type="button" onClick={() => void openFill(r.id, u.symbol)} disabled={opening} className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted">
                                 <span className="min-w-0 truncate"><span className="text-ink">{r.date}</span> {r.description}</span>
-                                <AmountDisplay amount={r.amount} currency={currency} className="shrink-0" />
+                                <AmountDisplay amount={r.amount} currency={u.symbol} exact className="shrink-0" />
                               </button>
                             </li>
                           ))}
@@ -217,8 +217,8 @@ export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
       </DetailSheet>
       {editing && (
         <EditDetailsModal
-          tx={editing}
-          currency={currency}
+          tx={editing.tx}
+          currency={editing.symbol}
           suggestions={[]}
           showTotalCost
           onClose={() => setEditing(null)}
