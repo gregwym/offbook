@@ -51,6 +51,10 @@ type TransactionRepository interface {
 	// per (account, asset) and folds quantities + cash legs together.
 	// Takes the position lock first (see lockPosition).
 	ListByAccountAndAsset(ctx context.Context, userID, accountID, assetID int64) ([]model.Transaction, error)
+	// ListByAccount returns every non-deleted transaction of one account,
+	// ordered by transaction_date ASC, id ASC. Read-only callers that need
+	// more than one asset use this instead of per-asset lookups (#1297).
+	ListByAccount(ctx context.Context, userID, accountID int64) ([]model.Transaction, error)
 	// ListForCostBasis returns the same rows as ListByAccountAndAsset with the
 	// category slugs and the cash partner's fields joined in one query, so the
 	// walk never asks per row (#1261).

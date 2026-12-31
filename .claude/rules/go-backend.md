@@ -8,6 +8,7 @@ paths:
 - Response envelope: every handler wraps. Success-list → `{"data": [...], "total": N}`; success-single → `{"data": {...}}`; error → `{"error": "...", "code": "..."}`. No bare-object responses, including infra/health.
 - Services: receive repository interfaces as constructor args. Never instantiate DB directly.
 - Repositories: GORM calls only. Return domain models, not GORM-specific types.
+- Never query inside a loop over accounts, holdings, files or rows. Read each kind of data once per request, then match in memory. Do not call a SQL function once per row of a growing table. The number of SQL queries must not depend on how many records there are.
 - Money: shopspring/decimal everywhere. Never float64 for monetary values.
 - Errors: services return domain errors (ErrAccountNotFound, ErrDuplicateTransaction).
   Handlers map domain errors to HTTP status codes.

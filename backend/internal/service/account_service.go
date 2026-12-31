@@ -561,13 +561,26 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 		return fmt.Errorf("list positions for balances: %w", err)
 	}
 	byAccount := make(map[int64][]model.Position)
+	assetIDs, quoteIDs := map[int64]bool{}, map[int64]bool{}
 	for _, p := range positions {
 		byAccount[p.AccountID] = append(byAccount[p.AccountID], p)
+		assetIDs[p.AssetID] = true
+	}
+	for _, r := range resps {
+		quoteIDs[r.PrimaryQuoteAssetID] = true
 	}
 	now := time.Now().UTC()
-	assets := make(map[int64]*model.Asset)
+	valSvc, loaded, err := preloadValuation(ctx, s.db, s.valuationSvc, assetIDs, quoteIDs, now, now)
+	if err != nil {
+		return fmt.Errorf("value accounts: %w", err)
+	}
+	assets := make(map[int64]*model.Asset, len(loaded))
+	for id := range loaded {
+		a := loaded[id]
+		assets[id] = &a
+	}
 	for _, r := range resps {
-		val, err := s.valuationSvc.ValuePositions(ctx, byAccount[r.ID], now, r.PrimaryQuoteAssetID)
+		val, err := valSvc.ValuePositions(ctx, byAccount[r.ID], now, r.PrimaryQuoteAssetID)
 		if err != nil {
 			return fmt.Errorf("value account %d: %w", r.ID, err)
 		}
@@ -588,16 +601,28 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		return fmt.Errorf("list account %d positions: %w", r.ID, err)
 	}
 	now := time.Now().UTC()
-	assets := make(map[int64]*model.Asset)
+	assetIDs := map[int64]bool{}
+	for _, p := range positions {
+		assetIDs[p.AssetID] = true
+	}
+	valSvc, loaded, err := preloadValuation(ctx, s.db, s.valuationSvc, assetIDs, map[int64]bool{r.PrimaryQuoteAssetID: true}, now, now)
+	if err != nil {
+		return fmt.Errorf("value account %d: %w", r.ID, err)
+	}
+	assets := make(map[int64]*model.Asset, len(loaded))
+	for id := range loaded {
+		a := loaded[id]
+		assets[id] = &a
+	}
 	if !model.IsPortfolioAccountType(r.AccountType) {
-		val, err := s.valuationSvc.ValuePositions(ctx, positions, now, r.PrimaryQuoteAssetID)
+		val, err := valSvc.ValuePositions(ctx, positions, now, r.PrimaryQuoteAssetID)
 		if err != nil {
 			return fmt.Errorf("value account %d: %w", r.ID, err)
 		}
 		return s.setBalance(ctx, r, len(positions), val, assets)
 	}
 
-	val, values, err := s.valuationSvc.ValuePositionsWithDetails(ctx, positions, now, r.PrimaryQuoteAssetID)
+	val, values, err := valSvc.ValuePositionsWithDetails(ctx, positions, now, r.PrimaryQuoteAssetID)
 	if err != nil {
 		return fmt.Errorf("value account %d: %w", r.ID, err)
 	}
@@ -607,6 +632,18 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 	if err := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).Pluck("primary_currency_asset_id", &primary).Error; err != nil {
 		return fmt.Errorf("load primary currency: %w", err)
 	}
+	var costBatch *PositionCostBatch
+	var costed []model.Position
+	for _, p := range positions {
+		if !p.Quantity.IsZero() {
+			costed = append(costed, p)
+		}
+	}
+	if len(costed) > 0 {
+		if costBatch, err = NewPositionCostBatch(ctx, s.db, userID, costed, primary); err != nil {
+			return err
+		}
+	}
 	var total HoldingsGain
 	known := false
 	var vestingReasons []string
@@ -615,11 +652,15 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		if p.Quantity.IsZero() {
 			continue
 		}
-		a, err := s.assetRepo.GetByID(ctx, p.AssetID)
-		if err != nil {
-			return fmt.Errorf("load asset %d: %w", p.AssetID, err)
+		a, ok := loaded[p.AssetID]
+		if !ok {
+			t, err := s.assetRepo.GetByID(ctx, p.AssetID)
+			if err != nil {
+				return fmt.Errorf("load asset %d: %w", p.AssetID, err)
+			}
+			a, loaded[p.AssetID] = *t, *t
 		}
-		assets[a.ID] = a
+		assets[a.ID] = &a
 		detail := AccountPosition{
 			Unconfirmed:    p.BalanceUnconfirmed,
 			AssetID:        a.ID,
@@ -660,11 +701,11 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 				detail.Price = &price
 			} else if p.VestingTracked {
 				// No unit is counted, so the value needed no price. The awards still show one.
-				if market, err := s.valuationSvc.Value(ctx, model.Position{AssetID: a.ID, Quantity: decimal.NewFromInt(1)}, now, r.PrimaryQuoteAssetID); err == nil {
+				if market, err := valSvc.Value(ctx, model.Position{AssetID: a.ID, Quantity: decimal.NewFromInt(1)}, now, r.PrimaryQuoteAssetID); err == nil {
 					detail.Price, detail.PriceAsOf = &market.Value, market.AsOf
 				}
 			}
-			cost, err := PositionCost(ctx, s.db, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), p, primary)
+			cost, err := costBatch.Cost(ctx, p)
 			if err != nil {
 				return err
 			}

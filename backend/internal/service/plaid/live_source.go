@@ -191,16 +191,20 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 			return out, err
 		}
 		out.Total, out.NextOffset = sourcePageProgress(page.Total, window.offset, len(page.Rows))
+		page.Rows = slices.DeleteFunc(page.Rows, func(row sourceTransaction) bool {
+			return row.AccountID != bindings.externalAccount || in.TransactionID != "" && row.ID != in.TransactionID
+		})
+		ids := make([]string, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			ids = append(ids, row.ID)
+		}
+		entries, err := bindings.ledgerIDs(ctx, ids)
+		if err != nil {
+			return out, err
+		}
 		rows := make([]liveBankTransaction, 0, len(page.Rows))
 		for _, row := range page.Rows {
-			if row.AccountID != bindings.externalAccount || in.TransactionID != "" && row.ID != in.TransactionID {
-				continue
-			}
-			ids, err := bindings.ledgerIDs(ctx, row.ID)
-			if err != nil {
-				return out, err
-			}
-			rows = append(rows, liveBankTransaction{sourceTransaction: row, OffbookIDs: ids})
+			rows = append(rows, liveBankTransaction{sourceTransaction: row, OffbookIDs: entries[row.ID]})
 		}
 		out.Data = rows
 	case "investment_transactions":
@@ -210,21 +214,28 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 			return out, err
 		}
 		out.Total, out.NextOffset = sourcePageProgress(page.Total, window.offset, len(page.Rows))
+		page.Rows = slices.DeleteFunc(page.Rows, func(row sourceInvestmentTransaction) bool {
+			return row.AccountID != bindings.externalAccount || in.TransactionID != "" && row.ID != in.TransactionID
+		})
+		// A cancellation shows the entries of the trade it cancels.
+		bankID := func(row sourceInvestmentTransaction) string {
+			if row.CancelTransactionID != nil {
+				return *row.CancelTransactionID
+			}
+			return row.ID
+		}
+		ids := make([]string, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			ids = append(ids, bankID(row))
+		}
+		entries, err := bindings.ledgerIDs(ctx, ids)
+		if err != nil {
+			return out, err
+		}
 		kept := make([]liveInvestmentTransaction, 0, len(page.Rows))
 		securities := make(map[string]bool)
 		for _, row := range page.Rows {
-			if row.AccountID != bindings.externalAccount || in.TransactionID != "" && row.ID != in.TransactionID {
-				continue
-			}
-			id := row.ID
-			if row.CancelTransactionID != nil {
-				id = *row.CancelTransactionID
-			}
-			ids, err := bindings.ledgerIDs(ctx, id)
-			if err != nil {
-				return out, err
-			}
-			kept = append(kept, liveInvestmentTransaction{sourceInvestmentTransaction: row, OffbookIDs: ids})
+			kept = append(kept, liveInvestmentTransaction{sourceInvestmentTransaction: row, OffbookIDs: entries[bankID(row)]})
 			if row.SecurityID != nil {
 				securities[*row.SecurityID] = true
 			}
