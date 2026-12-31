@@ -113,6 +113,15 @@ type TransactionService struct {
 	// (#375); see WithStatementPositions. Optional.
 	db        *gorm.DB
 	assetRepo repository.AssetRepository
+	// reads is this request's one-read snapshot of the accounts it previews.
+	// It is set only on a call's own copy of the service and cleared inside a
+	// write transaction, which reads the ledger again.
+	reads *importReads
+	// omitImportVersion leaves out a preview's version when only its summary
+	// is wanted (the waiting-files list); opening or saving keeps it.
+	omitImportVersion bool
+	// summaryOnly skips preview parts the waiting-files summary does not read.
+	summaryOnly bool
 }
 
 func NewTransactionService(
@@ -275,6 +284,9 @@ func (s *TransactionService) filer(ctx context.Context, userID int64) (*Filer, e
 	if s.db == nil {
 		return &Filer{}, nil
 	}
+	if s.reads != nil {
+		return s.filerSnapshot(ctx, userID)
+	}
 	return LoadFiler(ctx, s.db, userID, repository.ShownAccounts(userID))
 }
 
@@ -327,6 +339,9 @@ func (s *TransactionService) inTx(ctx context.Context, fn func(ts *TransactionSe
 		if s.assetRepo != nil {
 			ts.assetRepo = repository.NewAssetRepository(tx)
 		}
+		// A transaction sees the ledger on its own, so a snapshot read before
+		// it started must never be reused inside it.
+		ts.reads = newImportReads()
 		return fn(&ts)
 	})
 }
@@ -834,7 +849,7 @@ func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) e
 
 // shownAccount is an account the owner can read or pick.
 func (s *TransactionService) shownAccount(ctx context.Context, userID, accountID int64) (*model.Account, error) {
-	return ownedAccount(s.accountRepo.GetByID(ctx, userID, accountID))
+	return ownedAccount(s.accountFor(ctx, userID, accountID, false))
 }
 
 // ImportAccount returns the account of an import preview or an AI help request,
@@ -862,7 +877,7 @@ func (s *TransactionService) ImportCurrency(ctx context.Context, userID, account
 // accountWithHidden is for work on what an account already holds, which goes
 // on while it is hidden.
 func (s *TransactionService) accountWithHidden(ctx context.Context, userID, accountID int64) (*model.Account, error) {
-	return ownedAccount(s.accountRepo.GetWithHidden(ctx, userID, accountID))
+	return ownedAccount(s.accountFor(ctx, userID, accountID, true))
 }
 
 func ownedAccount(a *model.Account, err error) (*model.Account, error) {

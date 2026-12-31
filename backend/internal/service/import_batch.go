@@ -287,7 +287,7 @@ func (s *TransactionService) accountCurrency(ctx context.Context, account *model
 	if s.assetRepo == nil {
 		return ""
 	}
-	quote, err := s.assetRepo.GetByID(ctx, account.PrimaryQuoteAssetID)
+	quote, err := s.assetByID(ctx, account.PrimaryQuoteAssetID)
 	if err != nil || quote == nil {
 		return ""
 	}

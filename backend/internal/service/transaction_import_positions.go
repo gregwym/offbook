@@ -178,12 +178,7 @@ func matchHeldAssets(held []model.Asset, symbol, name string) []model.Asset {
 
 // accountHeldAssets lists the non-cash assets currently held in the account.
 func (s *TransactionService) accountHeldAssets(ctx context.Context, account *model.Account) ([]model.Asset, error) {
-	var held []model.Asset
-	err := s.db.WithContext(ctx).
-		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND quantity <> 0 AND deleted_at IS NULL)", account.UserID, account.ID).
-		Where("kind <> ?", model.AssetKindFiat).
-		Order("symbol, id").Find(&held).Error
-	return held, err
+	return s.accountAssets(ctx, account, true)
 }
 
 // bookedAsset is the asset that an earlier import booked this line to: the same
@@ -258,7 +253,7 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 			if id == 0 {
 				continue
 			}
-			booked, err := s.assetRepo.GetByID(ctx, id)
+			booked, err := s.assetByID(ctx, id)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -350,12 +345,15 @@ func (s *TransactionService) resolveStatementAssets(ctx context.Context, account
 // resolveBareSymbol finds the asset of a symbol whose file names no kind: what
 // the account holds under it, else what this type of account holds.
 func (s *TransactionService) resolveBareSymbol(ctx context.Context, account *model.Account, symbol string) (*model.Asset, error) {
-	var held []model.Asset
-	err := s.db.WithContext(ctx).Where("symbol = ? AND kind <> ?", symbol, model.AssetKindFiat).
-		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND quantity <> 0 AND deleted_at IS NULL)", account.UserID, account.ID).
-		Find(&held).Error
+	all, err := s.accountHeldAssets(ctx, account)
 	if err != nil {
 		return nil, err
+	}
+	var held []model.Asset
+	for _, a := range all {
+		if a.Symbol == symbol {
+			held = append(held, a)
+		}
 	}
 	switch {
 	case len(held) == 1:
@@ -386,10 +384,7 @@ func (s *TransactionService) absentHoldings(ctx context.Context, account *model.
 	if ext.HoldingsAt == nil {
 		return nil, nil
 	}
-	var held []model.Asset
-	err := s.db.WithContext(ctx).Where("kind <> ?", model.AssetKindFiat).
-		Where("id IN (SELECT asset_id FROM positions WHERE user_id = ? AND account_id = ? AND deleted_at IS NULL)", account.UserID, account.ID).
-		Order("symbol, id").Find(&held).Error
+	held, err := s.accountAssets(ctx, account, false)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +396,7 @@ func (s *TransactionService) absentHoldings(ctx context.Context, account *model.
 		}) {
 			continue
 		}
-		quantity, err := s.repo.FoldQuantityThrough(ctx, account.UserID, account.ID, asset.ID, *ext.HoldingsAt)
+		quantity, err := s.foldQuantityThrough(ctx, account.UserID, account.ID, asset.ID, *ext.HoldingsAt)
 		if err != nil {
 			return nil, err
 		}
@@ -421,7 +416,7 @@ func (s *TransactionService) resolveAsset(ctx context.Context, symbol, proposedK
 	}
 	var found *model.Asset
 	for _, k := range kinds {
-		a, err := s.assetRepo.GetBySymbolKind(ctx, symbol, k)
+		a, err := s.assetBySymbolKind(ctx, symbol, k)
 		if err == nil {
 			if found != nil {
 				return nil, errAmbiguousAsset
@@ -451,15 +446,24 @@ func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, 
 	if brokerage || len(ext.Positions) > 0 {
 		return true, nil
 	}
+	key := importAccountKey{account.UserID, account.ID}
+	if s.reads != nil {
+		if res, ok := s.reads.mayInclude[key]; ok {
+			return res.value, res.err
+		}
+	}
 	var held bool
 	err := s.db.WithContext(ctx).Model(&model.Position{}).
 		Joins("JOIN assets ON assets.id = positions.asset_id").
 		Where("positions.user_id = ? AND positions.account_id = ? AND assets.kind <> ?", account.UserID, account.ID, model.AssetKindFiat).
 		Select("true").Limit(1).Scan(&held).Error
 	if err != nil {
-		return false, fmt.Errorf("check for statement account holdings: %w", err)
+		err = fmt.Errorf("check for statement account holdings: %w", err)
 	}
-	return held, nil
+	if s.reads != nil {
+		s.reads.mayInclude[key] = importBoolResult{value: held, err: err}
+	}
+	return held, err
 }
 
 // readPosition finds the asset a reported holding names. A holding that could
@@ -518,7 +522,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 			pv.AssetStatus = AssetNew
 			if asset != nil {
 				pv.AssetStatus, assetID = AssetExisting, asset.ID
-				if fold, err = s.repo.FoldQuantityThrough(ctx, userID, account.ID, assetID, p.AsOf); err != nil {
+				if fold, err = s.foldQuantityThrough(ctx, userID, account.ID, assetID, p.AsOf); err != nil {
 					return fmt.Errorf("fold %s: %w", p.Symbol, err)
 				}
 			}
@@ -561,7 +565,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		return fmt.Errorf("holdings left out of the file: %w", err)
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
-		cash, err := s.assetRepo.GetByID(ctx, closing)
+		cash, err := s.assetByID(ctx, closing)
 		if err != nil {
 			return fmt.Errorf("cash asset: %w", err)
 		}
@@ -569,7 +573,11 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		// when owed, positive when a card or loan is in credit) — the extractor
 		// contract — so it is the position quantity as-is (#670).
 		reported := *ext.ClosingBalance
-		entries, err := s.repo.ListByAccountAndAsset(ctx, userID, account.ID, cash.ID)
+		if s.summaryOnly {
+			res.ClosingBalance = &BalancePreview{Symbol: cash.Symbol, Reported: reported, AsOf: *ext.ClosingBalanceAt}
+			return nil
+		}
+		entries, err := s.listByAccountAndAsset(ctx, userID, account.ID, cash.ID)
 		if err != nil {
 			return err
 		}

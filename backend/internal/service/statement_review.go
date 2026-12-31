@@ -248,11 +248,15 @@ func merchantMatch(a, b string) int {
 // differ. Unless every statement around it is here, an entry can belong to
 // another one, and then the name has to agree as well.
 func (b accountBook) nearby(l *importLine, period StatementPeriod, taken func(int64) bool) []model.Transaction {
-	covered, listed := b.covered(period), b.onFiles(period.Deposit)
+	return b.nearbyPrepared(l, period, taken, b.covered(period), b.onFiles(period.Deposit))
+}
+
+func (b accountBook) nearbyPrepared(l *importLine, period StatementPeriod, taken func(int64) bool, covered StatementPeriod, listed map[int64]bool) []model.Transaction {
+	lineD := lineDays(l.row)
+	lineAmount := l.row.Amount.String()
 	var out []model.Transaction
-	consider := func(t model.Transaction, named bool) {
-		if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || !t.Amount.Equal(l.row.Amount) || listed[t.ID] || taken(t.ID) ||
-			bankDay(t).After(period.To) || daysApart(lineDays(l.row), entryDays(t)) > transitDays {
+	check := func(t model.Transaction, day time.Time, named bool) {
+		if day.After(period.To) || daysApart(lineD, entryDays(t)) > transitDays {
 			return
 		}
 		if named && merchantMatch(l.row.Description, value(t.Description)) == 0 {
@@ -260,11 +264,56 @@ func (b accountBook) nearby(l *importLine, period StatementPeriod, taken func(in
 		}
 		out = append(out, t)
 	}
-	for _, t := range b.Rows {
-		consider(t, !covered.decided(bankDay(t)))
+	rowIndexes, ok := b.rowByAmount[lineAmount]
+	useIndex := ok && b.rowByAmount != nil
+	if useIndex {
+		for _, i := range rowIndexes {
+			t := b.Rows[i]
+			if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || listed[t.ID] || taken(t.ID) {
+				continue
+			}
+			day := bankDay(t)
+			if len(b.rowBankDays) == len(b.Rows) {
+				day = b.rowBankDays[i]
+			}
+			check(t, day, !covered.decided(day))
+		}
+	} else if b.rowByAmount == nil {
+		for i, t := range b.Rows {
+			if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || listed[t.ID] || taken(t.ID) || !amountEqual(t.Amount, l.row.Amount) {
+				continue
+			}
+			day := bankDay(t)
+			if len(b.rowBankDays) == len(b.Rows) {
+				day = b.rowBankDays[i]
+			}
+			check(t, day, !covered.decided(day))
+		}
 	}
-	for _, t := range b.Aside {
-		consider(t, true)
+	asideIndexes, ok := b.asideByAmount[lineAmount]
+	if ok && b.asideByAmount != nil {
+		for _, i := range asideIndexes {
+			t := b.Aside[i]
+			if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || listed[t.ID] || taken(t.ID) {
+				continue
+			}
+			day := bankDay(t)
+			if len(b.asideBankDays) == len(b.Aside) {
+				day = b.asideBankDays[i]
+			}
+			check(t, day, true)
+		}
+	} else if b.asideByAmount == nil {
+		for i, t := range b.Aside {
+			if t.Kind != model.KindFlow || t.Pending || t.AssetID != l.asset || listed[t.ID] || taken(t.ID) || !amountEqual(t.Amount, l.row.Amount) {
+				continue
+			}
+			day := bankDay(t)
+			if len(b.asideBankDays) == len(b.Aside) {
+				day = b.asideBankDays[i]
+			}
+			check(t, day, true)
+		}
 	}
 	return out
 }
@@ -281,6 +330,7 @@ func (b accountBook) pairEntries(lines []importLine, free []int, sameDay [][]Can
 		days  int
 	}
 	var pairs []pair
+	covered, listed := b.covered(period), b.onFiles(period.Deposit)
 	for n, i := range free {
 		l := &lines[i]
 		add := func(t model.Transaction, days int) {
@@ -289,7 +339,7 @@ func (b accountBook) pairEntries(lines []importLine, free []int, sameDay [][]Can
 		for _, c := range sameDay[n] {
 			add(*b.row(c.ID), 0)
 		}
-		for _, t := range b.nearby(l, period, taken) {
+		for _, t := range b.nearbyPrepared(l, period, taken, covered, listed) {
 			if !slices.ContainsFunc(sameDay[n], func(c Candidate) bool { return c.ID == t.ID }) {
 				add(t, daysApart(lineDays(l.row), entryDays(t)))
 			}
@@ -376,7 +426,7 @@ func (b accountBook) reviewStatement(period StatementPeriod, asset int64, lines 
 		best := 0
 		nearest := transitDays + 1
 		for _, l := range known {
-			if !l.amount.Equal(t.Amount) {
+			if !amountEqual(l.amount, t.Amount) {
 				continue
 			}
 			score, days := merchantMatch(e.Description, l.Description), daysApart(entryDays(t), l.days)

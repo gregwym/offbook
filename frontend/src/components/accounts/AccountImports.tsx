@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { discardImportJob, listImportActivity } from '../../api/imports'
+import { useEffect, useRef, useState } from 'react'
+import { requestImportActivity } from '../../api/importActivity'
+import { discardImportJob } from '../../api/imports'
 import type { ImportJob } from '../../types/transaction'
 import { LoadFailed } from '../LoadFailed'
 import { PHASE_LABEL, jobFailureMessage, jobPhase, partRead } from '../import/importFile'
@@ -21,17 +22,23 @@ export function AccountImports({ accountID, version, onOpen }: {
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [undismissed, setUndismissed] = useState<number | null>(null)
+  const [updating, setUpdating] = useState(false)
+  const seenVersion = useRef(version)
 
   useEffect(() => {
     let live = true
-    listImportActivity(accountID)
+    const fresh = seenVersion.current !== version
+    seenVersion.current = version
+    Promise.resolve().then(() => { if (live) setUpdating(true) })
+    requestImportActivity(accountID, { fresh })
       .then(({ active, failed }) => {
         if (!live) return
         setJobsFor(accountID)
         setJobs([...active, ...failed])
         setLoadFailed(false)
+        setUpdating(false)
       })
-      .catch(() => { if (live) setLoadFailed(true) })
+      .catch(() => { if (live) { setLoadFailed(true); setUpdating(false) } })
     return () => { live = false }
   }, [accountID, version, attempt])
 
@@ -68,6 +75,7 @@ export function AccountImports({ accountID, version, onOpen }: {
           <div role="status" className="min-w-0 flex-1 basis-60">
             <p className="font-medium wrap-anywhere">{shown.length} statements to review</p>
             <p className="mt-0.5">{manifestSummaryText(rows)}</p>
+            {updating && <p className="mt-0.5 text-xs text-sub">Updating…</p>}
           </div>
           <button type="button" onClick={() => onOpen()} className="btn btn-sm">Review statements</button>
         </li>
@@ -97,6 +105,7 @@ export function AccountImports({ accountID, version, onOpen }: {
                 : readingNow ? partRead(job) ?? 'A long statement can take several minutes.'
                   : manifestReason(row)}
           </p>
+          {updating && <p className="mt-0.5 text-xs text-sub">Updating…</p>}
           {undismissed === job.id && <p role="alert" className="mt-0.5 font-medium">Couldn’t dismiss this. Try again.</p>}
         </div>
         <div className="flex gap-2">

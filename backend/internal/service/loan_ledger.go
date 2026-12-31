@@ -362,12 +362,12 @@ func loanDebtChargePart(description string) string {
 // fileLoanDebtCharge files a negative row that adds interest or a fee to the
 // loan balance under the interest or fee category. The owner's earlier manual
 // choice for the same part on this account wins.
-func fileLoanDebtCharge(ctx context.Context, db *gorm.DB, filer *Filer, t *model.Transaction, part string, mortgage bool) bool {
+func (s *TransactionService) fileLoanDebtCharge(ctx context.Context, filer *Filer, t *model.Transaction, part string, mortgage bool) bool {
 	if part == "" {
 		return false
 	}
 	t.LoanPaymentPart = new(part)
-	if owner := ownerLoanPartCategory(ctx, db, t.UserID, t.AccountID, part); owner != nil {
+	if owner := s.ownerLoanPartCategoryCached(ctx, t.UserID, t.AccountID, part); owner != nil {
 		t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = new(*owner), new(MethodHistory), nil
 		return true
 	}

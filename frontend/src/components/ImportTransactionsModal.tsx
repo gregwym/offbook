@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Sparkles, UploadCloud } from 'lucide-react'
-import { ImportError, commitImportJob, discardImportJob, getImportJob, listImportActivity, readImport, uploadImport } from '../api/imports'
+import { requestImportActivity } from '../api/importActivity'
+import { ImportError, commitImportJob, discardImportJob, getImportJob, readImport, uploadImport } from '../api/imports'
 import { getGlobalAISettings } from '../api/aiSettings'
 import { listCategories } from '../api/categories'
 import { isBrokerage } from '../lib/accountActions'
@@ -91,6 +92,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [duplicate, setDuplicate] = useState<{ prior: PriorImport | null; reading: Reading } | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [historyState, setHistoryState] = useState<History | null>(null)
+  const [listUpdating, setListUpdating] = useState(false)
   const [dismissing, setDismissing] = useState<number | null>(null)
   const [dismissFailed, setDismissFailed] = useState<number | null>(null)
   const [aiSettings, setAiSettings] = useState<GlobalAISettings | null>(null)
@@ -100,6 +102,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const errorRef = useRef<HTMLDivElement | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [manifest, setManifest] = useState<ManifestRow[] | null>(null)
+  const seenHistoryVersion = useRef(historyVersion)
   const [fromList, setFromList] = useState(false)
   const [uploadingBatch, setUploadingBatch] = useState(false)
   const [savingBatch, setSavingBatch] = useState(false)
@@ -163,9 +166,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   useEffect(() => {
     if (!accountID) return
     let cancelled = false
-    listImportActivity(Number(accountID))
+    const fresh = seenHistoryVersion.current !== historyVersion
+    seenHistoryVersion.current = historyVersion
+    Promise.resolve().then(() => { if (!cancelled) setListUpdating(true) })
+    requestImportActivity(Number(accountID), { fresh })
       .then((activity) => {
         if (cancelled) return
+        setListUpdating(false)
         setHistoryState({ accountID, ...activity, loadFailed: false })
         const rows = serverManifestRows(activity)
         if (loadedAccount.current !== accountID) {
@@ -181,7 +188,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
           setManifest((prev) => prev === null ? prev : mergeManifestRows(rows, prev))
         }
       })
-      .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], active: [], failed: [], loadFailed: true }) })
+      .catch(() => {
+        if (cancelled) return
+        setListUpdating(false)
+        setHistoryState({ accountID, entries: [], active: [], failed: [], loadFailed: true })
+      })
     return () => { cancelled = true }
   }, [accountID, historyVersion, showList])
 
@@ -790,11 +801,15 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
         {outcome ? <ImportOutcome result={outcome} /> : listOpen ? (
           <>
             {manifestRows.length === 0 ? (
-              <p className="text-sm text-sub">No statements are waiting. Choose files to start a new import.</p>
+              <>
+                {listUpdating && <p role="status" className="text-xs text-sub">Updating…</p>}
+                <p className="text-sm text-sub">No statements are waiting. Choose files to start a new import.</p>
+              </>
             ) : (
               <ImportManifest
                 rows={manifestRows}
                 history={history?.entries ?? []}
+                updating={listUpdating}
                 busy={working || uploadingBatch || savingBatch}
                 dismissing={dismissing}
                 dismissFailed={dismissFailed}
