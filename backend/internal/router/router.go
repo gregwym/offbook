@@ -57,7 +57,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	accountRepo := repository.NewAccountRepository(gormDB)
 	plaidItemRepo := repository.NewPlaidItemRepository(gormDB)
 	assetRepo := repository.NewAssetRepository(gormDB)
-	positionRepo := repository.NewPositionRepository(gormDB)
 	currentPositions := repository.NewCurrentPositionRepository(gormDB)
 	priceRepo := repository.NewPriceRepository(gormDB)
 	balanceObservationRepo := repository.NewBalanceObservationRepository(gormDB)
@@ -161,7 +160,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 			Categories: categorySvc, Rules: ruleSvc, Organize: organizeSvc, Budgets: budgetSvc, Goals: savingsGoalSvc,
 			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Conversations: repository.NewConversationRepository(gormDB),
 			Plaid: plaidSvc, Originals: plaidSourceSvc, Prices: pricesSvc, Valuation: valuationSvc,
-			Users: userRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Reports: dashboardRepo,
+			Users: userRepo, Assets: assetRepo, Positions: currentPositions, PriceHistory: priceRepo, Reports: dashboardRepo,
 			Loans: loanSvc,
 		}),
 	})

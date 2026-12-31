@@ -13,35 +13,46 @@ import (
 )
 
 // PositionCost is the cost shown for a current holding. The bank's saved
-// report wins when it covers exactly the ledger's units; otherwise the ledger
-// is walked now from the transactions and the prices on hand. A cost cached on
-// positions is never trusted here, so a price that arrives later or an edit
-// that changes the history shows up without a write to the position. Every
-// surface — Investments, the account page, MCP positions and the after-tax
-// view — calls this.
+// report wins when it covers exactly the units held; otherwise the ledger is
+// walked now from the transactions and the prices on hand, and counts only when
+// it holds those same units. A merged holding (Mapped) carries the bank's cost
+// and quantity itself; for any other, the cost cached on positions is never
+// trusted, so a price that arrives later or an edit that changes the history
+// shows up without a write to the position. Every surface — Investments, the
+// account page, MCP positions and the after-tax view — calls this.
 func PositionCost(
 	ctx context.Context,
 	db *gorm.DB,
 	entries repository.TransactionRepository,
 	prices repository.PriceRepository,
-	userID, accountID, assetID, primaryAssetID int64,
+	held model.Position,
+	primaryAssetID int64,
 ) (*decimal.Decimal, error) {
-	result, err := valuation.Recompute(ctx, entries, prices, userID, accountID, assetID, primaryAssetID)
-	if err != nil {
-		return nil, fmt.Errorf("cost of asset %d: %w", assetID, err)
+	if held.Mapped && held.CostBasis != nil {
+		return held.CostBasis, nil
 	}
-	bank, err := repository.ReportedCost(ctx, db, accountID, assetID, result.Quantity)
+	result, err := valuation.Recompute(ctx, entries, prices, held.UserID, held.AccountID, held.AssetID, primaryAssetID)
 	if err != nil {
-		return nil, fmt.Errorf("cost of asset %d: reported cost: %w", assetID, err)
+		return nil, fmt.Errorf("cost of asset %d: %w", held.AssetID, err)
 	}
-	if bank != nil {
-		return bank, nil
+	if held.Mapped {
+		// The history of a merged holding may sit under another code.
+		if !result.Quantity.Equal(held.Quantity) {
+			return nil, nil
+		}
+	} else {
+		bank, err := repository.ReportedCost(ctx, db, held.AccountID, held.AssetID, result.Quantity)
+		if err != nil {
+			return nil, fmt.Errorf("cost of asset %d: reported cost: %w", held.AssetID, err)
+		}
+		if bank != nil {
+			return bank, nil
+		}
 	}
 	if !result.HasCostBasis {
 		return nil, nil
 	}
-	cb := result.CostBasis
-	return &cb, nil
+	return &result.CostBasis, nil
 }
 
 // RefreshCost recomputes the ledger's cost for one (account, asset) pair and

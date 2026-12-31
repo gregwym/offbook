@@ -641,12 +641,10 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 					detail.Price, detail.PriceAsOf = &market.Value, market.AsOf
 				}
 			}
-			cost := p.CostBasis
 			partialVesting := p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())
-			if !p.Mapped {
-				if cost, err = PositionCost(ctx, s.db, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), userID, r.ID, a.ID, primary); err != nil {
-					return err
-				}
+			cost, err := PositionCost(ctx, s.db, repository.NewTransactionRepository(s.db), repository.NewPriceRepository(s.db), p, primary)
+			if err != nil {
+				return err
 			}
 			if cost != nil && primary == r.PrimaryQuoteAssetID && !partialVesting {
 				gain := priced.Value.Sub(*cost)
