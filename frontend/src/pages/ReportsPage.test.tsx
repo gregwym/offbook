@@ -850,7 +850,7 @@ describe('ReportsPage Cash Flow', () => {
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared net · +$6,835.00')
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
     expect(screen.getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
-    expect(screen.queryByRole('button', { name: 'Transactions' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Transactions' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Groceries $465.00, spending' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Groceries · $465.00')
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
@@ -1426,7 +1426,7 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(within(income).getByLabelText('Selection details')).not.toHaveTextContent(/transaction/)
   })
 
-  it('keeps Household Spending and Income to shared summary without transaction counts', async () => {
+  it('keeps Household Spending and Income to shared totals without transaction counts, with a read-only drill-in', async () => {
     setHouseholdScope(1)
     reportServer((query) => rangeSummary({
       from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'category', count: undefined, missing: undefined,
@@ -1444,7 +1444,7 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(details).toHaveTextContent('Spending · $4,665.00')
     expect(details).toHaveTextContent('Shared accounts only · Summary')
     expect(details).not.toHaveTextContent(/transaction/)
-    expect(within(spendingReport).queryByRole('button', { name: 'Transactions' })).toBeNull()
+    expect(within(spendingReport).getByRole('button', { name: 'Transactions' })).toBeVisible()
     expect(screen.getByText('By category')).toBeVisible()
     fireEvent.click(within(spendingReport).getByRole('button', { name: 'Groceries $465.00 in spending' }))
     expect(details).toHaveTextContent('Groceries · $465.00')
@@ -1457,7 +1457,7 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(incomeReport).toHaveTextContent('$11,500.00')
     expect(within(incomeReport).getByRole('button', { name: 'Salary $10,000.00 in income' })).toBeVisible()
     expect(within(incomeReport).getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
-    expect(within(incomeReport).queryByRole('button', { name: 'Transactions' })).toBeNull()
+    expect(within(incomeReport).getByRole('button', { name: 'Transactions' })).toBeVisible()
   })
 })
 
@@ -3230,5 +3230,141 @@ describe('ReportsPage saved views and restore', () => {
     expect(queries.summary.at(-1)?.get('from')).toBe('2026-12-01')
     expect(queries.summary.at(-1)?.get('to')).toBe('2026-12-28')
     expect(router.state.location.search).toBe('')
+  })
+})
+
+describe('ReportsPage household read-only transaction drawer', () => {
+  const row = (id: number, merchant: string, date: string, amount: string, extra: Record<string, unknown> = {}) => ({
+    transaction_id: id, date, merchant, account_id: 1, account_name: 'Shared Checking', amount,
+    categories: ['Groceries'], refund: false, split: false, ...extra,
+  })
+  const detail = (query: URLSearchParams, over: Record<string, unknown> = {}) => ({
+    from: query.get('from')!, to: query.get('to')!, direction: query.get('direction')!,
+    group_by: query.get('group_by')!, currency: 'USD', data: [], total: 0,
+    limit: Number(query.get('limit') ?? 50), offset: Number(query.get('offset') ?? 0), amount_total: '0', ...over,
+  })
+  const householdSummary = (query: URLSearchParams, over: Partial<ReportSummary> = {}) => rangeSummary({
+    from: query.get('from')!, to: query.get('to')!, income: '11500', spending: '4665', net: '6835',
+    history_from: '2026-12-01', flows_from: '2026-12-01', count: undefined, missing: undefined,
+    groups: [
+      reportGroup('category:3', 'Groceries', '0', '960', '#6c9cf3'),
+      reportGroup('category:2', 'Dining', '0', '3705', '#ffac5b'),
+    ],
+    ...over,
+  })
+
+  it('opens a read-only drawer listing named rows and a reports-only total that equals the report figure', async () => {
+    setHouseholdScope(1)
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => householdSummary(query))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json(detail(query, {
+        total: 2, amount_total: '960', reports_only_amount: '240',
+        data: [
+          row(201, 'Green Market', '2026-12-21', '500'),
+          row(202, 'Green Market', '2026-12-12', '220'),
+        ],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(dialog).toHaveTextContent('Household · Dec 1 – Dec 27, 2026 · 2 transactions')
+    expect(dialog).toHaveTextContent('Spending amounts · Refunds subtract')
+    const list = within(dialog).getByRole('list', { name: 'Groceries transactions' })
+    expect(within(list).getAllByText('Green Market')).toHaveLength(2)
+    // The household list is read-only: rows do not open an editor and there are no edit controls.
+    expect(within(list).queryByRole('button')).toBeNull()
+    expect(within(dialog).queryByText('Original records')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: /Edit|Split|Delete|rule/i })).toBeNull()
+    expect(within(dialog).getByText('From accounts shared for reports only')).toBeVisible()
+    expect(within(dialog).getByText('$240.00')).toBeVisible()
+    // The footer total is the report figure, named rows plus the reports-only amount.
+    expect(within(dialog).getByText('$960.00')).toBeVisible()
+
+    expect(detailQueries).toHaveLength(1)
+    const query = detailQueries[0]
+    expect(query.get('scope')).toBe('household')
+    expect(query.get('direction')).toBe('spending')
+    expect(query.get('group_by')).toBe('category')
+    expect(query.get('group_key')).toBe('category:3')
+    expect(query.get('from')).toBe('2026-12-01')
+    expect(query.get('to')).toBe('2026-12-28')
+    expect(query.get('limit')).toBe('25')
+    expect(query.get('offset')).toBe('0')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $960.00')
+  })
+
+  it('shows the reports-only row and no empty message when every matching amount is from reports-only accounts', async () => {
+    setHouseholdScope(1)
+    reportServer((query) => householdSummary(query, { groups: [reportGroup('category:2', 'Dining', '0', '3705', '#ffac5b')] }))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      return HttpResponse.json(detail(query, { total: 0, amount_total: '3705', reports_only_amount: '3705', data: [] }))
+    }))
+    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Dining $3,705.00 in spending' }))
+    fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Dining' })
+    expect(dialog).not.toHaveTextContent('No matching transactions')
+    expect(within(dialog).getByText('From accounts shared for reports only')).toBeVisible()
+    expect(within(dialog).getAllByText('$3,705.00').length).toBeGreaterThanOrEqual(2)
+    expect(within(dialog).queryByRole('button', { name: /Green Market|Dining/ })).toBeNull()
+  })
+
+  it('adds no reports-only row when all matching amounts come from fully visible accounts', async () => {
+    setHouseholdScope(1)
+    reportServer((query) => householdSummary(query))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      return HttpResponse.json(detail(query, {
+        total: 1, amount_total: '960', data: [row(201, 'Green Market', '2026-12-21', '960')],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(within(dialog).getByText('Green Market')).toBeVisible()
+    expect(within(dialog).queryByText('From accounts shared for reports only')).toBeNull()
+    expect(within(dialog).getAllByText('$960.00').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('opens the same read-only drawer from the Household Cash Flow selection', async () => {
+    setHouseholdScope(1)
+    const detailQueries: URLSearchParams[] = []
+    reportServer((query) => householdSummary(query))
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      detailQueries.push(query)
+      return HttpResponse.json(detail(query, {
+        total: 1, amount_total: '6835', reports_only_amount: '835', direction: 'net',
+        data: [row(301, 'Tide Design', '2026-12-01', '6000', { categories: ['Salary'], refund: false })],
+      }))
+    }))
+    renderPage(<ReportsPage />, '/?book=household')
+    const report = await screen.findByRole('region', { name: 'Cash flow report' })
+    expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
+    fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Shared net' })
+    expect(dialog).toHaveTextContent('Household ·')
+    expect(dialog).toHaveTextContent('Money in (+) and out (−)')
+    expect(within(dialog).getByText('Tide Design')).toBeVisible()
+    expect(within(dialog).getByText('From accounts shared for reports only')).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: /Tide Design/ })).toBeNull()
+    expect(detailQueries[0].get('scope')).toBe('household')
+    expect(detailQueries[0].get('direction')).toBe('net')
+    expect(detailQueries[0].get('group_by')).toBe('category')
   })
 })

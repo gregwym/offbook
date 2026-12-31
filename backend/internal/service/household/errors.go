@@ -17,10 +17,14 @@ var (
 	// left since.
 	ErrChanged = service.NewInputError("your household has changed; reload the page")
 
-	ErrForbidden        = service.NewInputError("forbidden")
-	ErrAlreadyMember    = service.NewInputError("already a member of a household")
-	ErrLastOwner        = service.NewInputError("the owner cannot leave; transfer ownership or dissolve the household")
-	ErrAccountNotOwned  = service.NewInputError("account does not belong to user")
-	ErrCannotModifySelf = service.NewInputError("cannot modify your own membership through owner actions; use Leave")
-	ErrMemberNotFound   = service.NewInputError("member not found in this household")
+	ErrForbidden       = service.NewInputError("forbidden")
+	ErrAlreadyMember   = service.NewInputError("already a member of a household")
+	ErrLastOwner       = service.NewInputError("the owner cannot leave; transfer ownership or dissolve the household")
+	ErrAccountNotOwned = service.NewInputError("account does not belong to user")
+	// ErrAccountNotVisible answers a household ledger read for an account
+	// that is not fully visible in the caller's household. It reads as not
+	// found, never as a different level the caller may probe.
+	ErrAccountNotVisible = service.NewInputError("not found")
+	ErrCannotModifySelf  = service.NewInputError("cannot modify your own membership through owner actions; use Leave")
+	ErrMemberNotFound    = service.NewInputError("member not found in this household")
 )

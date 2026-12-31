@@ -239,7 +239,7 @@ describe('Reports category groups: Cash Flow', () => {
     expect(dialog).toHaveTextContent('$30.00')
   })
 
-  it('keeps Household shared summaries grouped and expandable without transaction details', async () => {
+  it('keeps Household shared summaries grouped and expandable with a read-only drill-in', async () => {
     setHouseholdScope(1)
     groupedServer((query) => query.get('scope') === 'household'
       ? { count: undefined, missing: undefined, history_from: '2026-12-01', flows_from: '2026-12-01' }
@@ -253,7 +253,7 @@ describe('Reports category groups: Cash Flow', () => {
     fireEvent.click(within(spendingSide).getByRole('button', { name: 'Groceries $380.00 in spending' }))
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Groceries · $380.00')
     expect(screen.getByLabelText('Selection details')).toHaveTextContent('Shared accounts only · Summary')
-    expect(screen.queryByRole('button', { name: 'Transactions' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Transactions' })).toBeVisible()
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Shared net+$2,000.00')
   })
 
@@ -1065,7 +1065,7 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
   })
 
-  it('expands and collapses from the chart in Household with summary-only details', async () => {
+  it('expands and collapses from the chart in Household with a read-only drill-in', async () => {
     setHouseholdScope(1)
     groupedServer((query) => query.get('scope') === 'household'
       ? { count: undefined, missing: undefined, history_from: '2026-12-01', flows_from: '2026-12-01' }
@@ -1076,7 +1076,7 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     const details = screen.getByLabelText('Selection details')
     expect(details).toHaveTextContent('Food & Dining · $620.00')
     expect(details).toHaveTextContent('Shared accounts only · Summary')
-    expect(within(details).queryByRole('button', { name: 'Transactions' })).toBeNull()
+    expect(within(details).getByRole('button', { name: 'Transactions' })).toBeVisible()
     expect(sankeyButton('Groceries $380.00, spending')).toBeVisible()
     expect(sankeyButton('Directly in Food & Dining $30.00, spending')).toBeVisible()
     fireEvent.click(within(details).getByRole('button', { name: 'Collapse' }))

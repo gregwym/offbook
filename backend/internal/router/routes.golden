@@ -48,6 +48,8 @@ GET /api/v1/dashboard/summary
 GET /api/v1/dashboard/top-merchants
 GET /api/v1/health
 GET /api/v1/household
+GET /api/v1/household/account-shares
+GET /api/v1/household/accounts/:id/transactions
 GET /api/v1/imports
 GET /api/v1/imports/:id
 GET /api/v1/mcp

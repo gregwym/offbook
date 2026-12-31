@@ -299,15 +299,15 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 			t.Errorf("forged summary %s echoes a merchant: %s", query, res.Body)
 		}
 	}
+	// A forged merchant or account filter is refused with a generic message
+	// that never repeats a name.
 	for _, query := range []string{
 		"&direction=spending&account_id=" + fmt.Sprint(ownerCard.ID),
 		"&direction=spending&merchant=Hidden+Bistro",
-		"&direction=spending&group_by=merchant&group_key=merchant:Hidden+Bistro",
-		"&direction=spending&group_key=category:" + fmt.Sprint(dining.ID),
 	} {
 		res := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s%s", from.Format(time.DateOnly), to.Format(time.DateOnly), query), "")
-		if res.Code != http.StatusForbidden || codeOfJSON(t, res.Body.Bytes()) != "FORBIDDEN" {
-			t.Errorf("shared detail %s: HTTP %d %s", query, res.Code, res.Body)
+		if res.Code != http.StatusBadRequest || codeOfJSON(t, res.Body.Bytes()) != "INVALID_REQUEST" {
+			t.Errorf("forged shared detail %s: HTTP %d %s, want 400 INVALID_REQUEST", query, res.Code, res.Body)
 		}
 		body := res.Body.String()
 		for _, forbidden := range []string{"Hidden Bistro", "Quiet Cafe", `"data":[`, `"transaction_id"`, "Owner Reports Card"} {
@@ -315,6 +315,32 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 				t.Errorf("shared detail %s leaks %q: %s", query, forbidden, body)
 			}
 		}
+	}
+	// The dining detail equals the summary dining total: the full card's
+	// rows are listed, the reports-only cards add one unnamed amount.
+	diningDetailPath := fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_key=category:%d", from.Format(time.DateOnly), to.Format(time.DateOnly), dining.ID)
+	var diningDetail service.ReportDetails
+	diningRes := a.send(t, partner, http.MethodGet, diningDetailPath, "")
+	if diningRes.Code != http.StatusOK || json.Unmarshal(diningRes.Body.Bytes(), &diningDetail) != nil {
+		t.Fatalf("shared dining detail: HTTP %d %s", diningRes.Code, diningRes.Body)
+	}
+	if diningDetail.Total != 1 || len(diningDetail.Data) != 1 || diningDetail.Data[0].Merchant != "Partner Bistro" ||
+		diningDetail.AmountTotal != "900" || diningDetail.ReportsOnlyAmount == nil || *diningDetail.ReportsOnlyAmount != "600" {
+		t.Errorf("shared dining detail = %+v", diningDetail)
+	}
+	// A subscription to a hidden merchant reads exactly like a merchant that
+	// does not exist: no rows, no reports-only amount, no name.
+	for _, key := range []string{"merchant:Hidden+Bistro", "merchant:No+Such+Shop"} {
+		path := fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_by=merchant&group_key=%s", from.Format(time.DateOnly), to.Format(time.DateOnly), key)
+		res := a.send(t, partner, http.MethodGet, path, "")
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"data":[]`) || strings.Contains(res.Body.String(), "Hidden Bistro") {
+			t.Errorf("merchant subscription %s: HTTP %d %s", key, res.Code, res.Body)
+		}
+	}
+	hiddenMerchant := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_by=merchant&group_key=merchant:Hidden+Bistro", from.Format(time.DateOnly), to.Format(time.DateOnly)), "").Body.String()
+	missingMerchant := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_by=merchant&group_key=merchant:No+Such+Shop", from.Format(time.DateOnly), to.Format(time.DateOnly)), "").Body.String()
+	if hiddenMerchant != missingMerchant {
+		t.Errorf("a hidden merchant reads differently from a missing one:\n hidden: %s\nmissing: %s", hiddenMerchant, missingMerchant)
 	}
 
 	// Data unchanged: no member write changed anything.

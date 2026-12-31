@@ -7,6 +7,11 @@ import { Field } from '../components/Field'
 import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { VisibilityMenu } from '../components/VisibilityMenu'
+import { VISIBILITY_LABEL, VISIBILITY_OPTIONS } from '../lib/shareVisibility'
+import { listHouseholdAccountShares, setAccountShare, type AccountShareVisibility, type AccountVisibilityRow } from '../api/accountShares'
+import { describeError } from '../lib/errors'
+import { accountTypeLabel } from '../types/account'
 import { transferOwner } from '../api/households'
 import { useAuthStore } from '../store/authStore'
 import { useHouseholdStore } from '../store/householdStore'
@@ -82,6 +87,8 @@ export function HouseholdSettingsPage() {
           </form>
         </section>
 
+        <AccountSharingSection key={detail.household.id} householdID={detail.household.id} />
+
         {isOwner && (
           <section aria-label="Ownership" className="card card-pad">
             <CardHeader title="Ownership" />
@@ -150,5 +157,163 @@ export function HouseholdSettingsPage() {
         </ConfirmDialog>
       )}
     </div>
+  )
+}
+
+type ShareRow = AccountVisibilityRow & { saving?: boolean; error?: string; stale?: boolean }
+
+function savedError(err: unknown): { error?: string; stale?: boolean } {
+  const message = describeError(err).message.toLowerCase()
+  if (message.includes('refresh')) return { stale: true }
+  return { error: 'Not saved. Try again.' }
+}
+
+// AccountSharingSection is the one table where a member chooses what the
+// household sees of each of their own accounts, one row at a time or all at
+// once. Rows keep the level the server has when a save fails and say why.
+function AccountSharingSection({ householdID }: { householdID: number }) {
+  const [rows, setRows] = useState<ShareRow[] | null>(null)
+  const [loadError, setLoadError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [bulkTarget, setBulkTarget] = useState<AccountShareVisibility>('reports_only')
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkSummary, setBulkSummary] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    listHouseholdAccountShares().then(
+      (list) => { if (!cancelled) { setRows(list.map((row) => ({ ...row }))); setLoadError(false) } },
+      () => { if (!cancelled) setLoadError(true) },
+    )
+    return () => { cancelled = true }
+  }, [householdID, attempt])
+
+  const retry = () => {
+    setRows(null)
+    setLoadError(false)
+    setAttempt((n) => n + 1)
+  }
+
+  const changeOne = async (accountID: number, next: AccountShareVisibility) => {
+    const row = rows?.find((r) => r.account_id === accountID)
+    if (!row || row.saving || row.visibility === next) return
+    const previous = row.visibility
+    setRows((current) => current?.map((r) => r.account_id === accountID
+      ? { ...r, visibility: next, saving: true, error: undefined, stale: false } : r) ?? current)
+    try {
+      await setAccountShare(accountID, householdID, next)
+      setRows((current) => current?.map((r) => r.account_id === accountID ? { ...r, saving: false } : r) ?? current)
+    } catch (err) {
+      const failed = savedError(err)
+      setRows((current) => current?.map((r) => r.account_id === accountID
+        ? { ...r, visibility: previous, saving: false, error: failed.error, stale: failed.stale } : r) ?? current)
+    }
+  }
+
+  const applyToAll = async () => {
+    if (!rows || bulkBusy) return
+    const snapshot = rows
+    const targets = snapshot.filter((r) => !r.saving && r.visibility !== bulkTarget)
+    if (targets.length === 0) {
+      setBulkSummary(`Every account is already ${VISIBILITY_LABEL[bulkTarget]}.`)
+      return
+    }
+    const previous = new Map(snapshot.map((r) => [r.account_id, r.visibility]))
+    setBulkBusy(true)
+    setBulkSummary(null)
+    setRows((current) => current?.map((r) => previous.has(r.account_id) && r.visibility !== bulkTarget
+      ? { ...r, visibility: bulkTarget, saving: true, error: undefined, stale: false } : r) ?? current)
+    let failed = 0
+    await Promise.all(targets.map(async (target) => {
+      const accountID = target.account_id
+      const before = previous.get(accountID)!
+      try {
+        await setAccountShare(accountID, householdID, bulkTarget)
+        setRows((current) => current?.map((r) => r.account_id === accountID ? { ...r, saving: false } : r) ?? current)
+      } catch (err) {
+        failed++
+        const problem = savedError(err)
+        setRows((current) => current?.map((r) => r.account_id === accountID
+          ? { ...r, visibility: before, saving: false, error: problem.error, stale: problem.stale } : r) ?? current)
+      }
+    }))
+    setBulkBusy(false)
+    const changed = targets.length - failed
+    setBulkSummary(failed > 0
+      ? `Set ${changed} of ${targets.length} accounts to ${VISIBILITY_LABEL[bulkTarget]}. ${failed} failed and kept the previous level.`
+      : `Set ${changed} account${changed === 1 ? '' : 's'} to ${VISIBILITY_LABEL[bulkTarget]}.`)
+  }
+
+  return (
+    <section aria-label="Account sharing" className="card card-pad">
+      <CardHeader title="What your household sees" />
+      <p className="mt-1 text-[0.8125rem] text-sub">
+        Choose which of your accounts count in household reports and which ones household members can see in full.
+        New accounts start as Not shared. Only your own accounts are listed here.
+      </p>
+      {loadError && <LoadFailed what="your account sharing" retry={retry} />}
+      {!loadError && rows === null && <p className="empty" role="status">Loading…</p>}
+      {rows && rows.length === 0 && (
+        <p className="empty">You have no accounts yet. Add one first to choose what your household sees.</p>
+      )}
+      {rows && rows.length > 0 && (
+        <>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <label className="flex flex-wrap items-center gap-2 text-xs text-sub">
+              Set all my accounts to
+              <select
+                aria-label="Set all accounts to"
+                value={bulkTarget}
+                disabled={bulkBusy}
+                onChange={(e) => setBulkTarget(e.target.value as AccountShareVisibility)}
+                className="input input-sm"
+              >
+                {VISIBILITY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="btn btn-sm" disabled={bulkBusy} onClick={() => void applyToAll()}>
+              {bulkBusy ? 'Saving…' : 'Apply to all accounts'}
+            </button>
+          </div>
+          {bulkSummary && <p role="status" className="mt-2 text-xs text-sub">{bulkSummary}</p>}
+          <div className="mt-4 overflow-x-auto">
+            <table aria-label="Account sharing" className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-sub">
+                  <th scope="col" className="pb-2 pr-3 font-medium">Account</th>
+                  <th scope="col" className="pb-2 text-right font-medium">Household sees</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.account_id} className="border-t border-line align-top">
+                    <th scope="row" className="py-2.5 pr-3 text-left font-medium text-ink">
+                      <span className="block wrap-anywhere">{row.name}</span>
+                      <span className="block text-xs font-normal text-sub">{accountTypeLabel(row.account_type)}</span>
+                    </th>
+                    <td className="py-2.5 text-right">
+                      <span className="inline-flex flex-col items-end gap-1">
+                        <VisibilityMenu
+                          value={row.visibility}
+                          busy={row.saving}
+                          disabled={bulkBusy && !row.saving}
+                          menuLabel={`Household visibility for ${row.name}`}
+                          triggerLabel={`Household visibility for ${row.name}: ${VISIBILITY_LABEL[row.visibility]}`}
+                          onChange={(next) => void changeOne(row.account_id, next)}
+                        />
+                        {row.error && <span role="alert" className="text-xs text-loss">{row.error}</span>}
+                        {row.stale && <span role="alert" className="max-w-56 text-xs text-loss">Sharing options changed. Refresh the page, then choose again.</span>}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
   )
 }

@@ -36,6 +36,8 @@ type InsightsAccountRow = {
   // Household scope: reports_only counts in totals; full_read also names
   // merchants, recurring charges and holdings.
   visibility?: 'reports_only' | 'full_read'
+  // Household scope: whose account it is.
+  owner_user_id?: number
 }
 
 export type InsightsData = {
@@ -213,5 +215,6 @@ async function householdAccounts(scope: Scope): Promise<InsightsAccountRow[]> {
     balance_checked_on: a.balance_checked_on,
     institution: null,
     visibility: a.visibility,
+    owner_user_id: a.owner_user_id,
   }))
 }

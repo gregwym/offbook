@@ -1,46 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ChevronDown, Eye, EyeOff, Lock, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import {
   listAccountShares,
   setAccountShare,
   type AccountShareVisibility,
 } from '../api/accountShares'
 import { describeError } from '../lib/errors'
-import { Menu } from './Menu'
+import { VISIBILITY_OPTIONS } from '../lib/shareVisibility'
+import { VisibilityMenu } from './VisibilityMenu'
 
 type Props = {
   accountID: number
   householdID: number
 }
 
-const OPTIONS: Array<{ value: AccountShareVisibility; label: string; description: string; icon: React.ComponentType<{ size?: number }> }> = [
-  {
-    value: 'private',
-    label: 'Not shared',
-    description: 'Hidden from the household. New accounts start here.',
-    icon: Lock,
-  },
-  {
-    value: 'reports_only',
-    label: 'In household reports',
-    description: 'Balance and totals count in household reports. Transactions, merchants and holdings stay private.',
-    icon: EyeOff,
-  },
-  {
-    value: 'full_read',
-    label: 'Fully visible',
-    description: 'Balance and totals count in household reports, and household members can see this account’s merchants, recurring charges and holdings. Read-only.',
-    icon: Eye,
-  },
-]
-
-const STYLES: Record<AccountShareVisibility, string> = {
-  private: '',
-  reports_only: 'badge-accent',
-  full_read: 'badge-gain',
-}
-
-const KNOWN = new Set(OPTIONS.map((o) => o.value))
+const KNOWN = new Set(VISIBILITY_OPTIONS.map((o) => o.value))
 
 // AccountVisibilityChip shows what the household sees of an account
 // and lets its owner change it.
@@ -78,7 +52,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
     }
   }
 
-  const current = OPTIONS.find((o) => o.value === visibility) ?? OPTIONS[0]
+  const current = VISIBILITY_OPTIONS.find((o) => o.value === visibility) ?? VISIBILITY_OPTIONS[0]
   const Icon = current.icon
 
   if (state === 'loading' || state === 'saving') {
@@ -94,25 +68,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      <Menu
-        label="Household visibility"
-        triggerLabel={`Household visibility: ${current.label}`}
-        title={current.description}
-        triggerClassName={`badge ${STYLES[visibility]}`}
-        trigger={<><Icon size={12} /> {current.label} <ChevronDown size={12} className="opacity-70" /></>}
-        items={OPTIONS.map(({ value, label, description, icon: Option }) => ({
-          key: value,
-          checked: value === visibility,
-          ariaLabel: label,
-          label: (
-            <span className="flex max-w-64 items-start gap-2.5 py-1.5">
-              <span className="mt-0.5"><Option size={15} /></span>
-              <span><span className="block font-medium text-ink">{label}</span><span className="block text-xs text-sub">{description}</span></span>
-            </span>
-          ),
-          onSelect: () => void choose(value),
-        }))}
-      />
+      <VisibilityMenu value={visibility} onChange={(next) => void choose(next)} />
       {state === 'unsaved' && <span role="alert" className="text-xs text-loss">Not saved. Try again.</span>}
       {state === 'stale' && <span role="alert" className="text-xs text-loss">Sharing options changed. Refresh the page, then choose again.</span>}
     </span>
