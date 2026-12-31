@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
@@ -124,7 +125,8 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 			if includePreview {
 				return nil, err
 			}
-			v.Summary = &ImportSummary{State: ImportStateNeedsLook, Reason: "The preview could not be worked out: " + err.Error()}
+			apierror.Log(fmt.Sprintf("import: preview of job %d", job.ID), err)
+			v.Summary = &ImportSummary{State: ImportStateNeedsLook, Reason: apierror.InternalMessage}
 			return v, nil
 		}
 		src, err := stagedCSV(job)

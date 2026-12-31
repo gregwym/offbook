@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
@@ -159,7 +160,7 @@ func (b *bankImport) try(pt PlaidTransaction, correction bool) error {
 	}
 	if err := repository.NewPlaidSyncErrorRepository(b.tx).Create(b.ctx, &model.PlaidSyncError{
 		UserID: b.item.UserID, PlaidItemID: b.item.ID, PlaidTransactionID: strPtr(pt.PlaidTransactionID), RawPayload: raw,
-		ErrorCode: code, ErrorMessage: capErrorMessage(cause.Error()), OccurredAt: time.Now().UTC(),
+		ErrorCode: code, ErrorMessage: capErrorMessage(apierror.PublicMessage(cause)), OccurredAt: time.Now().UTC(),
 	}); err != nil {
 		return fmt.Errorf("plaid: write DLQ row: %w", err)
 	}

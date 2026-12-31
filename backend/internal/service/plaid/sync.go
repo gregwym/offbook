@@ -12,6 +12,7 @@ import (
 
 	"github.com/plaid/plaid-go/v40/plaid"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -190,7 +191,7 @@ func safeSyncErrorMessage(err error) string {
 	if message, ok := plaidErrorMessage(err); ok {
 		return message
 	}
-	return capErrorMessage(requestIDPattern.ReplaceAllString(fmt.Sprint(err), ""))
+	return capErrorMessage(requestIDPattern.ReplaceAllString(apierror.PublicMessage(err), ""))
 }
 
 // plaidErrorMessage reports the code Plaid returned, with its explanation when

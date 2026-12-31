@@ -243,7 +243,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDel
       closeDisabled={submitting}
     >
       <div className="sheet-body space-y-4">
-        {error && <div className="note note-error">{error}</div>}
+        {error && <div role="alert" className="note note-error">{error}</div>}
         <Field label="Pattern" error={patternError}>
           <input
             className={inputClass}

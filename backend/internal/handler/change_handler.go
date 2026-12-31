@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/records"
@@ -30,7 +31,7 @@ func (h *ChangeHandler) Register(g *gin.RouterGroup) {
 func (h *ChangeHandler) Runs(c *gin.Context) {
 	runs, err := h.changes.LastRuns(c.Request.Context(), auth.MustUserID(c.Request.Context()))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": runs, "total": len(runs)})
@@ -53,7 +54,7 @@ func (h *ChangeHandler) Undo(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "NOT_UNDOABLE"})
 		return
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	var out struct {

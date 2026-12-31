@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -186,7 +187,7 @@ func (h *CategorizationRuleHandler) Create(c *gin.Context) {
 func (h *CategorizationRuleHandler) List(c *gin.Context) {
 	rules, err := h.svc.List(c.Request.Context(), auth.MustUserID(c.Request.Context()))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": rules, "total": int64(len(rules))})
@@ -294,6 +295,6 @@ func (h *CategorizationRuleHandler) writeServiceError(c *gin.Context, err error)
 		errors.Is(err, service.ErrInvalidAmountRange):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_RULE"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }

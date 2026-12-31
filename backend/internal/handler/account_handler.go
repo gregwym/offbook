@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -136,7 +137,7 @@ func (h *AccountHandler) List(c *gin.Context) {
 		accounts, total, err = h.svc.ListResponse(ctx, auth.MustUserID(ctx), f)
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -279,7 +280,7 @@ func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrBalanceAsOfInFuture), errors.Is(err, service.ErrBalanceNeedsHoldings):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }
 

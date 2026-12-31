@@ -61,7 +61,7 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
   return (
     <ModalShell title="Add transaction" onClose={onClose} closeDisabled={submitting}>
       <div className="sheet-body space-y-4">
-        {error && <div className="note note-error">{error}</div>}
+        {error && <div role="alert" className="note note-error">{error}</div>}
         <Field label="Account">
           <select className={inputClass} value={accountID} onChange={(e) => setAccountID(e.target.value)}>
             <option value="">(none)</option>

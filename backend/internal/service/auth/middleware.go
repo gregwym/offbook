@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/gregwym/offbook/backend/internal/apierror"
 )
 
 // RequireSession returns a gin middleware that 401s any request without a
@@ -23,10 +25,7 @@ func RequireSession(svc *Service) gin.HandlerFunc {
 			case errors.Is(err, ErrSessionNotFound), errors.Is(err, ErrSessionExpired):
 				abort401(c, err.Error())
 			default:
-				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
-					"error": err.Error(),
-					"code":  "INTERNAL",
-				})
+				apierror.Internal(c, err)
 			}
 			return
 		}

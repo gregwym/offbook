@@ -289,7 +289,7 @@ func New(style Style) *Statement {
 	s.line(1, "%s    %s shares    $62.50    $%s", name, s.Closing, s.Closing.Mul(decimal.NewFromFloat(62.5)).StringFixed(2))
 	s.Cash = [2]string{"0.00", "0.00"}
 	s.Facts = Row{"institution": "Example Plan Services", "account_type": "brokerage", "account_last4": "4821", "currency": "USD"}
-	s.Notices = []string{"Lines 19, 20, 21, 22, 23, 24, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90: could not be verified against a dated source line."}
+	s.Notices = []string{"Lines 19, 20, 21, 22, 23, 24, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90 need a source check: no dated source line could be matched. Line 19: 2026-05-15, -3482.35, page 16; Line 20: 2026-05-15, -2807.35, page 17; Line 21: 2026-08-15, -3674.85, page 18; Line 22: 2026-08-15, -2984.85, page 19; Line 23: 2026-11-15, -3872.35, page 20; Line 24: 2026-11-15, -3167.35, page 21; Line 79: 2023-06-18, -849.75, page 23; Line 80: 2023-10-06, -999.45, page 23; Line 81: 2024-01-24, -1154.55, page 24; Line 82: 2024-05-13, -1315.05, page 24; Line 83: 2024-08-31, -1480.95, page 25; Line 84: 2024-12-19, -1652.25, page 25; Line 85: 2025-04-08, -1828.95, page 26; Line 86: 2025-07-27, -2011.05, page 27; Line 87: 2025-11-14, -2198.55, page 27; Line 88: 2026-03-04, -2391.45, page 28; Line 89: 2026-06-22, -2589.75, page 28; Line 90: 2026-10-06, -299.00, page 30. Compare the date and amount of each line with the same line on the statement."}
 	s.Positions = []Row{{"symbol": symbol, "name": style.Company, "asset_kind": "equity", "quantity": s.Closing.String(), "opening": start.String()}}
 	return s
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -56,7 +57,7 @@ func (h *AssetHandler) List(c *gin.Context) {
 		assets, err = h.repo.ListByKind(c.Request.Context(), kind)
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": assets, "total": int64(len(assets))})
@@ -93,7 +94,7 @@ func (h *AssetHandler) Ensure(c *gin.Context) {
 	}
 	a, err := h.repo.EnsureBySymbolKind(c.Request.Context(), symbol, kind, displayName)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": a})

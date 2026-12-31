@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -74,7 +75,7 @@ func (h *AuthHandler) SetupAdmin(c *gin.Context) {
 func (h *AuthHandler) SetupStatus(c *gin.Context) {
 	booted, err := h.svc.IsBootstrapped(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	out := gin.H{"bootstrapped": booted, "signup_mode": nil}
@@ -223,6 +224,6 @@ func (h *AuthHandler) writeAuthError(c *gin.Context, err error) {
 		errors.Is(err, auth.ErrInvalidSignupMode):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -40,7 +41,7 @@ func (h *MCPKeyHandler) list(c *gin.Context) {
 	ctx := c.Request.Context()
 	keys, err := h.keys.List(ctx, auth.MustUserID(ctx))
 	if err != nil {
-		h.fail(c)
+		h.fail(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": keys, "total": len(keys)})
@@ -100,7 +101,7 @@ func (h *MCPKeyHandler) revoke(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		h.fail(c)
+		h.fail(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -111,9 +112,9 @@ func (h *MCPKeyHandler) failOrRefuse(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_SCOPE"})
 		return
 	}
-	h.fail(c)
+	h.fail(c, err)
 }
 
-func (h *MCPKeyHandler) fail(c *gin.Context) {
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not update or read the MCP keys."})
+func (h *MCPKeyHandler) fail(c *gin.Context, err error) {
+	apierror.Internal(c, err)
 }

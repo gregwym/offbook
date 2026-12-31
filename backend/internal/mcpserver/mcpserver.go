@@ -135,7 +135,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	userID, scopes, known, err := h.Keys.Authenticate(r.Context(), secret)
 	if err != nil {
-		h.Logf("mcp: check credential: %v", err)
+		h.Logf("mcp: check credential failed (%T)", err)
 		writeError(w, http.StatusServiceUnavailable, "", "Credentials cannot be checked right now.", "MCP_UNAVAILABLE")
 		return
 	}

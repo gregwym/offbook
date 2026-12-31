@@ -151,7 +151,7 @@ func TestReadStatement_RowsAreComparedWhenTheTotalsFit(t *testing.T) {
 		want          []string
 	}{
 		{"-4.50", "-12.00", nil},
-		{"-12.00", "-4.50", []string{"Lines 1, 2: date, amount and description are not on the same source line."}},
+		{"-12.00", "-4.50", []string{"Lines 1, 2 do not match the statement: the date, amount and description are not on the same statement line. Line 1: 2026-03-05, -12.00, page 1; Line 2: 2026-03-06, -4.50, page 1. Compare the date and amount of each line with the same line on the statement."}},
 	} {
 		parsed := &documentExtraction{
 			Pages: []documentPage{{Page: 1, Rows: 3, Complete: true}},
