@@ -87,7 +87,7 @@ func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, boo
 			COALESCE(a.name, 'Unknown') AS account_name,
 			SUM(t.reported_amount) AS amount,
 			BOOL_AND(t.amount > 0 AND t.category_id IS NOT NULL
-				AND NOT txn_in_income_category(t.category_id) AND NOT txn_in_uncounted_category(t.category_id)) AS refund,
+				AND ` + notIncomeCategory("t.category_id") + ` AND ` + notUncountedCategory("t.category_id") + `) AS refund,
 			COALESCE(MAX(t.loan_payment_part), '') AS loan_part,
 			ARRAY_AGG(DISTINCT COALESCE(c.name, 'Uncategorized')) AS categories`).
 		Group("t.id, t.transaction_date, t.merchant, t.account_id, a.name").

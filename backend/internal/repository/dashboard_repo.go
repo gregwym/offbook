@@ -592,7 +592,7 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 		`+chosenAssetJoin+`
 		CROSS JOIN (?) AS quote
 		WHERE tx.deleted_at IS NULL
-		  AND NOT txn_in_uncounted_category(tx.category_id)
+		  AND `+notUncountedCategory("tx.category_id")+`
 		  AND tx.hidden_at IS NULL
 		  AND tx.kind = 'flow'
 		  AND tx.amount < 0

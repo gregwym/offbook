@@ -306,7 +306,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			day := cp.AsOf.Format(time.DateOnly)
 			cp.Ledger = closedLedger(comparison.rows, day, nil)
 			for _, r := range comparison.rows {
-				if !r.Pending && r.Kind == model.KindFlow && r.TransactionDate.Format(time.DateOnly) == day {
+				if !r.Pending && r.Kind == model.KindFlow && countedOn(r) == day {
 					cp.CutoffUncertain = true
 					break
 				}

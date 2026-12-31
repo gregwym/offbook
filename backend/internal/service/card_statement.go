@@ -35,42 +35,16 @@ type CardStatementPreview struct {
 	Version    string         `json:"version"`
 }
 
+// closedLedger is what the ledger holds at the end of day, counting each
+// entry from the day it reached the account like the settlement engine does.
 func closedLedger(rows []model.Transaction, day string, excluded []int64) decimal.Decimal {
 	total := decimal.Zero
-	y, m, d, ok := dateNumber(day)
 	for _, r := range rows {
-		onOrBefore := false
-		if ok {
-			ry, rm, rd := r.TransactionDate.Date()
-			onOrBefore = ry < y || ry == y && (int(rm) < m || int(rm) == m && rd <= d)
-		} else {
-			onOrBefore = r.TransactionDate.Format(time.DateOnly) <= day
-		}
-		if r.Kind == model.KindOpeningBalance || (!r.Pending && onOrBefore && !slices.Contains(excluded, r.ID)) {
+		if r.Kind == model.KindOpeningBalance || (!r.Pending && countedOn(r) <= day && !slices.Contains(excluded, r.ID)) {
 			total = total.Add(r.Amount)
 		}
 	}
 	return total
-}
-
-func dateNumber(day string) (int, int, int, bool) {
-	if len(day) != 10 || day[4] != '-' || day[7] != '-' {
-		return 0, 0, 0, false
-	}
-	atoi := func(s string) (int, bool) {
-		n := 0
-		for i := 0; i < len(s); i++ {
-			if s[i] < '0' || s[i] > '9' {
-				return 0, false
-			}
-			n = n*10 + int(s[i]-'0')
-		}
-		return n, true
-	}
-	y, ok1 := atoi(day[:4])
-	m, ok2 := atoi(day[5:7])
-	d, ok3 := atoi(day[8:])
-	return y, m, d, ok1 && ok2 && ok3
 }
 
 // The owner supplies the statement figure and confirms which closing-day
@@ -114,7 +88,7 @@ func (s *AccountService) CardStatement(ctx context.Context, userID, accountID in
 			if row.Kind == model.KindOpeningBalance {
 				p.Opening = p.Opening.Add(row.Amount)
 			} else if !row.Pending && row.Kind == model.KindFlow {
-				if row.TransactionDate.Format(time.DateOnly) == in.Day {
+				if countedOn(*row) == in.Day {
 					p.ClosingDay = append(p.ClosingDay, RelatedEntry{ID: row.ID, Date: in.Day, Amount: row.Amount, Description: row.Description, Source: row.Source})
 					if slices.Contains(in.Excluded, row.ID) {
 						excluded++
