@@ -276,7 +276,15 @@ type worth struct {
 // a price is left out of the total, and an unconfirmed quantity counts at its
 // ledger value; both mark their kind, and so the total, incomplete.
 func (s *DashboardService) value(ctx context.Context, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
-	return s.valueWith(ctx, s.val, book, holdings, at, currency)
+	assetIDs := map[int64]bool{}
+	for _, h := range holdings {
+		assetIDs[h.AssetID] = true
+	}
+	val, _, err := preloadValuation(ctx, s.repo.DB(), s.val, assetIDs, map[int64]bool{currency.ID: true}, at.UTC(), at.UTC())
+	if err != nil {
+		return worth{}, err
+	}
+	return s.valueWith(ctx, val, book, holdings, at, currency)
 }
 
 func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {

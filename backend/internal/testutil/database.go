@@ -80,6 +80,23 @@ func BaseDatabaseURL(t testing.TB) string {
 	return ""
 }
 
+// TestDatabaseURL is the URL OpenTestDB connects to in this test process.
+func TestDatabaseURL(t testing.TB) string {
+	t.Helper()
+	if packageURL != "" {
+		return packageURL
+	}
+	dsn := databaseURL()
+	if dsn == "" {
+		loadRepoDotenv()
+		dsn = databaseURL()
+	}
+	if dsn == "" {
+		t.Skip("no DATABASE_URL set; skipping integration test")
+	}
+	return dsn
+}
+
 func OpenTestDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	dsn := packageURL

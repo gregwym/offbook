@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"gorm.io/gorm"
@@ -31,6 +32,25 @@ type assetRepo struct {
 
 func NewAssetRepository(db *gorm.DB) AssetRepository {
 	return &assetRepo{db: db}
+}
+
+// AssetsByIDs reads the assets with the given IDs in one query.
+func AssetsByIDs(ctx context.Context, db *gorm.DB, ids []int64) (map[int64]model.Asset, error) {
+	if len(ids) == 0 {
+		return map[int64]model.Asset{}, nil
+	}
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	var rows []model.Asset
+	if err := db.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64]model.Asset, len(rows))
+	for _, a := range rows {
+		out[a.ID] = a
+	}
+	return out, nil
 }
 
 func (r *assetRepo) GetByID(ctx context.Context, id int64) (*model.Asset, error) {

@@ -185,6 +185,7 @@ var mcpReads = map[string]read{
 type shelf struct {
 	*testing.T
 	db     *gorm.DB
+	served *gorm.DB
 	api    http.Handler
 	server *httptest.Server
 	owner  *model.User
@@ -221,11 +222,19 @@ func monthsAgo(n int) time.Time {
 	return time.Date(now.Year(), now.Month()-time.Month(n), 1, 0, 0, 0, 0, time.UTC)
 }
 
-func newShelf(t *testing.T) *shelf {
+func newShelf(t *testing.T, rec ...*testutil.SQLRecorder) *shelf {
+	t.Helper()
+	return newShelfWithConfig(t, config.Config{SessionSecret: "hidden-account-test", FrontendURL: "http://localhost"}, rec...)
+}
+
+func newShelfWithConfig(t *testing.T, cfg config.Config, rec ...*testutil.SQLRecorder) *shelf {
 	t.Helper()
 	s := &shelf{T: t, db: openTestDB(t), cookie: map[int64]*http.Cookie{}, mcp: map[int64]*mcp.ClientSession{}}
-	cfg := config.Config{SessionSecret: "hidden-account-test", FrontendURL: "http://localhost"}
-	s.api = router.New(cfg, s.db)
+	s.served = s.db
+	if len(rec) > 0 && rec[0] != nil {
+		s.served = s.db.Session(&gorm.Session{Logger: rec[0]})
+	}
+	s.api = router.New(cfg, s.served)
 	s.server = httptest.NewServer(s.api)
 	t.Cleanup(s.server.Close)
 

@@ -405,21 +405,32 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		checkpoints = append(checkpoints, cp)
 	}
 
-	// Activity-only assets have no observation to drive a checkpoint.
+	// Activity-only assets have no observation to drive a checkpoint. Read the
+	// account's ledger once and share it across those assets (#1297).
 	if portfolio {
 		pairs, err := s.txRepo.DistinctAccountAssetPairs(ctx, userID)
 		if err != nil {
 			return nil, err
 		}
+		var missing []int64
 		for _, pair := range pairs {
 			if pair.AccountID != accountID || pair.AssetID == account.PrimaryQuoteAssetID || comparisons[pair.AssetID] != nil {
 				continue
 			}
-			rows, err := s.txRepo.ListByAccountAndAsset(ctx, userID, accountID, pair.AssetID)
+			missing = append(missing, pair.AssetID)
+		}
+		if len(missing) > 0 {
+			rows, err := s.txRepo.ListByAccount(ctx, userID, accountID)
 			if err != nil {
 				return nil, err
 			}
-			totals = append(totals, ledgerTotal(pair.AssetID, rows, now))
+			byAsset := map[int64][]model.Transaction{}
+			for _, row := range rows {
+				byAsset[row.AssetID] = append(byAsset[row.AssetID], row)
+			}
+			for _, assetID := range missing {
+				totals = append(totals, ledgerTotal(assetID, byAsset[assetID], now))
+			}
 		}
 	}
 	if id := account.PrimaryQuoteAssetID; id > 0 && comparisons[id] == nil {
