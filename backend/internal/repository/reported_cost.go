@@ -67,6 +67,15 @@ type AccountReportedCost struct {
 // one person in a single query, keyed by account and asset (#1294). It does
 // not compare the quantity with the ledger; callers do that per holding.
 func ListReportedCosts(ctx context.Context, db *gorm.DB, userID int64) ([]AccountReportedCost, error) {
+	return ListReportedCostsForUsers(ctx, db, []int64{userID})
+}
+
+// ListReportedCostsForUsers reads the bank's saved cost totals for several
+// people in one query, for a report over a household book (#1297).
+func ListReportedCostsForUsers(ctx context.Context, db *gorm.DB, userIDs []int64) ([]AccountReportedCost, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
 	var rows []struct {
 		AccountID int64
 		AssetID   int64
@@ -86,7 +95,7 @@ func ListReportedCosts(ctx context.Context, db *gorm.DB, userID int64) ([]Accoun
 			CROSS JOIN LATERAL jsonb_array_elements(h.parts) part
 			WHERE h.present AND a.user_id = i.user_id
 			  AND a.account_type IN ('investment', 'crypto')
-			  AND a.user_id = ?
+			  AND a.user_id IN ?
 			  AND COALESCE(part->>'reason', 'total') = 'total'
 		)
 		SELECT account_id, asset_id, COUNT(*) AS parts,
@@ -96,7 +105,7 @@ func ListReportedCosts(ctx context.Context, db *gorm.DB, userID int64) ([]Accoun
 		       COALESCE(bool_and(part->>'quantity' IS NOT NULL), false) AS has_qty
 		FROM parts WHERE asset_id IS NOT NULL
 		GROUP BY account_id, asset_id
-	`, userID).Scan(&rows).Error
+	`, userIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

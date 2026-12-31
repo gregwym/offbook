@@ -38,9 +38,21 @@ func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) (
 	for _, h := range holdings {
 		held[h.AccountID] = append(held[h.AccountID], h)
 	}
+	now := s.now()
+	assetIDs, quoteIDs := map[int64]bool{}, map[int64]bool{}
+	for _, a := range accounts {
+		quoteIDs[a.CurrencyID] = true
+		for _, h := range held[a.ID] {
+			assetIDs[h.AssetID] = true
+		}
+	}
+	val, _, err := preloadValuation(ctx, s.repo.DB(), s.val, assetIDs, quoteIDs, now.UTC(), now.UTC())
+	if err != nil {
+		return nil, err
+	}
 	out := make([]AccountBalance, 0, len(accounts))
 	for _, a := range accounts {
-		worth, err := s.value(ctx, book, held[a.ID], s.now(), model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
+		worth, err := s.valueWith(ctx, val, book, held[a.ID], now, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
 		if err != nil {
 			return nil, err
 		}
@@ -120,6 +132,17 @@ func (s *DashboardService) AccountChanges(ctx context.Context, book repository.B
 	if err != nil {
 		return nil, err
 	}
+	assetIDs, quoteIDs := map[int64]bool{}, map[int64]bool{}
+	for _, a := range accounts {
+		quoteIDs[a.CurrencyID] = true
+		for _, h := range heldByAccount[a.ID] {
+			assetIDs[h.AssetID] = true
+		}
+	}
+	val, _, err := preloadValuation(ctx, s.repo.DB(), s.val, assetIDs, quoteIDs, before.UTC(), before.UTC())
+	if err != nil {
+		return nil, err
+	}
 	out := []AccountChange{}
 	for _, a := range accounts {
 		balance := now[a.ID]
@@ -130,7 +153,7 @@ func (s *DashboardService) AccountChanges(ctx context.Context, book repository.B
 		if !known || start.After(before) {
 			continue
 		}
-		was, err := s.value(ctx, book, heldByAccount[a.ID], before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
+		was, err := s.valueWith(ctx, val, book, heldByAccount[a.ID], before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
 		if err != nil {
 			return nil, err
 		}

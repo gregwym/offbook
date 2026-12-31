@@ -365,7 +365,16 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 	if run.replay.assets, err = s.repo.Assets(ctx, ids); err != nil {
 		return nil, err
 	}
-	prices, failed := s.dailyPrices(ctx, currency, last, at, since.AddDate(0, 0, -1))
+	priceAssets := map[int64]bool{}
+	for id := range run.replay.assets {
+		priceAssets[id] = true
+	}
+	priceFrom := since.AddDate(0, 0, -1)
+	val, _, err := preloadValuation(ctx, s.repo.DB(), s.val, priceAssets, map[int64]bool{currency.ID: true}, priceFrom, at.Add(time.Microsecond))
+	if err != nil {
+		return nil, err
+	}
+	prices, failed := s.dailyPrices(ctx, val, currency, last, at)
 	run.replay.price = func(asset int64, day time.Time) (decimal.Decimal, bool) {
 		p := prices(asset, day)
 		return p.Value, p.known
@@ -399,10 +408,19 @@ func (s *DashboardService) portfolioAccounts(ctx context.Context, book repositor
 	for _, h := range holdings {
 		held[h.AccountID] = append(held[h.AccountID], h)
 	}
+	now := s.now()
+	assetIDs := map[int64]bool{}
+	for _, h := range holdings {
+		assetIDs[h.AssetID] = true
+	}
+	val, _, err := preloadValuation(ctx, s.repo.DB(), s.val, assetIDs, map[int64]bool{currency.ID: true}, now.UTC(), now.UTC())
+	if err != nil {
+		return nil, err
+	}
 	var detailed []int64
 	found := q.AccountID == 0
 	for _, a := range accounts {
-		worth, err := s.value(ctx, book, held[a.ID], s.now(), currency)
+		worth, err := s.valueWith(ctx, val, book, held[a.ID], now, currency)
 		if err != nil {
 			return nil, err
 		}
@@ -488,12 +506,11 @@ type dayPrice struct {
 
 // dailyPrices reads the close of a unit on any day up to `last`, which counts
 // with the prices of the instant `at`. The second function is the first error.
-func (s *DashboardService) dailyPrices(ctx context.Context, currency model.Asset, last, at, from time.Time) (func(int64, time.Time) dayPrice, func() error) {
+func (s *DashboardService) dailyPrices(ctx context.Context, val *valuation.Service, currency model.Asset, last, at time.Time) (func(int64, time.Time) dayPrice, func() error) {
 	type key struct {
 		asset int64
 		day   time.Time
 	}
-	val := s.val.ForSeriesBetween(from, at)
 	seen := map[key]dayPrice{}
 	var failed error
 	read := func(asset int64, day time.Time) dayPrice {
@@ -740,8 +757,13 @@ func (r *replay) holding(asset int64, prices func(int64, time.Time) dayPrice) Po
 // fillPortfolio adds what the units held now cost. Costs are kept in their
 // owner's primary currency (ADR 0013), and money has none.
 func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun) error {
-	entries, prices := s.repo.CostSources()
-	costs, unowned := map[holdingKey]*decimal.Decimal{}, map[holdingKey]bool{}
+	type costPosition struct {
+		key      holdingKey
+		held     model.Position
+		currency int64
+	}
+	targets, users := map[holdingKey]int64{}, map[int64]bool{}
+	var needed []costPosition
 	for _, p := range run.positions {
 		a := run.replay.assets[p.AssetID]
 		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat {
@@ -751,12 +773,21 @@ func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun)
 			AssetID: p.AssetID, Quantity: p.Quantity, CostBasis: p.CostBasis, Mapped: p.Mapped,
 			VestingTracked: p.VestingTracked, VestedQuantity: p.VestedQuantity, UnvestedQuantity: p.UnvestedQuantity,
 			UnknownVestingQuantity: p.UnknownVestingQuantity, VestingState: p.VestingState, VestingReason: p.VestingReason}
-		cost, err := PositionCost(ctx, s.repo.DB(), entries, prices, held, p.CostCurrencyID)
+		key := holdingKey{p.AccountID, p.AssetID}
+		targets[key], users[p.OwnerUserID] = p.CostCurrencyID, true
+		needed = append(needed, costPosition{key: key, held: held, currency: p.CostCurrencyID})
+	}
+	src, err := prepareBatchCostTargets(ctx, s.repo.DB(), users, targets)
+	if err != nil {
+		return err
+	}
+	costs, unowned := map[holdingKey]*decimal.Decimal{}, map[holdingKey]bool{}
+	for _, need := range needed {
+		cost, err := positionCost(ctx, need.held, need.currency, src)
 		if err != nil {
 			return err
 		}
-		key := holdingKey{p.AccountID, p.AssetID}
-		costs[key], unowned[key] = cost, ownsNone(held)
+		costs[need.key], unowned[need.key] = cost, ownsNone(need.held)
 	}
 	for i := range run.report.Holdings {
 		h := &run.report.Holdings[i]
