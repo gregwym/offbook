@@ -147,11 +147,11 @@ type extractedRow struct {
 	BalanceAfter  string   `json:"balance_after"`
 	// A split prints either the units it added or took away, or the units
 	// before and after. A trade may print its gross amount and fees apart.
-	SplitBefore string `json:"split_before"`
-	SplitAfter  string `json:"split_after"`
-	TradeAmount string `json:"trade_amount"`
-	TradeFees   string `json:"trade_fees"`
-	TradeTaxes  string `json:"trade_taxes"`
+	SplitBefore string   `json:"split_before"`
+	SplitAfter  string   `json:"split_after"`
+	TradeAmount string   `json:"trade_amount"`
+	TradeFees   []string `json:"trade_fees"`
+	TradeTaxes  []string `json:"trade_taxes"`
 }
 
 // count is a number that a model may leave out. An empty text is no reason to
@@ -277,7 +277,6 @@ type extractedPosition struct {
 	Price      string  `json:"price"`
 	Value      string  `json:"value"`
 	AsOf       string  `json:"as_of"`
-	Page       int     `json:"page"`
 	Lot        string  `json:"lot"`      // printed lot or plan name or number
 	Opening    string  `json:"opening"`  // units at the start of the period
 	Unvested   string  `json:"unvested"` // units promised but not owned yet

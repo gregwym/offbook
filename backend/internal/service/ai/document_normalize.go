@@ -383,21 +383,10 @@ func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) []inge
 	}
 	var groups []*heldGroup
 	bySymbol := map[string]*heldGroup{}
-	seenLots := map[string]bool{}
 	for i, p := range parsed.Positions {
 		symbol, name := ingestion.PrintedSecurity(p.Symbol, p.AssetKind)
 		if symbol == "" {
 			symbol, name = ingestion.SymbolFromName(p.Name), strings.TrimSpace(p.Name)
-		}
-		if lot := strings.TrimSpace(p.Lot); lot != "" {
-			// The same lot can be printed in several places or read in several
-			// parts of a long statement. Identical printed lot entries are one.
-			key := strings.Join([]string{strings.ToUpper(strings.TrimSpace(p.Symbol)), strings.ToLower(lot),
-				strings.TrimSpace(p.Quantity), strings.TrimSpace(p.Value), strings.TrimSpace(p.Opening)}, "\x00")
-			if seenLots[key] {
-				continue
-			}
-			seenLots[key] = true
 		}
 		held := ingestion.NewPosition(i+1, symbol, cmp.Or(p.Name, name), p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence)
 		held.Security, held.Opening = name, units(p.Opening)
@@ -503,27 +492,30 @@ func splitUnits(beforeText, afterText string) (string, bool) {
 // tradeNet works out the signed cash of a buy or sell from the printed gross
 // amount and any printed fees and taxes. Sell proceeds are positive; a buy
 // costs money and is negative.
-func tradeNet(kind, grossText, feesText, taxesText string) (string, bool) {
+func tradeNet(kind, grossText string, feesText, taxesText []string) (string, bool) {
 	gross, ok := printedNumber(grossText)
 	if !ok {
 		return "", false
 	}
 	gross = gross.Abs()
-	fees := decimal.Zero
-	if strings.TrimSpace(feesText) != "" {
-		d, ok := printedNumber(feesText)
-		if !ok {
-			return "", false
+	sumItems := func(items []string) (decimal.Decimal, bool) {
+		sum := decimal.Zero
+		for _, item := range items {
+			if strings.TrimSpace(item) == "" {
+				continue
+			}
+			d, ok := printedNumber(item)
+			if !ok {
+				return decimal.Zero, false
+			}
+			sum = sum.Add(d.Abs())
 		}
-		fees = d.Abs()
+		return sum, true
 	}
-	taxes := decimal.Zero
-	if strings.TrimSpace(taxesText) != "" {
-		d, ok := printedNumber(taxesText)
-		if !ok {
-			return "", false
-		}
-		taxes = d.Abs()
+	fees, okFees := sumItems(feesText)
+	taxes, okTaxes := sumItems(taxesText)
+	if !okFees || !okTaxes {
+		return "", false
 	}
 	if kind == "sell" {
 		return gross.Sub(fees).Sub(taxes).String(), true

@@ -111,14 +111,27 @@ func TestStatementPositions_PrintedTotalCheck(t *testing.T) {
 	})
 }
 
-// Overlay: the same printed lot shown in two places is one holding.
-func TestStatementPositions_DuplicateLotCountsOnce(t *testing.T) {
-	raw := strings.Replace(lotsStatement, `"positions":[`,
-		`"positions":[
-		{"symbol":"ACME","name":"Acme Robotics Inc","asset_kind":"equity","quantity":"10.125","price":"100.00","value":"1012.50","as_of":"2026-06-30","opening":"10.125","lot":"Lot A","confidence":0.98},`, 1)
+// Overlay: two grants printed under the same plan name with the same size and
+// figures are two lots of one holding.
+func TestStatementPositions_SamePlanNameLotsAddUp(t *testing.T) {
+	raw := `{"statement":{"account_type":"brokerage","currency":"USD","page_count":1},
+		"pages":[{"page":1,"kind":"holdings","rows_count":0,"complete":true}],
+		"summary":{"opening":"0.00","closing":"0.00"},"statement_date":"2026-06-30",
+		"position_totals":[{"symbol":"ACME","quantity":"50"}],
+		"positions":[
+			{"symbol":"ACME","name":"Acme Robotics Inc","asset_kind":"equity","quantity":"25","price":"40.00","value":"1000.00","as_of":"2026-06-30","opening":"25","lot":"RSU Plan","confidence":0.98},
+			{"symbol":"ACME","name":"Acme Robotics Inc","asset_kind":"equity","quantity":"25","price":"40.00","value":"1000.00","as_of":"2026-06-30","opening":"25","lot":"RSU Plan","confidence":0.98}
+		]}`
 	ext := readAnswer(t, raw)
-	if len(ext.Positions) != 1 || !ext.Positions[0].Quantity.Equal(dec(t, "33.875")) {
-		t.Fatalf("positions = %+v, want ACME 33.875 without the repeated Lot A", ext.Positions)
+	if len(ext.Positions) != 1 || !ext.Positions[0].Quantity.Equal(dec(t, "50")) {
+		t.Fatalf("positions = %+v, want one ACME holding of 50", ext.Positions)
+	}
+	p := ext.Positions[0]
+	if p.Value == nil || !p.Value.Equal(dec(t, "2000")) || p.Opening == nil || !p.Opening.Equal(dec(t, "50")) {
+		t.Errorf("position = %+v, want value 2000 and opening 50", p)
+	}
+	if issues := issuesOfCode(ext, "positions_total"); len(issues) != 0 {
+		t.Errorf("issues = %+v, want printed total 50 accepted", issues)
 	}
 }
 
@@ -157,12 +170,14 @@ func TestStatementRows_TradeMoney(t *testing.T) {
 			"pages":[{"page":1,"kind":"transactions","rows_count":3,"complete":true}],
 			"rows":[` + rows + `]}`
 	}
-	fee := `"trade_amount":"1000.00","trade_fees":"1.25"`
+	fee := `"trade_amount":"1000.00","trade_fees":["1.25"]`
 	for _, tc := range []struct {
 		name, row, want string
 	}{
 		{"sell gross and fee", `{"date":"2026-06-10","activity":"sell","symbol":"SOLD","asset_kind":"equity","quantity":"-10","description":"Sell SOLD","page":1,` + fee + `}`, "998.75"},
 		{"buy gross and fee", `{"date":"2026-06-11","activity":"buy","symbol":"BUYT","asset_kind":"equity","quantity":"10","description":"Buy BUYT","page":1,` + fee + `}`, "-1001.25"},
+		{"sell two printed fees", `{"date":"2026-06-10","activity":"sell","symbol":"SOLD","asset_kind":"equity","quantity":"-10","description":"Sell SOLD","page":1,"trade_amount":"1000.00","trade_fees":["1.00","0.25"],"trade_taxes":[]}`, "998.75"},
+		{"sell fee and tax", `{"date":"2026-06-10","activity":"sell","symbol":"SOLD","asset_kind":"equity","quantity":"-10","description":"Sell SOLD","page":1,"trade_amount":"1000.00","trade_fees":["1.00"],"trade_taxes":["0.25"]}`, "998.75"},
 		{"printed net used", `{"date":"2026-06-10","activity":"sell","symbol":"SOLD","asset_kind":"equity","quantity":"-10","amount":"997.00","description":"Sell SOLD","page":1,` + fee + `}`, "997.00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,7 +251,6 @@ type positionsPartServer struct {
 	pages, rows int
 	mu          sync.Mutex
 	asked       []string
-	compared    int
 }
 
 var partPagesRE = regexp.MustCompile(`cover only pages? (\d+)(?: to (\d+))?`)
@@ -251,9 +265,6 @@ func (s *positionsPartServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	_ = json.Unmarshal(body.Messages[len(body.Messages)-1].Content, &parts)
 	prompt := parts[len(parts)-1].Text
 	if strings.Contains(prompt, `"repeats"`) {
-		s.mu.Lock()
-		s.compared++
-		s.mu.Unlock()
 		writeOpenAIReply(w, "stop", `{"repeats":[]}`)
 		return
 	}
@@ -268,8 +279,6 @@ func (s *positionsPartServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	s.mu.Lock()
 	s.asked = append(s.asked, fmt.Sprintf("%d-%d", first, last))
 	s.mu.Unlock()
-	lotA := map[string]any{"symbol": "ACME", "name": "Acme Robotics Inc", "asset_kind": "equity", "quantity": "10.125", "price": "100.00", "value": "1012.50", "as_of": "2026-06-30", "opening": "10.125", "lot": "Lot A", "confidence": 0.98}
-	lotB := map[string]any{"symbol": "ACME", "name": "Acme Robotics Inc", "asset_kind": "equity", "quantity": "20.25", "price": "100.00", "value": "2025.00", "as_of": "2026-06-30", "opening": "20.25", "lot": "Lot B", "confidence": 0.98}
 	answer := map[string]any{}
 	var pages []map[string]any
 	var rows []map[string]any
@@ -281,38 +290,23 @@ func (s *positionsPartServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	answer["pages"], answer["rows"] = pages, rows
-	var positions []map[string]any
-	for p := first; p <= last; p++ {
-		if p == 1 || p == 5 {
-			copyA := map[string]any{}
-			for k, v := range lotA {
-				copyA[k] = v
-			}
-			copyA["page"] = p
-			positions = append(positions, copyA)
-		}
-		if p == 5 {
-			b := map[string]any{"page": p}
-			for k, v := range lotB {
-				b[k] = v
-			}
-			positions = append(positions, b)
-		}
-	}
-	answer["positions"] = positions
+	// The facts part reads the whole document and lists the holding once. A
+	// later part also returning what its page prints must not add it again.
+	answer["positions"] = []map[string]any{{"symbol": "ACME", "name": "Acme Robotics Inc", "asset_kind": "equity",
+		"quantity": "33.875", "price": "100.00", "value": "3387.50", "as_of": "2026-06-30", "opening": "33.875", "confidence": 0.98}}
 	if first == 1 {
 		answer["statement"] = map[string]any{"institution": "Example Brokerage", "account_type": "brokerage", "currency": "USD", "page_count": s.pages}
 		answer["summary"] = map[string]any{"opening": "1000.00", "closing": "940.00"}
 		answer["statement_date"] = "2026-06-30"
-		answer["position_totals"] = []map[string]any{{"symbol": "ACME", "quantity": "30.375"}}
+		answer["position_totals"] = []map[string]any{{"symbol": "ACME", "quantity": "33.875"}}
 	}
 	text, _ := json.Marshal(answer)
 	writeOpenAIReply(w, "stop", string(text))
 }
 
-// Overlay: in a statement read in parts, lots printed in different parts are
-// joined, and a lot printed in two places is not added twice.
-func TestStatementPositions_PartsJoinAndDedupe(t *testing.T) {
+// Overlay: in a statement read in parts, a holding without a lot name printed
+// on two pages is read once by the facts part and is not added twice.
+func TestStatementPositions_PartsReadOnceWithoutDoubling(t *testing.T) {
 	waits := retryWaits
 	retryWaits = nil
 	t.Cleanup(func() { retryWaits = waits })
@@ -330,8 +324,8 @@ func TestStatementPositions_PartsJoinAndDedupe(t *testing.T) {
 	if len(ext.Positions) != 1 {
 		t.Fatalf("positions = %+v, want one ACME holding", ext.Positions)
 	}
-	if p := ext.Positions[0]; !p.Quantity.Equal(dec(t, "30.375")) || p.Value == nil || !p.Value.Equal(dec(t, "3037.50")) || p.Opening == nil || !p.Opening.Equal(dec(t, "30.375")) {
-		t.Errorf("position = %+v, want summed ACME 30.375", p)
+	if p := ext.Positions[0]; !p.Quantity.Equal(dec(t, "33.875")) || p.Value == nil || !p.Value.Equal(dec(t, "3387.50")) || p.Opening == nil || !p.Opening.Equal(dec(t, "33.875")) {
+		t.Errorf("position = %+v, want ACME 33.875 once", p)
 	}
 	if issues := issuesOfCode(ext, "positions_total"); len(issues) != 0 {
 		t.Errorf("issues = %+v, want matching total accepted", issues)
@@ -368,7 +362,7 @@ func TestStatementRows_MissingRawFigureStaysEmpty(t *testing.T) {
 		}
 	})
 	t.Run("trade missing trade amount", func(t *testing.T) {
-		ext := row(`"date":"2026-06-10","activity":"sell","symbol":"SOLD","quantity":"-10","trade_fees":"1.25","description":"Sell SOLD","page":1`)
+		ext := row(`"date":"2026-06-10","activity":"sell","symbol":"SOLD","quantity":"-10","trade_fees":["1.25"],"description":"Sell SOLD","page":1`)
 		if len(ext.Rows) != 1 || ext.Rows[0].Cash != nil {
 			t.Errorf("row = %+v, want no guessed money", ext.Rows)
 		}
@@ -409,7 +403,7 @@ func TestStatementPrompt_ModelCopiesOnly(t *testing.T) {
 	}
 	props := statementFormat()["properties"].(map[string]any)
 	pos := props["positions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	for _, field := range []string{"lot", "page"} {
+	for _, field := range []string{"lot"} {
 		if _, ok := pos[field]; !ok {
 			t.Errorf("positions format lacks %q", field)
 		}
