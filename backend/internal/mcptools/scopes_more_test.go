@@ -75,7 +75,8 @@ func limitedViewMeta() map[string]limitedMeta {
 // both books: granted can read, missing is refused with the category, book and
 // settings hint, and the no-view list matches what can be read.
 func TestLimitedKeyScopeMatrix(t *testing.T) {
-	w := newWorld(t, config.Config{})
+	b := newBank(t)
+	w := b.world
 	h := w.household()
 	full := w.connect(h.member)
 	made := full.call("change", obj{"operation_id": "setup", "edits": []obj{
@@ -103,12 +104,17 @@ func TestLimitedKeyScopeMatrix(t *testing.T) {
 		"account_shares":              account, "advisor.messages": {"thread_id": h.ownThread},
 		"sync.errors": bank, "sync.account_links": bank,
 		"bank.originals": account, "imports": account, "imports.jobs": account,
-		"bank.current":  {"account_id": h.theirs.ID, "records": "holdings"},
-		"bank.original": {"account_id": h.theirs.ID, "source_id": 1},
 		"imports.rows":  {"account_id": h.theirs.ID, "job_id": job.ID},
 		"record":        {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"},
 	}
 	_ = goal
+	b.product = "transactions"
+	card, cardItem := b.connection(h.member, "matrix-card", "credit_card")
+	bankEntry := b.booked(card, "matrix-lunch", "-7")
+	b.original(card, cardItem, "matrix-lunch", "bank", `{"transaction_id":"matrix-lunch"}`, &bankEntry.ID)
+	original := full.call("read", obj{"view": "bank.originals", "input": obj{"account_id": card.ID}})["data"].([]any)[0].(obj)
+	inputs["bank.current"] = obj{"account_id": card.ID, "records": "bank_transactions", "plaid_transaction_id": "matrix-lunch"}
+	inputs["bank.original"] = obj{"account_id": card.ID, "source_id": original["id"]}
 	cookie := w.keySession(h.member)
 	metas := limitedViewMeta()
 	grants := []struct{ book, cat string }{
@@ -160,12 +166,6 @@ func TestLimitedKeyScopeMatrix(t *testing.T) {
 				}
 				text, failed := c.try("read", obj{"view": name, "input": callInput})
 				if allowed {
-					if name == "bank.current" || name == "bank.original" {
-						if failed && strings.Contains(text, "Settings → AI assistant access") {
-							t.Errorf("%s should be readable by %s:%s: %s", name, g.book, g.cat, text)
-						}
-						continue
-					}
 					if failed {
 						t.Errorf("%s should be readable by %s:%s: %s", name, g.book, g.cat, text)
 						continue
