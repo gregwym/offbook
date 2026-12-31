@@ -8,8 +8,8 @@ import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/sta
 // back to last month and reads the same Income / Spending / Net figures and
 // category rows as personal Insights, from every shared account — a
 // reports-only account counts in totals, while a private account's spending
-// never shows. Household figures are aggregates, so no figure is a
-// drill-through link yet. Throwaway household; desktop and mobile.
+// never shows. Household figures drill into the shared report drawer (see
+// sharing-details.spec.ts). Throwaway household; desktop and mobile.
 
 test.describe('household insights spending month', () => {
   test('step back to last month: tiles and rows equal the shared rows', async ({ page }, testInfo) => {
@@ -76,7 +76,8 @@ test.describe('household insights spending month', () => {
     await expect(band).not.toContainText('777.00')
     await expect(band).not.toContainText('HH Month Hidden A')
     await expect(band).not.toContainText('net refund')
-    // Aggregates: nothing in the band drills into a member's rows.
+    // The household band drills into the shared report drawer, not a personal list.
+    await expect(band.getByRole('button', { name: new RegExp(`${groceries.name} transactions`) })).toBeVisible()
     await expect(band.getByRole('link')).toHaveCount(0)
 
     await band.scrollIntoViewIfNeeded()

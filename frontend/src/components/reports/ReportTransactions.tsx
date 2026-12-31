@@ -20,6 +20,7 @@ import {
 import { useReportTransactions } from '../../hooks/useReportTransactions'
 import { errMsg } from '../../lib/errors'
 import { rangeLabel } from '../../lib/month'
+import { num } from '../../lib/money'
 import type { ReportDetailQuery } from '../../lib/reports'
 import { mapByID, uncounted } from '../../lib/transactionRows'
 import { txDisplayName } from '../../lib/txName'
@@ -32,7 +33,7 @@ import { useRulesStore } from '../../store/rulesStore'
 import type { Category } from '../../types/category'
 import type { CreateRuleInput } from '../../types/categorizationRule'
 import type { ReportSummary } from '../../types/reports'
-import type { Scope } from '../../types/scope'
+import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 import type { TagCount, Transaction } from '../../types/transaction'
 
 type Dialog =
@@ -45,7 +46,7 @@ type Dialog =
 // summary and this list so the selected figures stay in step with the ledger.
 export function ReportTransactions({ scope, report, query, version, name, amount, onClose, onChanged, onFilterTag }: {
   scope: Scope
-  report: ReportSummary
+  report: Pick<ReportSummary, 'currency'>
   query: ReportDetailQuery
   version: number
   name: string
@@ -56,6 +57,9 @@ export function ReportTransactions({ scope, report, query, version, name, amount
 }) {
   const { details, rows, total, amountTotal, loading, loadingMore, moreError, error, hasMore, retry, loadMore } =
     useReportTransactions(scope, query, version)
+  // A household member reads the shared detail as it is: every row comes from
+  // a fully visible account, and nothing opens an editor or the source records.
+  const readOnly = scope === SCOPE_HOUSEHOLD
   const accounts = useAccountsStore((state) => state.accounts)
   const fetchAccounts = useAccountsStore((state) => state.fetch)
   const categories = useCategoriesStore((state) => state.categories)
@@ -101,24 +105,25 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   }, [rows, details])
 
   useEffect(() => {
+    if (readOnly) return
     void fetchAccounts()
     void fetchCategories()
     void fetchAssets()
     void fetchRules()
-  }, [fetchAccounts, fetchCategories, fetchAssets, fetchRules])
+  }, [readOnly, fetchAccounts, fetchCategories, fetchAssets, fetchRules])
 
   useEffect(() => {
-    if (openId == null) return
+    if (readOnly || openId == null) return
     let cancelled = false
     listTransactionTags().then(
       (list) => { if (!cancelled) setTags(list) },
       () => { /* tags are optional suggestions for Edit details */ },
     )
     return () => { cancelled = true }
-  }, [openId])
+  }, [readOnly, openId])
 
   useEffect(() => {
-    if (openId == null) return
+    if (readOnly || openId == null) return
     let cancelled = false
     // setState only runs in the promise callbacks, never synchronously in the effect body.
     listTransactions({ transaction_id: openId, limit: 1 }).then(
@@ -131,9 +136,10 @@ export function ReportTransactions({ scope, report, query, version, name, amount
       (err) => { if (!cancelled) setLoadError(errMsg(err)) },
     )
     return () => { cancelled = true }
-  }, [openId, reloadTx])
+  }, [readOnly, openId, reloadTx])
 
   const openDrawer = (id: number) => {
+    if (readOnly) return
     setTx(null)
     setLoadError(null)
     setActionError(null)
@@ -162,7 +168,10 @@ export function ReportTransactions({ scope, report, query, version, name, amount
         ? 'Loan payment rows · Received (+) less interest, escrow and fees (−)'
         : 'Money in (+) and out (−)'
   const range = rangeLabel(query.from, query.to)
-  const sub = `Personal · ${range}${details ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''}`
+  const listed = details && (!readOnly || total > 0) ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''
+  const sub = `${readOnly ? 'Household' : 'Personal'} · ${range}${listed}`
+  const reportsOnly = details?.reports_only_amount
+  const showReportsOnly = reportsOnly != null && num(reportsOnly) !== 0
 
   const changed = () => {
     setReloadTx((n) => n + 1)
@@ -196,17 +205,17 @@ export function ReportTransactions({ scope, report, query, version, name, amount
             <LoadFailed what="these transactions" retry={retry} />
           ) : loading ? (
             <div className="empty" role="status">Loading…</div>
-          ) : rows.length === 0 ? (
-            <div className="empty">No matching transactions. Try another date range or clear your filters.</div>
+          ) : rows.length === 0 && !showReportsOnly ? (
+            <div className="empty">
+              {readOnly
+                ? 'No matching transactions. Try another date range.'
+                : 'No matching transactions. Try another date range or clear your filters.'}
+            </div>
           ) : (
             <ul aria-label={`${name} transactions`} className="divide-y divide-line">
-              {rows.map((row) => (
-                <li key={row.transaction_id}>
-                  <button
-                    type="button"
-                    onClick={() => openDrawer(row.transaction_id)}
-                    className="flex min-h-14 w-full items-center gap-3 py-3 text-left"
-                  >
+              {rows.map((row) => {
+                const content = (
+                  <>
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold text-ink">{row.merchant}</span>
                       <span className="block text-xs text-sub">
@@ -224,11 +233,26 @@ export function ReportTransactions({ scope, report, query, version, name, amount
                         showPlus={query.direction === 'net'}
                         className="font-semibold text-ink"
                       />
-                      <ChevronRight size={16} aria-hidden="true" className="text-soft" />
+                      {!readOnly && <ChevronRight size={16} aria-hidden="true" className="text-soft" />}
                     </span>
-                  </button>
-                </li>
-              ))}
+                  </>
+                )
+                return (
+                  <li key={row.transaction_id}>
+                    {readOnly ? (
+                      <div className="flex min-h-14 w-full items-center gap-3 py-3 text-left">{content}</div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openDrawer(row.transaction_id)}
+                        className="flex min-h-14 w-full items-center gap-3 py-3 text-left"
+                      >
+                        {content}
+                      </button>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
           {hasMore && (
@@ -241,6 +265,17 @@ export function ReportTransactions({ scope, report, query, version, name, amount
           {moreError && (
             <div role="alert" className="note note-error mt-2">
               Couldn’t load more transactions. <button type="button" className="font-medium underline" onClick={loadMore}>Retry</button>
+            </div>
+          )}
+          {showReportsOnly && (
+            <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm">
+              <span className="min-w-0 flex-1 font-medium text-body">From accounts shared for reports only</span>
+              <AmountDisplay
+                amount={reportsOnly!}
+                currency={currency}
+                showPlus={query.direction === 'net'}
+                className="shrink-0 font-semibold text-ink"
+              />
             </div>
           )}
         </div>

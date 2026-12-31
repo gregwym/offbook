@@ -1009,12 +1009,123 @@ describe('InsightsPage spending drill-down links', () => {
     expect(rows()).toHaveLength(5)
   })
 
-  it('renders household spending without drill-down links', async () => {
+  it('opens a household category’s shared transactions in the same read-only drawer', async () => {
     setHouseholdScope(1)
+    const queries: URLSearchParams[] = []
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return HttpResponse.json({
+        from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'category', currency: 'USD',
+        data: [{ transaction_id: 501, date: '2026-10-08', merchant: 'Green Market', account_id: 1, account_name: 'Shared Checking', amount: '120', categories: ['Groceries'], refund: false, split: false }],
+        total: 1, limit: 25, offset: 0, amount_total: '120', reports_only_amount: '30',
+      })
+    }))
     renderPage(<InsightsPage />)
     const band = await card('Spending')
-    await within(band).findByText('Groceries')
     expect(within(band).queryAllByRole('link')).toHaveLength(0)
+    const open = await within(band).findByRole('button', { name: 'Groceries transactions' })
+    fireEvent.click(open)
+    const drawer = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(drawer).toHaveTextContent('Household ·')
+    expect(within(drawer).getByText('Green Market')).toBeVisible()
+    expect(within(drawer).getByText('From accounts shared for reports only')).toBeVisible()
+    expect(within(drawer).getByText('$30.00')).toBeVisible()
+    expect(within(drawer).getAllByText('$120.00').length).toBeGreaterThanOrEqual(2)
+    expect(within(drawer).queryByRole('button', { name: /Green Market|Edit|Split|Delete/ })).toBeNull()
+    expect(queries).toHaveLength(1)
+    expect(queries[0].get('scope')).toBe('household')
+    expect(queries[0].get('direction')).toBe('spending')
+    expect(queries[0].get('group_by')).toBe('category')
+    expect(queries[0].get('category_id')).toBe('1')
+    expect(queries[0].get('from')).toBe('2026-10-01')
+    expect(queries[0].get('to')).toBe('2026-10-31')
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Back to report' }))
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+  })
+
+  it('opens a household named merchant’s shared transactions and leaves the reports-only row unlinked', async () => {
+    setHouseholdScope(1)
+    const queries: URLSearchParams[] = []
+    server.use(
+      http.get('*/dashboard/top-merchants', () => HttpResponse.json({
+        data: [
+          { merchant: 'Travel market', amount: '90', count: 2, complete: true },
+          { merchant: 'From accounts shared for reports only', amount: '30', count: 0, complete: true, reports_only: true },
+        ],
+        total: 2,
+      })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        queries.push(query)
+        return HttpResponse.json({
+          from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'merchant', currency: 'USD',
+          data: [{ transaction_id: 502, date: '2026-10-09', merchant: 'Travel market', account_id: 1, account_name: 'Shared Checking', amount: '90', categories: ['Groceries'], refund: false, split: false }],
+          total: 1, limit: 25, offset: 0, amount_total: '90',
+        })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(within(band).getByRole('button', { name: 'Merchants' }))
+    const rest = (await within(band).findByText('From accounts shared for reports only')).closest('li') as HTMLElement
+    expect(within(rest).queryByRole('button')).toBeNull()
+    fireEvent.click(within(band).getByRole('button', { name: 'Travel market transactions' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Travel market' })
+    expect(within(within(drawer).getByRole('list', { name: 'Travel market transactions' })).getByText('Travel market')).toBeVisible()
+    expect(within(drawer).queryByText('From accounts shared for reports only')).toBeNull()
+    expect(queries[0].get('scope')).toBe('household')
+    expect(queries[0].get('direction')).toBe('spending')
+    expect(queries[0].get('group_by')).toBe('merchant')
+    expect(queries[0].get('group_key')).toBe('merchant:Travel market')
+    expect(queries[0].get('from')).toBe('2026-10-01')
+    expect(queries[0].get('to')).toBe('2026-10-31')
+  })
+
+  it('opens the same drawer from the household spending details and trend rows', async () => {
+    setHouseholdScope(1)
+    const queries: URLSearchParams[] = []
+    server.use(http.get('*/reports/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return HttpResponse.json({
+        from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'category', currency: 'USD',
+        data: [], total: 0, limit: 25, offset: 0, amount_total: '70', reports_only_amount: '70',
+      })
+    }))
+    renderPage(<InsightsPage />)
+    const band = await card('Spending')
+    fireEvent.click(within(band).getByRole('button', { name: 'Spending details' }))
+    const details = await screen.findByRole('dialog', { name: 'Spending' })
+    fireEvent.click(await within(details).findByRole('button', { name: 'Groceries transactions' }))
+    const fromSheet = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(within(fromSheet).getByText('From accounts shared for reports only')).toBeVisible()
+    expect(fromSheet).not.toHaveTextContent('No matching transactions')
+    expect(queries.at(-1)?.get('scope')).toBe('household')
+    fireEvent.click(within(fromSheet).getByRole('button', { name: 'Back to report' }))
+    fireEvent.click(within(details).getByRole('button', { name: 'Close' }))
+
+    // The Changes (trend) rows use the same drawer and the same detail query.
+    server.use(
+      http.get('*/dashboard/spend-by-category', ({ request }) => {
+        const from = new URL(request.url).searchParams.get('from') ?? ''
+        return HttpResponse.json({ data: [{ category_id: 1, name: 'Groceries', amount: from.startsWith('2026-10') ? '70' : '40', complete: true }], total: 1 })
+      }),
+      http.get('*/dashboard/cash-flow', ({ request }) => {
+        const from = new URL(request.url).searchParams.get('from') ?? ''
+        return HttpResponse.json({ data: [{ from, to: '2026-10-31', inflow: '0', outflow: from.startsWith('2026-10') ? '70' : '40', net: from.startsWith('2026-10') ? '-70' : '-40', complete: true }], total: 1 })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const trendBand = await card('Spending')
+    fireEvent.click(within(trendBand).getByRole('button', { name: 'Trend' }))
+    const change = (await within(trendBand).findByText(/Groceries/)).closest('li') as HTMLElement
+    fireEvent.click(within(change).getByRole('button', { name: 'Groceries transactions' }))
+    const trendDrawer = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(within(trendDrawer).getByText('From accounts shared for reports only')).toBeVisible()
+    expect(queries.at(-1)?.get('scope')).toBe('household')
+    expect(queries.at(-1)?.get('direction')).toBe('spending')
+    expect(queries.at(-1)?.get('group_by')).toBe('category')
   })
 
   it('opens Reports from Cash flow and Spending details with dates, grouping and the selected view', async () => {
@@ -2150,5 +2261,96 @@ describe('InsightsPage progressive cards', () => {
     release()
     await waitFor(() => expect(net).toHaveTextContent('$10,000.00'))
     expect(within(await card('Asset allocation')).getByText(/\$10,000\.00/)).toBeVisible()
+  })
+})
+
+describe('InsightsPage household account ledger', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+  const base = { user_id: 1, account_id: 1, asset_id: 1, kind: 'flow', source: 'manual', description_clean: null,
+    merchant_name: null, transaction_date: '2026-10-10', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }
+  const sharedAccounts = [
+    { name: 'Shared Checking', account_id: 1, account_type: 'checking', currency: 'USD', balance: '900', complete: true, owner_user_id: 2, visibility: 'full_read' },
+    { name: 'Reports Savings', account_id: 2, account_type: 'savings', currency: 'USD', balance: '400', complete: true, owner_user_id: 2, visibility: 'reports_only' },
+  ]
+
+  it('opens a fully visible shared account’s whole ledger read-only and pages through it', async () => {
+    setHouseholdScope(1)
+    const calls: URLSearchParams[] = []
+    server.use(
+      http.get('*/dashboard/accounts', () => HttpResponse.json({ data: sharedAccounts, total: 2 })),
+      http.get('*/household/accounts/:id/transactions', ({ request, params }) => {
+        const query = new URL(request.url).searchParams
+        calls.push(query)
+        expect(params.id).toBe('1')
+        const offset = Number(query.get('offset') ?? 0)
+        const data = offset === 0 ? [
+          { ...base, id: 71, category_id: 1, amount: '-42.50', merchant_name: 'Corner Cafe', tags: ['trip'], transaction_date: '2026-10-12' },
+          { ...base, id: 72, kind: 'opening_balance', source: 'system', amount: '1000', merchant_name: 'Opening', splits: [{ id: 1, transaction_id: 72, category_id: 1, amount: '-20' }, { id: 2, transaction_id: 72, category_id: 1, amount: '1020' }] },
+        ] : [
+          { ...base, id: 73, category_id: null, amount: '-250', merchant_name: 'Card payment', transaction_date: '2026-10-01' },
+        ]
+        return HttpResponse.json({ data, total: 3, limit: 50, offset })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
+    const checking = (await within(accounts).findByText('Shared Checking')).closest('li') as HTMLElement
+    const savings = within(accounts).getByText('Reports Savings').closest('li') as HTMLElement
+    expect(within(savings).queryByRole('button')).toBeNull()
+    fireEvent.click(await within(checking).findByRole('button', { name: 'Shared Checking transactions' }))
+
+    const drawer = await screen.findByRole('dialog', { name: 'Shared Checking' })
+    expect(drawer).toHaveTextContent('Shared fully visible · Read-only')
+    expect(drawer).toHaveTextContent('Every entry in this account, including transfers, repayments, trades and opening balances.')
+    const table = await within(drawer).findByRole('table', { name: 'Transactions' })
+    expect(within(table).getByText('Corner Cafe')).toBeVisible()
+    expect(table).toHaveTextContent('Groceries')
+    expect(table).toHaveTextContent('trip')
+    expect(table).toHaveTextContent('Opening balance')
+    expect(table).toHaveTextContent('Split · 2 categories')
+    // Read-only: no category pickers, edit buttons or row links.
+    expect(within(table).queryAllByRole('button')).toHaveLength(0)
+    expect(within(table).queryByRole('combobox')).toBeNull()
+    expect(within(table).queryByRole('link')).toBeNull()
+    expect(calls[0].get('limit')).toBe('50')
+    expect(calls[0].get('offset')).toBe('0')
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Load more' }))
+    expect(await within(table).findByText('Card payment')).toBeVisible()
+    expect(calls[1].get('offset')).toBe('2')
+    expect(within(drawer).queryByRole('button', { name: 'Load more' })).toBeNull()
+    // Other kinds of entries can be read, and the Close button ends the view.
+    expect(table).toHaveTextContent('Uncategorized')
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('dialog', { name: 'Shared Checking' })).toBeNull()
+  })
+
+  it('shows a retry when the ledger fails and an empty state when the account has no entries', async () => {
+    setHouseholdScope(1)
+    let fail = true
+    server.use(
+      http.get('*/dashboard/accounts', () => HttpResponse.json({ data: [sharedAccounts[0]], total: 1 })),
+      http.get('*/household/accounts/:id/transactions', () => fail
+        ? HttpResponse.json({ error: 'offline' }, { status: 502 })
+        : HttpResponse.json({ data: [], total: 0, limit: 50, offset: 0 })),
+    )
+    renderPage(<InsightsPage />)
+    const accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
+    fireEvent.click(await within(accounts).findByRole('button', { name: 'Shared Checking transactions' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Shared Checking' })
+    expect(await within(drawer).findByText(/Couldn’t load this account’s transactions/)).toBeVisible()
+    fail = false
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Retry' }))
+    expect(await within(drawer).findByText('No transactions in this account.')).toBeVisible()
+  })
+
+  it('prompts a household with no shared accounts to choose them in Household settings', async () => {
+    setHouseholdScope(1)
+    server.use(http.get('*/dashboard/accounts', () => HttpResponse.json({ data: [], total: 0 })))
+    renderPage(<InsightsPage />)
+    const accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
+    expect(await within(accounts).findByRole('link', { name: 'Choose which accounts to share in Household settings' })).toHaveAttribute('href', '/h/settings')
   })
 })

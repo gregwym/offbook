@@ -32,11 +32,14 @@ type RowProps = {
   onSplit: () => void
   onTagClick: (tag: string) => void
   onOpen: () => void
+  // A household member reads a shared account's ledger without any of the
+  // edit controls or the detail drawer: text only.
+  readOnly?: boolean
 }
 
 // TransactionRow shows one transaction and the two edits made most often: its
 // category and its selection. Everything else is in the drawer it opens.
-export function TransactionRow({ tx, focused, account, showAccount, selecting, asset, categories, category, selected, search, onSelect, onCategoryChange, onNewCategory, onSplit, onTagClick, onOpen }: RowProps) {
+export function TransactionRow({ tx, focused, account, showAccount, selecting, asset, categories, category, selected, search, onSelect, onCategoryChange, onNewCategory, onSplit, onTagClick, onOpen, readOnly = false }: RowProps) {
   const view = transactionView({ tx, account, asset, category })
   const { label, hidden } = view
   const accountName = account?.name ?? `#${tx.account_id}`
@@ -76,7 +79,12 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
             {showAccount && <span className="inline min-w-0 wrap-anywhere @4xl:hidden" title={accountName}>· {accountName}</span>}
             {view.flags.map((flag) => <span key={flag.text} className={`badge ${flag.look}`}>{flag.text}</span>)}
             {note && <span className="inline-flex text-warn" title={note}><StickyNote size={13} aria-hidden="true" /><span className="sr-only">Note: {note}</span></span>}
-            {(tx.tags ?? []).map((name) => (
+            {(tx.tags ?? []).map((name) => readOnly ? (
+              <span key={name} className="badge badge-accent relative z-1 max-w-full">
+                <Tag size={10} aria-hidden="true" className="shrink-0" />
+                <span className="truncate">{name}</span>
+              </span>
+            ) : (
               <button
                 key={name}
                 type="button"
@@ -94,7 +102,11 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
         </div>
       </div>
       <div role="cell" className={`relative z-1 min-w-0 has-[[role=listbox]]:z-20 ${PLACE.category[place]}`}>
-        {view.splits > 0 ? (
+        {readOnly ? (
+          <span className="text-xs text-sub">
+            {view.splits > 0 ? `Split · ${view.splits} categories` : category?.name ?? 'Uncategorized'}
+          </span>
+        ) : view.splits > 0 ? (
           <button
             type="button"
             onClick={onSplit}
@@ -119,9 +131,11 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
       {showAccount && <span role="cell" title={accountName} className="hidden truncate text-sub @4xl:block">{accountName}</span>}
       <span role="cell" className={`text-right font-semibold ${PLACE.amount[place]} ${hidden ? 'opacity-60' : ''}`}>{view.amount}</span>
       {/* The press area is the whole row; the category, the tags and the checkbox lie above it. */}
-      <span role="cell" className={`flex justify-end @max-2xl:-ml-2 @max-2xl:-mr-1.5 @max-2xl:w-6 ${PLACE.details[place]}`}>
-        <RowLink wide onOpen={onOpen} label={`Open ${label}`} />
-      </span>
+      {!readOnly && (
+        <span role="cell" className={`flex justify-end @max-2xl:-ml-2 @max-2xl:-mr-1.5 @max-2xl:w-6 ${PLACE.details[place]}`}>
+          <RowLink wide onOpen={onOpen} label={`Open ${label}`} />
+        </span>
+      )}
     </div>
   )
 }

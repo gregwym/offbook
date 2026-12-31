@@ -363,6 +363,27 @@ func (r *DashboardRepository) ReportTransactions(ctx context.Context, book Book,
 	return rows, totals.Total, totals.Amount, nil
 }
 
+// ReportsOnlyAmount sums the directed amount of the lines an account set
+// reports on, without reading or returning any named row. It applies the same
+// date range, filter, selection and unpriced-line rule as ReportTransactions.
+// A merchant selection names lines the accounts shared for reports only may
+// not offer, so it contributes nothing.
+func (r *DashboardRepository) ReportsOnlyAmount(ctx context.Context, book Book, accounts AccountSet, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (decimal.Decimal, error) {
+	if selection.Merchant != nil || selection.AccountID != nil {
+		return decimal.Zero, nil
+	}
+	db := r.db.WithContext(ctx)
+	scoped := book
+	scoped.Balances, scoped.Flows = accounts, accounts
+	base, amountExpr, err := r.reportTxnQuery(db, scoped, from, to, direction, filter, selection)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	var total decimal.Decimal
+	err = base.Session(&gorm.Session{}).Select("COALESCE(SUM(" + amountExpr + "), 0)").Scan(&total).Error
+	return total, err
+}
+
 // ReportFlowsFrom is the first day of income or spending the Reports summary
 // reads, or nil when the book has none. It uses the same lines and exclusions
 // as the summary: transfer-only, hidden, non-flow and zero rows do not start

@@ -15,7 +15,7 @@ export type MenuItem = {
 
 // Menu is a button with a short list of actions or choices. Focus moves to the
 // first item on open and back to the button on Escape or after a choice.
-export function Menu({ label, triggerLabel, title, trigger, triggerClassName, items, header, align = 'end' }: {
+export function Menu({ label, triggerLabel, title, trigger, triggerClassName, items, header, align = 'end', disabled = false }: {
   label: string
   triggerLabel: string
   title?: string
@@ -24,6 +24,7 @@ export function Menu({ label, triggerLabel, title, trigger, triggerClassName, it
   items: MenuItem[]
   header?: ReactNode
   align?: 'start' | 'end'
+  disabled?: boolean
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -60,6 +61,7 @@ export function Menu({ label, triggerLabel, title, trigger, triggerClassName, it
     <>
       <button
         type="button"
+        disabled={disabled}
         onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}
         aria-label={triggerLabel}
         aria-haspopup="menu"

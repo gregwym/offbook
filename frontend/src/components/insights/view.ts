@@ -2,6 +2,7 @@ import type { PeriodReport } from '../../hooks/usePeriodReport'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import type { SpendTarget } from '../../lib/categoryGroups'
 import type { DateSpan, Period } from '../../lib/period'
+import { EMPTY_REPORT_FILTERS, type ReportDetailQuery } from '../../lib/reports'
 import { spendingHref } from '../../lib/spendingLink'
 
 // PeriodView is what the net worth, cash flow and spending cards show: the
@@ -35,6 +36,25 @@ export function categoryPeriodHref(
   const present = rows?.some(({ category_id: id }) =>
     id === target.categoryID || (id != null && target.subcategoryIDs?.includes(id)))
   return present ? spendingHref({ start: days.from, end: days.to, ...target, currency: data.net_worth_currency }) : undefined
+}
+
+// categoryDetailQuery is the shared report detail behind a household
+// spending figure: the days and categories the figure sums, as the Reports
+// drawer reads them.
+export function categoryDetailQuery(days: DateSpan, target: SpendTarget): ReportDetailQuery {
+  const base = { from: days.from, to: days.to, direction: 'spending' as const, groupBy: 'category' as const, filter: EMPTY_REPORT_FILTERS }
+  if (target.categoryID == null) return { ...base, groupKey: 'category:none' }
+  const ids = [target.categoryID, ...(target.subcategoryIDs ?? []).filter((id) => id !== target.categoryID)]
+  return { ...base, categoryIDs: ids }
+}
+
+// merchantDetailQuery is the shared report detail behind one named household
+// merchant. Only fully readable accounts have merchant lines to list.
+export function merchantDetailQuery(days: DateSpan, merchant: string): ReportDetailQuery {
+  return {
+    from: days.from, to: days.to, direction: 'spending', groupBy: 'merchant',
+    groupKey: `merchant:${merchant}`, filter: EMPTY_REPORT_FILTERS,
+  }
 }
 
 // whileLoading dims a card that still shows the days before the new choice.

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,10 +27,6 @@ const (
 	ReportNet       = repository.ReportNet
 	ReportPrincipal = "principal"
 )
-
-// ErrSharedReportDetail refuses personal transaction detail on a household
-// book. A household sees category summaries only.
-var ErrSharedReportDetail = errors.New("household reports show summaries only")
 
 // ReportFilter narrows which lines a report reads. Values in one field are
 // alternatives; different fields all apply. Uncategorized includes lines with
@@ -499,17 +494,22 @@ type ReportDetails struct {
 	Limit       int                 `json:"limit"`
 	Offset      int                 `json:"offset"`
 	AmountTotal string              `json:"amount_total"`
+	// ReportsOnlyAmount is the part of AmountTotal that comes from household
+	// accounts shared for reports only: their lines count in the selected
+	// amount but are never listed or named. It is absent when that part is
+	// zero or the book is personal.
+	ReportsOnlyAmount *string `json:"reports_only_amount,omitempty"`
 }
 
 // ReportsTransactions returns a page of original transactions behind a report
-// selection of a personal book. It applies the same date range, filter,
-// direction and group selection as ReportsSummary, so the amounts over all
-// pages add up to the selected summary value. A shared household book has no
-// transaction detail.
+// selection of a book. It applies the same date range, filter, direction and
+// group selection as ReportsSummary, so the amounts over all pages add up to
+// the selected summary value. In a household book Data, Total and every name
+// come only from fully readable accounts (Flows); AmountTotal also includes
+// the lines of accounts shared for reports only, reported separately as
+// ReportsOnlyAmount. Such a book filters by category only and groups by
+// category or merchant: a merchant selection names fully readable lines only.
 func (s *DashboardService) ReportsTransactions(ctx context.Context, book repository.Book, q ReportDetailQuery) (*ReportDetails, error) {
-	if book.Shared {
-		return nil, ErrSharedReportDetail
-	}
 	direction := strings.TrimSpace(q.Direction)
 	switch direction {
 	case ReportIncome, ReportSpending, ReportNet, ReportPrincipal:
@@ -524,6 +524,14 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	case ReportByCategory, ReportByMerchant, ReportByAccount:
 	default:
 		return nil, NewInputError("group_by must be category, merchant or account")
+	}
+	if book.Shared {
+		if groupBy == ReportByAccount {
+			return nil, NewInputError("household reports group by category or merchant")
+		}
+		if len(q.Filter.AccountIDs) > 0 || len(q.Filter.Merchants) > 0 || len(q.Filter.Tags) > 0 {
+			return nil, NewInputError("household reports filter by category only")
+		}
 	}
 	if q.Offset < 0 {
 		return nil, NewInputError("offset must be non-negative")
@@ -542,6 +550,12 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	if limit > 200 {
 		limit = 200
 	}
+	// A household share for reports only counts in amounts, never in the
+	// named rows: the named page reads only the fully readable accounts.
+	named := book
+	if book.Shared {
+		named.Balances, named.Flows = book.Flows, book.Flows
+	}
 	if direction == ReportPrincipal {
 		var accountIDs []int64
 		if !book.Shared {
@@ -551,7 +565,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		if err != nil {
 			return nil, err
 		}
-		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, book, from, to, accountIDs, limit, q.Offset)
+		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, named, from, to, accountIDs, limit, q.Offset)
 		if err != nil {
 			return nil, err
 		}
@@ -559,6 +573,19 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 			From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Direction: direction, GroupBy: groupBy,
 			Currency: currency.Symbol, Data: make([]ReportTransaction, 0, len(rows)), Total: total,
 			Limit: limit, Offset: q.Offset, AmountTotal: amount.String(),
+		}
+		if book.Shared {
+			restBook := book
+			restBook.Balances = book.ReportsOnlyAccounts()
+			rest, err := s.repo.PrincipalPaid(ctx, restBook, from, to, nil)
+			if err != nil {
+				return nil, err
+			}
+			if !rest.Amount.IsZero() {
+				restText := rest.Amount.String()
+				out.ReportsOnlyAmount = &restText
+				out.AmountTotal = amount.Add(rest.Amount).String()
+			}
 		}
 		for _, row := range rows {
 			out.Data = append(out.Data, ReportTransaction{
@@ -584,7 +611,10 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		AccountIDs: q.Filter.AccountIDs, CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized,
 		Merchants: q.Filter.Merchants, Tags: q.Filter.Tags,
 	}
-	rows, total, amountTotal, err := s.repo.ReportTransactions(ctx, book, from, to, direction, filter, selection, limit, q.Offset)
+	if book.Shared {
+		filter = repository.ReportLineFilter{CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized}
+	}
+	rows, total, amountTotal, err := s.repo.ReportTransactions(ctx, named, from, to, direction, filter, selection, limit, q.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -592,6 +622,17 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		From: from.Format(time.DateOnly), To: to.Format(time.DateOnly), Direction: direction, GroupBy: groupBy,
 		Currency: currency.Symbol, Data: make([]ReportTransaction, 0, len(rows)),
 		Total: total, Limit: limit, Offset: q.Offset, AmountTotal: amountTotal.String(),
+	}
+	if book.Shared && groupBy == ReportByCategory {
+		rest, err := s.repo.ReportsOnlyAmount(ctx, book, book.ReportsOnlyAccounts(), from, to, direction, filter, selection)
+		if err != nil {
+			return nil, err
+		}
+		if !rest.IsZero() {
+			amount := rest.String()
+			out.ReportsOnlyAmount = &amount
+			out.AmountTotal = amountTotal.Add(rest).String()
+		}
 	}
 	for _, row := range rows {
 		categories := append([]string(nil), row.Categories...)

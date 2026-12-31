@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -132,4 +133,88 @@ func (r *HouseholdRepository) Unshare(ctx context.Context, accountID, householdI
 	return r.db.WithContext(ctx).
 		Where("account_id = ? AND household_id = ?", accountID, householdID).
 		Delete(&model.AccountShare{}).Error
+}
+
+// AccountVisibility is one of the user's own accounts and what their
+// household sees of it: private, reports_only or full_read.
+type AccountVisibility struct {
+	AccountID   int64  `json:"account_id"`
+	Name        string `json:"name"`
+	AccountType string `json:"account_type"`
+	Currency    string `json:"currency"`
+	Visibility  string `json:"visibility"`
+}
+
+// MyAccountVisibilities lists the user's visible accounts with what their
+// household sees of each. An account without a share is private.
+func (r *HouseholdRepository) MyAccountVisibilities(ctx context.Context, userID, householdID int64) ([]AccountVisibility, error) {
+	out := []AccountVisibility{}
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT a.id AS account_id, a.name, a.account_type, COALESCE(cur.symbol, 'USD') AS currency,
+			COALESCE(s.visibility, 'private') AS visibility
+		FROM accounts a
+		LEFT JOIN assets cur ON cur.id = a.primary_quote_asset_id
+		LEFT JOIN account_shares s ON s.account_id = a.id AND s.household_id = ?
+		WHERE a.user_id = ? AND a.deleted_at IS NULL AND a.is_active
+		ORDER BY a.name, a.id`, householdID, userID).Scan(&out).Error
+	return out, err
+}
+
+// AccountLedger returns one page of an account's ledger rows, newest first,
+// plus how many rows it has in all. It reads every kind of entry (flows,
+// transfers, loan payments, trades, openings and adjustments) and hidden
+// rows too, because balances include them. The caller has already checked
+// that the book may name this account.
+func (r *HouseholdRepository) AccountLedger(ctx context.Context, accountID int64, limit, offset int) ([]model.Transaction, int64, error) {
+	db := r.db.WithContext(ctx)
+	q := db.Model(&model.Transaction{}).
+		Where("user_id = (SELECT user_id FROM accounts WHERE id = ?)", accountID).
+		Where("account_id = ?", accountID)
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if total == 0 || int64(offset) >= total {
+		return []model.Transaction{}, total, nil
+	}
+	rows := []model.Transaction{}
+	err := q.Select(`id, user_id, account_id, asset_id, category_id, kind, amount, description,
+			description_clean, merchant_name, transaction_date, posted_date, source, transfer_pair_id,
+			notes, hidden_at, pending, tags, total_cost, created_at, updated_at`).
+		Order("transaction_date DESC, id DESC").Limit(limit).Offset(offset).Find(&rows).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	ids := make([]int64, len(rows))
+	at := make(map[int64]int, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+		at[rows[i].ID] = i
+	}
+	var splits []model.TransactionSplit
+	if err := db.Where("transaction_id IN ?", ids).Order("id ASC").Find(&splits).Error; err != nil {
+		return nil, 0, err
+	}
+	for _, sp := range splits {
+		i := at[sp.TransactionID]
+		rows[i].Splits = append(rows[i].Splits, sp)
+	}
+	for i := range rows {
+		if len(rows[i].Splits) == 0 {
+			continue
+		}
+		sum := decimal.Zero
+		for _, sp := range rows[i].Splits {
+			sum = sum.Add(sp.Amount)
+		}
+		rows[i].SplitsNeedAttention = !sum.Equal(rows[i].Amount)
+	}
+	ownerID := rows[0].UserID
+	if err := AttachCSVDisplayNames(ctx, db, ownerID, rows); err != nil {
+		return nil, 0, err
+	}
+	if err := AttachPaymentPlatforms(ctx, db, ownerID, rows); err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
 }

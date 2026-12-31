@@ -332,16 +332,17 @@ type guardSample struct {
 // successful request for the guard. They live here instead of in restReads /
 // mcpReads so the hidden-account tests keep only their own samples.
 var guardMoreSamples = map[string][]string{
-	"GET /plaid/items":                     {"/plaid/items"},
-	"GET /plaid/items/:item_id/errors":     {"/plaid/items/{connection}/errors"},
-	"GET /plaid/items/:item_id/relink":     {"/plaid/items/{connection}/relink"},
-	"GET /categories/:id/usage":            {"/categories/{food}/usage"},
-	"GET /changes/runs":                    {"/changes/runs"},
-	"GET /ai/connections/:id/models":       {"/ai/connections/{aiconn}/models"},
-	"GET /health":                          {"/health"},
-	"GET /me/mcp-keys":                     {"/me/mcp-keys"},
-	"GET /accounts/:id/loan":               {"/accounts/{loan}/loan"},
-	"GET /savings-goals/:id/contributions": {"/savings-goals/{householdgoal}/contributions"},
+	"GET /plaid/items":                         {"/plaid/items"},
+	"GET /plaid/items/:item_id/errors":         {"/plaid/items/{connection}/errors"},
+	"GET /plaid/items/:item_id/relink":         {"/plaid/items/{connection}/relink"},
+	"GET /categories/:id/usage":                {"/categories/{food}/usage"},
+	"GET /changes/runs":                        {"/changes/runs"},
+	"GET /ai/connections/:id/models":           {"/ai/connections/{aiconn}/models"},
+	"GET /health":                              {"/health"},
+	"GET /me/mcp-keys":                         {"/me/mcp-keys"},
+	"GET /accounts/:id/loan":                   {"/accounts/{loan}/loan"},
+	"GET /savings-goals/:id/contributions":     {"/savings-goals/{householdgoal}/contributions"},
+	"GET /household/accounts/:id/transactions": {"/household/accounts/{checking}/transactions"},
 
 	"MCP bank.current": {
 		`{"account_id":{checking},"records":"bank_transactions","from":"{january}","to":"{lastmonth}"}`,
@@ -418,7 +419,6 @@ func (s *shelf) mcpSharedViews() map[string]bool {
 // other way around).
 var guardScopeOverrides = map[string][]bool{
 	"GET /reports/summary\x00/reports/summary{year}&group_by=merchant":                     {false},
-	"GET /reports/transactions\x00/reports/transactions{year}&direction=spending":          {false},
 	"GET /savings-goals/:id/contributions\x00/savings-goals/{goal}/contributions":          {false},
 	"GET /savings-goals/:id/contributions\x00/savings-goals/{householdgoal}/contributions": {true},
 	"MCP budgets.limits\x00{\"budget_id\":{budget}}":                                       {false},

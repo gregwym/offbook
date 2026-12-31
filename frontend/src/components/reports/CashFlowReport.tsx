@@ -27,7 +27,7 @@ import { ReportTransactions } from './ReportTransactions'
 // CashFlowReport is the Cash Flow tab of Reports: totals, Savings rate when
 // the book allows it, the Sankey and Trend charts with selection, and the
 // Income/Spending side lists. Personal selections open the matching
-// transactions; Household keeps shared summaries only.
+// transactions; Household also drills into shared rows, read-only.
 export function CashFlowReport({ scope, report, options, catalog, viewKey, chart, onChartChange, onExploreTab, hasFilters, onClearFilters, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
@@ -300,15 +300,13 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
                 Collapse
               </button>
             )}
-            {personal && (
-              <button
-                type="button"
-                onClick={() => setDetailKey(shown.key)}
-                className="link inline-flex min-h-10 shrink-0 items-center gap-1 px-1.5 text-xs font-medium"
-              >
-                Transactions <ChevronRight size={14} aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setDetailKey(shown.key)}
+              className="link inline-flex min-h-10 shrink-0 items-center gap-1 px-1.5 text-xs font-medium"
+            >
+              Transactions <ChevronRight size={14} aria-hidden="true" />
+            </button>
             {selected && (
               <button type="button" aria-label="Clear selection" className="icon-btn shrink-0" onClick={() => setSelectedKey(null)}>
                 <X size={16} aria-hidden="true" />
@@ -417,7 +415,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
         </ModalShell>
       )}
 
-      {personal && detailSelection && detailQuery && (
+      {detailSelection && detailQuery && (
         <ReportTransactions
           scope={scope}
           report={report}

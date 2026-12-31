@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -74,7 +73,8 @@ func (h *ReportsHandler) Options(c *gin.Context) {
 // Transactions handles GET /reports/transactions with the summary's from, to,
 // group_by and filters plus direction (income, spending or net), an optional
 // group_key (a summary group or trend part key), and limit/offset pages.
-// A household scope is refused: shared books have no transaction detail.
+// In a household scope the rows and names come from fully readable accounts
+// only; amounts also carry the reports-only accounts as a separate total.
 func (h *ReportsHandler) Transactions(c *gin.Context) {
 	book, ok := h.books.read(c)
 	if !ok {
@@ -96,10 +96,6 @@ func (h *ReportsHandler) Transactions(c *gin.Context) {
 		From: from, To: to, Direction: c.Query("direction"), GroupBy: c.Query("group_by"),
 		Filter: filter, GroupKey: c.Query("group_key"), Limit: limit, Offset: offset,
 	})
-	if errors.Is(err, service.ErrSharedReportDetail) {
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "FORBIDDEN"})
-		return
-	}
 	if err != nil {
 		writeReportError(c, err)
 		return

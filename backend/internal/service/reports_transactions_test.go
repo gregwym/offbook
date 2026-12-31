@@ -521,18 +521,37 @@ func TestReportsTransactions_Validation(t *testing.T) {
 	if page.Limit != 200 {
 		t.Errorf("limit 999 resolved to %d, want 200", page.Limit)
 	}
-	// A shared book never returns detail, even with a forged account filter
-	// or non-category grouping.
-	shared := repository.Book{CurrencyOf: userID, Flows: repository.Accounts(checkingID), Shared: true}
+	// A shared book reads detail only with its own category filter and
+	// category or merchant grouping. A forged account filter, merchant/tag
+	// filter or account grouping is refused before any row is read.
+	shared := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID), Flows: repository.Accounts(checkingID), Shared: true}
+	for _, q := range []service.ReportDetailQuery{
+		{From: from, To: to, Direction: service.ReportNet, GroupBy: service.ReportByAccount, GroupKey: "account:999"},
+		{From: from, To: to, Direction: service.ReportSpending, Filter: service.ReportFilter{AccountIDs: []int64{checkingID}}},
+		{From: from, To: to, Direction: service.ReportSpending, Filter: service.ReportFilter{Merchants: []string{"Payee"}}},
+		{From: from, To: to, Direction: service.ReportSpending, Filter: service.ReportFilter{Tags: []string{"trip"}}},
+	} {
+		_, err := dash.ReportsTransactions(ctx, shared, q)
+		if _, ok := errors.AsType[*service.InputError](err); !ok {
+			t.Errorf("shared detail %+v: err = %v, want InputError", q, err)
+		}
+	}
 	for _, q := range []service.ReportDetailQuery{
 		{From: from, To: to, Direction: service.ReportSpending},
-		{From: from, To: to, Direction: service.ReportNet, GroupBy: service.ReportByAccount, GroupKey: "account:999", Filter: service.ReportFilter{AccountIDs: []int64{checkingID}, Merchants: []string{"Payee"}, Tags: []string{"trip"}}},
+		{From: from, To: to, Direction: service.ReportNet, GroupBy: service.ReportByMerchant, GroupKey: "merchant:Shop"},
 		{From: from, To: to, Direction: "bogus"},
 	} {
 		_, err := dash.ReportsTransactions(ctx, shared, q)
-		if !errors.Is(err, service.ErrSharedReportDetail) {
-			t.Errorf("shared detail %+v: err = %v, want ErrSharedReportDetail", q, err)
+		if err == nil {
+			continue
 		}
+		if q.Direction == "bogus" {
+			if _, ok := errors.AsType[*service.InputError](err); !ok {
+				t.Errorf("shared bogus direction: err = %v, want InputError", err)
+			}
+			continue
+		}
+		t.Errorf("shared detail %+v: unexpected err %v", q, err)
 	}
 }
 

@@ -110,4 +110,11 @@ export const handlers = [
   http.get(`${API}/plaid/items`, () => list(fx.plaidItems)),
 
   http.get(`${API}/household`, () => item(fx.householdDetail)),
+  http.get(`${API}/household/account-shares`, () => list([])),
+  http.get(`${API}/household/accounts/:id/transactions`, ({ request }) => {
+    const query = new URL(request.url).searchParams
+    return HttpResponse.json({
+      data: [], total: 0, limit: Number(query.get('limit') ?? 50), offset: Number(query.get('offset') ?? 0),
+    })
+  }),
 ]

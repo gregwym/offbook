@@ -431,6 +431,57 @@ func (s *Service) SetShare(ctx context.Context, userID, accountID, seen int64, v
 	return share, err
 }
 
+// AccountVisibilities lists the user's visible accounts with what their
+// household sees of each. It is the settings table's one read.
+func (s *Service) AccountVisibilities(ctx context.Context, userID int64) ([]repository.AccountVisibility, error) {
+	st := s.read()
+	m, err := st.member(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return st.MyAccountVisibilities(ctx, userID, m.HouseholdID)
+}
+
+// AccountLedger is one page of a fully visible household account's ledger,
+// read-only. Every other account (reports-only, private, hidden, another
+// household's or nonexistent) reads as not found.
+type AccountLedger struct {
+	Data   []model.Transaction `json:"data"`
+	Total  int64               `json:"total"`
+	Limit  int                 `json:"limit"`
+	Offset int                 `json:"offset"`
+}
+
+// AccountLedger returns one page of an account's entries for a household
+// member when the account is shared fully readable. It reads the ledger
+// directly and changes nothing.
+func (s *Service) AccountLedger(ctx context.Context, userID, accountID int64, limit, offset int) (*AccountLedger, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	book, err := s.Book(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !book.Names(accountID) {
+		return nil, ErrAccountNotVisible
+	}
+	rows, total, err := repository.NewHouseholdRepository(s.db).AccountLedger(ctx, accountID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("read account ledger: %w", err)
+	}
+	if rows == nil {
+		rows = []model.Transaction{}
+	}
+	return &AccountLedger{Data: rows, Total: total, Limit: limit, Offset: offset}, nil
+}
+
 func (s *Service) requireAccount(ctx context.Context, userID, accountID int64) error {
 	_, err := repository.NewAccountRepository(s.db).GetByID(ctx, userID, accountID)
 	if errors.Is(err, repository.ErrNotFound) {

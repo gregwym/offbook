@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { accountTypeLabel } from '../../types/account'
@@ -5,18 +6,26 @@ import { AccountBalance } from '../AccountBalance'
 import { CardHeader } from '../CardHeader'
 import { DateDisplay } from '../DateDisplay'
 import { DetailLink } from '../DetailLink'
+import { HouseholdAccountLedger } from '../HouseholdAccountLedger'
 import { PartialBadge } from '../PartialBadge'
 import { PriceDate } from '../PriceDate'
 import { RowLink } from '../RowLink'
 
 export function AccountsCard({ data }: { data: InsightsData }) {
   const personal = data.scope === 'personal'
+  const [ledger, setLedger] = useState<InsightsData['accounts'][number] | null>(null)
   return (
     <section aria-label="Accounts" className="card card-pad min-w-0">
       <CardHeader title="Accounts" detail={personal ? { label: 'All accounts', to: '/accounts' } : undefined} />
       {data.accounts.length === 0 ? (
         <p className="empty">
-          {personal ? 'No accounts yet — add your first account to start.' : 'No shared accounts yet. Open one of your own accounts to share it.'}
+          {personal ? (
+            'No accounts yet — add your first account to start.'
+          ) : (
+            <>
+              No shared accounts yet. <DetailLink to="/h/settings" className="link">Choose which accounts to share in Household settings</DetailLink>.
+            </>
+          )}
         </p>
       ) : (
         <ul className="mt-2 gap-x-10 md:grid md:grid-cols-2">
@@ -39,10 +48,21 @@ export function AccountsCard({ data }: { data: InsightsData }) {
                   <div className="text-xs font-normal text-sub">Balance checked <DateDisplay value={a.balance_checked_on} hideYearWhenCurrent={false} /></div>
                 )}
               </div>
-              {personal && <RowLink to={`/accounts/${a.id}`} label={a.account_type === 'loan' ? `${a.name} overview` : `${a.name} transactions`} />}
+              {personal ? (
+                <RowLink to={`/accounts/${a.id}`} label={a.account_type === 'loan' ? `${a.name} overview` : `${a.name} transactions`} />
+              ) : a.visibility === 'full_read' ? (
+                <RowLink onOpen={() => setLedger(a)} label={`${a.name} transactions`} />
+              ) : null}
             </li>
           ))}
         </ul>
+      )}
+      {ledger && (
+        <HouseholdAccountLedger
+          key={ledger.id}
+          account={{ id: ledger.id, name: ledger.name, account_type: ledger.account_type, currency: ledger.currency }}
+          onClose={() => setLedger(null)}
+        />
       )}
     </section>
   )

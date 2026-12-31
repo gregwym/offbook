@@ -263,15 +263,13 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
               </div>
               <div className="mt-0.5 text-xs text-sub">{subtitle}</div>
             </div>
-            {personal && (
-              <button
-                type="button"
-                onClick={() => setDetailKey(shown.key)}
-                className="link inline-flex min-h-10 shrink-0 items-center gap-1 px-1.5 text-xs font-medium"
-              >
-                Transactions <ChevronRight size={14} aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setDetailKey(shown.key)}
+              className="link inline-flex min-h-10 shrink-0 items-center gap-1 px-1.5 text-xs font-medium"
+            >
+              Transactions <ChevronRight size={14} aria-hidden="true" />
+            </button>
             {selected && (
               <button type="button" aria-label="Clear selection" className="icon-btn shrink-0" onClick={() => setSelectedKey(null)}>
                 <X size={16} aria-hidden="true" />
@@ -339,7 +337,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
         </ModalShell>
       )}
 
-      {personal && detailSelection && detailQuery && (
+      {detailSelection && detailQuery && (
         <ReportTransactions
           scope={scope}
           report={report}

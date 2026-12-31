@@ -139,22 +139,92 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 		}
 	})
 
-	t.Run("detail is forbidden for a shared household scope", func(t *testing.T) {
+	t.Run("shared detail names fully readable rows and totals reports-only amounts", func(t *testing.T) {
+		readDetail := func(reader int64, query string) (service.ReportDetails, string) {
+			t.Helper()
+			path := query
+			if !strings.HasPrefix(path, "/reports/transactions?") {
+				path = "/reports/transactions?" + path
+			}
+			res := a.send(t, reader, http.MethodGet, path, "")
+			if res.Code != http.StatusOK {
+				t.Fatalf("GET %s: HTTP %d %s", query, res.Code, res.Body)
+			}
+			var out service.ReportDetails
+			if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+				t.Fatalf("GET %s: decode: %v: %s", query, err, res.Body)
+			}
+			return out, res.Body.String()
+		}
+		const rangeQ = "from=2026-12-01&to=2027-01-01"
 		for _, reader := range []int64{owner, partner} {
-			for _, query := range []string{
-				"from=2026-12-01&to=2027-01-01&direction=spending&scope=household",
-				"from=2026-12-01&to=2027-01-01&direction=spending&scope=household&group_key=category:" + decimalString(food.ID),
-				"from=2026-12-01&to=2027-01-01&direction=net&scope=household&group_by=account&group_key=account:" + decimalString(checking.ID),
-				"from=2026-12-01&to=2027-01-01&direction=income&scope=household&account_id=" + decimalString(reportsOnly.ID) + "&merchant=SECRET+private+shop&tag=home",
-			} {
-				res := a.send(t, reader, http.MethodGet, "/reports/transactions?"+query, "")
-				if res.Code != http.StatusForbidden || codeOfJSON(t, res.Body.Bytes()) != "FORBIDDEN" {
-					t.Errorf("shared detail %s: HTTP %d %s, want 403 FORBIDDEN", query, res.Code, res.Body)
+			// Whole spending: named rows come from fully readable accounts;
+			// the reports-only account adds only its amount, never a row.
+			whole, body := readDetail(reader, "/reports/transactions?"+rangeQ+"&direction=spending&scope=household")
+			if whole.Total != 2 || len(whole.Data) != 2 || whole.AmountTotal != "3656" || whole.ReportsOnlyAmount == nil || *whole.ReportsOnlyAmount != "111" {
+				t.Errorf("reader %d shared spending detail = %+v", reader, whole)
+			}
+			for _, row := range whole.Data {
+				if row.AccountID == reportsOnly.ID || row.Merchant == "Savings shop" {
+					t.Errorf("reader %d named a reports-only row: %+v", reader, row)
 				}
-				for _, forbidden := range []string{"SECRET", "Town Market", `"data":[`, `"transaction_id"`} {
-					if strings.Contains(res.Body.String(), forbidden) {
-						t.Errorf("shared detail leaks %q: %s", forbidden, res.Body)
-					}
+			}
+			for _, forbidden := range []string{"Savings shop", "SECRET", "private"} {
+				if strings.Contains(body, forbidden) {
+					t.Errorf("reader %d shared spending detail leaks %q: %s", reader, forbidden, body)
+				}
+			}
+			// A category with only reports-only lines shows the trailing
+			// amount, no rows and no merchant name.
+			onlyRest, body := readDetail(reader, "/reports/transactions?"+rangeQ+"&direction=spending&scope=household&group_key=category:"+decimalString(savings.ID))
+			if onlyRest.Total != 0 || len(onlyRest.Data) != 0 || onlyRest.AmountTotal != "111" || onlyRest.ReportsOnlyAmount == nil || *onlyRest.ReportsOnlyAmount != "111" {
+				t.Errorf("reader %d reports-only category detail = %+v", reader, onlyRest)
+			}
+			if strings.Contains(body, "Savings shop") || strings.Contains(body, "SECRET") {
+				t.Errorf("reader %d reports-only category detail leaks a name: %s", reader, body)
+			}
+			// A merchant grouping names only fully readable lines; a
+			// reports-only merchant key reads exactly like none at all.
+			namedMerchant, _ := readDetail(reader, "/reports/transactions?"+rangeQ+"&direction=spending&group_by=merchant&group_key=merchant:Partner+travel&scope=household")
+			if namedMerchant.Total != 1 || len(namedMerchant.Data) != 1 || namedMerchant.Data[0].Merchant != "Partner travel" || namedMerchant.AmountTotal != "3080" || namedMerchant.ReportsOnlyAmount != nil {
+				t.Errorf("reader %d full-read merchant detail = %+v", reader, namedMerchant)
+			}
+			hiddenMerchant, _ := readDetail(reader, "/reports/transactions?"+rangeQ+"&direction=spending&group_by=merchant&group_key=merchant:Savings+shop&scope=household")
+			if hiddenMerchant.Total != 0 || len(hiddenMerchant.Data) != 0 || hiddenMerchant.AmountTotal != "0" || hiddenMerchant.ReportsOnlyAmount != nil {
+				t.Errorf("reader %d reports-only merchant detail = %+v", reader, hiddenMerchant)
+			}
+			// A merchant grouping over the whole book still names only fully
+			// readable rows and adds no reports-only total.
+			allMerchants, body := readDetail(reader, "/reports/transactions?"+rangeQ+"&direction=spending&group_by=merchant&scope=household")
+			if allMerchants.Total != 2 || allMerchants.AmountTotal != "3545" || allMerchants.ReportsOnlyAmount != nil {
+				t.Errorf("reader %d shared merchant detail = %+v", reader, allMerchants)
+			}
+			if strings.Contains(body, "Savings shop") || strings.Contains(body, "SECRET") {
+				t.Errorf("reader %d shared merchant detail leaks a name: %s", reader, body)
+			}
+			// Pagination pages named rows only; the reports-only total stays
+			// on every page.
+			page, _ := readDetail(reader, "/reports/transactions?"+rangeQ+"&direction=spending&scope=household&limit=1&offset=0")
+			if page.Total != 2 || len(page.Data) != 1 || page.AmountTotal != "3656" || page.ReportsOnlyAmount == nil || *page.ReportsOnlyAmount != "111" {
+				t.Errorf("reader %d paged shared detail = %+v", reader, page)
+			}
+		}
+		// Forged filters and account grouping are refused with a generic
+		// message that never repeats a merchant or account name.
+		for _, query := range []string{
+			"/reports/transactions?" + rangeQ + "&direction=spending&scope=household&account_id=" + decimalString(reportsOnly.ID),
+			"/reports/transactions?" + rangeQ + "&direction=spending&scope=household&merchant=Savings+shop",
+			"/reports/transactions?" + rangeQ + "&direction=spending&scope=household&tag=home",
+			"/reports/transactions?" + rangeQ + "&direction=net&scope=household&group_by=account&group_key=account:" + decimalString(checking.ID),
+			"/reports/transactions?" + rangeQ + "&direction=spending&scope=household&group_by=category&group_key=category:01",
+		} {
+			res := a.send(t, owner, http.MethodGet, query, "")
+			if res.Code != http.StatusBadRequest || codeOfJSON(t, res.Body.Bytes()) != "INVALID_REQUEST" {
+				t.Errorf("forged shared detail %s: HTTP %d %s, want 400 INVALID_REQUEST", query, res.Code, res.Body)
+			}
+			for _, forbidden := range []string{"SECRET", "Savings shop", "Town Market", `"data":[`, `"transaction_id"`} {
+				if strings.Contains(res.Body.String(), forbidden) {
+					t.Errorf("forged shared detail %s leaks %q: %s", query, forbidden, res.Body)
 				}
 			}
 		}

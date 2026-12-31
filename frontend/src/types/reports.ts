@@ -119,4 +119,7 @@ export type ReportDetails = {
   limit: number
   offset: number
   amount_total: string
+  // The part of amount_total from household accounts shared for reports
+  // only. Absent when that part is zero or the book is personal.
+  reports_only_amount?: string
 }

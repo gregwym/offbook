@@ -36,6 +36,8 @@ func NewHouseholdHandler(s *household.Service) *HouseholdHandler {
 //
 //	GET    /accounts/:id/shares           what the household sees of an account
 //	PUT    /accounts/:id/shares           set or clear it
+//	GET    /household/account-shares      my accounts and their levels
+//	GET    /household/accounts/:id/transactions  one fully visible account's ledger
 //
 // A person is in one household at most, so the paths do not name it. Leaving,
 // dissolving and sharing also take household_id, the one the page showed: they
@@ -54,6 +56,8 @@ func (h *HouseholdHandler) Register(g *gin.RouterGroup) {
 
 	g.GET("/accounts/:id/shares", h.ListShares)
 	g.PUT("/accounts/:id/shares", h.SetShare)
+	g.GET("/household/account-shares", h.AccountShares)
+	g.GET("/household/accounts/:id/transactions", h.AccountTransactions)
 }
 
 // --- request shapes ---
@@ -260,6 +264,36 @@ func (h *HouseholdHandler) SetShare(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": share})
 }
 
+// AccountShares handles GET /household/account-shares: the caller's own
+// visible accounts with the level their household sees of each.
+func (h *HouseholdHandler) AccountShares(c *gin.Context) {
+	rows, err := h.svc.AccountVisibilities(c.Request.Context(), auth.MustUserID(c.Request.Context()))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": rows, "total": int64(len(rows))})
+}
+
+// AccountTransactions handles GET /household/accounts/:id/transactions: one
+// page of a fully visible shared account's ledger, read-only.
+func (h *HouseholdHandler) AccountTransactions(c *gin.Context) {
+	accountID, ok := parseID(c)
+	if !ok {
+		return
+	}
+	limit, offset, ok := readReportPage(c)
+	if !ok {
+		return
+	}
+	page, err := h.svc.AccountLedger(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, limit, offset)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, page)
+}
+
 // seenHousehold reads the household that the page showed.
 func seenHousehold(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Query("household_id"), 10, 64)
@@ -276,7 +310,8 @@ func (h *HouseholdHandler) writeError(c *gin.Context, err error) {
 	case errors.Is(err, household.ErrInviteNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "INVITE_NOT_FOUND"})
 	case errors.Is(err, service.ErrNoHousehold),
-		errors.Is(err, household.ErrAccountNotOwned):
+		errors.Is(err, household.ErrAccountNotOwned),
+		errors.Is(err, household.ErrAccountNotVisible):
 		// Treat as 404 so non-members can't fingerprint existence.
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found", "code": "NOT_FOUND"})
 	case errors.Is(err, household.ErrForbidden):
