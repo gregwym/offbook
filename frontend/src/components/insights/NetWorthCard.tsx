@@ -73,9 +73,9 @@ export function NetWorthCard({ onOpen, onOpenAfterTax, ...props }: Props & { onO
       <CardHeader
         title="Net worth"
         beside={!waiting && worth?.on && <span className="text-xs text-sub">on <DateDisplay value={worth.on} /></span>}
-        detail={waiting ? undefined : { label: 'Net worth details', onOpen: () => onOpen(reading.pinned == null ? undefined : points[reading.pinned]?.date) }}
+        detail={waiting ? null : { label: 'Net worth details', onOpen: () => onOpen(reading.pinned == null ? undefined : points[reading.pinned]?.date) }}
       />
-      {waiting ? <NetWorthLoading /> : <>
+      {waiting ? <NetWorthLoading afterTax={data.scope === 'personal' && !view.period.past} /> : <>
       {worth && (
         <div className="mt-1.5 text-[2rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2.5rem]">
           <AmountDisplay amount={worth.total} currency={data.net_worth_currency} headline />
@@ -123,19 +123,35 @@ export function NetWorthCard({ onOpen, onOpenAfterTax, ...props }: Props & { onO
   )
 }
 
-// NetWorthLoading keeps the headline and chart's room while the number and
-// line are on their way, so other cards do not move when they arrive.
-function NetWorthLoading() {
-  const bar = 'rounded-md bg-muted'
+// NetWorthLoading keeps the headline, after-tax line, change and chart's room
+// while the number and line are on their way, so other cards do not move when
+// they arrive.
+function NetWorthLoading({ afterTax }: { afterTax: boolean }) {
+  const bar = 'inline-block max-w-full rounded-md bg-muted'
   return (
-    <div role="status" className="flex flex-1 flex-col">
+    <div role="status" className="contents">
       <span className="sr-only">Loading…</span>
-      <div aria-hidden="true" className="mt-1.5 flex flex-1 flex-col">
-        <span className={`block h-10 w-44 max-w-full ${bar}`} />
-        <span className={`mt-2 block h-4 w-32 max-w-full ${bar}`} />
-        <span className={`mt-2 block h-4 w-52 max-w-full ${bar}`} />
-        <span className={`mt-4 block min-h-30 flex-1 md:min-h-45 ${bar}`} />
-        <span className={`mt-3 block h-3 w-24 max-w-full ${bar}`} />
+      <div aria-hidden="true" className="contents">
+        <div className="mt-1.5 text-[2rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2.5rem]">
+          <span className={`${bar} h-[0.72em] w-44`} />
+        </div>
+        {afterTax && (
+          <div className="mt-1 text-sm">
+            <span className={`${bar} h-[0.75em] w-32`} />
+          </div>
+        )}
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem]">
+          <span className="badge h-[1.3125rem] w-14 bg-muted text-transparent" />
+          <span className={`${bar} h-[0.75em] w-24`} />
+        </div>
+        <div className="mt-4 flex flex-1 flex-col justify-end">
+          <div className="relative flex flex-1 flex-col">
+            <span className="relative block min-h-30 w-full flex-1 rounded-md bg-muted md:min-h-45" />
+          </div>
+        </div>
+        <div className="mt-3 text-xs">
+          <span className={`${bar} h-[0.75em] w-24`} />
+        </div>
       </div>
     </div>
   )

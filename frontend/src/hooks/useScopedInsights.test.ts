@@ -171,7 +171,7 @@ describe('useScopedInsights (household scope)', () => {
       expect.objectContaining({ id: 1, name: 'Checking', balance_checked_on: '2026-07-01', institution: null }),
     ])
     const books = asked.filter((r) => /^\/(dashboard|savings-goals)/.test(r))
-    expect(books).toHaveLength(5)
+    expect(books).toHaveLength(6)
     expect(books.filter((r) => !r.endsWith(' household'))).toEqual([])
     // A member's own account list never feeds the shared page.
     expect(asked.some((r) => r.startsWith('/accounts '))).toBe(false)

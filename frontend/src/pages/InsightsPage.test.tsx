@@ -93,7 +93,7 @@ describe('InsightsPage smoke', () => {
     await expectHealthySmoke()
   })
 
-  it('shows the page while recurring charges are still loading, then fills them in (#814)', async () => {
+  it('waits for recurring charges before the first cards, then fills them in (#814, #1294)', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
     server.use(
@@ -103,10 +103,10 @@ describe('InsightsPage smoke', () => {
       }),
     )
     renderPage(<InsightsPage />)
-    const recurring = await card('Recurring charges')
-    expect(within(recurring).getByRole('status')).toHaveTextContent('Loading…')
-    expect(recurring).not.toHaveTextContent('No recurring charges detected yet.')
+    expect(await screen.findByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Recurring charges' })).toBeNull()
     release()
+    const recurring = await card('Recurring charges')
     expect(await within(recurring).findByText('Netflix')).toBeInTheDocument()
     expect(within(recurring).queryByRole('status')).not.toBeInTheDocument()
   })

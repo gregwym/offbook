@@ -432,7 +432,6 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
   const { previous } = view.period
   const before = comparable(view, data)
   if (!previous) return <p className="empty">All time has no earlier days to compare with.</p>
-  if (!data.summaryReady) return <p className="empty" role="status">Loading…</p>
   if (data.flows_from == null || data.flows_from > previous.from) return <p className="empty">No history to compare with for {previous.label}.</p>
   if (before === undefined) return <p className="empty" role="status">Loading…</p>
   if (before === null) return <PeriodFailed view={view} what="the comparison" />

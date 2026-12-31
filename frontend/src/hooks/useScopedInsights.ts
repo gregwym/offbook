@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listAccounts } from '../api/accounts'
 import { listCategories } from '../api/categories'
-import { getAccountBalances, getAllocation, getDashboardSummary, getRecurring } from '../api/dashboard'
+import { getAccountBalances, getAllocation, getDashboardSummary, getHistoryBounds, getRecurring } from '../api/dashboard'
 import { listItems } from '../api/plaid'
 import { listGoals } from '../api/savingsGoals'
 import { institutionLabel } from '../lib/accountGroups'
@@ -125,6 +125,8 @@ type BaseData = {
   goals: SavingsGoal[]
   categories: ReadonlyMap<number, Category>
   accounts: { rows: InsightsAccountRow[]; disconnected: boolean }
+  history_from: string | null
+  flows_from: string | null
 }
 
 function assemble(
@@ -142,8 +144,8 @@ function assemble(
     net_worth_prices_from: summary?.net_worth_prices_from,
     net_worth_currency: summary?.net_worth_currency,
     after_tax: summary?.after_tax,
-    history_from: summary?.history_from ?? null,
-    flows_from: summary?.flows_from ?? null,
+    history_from: summary ? summary.history_from : base.history_from,
+    flows_from: summary ? summary.flows_from : base.flows_from,
     allocation: base.allocation,
     categories: base.categories,
     goals: base.goals,
@@ -155,17 +157,20 @@ function assemble(
 }
 
 async function loadBase(scope: Scope): Promise<BaseData> {
-  const [allocation, goals, categories, accounts] = await Promise.all([
+  const [allocation, goals, categories, accounts, bounds] = await Promise.all([
     getAllocation(scope),
     listGoals(scope),
     listCategories(),
     scope === SCOPE_HOUSEHOLD ? householdAccounts(scope).then((rows) => ({ rows, disconnected: false })) : ownAccounts(),
+    getHistoryBounds(scope).catch(() => ({ history_from: null, flows_from: null })),
   ])
   return {
     allocation,
     goals,
     categories: new Map(categories.map((c) => [c.id, c])),
     accounts,
+    history_from: bounds.history_from,
+    flows_from: bounds.flows_from,
   }
 }
 

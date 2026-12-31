@@ -634,11 +634,123 @@ func normalizedScaleOutputs(t *testing.T, s *scaleLedger) []byte {
 	return append(normalized, '\n')
 }
 
+// seedScaleEdgeHoldings adds the holdings the cost and valuation rules have
+// to keep treating the same way: no price, a native quote that needs an
+// exchange rate, no cost, a merged code and shares not yet vested.
+func seedScaleEdgeHoldings(t *testing.T, s *scaleLedger) {
+	t.Helper()
+	addAsset := func(symbol, kind string, native *int64) int64 {
+		asset := &model.Asset{Symbol: symbol, Kind: kind, DisplayName: new(symbol), Precision: 8, QuoteCurrencyAssetID: native}
+		if err := s.g.Create(asset).Error; err != nil {
+			t.Fatal(err)
+		}
+		s.assets[symbol] = asset.ID
+		return asset.ID
+	}
+	monthly := func(asset, quote int64, base string) {
+		price := decimal.RequireFromString(base)
+		var rows []model.Price
+		for i := 0; i < 19; i++ {
+			at := scaleDate(2024, time.December, 1).AddDate(0, i, 0)
+			rows = append(rows, model.Price{AssetID: asset, QuoteAssetID: quote, AsOf: at, Price: price, Source: "test"})
+			price = price.Add(decimal.RequireFromString("0.25"))
+		}
+		if err := s.g.CreateInBatches(&rows, 100).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	noPrice := addAsset("LGRNOPRC", model.AssetKindEquity, &s.usd)
+	fxQuoted := addAsset("LGRFXQ", model.AssetKindEquity, &s.eur)
+	noCost := addAsset("LGRFREE", model.AssetKindEquity, &s.usd)
+	merged := addAsset("LGRMERGE", model.AssetKindEquity, &s.usd)
+	oldCode := addAsset("LGRMERGEOLD", model.AssetKindEquity, &s.usd)
+	vested := addAsset("LGRVEST", model.AssetKindEquity, &s.usd)
+	monthly(fxQuoted, s.eur, "40.00")
+	monthly(noCost, s.usd, "12.00")
+	monthly(merged, s.usd, "100.00")
+	monthly(vested, s.usd, "50.00")
+
+	broker := s.accounts["Broker B"]
+	trade := func(asset int64, day time.Time, qty, cash string) {
+		sec := &model.Transaction{UserID: s.user, AccountID: broker, AssetID: asset, Kind: model.KindTradeLeg, Source: "plaid",
+			Amount: decimal.RequireFromString(qty), TransactionDate: day}
+		leg := &model.Transaction{UserID: s.user, AccountID: broker, AssetID: s.usd, Kind: model.KindTradeLeg, Source: "plaid",
+			Amount: decimal.RequireFromString(cash), TransactionDate: day}
+		for _, row := range []*model.Transaction{sec, leg} {
+			if err := s.g.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, pair := range [][2]*model.Transaction{{sec, leg}, {leg, sec}} {
+			if err := s.g.Model(pair[0]).Update("transfer_pair_id", pair[1].ID).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	trade(noPrice, scaleDate(2025, time.July, 1), "2", "-20")
+	trade(fxQuoted, scaleDate(2025, time.May, 10), "5", "-500")
+	rows := []*model.Transaction{
+		{UserID: s.user, AccountID: broker, AssetID: noCost, Kind: model.KindFlow, Source: "manual",
+			Amount: decimal.RequireFromString("3"), TransactionDate: scaleDate(2025, time.September, 1), Description: new("free shares")},
+		{UserID: s.user, AccountID: broker, AssetID: vested, Kind: model.KindOpeningBalance, Source: "manual",
+			Amount: decimal.RequireFromString("10"), TransactionDate: scaleDate(2025, time.February, 1)},
+	}
+	for _, row := range rows {
+		if err := s.g.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.g.Create(&model.HoldingVestingEvidence{
+		UserID: s.user, AccountID: broker, AssetID: vested, AsOf: scaleDate(2026, time.May, 14).Add(12 * time.Hour), Source: "plaid",
+		Quantity: decp("10"), VestedQuantity: decp("4"), UnvestedQuantity: decp("6"), UnknownQuantity: decp("0"),
+		Currency: "USD", State: model.VestingComplete, StockPlan: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.g.Unscoped().Where("user_id = ?", s.user).Delete(&model.HoldingVestingEvidence{}) })
+
+	item := &model.PlaidItem{UserID: s.user, PlaidItemID: "scale-merge-item", AccessTokenEnc: []byte("fixture")}
+	if err := s.g.Create(item).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		s.g.Unscoped().Where("user_id = ? AND plaid_item_id = ?", s.user, item.PlaidItemID).Delete(&model.PlaidItem{})
+	})
+	mergeAccount := linkedBrokerage(t, s.g, s.user, "Broker Merge", item.PlaidItemID)
+	s.accounts["Broker Merge"] = mergeAccount
+	mergeSec := &model.Transaction{UserID: s.user, AccountID: mergeAccount, AssetID: merged, Kind: model.KindTradeLeg, Source: "plaid",
+		Amount: decimal.RequireFromString("4"), TransactionDate: scaleDate(2025, time.June, 10)}
+	mergeCash := &model.Transaction{UserID: s.user, AccountID: mergeAccount, AssetID: s.usd, Kind: model.KindTradeLeg, Source: "plaid",
+		Amount: decimal.RequireFromString("-400"), TransactionDate: scaleDate(2025, time.June, 10)}
+	for _, row := range []*model.Transaction{mergeSec, mergeCash} {
+		if err := s.g.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pair := range [][2]*model.Transaction{{mergeSec, mergeCash}, {mergeCash, mergeSec}} {
+		if err := s.g.Model(pair[0]).Update("transfer_pair_id", pair[1].ID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	settleArrivalPositions(t, s.g, s.user)
+	if err := s.g.Exec(`DELETE FROM positions WHERE user_id = ? AND account_id = ? AND asset_id = ?`, s.user, mergeAccount, merged).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.g.Exec(`INSERT INTO plaid_holding_links
+		(account_id, plaid_item_id, security_id, symbol, security_name, source_asset_id, ambiguous, chosen_asset_id, as_of, present, quantity, parts)
+		VALUES (?, ?, 'SCALEMERGE', 'LGRMERGE', 'LGRMERGE', ?, false, ?, ?, true, 4, '[{"quantity":"4"}]'::jsonb)`,
+		mergeAccount, item.ID, oldCode, merged, scaleDate(2026, time.May, 14)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.g.Unscoped().Exec(`DELETE FROM plaid_holding_links WHERE account_id = ?`, mergeAccount) })
+}
+
 // The same synthetic ledger must give field-for-field the same answers after
 // the ledger-day work is shared and account-changes reads all accounts at
-// once (#1287).
+// once (#1287), including the edge-case holdings of #1294.
 func TestLedgerScale_Golden(t *testing.T) {
 	s := makeScaleLedger(t)
+	seedScaleEdgeHoldings(t, s)
 	got := normalizedScaleOutputs(t, s)
 	golden := filepath.Join("testdata", "ledger_scale_golden.json")
 	if os.Getenv("UPDATE_GOLDEN") != "" {
@@ -759,6 +871,240 @@ func TestLedgerScale_HiddenScopeDatesDoNotLeak(t *testing.T) {
 	}
 }
 
+// addScaleHoldings adds n priced equity holdings, each with a daily price
+// history and a few ledger rows, to the synthetic scale ledger.
+func addScaleHoldings(t *testing.T, s *scaleLedger, n int) {
+	t.Helper()
+	account := s.accounts["Broker B"]
+	for i := 0; i < n; i++ {
+		sym := fmt.Sprintf("LGRX%02d", i)
+		a := &model.Asset{Symbol: sym, Kind: model.AssetKindEquity, DisplayName: new(sym), Precision: 8, QuoteCurrencyAssetID: &s.usd}
+		if err := s.g.Create(a).Error; err != nil {
+			t.Fatal(err)
+		}
+		s.assets[sym] = a.ID
+		var prices []model.Price
+		for d := scaleDate(2023, time.January, 1); d.Before(scaleDate(2026, time.May, 15)); d = d.AddDate(0, 0, 1) {
+			prices = append(prices, model.Price{AssetID: a.ID, QuoteAssetID: s.usd, AsOf: d.Add(23 * time.Hour), Price: decimal.NewFromInt(int64(10 + i)), Source: "test"})
+		}
+		if err := s.g.CreateInBatches(&prices, 1000).Error; err != nil {
+			t.Fatal(err)
+		}
+		for k := 0; k < 3; k++ {
+			if err := s.g.Create(&model.Transaction{UserID: s.user, AccountID: account, AssetID: a.ID, Kind: model.KindFlow, Source: "manual",
+				Amount: decimal.NewFromInt(2), TransactionDate: scaleDate(2025, time.April, 1+k)}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	settleArrivalPositions(t, s.g, s.user)
+	s.g.Exec("ANALYZE")
+}
+
+// Same ledger, 3 or 43 priced holdings: summary (with after tax) and net worth
+// must read prices, assets, cost rows and reported costs a fixed number of
+// times, so their SQL statement counts do not change with the number of
+// holdings (#1294).
+func TestLedgerScale_QueryCountsDoNotGrowWithHoldings(t *testing.T) {
+	s := makeScaleLedger(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(s.user)
+	measure := func() (summary, netWorth int) {
+		svc, rec := recordedService(s)
+		rec.reset()
+		if _, err := svc.Summarize(ctx, book, service.PeriodCurrentMonth); err != nil {
+			t.Fatal(err)
+		}
+		summary = len(rec.snapshot())
+		rec.reset()
+		if _, err := svc.NetWorth(ctx, book, service.Span{From: scaleDate(2026, time.May, 1), To: scaleDate(2026, time.June, 1), Every: service.EveryDay}); err != nil {
+			t.Fatal(err)
+		}
+		netWorth = len(rec.snapshot())
+		return summary, netWorth
+	}
+	baseSummary, baseNetWorth := measure()
+	addScaleHoldings(t, s, 40)
+	withHoldingsSummary, withHoldingsNetWorth := measure()
+	if withHoldingsSummary != baseSummary {
+		t.Errorf("summary SQL statements grew with holdings: 3 priced assets %d, 43 priced assets %d", baseSummary, withHoldingsSummary)
+	}
+	if withHoldingsNetWorth != baseNetWorth {
+		t.Errorf("net-worth SQL statements grew with holdings: 3 priced assets %d, 43 priced assets %d", baseNetWorth, withHoldingsNetWorth)
+	}
+	t.Logf("QUERYCOUNT summary 3=%d 43=%d; net-worth 3=%d 43=%d", baseSummary, withHoldingsSummary, baseNetWorth, withHoldingsNetWorth)
+}
+
+// TestLedgerScale_MeasureHoldings records the five-run medians for the 43
+// holding synthetic ledger used in the before/after evidence of #1294.
+func TestLedgerScale_MeasureHoldings(t *testing.T) {
+	s := makeScaleLedger(t)
+	addScaleHoldings(t, s, 40)
+	svc, rec := recordedService(s)
+	ctx := context.Background()
+	book := repository.PersonalBook(s.user)
+	for _, run := range []struct {
+		name string
+		fn   func() error
+	}{
+		{"summary", func() error { _, err := svc.Summarize(ctx, book, service.PeriodCurrentMonth); return err }},
+		{"net-worth.daily", func() error {
+			_, err := svc.NetWorth(ctx, book, service.Span{From: scaleDate(2026, time.May, 1), To: scaleDate(2026, time.June, 1), Every: service.EveryDay})
+			return err
+		}},
+	} {
+		if err := run.fn(); err != nil {
+			t.Fatal(err)
+		}
+		var times []time.Duration
+		var statements int
+		for i := 0; i < 5; i++ {
+			rec.reset()
+			start := time.Now()
+			if err := run.fn(); err != nil {
+				t.Fatal(err)
+			}
+			times = append(times, time.Since(start))
+			statements = len(rec.snapshot())
+		}
+		t.Logf("HOLDINGS %s median=%s samples=%v statements=%d", run.name, medianDuration(times), times, statements)
+	}
+}
+
+// A one-day report reads only that day's closes and the one close before,
+// never the asset's whole price history (#1294).
+func TestLedgerScale_OneDayReadsOnlyItsPrices(t *testing.T) {
+	s := makeScaleLedger(t)
+	addScaleHoldings(t, s, 1)
+	from := scaleDate(2026, time.May, 1).Add(-time.Nanosecond)
+	to := scaleDate(2026, time.May, 2).Add(-time.Nanosecond)
+	rows, err := repository.PricesForRange(context.Background(), s.g, []repository.PricePair{{AssetID: s.assets["LGRX00"], QuoteAssetID: s.usd}}, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Errorf("one-day price read loaded %d rows, want 2 (the close before and the day's close)", len(rows))
+	}
+	for _, row := range rows {
+		if row.AsOf.Before(scaleDate(2026, time.April, 30).Add(23 * time.Hour)) {
+			t.Errorf("one-day read loaded an old price from %s", row.AsOf)
+		}
+	}
+}
+
+// Prices added and costs changed after one request show on the next one: no
+// request keeps prices or costs (#1294).
+func TestLedgerScale_NextRequestUsesAddedPriceAndChangedCost(t *testing.T) {
+	s := makeScaleLedger(t)
+	seedScaleEdgeHoldings(t, s)
+	ctx := context.Background()
+	book := repository.PersonalBook(s.user)
+	before, err := s.svc.Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	price := &model.Price{
+		AssetID: s.assets["LGRSTK"], QuoteAssetID: s.usd, AsOf: scaleDate(2026, time.May, 15).Add(10 * time.Hour),
+		Price: decimal.RequireFromString("5000"), Source: "test",
+	}
+	if err := s.g.Create(price).Error; err != nil {
+		t.Fatal(err)
+	}
+	afterPrice, err := s.svc.Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterPrice.NetWorth == before.NetWorth {
+		t.Fatal("adding a newer price did not change the next summary")
+	}
+	freshPrice, err := dashboardServiceWithDB(s.g).Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(afterPrice)
+	b, _ := json.Marshal(freshPrice)
+	if string(a) != string(b) {
+		t.Errorf("summary after added price differs from a fresh request")
+	}
+
+	// Give the previously costless holding a total cost; the next request
+	// clears its unknown-cost row and reports the filled cost.
+	if err := s.g.Model(&model.Transaction{}).Where("user_id = ? AND asset_id = ? AND amount > 0", s.user, s.assets["LGRFREE"]).
+		Update("total_cost", decimal.RequireFromString("42")).Error; err != nil {
+		t.Fatal(err)
+	}
+	afterCost, err := s.svc.Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterCost.AfterTax == nil {
+		t.Fatal("after tax summary missing")
+	}
+	found := false
+	for _, row := range afterCost.AfterTax.Holdings {
+		if row.AssetID == s.assets["LGRFREE"] {
+			found = row.Cost != nil && row.Cost.Equal(decimal.RequireFromString("42"))
+		}
+	}
+	if !found {
+		t.Errorf("changed total cost did not show on the next summary: %+v", afterCost.AfterTax.Holdings)
+	}
+}
+
+// Transfer membership is worked out once per category, not once per ledger
+// row, in both the opening-day split and the unmatched-transfers list (#1294).
+func TestLedgerScale_TransferCategoryCheckedOncePerCategory(t *testing.T) {
+	s := makeScaleLedger(t)
+	ctx := context.Background()
+	rec := &sqlRecorder{}
+	db := s.g.Session(&gorm.Session{Logger: rec})
+	svc := dashboardServiceWithDB(db)
+	rec.reset()
+	if _, err := svc.Summarize(ctx, repository.PersonalBook(s.user), service.PeriodCurrentMonth); err != nil {
+		t.Fatal(err)
+	}
+	summary := rec.snapshot()
+	if got := countContaining(summary, "SELECT id FROM categories WHERE txn_in_transfer_category(id)"); got == 0 {
+		t.Errorf("summary never checked transfer categories per category (%d statements)", len(summary))
+	}
+	if got := countContaining(summary, "txn_in_transfer_category(t.category_id)"); got != 0 {
+		t.Errorf("summary still called txn_in_transfer_category for each transfer row (%d times)", got)
+	}
+
+	rec.reset()
+	repo := repository.NewTransactionRepository(db)
+	if _, err := repo.ListUnmatchedTransfers(ctx, s.user, s.accounts["LGR Checking 0"], s.usd, nil, scaleDate(2026, time.May, 1)); err != nil {
+		t.Fatal(err)
+	}
+	list := rec.snapshot()
+	if got := countContaining(list, "category_id IN (SELECT id FROM categories WHERE txn_in_transfer_category(id))"); got == 0 {
+		t.Errorf("ListUnmatchedTransfers never checked transfer categories per category (%d statements)", len(list))
+	}
+	if got := countContaining(list, "txn_in_transfer_category(category_id)"); got != 0 {
+		t.Errorf("ListUnmatchedTransfers still called txn_in_transfer_category for each row (%d times)", got)
+	}
+}
+
+func TestLedgerScale_HistoryBoundsMatchSummary(t *testing.T) {
+	s := makeScaleLedger(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(s.user)
+	bounds, err := s.svc.HistoryBounds(ctx, book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := s.svc.Summarize(ctx, book, service.PeriodCurrentMonth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bounds.HistoryFrom == nil || summary.HistoryFrom == nil || *bounds.HistoryFrom != *summary.HistoryFrom {
+		t.Errorf("history_from = %v, summary %v", bounds.HistoryFrom, summary.HistoryFrom)
+	}
+	if bounds.FlowsFrom == nil || summary.FlowsFrom == nil || *bounds.FlowsFrom != *summary.FlowsFrom {
+		t.Errorf("flows_from = %v, summary %v", bounds.FlowsFrom, summary.FlowsFrom)
+	}
+}
+
 func medianDuration(d []time.Duration) time.Duration {
 	cp := slices.Clone(d)
 	slices.Sort(cp)
@@ -836,7 +1182,7 @@ func TestLedgerScale_Measure(t *testing.T) {
 		FROM transactions t
 		JOIN accounts ta ON ta.id=t.account_id AND ta.user_id=? AND ta.is_active AND ta.deleted_at IS NULL
 		WHERE t.asset_id = ? AND t.deleted_at IS NULL AND t.hidden_at IS NULL
-		  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND txn_in_transfer_category(t.category_id)
+		  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND t.category_id IN (SELECT id FROM categories WHERE txn_in_transfer_category(id))
 		ORDER BY t.transaction_date, t.id
 	`, s.user, s.usd)
 	plan("ruleA-positive-others", `
