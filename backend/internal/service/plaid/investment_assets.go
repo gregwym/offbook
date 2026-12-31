@@ -59,6 +59,9 @@ func resolveInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.
 	if symbol == "" {
 		return 0, nil
 	}
+	if id, err := linkedInvestmentAsset(ctx, tx, account.ID, security.PlaidSecurityID); err != nil || id != 0 {
+		return id, err
+	}
 	kind := SecurityKind(security.Type, security.IsCashEquivalent)
 	if kind == model.AssetKindCrypto || kind == model.AssetKindFiat {
 		id, err := existingInvestmentAsset(ctx, tx, assets, userID, account, symbol, kind)
@@ -75,6 +78,24 @@ func resolveInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.
 		return 0, err
 	}
 	return asset.ID, nil
+}
+
+// The bank can relabel a security's ticker, currency or type. The link this
+// account stored for its provider security ID keeps the asset it was matched to.
+func linkedInvestmentAsset(ctx context.Context, tx *gorm.DB, accountID int64, securityID string) (int64, error) {
+	if securityID == "" {
+		return 0, nil
+	}
+	var ids []int64
+	if err := tx.WithContext(ctx).Model(&holdingLink{}).
+		Where("account_id = ? AND security_id = ?", accountID, securityID).
+		Limit(1).Pluck("source_asset_id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	return ids[0], nil
 }
 
 func existingInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.AssetRepository, userID int64, account accountRef, symbol, kind string) (int64, error) {
