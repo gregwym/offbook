@@ -210,15 +210,15 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
 it('keeps reported zeros separate from missing quantities and from other assets', async () => {
   const zero = {
     id: 81, symbol: 'SYN', quantity: '0', ledger: '10', automatic_id: 23, target_id: 23,
-    chosen_asset_id: 23, as_of: '2026-02-03T12:00:00Z', parts: [{ quantity: '0' }],
+    chosen_asset_id: 23, as_of: '2026-02-03T12:00:00Z', parts: [{ quantity: '0' }], target_difference: '-10',
   }
   server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: {
     ...account1, account_type: 'crypto', positions: [],
     holding_sources: [
       zero,
-      { ...zero, id: 82, symbol: 'OTHER', ledger: '2', automatic_id: 24, target_id: 24, chosen_asset_id: 24 },
+      { ...zero, id: 82, symbol: 'OTHER', ledger: '2', automatic_id: 24, target_id: 24, chosen_asset_id: 24, target_difference: '-2' },
       { ...zero, id: 83, symbol: 'UNKNOWN', ledger: null, automatic_id: null, target_id: null,
-        chosen_asset_id: null, quantity: null, parts: [{ quantity: null }] },
+        chosen_asset_id: null, quantity: null, parts: [{ quantity: null }], target_difference: undefined },
     ],
   } })))
   openAccount('/accounts/1/holdings')
@@ -232,12 +232,12 @@ it('keeps reported zeros separate from missing quantities and from other assets'
 it('expands Plaid quantities, previews a cross-symbol match and restores automatic matching', async () => {
   const source = {
     id: 81, symbol: 'SYN2', quantity: '3.000000000000000001', ledger: '1', automatic_id: 23,
-    as_of: '2026-02-03T12:00:00Z',
+    as_of: '2026-02-03T12:00:00Z', target_difference: '2.000000000000000001',
     parts: [{ quantity: '1' }, { quantity: '2.000000000000000001' }, { quantity: '1', reason: 'duplicate' }],
   }
   const target = {
     ...source, id: 82, symbol: 'SYN', quantity: '7', ledger: '7', automatic_id: 22, target_id: 22,
-    chosen_asset_id: null, parts: [{ quantity: '7' }],
+    chosen_asset_id: null, parts: [{ quantity: '7' }], target_difference: '0',
   }
   let manual = false
   const writes: unknown[] = []
@@ -281,6 +281,51 @@ it('expands Plaid quantities, previews a cross-symbol match and restores automat
     { id: 81, as_of: source.as_of, previous: null, asset_id: 22 },
     { id: 81, as_of: source.as_of, previous: 22, asset_id: 0 },
   ])
+})
+
+it('previews the owned difference for a historical match and hides it when vesting is unknown', async () => {
+  const historical = {
+    id: -31, symbol: 'OLD', activity_only: true, activity_units: '5', ledger: '5', quantity: null,
+    automatic_id: 31, chosen_asset_id: null, target_id: 31,
+    as_of: '2026-02-03T12:00:00Z', parts: [],
+    match_differences: { '22': '-5', '23': null } as Record<string, string | null>,
+  }
+  const complete = {
+    id: 81, symbol: 'VEST', quantity: '100', ledger: '40', automatic_id: 22, chosen_asset_id: null, target_id: 22,
+    as_of: '2026-02-03T12:00:00Z', parts: [{ quantity: '100' }], target_difference: '0',
+    vested_quantity: '40', unvested_quantity: '60', unknown_vesting_quantity: '0', vesting_state: 'complete',
+  }
+  const unknown = {
+    id: 82, symbol: 'UNK', quantity: '20', ledger: '10', automatic_id: 23, chosen_asset_id: null, target_id: 23,
+    as_of: '2026-02-03T12:00:00Z', parts: [{ quantity: '20' }],
+    unknown_vesting_quantity: '20', vesting_state: 'unknown', vesting_reason: 'Vesting details missing from this report',
+  }
+  server.use(
+    http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: {
+      ...account1, account_type: 'investment',
+      positions: [
+        { asset_id: 22, symbol: 'VEST', kind: 'equity', quantity: '40', value: '400' },
+        { asset_id: 23, symbol: 'UNK', kind: 'equity', quantity: '10', value: '100' },
+      ],
+      holding_sources: [historical, complete, unknown],
+    } })),
+    http.get('/api/v1/assets', () => HttpResponse.json({ data: [
+      { id: 31, symbol: 'OLD', kind: 'equity' },
+      { id: 22, symbol: 'VEST', kind: 'equity' },
+      { id: 23, symbol: 'UNK', kind: 'equity' },
+    ] })),
+  )
+  openAccount('/accounts/1/holdings')
+  fireEvent.click(await screen.findByRole('button', { name: 'Reported OLD' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Change match for OLD' }))
+  await screen.findByRole('option', { name: /^VEST ·/ })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '22' } })
+  expect(screen.getByText(/After saving: VEST · 100/)).toBeVisible()
+  expect(screen.getByText(/Ledger 45 · Difference -5/)).toBeVisible()
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '23' } })
+  expect(screen.getByText(/After saving: UNK · 20/)).toBeVisible()
+  expect(screen.getByText(/Ledger 15/)).toBeVisible()
+  expect(screen.queryByText(/Ledger 15 · Difference/)).toBeNull()
 })
 
 it('shows what a holding cost and how far it has moved, only where the cost is known', async () => {

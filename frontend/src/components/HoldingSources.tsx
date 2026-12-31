@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { chooseHolding } from '../api/accounts'
-import { addDecimal, subDecimal } from '../lib/decimal'
+import { addDecimal, isZero } from '../lib/decimal'
 import { useAssetsStore } from '../store/assetsStore'
 import type { Account, HoldingSource } from '../types/account'
 import { DateDisplay } from './DateDisplay'
@@ -32,7 +32,8 @@ export function ReportedHoldings({ account, assetId, refreshAccount }: Props & {
       : account.positions?.find((p) => p.asset_id === target)?.symbol ?? members.map((s) => s.symbol).join(' + ')
     const reported = total(members)
     const ledger = members.find((s) => !s.activity_only)?.ledger ?? null
-    const difference = reported !== null && ledger !== null && target !== null ? subDecimal(reported, ledger) : '0'
+    const targetDifference = members.find((s) => s.target_difference !== undefined)?.target_difference ?? null
+    const difference = target !== null ? targetDifference : null
     const targetVesting = members.find((s) => s.target_vesting)?.target_vesting
     return { target, label, members, reported, ledger, difference, targetVesting }
   })
@@ -50,7 +51,7 @@ export function ReportedHoldings({ account, assetId, refreshAccount }: Props & {
                   ? 'Historical activity'
                   : <>Plaid · <DateDisplay value={g.members.reduce((last, s) => s.as_of > last ? s.as_of : last, '')} /></>}
               </div>
-              {g.difference !== '0' && <span className="badge badge-warn mt-1 whitespace-normal">Difference to review: {g.difference}</span>}
+              {g.difference !== null && !isZero(g.difference) && <span className="badge badge-warn mt-1 whitespace-normal">Difference to review: {g.difference}</span>}
             </div>
             {g.reported !== null && <span className="text-right text-body wrap-anywhere">{g.reported} units</span>}
             <RowLink wide onOpen={() => setOpen({ target: g.target })} label={`Reported ${g.label}`} />
@@ -63,7 +64,7 @@ export function ReportedHoldings({ account, assetId, refreshAccount }: Props & {
             <dl className="divide-y divide-line">
               {shown.reported !== null && <DetailLine label="Plaid">{shown.reported}</DetailLine>}
               {shown.ledger !== null && <DetailLine label="Ledger">{shown.ledger}</DetailLine>}
-              {shown.difference !== '0' && <DetailLine label="Difference"><span className="text-warn">{shown.difference}</span></DetailLine>}
+              {shown.difference !== null && !isZero(shown.difference) && <DetailLine label="Difference"><span className="text-warn">{shown.difference}</span></DetailLine>}
             </dl>
             {shown.targetVesting && <VestingSummary vesting={shown.targetVesting} />}
             {shown.members.map((source) => <Source key={source.id} account={account} source={source} refreshAccount={refreshAccount} hideVesting={!!shown.targetVesting} />)}
@@ -163,6 +164,7 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
   const currentLedger = others.find((s) => !s.activity_only)?.ledger
   const projected = source.activity_only && source.activity_units && currentLedger != null && target !== source.target_id
     ? addDecimal(currentLedger, source.activity_units) : null
+  const previewDifference = target ? source.match_differences?.[String(target)] ?? null : null
   async function save() {
     if (choice === null) return
     setSaving(true)
@@ -190,7 +192,9 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
       {error ? <p role="alert" className="text-loss">Could not load assets.</p> : (
         <p className="text-[0.8125rem]">{target ? `After saving: ${asset?.symbol ?? source.symbol} · ${preview ?? 'Quantity unconfirmed'}` : 'Automatic match unresolved.'} {source.activity_only ? "Past totals and income use this asset's price for the historical units. The current holding is counted once." : 'Only current holdings change.'} Transactions stay as recorded.</p>
       )}
-      {projected != null && preview != null && <p className="text-[0.8125rem]">Ledger {projected} · Difference {subDecimal(preview, projected)}</p>}
+      {projected != null && preview != null && (
+        <p className="text-[0.8125rem]">Ledger {projected}{previewDifference != null ? ` · Difference ${previewDifference}` : ''}</p>
+      )}
       {failed && <p role="alert" className="text-loss">Could not save. Refresh and review the latest quantities.</p>}
       <div className="flex gap-2">
         <button type="button" className="btn btn-sm btn-primary" disabled={current === choice || (!!target && !asset)} onClick={() => void save()}>Save match</button>

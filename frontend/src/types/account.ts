@@ -48,6 +48,12 @@ export type HoldingSource = {
   stock_plan?: boolean
   last_vested_quantity?: string
   last_vesting_as_of?: string
+  // The asset group's owned reported units less the ledger, from the server.
+  // Absent when the owned part is unknown.
+  target_difference?: string
+  // For a historical source, the difference each reported asset would have
+  // after matching this source there, keyed by asset ID. Null means unknown.
+  match_differences?: Record<string, string | null>
   target_vesting?: {
     vested_quantity?: string
     unvested_quantity?: string
