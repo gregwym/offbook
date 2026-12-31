@@ -119,7 +119,6 @@ type importTransactionsResult struct {
 
 type importInt64Result struct {
 	value int64
-	err   error
 }
 
 func newImportReads() *importReads {
@@ -459,20 +458,6 @@ func (s *TransactionService) ownerLoanPrincipalCategoryCached(ctx context.Contex
 	id := s.cachedLoanCategory(ctx, importLoanCategoryKey{userID, accountID, "principal"}, func() int64 {
 		var id int64
 		if owner := ownerLoanPrincipalCategory(ctx, s.db, userID, accountID); owner != nil {
-			id = *owner
-		}
-		return id
-	})
-	if id == 0 {
-		return nil
-	}
-	return &id
-}
-
-func (s *TransactionService) priorLoanDefaultCategoryCached(ctx context.Context, userID, accountID int64) *int64 {
-	id := s.cachedLoanCategory(ctx, importLoanCategoryKey{userID, accountID, "prior-default"}, func() int64 {
-		var id int64
-		if owner := priorLoanDefaultCategory(ctx, s.db, userID, accountID); owner != nil {
 			id = *owner
 		}
 		return id
