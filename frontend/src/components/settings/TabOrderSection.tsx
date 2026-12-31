@@ -85,13 +85,6 @@ function TabOrderRow({ item, position, movableCount, userId, scope, divider }: {
   const Icon = item.icon
   return (
     <>
-      {divider && (
-        <li role="presentation" className="flex items-center gap-2 px-2 py-1.5 text-[0.6875rem] font-medium uppercase tracking-wide text-soft">
-          <hr className="flex-1 border-line" />
-          First {PHONE_BAR_COUNT} show in the phone bar
-          <hr className="flex-1 border-line" />
-        </li>
-      )}
       <li className="flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5">
         <Icon size={17} className="shrink-0 text-sub" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-body">{item.label}</span>
@@ -122,6 +115,13 @@ function TabOrderRow({ item, position, movableCount, userId, scope, divider }: {
           </span>
         )}
       </li>
+      {divider && (
+        <li role="presentation" className="flex items-center gap-2 px-2 py-1.5 text-[0.6875rem] font-medium uppercase tracking-wide text-soft">
+          <hr className="flex-1 border-line" />
+          First {PHONE_BAR_COUNT} show in the phone bar
+          <hr className="flex-1 border-line" />
+        </li>
+      )}
     </>
   )
 }

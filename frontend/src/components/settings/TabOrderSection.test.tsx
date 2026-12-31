@@ -38,8 +38,12 @@ describe('TabOrderSection', () => {
     expect(screen.getByRole('button', { name: 'Move Insights up' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move Goals down' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Reset to default' })).toBeDisabled()
-    // The first four tabs are the phone bar.
-    expect(within(tabList()).getByText('First 4 show in the phone bar')).toBeInTheDocument()
+    // The divider sits right after the first four tabs, before the fifth.
+    const rows = Array.from(tabList().querySelectorAll('li'))
+    const dividerAt = rows.findIndex((row) => row.textContent?.includes('First 4 show in the phone bar'))
+    const labelAt = (label: string) => rows.findIndex((row) => row.querySelector('span.truncate')?.textContent === label)
+    expect(dividerAt).toBe(labelAt('Reports') + 1)
+    expect(labelAt('Transactions')).toBe(dividerAt + 1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Move Reports up' }))
     expect(rowLabels()).toEqual(['Insights', 'Accounts', 'Reports', 'Investments', 'Transactions', 'Budgets', 'Goals', 'Settings'])
