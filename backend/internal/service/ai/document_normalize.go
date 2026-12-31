@@ -688,29 +688,54 @@ func (d printedDate) matches(t time.Time) bool {
 	return int(t.Month()) == d.month && t.Day() == d.day && (d.year == 0 || t.Year() == d.year)
 }
 
-func linePrintedDates(line string) []printedDate {
-	var out []printedDate
-	for _, m := range dateTokenRE.FindAllStringSubmatch(line, -1) {
-		var year, month, day int
-		var err error
-		if m[1] != "" {
-			year, err = strconv.Atoi(m[1])
-			if err != nil {
-				continue
-			}
-			month, _ = strconv.Atoi(m[2])
-			day, _ = strconv.Atoi(m[3])
-		} else {
-			month, _ = strconv.Atoi(m[4])
-			day, _ = strconv.Atoi(m[5])
-			if m[6] != "" {
-				year, _ = strconv.Atoi(m[6])
-				if year < 100 {
-					year += 2000
-				}
-			}
+func parsePrintedDate(line string, loc []int) (printedDate, bool) {
+	group := func(n int) string {
+		if loc[2*n] < 0 {
+			return ""
 		}
-		out = append(out, printedDate{year: year, month: month, day: day})
+		return line[loc[2*n]:loc[2*n+1]]
+	}
+	var d printedDate
+	if group(1) != "" {
+		year, err := strconv.Atoi(group(1))
+		if err != nil {
+			return d, false
+		}
+		d.year = year
+		d.month, _ = strconv.Atoi(group(2))
+		d.day, _ = strconv.Atoi(group(3))
+		return d, true
+	}
+	d.month, _ = strconv.Atoi(group(4))
+	d.day, _ = strconv.Atoi(group(5))
+	if group(6) != "" {
+		d.year, _ = strconv.Atoi(group(6))
+		if d.year < 100 {
+			d.year += 2000
+		}
+	}
+	return d, true
+}
+
+// lineLeadingDates reads dates in the date column at the start of a line.
+// Dates later in a description or on a continuation line are text, not the
+// date that labels the line or the rows below it.
+func lineLeadingDates(line string) []printedDate {
+	var out []printedDate
+	end := 0
+	for i, loc := range dateTokenRE.FindAllStringSubmatchIndex(line, -1) {
+		if strings.TrimSpace(line[end:loc[0]]) != "" {
+			break
+		}
+		if i == 0 && strings.TrimSpace(line[:loc[0]]) != "" {
+			break
+		}
+		d, ok := parsePrintedDate(line, loc)
+		if !ok {
+			break
+		}
+		out = append(out, d)
+		end = loc[1]
 	}
 	return out
 }
@@ -734,18 +759,24 @@ func analyzeSourceLines(lines []string) []sourceLine {
 		text := strings.TrimSpace(raw)
 		masked := maskDates(text)
 		tokens := extractLineAmounts(masked)
-		printed := linePrintedDates(text)
-		if len(printed) > 0 {
-			last = printed
-		}
-		info := sourceLine{text: text, masked: masked, amounts: tokens, printedDates: printed, dates: last}
-		if len(printed) > 0 && len(tokens) > 0 {
-			info.ownAmount = true
-		}
+		leading := lineLeadingDates(text)
+		own := len(leading) > 0 && len(tokens) > 0
 		for _, tok := range tokens {
 			if tok.money {
-				info.ownAmount = true
+				own = true
 			}
+		}
+		info := sourceLine{text: text, masked: masked, amounts: tokens, ownAmount: own}
+		if !own {
+			out[i] = info
+			continue
+		}
+		if len(leading) > 0 {
+			info.printedDates = leading
+			last = leading
+			info.dates = leading
+		} else {
+			info.dates = last
 		}
 		out[i] = info
 	}
@@ -981,7 +1012,9 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 			}
 		}
 		if anyOpposite {
-			notes.add(r, "source_mismatch", "the amount direction does not match the statement line")
+			// Totals of a credit card or loan statement may be read in the
+			// opposite sign, so a proven total does not prove a row's direction.
+			notes.add(r, "source_direction_mismatch", "the amount direction does not match the statement line")
 			return
 		}
 		if anyAmountFound {

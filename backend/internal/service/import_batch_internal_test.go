@@ -167,6 +167,18 @@ func TestReadinessSourceMismatchAndDate(t *testing.T) {
 	}
 }
 
+// Direction is not proven by totals that accept the opposite overall sign;
+// an opposite-direction notice keeps the statement waiting for a look.
+func TestReadinessOppositeDirectionNeedsLook(t *testing.T) {
+	account := &model.Account{LastFour: new("4821")}
+	p := readyPreview()
+	p.Statement.AccountType = "credit_card"
+	p.Statement.Issues = []ingestion.StatementIssue{{Code: "source_direction_mismatch", Message: "Line 1: the amount direction does not match the statement line."}}
+	if state, reason := readiness(p, account, "USD"); state != ImportStateNeedsLook || !strings.Contains(reason, "direction") {
+		t.Fatalf("opposite direction = %q / %q, want needs look naming the direction", state, reason)
+	}
+}
+
 // Overlay: an investment statement whose cash totals fit but whose holdings
 // are not checked is still not Ready, even when the source mismatch would be
 // a hint for a cash account.

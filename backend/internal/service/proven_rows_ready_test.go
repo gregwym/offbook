@@ -380,3 +380,74 @@ func TestProvenRows_DatedOnceStatementReadyAndMutationsNeedLook(t *testing.T) {
 		})
 	}
 }
+
+// Acceptance 1 again with dates inside continuation lines and descriptions:
+// the statement is still Ready, without a wrong-date notice.
+func TestProvenRows_DatesInContinuationStayReady(t *testing.T) {
+	text := strings.Join([]string{
+		"Opening balance                                  100.00",
+		"03/01  Card purchase STORE A                     -12.00   88.00",
+		"       authorized on 02/27 ref 123",
+		"       02/27",
+		"       02/27 promotion note",
+		"       PURCHASE 02/27 STORE B                     -8.00   80.00",
+		"       Card purchase STORE C                      -5.00   75.00",
+		"Closing balance                                   75.00",
+	}, "\n")
+	answer, err := json.Marshal(map[string]any{
+		"statement": map[string]any{
+			"institution": "Example Bank", "account_type": "checking", "currency": "USD",
+			"period_start": "2026-03-01", "period_end": "2026-03-31", "closing_date": "2026-03-31", "page_count": 1,
+		},
+		"pages": []any{map[string]any{"page": 1, "kind": "transactions", "rows_count": 3, "complete": true}},
+		"rows": []any{
+			map[string]any{"date": "2026-03-01", "amount": "-12.00", "description": "Card purchase STORE A", "confidence": 1, "page": 1},
+			map[string]any{"date": "2026-03-01", "amount": "-8.00", "description": "PURCHASE 02/27 STORE B", "confidence": 1, "page": 1},
+			map[string]any{"date": "2026-03-01", "amount": "-5.00", "description": "Card purchase STORE C", "confidence": 1, "page": 1},
+		},
+		"summary":         map[string]any{"opening": "100.00", "net": "-25.00", "closing": "75.00"},
+		"closing_balance": "75.00", "statement_date": "2026-03-31",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+			"finish_reason": "stop",
+			"message":       map[string]any{"role": "assistant", "content": string(answer)},
+		}}})
+	}))
+	defer srv.Close()
+	doc := ingestion.Document{
+		Filename: "dated-in-description.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 dated in description"),
+		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{Number: 1, Text: text}}},
+	}
+	svc, uid, acct, _ := newAtomicImportSvc(t)
+	extractor, err := aiNewExtractor(t, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	job, _, err := svc.StartStatementExtraction(t.Context(), uid, acct, 0, doc, &now, "cfg", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CompleteExtraction(t.Context(), uid, job.ID, doc, extractor); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.GetImportJob(t.Context(), uid, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Summary == nil || view.Summary.State != service.ImportStateReady || view.Summary.Reason != "" {
+		t.Fatalf("summary = %+v, want ready", view.Summary)
+	}
+	if view.Preview == nil || len(view.Preview.Rows) != 3 {
+		t.Fatalf("rows = %+v, want 3", view.Preview)
+	}
+	for _, issue := range view.Statement.Issues {
+		if issue.Code != "statement_note" {
+			t.Errorf("unexpected notice: %s %s", issue.Code, issue.Message)
+		}
+	}
+}

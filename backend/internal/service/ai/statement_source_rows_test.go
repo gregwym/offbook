@@ -265,3 +265,74 @@ func TestReadStatement_WrongAmountAndMissingRowNeedsLook(t *testing.T) {
 		t.Errorf("issues = %+v, want a mismatch naming line 5 and an unbalanced or row-count notice", sourceIssues(ext))
 	}
 }
+
+// A date inside a continuation line or inside an undated row's description is
+// not the date that following rows inherit, and must not make a date notice.
+func TestReadStatement_DatesInContinuationAndDescriptionDoNotOverride(t *testing.T) {
+	doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
+		Number: 1,
+		Text: strings.Join([]string{
+			"Opening balance                                  100.00",
+			"03/01/2026  Card purchase STORE A               -12.00   88.00",
+			"            authorized on 02/27 ref 123",
+			"            02/27",
+			"            02/27 promotion note",
+			"            PURCHASE 02/27 STORE B                -8.00   80.00",
+			"            Card purchase STORE C                 -5.00   75.00",
+			"Closing balance                                   75.00",
+		}, "\n"),
+	}}}}
+	parsed := &documentExtraction{
+		Statement: documentStatement{AccountType: "checking", Currency: "USD", PeriodStart: "2026-03-01", PeriodEnd: "2026-03-31", ClosingDate: "2026-03-31", PageCount: 1},
+		Pages:     []documentPage{{Page: 1, Kind: "transactions", Rows: 3, Complete: true}},
+		Rows: []extractedRow{
+			{Date: "2026-03-01", Amount: "-12.00", Description: "Card purchase STORE A", Confidence: 1, Page: 1},
+			{Date: "2026-03-01", Amount: "-8.00", Description: "PURCHASE 02/27 STORE B", Confidence: 1, Page: 1},
+			{Date: "2026-03-01", Amount: "-5.00", Description: "Card purchase STORE C", Confidence: 1, Page: 1},
+		},
+		Summary: documentSummary{Opening: "100.00", Net: "-25.00", Closing: "75.00"},
+	}
+	ext, err := buildExtraction(parsed, "pdf", doc, "native_pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, issue := range sourceIssues(ext) {
+		if issue.Code == "source_mismatch" || issue.Code == "source_date_mismatch" || issue.Code == "source_unverified" {
+			t.Errorf("notice = %+v, want none: continuation and description dates must not override the printed date", issue)
+		}
+	}
+	if !ingestion.RowsAddUp(ext) || len(ext.Rows) != 3 {
+		t.Errorf("rows = %d proven=%v, want 3 proven rows; issues=%+v", len(ext.Rows), ingestion.RowsAddUp(ext), sourceIssues(ext))
+	}
+}
+
+// A row whose amount is printed in the opposite direction is still a source
+// mismatch, but a different notice that keeps needing a look even when the
+// totals fit (credit card and loan totals accept the opposite overall sign).
+func TestReadStatement_OppositeAmountDirectionKeepsItsOwnNotice(t *testing.T) {
+	doc := ingestion.Document{MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
+		Number: 1, Text: "Opening balance 100.00\n03/01/2026 Coffee -4.50 95.50\nClosing balance 95.50",
+	}}}}
+	parsed := &documentExtraction{
+		Statement: documentStatement{AccountType: "credit_card", Currency: "USD", PeriodStart: "2026-03-01", PeriodEnd: "2026-03-31", ClosingDate: "2026-03-31", PageCount: 1},
+		Pages:     []documentPage{{Page: 1, Kind: "transactions", Rows: 1, Complete: true}},
+		Rows:      []extractedRow{{Date: "2026-03-01", Amount: "4.50", Description: "Coffee", Confidence: 1, Page: 1}},
+		Summary:   documentSummary{Opening: "100.00", Net: "-4.50", Closing: "95.50"},
+	}
+	ext, err := buildExtraction(parsed, "pdf", doc, "native_pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, issue := range sourceIssues(ext) {
+		if issue.Code == "source_direction_mismatch" {
+			found = true
+		}
+		if issue.Code == "source_mismatch" {
+			t.Errorf("direction mismatch was folded into the hidden source_mismatch: %+v", issue)
+		}
+	}
+	if !found {
+		t.Errorf("issues = %+v, want a source_direction_mismatch", sourceIssues(ext))
+	}
+}
