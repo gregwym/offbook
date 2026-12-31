@@ -436,20 +436,24 @@ func TestSecurityIdentity_TradeAfterTickerChangeStaysWithTheAsset(t *testing.T) 
 	second := first.Add(24 * time.Hour)
 	setFixtureSecurities(f, fixtureSecurity(secID, symB, "equity", "CAD", "Beta Name"))
 	f.setHoldings(portfolioHolding(accountPlaidID, secID, 15, 20, 300))
-	f.setTransactions(map[string]any{
-		"investment_transaction_id": prefix + "-buy",
-		"account_id":                f.accountID,
-		"security_id":               secID,
-		"type":                      "buy",
-		"subtype":                   "buy",
-		"date":                      "2026-06-11",
-		"quantity":                  5,
-		"amount":                    100,
-		"price":                     20,
-		"fees":                      0,
-		"name":                      "Second purchase",
-		"iso_currency_code":         "USD",
-	})
+	f.setTransactions(
+		map[string]any{
+			"investment_transaction_id": prefix + "-buy",
+			"account_id":                f.accountID,
+			"security_id":               secID,
+			"type":                      "buy",
+			"subtype":                   "buy",
+			"date":                      "2026-06-11",
+			"quantity":                  5,
+			"amount":                    100,
+			"price":                     20,
+			"fees":                      0,
+			"name":                      "Second purchase",
+			"iso_currency_code":         "USD",
+		},
+		cashActivity(prefix+"-div", f.accountID, secID, "dividend", "Dividend", "2026-06-11", -5),
+		cashActivity(prefix+"-tax", f.accountID, secID, "tax", "Withholding tax", "2026-06-11", 1),
+	)
 	if err := f.sync(second); err != nil {
 		t.Fatalf("sync with trade after ticker change: %v", err)
 	}
@@ -471,6 +475,15 @@ func TestSecurityIdentity_TradeAfterTickerChangeStaysWithTheAsset(t *testing.T) 
 	}
 	if otherLegs != 0 {
 		t.Fatalf("trade legs on another equity asset = %d, want 0", otherLegs)
+	}
+	var cashFlows int64
+	if err := db.Model(&model.Transaction{}).
+		Where("account_id = ? AND asset_id = ? AND kind = ?", account.ID, account.PrimaryQuoteAssetID, model.KindFlow).
+		Count(&cashFlows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if cashFlows != 2 {
+		t.Fatalf("cash rows on the account currency = %d, want the dividend and tax rows", cashFlows)
 	}
 	positions := stockPositions(t, f, account.ID, account.PrimaryQuoteAssetID)
 	if len(positions) != 1 || positions[0].AssetID != alphaID || !positions[0].Quantity.Equal(decimal.NewFromInt(15)) {
@@ -606,6 +619,14 @@ func TestSecurityIdentity_UnseenSecuritiesUseSymbolLookup(t *testing.T) {
 	}
 }
 
+func cashActivity(id, accountID, securityID, subtype, name, date string, amount int) map[string]any {
+	return map[string]any{
+		"investment_transaction_id": id, "account_id": accountID, "security_id": securityID,
+		"type": "cash", "subtype": subtype, "date": date, "quantity": 0,
+		"amount": amount, "price": 0, "fees": 0, "name": name, "iso_currency_code": "USD",
+	}
+}
+
 func migrationSQL(t *testing.T, name string) string {
 	t.Helper()
 	path, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations", name))
@@ -642,12 +663,16 @@ func TestSecurityIdentity_MigrationStateReconcilesOnNextSync(t *testing.T) {
 	// A later Plaid buy gives the original asset a booked investment original
 	// carrying the security ID.
 	bought := now.Add(time.Hour)
-	f.setTransactions(map[string]any{
-		"investment_transaction_id": prefix + "-buy",
-		"account_id":                f.accountID, "security_id": secID,
-		"type": "buy", "subtype": "buy", "date": "2026-06-01", "quantity": 1, "amount": 20,
-		"price": 20, "fees": 0, "name": "Later buy", "iso_currency_code": "USD",
-	})
+	f.setTransactions(
+		map[string]any{
+			"investment_transaction_id": prefix + "-buy",
+			"account_id":                f.accountID, "security_id": secID,
+			"type": "buy", "subtype": "buy", "date": "2026-06-01", "quantity": 1, "amount": 20,
+			"price": 20, "fees": 0, "name": "Later buy", "iso_currency_code": "USD",
+		},
+		cashActivity(prefix+"-div", f.accountID, secID, "dividend", "Dividend", "2026-06-01", -5),
+		cashActivity(prefix+"-tax", f.accountID, secID, "tax", "Withholding tax", "2026-06-01", 1),
+	)
 	f.setHoldings(portfolioHolding(accountPlaidID, secID, 11, 20, 220))
 	if err := f.sync(bought); err != nil {
 		t.Fatalf("second sync: %v", err)
@@ -682,6 +707,19 @@ func TestSecurityIdentity_MigrationStateReconcilesOnNextSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	cashRows := func() int64 {
+		t.Helper()
+		var count int64
+		if err := db.Model(&model.Transaction{}).
+			Where("account_id = ? AND asset_id = ? AND kind = ?", account.ID, account.PrimaryQuoteAssetID, model.KindFlow).
+			Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if got := cashRows(); got != 2 {
+		t.Fatalf("cash rows before migration = %d, want the dividend and tax rows", got)
+	}
 	beforeO := quantitiesAt(t, db, userID, bought)
 	beforeOrigTransactions := transactionCount(t, f, account.ID)
 	beforeObs := observedCount(t, f, account.ID, origID)
@@ -706,6 +744,9 @@ func TestSecurityIdentity_MigrationStateReconcilesOnNextSync(t *testing.T) {
 	}
 	if got := observedCount(t, f, account.ID, origID); got != beforeObs {
 		t.Fatalf("observations on original asset = %d, want %d", got, beforeObs)
+	}
+	if got := cashRows(); got != 2 {
+		t.Fatalf("cash rows after migration = %d, want the dividend and tax rows unchanged", got)
 	}
 	afterO := quantitiesAt(t, db, userID, bought)
 	if got := afterO[origID]; got != beforeO[origID] {

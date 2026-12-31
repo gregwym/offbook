@@ -28,6 +28,7 @@ WITH candidates AS MATERIALIZED (
             AND t.source = 'plaid'
             AND t.deleted_at IS NULL
             AND t.asset_id <> l.source_asset_id
+        JOIN assets held ON held.id = t.asset_id AND held.kind <> 'fiat'
         WHERE s.account_id = l.account_id
           AND s.source = 'plaid'
           AND s.product = 'investment'

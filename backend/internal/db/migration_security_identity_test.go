@@ -31,6 +31,8 @@ type securityIdentityState struct {
 	wrongOpening, wrongObs, wrongPositions int64
 	origTransactions, origObservations     int64
 	origQuantity                           string
+	cashRows                               int64
+	cashAmount                             string
 }
 
 // TestMigration000107_MergesMiscreatedSecurityRows covers the data repair for
@@ -109,6 +111,22 @@ func TestMigration000107_MergesMiscreatedSecurityRows(t *testing.T) {
 			user, item, account, tag+"-trade", "digest-"+tag, origTrade, orig, security)
 		exec(`INSERT INTO account_balance_observations (user_id, account_id, asset_id, observed_quantity, as_of, source)
 			VALUES ($1, $2, $3, 12.5, '2026-05-02T00:00:00Z', 'plaid')`, user, account, orig)
+		if tc.fixed {
+			// Cash activity on the same security ID lands on a fiat asset and
+			// must not count as a second original asset.
+			for _, flow := range []struct {
+				kind   string
+				subtyp string
+				amount string
+			}{{"dividend", "dividend", "5"}, {"tax", "tax", "-1"}} {
+				cash := id(`INSERT INTO transactions (user_id, account_id, asset_id, kind, source, amount, transaction_date)
+					VALUES ($1, $2, $3, 'flow', 'plaid', $4, '2026-05-02') RETURNING id`, user, account, usd, flow.amount)
+				exec(`INSERT INTO source_records (user_id, plaid_item_id, account_id, source, provider_account_id, source_key, digest,
+						product, event, booked_date, outcome, current, transaction_id, asset_id, amount, security, first_seen_at, last_seen_at)
+					VALUES ($1, $2, $3, 'plaid', 'provider-acct', $4, $5, 'investment', 'investment', '2026-05-02', 'booked', true, $6, $7, $8, $9, now(), now())`,
+					user, item, account, tag+"-"+flow.kind, "digest-"+flow.kind+"-"+tag, cash, usd, flow.amount, security)
+			}
+		}
 		if tc.twoOriginals {
 			other := id(`INSERT INTO assets (symbol, kind, display_name) VALUES ($1, 'equity', 'Other original') RETURNING id`, tag+"-ORIG2")
 			otherTrade := id(`INSERT INTO transactions (user_id, account_id, asset_id, kind, source, amount, transaction_date)
@@ -182,6 +200,10 @@ func TestMigration000107_MergesMiscreatedSecurityRows(t *testing.T) {
 		state.wrongOpening = id(`SELECT count(*) FROM transactions WHERE account_id = $1 AND asset_id = $2`, s.account, s.wrong)
 		state.wrongObs = id(`SELECT count(*) FROM account_balance_observations WHERE account_id = $1 AND asset_id = $2`, s.account, s.wrong)
 		state.wrongPositions = id(`SELECT count(*) FROM positions WHERE account_id = $1 AND asset_id = $2`, s.account, s.wrong)
+		state.cashRows = id(`SELECT count(*) FROM transactions WHERE account_id = $1 AND asset_id = $2`, s.account, usd)
+		if err := conn.QueryRow(`SELECT COALESCE(SUM(amount), 0)::text FROM transactions WHERE account_id = $1 AND asset_id = $2`, s.account, usd).Scan(&state.cashAmount); err != nil {
+			t.Fatal(err)
+		}
 		state.origTransactions = id(`SELECT count(*) FROM transactions WHERE account_id = $1 AND asset_id = $2`, s.account, s.orig)
 		state.origObservations = id(`SELECT count(*) FROM account_balance_observations WHERE account_id = $1 AND asset_id = $2`, s.account, s.orig)
 		if err := conn.QueryRow(`SELECT quantity::text FROM positions WHERE account_id = $1 AND asset_id = $2`, s.account, s.orig).Scan(&state.origQuantity); err != nil {
@@ -206,6 +228,9 @@ func TestMigration000107_MergesMiscreatedSecurityRows(t *testing.T) {
 			}
 			if got.wrongOpening != 0 || got.wrongObs != 0 || got.wrongPositions != 0 {
 				t.Errorf("%s: mis-created rows remain: opening=%d obs=%d positions=%d", s.name, got.wrongOpening, got.wrongObs, got.wrongPositions)
+			}
+			if got.cashRows != 2 || got.cashAmount != before[i].cashAmount {
+				t.Errorf("%s: cash rows changed: before %+v after %+v", s.name, before[i], got)
 			}
 			if got.origTransactions != before[i].origTransactions || got.origObservations != before[i].origObservations || got.origQuantity != before[i].origQuantity {
 				t.Errorf("%s: original rows changed: before %+v after %+v", s.name, before[i], got)
