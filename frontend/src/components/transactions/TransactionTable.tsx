@@ -12,7 +12,7 @@ const SELECTING_COLUMNS = 'grid grid-cols-[auto_minmax(0,1fr)_auto_auto] @2xl:gr
 const SELECTING_WITH_ACCOUNT = '@4xl:grid-cols-[auto_minmax(0,1.9fr)_minmax(0,1.15fr)_minmax(0,1fr)_auto_auto]'
 
 // TransactionTable is the frame around the rows.
-export function TransactionTable({ showAccount, selecting, allSelected, selectedCount, selectableCount, onSelectAll, children }: {
+export function TransactionTable({ showAccount, selecting, allSelected, selectedCount, selectableCount, onSelectAll, readOnly = false, children }: {
   showAccount: boolean
   selecting: boolean
   allSelected: boolean
@@ -20,6 +20,8 @@ export function TransactionTable({ showAccount, selecting, allSelected, selected
   selectableCount: number
   // Absent when no row on this page can be selected.
   onSelectAll?: () => void
+  // Read-only rows open nothing, so they have no Details column.
+  readOnly?: boolean
   children: ReactNode
 }) {
   const allBox = useRef<HTMLInputElement>(null)
@@ -50,7 +52,7 @@ export function TransactionTable({ showAccount, selecting, allSelected, selected
           <span role="columnheader" className="hidden @2xl:block">Category</span>
           {showAccount && <span role="columnheader" className="hidden @4xl:block">Account</span>}
           <span role="columnheader" className="text-right">Amount</span>
-          <span role="columnheader" className="w-8.5 @max-2xl:-ml-2 @max-2xl:-mr-1.5 @max-2xl:w-6"><span className="sr-only">Details</span></span>
+          {!readOnly && <span role="columnheader" className="w-8.5 @max-2xl:-ml-2 @max-2xl:-mr-1.5 @max-2xl:w-6"><span className="sr-only">Details</span></span>}
         </div>
         {children}
       </div>

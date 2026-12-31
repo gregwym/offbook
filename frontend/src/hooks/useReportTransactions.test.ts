@@ -52,3 +52,27 @@ it('keeps a third page requested while the first two pages refresh after an edit
   expect(result.current.hasMore).toBe(false)
   expect(result.current.loadingMore).toBe(false)
 })
+
+// 60 rows of 1 each; the first 20 belong to the account whose level changes.
+it.each([
+  { change: 'drops to reports only', amountTotal: '60', reportsOnly: '20' },
+  { change: 'stops being shared', amountTotal: '40', reportsOnly: '0' },
+])('re-reads the open pages when an account $change between two pages', async ({ amountTotal, reportsOnly }) => {
+  const ids = Array.from({ length: 60 }, (_, i) => i + 1)
+  const kept = ids.filter((id) => id > 20)
+  const get = vi.spyOn(reports, 'getReportTransactions')
+    .mockResolvedValueOnce({ ...page(0, ids), reports_only_amount: '0' })
+    .mockImplementation(async (_scope, params) => ({
+      ...page(params.offset ?? 0, kept), amount_total: amountTotal, reports_only_amount: reportsOnly,
+    }))
+
+  const { result } = renderHook(() => useReportTransactions('household', query))
+  await waitFor(() => expect(result.current.rows).toHaveLength(25))
+  await act(async () => result.current.loadMore())
+
+  await waitFor(() => expect(result.current.loadingMore).toBe(false))
+  expect(result.current.rows.map((row) => row.transaction_id)).toEqual(kept)
+  expect(result.current.details?.reports_only_amount).toBe(reportsOnly)
+  expect(result.current.amountTotal).toBe(amountTotal)
+  expect(get.mock.calls.map(([, params]) => params.offset)).toEqual([0, 25, 0, 25])
+})

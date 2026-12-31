@@ -1,4 +1,4 @@
-// useReportTransactions loads the personal transactions behind one report
+// useReportTransactions loads the transactions behind one report
 // selection. The base key covers the book and full query, so changing the
 // selection or switching books drops the old rows at once. A refresh of the
 // same selection (after an edit or Retry) keeps the rows on screen and reloads
@@ -70,7 +70,7 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
         const next = await getReportTransactions(scope, detailRequestParams(query, REPORT_DETAIL_PAGE_SIZE, rows.length))
         if (cancelled) return
         rows = [...rows, ...next.data]
-        details = { ...details, total: next.total, amount_total: next.amount_total }
+        details = next
         page = next
       }
       if (cancelled) return
@@ -96,11 +96,16 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
     getReportTransactions(scope, params).then(
       (page) => {
         if (cancelled) return
-        setLoaded({
-          ...ready,
-          rows: [...ready.rows, ...page.data],
-          details: { ...ready.details, total: page.total, amount_total: page.amount_total },
-        })
+        // The selection changed since the last page (an account's sharing level,
+        // for one), so the rows on screen and this offset no longer fit. Re-read
+        // the open pages; the pending click then loads the next one.
+        const shown = ready.details
+        if (page.total !== shown.total || page.amount_total !== shown.amount_total
+          || page.reports_only_amount !== shown.reports_only_amount) {
+          retry()
+          return
+        }
+        setLoaded({ ...ready, rows: [...ready.rows, ...page.data], details: page })
         setMore(null)
       },
       () => {
@@ -108,7 +113,7 @@ export function useReportTransactions(scope: Scope, query: ReportDetailQuery | n
       },
     )
     return () => { cancelled = true }
-  }, [ready, pending, scope])
+  }, [ready, pending, scope, retry])
 
   const loadingMore = pending != null && !pending.error
   const loadMore = () => {

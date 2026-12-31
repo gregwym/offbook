@@ -2314,6 +2314,7 @@ describe('InsightsPage household account ledger', () => {
     expect(within(table).queryAllByRole('button')).toHaveLength(0)
     expect(within(table).queryByRole('combobox')).toBeNull()
     expect(within(table).queryByRole('link')).toBeNull()
+    expect(within(table).queryByRole('columnheader', { name: 'Details' })).toBeNull()
     expect(calls[0].get('limit')).toBe('50')
     expect(calls[0].get('offset')).toBe('0')
 

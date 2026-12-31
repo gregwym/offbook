@@ -92,7 +92,7 @@ export function HouseholdAccountLedger({ account, onClose }: {
         ) : rows.length === 0 ? (
           <div className="empty">No transactions in this account.</div>
         ) : (
-          <TransactionTable showAccount={false} selecting={false} allSelected={false} selectedCount={0} selectableCount={0}>
+          <TransactionTable showAccount={false} selecting={false} allSelected={false} selectedCount={0} selectableCount={0} readOnly>
             {rows.map((tx) => (
               <TransactionRow
                 key={tx.id}
