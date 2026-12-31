@@ -24,10 +24,12 @@ export function AccountImports({ accountID, version, onOpen }: {
   const [undismissed, setUndismissed] = useState<number | null>(null)
   const [updating, setUpdating] = useState(false)
   const seenVersion = useRef(version)
+  const freshRequest = useRef(false)
 
   useEffect(() => {
     let live = true
-    const fresh = seenVersion.current !== version
+    const fresh = freshRequest.current || seenVersion.current !== version
+    freshRequest.current = false
     seenVersion.current = version
     Promise.resolve().then(() => { if (live) setUpdating(true) })
     requestImportActivity(accountID, { fresh })
@@ -59,6 +61,8 @@ export function AccountImports({ accountID, version, onOpen }: {
     try {
       await discardImportJob(job.id)
       setJobs((shown) => shown.filter((j) => j.id !== job.id))
+      freshRequest.current = true
+      setAttempt((n) => n + 1)
     } catch {
       setUndismissed(job.id)
     }

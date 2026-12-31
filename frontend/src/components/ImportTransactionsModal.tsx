@@ -217,6 +217,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
       setHistoryState((h) => h && { ...h, failed: h.failed.filter((j) => j.id !== jobID) })
       setManifest((prev) => prev?.filter((r) => r.job?.id !== jobID) ?? prev)
       onDismissed?.()
+      refreshHistory()
     } catch {
       setDismissFailed(jobID)
     } finally {

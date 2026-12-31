@@ -339,9 +339,9 @@ func (s *TransactionService) inTx(ctx context.Context, fn func(ts *TransactionSe
 		if s.assetRepo != nil {
 			ts.assetRepo = repository.NewAssetRepository(tx)
 		}
-		// A transaction sees the ledger on its own, so a snapshot read before
-		// it started must never be reused inside it.
-		ts.reads = newImportReads()
+		// A transaction sees the ledger on its own, including its own writes,
+		// so a snapshot must never be reused inside it.
+		ts.reads = nil
 		return fn(&ts)
 	})
 }

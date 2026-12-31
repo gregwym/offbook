@@ -206,4 +206,39 @@ describe('Import list sharing and updating (#1286)', () => {
     expect(callsAtCommit).toEqual([1, 1, 1])
     await waitFor(() => expect(listCalls).toBe(2))
   })
+  it('keeps a dismissed reminder row gone when an older list answer arrives late', async () => {
+    const failedRow = job(221, 'bad.pdf', {
+      status: 'failed', phase: 'failed', error_code: 'incomplete',
+      error_message: 'The statement ended before the total.', rows_total: 0,
+    })
+    let listCalls = 0
+    let releaseSecond!: () => void
+    const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve })
+    server.use(
+      http.get(`${API}/imports`, async () => {
+        listCalls++
+        if (listCalls === 2) {
+          await secondGate
+          // The older request answered with the row before it was discarded.
+          return HttpResponse.json({ data: [], total: 0, active: [], failed: [failedRow] })
+        }
+        if (listCalls >= 3) return HttpResponse.json({ data: [], total: 0, active: [], failed: [] })
+        return HttpResponse.json({ data: [], total: 0, active: [], failed: [failedRow] })
+      }),
+      http.post(`${API}/imports/221/discard`, () => HttpResponse.json({
+        data: { ...failedRow, phase: 'discarded', error_code: 'discarded', error_message: 'Preview discarded by the user.', discarded_at: '2026-12-30T18:10:00Z' },
+      })),
+    )
+    const view = render(<MemoryRouter><AccountImports accountID={fx.account1.id} version={0} onOpen={vi.fn()} /></MemoryRouter>)
+    const reminder = await screen.findByRole('list', { name: 'Statement imports' })
+    expect(reminder).toHaveTextContent('bad.pdf')
+    view.rerender(<MemoryRouter><AccountImports accountID={fx.account1.id} version={1} onOpen={vi.fn()} /></MemoryRouter>)
+    await waitFor(() => expect(listCalls).toBe(2))
+    fireEvent.click(within(reminder).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => expect(screen.queryByText(/bad\.pdf/)).toBeNull())
+    releaseSecond()
+    await waitFor(() => expect(listCalls).toBe(3))
+    await waitFor(() => expect(screen.queryByText(/bad\.pdf/)).toBeNull())
+  })
+
 })
