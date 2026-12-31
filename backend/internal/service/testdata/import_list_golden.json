@@ -1,0 +1,3172 @@
+{
+  "checking": [
+    {
+      "content_hash": "00a20963e808c7916b38fdfd3f62c5ffcee68c34f9d78203627e30b4bd55bab5",
+      "dispatch_state": "received",
+      "file_name": "checking-19.pdf",
+      "phase": "preview",
+      "rows_total": 14,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2026-01-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 14
+          }
+        ],
+        "period_end": "2026-01-31",
+        "period_start": "2026-01-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2950",
+        "currency": "USD",
+        "new_count": 10,
+        "period_end": "2026-01-31",
+        "period_start": "2026-01-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2026-01-31"
+      }
+    },
+    {
+      "content_hash": "6803e30c667b6296af65ae34fae6e743e4c1196db2dfec74d0c4c500a09a0f67",
+      "dispatch_state": "received",
+      "file_name": "checking-18.pdf",
+      "phase": "preview",
+      "rows_total": 13,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-12-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 13
+          }
+        ],
+        "period_end": "2025-12-31",
+        "period_start": "2025-12-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2900",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2025-12-31",
+        "period_start": "2025-12-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "244b51b68b4646a8f0cf007534435f28f7f9670c259a8ca55881a1250d3391e2",
+      "dispatch_state": "received",
+      "file_name": "checking-17.pdf",
+      "phase": "preview",
+      "rows_total": 12,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-11-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 12
+          }
+        ],
+        "period_end": "2025-11-30",
+        "period_start": "2025-11-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2850",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2025-11-30",
+        "period_start": "2025-11-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-11-30"
+      }
+    },
+    {
+      "content_hash": "3d78e0e2bdd31ed731e4145e46e573b84f5ab0dec905f8cb31972cc4f92fe042",
+      "dispatch_state": "received",
+      "file_name": "checking-16.pdf",
+      "phase": "preview",
+      "rows_total": 11,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-10-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 11
+          }
+        ],
+        "period_end": "2025-10-31",
+        "period_start": "2025-10-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2800",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2025-10-31",
+        "period_start": "2025-10-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-10-31"
+      }
+    },
+    {
+      "content_hash": "7a935bc639e5c4db397365d8dff655b09a6ecc96064fed4bece22dfddf3e155f",
+      "dispatch_state": "received",
+      "file_name": "checking-15.pdf",
+      "phase": "preview",
+      "rows_total": 26,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-09-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 26
+          }
+        ],
+        "period_end": "2025-09-30",
+        "period_start": "2025-09-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2750",
+        "currency": "USD",
+        "new_count": 17,
+        "period_end": "2025-09-30",
+        "period_start": "2025-09-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "3d76784230588ab5ba4d66aafad37ea005764d953ee150da657d3a4d02e3d894",
+      "dispatch_state": "received",
+      "file_name": "checking-14.pdf",
+      "phase": "preview",
+      "rows_total": 25,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-08-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 25
+          }
+        ],
+        "period_end": "2025-08-31",
+        "period_start": "2025-08-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2700",
+        "currency": "USD",
+        "new_count": 17,
+        "period_end": "2025-08-31",
+        "period_start": "2025-08-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-08-31"
+      }
+    },
+    {
+      "content_hash": "df10ba46a69e0d6a05339af1da0533e76d8c09c8723198b43fd8a61b85605695",
+      "dispatch_state": "received",
+      "file_name": "checking-13.pdf",
+      "phase": "preview",
+      "rows_total": 24,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-07-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 24
+          }
+        ],
+        "period_end": "2025-07-31",
+        "period_start": "2025-07-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2650",
+        "currency": "USD",
+        "new_count": 16,
+        "period_end": "2025-07-31",
+        "period_start": "2025-07-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-07-31"
+      }
+    },
+    {
+      "content_hash": "da004a7df7e2a7b99672e50da10df00d79e5995b5371bd3bdb755e18b2fcf9ca",
+      "dispatch_state": "received",
+      "file_name": "checking-12.pdf",
+      "phase": "preview",
+      "rows_total": 23,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-06-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 23
+          }
+        ],
+        "period_end": "2025-06-30",
+        "period_start": "2025-06-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2600",
+        "currency": "USD",
+        "new_count": 15,
+        "period_end": "2025-06-30",
+        "period_start": "2025-06-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-06-30"
+      }
+    },
+    {
+      "content_hash": "7680e2c8888f52c91cbb285d48322863d5a84db092e24805cea04ac44ee3bf4d",
+      "dispatch_state": "received",
+      "file_name": "checking-11.pdf",
+      "phase": "preview",
+      "rows_total": 22,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-05-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 22
+          }
+        ],
+        "period_end": "2025-05-31",
+        "period_start": "2025-05-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2550",
+        "currency": "USD",
+        "new_count": 15,
+        "period_end": "2025-05-31",
+        "period_start": "2025-05-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-05-31"
+      }
+    },
+    {
+      "content_hash": "496fddb435c3b9b1d9df5ff79f96e8bc20c704b60191d244226952dea2fa28b4",
+      "dispatch_state": "received",
+      "file_name": "checking-10.pdf",
+      "phase": "preview",
+      "rows_total": 21,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-04-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 21
+          }
+        ],
+        "period_end": "2025-04-30",
+        "period_start": "2025-04-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2500",
+        "currency": "USD",
+        "new_count": 14,
+        "period_end": "2025-04-30",
+        "period_start": "2025-04-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-04-30"
+      }
+    },
+    {
+      "content_hash": "a428029d603bb6ead30a2391fcd8b58444520c3c1c761747027ccebd5e32a43b",
+      "dispatch_state": "received",
+      "file_name": "checking-09.pdf",
+      "phase": "preview",
+      "rows_total": 20,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-03-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 20
+          }
+        ],
+        "period_end": "2025-03-31",
+        "period_start": "2025-03-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2450",
+        "currency": "USD",
+        "new_count": 13,
+        "period_end": "2025-03-31",
+        "period_start": "2025-03-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-03-31"
+      }
+    },
+    {
+      "content_hash": "961c56ed3ad0a0bc351837cc153274534d4092ef02563fd849197c18ecd512a1",
+      "dispatch_state": "received",
+      "file_name": "checking-08.pdf",
+      "phase": "preview",
+      "rows_total": 19,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-02-28",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 19
+          }
+        ],
+        "period_end": "2025-02-28",
+        "period_start": "2025-02-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2400",
+        "currency": "USD",
+        "new_count": 13,
+        "period_end": "2025-02-28",
+        "period_start": "2025-02-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-02-28"
+      }
+    },
+    {
+      "content_hash": "deeaebbd9a3e9cf2c16c425ad58b60ea2a9fe7c356cb39792cc058916ec73136",
+      "dispatch_state": "received",
+      "file_name": "checking-07.pdf",
+      "phase": "preview",
+      "rows_total": 18,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2025-01-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 18
+          }
+        ],
+        "period_end": "2025-01-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2350",
+        "currency": "USD",
+        "new_count": 12,
+        "period_end": "2025-01-31",
+        "period_start": "2025-01-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-01-31"
+      }
+    },
+    {
+      "content_hash": "7130d89bdbea9b09762fbb606788192c57d34c9d671b74d979c66cb3951fa8a9",
+      "dispatch_state": "received",
+      "file_name": "checking-06.pdf",
+      "phase": "preview",
+      "rows_total": 17,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-12-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 17
+          }
+        ],
+        "period_end": "2024-12-31",
+        "period_start": "2024-12-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2300",
+        "currency": "USD",
+        "new_count": 11,
+        "period_end": "2024-12-31",
+        "period_start": "2024-12-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-12-31"
+      }
+    },
+    {
+      "content_hash": "82fb459bc62839c5e5da0b059a9dbb962219c68713a017620b4f04b6fb625f7b",
+      "dispatch_state": "received",
+      "file_name": "checking-05.pdf",
+      "phase": "preview",
+      "rows_total": 16,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-11-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 16
+          }
+        ],
+        "period_end": "2024-11-30",
+        "period_start": "2024-11-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2250",
+        "currency": "USD",
+        "new_count": 11,
+        "period_end": "2024-11-30",
+        "period_start": "2024-11-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-11-30"
+      }
+    },
+    {
+      "content_hash": "fa32dda256c7536ce4c2de297cb5d754e53e0a490d7719e46ca368f9a6437020",
+      "dispatch_state": "received",
+      "file_name": "checking-04.pdf",
+      "phase": "preview",
+      "rows_total": 15,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-10-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 15
+          }
+        ],
+        "period_end": "2024-10-31",
+        "period_start": "2024-10-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2200",
+        "currency": "USD",
+        "new_count": 10,
+        "period_end": "2024-10-31",
+        "period_start": "2024-10-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-10-31"
+      }
+    },
+    {
+      "content_hash": "fae7758a06f7b068d2e129d079427c99633c36f2edb9f9953316a7fda702b54c",
+      "dispatch_state": "received",
+      "file_name": "checking-03.pdf",
+      "phase": "preview",
+      "rows_total": 14,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-09-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 14
+          }
+        ],
+        "period_end": "2024-09-30",
+        "period_start": "2024-09-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2150",
+        "currency": "USD",
+        "new_count": 9,
+        "period_end": "2024-09-30",
+        "period_start": "2024-09-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-09-30"
+      }
+    },
+    {
+      "content_hash": "f9bd46b86d231972dc034b9a83daaa243d7d1fd5be47c82f7aba66e3855885c3",
+      "dispatch_state": "received",
+      "file_name": "checking-02.pdf",
+      "phase": "preview",
+      "rows_total": 13,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-08-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 13
+          }
+        ],
+        "period_end": "2024-08-31",
+        "period_start": "2024-08-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2100",
+        "currency": "USD",
+        "new_count": 9,
+        "period_end": "2024-08-31",
+        "period_start": "2024-08-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-08-31"
+      }
+    },
+    {
+      "content_hash": "31ac6d5a548d088ef50aa5e0ba845ed23f822a74c854d8ffc6788baf0f2442cc",
+      "dispatch_state": "received",
+      "file_name": "checking-01.pdf",
+      "phase": "preview",
+      "rows_total": 12,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-07-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 12
+          }
+        ],
+        "period_end": "2024-07-31",
+        "period_start": "2024-07-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2050",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2024-07-31",
+        "period_start": "2024-07-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-07-31"
+      }
+    },
+    {
+      "content_hash": "bf2ae213ad1693c3b9fb20ec419d47494fb979bd167a83a03365b6a5952e21ad",
+      "dispatch_state": "received",
+      "file_name": "checking-00.pdf",
+      "phase": "preview",
+      "rows_total": 11,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "checking",
+        "closing_date": "2024-06-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 11
+          }
+        ],
+        "period_end": "2024-06-30",
+        "period_start": "2024-06-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2000",
+        "currency": "USD",
+        "new_count": 7,
+        "period_end": "2024-06-30",
+        "period_start": "2024-06-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-06-30"
+      }
+    }
+  ],
+  "credit_card": [
+    {
+      "content_hash": "03bde0dfe6e95a72a2c5695375cab1fff830804c4c2c598f8a85521968b4f3e9",
+      "dispatch_state": "received",
+      "file_name": "card-19.pdf",
+      "phase": "preview",
+      "rows_total": 14,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2026-01-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 14
+          }
+        ],
+        "period_end": "2026-01-31",
+        "period_start": "2026-01-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2950",
+        "currency": "USD",
+        "new_count": 10,
+        "period_end": "2026-01-31",
+        "period_start": "2026-01-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2026-01-31"
+      }
+    },
+    {
+      "content_hash": "f239a27206bef2f323e2053332bf6476eefebcb32712feddb0df03b2fc2b7c1c",
+      "dispatch_state": "received",
+      "file_name": "card-18.pdf",
+      "phase": "preview",
+      "rows_total": 13,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-12-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 13
+          }
+        ],
+        "period_end": "2025-12-31",
+        "period_start": "2025-12-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2900",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2025-12-31",
+        "period_start": "2025-12-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "aa93a924130fd431922a13c902c01fe52a03bba0503752ca1616971d35d97516",
+      "dispatch_state": "received",
+      "file_name": "card-17.pdf",
+      "phase": "preview",
+      "rows_total": 12,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-11-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 12
+          }
+        ],
+        "period_end": "2025-11-30",
+        "period_start": "2025-11-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2850",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2025-11-30",
+        "period_start": "2025-11-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-11-30"
+      }
+    },
+    {
+      "content_hash": "47af48b478679beb1131666218175950096d4686f49342562617196b0f2be359",
+      "dispatch_state": "received",
+      "file_name": "card-16.pdf",
+      "phase": "preview",
+      "rows_total": 11,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-10-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 11
+          }
+        ],
+        "period_end": "2025-10-31",
+        "period_start": "2025-10-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2800",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2025-10-31",
+        "period_start": "2025-10-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-10-31"
+      }
+    },
+    {
+      "content_hash": "24403e18f446a397c2cc7899a24b0a39906425e63b963d01e6b0a846d3d4bd44",
+      "dispatch_state": "received",
+      "file_name": "card-15.pdf",
+      "phase": "preview",
+      "rows_total": 26,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-09-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 26
+          }
+        ],
+        "period_end": "2025-09-30",
+        "period_start": "2025-09-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2750",
+        "currency": "USD",
+        "new_count": 17,
+        "period_end": "2025-09-30",
+        "period_start": "2025-09-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "464ef90cb5e5240f831cfcecdb5d1d51fd542078fad15861b92b74de37d9fb8f",
+      "dispatch_state": "received",
+      "file_name": "card-14.pdf",
+      "phase": "preview",
+      "rows_total": 25,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-08-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 25
+          }
+        ],
+        "period_end": "2025-08-31",
+        "period_start": "2025-08-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2700",
+        "currency": "USD",
+        "new_count": 17,
+        "period_end": "2025-08-31",
+        "period_start": "2025-08-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-08-31"
+      }
+    },
+    {
+      "content_hash": "7f6488fa599d2be71fca51c370ad8daae55acf977da1e99591615033485c7932",
+      "dispatch_state": "received",
+      "file_name": "card-13.pdf",
+      "phase": "preview",
+      "rows_total": 24,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-07-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 24
+          }
+        ],
+        "period_end": "2025-07-31",
+        "period_start": "2025-07-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2650",
+        "currency": "USD",
+        "new_count": 16,
+        "period_end": "2025-07-31",
+        "period_start": "2025-07-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-07-31"
+      }
+    },
+    {
+      "content_hash": "9fe998373474c791845c7fa6cbab14e6977f2660954ea986de1112b636223ce0",
+      "dispatch_state": "received",
+      "file_name": "card-12.pdf",
+      "phase": "preview",
+      "rows_total": 23,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-06-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 23
+          }
+        ],
+        "period_end": "2025-06-30",
+        "period_start": "2025-06-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2600",
+        "currency": "USD",
+        "new_count": 15,
+        "period_end": "2025-06-30",
+        "period_start": "2025-06-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-06-30"
+      }
+    },
+    {
+      "content_hash": "57634d71f0d218d2623deeb9181bd79e6064ae72fd803a325a640d7f5ddf2a98",
+      "dispatch_state": "received",
+      "file_name": "card-11.pdf",
+      "phase": "preview",
+      "rows_total": 22,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-05-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 22
+          }
+        ],
+        "period_end": "2025-05-31",
+        "period_start": "2025-05-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2550",
+        "currency": "USD",
+        "new_count": 15,
+        "period_end": "2025-05-31",
+        "period_start": "2025-05-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-05-31"
+      }
+    },
+    {
+      "content_hash": "e1a5c3e3aa9d5b9bf3572afeb05ad8c7224e7cbe1ca267efa090cddcc692a57d",
+      "dispatch_state": "received",
+      "file_name": "card-10.pdf",
+      "phase": "preview",
+      "rows_total": 21,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-04-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 21
+          }
+        ],
+        "period_end": "2025-04-30",
+        "period_start": "2025-04-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2500",
+        "currency": "USD",
+        "new_count": 14,
+        "period_end": "2025-04-30",
+        "period_start": "2025-04-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-04-30"
+      }
+    },
+    {
+      "content_hash": "cf91a8548bc23ea0658e7631731edb1eed93501549d4c58455c489f694cd322d",
+      "dispatch_state": "received",
+      "file_name": "card-09.pdf",
+      "phase": "preview",
+      "rows_total": 20,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-03-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 20
+          }
+        ],
+        "period_end": "2025-03-31",
+        "period_start": "2025-03-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2450",
+        "currency": "USD",
+        "new_count": 13,
+        "period_end": "2025-03-31",
+        "period_start": "2025-03-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-03-31"
+      }
+    },
+    {
+      "content_hash": "10f88be37572f44ee4fef3dacab8c80052b6a54aa88dd44e3042a164dea809e7",
+      "dispatch_state": "received",
+      "file_name": "card-08.pdf",
+      "phase": "preview",
+      "rows_total": 19,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-02-28",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 19
+          }
+        ],
+        "period_end": "2025-02-28",
+        "period_start": "2025-02-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2400",
+        "currency": "USD",
+        "new_count": 13,
+        "period_end": "2025-02-28",
+        "period_start": "2025-02-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-02-28"
+      }
+    },
+    {
+      "content_hash": "7403420d4f40b30aa3ff933106f002dfa3f07754fea782169be528c1dbcc25b4",
+      "dispatch_state": "received",
+      "file_name": "card-07.pdf",
+      "phase": "preview",
+      "rows_total": 18,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2025-01-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 18
+          }
+        ],
+        "period_end": "2025-01-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2350",
+        "currency": "USD",
+        "new_count": 12,
+        "period_end": "2025-01-31",
+        "period_start": "2025-01-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2025-01-31"
+      }
+    },
+    {
+      "content_hash": "f848a48a09e22b21ae70d56181959a936298754f56e190ba918ac22765377e62",
+      "dispatch_state": "received",
+      "file_name": "card-06.pdf",
+      "phase": "preview",
+      "rows_total": 17,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-12-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 17
+          }
+        ],
+        "period_end": "2024-12-31",
+        "period_start": "2024-12-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2300",
+        "currency": "USD",
+        "new_count": 11,
+        "period_end": "2024-12-31",
+        "period_start": "2024-12-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-12-31"
+      }
+    },
+    {
+      "content_hash": "a21d9f22457884b839fb6903893772a5de8b24cd586596937de4aa833b2ac5b9",
+      "dispatch_state": "received",
+      "file_name": "card-05.pdf",
+      "phase": "preview",
+      "rows_total": 16,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-11-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 16
+          }
+        ],
+        "period_end": "2024-11-30",
+        "period_start": "2024-11-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2250",
+        "currency": "USD",
+        "new_count": 11,
+        "period_end": "2024-11-30",
+        "period_start": "2024-11-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-11-30"
+      }
+    },
+    {
+      "content_hash": "fc5c01c73c296b512d5d136bb80990e1012d670b690bc6cc7962c9179dffcf3a",
+      "dispatch_state": "received",
+      "file_name": "card-04.pdf",
+      "phase": "preview",
+      "rows_total": 15,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-10-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 15
+          }
+        ],
+        "period_end": "2024-10-31",
+        "period_start": "2024-10-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2200",
+        "currency": "USD",
+        "new_count": 10,
+        "period_end": "2024-10-31",
+        "period_start": "2024-10-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-10-31"
+      }
+    },
+    {
+      "content_hash": "85d2c52705d728d604db5728067b0bfc6977d1c8189436bc7e4c498607c804e0",
+      "dispatch_state": "received",
+      "file_name": "card-03.pdf",
+      "phase": "preview",
+      "rows_total": 14,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-09-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 14
+          }
+        ],
+        "period_end": "2024-09-30",
+        "period_start": "2024-09-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2150",
+        "currency": "USD",
+        "new_count": 9,
+        "period_end": "2024-09-30",
+        "period_start": "2024-09-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-09-30"
+      }
+    },
+    {
+      "content_hash": "5ee9ad037404a744a87bac441e318fc93dba900371ac9f4b3d08925083102cb8",
+      "dispatch_state": "received",
+      "file_name": "card-02.pdf",
+      "phase": "preview",
+      "rows_total": 13,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-08-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 13
+          }
+        ],
+        "period_end": "2024-08-31",
+        "period_start": "2024-08-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2100",
+        "currency": "USD",
+        "new_count": 9,
+        "period_end": "2024-08-31",
+        "period_start": "2024-08-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-08-31"
+      }
+    },
+    {
+      "content_hash": "ba309168f217a7e22583ccb62e321511fd4e8b79d53bef4852d46a3b76f3ab3a",
+      "dispatch_state": "received",
+      "file_name": "card-01.pdf",
+      "phase": "preview",
+      "rows_total": 12,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-07-31",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 12
+          }
+        ],
+        "period_end": "2024-07-31",
+        "period_start": "2024-07-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2050",
+        "currency": "USD",
+        "new_count": 8,
+        "period_end": "2024-07-31",
+        "period_start": "2024-07-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-07-31"
+      }
+    },
+    {
+      "content_hash": "7987772dc1261f2446cb97ce2b9e285c9f9e1b9af93c9e89c32965473c76c074",
+      "dispatch_state": "received",
+      "file_name": "card-00.pdf",
+      "phase": "preview",
+      "rows_total": 11,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "credit_card",
+        "closing_date": "2024-06-30",
+        "currency": "USD",
+        "institution": "Synthetic Bank",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "page": 1,
+            "rows": 11
+          }
+        ],
+        "period_end": "2024-06-30",
+        "period_start": "2024-06-01",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-2000",
+        "currency": "USD",
+        "new_count": 7,
+        "period_end": "2024-06-30",
+        "period_start": "2024-06-01",
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look",
+        "statement_date": "2024-06-30"
+      }
+    }
+  ],
+  "csv": [
+    {
+      "content_hash": "d6a2ca2b85ebe21b32127573e919184d5998f663d654b7e4ddeba2bac5865ae7",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-19.csv",
+      "phase": "preview",
+      "rows_total": 14,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 14,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "eef9223e570546df59eaf46ff5d2ab3e0afdc86732568d780a2e6c5f08b0ae66",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-18.csv",
+      "phase": "preview",
+      "rows_total": 13,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 13,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "90e1f6bfa353485dafcd3b63e4a385b5d31ccb4d495ee62dad97ce2acfa5e0f1",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-17.csv",
+      "phase": "preview",
+      "rows_total": 12,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 12,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "a4d9860177ac1a0f69cf6907e2b76c9519da61a4abb5f91f507daab988e9eaed",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-16.csv",
+      "phase": "preview",
+      "rows_total": 11,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 11,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "92f8cbc49aa79def8d87f2293e7c730fb22f87795c227285226ef24a2f65b913",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-15.csv",
+      "phase": "preview",
+      "rows_total": 26,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 26,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "d8e82baf714346460852aaea09501e6751bcf8fdbb76b62a1ec5b5bd76f90c31",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-14.csv",
+      "phase": "preview",
+      "rows_total": 25,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 25,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "a403037a3fb7d0cdb85f6aa7f8c5e9b474abba99c54db7bb45a9a74d7f223c53",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-13.csv",
+      "phase": "preview",
+      "rows_total": 24,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 24,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "ff624323bd0ba542c944d1ebbb39459527676fe8a6944162845a44e40abd20fa",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-12.csv",
+      "phase": "preview",
+      "rows_total": 23,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 23,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "64d8f7825250423ec625587a18b2eb2e84f3a470eec5a3e1ec72df4577a622f9",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-11.csv",
+      "phase": "preview",
+      "rows_total": 22,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 22,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "92c12f2a8f172febd035bd4f5ac4b25cd2fe6c64f1e6edae1cb6702b6f2c51a2",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-10.csv",
+      "phase": "preview",
+      "rows_total": 21,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 21,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "07915c39aa63b50e7e80d922bacc39e0daed6f38fdf9a2bd26f2c695747f87ab",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-09.csv",
+      "phase": "preview",
+      "rows_total": 20,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 20,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "09b04175745f3eb0cece82aefb6b9cbb3d6554440e58b24734dcf0dd5d05d8ad",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-08.csv",
+      "phase": "preview",
+      "rows_total": 19,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 19,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "84e733a322917c8f2be24b2e1ad3f6593a563be720ca29b2a0a124a3733bb346",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-07.csv",
+      "phase": "preview",
+      "rows_total": 18,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 18,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "a862697941db01210da71f01b19e6e2d1c2db405d0e3a4de9283e1d1063eab27",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-06.csv",
+      "phase": "preview",
+      "rows_total": 17,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 17,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "aeb594839d85139d4a10b748bfabed929c7cce420e67505c68d496fd7cafc577",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-05.csv",
+      "phase": "preview",
+      "rows_total": 16,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 16,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "36cb5eeaa954bb578fd882eaedda00b68ff0d0a8ce67a867689c642253926a27",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-04.csv",
+      "phase": "preview",
+      "rows_total": 15,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 15,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "17b2b5bb9168e759b04163f3f95745137fe343021d13972a65c5ccadfe8918c0",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-03.csv",
+      "phase": "preview",
+      "rows_total": 14,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 14,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "ca59f35641eb98e42ad86ecfe5cc58e5bd7ba2349a8b3753da16279f2577c353",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-02.csv",
+      "phase": "preview",
+      "rows_total": 13,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 13,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "d40da24fe8a217cf496e4fc55e1d058d4e30ac5d04cc2fa9e0fada189a9f0fa2",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-01.csv",
+      "phase": "preview",
+      "rows_total": 12,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 12,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    },
+    {
+      "content_hash": "a56528b4dccb301ca2ab2bd359cb920d985600bb2ecfa819a81e75f55aa12836",
+      "dispatch_state": "not_sent",
+      "file_name": "waiting-00.csv",
+      "phase": "preview",
+      "rows_total": 11,
+      "source": "csv",
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 11,
+        "reason": "No statement total was found to check the rows against.",
+        "state": "needs_look"
+      }
+    }
+  ],
+  "investment": [
+    {
+      "content_hash": "d5c9b2af41b9a3eb70c942e0d3e0a55e8d3d0b10cc2e280d70dd8b7a96620905",
+      "dispatch_state": "received",
+      "file_name": "invest-19.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "17882050daba38bf7bbc2270316bf3d72a033a238e2eb364779503dafa17ff5f",
+      "dispatch_state": "received",
+      "file_name": "invest-18.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "3480525c6fb5ad7a6135d196713c222a3b6269feec39b6f311a27fe5de1f0d3c",
+      "dispatch_state": "received",
+      "file_name": "invest-17.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "82468a0f8eb11f7877837b2a366aca88d3941687892d33b7911cb3d9dcbada05",
+      "dispatch_state": "received",
+      "file_name": "invest-16.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "8de67dc93151699e815da10372d962fb1b14f4b6d8464eed1fc9d47e51361f80",
+      "dispatch_state": "received",
+      "file_name": "invest-15.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "9e81c85df7d125767bd56060d08d991a68a22d77361a20eb0077877cbf5d5fa0",
+      "dispatch_state": "received",
+      "file_name": "invest-14.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "de067fa75990ad86c31b29acf9291191600cfc7c515ee5385d4a9048d2e3ec64",
+      "dispatch_state": "received",
+      "file_name": "invest-13.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "1ea4c885032ce988e8b99611683ac133ad94acc4f15adaf4bdd9ac3e45ae3547",
+      "dispatch_state": "received",
+      "file_name": "invest-12.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "3711db9e6eb32aaeec695df3686fec3c56cd7d97f2cca5b532c5e5cc93d9bcbe",
+      "dispatch_state": "received",
+      "file_name": "invest-11.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "1d35567ed0129ebffede95638f36a585c008e99ce4da0aad4242a32ca7146bc6",
+      "dispatch_state": "received",
+      "file_name": "invest-10.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "9adca326c6df80eefe395991e079af4d06fb6850a13ccb56a0771e61a9c1782e",
+      "dispatch_state": "received",
+      "file_name": "invest-09.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "bd2c8afcc8a17daa53c95d102b360fc3631043479b70d9ea0072f9b69298e815",
+      "dispatch_state": "received",
+      "file_name": "invest-08.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "dc235e77d716e739d7a5ed48e0aa2a78c06659de5ce14d630718972b94a4866c",
+      "dispatch_state": "received",
+      "file_name": "invest-07.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "0029410b7e5965b2da09c28ae6dbcc6fb6a25fe3265620a10afd142049a3554b",
+      "dispatch_state": "received",
+      "file_name": "invest-06.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "13abe9506945e68cf5ef0727f9de8a3b4ec88eae205ba10477a5cf448a463ee0",
+      "dispatch_state": "received",
+      "file_name": "invest-05.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "8009da6b4858be78787190041518011530084d76828cf0573342b628d9c89c16",
+      "dispatch_state": "received",
+      "file_name": "invest-04.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "146a0caeabfacc42ada979aca2d1af350f16f4626b7b031f504936c4fa480fe7",
+      "dispatch_state": "received",
+      "file_name": "invest-03.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "4df3dc526c0cb45c5eadaa90ae7de23917fba78d1d502c418bbb9e4390a9ea69",
+      "dispatch_state": "received",
+      "file_name": "invest-02.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    },
+    {
+      "content_hash": "466f222ebb05088b109b74e40dd7c1bdb7b1683e7fd1312c50b382607478f396",
+      "dispatch_state": "received",
+      "file_name": "invest-01.pdf",
+      "phase": "preview",
+      "rows_total": 6,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "30.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 6,
+        "period_end": "2025-12-31",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-12-31"
+      }
+    },
+    {
+      "content_hash": "c86f228e7082ad131b8952faa0238dc6b41415db2c0b1833bfb117d9ed54d8a9",
+      "dispatch_state": "received",
+      "file_name": "invest-00.pdf",
+      "phase": "preview",
+      "rows_total": 5,
+      "source": "pdf",
+      "statement": {
+        "account_type": "brokerage",
+        "currency": "USD",
+        "page_count": 1,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "processed_pages": 0,
+        "summary": {
+          "closing": "10.00",
+          "opening": "10.00"
+        }
+      },
+      "status": "extracted",
+      "summary": {
+        "currency": "USD",
+        "new_count": 5,
+        "period_end": "2025-09-30",
+        "period_start": "2025-01-01",
+        "state": "ready",
+        "statement_date": "2025-09-30"
+      }
+    }
+  ],
+  "loan": [
+    {
+      "content_hash": "2565502e20180aff0fa851885cb7e9849f4630b0302a0a32a01ebc06e01fcb63",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-11.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-11-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-11-16",
+        "period_start": "2031-10-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399460",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-11-16",
+        "period_start": "2031-10-17",
+        "state": "ready",
+        "statement_date": "2031-11-16"
+      }
+    },
+    {
+      "content_hash": "f865423fefb2a4aee9b892fa3f490232e82b140175384da04ea4d8350ff82c40",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-10.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-10-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-10-16",
+        "period_start": "2031-09-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399462",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-10-16",
+        "period_start": "2031-09-17",
+        "state": "ready",
+        "statement_date": "2031-10-16"
+      }
+    },
+    {
+      "content_hash": "6aa186bd36e0ee791fe09339374051611584a0093d789f8687b357f7a352dace",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-09.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-09-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-09-16",
+        "period_start": "2031-08-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399464",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-09-16",
+        "period_start": "2031-08-17",
+        "state": "ready",
+        "statement_date": "2031-09-16"
+      }
+    },
+    {
+      "content_hash": "9673c6e30bb33bf259d79a4f78ee7a754ce33ae50e380d0420188d135fabfbe6",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-08.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-08-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-08-16",
+        "period_start": "2031-07-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399466",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-08-16",
+        "period_start": "2031-07-17",
+        "state": "ready",
+        "statement_date": "2031-08-16"
+      }
+    },
+    {
+      "content_hash": "45af9608590cc68c8a0aba105d17eea2e0fa922337ca060e329d6df22de2c336",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-07.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-07-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-07-16",
+        "period_start": "2031-06-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399468",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-07-16",
+        "period_start": "2031-06-17",
+        "state": "ready",
+        "statement_date": "2031-07-16"
+      }
+    },
+    {
+      "content_hash": "45863de8e4424f6607ea72f3b6fee6f3ec77c55d7d4735c93efd5a21eb440df6",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-06.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-06-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-06-16",
+        "period_start": "2031-05-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399470",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-06-16",
+        "period_start": "2031-05-17",
+        "state": "ready",
+        "statement_date": "2031-06-16"
+      }
+    },
+    {
+      "content_hash": "fca5a204ce5307a15c5323023397a7367b268bb72afb9e26806e79d744e323dc",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-05.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-05-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-05-16",
+        "period_start": "2031-04-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399472",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-05-16",
+        "period_start": "2031-04-17",
+        "state": "ready",
+        "statement_date": "2031-05-16"
+      }
+    },
+    {
+      "content_hash": "24bf30b0e691ef0c97f44691c91c3876b7b012d4379ff0da4eb7b4a6d6fa7b40",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-04.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-04-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-04-16",
+        "period_start": "2031-03-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399474",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-04-16",
+        "period_start": "2031-03-17",
+        "state": "ready",
+        "statement_date": "2031-04-16"
+      }
+    },
+    {
+      "content_hash": "23764a135ab5c7570cf1812366b578d11b6e116a3463fba7f156b9ce460a61c6",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-03.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-03-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-03-16",
+        "period_start": "2031-02-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399476",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-03-16",
+        "period_start": "2031-02-17",
+        "state": "ready",
+        "statement_date": "2031-03-16"
+      }
+    },
+    {
+      "content_hash": "583f87e9e0f017093983ed8326d18b2ef649b775f44d6d64bf1b64a0571656e4",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-02.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-02-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-02-16",
+        "period_start": "2031-01-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399478",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-02-16",
+        "period_start": "2031-01-17",
+        "state": "ready",
+        "statement_date": "2031-02-16"
+      }
+    },
+    {
+      "content_hash": "6543b600132198897f19ed0449e1710a3b2d3241a8089066d293c0d08b966077",
+      "dispatch_state": "received",
+      "file_name": "loan-2031-01.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2031-01-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2031-01-16",
+        "period_start": "2030-12-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399480",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2031-01-16",
+        "period_start": "2030-12-17",
+        "state": "ready",
+        "statement_date": "2031-01-16"
+      }
+    },
+    {
+      "content_hash": "4bb2dc75ed538c32cb81ec1352ee51a3370910549f28f017e959666835ecc703",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-12.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-12-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-12-16",
+        "period_start": "2030-11-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399482",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-12-16",
+        "period_start": "2030-11-17",
+        "state": "ready",
+        "statement_date": "2030-12-16"
+      }
+    },
+    {
+      "content_hash": "c7f69209a83b4b465ab7685d7408b5c11e7e81667a36686e4fdf14f8b8853b25",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-11.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-11-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-11-16",
+        "period_start": "2030-10-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399484",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-11-16",
+        "period_start": "2030-10-17",
+        "state": "ready",
+        "statement_date": "2030-11-16"
+      }
+    },
+    {
+      "content_hash": "7c4edf1ac8f35a728b67c4f2fb8ab18a4eb6af8422b6b9d3dcbf81e12cc4a6eb",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-10.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-10-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-10-16",
+        "period_start": "2030-09-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399486",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-10-16",
+        "period_start": "2030-09-17",
+        "state": "ready",
+        "statement_date": "2030-10-16"
+      }
+    },
+    {
+      "content_hash": "1c52e998e88174352d85b29dba1068507f937c609fc5d3ab71d84faf3b331e6d",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-09.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-09-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-09-16",
+        "period_start": "2030-08-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399488",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-09-16",
+        "period_start": "2030-08-17",
+        "state": "ready",
+        "statement_date": "2030-09-16"
+      }
+    },
+    {
+      "content_hash": "14f4f73380c02863419c2098342d89d7f4be2bb895b2f21e90808aa4423ad08b",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-08.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-08-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-08-16",
+        "period_start": "2030-07-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399490",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-08-16",
+        "period_start": "2030-07-17",
+        "state": "ready",
+        "statement_date": "2030-08-16"
+      }
+    },
+    {
+      "content_hash": "e16b1b6f60c1d7e130f18182ef968d6524f78399ddd192f6b56ef096808f8174",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-07.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-07-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-07-16",
+        "period_start": "2030-06-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399492",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-07-16",
+        "period_start": "2030-06-17",
+        "state": "ready",
+        "statement_date": "2030-07-16"
+      }
+    },
+    {
+      "content_hash": "ff221a7d4ad2f2552ff51d9b3a5f2980e552f2eab4486f5779a63630f30e6407",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-06.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-06-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-06-16",
+        "period_start": "2030-05-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399494",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-06-16",
+        "period_start": "2030-05-17",
+        "state": "ready",
+        "statement_date": "2030-06-16"
+      }
+    },
+    {
+      "content_hash": "1ac4a28a5f14a67ae7aa5c3139627d8e1f9798c2108b5ee4bb21b9dfa50cf4f2",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-05.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-05-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-05-16",
+        "period_start": "2030-04-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399496",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-05-16",
+        "period_start": "2030-04-17",
+        "state": "ready",
+        "statement_date": "2030-05-16"
+      }
+    },
+    {
+      "content_hash": "8472d51bcb7a39872a76f9449e54155ac93965957f4e94ba12f045c18b07a7d2",
+      "dispatch_state": "received",
+      "file_name": "loan-2030-04.pdf",
+      "phase": "preview",
+      "rows_total": 1,
+      "source": "pdf",
+      "statement": {
+        "account_last4": "4821",
+        "account_type": "loan",
+        "closing_date": "2030-04-16",
+        "currency": "USD",
+        "institution": "Harborline Mortgage",
+        "page_count": 1,
+        "pages": [
+          {
+            "complete": true,
+            "kind": "transactions",
+            "page": 1,
+            "rows": 1
+          }
+        ],
+        "period_end": "2030-04-16",
+        "period_start": "2030-03-17",
+        "processed_pages": 1,
+        "summary": {}
+      },
+      "status": "extracted",
+      "summary": {
+        "closing_balance": "-399498",
+        "currency": "USD",
+        "new_count": 3,
+        "period_end": "2030-04-16",
+        "period_start": "2030-03-17",
+        "state": "ready",
+        "statement_date": "2030-04-16"
+      }
+    }
+  ]
+}

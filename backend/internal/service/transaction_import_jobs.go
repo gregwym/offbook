@@ -139,7 +139,13 @@ func (s *TransactionService) jobView(ctx context.Context, userID int64, job *mod
 			v.Summary = &ImportSummary{State: ImportStateNeedsLook, Reason: openColumnsReason(v.Columns)}
 			return v, nil
 		}
-		o, err := s.open(ctx, job, nil)
+		opener := s
+		if !includePreview {
+			cp := *s
+			cp.omitImportVersion, cp.summaryOnly = true, true
+			opener = &cp
+		}
+		o, err := opener.open(ctx, job, nil)
 		if err != nil {
 			return unavailable(err)
 		}
@@ -206,7 +212,7 @@ func (s *TransactionService) StartStatementExtraction(
 		// Same user/account/file in progress or awaiting preview resumes the
 		// existing job and never sends a second request, even if an older
 		// import of the same bytes also exists.
-		v, verr := s.jobView(ctx, userID, active, true)
+		v, verr := s.withReads().jobView(ctx, userID, active, true)
 		return v, false, verr
 	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return nil, false, err
@@ -237,7 +243,7 @@ func (s *TransactionService) StartStatementExtraction(
 	}
 	if err := s.jobRepo.Create(ctx, job); err != nil {
 		if active, findErr := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); findErr == nil && active != nil {
-			v, verr := s.jobView(ctx, userID, active, true)
+			v, verr := s.withReads().jobView(ctx, userID, active, true)
 			return v, false, verr
 		}
 		return nil, false, fmt.Errorf("create extraction job: %w", err)
@@ -303,15 +309,16 @@ func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	job, err := s.shownJob(ctx, userID, jobID)
+	svc := s.withReads()
+	job, err := svc.shownJob(ctx, userID, jobID)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.jobView(ctx, userID, job, true)
+	v, err := svc.jobView(ctx, userID, job, true)
 	if err != nil {
 		return nil, err
 	}
-	s.applyPendingCoverage(ctx, userID, job, v)
+	svc.applyPendingCoverage(ctx, userID, job, v)
 	return v, nil
 }
 
@@ -342,7 +349,9 @@ func (s *TransactionService) applyPendingCoverage(ctx context.Context, userID in
 func (s *TransactionService) shownJob(ctx context.Context, userID, jobID int64) (*model.IngestionJob, error) {
 	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
 	if err == nil && job.AccountID != nil {
-		_, err = s.accountRepo.GetByID(ctx, userID, *job.AccountID)
+		if _, err = s.shownAccount(ctx, userID, *job.AccountID); errors.Is(err, ErrAccountNotFound) {
+			err = repository.ErrNotFound
+		}
 	}
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil, ErrImportJobNotFound
@@ -359,17 +368,18 @@ func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, a
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	if _, err := s.shownAccount(ctx, userID, accountID); err != nil {
+	svc := s.withReads()
+	if _, err := svc.shownAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
-	jobs, err := s.jobRepo.ListActiveByAccount(ctx, userID, accountID)
+	jobs, err := svc.jobRepo.ListActiveByAccount(ctx, userID, accountID)
 	if err != nil {
 		return nil, err
 	}
 	periods := pendingStatementPeriods(jobs)
 	out := make([]ImportJobView, 0, len(jobs))
 	for i := range jobs {
-		v, err := s.jobView(ctx, userID, &jobs[i], false)
+		v, err := svc.jobView(ctx, userID, &jobs[i], false)
 		if err != nil {
 			return nil, err
 		}

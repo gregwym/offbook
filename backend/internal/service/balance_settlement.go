@@ -38,6 +38,10 @@ type balanceBook struct {
 	// exports are the imports of a transaction export. A statement of the same
 	// day is worth more.
 	exports map[int64]bool
+	// plainRows and beforeSum let a preview add up a ledger with only live,
+	// ordinary rows without walking it again for every waiting file.
+	plainRows bool
+	beforeSum decimal.Decimal
 }
 
 func statementClosing(o model.AccountBalanceObservation) bool {
@@ -61,11 +65,15 @@ func countedOn(t model.Transaction) string {
 }
 
 func readBalanceBook(ctx context.Context, db *gorm.DB, account *model.Account, asset int64) (*balanceBook, error) {
-	b := &balanceBook{account: account, asset: asset, listed: map[int64]map[int64]bool{}, exports: map[int64]bool{}}
-	var err error
-	if b.rows, err = repository.NewTransactionRepository(db).ListByAccountAndAsset(ctx, account.UserID, account.ID, asset); err != nil {
+	rows, err := repository.NewTransactionRepository(db).ListByAccountAndAsset(ctx, account.UserID, account.ID, asset)
+	if err != nil {
 		return nil, err
 	}
+	return readBalanceBookWithRows(ctx, db, account, asset, rows)
+}
+
+func readBalanceBookWithRows(ctx context.Context, db *gorm.DB, account *model.Account, asset int64, rows []model.Transaction) (*balanceBook, error) {
+	b := &balanceBook{account: account, asset: asset, listed: map[int64]map[int64]bool{}, exports: map[int64]bool{}, rows: slices.Clone(rows)}
 	scope := func() *gorm.DB {
 		return db.WithContext(ctx).Where("user_id = ? AND account_id = ?", account.UserID, account.ID)
 	}
@@ -101,6 +109,14 @@ func readBalanceBook(ctx context.Context, db *gorm.DB, account *model.Account, a
 	}
 	for _, id := range exports {
 		b.exports[id] = true
+	}
+	b.plainRows = true
+	for _, t := range b.rows {
+		if t.DeletedAt.Valid || (t.Kind == model.KindAdjustment && t.Source == "system") {
+			b.plainRows = false
+			break
+		}
+		b.beforeSum = b.beforeSum.Add(t.Amount)
 	}
 	return b, nil
 }
@@ -298,6 +314,7 @@ func (b *balanceBook) plan() *balancePlan {
 		amount decimal.Decimal
 	}
 	var entries []entry
+	entryDays := map[int64]string{}
 	first, _ := time.Parse(time.DateOnly, points[0].day)
 	start := first
 	if b.anchor != nil && b.anchor.Starts.Before(start) {
@@ -310,9 +327,12 @@ func (b *balanceBook) plan() *balancePlan {
 		}
 		if t.Kind == model.KindOpeningBalance {
 			entries = append(entries, entry{t.ID, "", t.Amount})
+			entryDays[t.ID] = ""
 			continue
 		}
-		entries = append(entries, entry{t.ID, countedOn(*t), t.Amount})
+		day := countedOn(*t)
+		entries = append(entries, entry{t.ID, day, t.Amount})
+		entryDays[t.ID] = day
 		if t.TransactionDate.Before(start) {
 			start = t.TransactionDate
 		}
@@ -328,9 +348,9 @@ func (b *balanceBook) plan() *balancePlan {
 	against := make([][2]int, len(points))
 	reach := map[int64]string{}
 	for job, listed := range b.listed {
-		for _, e := range entries {
-			if listed[e.id] {
-				reach[job] = max(reach[job], e.day)
+		for id := range listed {
+			if day, ok := entryDays[id]; ok {
+				reach[job] = max(reach[job], day)
 			}
 		}
 	}

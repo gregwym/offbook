@@ -54,14 +54,18 @@ func (s *TransactionService) open(ctx context.Context, job *model.IngestionJob, 
 	if err != nil {
 		return nil, err
 	}
-	reconcile(o.preview, o.ext)
+	if scoped.summaryOnly {
+		reconcileSummary(o.preview, o.ext)
+	} else {
+		reconcile(o.preview, o.ext)
+	}
 	o.preview.JobID = &job.ID
 	return o, nil
 }
 
 // PreviewCSV shows what importing a CSV would do, and what its lines say.
 func (s *TransactionService) PreviewCSV(ctx context.Context, userID, accountID int64, src *ingestion.CSVSource) (*ImportResult, *ingestion.Extraction, error) {
-	scoped := *s
+	scoped := *s.withReads()
 	scoped.documentHash = contentHash(src.Data)
 	o, err := scoped.openCSV(ctx, userID, accountID, src, nil)
 	if err != nil {
@@ -110,7 +114,8 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	job, err := s.shownJob(ctx, userID, jobID)
+	svc := s.withReads()
+	job, err := svc.shownJob(ctx, userID, jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +132,20 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	if !s.review.Preview && s.review.Version == "" {
 		return nil, ErrDifferenceChanged
 	}
-	o, err := s.open(ctx, job, choices)
-	if err != nil {
-		return nil, err
-	}
 	if s.review.Preview {
+		o, err := svc.open(ctx, job, choices)
+		if err != nil {
+			return nil, err
+		}
 		return o.preview, nil
+	}
+	// A save recomputes inside its transaction only. The staged extraction is
+	// read once here; the ledger is read inside the transaction, after the
+	// lock, so the save the owner confirmed is checked against what is there
+	// now.
+	var staged ingestion.Extraction
+	if err := json.Unmarshal(job.Extraction, &staged); err != nil {
+		return nil, fmt.Errorf("rehydrate staged extraction: %w", err)
 	}
 
 	// The claim, every ledger/position/observation write and the job's
@@ -145,7 +158,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	// instead of re-running the import and overwriting the audit row.
 	var res *ImportResult
 	claimed := false
-	err = o.svc.inTx(ctx, func(ts *TransactionService) error {
+	err = svc.inTx(ctx, func(ts *TransactionService) error {
 		if err := lockBook(ts.db, userID); err != nil {
 			return err
 		}
@@ -159,13 +172,27 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 		claimed = true
 		job.Status = "processing"
 
-		r, err := ts.importStatement(ctx, userID, *job.AccountID, o.ext, true, &jobID, choices)
+		scoped := *ts
+		if job.ContentHash != nil {
+			scoped.documentHash = *job.ContentHash
+		}
+		current := &scoped
+		ext := &staged
+		if staged.CSV != nil {
+			o, err := current.openCSV(ctx, userID, *job.AccountID, staged.CSV, choices)
+			if err != nil {
+				return err
+			}
+			current = o.svc
+			ext = o.ext
+		}
+		r, err := current.importStatement(ctx, userID, *job.AccountID, ext, true, &jobID, choices)
 		if err != nil {
 			return err
 		}
 		// Carry statement-total reconciliation onto the commit result and the
 		// audit row; importStatement alone doesn't compute it.
-		reconcile(r, o.ext)
+		reconcile(r, ext)
 
 		now := time.Now()
 		job.Status = "completed"
@@ -174,7 +201,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 		}
 		applyResultToJob(job, r)
 		job.CompletedAt = &now
-		if err := ts.jobRepo.Update(ctx, job); err != nil {
+		if err := current.jobRepo.Update(ctx, job); err != nil {
 			return fmt.Errorf("finalize import job: %w", err)
 		}
 		res = r
@@ -238,6 +265,25 @@ func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 	if !matched {
 		res.ReconcileDifference = totalsDifference(absSum, ext.DocTotals)
 	}
+}
+
+// reconcileSummary sets what a waiting-file summary and its Ready state read,
+// without working out row totals the list does not show.
+func reconcileSummary(res *ImportResult, ext *ingestion.Extraction) {
+	if res.prepared != nil {
+		ext = res.prepared
+	}
+	if ext.Statement == nil {
+		reconcile(res, ext)
+		return
+	}
+	res.TotalsProveRows = ingestion.RowsAddUp(ext)
+	res.Checks = ingestion.CheckAssets(ext)
+	unknown := slices.ContainsFunc(res.Checks, func(c ingestion.AssetCheck) bool { return c.State == ingestion.AssetUnchecked && c.Rows > 0 })
+	if checked, differences := ingestion.CheckTotals(ext); checked && (len(differences) > 0 || !unknown) {
+		res.Reconciled = new(len(differences) == 0)
+	}
+	reconcileLoan(res, ext)
 }
 
 // reconcileLoan keeps a payment whose principal was not printed from showing a

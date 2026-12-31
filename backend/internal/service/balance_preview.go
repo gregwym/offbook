@@ -34,15 +34,41 @@ type BalanceMove struct {
 // it yet, and left those that stop counting.
 func (b *balanceBook) change(added []model.Transaction, left map[int64]bool) *BalanceChange {
 	c := &BalanceChange{}
-	for _, t := range b.rows {
-		if !t.DeletedAt.Valid {
-			c.Before = c.Before.Add(t.Amount)
+	plain := b.plainRows && len(left) == 0
+	if b.plainRows {
+		c.Before = b.beforeSum
+	} else {
+		for _, t := range b.rows {
+			if !t.DeletedAt.Valid {
+				c.Before = c.Before.Add(t.Amount)
+			}
 		}
 	}
 	current := b.opening()
-	b.rows = append(slices.DeleteFunc(slices.Clone(b.rows), func(t model.Transaction) bool { return left[t.ID] }), added...)
+	if plain {
+		for i := range added {
+			if added[i].DeletedAt.Valid || (added[i].Kind == model.KindAdjustment && added[i].Source == "system") {
+				plain = false
+				break
+			}
+		}
+	}
+	if plain {
+		b.rows = append(slices.Clone(b.rows), added...)
+	} else {
+		b.rows = append(slices.DeleteFunc(slices.Clone(b.rows), func(t model.Transaction) bool { return left[t.ID] }), added...)
+	}
 	p := b.plan()
 	if p == nil {
+		if plain {
+			c.After = b.beforeSum
+			for i := range added {
+				if !added[i].DeletedAt.Valid {
+					c.After = c.After.Add(added[i].Amount)
+				}
+			}
+			return c
+		}
 		for _, t := range b.rows {
 			if !t.DeletedAt.Valid {
 				c.After = c.After.Add(t.Amount)
@@ -57,7 +83,6 @@ func (b *balanceBook) change(added []model.Transaction, left map[int64]bool) *Ba
 	if !opening.Before.Equal(opening.After) {
 		c.Opening = &opening
 	}
-	c.After = p.opening.amount
 	moves := map[string]*BalanceMove{}
 	move := func(day time.Time) *BalanceMove {
 		if moves[dayOf(day)] == nil {
@@ -65,23 +90,39 @@ func (b *balanceBook) change(added []model.Transaction, left map[int64]bool) *Ba
 		}
 		return moves[dayOf(day)]
 	}
-	derived := b.derived()
-	for i := range b.rows {
-		t := &b.rows[i]
-		switch {
-		case derived(*t):
-			if !t.DeletedAt.Valid {
-				m := move(t.TransactionDate)
-				m.Before = m.Before.Add(t.Amount)
-			}
-		case current == nil || t.ID != current.ID:
-			c.After = c.After.Add(t.Amount)
+	if plain {
+		c.After = p.opening.amount.Add(b.beforeSum)
+		if current != nil {
+			c.After = c.After.Sub(current.Amount)
 		}
-	}
-	for _, e := range p.adjustments {
-		m := move(e.day)
-		m.After = m.After.Add(e.amount)
-		c.After = c.After.Add(e.amount)
+		for i := range added {
+			c.After = c.After.Add(added[i].Amount)
+		}
+		for _, e := range p.adjustments {
+			m := move(e.day)
+			m.After = m.After.Add(e.amount)
+			c.After = c.After.Add(e.amount)
+		}
+	} else {
+		c.After = p.opening.amount
+		derived := b.derived()
+		for i := range b.rows {
+			t := &b.rows[i]
+			switch {
+			case derived(*t):
+				if !t.DeletedAt.Valid {
+					m := move(t.TransactionDate)
+					m.Before = m.Before.Add(t.Amount)
+				}
+			case current == nil || t.ID != current.ID:
+				c.After = c.After.Add(t.Amount)
+			}
+		}
+		for _, e := range p.adjustments {
+			m := move(e.day)
+			m.After = m.After.Add(e.amount)
+			c.After = c.After.Add(e.amount)
+		}
 	}
 	for _, m := range moves {
 		if !m.Before.Equal(m.After) {
@@ -94,6 +135,17 @@ func (b *balanceBook) change(added []model.Transaction, left map[int64]bool) *Ba
 }
 
 // withNote counts the noted balance in a preview, which writes no note.
+// changeSummary works out only what a list summary reads from a balance
+// preview: the printed differences.
+func (b *balanceBook) changeSummary(added []model.Transaction, left map[int64]bool) *BalanceChange {
+	b.rows = append(slices.DeleteFunc(slices.Clone(b.rows), func(t model.Transaction) bool { return left[t.ID] }), added...)
+	c := &BalanceChange{}
+	if p := b.plan(); p != nil {
+		c.Differences = b.statementDifferences(p)
+	}
+	return c
+}
+
 func (b *balanceBook) withNote() *balanceBook {
 	if b.anchor == nil {
 		anchor, report := b.note()
@@ -109,7 +161,7 @@ func (b *balanceBook) newReport() int64 { return math.MaxInt64 - 100000 + int64(
 
 // previewBalance settles the account as if this file were imported.
 func (s *TransactionService) previewBalance(ctx context.Context, a *model.Account, asset int64, ext *ingestion.Extraction, source string, lines []importLine, r *ImportResult) error {
-	b, err := readBalanceBook(ctx, s.db, a, asset)
+	b, err := s.readPreviewBalanceBook(ctx, a, asset)
 	if err != nil {
 		return err
 	}
@@ -166,6 +218,10 @@ func (s *TransactionService) previewBalance(ctx context.Context, a *model.Accoun
 		for _, e := range r.NotListed.Entries {
 			left[e.ID] = e.LeaveOut
 		}
+	}
+	if s.summaryOnly {
+		r.Balance = b.changeSummary(added, left)
+		return nil
 	}
 	r.Balance = b.change(added, left)
 	if r.ClosingBalance != nil {

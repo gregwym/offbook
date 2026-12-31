@@ -601,3 +601,73 @@ func TestImportHoldingsKeepTheirDay(t *testing.T) {
 		}
 	}
 }
+
+// A save reads its own writes inside the transaction: a ticker whose rows
+// create a fund asset and whose position names no kind must book that position
+// to the same fund, not create a second equity asset. A holding printed by
+// name only makes the save read the account's holdings before those writes.
+func TestImportStatement_SaveReadsItsOwnWrites(t *testing.T) {
+	svc, userID, accountID, g := newAtomicImportSvc(t)
+	ctx := context.Background()
+	if err := g.Model(&model.Account{}).Where("id = ?", accountID).Update("account_type", "investment").Error; err != nil {
+		t.Fatal(err)
+	}
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000_000)
+	heldSymbol, etfSymbol := "H"+suffix, "E"+suffix
+	display := "Example Holdings " + suffix
+	t.Cleanup(func() {
+		g.Unscoped().Where("account_id = ?", accountID).Delete(&model.SourceRecord{})
+		g.Unscoped().Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{})
+		g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{})
+		g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{})
+		g.Unscoped().Where("symbol IN ?", []string{heldSymbol, etfSymbol}).Delete(&model.Asset{})
+	})
+	held, err := repository.NewAssetRepository(g).EnsureBySymbolKind(ctx, heldSymbol, model.AssetKindEquity, display)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Create(&model.Position{UserID: userID, AccountID: accountID, AssetID: held.ID, Quantity: decimal.NewFromInt(1)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
+	row := ingestion.NewRow(1, "2026-05-15", "-1000.00", "Buy Example ETF", 1)
+	row = ingestion.WithActivity(row, "buy", etfSymbol, model.AssetKindFund, "10", "-1000.00", "Buy Example ETF")
+	ext := &ingestion.Extraction{
+		Source: "pdf",
+		Rows:   []ingestion.ParsedRow{row},
+		Positions: []ingestion.ParsedPosition{
+			{Line: 1, Symbol: "EXAMPLE-HOLDINGS", Name: "Example Holdings", Security: display, AssetKind: model.AssetKindEquity, Quantity: decimal.NewFromInt(1), AsOf: at, Confidence: 1},
+			{Line: 2, Symbol: etfSymbol, Name: "Example ETF", AssetKind: "", Quantity: decimal.NewFromInt(10), AsOf: at, Confidence: 1},
+		},
+	}
+	view := stagedStatement(t, svc, userID, accountID, ext)
+	if res := commitStatement(t, svc, userID, view); res.InsertedCount == 0 {
+		t.Fatalf("inserted = %d, want rows", res.InsertedCount)
+	}
+	var assets []model.Asset
+	if err := g.Where("symbol = ?", etfSymbol).Find(&assets).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(assets) != 1 || assets[0].Kind != model.AssetKindFund {
+		t.Fatalf("assets for %s = %+v, want one fund", etfSymbol, assets)
+	}
+	etfID := assets[0].ID
+	var flow model.Transaction
+	if err := g.Where("account_id = ? AND asset_id = ?", accountID, etfID).First(&flow).Error; err != nil {
+		t.Fatalf("flow on fund asset %d: %v", etfID, err)
+	}
+	var obs model.AccountBalanceObservation
+	if err := g.Where("account_id = ? AND report_kind = ?", accountID, "position").Last(&obs).Error; err != nil {
+		t.Fatalf("position observation: %v", err)
+	}
+	if obs.AssetID != etfID || !obs.ObservedQuantity.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("position observation = %+v, want asset %d quantity 10", obs, etfID)
+	}
+	var pos model.Position
+	if err := g.Where("account_id = ? AND asset_id = ?", accountID, etfID).First(&pos).Error; err != nil {
+		t.Fatalf("position on fund asset %d: %v", etfID, err)
+	}
+	if !pos.Quantity.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("position quantity = %s, want 10", pos.Quantity)
+	}
+}
