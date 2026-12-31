@@ -665,16 +665,8 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 			}) {
 				continue
 			}
-			var count int64
-			if err := s.db.WithContext(ctx).Model(&model.AccountBalanceObservation{}).
-				Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'statement' AND report_kind = ? AND (as_of AT TIME ZONE 'UTC')::date = ? AND observed_quantity = ?",
-					userID, account.ID, closing, r.kind, r.day.Format(time.DateOnly), r.qty).
-				Count(&count).Error; err != nil {
-				return fmt.Errorf("check printed statement balance: %w", err)
-			}
-			if count > 0 {
-				continue
-			}
+			// Each import keeps its own printed opening so undoing one leaves
+			// the same period's other statement as evidence.
 			if err := obs.Insert(ctx, &model.AccountBalanceObservation{UserID: userID, AccountID: account.ID, AssetID: closing, AsOf: r.day, Source: "statement", ReportKind: r.kind, ObservedQuantity: r.qty, ImportJobID: jobID}); err != nil {
 				return err
 			}

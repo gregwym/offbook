@@ -185,6 +185,11 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 				touched[id] = true
 			}
 		}
+		if settled {
+			if err := restoreOpening(ctx, ts.db, uid, aid, receipt.OpeningBefore); err != nil {
+				return err
+			}
+		}
 		standing := slices.DeleteFunc(slices.Clone(b.Receipts), func(r ImportReceipt) bool { return r.JobID == jobID })
 		if len(vestingRefs) > 0 {
 			keptVesting, err := standingStatementVesting(ctx, ts.db, uid, aid, jobID)

@@ -92,6 +92,32 @@ func TestStatementOpeningMatchesLedger(t *testing.T) {
 	}
 }
 
+// Entries before the first statement belong to its printed opening; the
+// account opening is what remains before them, with no adjustment or difference.
+func TestStatementOpeningPriorActivity(t *testing.T) {
+	b := newStatementBook(t)
+	b.add("jan.csv", mustExtract(t, "Date,Description,Amount\n2026-01-15,Pay,100.00\n"))
+	preview, _ := b.importPrinted("feb", printedBank("2026-02-01", "2026-02-28", "1000.00", "1000.00",
+		"2026-02-10 -30.00 Food", "2026-02-20 30.00 Refund"))
+	if d := preview.Balance.Differences; len(d) != 0 {
+		t.Errorf("preview differences = %+v, want none", d)
+	}
+	if got := b.openingRow().Amount; !got.Equal(decimal.RequireFromString("900")) {
+		t.Errorf("opening = %s, want printed opening less January 100 = 900", got)
+	}
+	if total := b.total(); !total.Equal(decimal.RequireFromString("1000")) {
+		t.Errorf("current balance = %s, want 1000", total)
+	}
+	if d := b.report().StatementDifferences; len(d) != 0 {
+		t.Errorf("reconciliation differences = %+v, want none", d)
+	}
+	var adjustments int64
+	b.ok(b.db.Model(&model.Transaction{}).Where("account_id = ? AND kind = ? AND deleted_at IS NULL", b.aid, model.KindAdjustment).Count(&adjustments).Error)
+	if adjustments != 0 {
+		t.Errorf("adjustments = %d, want none", adjustments)
+	}
+}
+
 // 2. A transaction the statement does not list is visible at the statement's
 // close; the opening is not raised to hide it.
 func TestStatementOpeningShowsDifference(t *testing.T) {
@@ -279,6 +305,9 @@ func TestStatementOpeningUndo(t *testing.T) {
 func TestStatementOpeningBeforePeriod(t *testing.T) {
 	b := newStatementBook(t)
 	b.add("ledger.csv", mustExtract(t, ledgerThroughMarch))
+	// A December closing is another balance basis; the January entry conflicts
+	// with it and shows at the opening day.
+	b.add("dec", statementFile{"", "200", "2025-12-31", nil}.extraction())
 	early, _ := time.Parse(time.DateOnly, "2026-01-15")
 	if _, err := b.svc.Create(t.Context(), b.uid, service.CreateTransactionInput{
 		AccountID: b.aid, Amount: decimal.NewFromInt(-5000), Description: new("Duplicate transfer"), TransactionDate: early,
@@ -370,5 +399,66 @@ func TestStatementOpeningOwnerConfirmed(t *testing.T) {
 		"2026-02-10 -30.00 Food", "2026-02-20 50.00 Pay"))
 	if got := b.openingRow().Amount; !got.Equal(decimal.RequireFromString("200")) {
 		t.Errorf("opening after printed statement = %s, want printed 200", got)
+	}
+}
+
+// Undoing a printed statement restores the opening the owner had confirmed.
+func TestStatementOpeningRestoresConfirmedOpening(t *testing.T) {
+	b := newStatementBook(t)
+	b.add("ledger.csv", mustExtract(t, ledgerThroughMarch))
+	opening := b.openingRow()
+	confirmed := decimal.RequireFromString("210")
+	if _, err := b.svc.Update(t.Context(), b.uid, opening.ID, service.UpdateTransactionInput{Amount: &confirmed}); err != nil {
+		t.Fatal(err)
+	}
+	extraDay, _ := time.Parse(time.DateOnly, "2026-02-15")
+	if _, err := b.svc.Create(t.Context(), b.uid, service.CreateTransactionInput{
+		AccountID: b.aid, Amount: decimal.NewFromInt(-10), Description: new("Later entry"), TransactionDate: extraDay,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := b.openingRow()
+	_, feb := b.importPrinted("feb", printedBank("2026-02-01", "2026-02-28", "200.00", "220.00",
+		"2026-02-10 -30.00 Food", "2026-02-20 50.00 Pay"))
+	if got := b.openingRow(); !got.Amount.Equal(decimal.RequireFromString("200")) {
+		t.Fatalf("opening after printed statement = %s, want 200", got.Amount)
+	}
+	_, err := b.svc.UndoImport(t.Context(), b.uid, *feb.JobID)
+	b.ok(err)
+	b.consistent()
+	after := b.openingRow()
+	if !after.Amount.Equal(confirmed) || after.AcknowledgedAt == nil || !after.TransactionDate.Equal(before.TransactionDate) {
+		t.Errorf("opening after undo = %+v, want owner-confirmed 210 on %s", after, before.TransactionDate.Format(time.DateOnly))
+	}
+	if got := b.total(); !got.Equal(decimal.RequireFromString("215")) {
+		t.Errorf("current balance after undo = %s, want 215", got)
+	}
+}
+
+// A second statement of the same period keeps its own printed opening when
+// the first one is undone.
+func TestStatementOpeningDuplicatePeriodUndo(t *testing.T) {
+	b := newStatementBook(t)
+	b.add("ledger.csv", mustExtract(t, ledgerThroughMarch))
+	_, first := b.importPrinted("feb-a", printedBank("2026-02-01", "2026-02-28", "200.00", "220.00",
+		"2026-02-10 -30.00 Food", "2026-02-20 50.00 Pay"))
+	_, second := b.importPrinted("feb-b", printedBank("2026-02-01", "2026-02-28", "200.00", "220.00",
+		"2026-02-10 -30.00 Food", "2026-02-20 50.00 Pay"))
+	_, err := b.svc.UndoImport(t.Context(), b.uid, *first.JobID)
+	b.ok(err)
+	b.consistent()
+	var opens []model.AccountBalanceObservation
+	b.ok(b.db.Where("account_id = ? AND source = 'statement' AND report_kind = 'opening'", b.aid).Find(&opens).Error)
+	if len(opens) != 1 || opens[0].ImportJobID == nil || *opens[0].ImportJobID != *second.JobID {
+		t.Errorf("remaining printed openings = %+v, want one from the second import", opens)
+	}
+	if got := b.openingRow().Amount; !got.Equal(decimal.RequireFromString("200")) {
+		t.Errorf("opening = %s, want 200", got)
+	}
+	if d := b.report().StatementDifferences; len(d) != 0 {
+		t.Errorf("reconciliation differences = %+v, want none", d)
+	}
+	if got := b.total(); !got.Equal(decimal.RequireFromString("215")) {
+		t.Errorf("current balance = %s, want 215", got)
 	}
 }

@@ -2,11 +2,14 @@ package service
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
@@ -30,6 +33,11 @@ type depositStatement struct {
 	Start, End       time.Time
 }
 
+func depositAccountType(accountType string) bool {
+	kind := strings.ToLower(strings.TrimSpace(accountType))
+	return !model.IsPortfolioAccountType(kind) && !model.IsLiabilityAccountType(kind)
+}
+
 func dayTime(t time.Time) time.Time {
 	y, m, d := t.UTC().Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
@@ -41,8 +49,7 @@ func printedDepositOpening(ext *ingestion.Extraction, accountType string) (depos
 	if ext == nil || ext.Statement == nil {
 		return depositStatement{}, false
 	}
-	kind := strings.ToLower(strings.TrimSpace(accountType))
-	if model.IsPortfolioAccountType(kind) || model.IsLiabilityAccountType(kind) {
+	if !depositAccountType(accountType) {
 		return depositStatement{}, false
 	}
 	start, err := time.Parse(time.DateOnly, strings.TrimSpace(ext.Statement.PeriodStart))
@@ -193,4 +200,73 @@ func (b *balanceBook) statementDifferences(p *balancePlan) []StatementDifference
 	}
 	sortStatementDifferences(out)
 	return out
+}
+
+// openingBeforeStatement keeps an owner-confirmed opening that a first printed
+// statement replaces, so undo can put it back.
+func openingBeforeStatement(b accountBook, asset int64) *OpeningSnapshot {
+	if hasStatementOpening(b.Reports, asset) {
+		return nil
+	}
+	for i := range b.Rows {
+		t := b.Rows[i]
+		if t.AssetID != asset || t.Kind != model.KindOpeningBalance || t.DeletedAt.Valid || !confirmedOpening(&t) {
+			continue
+		}
+		return &OpeningSnapshot{
+			ID: t.ID, AssetID: asset, Amount: t.Amount, Day: t.TransactionDate,
+			Source: t.Source, Description: t.Description, ImportJobID: t.ImportJobID,
+			AcknowledgedAt: t.AcknowledgedAt, AcknowledgedNote: t.AcknowledgedNote,
+			CausedByObservationID: t.CausedByObservationID,
+		}
+	}
+	return nil
+}
+
+// restoreOpening puts back an owner-confirmed opening after the last printed
+// statement that replaced it is undone.
+func restoreOpening(ctx context.Context, db *gorm.DB, uid, aid int64, snap *OpeningSnapshot) error {
+	if snap == nil {
+		return nil
+	}
+	var opening int64
+	if err := db.WithContext(ctx).Model(&model.AccountBalanceObservation{}).
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'statement' AND report_kind = 'opening'", uid, aid, snap.AssetID).
+		Count(&opening).Error; err != nil {
+		return err
+	}
+	if opening > 0 {
+		return nil
+	}
+	var row model.Transaction
+	err := db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind = ? AND deleted_at IS NULL", uid, aid, snap.AssetID, model.KindOpeningBalance).First(&row).Error
+	if err == nil {
+		if row.AcknowledgedAt != nil {
+			return nil
+		}
+		return db.WithContext(ctx).Model(&model.Transaction{}).Where("id = ? AND user_id = ?", row.ID, uid).
+			Updates(map[string]any{
+				"amount": snap.Amount, "transaction_date": snap.Day,
+				"acknowledged_at": snap.AcknowledgedAt, "acknowledged_note": snap.AcknowledgedNote,
+				"caused_by_observation_id": snap.CausedByObservationID,
+			}).Error
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	// Undoing the statement removed the opening row it had taken over.
+	description := snap.Description
+	if description == nil {
+		description = new("Opening balance")
+	}
+	source := snap.Source
+	if source == "" {
+		source = "system"
+	}
+	return db.WithContext(ctx).Create(&model.Transaction{
+		UserID: uid, AccountID: aid, AssetID: snap.AssetID, Kind: model.KindOpeningBalance,
+		Amount: snap.Amount, TransactionDate: snap.Day, Source: source, Description: description,
+		ImportJobID: snap.ImportJobID, AcknowledgedAt: snap.AcknowledgedAt, AcknowledgedNote: snap.AcknowledgedNote,
+		CausedByObservationID: snap.CausedByObservationID,
+	}).Error
 }

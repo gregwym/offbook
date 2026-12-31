@@ -415,16 +415,14 @@ func (b *balanceBook) plan() *balancePlan {
 	o := b.opening()
 	switch {
 	case points[0].opening:
-		// A printed opening is fixed. Entries before it and any disagreement
-		// stay visible as an adjustment instead of raising the opening.
-		openingDay, _ := time.Parse(time.DateOnly, points[0].day)
-		out.opening = balanceEntry{report: points[0].report, day: openingDay, amount: points[0].quantity}
-		out.pinnedOpening = true
-		firstGap = chosen[0].Sub(points[0].quantity)
-		if !firstGap.IsZero() {
-			out.opening.report = 0
+		// A printed opening fixes the balance before its period. The account
+		// opening is what that leaves after the entries before it.
+		out.opening = balanceEntry{report: points[0].report, day: start, amount: chosen[0]}
+		if b.anchor != nil {
+			out.opening.report = b.anchor.ObservationID
 		}
-	case confirmedOpening(o):
+		out.pinnedOpening = true
+	case confirmedOpening(o) && depositAccountType(b.account.AccountType):
 		out.opening = balanceEntry{day: o.TransactionDate, amount: o.Amount}
 		if o.CausedByObservationID != nil {
 			out.opening.report = *o.CausedByObservationID
@@ -562,7 +560,7 @@ func (b *balanceBook) write(ctx context.Context, db *gorm.DB, p *balancePlan) er
 				cause = p.opening.report
 			}
 			err = db.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", o.ID, o.UserID).
-				Update("caused_by_observation_id", cause).Error
+				Updates(map[string]any{"caused_by_observation_id": cause, "acknowledged_at": nil, "acknowledged_note": nil}).Error
 		}
 	}
 	if err != nil {
