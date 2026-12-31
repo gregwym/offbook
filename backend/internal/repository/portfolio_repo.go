@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
@@ -31,14 +32,41 @@ type PortfolioEntry struct {
 	HasTotalCost bool
 }
 
+// AccountAssets names holdings by account and asset, for a read that needs only
+// their ledger rows.
+type AccountAssets struct{ accounts, assets []int64 }
+
+func (h *AccountAssets) Add(accountID, assetID int64) {
+	h.accounts, h.assets = append(h.accounts, accountID), append(h.assets, assetID)
+}
+
+// where limits rows to these holdings. account must be a plain column, so its
+// index can serve the read.
+func (h AccountAssets) where(account, asset string) (string, []any) {
+	return account + ` = ANY(?::bigint[]) AND (` + account + `, ` + asset + `) IN (SELECT * FROM unnest(?::bigint[], ?::bigint[]))`,
+		[]any{pq.Array(h.accounts), pq.Array(h.accounts), pq.Array(h.assets)}
+}
+
 // PortfolioEntries lists every ledger row of the accounts up to a day, oldest
 // first.
 func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts AccountSet, through time.Time) ([]PortfolioEntry, error) {
+	return r.portfolioEntries(ctx, accounts, through, "TRUE", nil)
+}
+
+// PortfolioEntriesOf is PortfolioEntries for some holdings of the accounts.
+func (r *DashboardRepository) PortfolioEntriesOf(ctx context.Context, accounts AccountSet, holdings AccountAssets, through time.Time) ([]PortfolioEntry, error) {
+	only, args := holdings.where("t.account_id", "COALESCE(m.chosen_asset_id, t.asset_id)")
+	return r.portfolioEntries(ctx, accounts, through, only, args)
+}
+
+func (r *DashboardRepository) portfolioEntries(ctx context.Context, accounts AccountSet, through time.Time, only string, onlyArgs []any) ([]PortfolioEntry, error) {
 	join, err := ledgerDays(ctx, r.db, accounts)
 	if err != nil {
 		return nil, err
 	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
+	args := append([]any{model.KindOpeningBalance, value}, onlyArgs...)
+	args = append(args, through.Format(time.DateOnly))
 	var rows []PortfolioEntry
 	err = r.db.WithContext(ctx).Raw(`
 		SELECT * FROM (
@@ -55,10 +83,10 @@ func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts Acc
 			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 			LEFT JOIN categories c ON c.id = t.category_id
 			LEFT JOIN categories parent ON parent.id = c.parent_id
-			WHERE t.deleted_at IS NULL AND `+condition+`
+			WHERE t.deleted_at IS NULL AND `+condition+` AND `+only+`
 		) entries WHERE day <= ?::date AND amount <> 0
 		ORDER BY day, id
-	`, model.KindOpeningBalance, value, through.Format(time.DateOnly)).Scan(&rows).Error
+	`, args...).Scan(&rows).Error
 	for i := range rows {
 		rows[i].Day = rows[i].Day.UTC()
 	}

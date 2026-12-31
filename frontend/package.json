@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "0.96.9",
+  "version": "0.96.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
