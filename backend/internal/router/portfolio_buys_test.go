@@ -75,7 +75,9 @@ func TestPortfolioUnpairedBuyThroughHTTPAndRecategorization(t *testing.T) {
 		db.Unscoped().Delete(stock)
 	})
 
-	from, to := day.Format(time.DateOnly), day.AddDate(0, 0, 2).Format(time.DateOnly)
+	// The days include today: a report that ends yesterday stops showing the
+	// cost of what is held now at noon UTC.
+	from, to := day.Format(time.DateOnly), day.AddDate(0, 0, 3).Format(time.DateOnly)
 	query := fmt.Sprintf("from=%s&to=%s", from, to)
 	var summary struct {
 		NetWorth string `json:"net_worth"`
