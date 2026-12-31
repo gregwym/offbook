@@ -63,8 +63,8 @@ func TestLoanAnswers_PrintedTermsAndPayments(t *testing.T) {
 			payments: []pay{{"2030-09-01", "5616.69", "0.00", "4406.25", "1210.44", "", "0.00"}, {"2030-09-09", "2500.00", "2500.00", "0.00", "0.00", "", "0.00"}, {"2030-09-15", "150.00", "0.00", "0.00", "0.00", "", "150.00"}}},
 		{name: "f", rate: "7.250", pi: "2120.15", escrow: "410.00", effective: "2032-07-01", matures: "2057-05-01", opened: "2027-05-15", original: "380000.00",
 			payments: []pay{{"2032-06-05", "2530.15", "1163.12", "1367.03", "0.00", "0.00", ""}, {"2032-06-20", "2530.15", "1000.00", "1120.15", "410.00", "0.00", ""}}},
-		// g prints PMI on its own line; the model adds it to escrow for both
-		// the terms and the payment, leaving principal and P&I untouched.
+		// g is an older answer where the model had already joined printed PMI
+		// into escrow for both the terms and the payment; it still reads the same.
 		{name: "g", rate: "6.000", pi: "2500.00", escrow: "500.00", effective: "2032-09-01", matures: "2057-08-01",
 			payments: []pay{{"2032-08-15", "3000.00", "1000.00", "1500.00", "500.00", "", ""}}},
 	}
@@ -136,12 +136,39 @@ func TestLoanAnswers_PrintedTermsAndPayments(t *testing.T) {
 func TestStatementPrompt_PMIJoinsEscrow(t *testing.T) {
 	for _, want := range []string{
 		"Mortgage insurance (PMI) printed on its own line belongs in escrow for both the loan terms and each payment",
-		"it never reduces principal and is not part of principal_and_interest",
-		"escrow (including mortgage insurance (PMI) when printed on its own line)",
+		"it never reduces principal and is not part of principal_and_interest, and never add it to escrow yourself",
+		"escrow (without any mortgage insurance (PMI) printed on its own line)",
+		"pmi (mortgage insurance (PMI) printed on its own line, copied as printed; leave blank when not printed on its own line)",
+		"pmi: mortgage insurance (PMI) printed on its own line for that payment, copied as printed; leave it blank when not printed on its own line",
 	} {
 		if !strings.Contains(statementSystemPrompt, want) {
 			t.Errorf("statement prompt is missing %q", want)
 		}
+	}
+	for _, gone := range []string{
+		"escrow (including mortgage insurance (PMI) when printed on its own line)",
+		"including mortgage insurance (PMI) when printed on its own line",
+	} {
+		if strings.Contains(statementSystemPrompt, gone) {
+			t.Errorf("statement prompt still asks the model to combine PMI: %q", gone)
+		}
+	}
+}
+
+// Acceptance 1/4: next payment principal and interest are copied apart and
+// summed in code; the model is never asked to add them.
+func TestStatementPrompt_NextPaymentPartsCopiedNotAdded(t *testing.T) {
+	for _, want := range []string{
+		"principal_and_interest: the printed combined regular principal and interest part of the next monthly payment, without escrow, fees or past due amounts; copy it when printed and leave it blank when principal and interest are printed only apart.",
+		"next_principal and next_interest: the printed separate principal and interest parts of that next monthly payment; copy each when printed apart and leave it blank when the statement prints only their combined figure. Never add them yourself.",
+		"next_payment_total: the printed regular monthly payment total for the next payment",
+	} {
+		if !strings.Contains(statementSystemPrompt, want) {
+			t.Errorf("statement prompt is missing %q", want)
+		}
+	}
+	if strings.Contains(statementSystemPrompt, "add the two when they are printed apart") {
+		t.Error("statement prompt still asks the model to add principal and interest")
 	}
 }
 
@@ -241,5 +268,187 @@ func TestLoanAnswers_CreditCountDoesNotFlagLoan(t *testing.T) {
 		if issue.Code == "unbalanced" || strings.Contains(strings.ToLower(issue.Message), "counts") {
 			t.Fatalf("unexpected loan count/balance notice: %+v", issue)
 		}
+	}
+}
+
+func parseLoanExtraction(t *testing.T, raw, source, method string) *ingestion.Extraction {
+	t.Helper()
+	var parsed documentExtraction
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	ext, err := buildExtraction(&parsed, source, ingestion.Document{}, method)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ext
+}
+
+func loanOnlyJSON(loan string) string {
+	return `{"statement":{"account_type":"loan","currency":"USD","page_count":1,"period_start":"2031-05-17","period_end":"2031-06-16","closing_date":"2031-06-16"},
+		"pages":[{"page":1,"kind":"transactions","rows_count":0,"complete":true}],
+		"rows":[],"summary":{},"closing_balance":"-399250.00","statement_date":"2031-06-16",
+		"loan":` + loan + `}`
+}
+
+// Acceptance 1: printed next principal and interest are copied apart by the
+// model and added in decimal code.
+func TestLoanAnswers_NextPaymentPartsAddedInCode(t *testing.T) {
+	ext := parseLoanExtraction(t, loanOnlyJSON(`{"principal_and_interest":"","next_principal":"1,234.56","next_interest":"2,345.67","escrow":"400.00","pmi":"100.00","effective_on":"2031-06-01",
+		"payments":[{"date":"2031-06-01","total":"3000.00","principal":"1000.00","interest":"1500.00","escrow":"400.00","pmi":"100.00"}]}`), "pdf", "page_images")
+	if ext.Loan == nil {
+		t.Fatal("no loan")
+	}
+	check := func(name string, got *decimal.Decimal, want string) {
+		t.Helper()
+		if want == "" {
+			if got != nil {
+				t.Errorf("%s = %s, want empty", name, got)
+			}
+			return
+		}
+		if got == nil || !got.Equal(decimal.RequireFromString(want)) {
+			t.Errorf("%s = %v, want %s", name, got, want)
+		}
+	}
+	check("principal_and_interest", ext.Loan.PrincipalAndInterest, "3580.23")
+	check("escrow (with printed PMI)", ext.Loan.Escrow, "500.00")
+	if len(ext.Loan.Payments) != 1 {
+		t.Fatalf("payments = %+v, want one", ext.Loan.Payments)
+	}
+	check("payment escrow (with printed PMI)", ext.Loan.Payments[0].Escrow, "500.00")
+}
+
+// Acceptance 2: a printed combined figure wins; when both forms are printed
+// the combined one is used. Only one printed part leaves the sum empty.
+func TestLoanAnswers_NextPaymentCombinedAndIncomplete(t *testing.T) {
+	check := func(t *testing.T, loan string, want string) {
+		t.Helper()
+		ext := parseLoanExtraction(t, loanOnlyJSON(loan), "pdf", "page_images")
+		if ext.Loan == nil {
+			t.Fatal("no loan")
+		}
+		if want == "" {
+			if ext.Loan.PrincipalAndInterest != nil {
+				t.Fatalf("principal_and_interest = %v, want empty", ext.Loan.PrincipalAndInterest)
+			}
+			return
+		}
+		if ext.Loan.PrincipalAndInterest == nil || !ext.Loan.PrincipalAndInterest.Equal(decimal.RequireFromString(want)) {
+			t.Fatalf("principal_and_interest = %v, want %s", ext.Loan.PrincipalAndInterest, want)
+		}
+	}
+	t.Run("combined only", func(t *testing.T) {
+		check(t, `{"principal_and_interest":"2,500.00"}`, "2500.00")
+	})
+	t.Run("both uses printed combined", func(t *testing.T) {
+		check(t, `{"principal_and_interest":"2,499.00","next_principal":"1,234.56","next_interest":"2,345.67"}`, "2499.00")
+	})
+	t.Run("only principal", func(t *testing.T) {
+		check(t, `{"next_principal":"1,234.56"}`, "")
+	})
+	t.Run("only interest", func(t *testing.T) {
+		check(t, `{"next_interest":"2,345.67"}`, "")
+	})
+}
+
+// Overlay 2: PDF and photo share one extraction path, so the sum is the same
+// for a photo as for a PDF.
+func TestLoanAnswers_NextPaymentPartsForPhotoAndPDF(t *testing.T) {
+	loan := `{"next_principal":"1,234.56","next_interest":"2,345.67"}`
+	for _, c := range []struct{ source, method string }{{"pdf", "page_images"}, {"pdf", "native_pdf"}, {"photo", "photo"}} {
+		t.Run(c.source+"_"+c.method, func(t *testing.T) {
+			ext := parseLoanExtraction(t, loanOnlyJSON(loan), c.source, c.method)
+			if ext.Loan == nil || ext.Loan.PrincipalAndInterest == nil ||
+				!ext.Loan.PrincipalAndInterest.Equal(decimal.RequireFromString("3580.23")) {
+				t.Fatalf("principal_and_interest = %+v, want 3580.23", ext.Loan)
+			}
+		})
+	}
+}
+
+// Existing model outputs keep their printed escrow when no separate PMI field
+// is present, and the format exposes the new copied fields.
+func TestLoanAnswers_OldEscrowAndNewFormatFields(t *testing.T) {
+	ext := loadLoanAnswer(t, "g")
+	if ext.Loan == nil || ext.Loan.Escrow == nil || !ext.Loan.Escrow.Equal(decimal.RequireFromString("500.00")) {
+		t.Fatalf("old escrow = %+v, want 500.00", ext.Loan)
+	}
+	loanProps := statementFormat()["properties"].(map[string]any)["loan"].(map[string]any)["properties"].(map[string]any)
+	for _, field := range []string{"next_principal", "next_interest", "pmi", "next_payment_total"} {
+		if _, ok := loanProps[field]; !ok {
+			t.Errorf("statementFormat loan lacks %q", field)
+		}
+	}
+	payProps := loanProps["payments"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	if _, ok := payProps["pmi"]; !ok {
+		t.Errorf("statementFormat loan.payments lacks pmi")
+	}
+}
+
+// Supplement 16:53 acceptance 5: a fixed model answer whose next interest is
+// copied 10.00 wrong is caught against the printed regular monthly payment.
+func TestLoanAnswers_NextPaymentTotalMismatchFlagged(t *testing.T) {
+	ext := parseLoanExtraction(t, loanOnlyJSON(`{"principal_and_interest":"","next_principal":"1,234.56","next_interest":"2,335.67","escrow":"600.00","next_payment_total":"4,180.23","effective_on":"2031-06-01"}`), "pdf", "page_images")
+	if ext.Loan == nil || ext.Loan.PrincipalAndInterest == nil || ext.Loan.NextPaymentTotal == nil {
+		t.Fatalf("loan = %+v, want summed principal_and_interest and printed next_payment_total", ext.Loan)
+	}
+	if !ext.Loan.PrincipalAndInterest.Equal(decimal.RequireFromString("3570.23")) {
+		t.Fatalf("principal_and_interest = %s, want 3570.23", ext.Loan.PrincipalAndInterest)
+	}
+	_, notices := ingestion.CheckTotals(ext)
+	if len(notices) != 1 {
+		t.Fatalf("notices = %+v, want one regular monthly payment mismatch", notices)
+	}
+	for _, want := range []string{"regular monthly payment", "4180.23", "4170.23", "10.00"} {
+		if !strings.Contains(notices[0].Message, want) {
+			t.Errorf("notice = %q, want %q", notices[0].Message, want)
+		}
+	}
+}
+
+// Supplement 16:53 acceptance 6/7: the check compares only a printed regular
+// monthly total and skips when the total or a part is missing (late fees,
+// old previews, incomplete terms).
+func TestLoanAnswers_NextPaymentTotalSkippedWhenNotComparable(t *testing.T) {
+	cases := []struct {
+		name string
+		loan string
+	}{
+		{"late fee total not copied", `{"next_principal":"1,234.56","next_interest":"2,345.67","escrow":"600.00","next_payment_total":""}`},
+		{"old preview without total", `{"principal_and_interest":"2,500.00","escrow":"600.00"}`},
+		{"missing escrow", `{"principal_and_interest":"2,500.00","next_payment_total":"3,100.00"}`},
+		{"missing next interest", `{"next_principal":"1,234.56","escrow":"600.00","next_payment_total":"3,100.00"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ext := parseLoanExtraction(t, loanOnlyJSON(tc.loan), "pdf", "page_images")
+			if _, notices := ingestion.CheckTotals(ext); len(notices) != 0 {
+				t.Fatalf("notices = %+v, want none", notices)
+			}
+		})
+	}
+}
+
+func TestLoanAnswers_NextPaymentTotalCombinedAndMatching(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		loan string
+		bad  bool
+	}{
+		{"combined matches", `{"principal_and_interest":"2,500.00","escrow":"600.00","next_payment_total":"3,100.00"}`, false},
+		{"combined differs", `{"principal_and_interest":"2,500.00","escrow":"600.00","next_payment_total":"3,110.00"}`, true},
+		{"separate matches", `{"next_principal":"1,234.56","next_interest":"2,345.67","escrow":"600.00","next_payment_total":"4,180.23"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ext := parseLoanExtraction(t, loanOnlyJSON(c.loan), "pdf", "page_images")
+			_, notices := ingestion.CheckTotals(ext)
+			if c.bad && (len(notices) != 1 || !strings.Contains(notices[0].Message, "10.00")) {
+				t.Fatalf("notices = %+v, want one 10.00 mismatch", notices)
+			}
+			if !c.bad && len(notices) != 0 {
+				t.Fatalf("notices = %+v, want none", notices)
+			}
+		})
 	}
 }
