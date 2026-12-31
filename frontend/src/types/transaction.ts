@@ -387,7 +387,7 @@ export type ImportResult = {
   reconciled?: boolean | null
   // True only when the statement's own printed figures prove every row was
   // read (ingestion.RowsAddUp, or a loan's printed principal paid). Hints such
-  // as source_unverified are hidden only then.
+  // as source_unverified and source_mismatch are hidden only then.
   totals_prove_rows?: boolean
   row_sum?: string
   doc_totals?: string[]
@@ -534,6 +534,9 @@ export type StatementDifference = {
   difference: string
   missing_from?: string
   missing_to?: string
+  // The missing days are covered by other waiting statements; saving them
+  // first will check this balance again.
+  deferred?: boolean
 }
 export type BalanceChange = {
   before: string

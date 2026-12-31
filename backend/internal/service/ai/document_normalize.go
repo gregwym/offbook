@@ -618,6 +618,10 @@ type lineAmount struct {
 	value    decimal.Decimal
 	sign     int // -1 negative, +1 positive, 0 unsigned
 	explicit bool
+	// money marks a token printed as an amount: it has a decimal part, a
+	// currency symbol, a thousands separator, a sign or parentheses. Plain
+	// integers are usually reference or page numbers.
+	money bool
 }
 
 func maskDates(line string) string {
@@ -670,14 +674,23 @@ func extractLineAmounts(masked string) []lineAmount {
 		} else if pos {
 			sign = 1
 		}
-		out = append(out, lineAmount{value: value, sign: sign, explicit: explicit})
+		money := strings.ContainsAny(raw, ".$€£,()") || strings.HasPrefix(raw, "+") || strings.HasPrefix(raw, "-")
+		out = append(out, lineAmount{value: value, sign: sign, explicit: explicit, money: money})
 	}
 	return out
 }
 
-func lineContainsRowDate(line string, rowDate time.Time) (hasDate bool, matches bool) {
+type printedDate struct {
+	year, month, day int
+}
+
+func (d printedDate) matches(t time.Time) bool {
+	return int(t.Month()) == d.month && t.Day() == d.day && (d.year == 0 || t.Year() == d.year)
+}
+
+func linePrintedDates(line string) []printedDate {
+	var out []printedDate
 	for _, m := range dateTokenRE.FindAllStringSubmatch(line, -1) {
-		hasDate = true
 		var year, month, day int
 		var err error
 		if m[1] != "" {
@@ -697,22 +710,46 @@ func lineContainsRowDate(line string, rowDate time.Time) (hasDate bool, matches 
 				}
 			}
 		}
-		if int(rowDate.Month()) == month && rowDate.Day() == day && (year == 0 || rowDate.Year() == year) {
-			matches = true
-		}
+		out = append(out, printedDate{year: year, month: month, day: day})
 	}
-	return hasDate, matches
+	return out
 }
 
-func lineLooksTransactional(line string) bool {
-	if _, ok := lineContainsRowDate(line, time.Time{}); ok {
-		return false
+// sourceLine is one printed line and what it says on its own. An undated line
+// that prints its own amount is a transaction on the most recent printed date
+// above it; a line with no amount only continues the description above.
+type sourceLine struct {
+	text         string
+	masked       string
+	amounts      []lineAmount
+	printedDates []printedDate
+	dates        []printedDate // printed on this line, or else inherited from above
+	ownAmount    bool
+}
+
+func analyzeSourceLines(lines []string) []sourceLine {
+	out := make([]sourceLine, len(lines))
+	var last []printedDate
+	for i, raw := range lines {
+		text := strings.TrimSpace(raw)
+		masked := maskDates(text)
+		tokens := extractLineAmounts(masked)
+		printed := linePrintedDates(text)
+		if len(printed) > 0 {
+			last = printed
+		}
+		info := sourceLine{text: text, masked: masked, amounts: tokens, printedDates: printed, dates: last}
+		if len(printed) > 0 && len(tokens) > 0 {
+			info.ownAmount = true
+		}
+		for _, tok := range tokens {
+			if tok.money {
+				info.ownAmount = true
+			}
+		}
+		out[i] = info
 	}
-	masked := maskDates(line)
-	if strings.TrimSpace(masked) == strings.TrimSpace(line) {
-		return false
-	}
-	return len(extractLineAmounts(masked)) > 0
+	return out
 }
 
 func descriptionTokens(description string, memo []string) []string {
@@ -774,57 +811,52 @@ func amountAgainstRow(token lineAmount, amounts []decimal.Decimal) (strong, weak
 	return strong, weak, opposite
 }
 
+type candidate struct {
+	index   int
+	end     int
+	score   int
+	weak    bool
+	context string
+}
+
 func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lines []string, occupied []bool, accountType string, notes *rowNotes) {
-	type candidate struct {
-		index   int
-		end     int
-		score   int
-		weak    bool
-		context string
+	infoLines := analyzeSourceLines(lines)
+	pageHasAnyDate := false
+	for _, info := range infoLines {
+		if len(info.printedDates) > 0 {
+			pageHasAnyDate = true
+			break
+		}
+	}
+	rowDays := []time.Time{r.Date}
+	if !r.PostedDate.IsZero() {
+		rowDays = append(rowDays, r.PostedDate)
 	}
 	desc := descriptionTokens(r.Description, r.MemoLines)
-	pageHasAnyDate := false
-	anyAmountFound := false
-	anyOpposite := false
-	var candidates []candidate
-	for i, line := range lines {
-		if occupied[i] || strings.TrimSpace(line) == "" {
-			continue
-		}
-		hasDate, dateMatches := lineContainsRowDate(line, r.Date)
-		if hasDate {
-			pageHasAnyDate = true
-		}
-		masked := maskDates(line)
-		tokens := extractLineAmounts(masked)
-		strong, weak, opposite := false, false, false
-		for _, tok := range tokens {
+	amountMatch := func(info sourceLine) (strong, weak, opposite, found bool) {
+		for _, tok := range info.amounts {
 			s, w, o := amountAgainstRow(tok, amounts)
 			strong = strong || s
 			weak = weak || w
 			opposite = opposite || o
 		}
-		if strings.TrimSpace(masked) != "" && (strong || weak || opposite) {
-			anyAmountFound = true
-		}
-		if opposite {
-			anyOpposite = true
-		}
-		if !dateMatches || (!strong && !weak) {
-			continue
-		}
+		found = strings.TrimSpace(info.masked) != "" && (strong || weak || opposite)
+		return
+	}
+	candidateAt := func(index int, weak bool) candidate {
 		// Description may continue on following non-transactional lines until
-		// the next date+amount line.
-		ctxParts := []string{line}
-		end := i
-		for j := i + 1; j < len(lines); j++ {
-			if occupied[j] || strings.TrimSpace(lines[j]) == "" {
+		// the next line that carries its own date or amount.
+		ctxParts := []string{infoLines[index].text}
+		end := index
+		for j := index + 1; j < len(infoLines); j++ {
+			info := infoLines[j]
+			if occupied[j] || strings.TrimSpace(info.text) == "" {
 				break
 			}
-			if lineLooksTransactional(lines[j]) {
+			if info.ownAmount || len(info.printedDates) > 0 {
 				break
 			}
-			ctxParts = append(ctxParts, lines[j])
+			ctxParts = append(ctxParts, info.text)
 			end = j
 		}
 		ctx := strings.ToLower(strings.Join(ctxParts, " "))
@@ -845,29 +877,85 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, amounts []decimal.Decimal, lin
 		} else {
 			score = 1
 		}
-		candidates = append(candidates, candidate{index: i, end: end, score: score, weak: weak && !strong, context: ctx})
+		return candidate{index: index, end: end, score: score, weak: weak, context: ctx}
+	}
+	anyAmountFound := false
+	anyOpposite := false
+	var candidates []candidate
+	var otherLines []int
+	for i, info := range infoLines {
+		if occupied[i] || strings.TrimSpace(info.text) == "" {
+			continue
+		}
+		strong, weak, opposite, found := amountMatch(info)
+		if found {
+			anyAmountFound = true
+		}
+		if opposite {
+			anyOpposite = true
+		}
+		if !strong && !weak {
+			continue
+		}
+		dateMatches := false
+		for _, d := range info.dates {
+			for _, day := range rowDays {
+				if d.matches(day) {
+					dateMatches = true
+				}
+			}
+		}
+		if dateMatches {
+			candidates = append(candidates, candidateAt(i, weak && !strong))
+		} else if info.ownAmount && len(info.dates) > 0 {
+			otherLines = append(otherLines, i)
+		}
+	}
+	if len(candidates) == 0 && pageHasAnyDate && len(otherLines) > 0 {
+		// The row's amount may sit on a line whose date is another day. When
+		// the amount and description single out that line, say that its date
+		// needs a look; when they do not, do not guess.
+		var found []candidate
+		for _, i := range otherLines {
+			strong, weak, _, _ := amountMatch(infoLines[i])
+			c := candidateAt(i, weak && !strong)
+			if c.score > 0 {
+				found = append(found, c)
+			}
+		}
+		bestIndex, bestScore, tied := -1, 0, false
+		for i, c := range found {
+			switch {
+			case c.score > bestScore:
+				bestIndex, bestScore, tied = i, c.score, false
+			case c.score == bestScore:
+				tied = true
+			}
+		}
+		if bestIndex >= 0 && !tied {
+			best := found[bestIndex]
+			occupied[best.index] = true
+			for j := best.index + 1; j <= best.end && j < len(occupied); j++ {
+				occupied[j] = true
+			}
+			notes.add(r, "source_date_mismatch", "the printed date is neither the transaction date nor the posting date")
+			return
+		}
 	}
 	if len(candidates) == 0 {
 		// No single line holds both the row's date and amount. If the page has
 		// no parseable numeric dates at all, fall back to amount+description
 		// matching and keep the row explicitly unverified.
 		if !pageHasAnyDate {
-			for i, line := range lines {
-				if occupied[i] || strings.TrimSpace(line) == "" {
+			for i, info := range infoLines {
+				if occupied[i] || strings.TrimSpace(info.text) == "" {
 					continue
 				}
-				masked := maskDates(line)
-				strong, weak, opposite := false, false, false
-				for _, tok := range extractLineAmounts(masked) {
-					s, w, o := amountAgainstRow(tok, amounts)
-					strong = strong || s
-					weak = weak || w
-					opposite = opposite || o
-				}
+				strong, weak, _, _ := amountMatch(info)
 				if !strong && !weak {
 					continue
 				}
-				ctx := strings.ToLower(line)
+				ctx := strings.ToLower(info.text)
 				score := 0
 				if len(desc) == 0 {
 					score = 1
@@ -1023,8 +1111,8 @@ func normalizeLastFour(s string) string {
 		}
 	}
 	digits := b.String()
-	if len(digits) > 4 {
-		digits = digits[len(digits)-4:]
+	if len(digits) < 4 {
+		return ""
 	}
-	return digits
+	return digits[len(digits)-4:]
 }

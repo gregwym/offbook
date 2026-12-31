@@ -2,6 +2,7 @@ import { CheckCircle2 } from 'lucide-react'
 import { isZero } from '../../lib/decimal'
 import { quantityText } from '../../lib/money'
 import type { ImportResult } from '../../types/transaction'
+import { HIDDEN_WHEN_PROVEN } from './statementIssues'
 import { AmountDisplay } from '../AmountDisplay'
 import { Pill } from './parts'
 import { MoneyTotals } from './SignCheck'
@@ -26,9 +27,9 @@ export function PreviewResult({ result, currency = '', portfolio, open, totals }
   const opens = [result.closing_balance, ...(result.positions ?? [])].some((v) => v?.effect?.kind === 'opening_balance' && !isZero(v.effect.adjustment))
   const drifting = driftingAssets(result, currency)
   const unread = result.review_count ?? 0
-  // The source-check sentence is a hint once the printed totals prove the rows.
+  // Source-check sentences are hints once the printed totals prove the rows.
   const proven = result.reconciled === true && result.totals_prove_rows === true
-  const issues = (result.statement?.issues ?? []).filter((issue) => !(proven && issue.code === 'source_unverified'))
+  const issues = (result.statement?.issues ?? []).filter((issue) => !(proven && HIDDEN_WHEN_PROVEN.has(issue.code)))
   // A file that brings nothing but skipped rows, a failed statement check or an
   // open suggestion speaks for itself.
   const settled = !(skipped > 0 && !result.new_count) && !issues.length && !result.not_listed && !result.absent

@@ -21,4 +21,17 @@ describe('BalancePlan differences', () => {
     }} />)
     expect(container).toHaveTextContent(/No statement covers .*Feb 1.* to .*Feb 28.*\. On .*Jan 1.* the statement reports \$100\.00 while your ledger has \$90\.00 \(difference \$10\.00\)\./)
   })
+
+  it('shows a short note instead of a missing-months difference that other waiting files cover', () => {
+    const { container } = render(<BalancePlan currency="USD" plan={{
+      before: '130', after: '130',
+      differences: [{
+        day: '2026-04-01T00:00:00Z', kind: 'opening', reported: '1000', ledger: '900', difference: '100',
+        missing_from: '2026-03-01T00:00:00Z', missing_to: '2026-03-31T00:00:00Z', deferred: true,
+      }],
+    }} />)
+    expect(container).toHaveTextContent('Once the earlier files are saved, this will be checked again.')
+    expect(container).not.toHaveTextContent(/No statement covers/)
+    expect(container).not.toHaveTextContent(/difference \$100/)
+  })
 })

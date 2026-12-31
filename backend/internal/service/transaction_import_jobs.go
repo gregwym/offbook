@@ -307,7 +307,34 @@ func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int
 	if err != nil {
 		return nil, err
 	}
-	return s.jobView(ctx, userID, job, true)
+	v, err := s.jobView(ctx, userID, job, true)
+	if err != nil {
+		return nil, err
+	}
+	s.applyPendingCoverage(ctx, userID, job, v)
+	return v, nil
+}
+
+// applyPendingCoverage marks missing-month differences that other waiting
+// statements of the same account cover, in both the summary and the preview.
+func (s *TransactionService) applyPendingCoverage(ctx context.Context, userID int64, job *model.IngestionJob, v *ImportJobView) {
+	if job == nil || job.AccountID == nil || v == nil {
+		return
+	}
+	if v.Summary == nil && (v.Preview == nil || v.Preview.Balance == nil) {
+		return
+	}
+	jobs, err := s.jobRepo.ListActiveByAccount(ctx, userID, *job.AccountID)
+	if err != nil {
+		return
+	}
+	periods := pendingStatementPeriods(jobs)
+	if v.Summary != nil {
+		deferCoveredDifferences(v.Summary.Differences, periods)
+	}
+	if v.Preview != nil && v.Preview.Balance != nil {
+		deferCoveredDifferences(v.Preview.Balance.Differences, periods)
+	}
 }
 
 // shownJob is an import into an account the owner can see. The preview of a
@@ -339,11 +366,15 @@ func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, a
 	if err != nil {
 		return nil, err
 	}
+	periods := pendingStatementPeriods(jobs)
 	out := make([]ImportJobView, 0, len(jobs))
 	for i := range jobs {
 		v, err := s.jobView(ctx, userID, &jobs[i], false)
 		if err != nil {
 			return nil, err
+		}
+		if v.Summary != nil {
+			deferCoveredDifferences(v.Summary.Differences, periods)
 		}
 		out = append(out, *v)
 	}
