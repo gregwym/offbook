@@ -167,7 +167,7 @@ Now a CSV, a PDF and a photo take the same steps:
 4. `POST /imports/:id/commit` saves what is staged. It never asks AI.
 
 - **One sender.** Every request about a file goes through one client. It knows the protocols, the output limit, the time limit, the wait when a provider is busy, and what a refusal means. The thinking depth is the one that the owner chose, for every kind of file.
-- **The extractors differ in one thing.** For a CSV, the values come from the file, and AI only says what its words mean ([ADR 0032](0032-activity-evidence.md)). A CSV can therefore be read without AI, and stays readable when AI fails. For a PDF or a photo, AI reads the values and code checks them.
+- **The extractors differ in one thing.** For a CSV, the values come from the file, and AI only says what its words mean ([ADR 0032](0032-activity-evidence.md)). A CSV can therefore be read without AI, and stays readable when AI fails. For a PDF or a photo, AI copies the printed figures and code checks them and does the arithmetic: holding lots are summed per symbol and checked against a printed total, a split the statement prints as units before and after is subtracted, a trade’s net money is worked out from its printed gross amount and fees and taxes, and escrow plus separately printed mortgage insurance is added.
 - **A CSV stages the file, not its rows.** The rows follow from the file, the columns and the choices of the owner, so each preview computes them again. AI is not asked again for that.
 - **Another choice of columns is a new reading of the same job** (`POST /imports/:id/read`). The file is not sent up twice.
 

@@ -145,6 +145,13 @@ type extractedRow struct {
 	SourceLocator string   `json:"source_locator"`
 	MemoLines     []string `json:"memo_lines"`
 	BalanceAfter  string   `json:"balance_after"`
+	// A split prints either the units it added or took away, or the units
+	// before and after. A trade may print its gross amount and fees apart.
+	SplitBefore string   `json:"split_before"`
+	SplitAfter  string   `json:"split_after"`
+	TradeAmount string   `json:"trade_amount"`
+	TradeFees   []string `json:"trade_fees"`
+	TradeTaxes  []string `json:"trade_taxes"`
 }
 
 // count is a number that a model may leave out. An empty text is no reason to
@@ -249,10 +256,12 @@ type documentExtraction struct {
 	DocTotals  []string                     `json:"doc_totals"`
 	Notes      string                       `json:"notes"`
 	// Positions, ClosingBalance and StatementDate are the #375 additions
-	// (brokerage holdings + reported balance). All optional.
-	Positions      []extractedPosition `json:"positions"`
-	ClosingBalance string              `json:"closing_balance"`
-	StatementDate  string              `json:"statement_date"`
+	// (brokerage holdings + reported balance). All optional. PositionTotals are
+	// the printed quantity totals for a symbol, copied as printed.
+	Positions      []extractedPosition      `json:"positions"`
+	PositionTotals []extractedPositionTotal `json:"position_totals"`
+	ClosingBalance string                   `json:"closing_balance"`
+	StatementDate  string                   `json:"statement_date"`
 	// Repeats answers the comparison of rows that were read in parts. It is nil
 	// when the answer says nothing about it.
 	Repeats []repeatedRow `json:"repeats"`
@@ -271,7 +280,15 @@ type extractedPosition struct {
 	Price      string  `json:"price"`
 	Value      string  `json:"value"`
 	AsOf       string  `json:"as_of"`
+	Lot        string  `json:"lot"`      // printed lot or plan name or number
 	Opening    string  `json:"opening"`  // units at the start of the period
 	Unvested   string  `json:"unvested"` // units promised but not owned yet
 	Confidence float64 `json:"confidence"`
+}
+
+// extractedPositionTotal is the quantity total a statement prints for one
+// symbol, copied by the model and checked by the code against the lots.
+type extractedPositionTotal struct {
+	Symbol   string `json:"symbol"`
+	Quantity string `json:"quantity"`
 }

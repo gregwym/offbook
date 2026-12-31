@@ -45,7 +45,7 @@ func (p statementPart) prompt() string {
 	}
 	rest := `Leave every other field empty.`
 	if p.facts {
-		rest = `Read every other field, such as statement, summary, balances, doc_totals, positions and closing_balance, from the whole document.`
+		rest = `Read every other field, such as statement, summary, balances, doc_totals, positions, position_totals and closing_balance, from the whole document.`
 	}
 	return fmt.Sprintf(`This statement has %d pages and is read in parts. For this part, "rows" and "pages" cover only %s, and page numbers are those of the whole document. Use the whole document to decide what is one event and where its place is. List every event whose place is on %s and none whose place is on another page. %s Output only the JSON object described.`,
 		p.pages, pages, pages, rest)

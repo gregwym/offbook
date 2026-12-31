@@ -20,7 +20,7 @@ import (
 // are present it also runs source checks and lists what they noticed.
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
-	readPositions(ext, parsed)
+	positionIssues := readPositions(ext, parsed)
 	var notes rowNotes
 	for i, r := range parsed.Rows {
 		row := ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence)
@@ -52,7 +52,19 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 				r.AssetKind = held.AssetKind
 			}
 		}
-		row = ingestion.WithActivity(row, r.Activity, symbol, r.AssetKind, r.Quantity, r.Amount, r.Description)
+		units, amount := r.Quantity, r.Amount
+		kind := ingestion.NormalizeActivityChoice(r.Activity)
+		if kind == ingestion.ActivitySplit && strings.TrimSpace(units) == "" {
+			if delta, ok := splitUnits(r.SplitBefore, r.SplitAfter); ok {
+				units = delta
+			}
+		}
+		if (kind == "buy" || kind == "sell") && strings.TrimSpace(amount) == "" {
+			if net, ok := tradeNet(kind, r.TradeAmount, r.TradeFees, r.TradeTaxes); ok {
+				amount = net
+			}
+		}
+		row = ingestion.WithActivity(row, r.Activity, symbol, r.AssetKind, units, amount, r.Description)
 		if row.Activity == "sell" && row.Cash == nil && row.Amount.IsNegative() && noMoney(r.Amount) {
 			// The units left the account, for example to cover tax, and the
 			// statement does not say for how much. That is all there is to book.
@@ -122,6 +134,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	for _, note := range loanNotes {
 		meta.Issues = append(meta.Issues, ingestion.StatementIssue{Code: "loan_unreadable", Message: note})
 	}
+	meta.Issues = append(meta.Issues, positionIssues...)
 	if parsed.CreditCard != nil {
 		meta.CreditCard = &ingestion.CreditCardMetadata{
 			StatementBalance: parsed.CreditCard.StatementBalance,
@@ -374,8 +387,9 @@ func noMoney(amount string) bool {
 	return strings.TrimSpace(amount) == "" || err == nil && d.IsZero()
 }
 
-// readPositions reads the holdings, and what the statement says is not vested.
-func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) {
+// readPositions reads the holdings lot by lot, adds up the lots of each symbol
+// with exact decimals, and checks any printed total against that sum.
+func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) []ingestion.StatementIssue {
 	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
 	units := func(printed string) *decimal.Decimal {
 		d, err := decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(printed), ",", ""))
@@ -384,6 +398,16 @@ func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) {
 		}
 		return &d
 	}
+	type heldGroup struct {
+		index    int
+		held     ingestion.ParsedPosition
+		price    *decimal.Decimal
+		value    *decimal.Decimal
+		opening  *decimal.Decimal
+		unvested *decimal.Decimal
+	}
+	var groups []*heldGroup
+	bySymbol := map[string]*heldGroup{}
 	for i, p := range parsed.Positions {
 		symbol, name := ingestion.PrintedSecurity(p.Symbol, p.AssetKind)
 		if symbol == "" {
@@ -391,11 +415,137 @@ func readPositions(ext *ingestion.Extraction, parsed *documentExtraction) {
 		}
 		held := ingestion.NewPosition(i+1, symbol, cmp.Or(p.Name, name), p.AssetKind, p.Quantity, p.Price, p.Value, p.AsOf, stmtDate, p.Confidence)
 		held.Security, held.Opening = name, units(p.Opening)
-		ext.Positions = append(ext.Positions, held)
-		if unvested := units(p.Unvested); unvested != nil && held.Valid() {
-			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: held.Symbol, Name: held.Name, VestedQuantity: held.Quantity, UnvestedQuantity: *unvested, AsOf: held.AsOf})
+		if !held.Valid() {
+			ext.Positions = append(ext.Positions, held)
+			continue
+		}
+		g := bySymbol[held.Symbol]
+		if g == nil {
+			g = &heldGroup{index: len(ext.Positions), held: held, price: held.Price, value: held.Value, opening: held.Opening, unvested: units(p.Unvested)}
+			bySymbol[held.Symbol] = g
+			groups = append(groups, g)
+			ext.Positions = append(ext.Positions, held)
+			continue
+		}
+		g.held.Quantity = g.held.Quantity.Add(held.Quantity)
+		g.value = addKnownDecimal(g.value, held.Value)
+		g.opening = addKnownDecimal(g.opening, held.Opening)
+		if !sameDecimal(g.price, held.Price) {
+			g.price = nil
+		}
+		if g.unvested == nil {
+			g.unvested = units(p.Unvested)
+		}
+		if held.Confidence < g.held.Confidence {
+			g.held.Confidence = held.Confidence
 		}
 	}
+	for _, g := range groups {
+		held := g.held
+		held.Price, held.Value, held.Opening = g.price, g.value, g.opening
+		ext.Positions[g.index] = held
+		if g.unvested != nil && held.Valid() {
+			ext.Vesting = append(ext.Vesting, ingestion.ParsedVesting{Symbol: held.Symbol, Name: held.Name, VestedQuantity: held.Quantity, UnvestedQuantity: *g.unvested, AsOf: held.AsOf})
+		}
+	}
+	var issues []ingestion.StatementIssue
+	for _, total := range parsed.PositionTotals {
+		symbol, _ := ingestion.PrintedSecurity(total.Symbol, "")
+		symbol = strings.ToUpper(strings.TrimSpace(symbol))
+		printed, ok := printedNumber(total.Quantity)
+		if symbol == "" || !ok || printed.IsNegative() {
+			continue
+		}
+		sum := decimal.Zero
+		if g := bySymbol[symbol]; g != nil {
+			sum = g.held.Quantity
+		}
+		if !printed.Equal(sum) {
+			issues = append(issues, ingestion.StatementIssue{Code: "positions_total",
+				Message: fmt.Sprintf("The statement prints a total of %s for %s, but its lots add up to %s: a difference of %s.",
+					printed, symbol, sum, printed.Sub(sum).Abs())})
+		}
+	}
+	return issues
+}
+
+func addKnownDecimal(a, b *decimal.Decimal) *decimal.Decimal {
+	if a == nil || b == nil {
+		return nil
+	}
+	sum := a.Add(*b)
+	return &sum
+}
+
+func sameDecimal(a, b *decimal.Decimal) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+// printedNumber reads a decimal figure as printed, without currency symbols,
+// spaces, thousands separators or accounting parentheses.
+func printedNumber(text string) (decimal.Decimal, bool) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return decimal.Zero, false
+	}
+	clean := strings.NewReplacer("$", "", ",", "", " ", "").Replace(text)
+	negative := strings.HasPrefix(clean, "(") && strings.HasSuffix(clean, ")")
+	clean = strings.Trim(clean, "()")
+	d, err := decimal.NewFromString(clean)
+	if err != nil {
+		return decimal.Zero, false
+	}
+	if negative {
+		d = d.Neg()
+	}
+	return d, true
+}
+
+// splitUnits subtracts the printed units before and after a split.
+func splitUnits(beforeText, afterText string) (string, bool) {
+	before, okBefore := printedNumber(beforeText)
+	after, okAfter := printedNumber(afterText)
+	if !okBefore || !okAfter || before.IsNegative() || after.IsNegative() {
+		return "", false
+	}
+	return after.Sub(before).String(), true
+}
+
+// tradeNet works out the signed cash of a buy or sell from the printed gross
+// amount and any printed fees and taxes. Sell proceeds are positive; a buy
+// costs money and is negative.
+func tradeNet(kind, grossText string, feesText, taxesText []string) (string, bool) {
+	gross, ok := printedNumber(grossText)
+	if !ok {
+		return "", false
+	}
+	gross = gross.Abs()
+	sumItems := func(items []string) (decimal.Decimal, bool) {
+		sum := decimal.Zero
+		for _, item := range items {
+			if strings.TrimSpace(item) == "" {
+				continue
+			}
+			d, ok := printedNumber(item)
+			if !ok {
+				return decimal.Zero, false
+			}
+			sum = sum.Add(d.Abs())
+		}
+		return sum, true
+	}
+	fees, okFees := sumItems(feesText)
+	taxes, okTaxes := sumItems(taxesText)
+	if !okFees || !okTaxes {
+		return "", false
+	}
+	if kind == "sell" {
+		return gross.Sub(fees).Sub(taxes).String(), true
+	}
+	return gross.Add(fees).Add(taxes).Neg().String(), true
 }
 
 // heldAs finds the holding of the same statement that a row is about: by its
