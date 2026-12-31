@@ -27,9 +27,10 @@ export function InsightsPage() {
   const choice = readChoice(params)
   const loaded = result.state === 'ready' ? result.data : null
   const chosen = periodOf(choice, todayISO(), loaded?.history_from)
-  // Only all time needs to know where the history starts.
-  const known = result.ready && (choice.key !== 'all' || loaded != null)
-  const { report, loading, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
+  // Only all time needs to know where the history starts; until the slow
+  // summary brings it, the rest of the page can still load and show.
+  const known = result.ready && (choice.key !== 'all' || (loaded?.summaryReady ?? false))
+  const { report, loading, complete: periodComplete, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
   const viewKey = useCategoryViewKey(result.scope)
 
@@ -43,9 +44,9 @@ export function InsightsPage() {
     )
   }
 
-  const needsPrices = result.state === 'ready' && hasPriceableAssets(result.data)
+  const needsPrices = result.state === 'ready' && result.data.summaryReady && hasPriceableAssets(result.data)
   // The trend can be complete while the refresh still reports missing days.
-  const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
+  const needsHistory = result.state === 'ready' && result.data.summaryReady && result.data.scope === 'personal' &&
     !isFreshSignup(result.data) && (historyIncomplete || (report?.net_worth ?? []).some((p) => !p.complete))
 
   const pick = (next: PeriodChoice) => setParams((now) => writeChoice(now, next), { replace: true })
@@ -55,8 +56,12 @@ export function InsightsPage() {
   // The days on screen. Where they do not fit on one line, each date stays whole.
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
 
+  // While the page fills in its cards on the first load, keep the browser's
+  // scroll anchoring from moving a restored place; once every card is settled
+  // the normal anchoring keeps a card in place when the period changes.
+  const settled = result.state === 'ready' && result.data.summaryReady && result.data.recurring !== null && periodComplete
   return (
-    <>
+    <div className={settled ? undefined : '[overflow-anchor:none]'}>
       {/* The header stays in view while the cards it sets the days of do. */}
       <div>
         <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>
@@ -74,7 +79,7 @@ export function InsightsPage() {
       </div>
       {started && <TodayCards data={loaded} reload={result.reload} />}
       {started && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} reload={result.reload} />}
-    </>
+    </div>
   )
 }
 

@@ -12,7 +12,7 @@ import { RowLink } from '../RowLink'
 export function AccountsCard({ data }: { data: InsightsData }) {
   const personal = data.scope === 'personal'
   return (
-    <section aria-label="Accounts" className="card card-pad">
+    <section aria-label="Accounts" className="card card-pad min-w-0">
       <CardHeader title="Accounts" detail={personal ? { label: 'All accounts', to: '/accounts' } : undefined} />
       {data.accounts.length === 0 ? (
         <p className="empty">

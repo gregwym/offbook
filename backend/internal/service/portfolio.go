@@ -280,6 +280,7 @@ func activityFilter(q PortfolioActivityQuery) (func(PortfolioActivity) bool, err
 // portfolio finds the accounts and the days they have in common, and replays
 // them. The result is empty when there are none.
 func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, q PortfolioQuery) (*portfolioRun, error) {
+	ctx = repository.WithLedgerDays(ctx)
 	report := &Portfolio{
 		LimitedBy: []int64{}, Accounts: []PortfolioAccount{}, Points: []PortfolioPoint{},
 		Holdings: []PortfolioHolding{}, Income: []PortfolioIncome{}, Unpriced: []PortfolioUnpriced{}, Activity: []PortfolioActivity{}, Complete: true,
