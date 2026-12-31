@@ -40,7 +40,7 @@ export function SpendingCard({ onOpen, viewKey, ...props }: Props & { onOpen: ()
   const report = view.report
   const count = tab === 'categories' && report?.categories ? groupSpendByCategory(data.categories, report.categories).length : 0
   return (
-    <section aria-label="Spending" aria-busy={view.loading} className={`card card-pad flex flex-col ${whileLoading(view)}`}>
+    <section aria-label="Spending" aria-busy={view.loading} className={`card card-pad flex min-w-0 flex-col ${whileLoading(view)}`}>
       <CardHeader
         title="Spending"
         detail={{ label: 'Spending details', onOpen }}
@@ -142,7 +142,8 @@ function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; o
   const { report } = view
   if (!report) return <p className="empty" role="status">Loading…</p>
   const rows = tab === 'merchants' ? report.merchants : report.categories
-  if (!rows) return <PeriodFailed view={view} what="spending" />
+  if (rows === undefined) return <p className="empty min-h-30 md:min-h-45" role="status">Loading…</p>
+  if (rows === null) return <PeriodFailed view={view} what="spending" />
   return (
     <>
       {(rows.some((r) => !r.complete) || (tab === 'categories' && report.flow?.some((s) => !s.complete))) && <PartialSpendingNote />}
@@ -440,7 +441,8 @@ function Changes({ data, view, viewKey, brief }: Rows & { brief: boolean }) {
   const before = comparable(view, data)
   if (!previous) return <p className="empty">All time has no earlier days to compare with.</p>
   if (data.flows_from == null || data.flows_from > previous.from) return <p className="empty">No history to compare with for {previous.label}.</p>
-  if (!before) return <PeriodFailed view={view} what="the comparison" />
+  if (before === undefined) return <p className="empty" role="status">Loading…</p>
+  if (before === null) return <PeriodFailed view={view} what="the comparison" />
   const all = view.report?.categories
     ? groupCategoryChanges(data.categories ?? new Map(), view.report.categories, before.categories)
     : []

@@ -41,6 +41,7 @@ export function BalancePlan({ plan, currency, owed }: { plan: BalanceChange; cur
 // does not add up to, and by how much.
 export function StatementDifferenceLine({ d, currency, owed }: { d: StatementDifference; currency?: string; owed?: boolean }) {
   const money = (amount: string) => <AmountDisplay amount={owed ? subDecimal('0', amount) : amount} currency={currency} />
+  if (d.deferred) return <span>Once the earlier files are saved, this will be checked again.</span>
   return (
     <span>
       {d.missing_from && d.missing_to && <>No statement covers <DateDisplay value={d.missing_from} /> to <DateDisplay value={d.missing_to} />. </>}

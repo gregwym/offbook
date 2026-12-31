@@ -21,7 +21,7 @@ import (
 
 // Without an answer about the rows the reading stays as it is, and says so.
 func TestReadStatement_StaysWhenTheRowsWereNotCompared(t *testing.T) {
-	const notCompared = "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."
+	const notCompared = "The lines could not be compared with each other. Check the statement for an event printed twice before importing; it may be listed twice."
 	for name, answer := range map[string]string{"unreadable": "There are no repeats.", "no list": `{"rows":[]}`, "refused": ""} {
 		t.Run(name, func(t *testing.T) {
 			model := &planstatement.Model{Statement: planstatement.Scattered(), Comparer: func(string) string {

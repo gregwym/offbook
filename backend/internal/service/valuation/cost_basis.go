@@ -94,6 +94,30 @@ func Recompute(
 	if err != nil {
 		return RecomputeResult{}, fmt.Errorf("cost basis: list txns: %w", err)
 	}
+	return recomputeEntries(ctx, entries, prices, primaryAssetID)
+}
+
+// RecomputeEntries runs the same cost walk as Recompute on entries and prices
+// that were already read for the request. A batch caller reads every holding's
+// entries and the closes its rows need once, then reuses this rule unchanged
+// (#1294).
+func RecomputeEntries(
+	ctx context.Context,
+	entries []repository.CostEntry,
+	prices PriceLookup,
+	userID, accountID, assetID, primaryAssetID int64,
+) (RecomputeResult, error) {
+	if assetID == primaryAssetID {
+		qty := decimal.Zero
+		for _, e := range entries {
+			qty = qty.Add(e.Amount)
+		}
+		return RecomputeResult{Quantity: qty}, nil
+	}
+	return recomputeEntries(ctx, entries, prices, primaryAssetID)
+}
+
+func recomputeEntries(ctx context.Context, entries []repository.CostEntry, prices PriceLookup, primaryAssetID int64) (RecomputeResult, error) {
 	if len(entries) == 0 {
 		return RecomputeResult{}, nil
 	}
@@ -313,10 +337,17 @@ func utcMidnight(t time.Time) time.Time {
 
 type priceKey struct{ asset, quote int64 }
 
+// PriceLookup is the read priceCache needs: the closes of one market pair up
+// to an instant, oldest first. PriceRepository and the batch HistoryPrices both
+// satisfy it.
+type PriceLookup interface {
+	HistoryThrough(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) ([]model.Price, error)
+}
+
 // priceCache answers latest-price-at lookups from one query per market pair,
 // so walking a long history never asks per row.
 type priceCache struct {
-	prices  repository.PriceRepository
+	prices  PriceLookup
 	through time.Time
 	series  map[priceKey][]model.Price
 }
@@ -369,3 +400,6 @@ func sumQty(ctx context.Context, txRepo repository.TransactionRepository, userID
 func atEndOfDay(d time.Time) time.Time {
 	return time.Date(d.Year(), d.Month(), d.Day(), 23, 59, 59, 0, time.UTC)
 }
+
+// EndOfDay is the instant a cost entry dated on d looks a close up at.
+func EndOfDay(d time.Time) time.Time { return atEndOfDay(d) }

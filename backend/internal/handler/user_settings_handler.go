@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -41,7 +42,7 @@ func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read or save settings", "code": "INTERNAL"})
+		apierror.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{

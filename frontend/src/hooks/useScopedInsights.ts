@@ -1,10 +1,10 @@
 // useScopedInsights loads the Insights page for the active book (see
 // README.md). Both books read the same reports; only the account list differs,
 // because the household sees less about each account than its owner does.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { listAccounts } from '../api/accounts'
 import { listCategories } from '../api/categories'
-import { getAccountBalances, getAllocation, getDashboardSummary, getRecurring } from '../api/dashboard'
+import { getAccountBalances, getAllocation, getDashboardSummary, getHistoryBounds, getRecurring } from '../api/dashboard'
 import { listItems } from '../api/plaid'
 import { listGoals } from '../api/savingsGoals'
 import { institutionLabel } from '../lib/accountGroups'
@@ -40,6 +40,9 @@ type InsightsAccountRow = {
 
 export type InsightsData = {
   scope: Scope
+  // False until the slow summary read arrives; today's cards and the period
+  // charts can show before its net worth and currency do (#1287).
+  summaryReady: boolean
   net_worth: string
   // Coverage includes both balances and prices.
   net_worth_complete: boolean
@@ -76,25 +79,41 @@ type Result =
 export function useScopedInsights(): Result & { reload: () => void; version: number; scope: Scope; ready: boolean; householdMissing: boolean } {
   const { scope, ready, householdMissing } = useBook()
   const [result, setResult] = useState<Result>({ state: 'loading' })
+  const summaryRef = useRef<{ scope: Scope; data: Awaited<ReturnType<typeof getDashboardSummary>> } | null>(null)
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((n) => n + 1), [])
 
   useEffect(() => {
     if (!ready) return
     let cancelled = false
-    // Both start now; the page does not wait for the slow one (#814).
-    const recurring = getRecurring(scope).catch(() => null)
-    loadCore(scope).then(
-      async (data) => {
-        if (cancelled) return
-        setResult({ state: 'ready', data })
-        const items = await recurring
-        if (cancelled) return
-        setResult({ state: 'ready', data: items ? { ...data, recurring: items } : { ...data, recurring: [], recurring_failed: true } })
-      },
-      (err: unknown) => {
-        if (!cancelled) setResult({ state: 'error', error: errMsg(err) })
-      },
+    let base: BaseData | null = null
+    // A reload after a refresh keeps the last summary on screen until its
+    // replacement arrives, so net-worth-driven controls do not unmount.
+    let summary: Awaited<ReturnType<typeof getDashboardSummary>> | null =
+      summaryRef.current?.scope === scope ? summaryRef.current.data : null
+    let failed: unknown = null
+    let recurring: { items: RecurringItem[] | null; failed: boolean } = { items: null, failed: false }
+    const publish = () => {
+      if (cancelled || !base) return
+      if (failed != null) {
+        setResult({ state: 'error', error: errMsg(failed) })
+        return
+      }
+      setResult({ state: 'ready', data: assemble(scope, base, summary, recurring) })
+    }
+    // Every read starts now; the page shows each block as soon as it arrives,
+    // so a slow summary or chart never holds the other cards.
+    getRecurring(scope).then(
+      (items) => { if (!cancelled) { recurring = { items, failed: false }; publish() } },
+      () => { if (!cancelled) { recurring = { items: [], failed: true }; publish() } },
+    )
+    getDashboardSummary(scope, 'current_month').then(
+      (data) => { if (!cancelled) { summaryRef.current = { scope, data }; summary = data; publish() } },
+      (err: unknown) => { if (!cancelled) { failed = err; setResult({ state: 'error', error: errMsg(err) }) } },
+    )
+    loadBase(scope).then(
+      (data) => { if (!cancelled) { base = data; publish() } },
+      (err: unknown) => { if (!cancelled) { failed = err; setResult({ state: 'error', error: errMsg(err) }) } },
     )
     return () => {
       cancelled = true
@@ -104,32 +123,57 @@ export function useScopedInsights(): Result & { reload: () => void; version: num
   return { ...result, reload, version, scope, ready, householdMissing }
 }
 
-async function loadCore(scope: Scope): Promise<InsightsData> {
-  const [summary, allocation, goals, categories, accounts] = await Promise.all([
-    getDashboardSummary(scope, 'current_month'),
+type BaseData = {
+  allocation: AssetClassAllocation[]
+  goals: SavingsGoal[]
+  categories: ReadonlyMap<number, Category>
+  accounts: { rows: InsightsAccountRow[]; disconnected: boolean }
+  history_from: string | null
+  flows_from: string | null
+}
+
+function assemble(
+  scope: Scope,
+  base: BaseData,
+  summary: Awaited<ReturnType<typeof getDashboardSummary>> | null,
+  recurring: { items: RecurringItem[] | null; failed: boolean },
+): InsightsData {
+  return {
+    scope,
+    summaryReady: summary != null,
+    net_worth: summary?.net_worth ?? '',
+    net_worth_complete: summary?.net_worth_complete ?? false,
+    net_worth_unpriced: summary?.net_worth_unpriced,
+    net_worth_prices_from: summary?.net_worth_prices_from,
+    net_worth_currency: summary?.net_worth_currency,
+    after_tax: summary?.after_tax,
+    history_from: summary ? summary.history_from : base.history_from,
+    flows_from: summary ? summary.flows_from : base.flows_from,
+    allocation: base.allocation,
+    categories: base.categories,
+    goals: base.goals,
+    accounts: base.accounts.rows,
+    bank_disconnected: base.accounts.disconnected,
+    recurring: recurring.items,
+    recurring_failed: recurring.failed,
+  }
+}
+
+async function loadBase(scope: Scope): Promise<BaseData> {
+  const [allocation, goals, categories, accounts, bounds] = await Promise.all([
     getAllocation(scope),
     listGoals(scope),
     listCategories(),
     scope === SCOPE_HOUSEHOLD ? householdAccounts(scope).then((rows) => ({ rows, disconnected: false })) : ownAccounts(),
+    getHistoryBounds(scope).catch(() => ({ history_from: null, flows_from: null })),
   ])
-  const byID = new Map(categories.map((c) => [c.id, c]))
   return {
-    scope,
-    net_worth: summary.net_worth,
-    net_worth_complete: summary.net_worth_complete,
-    net_worth_unpriced: summary.net_worth_unpriced,
-    net_worth_prices_from: summary.net_worth_prices_from,
-    net_worth_currency: summary.net_worth_currency,
-    after_tax: summary.after_tax,
-    history_from: summary.history_from,
-    flows_from: summary.flows_from,
     allocation,
-    categories: byID,
     goals,
-    accounts: accounts.rows,
-    bank_disconnected: accounts.disconnected,
-    recurring: null,
-    recurring_failed: false,
+    categories: new Map(categories.map((c) => [c.id, c])),
+    accounts,
+    history_from: bounds.history_from,
+    flows_from: bounds.flows_from,
   }
 }
 

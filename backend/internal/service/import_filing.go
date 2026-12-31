@@ -50,7 +50,7 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 	}
 	var ownerLoanCategory *int64
 	if a.AccountType == "loan" && s.db != nil {
-		ownerLoanCategory = ownerLoanPrincipalCategory(ctx, s.db, a.UserID, a.ID)
+		ownerLoanCategory = s.ownerLoanPrincipalCategoryCached(ctx, a.UserID, a.ID)
 	}
 	credits := map[string]*importLine{}
 	for i := range lines {
@@ -80,8 +80,8 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			// Interest or a fee added to what is owed is spending under its
 			// own category (#1247). A draw or advance stays unfiled.
 			if part := loanDebtChargePart(l.row.Description); part != "" {
-				mortgage := loanBank.Detailed == "LOAN_PAYMENTS_MORTGAGE_PAYMENT" || accountTermsHaveEscrow(ctx, s.db, a.UserID, a.ID)
-				if fileLoanDebtCharge(ctx, s.db, filer, &l.tx, part, mortgage) {
+				mortgage := loanBank.Detailed == "LOAN_PAYMENTS_MORTGAGE_PAYMENT" || s.accountTermsHaveEscrowCached(ctx, a.UserID, a.ID)
+				if s.fileLoanDebtCharge(ctx, filer, &l.tx, part, mortgage) {
 					continue
 				}
 			}

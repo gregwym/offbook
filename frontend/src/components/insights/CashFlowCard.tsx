@@ -24,7 +24,7 @@ export function CashFlowCard({ onOpen, ...props }: Props & { onOpen: () => void 
   // Its height differs between periods. The browser holds on to another card
   // when that happens, so the one being read below stays where it is.
   return (
-    <section aria-label="Cash flow" aria-busy={props.view.loading} className={`card card-pad flex flex-col [overflow-anchor:none] ${whileLoading(props.view)}`}>
+    <section aria-label="Cash flow" aria-busy={props.view.loading} className={`card card-pad flex min-w-0 flex-col [overflow-anchor:none] ${whileLoading(props.view)}`}>
       <CardHeader title="Cash flow" detail={{ label: 'Cash flow details', onOpen }} />
       {/* Other days draw other bars, so nothing stays picked. */}
       <Flow key={props.view.period.label} {...props} />
@@ -39,8 +39,8 @@ function Flow({ height, ...props }: Props & { height?: number }) {
   const { data, view } = props
   const reading = useReading()
   const steps = stepsOf(props)
-  if (view.report && !view.report.flow) return <PeriodFailed view={view} what="cash flow" />
-  if (!view.report) return <p className="empty" role="status">Loading…</p>
+  if (view.report?.flow === null) return <PeriodFailed view={view} what="cash flow" />
+  if (!view.report || view.report.flow === undefined) return <p className="empty min-h-30 md:min-h-45" role="status">Loading…</p>
   if (steps.length === 0) return <p className="empty">{data.flows_from ? 'No income or spending in these days.' : 'No income or spending yet.'}</p>
   const on = reading.at == null ? undefined : steps[reading.at]
   const before = comparable(view, data)

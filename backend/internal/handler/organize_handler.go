@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/organize"
@@ -95,7 +96,7 @@ func (*OrganizeHandler) reply(c *gin.Context) func(any, error) {
 		case errors.Is(err, organize.ErrSuggestionChanged):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "SUGGESTION_CHANGED"})
 		case err != nil:
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+			apierror.Internal(c, err)
 		default:
 			c.JSON(http.StatusOK, gin.H{"data": data})
 		}

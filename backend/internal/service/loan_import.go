@@ -846,11 +846,11 @@ func applyLoanImportGroups(ctx context.Context, tx *gorm.DB, a *model.Account, e
 // ledger group: the payment received, what it was used for, and the principal
 // left over. The underlying import still matches on the original statement
 // rows.
-func presentLoanPreviewRows(r *ImportResult, details *ingestion.LoanDetails, a *model.Account, db *gorm.DB, ext *ingestion.Extraction) {
+func (s *TransactionService) presentLoanPreviewRows(ctx context.Context, r *ImportResult, details *ingestion.LoanDetails, a *model.Account, ext *ingestion.Extraction) {
 	if r == nil || details == nil {
 		return
 	}
-	mortgage, _ := loanMortgageKind(context.Background(), db, a, ext)
+	mortgage, _ := s.loanMortgageKindCached(ctx, a, ext)
 	minLine := 0
 	for _, row := range r.Rows {
 		if row.Line < minLine {

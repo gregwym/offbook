@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -70,6 +71,6 @@ func (h *ReconciliationHandler) writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrTransactionNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "TRANSACTION_NOT_FOUND"})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 }

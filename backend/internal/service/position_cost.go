@@ -31,6 +31,35 @@ func PositionCost(
 	held model.Position,
 	primaryAssetID int64,
 ) (*decimal.Decimal, error) {
+	return positionCost(ctx, held, primaryAssetID, dbCostSource{ctx: ctx, db: db, entries: entries, prices: prices})
+}
+
+// costSource is where PositionCost reads the ledger walk and the bank's saved
+// cost from. The single-holding path reads the database; a report batch reads
+// what it already loaded for every holding of the request (#1294).
+type costSource interface {
+	recompute(ctx context.Context, userID, accountID, assetID, primaryAssetID int64) (valuation.RecomputeResult, error)
+	reportedCost(ctx context.Context, accountID, assetID int64, ledgerQty decimal.Decimal) (*decimal.Decimal, error)
+}
+
+type dbCostSource struct {
+	ctx     context.Context
+	db      *gorm.DB
+	entries repository.TransactionRepository
+	prices  repository.PriceRepository
+}
+
+func (s dbCostSource) recompute(ctx context.Context, userID, accountID, assetID, primaryAssetID int64) (valuation.RecomputeResult, error) {
+	return valuation.Recompute(ctx, s.entries, s.prices, userID, accountID, assetID, primaryAssetID)
+}
+
+func (s dbCostSource) reportedCost(ctx context.Context, accountID, assetID int64, ledgerQty decimal.Decimal) (*decimal.Decimal, error) {
+	return repository.ReportedCost(ctx, s.db, accountID, assetID, ledgerQty)
+}
+
+// positionCost is the one cost rule: what the bank reported when it covers
+// the ledger's units, else the ledger walk, once it holds those same units.
+func positionCost(ctx context.Context, held model.Position, primaryAssetID int64, src costSource) (*decimal.Decimal, error) {
 	owned := held.CountedQuantity()
 	if held.VestingTracked {
 		if held.VestingState != model.VestingComplete || held.UnknownVestingQuantity.IsPositive() || !owned.IsPositive() {
@@ -42,7 +71,7 @@ func PositionCost(
 	} else if held.Mapped && held.CostBasis != nil {
 		return held.CostBasis, nil
 	}
-	result, err := valuation.Recompute(ctx, entries, prices, held.UserID, held.AccountID, held.AssetID, primaryAssetID)
+	result, err := src.recompute(ctx, held.UserID, held.AccountID, held.AssetID, primaryAssetID)
 	if err != nil {
 		return nil, fmt.Errorf("cost of asset %d: %w", held.AssetID, err)
 	}
@@ -57,7 +86,7 @@ func PositionCost(
 		}
 	}
 	if !held.Mapped {
-		bank, err := repository.ReportedCost(ctx, db, held.AccountID, held.AssetID, result.Quantity)
+		bank, err := src.reportedCost(ctx, held.AccountID, held.AssetID, result.Quantity)
 		if err != nil {
 			return nil, fmt.Errorf("cost of asset %d: reported cost: %w", held.AssetID, err)
 		}

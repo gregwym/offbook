@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,9 +89,14 @@ func readiness(preview *ImportResult, account *model.Account, accountCurrency st
 
 	// Rule 1: the file's own numbers prove that every row was read. Notices
 	// that only say a source line could not be checked character-for-character
-	// are covered by the totals once they match.
+	// are covered by the totals once they match. A source mismatch is covered
+	// only then: without proven totals it still asks the owner to look.
+	proven := totalsProven(preview)
 	for _, issue := range issues {
 		if hintIssueCodes[issue.Code] {
+			continue
+		}
+		if proven && issue.Code == "source_mismatch" {
 			continue
 		}
 		if issue.Code == "account_mismatch" || issue.Code == "currency_mismatch" {
@@ -287,9 +294,86 @@ func (s *TransactionService) accountCurrency(ctx context.Context, account *model
 	if s.assetRepo == nil {
 		return ""
 	}
-	quote, err := s.assetRepo.GetByID(ctx, account.PrimaryQuoteAssetID)
+	quote, err := s.assetByID(ctx, account.PrimaryQuoteAssetID)
 	if err != nil || quote == nil {
 		return ""
 	}
 	return quote.Symbol
+}
+
+// pendingStatementPeriod is the span of days a waiting statement covers.
+type pendingStatementPeriod struct {
+	start, end time.Time
+}
+
+func pendingStatementPeriods(jobs []model.IngestionJob) map[int64]pendingStatementPeriod {
+	out := map[int64]pendingStatementPeriod{}
+	for i := range jobs {
+		job := &jobs[i]
+		if job.Status != "extracted" || len(job.StatementMeta) == 0 {
+			continue
+		}
+		var meta ingestion.StatementMetadata
+		if json.Unmarshal(job.StatementMeta, &meta) != nil {
+			continue
+		}
+		start, err := time.Parse(time.DateOnly, strings.TrimSpace(meta.PeriodStart))
+		if err != nil {
+			continue
+		}
+		endText := strings.TrimSpace(meta.PeriodEnd)
+		if endText == "" {
+			endText = strings.TrimSpace(meta.ClosingDate)
+		}
+		end, err := time.Parse(time.DateOnly, endText)
+		if err != nil || end.Before(start) {
+			continue
+		}
+		out[job.ID] = pendingStatementPeriod{start: dayTime(start), end: dayTime(end)}
+	}
+	return out
+}
+
+// coversDays reports whether every day from from to to is covered by the
+// periods together, with no hole and no overlap needed.
+func coversDays(periods []pendingStatementPeriod, from, to time.Time) bool {
+	first, last := dayTime(from), dayTime(to)
+	if first.After(last) || len(periods) == 0 {
+		return false
+	}
+	sorted := slices.Clone(periods)
+	slices.SortFunc(sorted, func(a, b pendingStatementPeriod) int { return a.start.Compare(b.start) })
+	next := first
+	for _, p := range sorted {
+		if p.end.Before(next) {
+			continue
+		}
+		if p.start.After(next) {
+			return false
+		}
+		next = p.end.AddDate(0, 0, 1)
+		if next.After(last) {
+			return true
+		}
+	}
+	return next.After(last)
+}
+
+// deferCoveredDifferences hides a missing-month difference while waiting
+// statements of the account cover those days: saving them first will check it
+// again. Differences with uncovered days stay as they are.
+func deferCoveredDifferences(diffs []StatementDifference, periods map[int64]pendingStatementPeriod) {
+	var waiting []pendingStatementPeriod
+	for _, p := range periods {
+		waiting = append(waiting, p)
+	}
+	for i := range diffs {
+		d := &diffs[i]
+		if d.MissingFrom == nil || d.MissingTo == nil {
+			continue
+		}
+		if coversDays(waiting, *d.MissingFrom, *d.MissingTo) {
+			d.Deferred = true
+		}
+	}
 }

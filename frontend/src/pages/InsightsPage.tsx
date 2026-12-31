@@ -27,11 +27,18 @@ export function InsightsPage() {
   const choice = readChoice(params)
   const loaded = result.state === 'ready' ? result.data : null
   const chosen = periodOf(choice, todayISO(), loaded?.history_from)
-  // Only all time needs to know where the history starts.
-  const known = result.ready && (choice.key !== 'all' || loaded != null)
-  const { report, loading, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
+  // The light history read brings where the ledger and flows start, so even
+  // all time knows its days before the slow summary arrives.
+  const known = result.ready && loaded != null
+  const { report, loading, complete: periodComplete, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
   const viewKey = useCategoryViewKey(result.scope)
+  // What stands out needs the fixed charges, this and the compared period's
+  // spending and budgets. Wait for those fast parts before the first cards
+  // show, never for the slow summary or net-worth trend (#1294).
+  const factsInputs = report != null && report.flow !== undefined && report.categories !== undefined &&
+    report.before !== undefined && report.budgets !== undefined
+  const showCards = loaded != null && !isFreshSignup(loaded) && loaded.recurring !== null && factsInputs
 
   if (result.householdMissing) {
     return (
@@ -43,9 +50,9 @@ export function InsightsPage() {
     )
   }
 
-  const needsPrices = result.state === 'ready' && hasPriceableAssets(result.data)
+  const needsPrices = result.state === 'ready' && result.data.summaryReady && hasPriceableAssets(result.data)
   // The trend can be complete while the refresh still reports missing days.
-  const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
+  const needsHistory = result.state === 'ready' && result.data.summaryReady && result.data.scope === 'personal' &&
     !isFreshSignup(result.data) && (historyIncomplete || (report?.net_worth ?? []).some((p) => !p.complete))
 
   const pick = (next: PeriodChoice) => setParams((now) => writeChoice(now, next), { replace: true })
@@ -55,8 +62,12 @@ export function InsightsPage() {
   // The days on screen. Where they do not fit on one line, each date stays whole.
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
 
+  // Cards arrive one by one and their heights change as they do; keepScroll
+  // holds a restored place until the last one is in.
+  const filling = result.state === 'loading' ||
+    (result.state === 'ready' && !(result.data.summaryReady && result.data.recurring !== null && periodComplete))
   return (
-    <>
+    <div data-filling={filling || undefined}>
       {/* The header stays in view while the cards it sets the days of do. */}
       <div>
         <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>
@@ -68,13 +79,13 @@ export function InsightsPage() {
             }} />
           )}
         </PageHeader>
-        {result.state === 'loading' && <div className="card empty">Loading…</div>}
+        {(result.state === 'loading' || (started && !showCards)) && <div className="card empty">Loading…</div>}
         {result.state === 'error' && <div className="note note-error">{result.error}</div>}
-        {loaded && (started ? <PeriodCards data={loaded} view={view} viewKey={viewKey} /> : <FreshSignupEmpty />)}
+        {loaded && (started ? (showCards ? <PeriodCards data={loaded} view={view} viewKey={viewKey} /> : null) : <FreshSignupEmpty />)}
       </div>
-      {started && <TodayCards data={loaded} reload={result.reload} />}
-      {started && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} reload={result.reload} />}
-    </>
+      {showCards && <TodayCards data={loaded} reload={result.reload} />}
+      {showCards && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} reload={result.reload} />}
+    </div>
   )
 }
 

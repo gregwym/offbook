@@ -150,7 +150,7 @@ func (s *TransactionService) previewSymbols(ctx context.Context, userID, account
 	}
 	var pairs []SymbolRename
 	if len(same) > 0 {
-		b, err := readBook(ctx, s.db, userID, accountID, false)
+		b, err := s.readAccountBook(ctx, userID, accountID, false)
 		if err != nil {
 			return nil, review, err
 		}

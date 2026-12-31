@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -90,5 +91,5 @@ func sourceReadError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Source record not found", "code": "SOURCE_RECORD_NOT_FOUND"})
 		return
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not read the source records", "code": "INTERNAL"})
+	apierror.Internal(c, err)
 }

@@ -121,6 +121,30 @@ describe('useScopedInsights (personal scope)', () => {
     expect(result.current.data.recurring).toEqual(fx.recurring)
   })
 
+  it('shows the other cards before the slow summary arrives, then fills its figures in (#1287)', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get(`${API}/dashboard/summary`, async () => {
+        await gate
+        return HttpResponse.json({ data: fx.dashboardSummary })
+      }),
+    )
+    const { result } = renderHook(() => useScopedInsights())
+    await waitFor(() => expect(result.current.state).toBe('ready'))
+    if (result.current.state !== 'ready') throw new Error('unreachable')
+    expect(result.current.data.summaryReady).toBe(false)
+    expect(result.current.data.allocation).toEqual(fx.allocation)
+    expect(result.current.data.accounts).toHaveLength(1)
+    release()
+    await waitFor(() => {
+      expect(result.current.state === 'ready' && result.current.data.summaryReady).toBe(true)
+    })
+    if (result.current.state !== 'ready') throw new Error('unreachable')
+    expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
+    expect(result.current.data.history_from).toBe(fx.dashboardSummary.history_from)
+  })
+
   afterEach(() => {
     server.resetHandlers()
   })
@@ -147,7 +171,7 @@ describe('useScopedInsights (household scope)', () => {
       expect.objectContaining({ id: 1, name: 'Checking', balance_checked_on: '2026-07-01', institution: null }),
     ])
     const books = asked.filter((r) => /^\/(dashboard|savings-goals)/.test(r))
-    expect(books).toHaveLength(5)
+    expect(books).toHaveLength(6)
     expect(books.filter((r) => !r.endsWith(' household'))).toEqual([])
     // A member's own account list never feeds the shared page.
     expect(asked.some((r) => r.startsWith('/accounts '))).toBe(false)

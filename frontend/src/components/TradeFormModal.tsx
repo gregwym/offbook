@@ -114,7 +114,7 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
     <ModalShell title={`Record trade — ${account.name}`} onClose={onClose} closeDisabled={submitting}>
       <div className="sheet-body space-y-4">
         {error && (
-          <div className="note note-error">
+          <div role="alert" className="note note-error">
             {error}
           </div>
         )}

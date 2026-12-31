@@ -137,18 +137,83 @@ func (e ActivityEvidence) compatible(r model.Transaction) bool {
 }
 
 func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
+	return e.candidatesWithKeys(rows, nil)
+}
+
+func (e ActivityEvidence) candidatesWithKeys(rows []model.Transaction, keys []string) []Candidate {
 	var out []Candidate
 	candidateDays := e.days()
-	for _, r := range rows {
-		if !e.compatible(r) || (e.Source == "plaid" && r.Source == "plaid") {
+	want := ""
+	if len(keys) == len(rows) {
+		want = e.Amount.String()
+	}
+	for i := range rows {
+		r := &rows[i]
+		if r.AssetID != e.AssetID || (r.Kind != model.KindFlow && r.Kind != model.KindTradeLeg) {
 			continue
 		}
-		c := Candidate{ID: r.ID, Source: r.Source, Description: r.Description, Pending: r.Pending, dayMatch: dayMatch(candidateDays, entryDayNames(r))}
+		var matches bool
+		if want != "" {
+			matches = keys[i] == want
+		} else {
+			matches = amountEqual(r.Amount, e.Amount)
+		}
+		if !matches && r.LoanPaymentPart != nil && *r.LoanPaymentPart == model.LoanPartReceipt && r.LoanNet.Valid {
+			matches = amountEqual(r.LoanNet.Decimal, e.Amount)
+		}
+		if !matches || (e.Source == "plaid" && r.Source == "plaid") {
+			continue
+		}
+		dm := dayMatch(candidateDays, entryDayNames(*r))
+		if dm == 0 {
+			continue
+		}
+		c := Candidate{ID: r.ID, Source: r.Source, Description: r.Description, Pending: r.Pending, dayMatch: dm}
 		if r.Kind == model.KindTradeLeg && r.TransferPairID != nil {
-			for i := range rows {
-				if rows[i].ID == *r.TransferPairID {
-					c.Cash = &rows[i].Amount
+			for j := range rows {
+				if rows[j].ID == *r.TransferPairID {
+					c.Cash = &rows[j].Amount
 				}
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (b accountBook) candidatesFor(e ActivityEvidence) []Candidate {
+	if b.rowByAmount == nil {
+		return e.candidatesWithKeys(b.Rows, b.rowAmountKeys)
+	}
+	want := e.Amount.String()
+	indices := b.rowByAmount[want]
+	if loan := b.rowByLoanNet[want]; len(loan) > 0 {
+		merged := make([]int, 0, len(indices)+len(loan))
+		merged = append(merged, indices...)
+		merged = append(merged, loan...)
+		slices.Sort(merged)
+		indices = slices.Compact(merged)
+	}
+	var out []Candidate
+	candidateDays := e.days()
+	for _, i := range indices {
+		r := &b.Rows[i]
+		if r.AssetID != e.AssetID || (r.Kind != model.KindFlow && r.Kind != model.KindTradeLeg) || (e.Source == "plaid" && r.Source == "plaid") {
+			continue
+		}
+		amountMatches := i < len(b.rowAmountKeys) && b.rowAmountKeys[i] == want
+		loanMatches := r.LoanPaymentPart != nil && *r.LoanPaymentPart == model.LoanPartReceipt && r.LoanNet.Valid && r.LoanNet.Decimal.String() == want
+		if !amountMatches && !loanMatches {
+			continue
+		}
+		dm := dayMatch(candidateDays, entryDayNames(*r))
+		if dm == 0 {
+			continue
+		}
+		c := Candidate{ID: r.ID, Source: r.Source, Description: r.Description, Pending: r.Pending, dayMatch: dm}
+		if r.Kind == model.KindTradeLeg && r.TransferPairID != nil {
+			if pair := b.row(*r.TransferPairID); pair != nil {
+				c.Cash = &pair.Amount
 			}
 		}
 		out = append(out, c)
@@ -289,6 +354,36 @@ type accountBook struct {
 	Stocks  map[int64]bool   `json:"-"`
 	Money   map[int64]bool   `json:"-"`
 	Symbols map[int64]string `json:"-"`
+	// encoded is the JSON this book hashes as for an import preview's version.
+	// One request shares it across the previews of an account's waiting files.
+	encoded []byte
+	// rowAmountKeys and asideAmountKeys are the canonical decimal strings of
+	// the rows, made once so matching a line does not compare its amount with
+	// every ledger row again.
+	rowAmountKeys   []string
+	asideAmountKeys []string
+	rowBankDays     []time.Time
+	asideBankDays   []time.Time
+	rowByAmount     map[string][]int
+	asideByAmount   map[string][]int
+	rowByLoanNet    map[string][]int
+	linkByKey       map[string]int
+}
+
+func indexAmounts(keys []string) map[string][]int {
+	out := make(map[string][]int, len(keys)/2+1)
+	for i, key := range keys {
+		out[key] = append(out[key], i)
+	}
+	return out
+}
+
+func amountKeys(rows []model.Transaction) []string {
+	keys := make([]string, len(rows))
+	for i := range rows {
+		keys[i] = rows[i].Amount.String()
+	}
+	return keys
 }
 
 func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (accountBook, error) {
@@ -392,6 +487,32 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 			}
 		}
 	}
+	b.rowAmountKeys = amountKeys(b.Rows)
+	b.asideAmountKeys = amountKeys(b.Aside)
+	b.rowBankDays = make([]time.Time, len(b.Rows))
+	for i := range b.Rows {
+		b.rowBankDays[i] = bankDay(b.Rows[i])
+	}
+	b.asideBankDays = make([]time.Time, len(b.Aside))
+	for i := range b.Aside {
+		b.asideBankDays[i] = bankDay(b.Aside[i])
+	}
+	b.rowByAmount = indexAmounts(b.rowAmountKeys)
+	b.asideByAmount = indexAmounts(b.asideAmountKeys)
+	b.rowByLoanNet = map[string][]int{}
+	for i := range b.Rows {
+		if b.Rows[i].LoanNet.Valid {
+			key := b.Rows[i].LoanNet.Decimal.String()
+			b.rowByLoanNet[key] = append(b.rowByLoanNet[key], i)
+		}
+	}
+	b.linkByKey = make(map[string]int, len(b.Links))
+	for i := range b.Links {
+		key := b.Links[i].Source + "\x00" + b.Links[i].SourceKey
+		if _, exists := b.linkByKey[key]; !exists {
+			b.linkByKey[key] = i
+		}
+	}
 	return b, nil
 }
 
@@ -404,6 +525,12 @@ func (b accountBook) row(id int64) *model.Transaction {
 }
 
 func (b accountBook) link(source, key string) *ActivityEvidence {
+	if b.linkByKey != nil {
+		if i, ok := b.linkByKey[source+"\x00"+key]; ok {
+			return &b.Links[i]
+		}
+		return nil
+	}
 	for i := range b.Links {
 		e := &b.Links[i]
 		if e.Source == source && e.SourceKey == key {

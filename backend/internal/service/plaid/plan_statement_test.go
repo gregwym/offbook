@@ -201,7 +201,7 @@ func twinGrants(bank int64) *planstatement.Statement {
 		Positions: []planstatement.Row{{"symbol": "TWNG", "name": "Twin Grant Labs", "asset_kind": "equity", "quantity": "8", "opening": "0"}},
 		Facts:     planstatement.Row{"account_type": "brokerage", "currency": "USD"},
 		Cash:      [2]string{"0.00", "0.00"},
-		Notices:   []string{"Line 6: could not be verified against a dated source line."},
+		Notices:   []string{"Line 6 needs a source check: no dated source line could be matched. Line 6: 2026-03-10, -80.00, page 1. Compare the date and amount of each line with the same line on the statement."},
 		Bank:      []planstatement.Bank{{Day: day, Shares: bank}},
 	}
 }
@@ -243,7 +243,7 @@ func TestSharesSoldForTaxAreNotSpending(t *testing.T) {
 // the lines, also when a line that stays still waits for the owner. An undo takes
 // back all of it.
 func TestReadingAgainWithoutTheComparison(t *testing.T) {
-	const notCompared = "The lines could not be compared with each other. An event that the statement prints in two places may be listed twice."
+	const notCompared = "The lines could not be compared with each other. Check the statement for an event printed twice before importing; it may be listed twice."
 	failed := func(string) string { return "No answer." }
 	for _, tc := range []struct {
 		name          string

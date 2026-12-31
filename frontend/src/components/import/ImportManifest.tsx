@@ -47,9 +47,10 @@ function Range({ row }: { row: ManifestRow }) {
 
 // ImportManifest is the account's pending statements: one row per file, sorted
 // by statement date, with what each will add and whether it is Ready.
-export function ImportManifest({ rows, history, busy, dismissing, dismissFailed, onOpen, onDismiss }: {
+export function ImportManifest({ rows, history, updating = false, busy, dismissing, dismissFailed, onOpen, onDismiss }: {
   rows: ManifestRow[]
   history: ImportHistoryEntry[]
+  updating?: boolean
   busy: boolean
   dismissing: number | null
   dismissFailed: number | null
@@ -58,7 +59,8 @@ export function ImportManifest({ rows, history, busy, dismissing, dismissFailed,
 }) {
   const gaps = gapNotices(rows, history)
   return (
-    <section aria-label="Pending statements" className="space-y-3">
+    <section aria-label="Pending statements" aria-busy={updating} className="space-y-3">
+      {updating && <p role="status" className="text-xs text-sub">Updating…</p>}
       {gaps.map((gap) => (
         <p key={gap} role="status" className="note note-warn text-xs">{gap}.</p>
       ))}

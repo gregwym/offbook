@@ -165,6 +165,7 @@ func (s *DashboardService) SetClock(fn func() time.Time) {
 // non-cash rows out of the transaction count for limited keys without
 // Investments.
 func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, period string, onlyCash ...bool) (*DashboardSummary, error) {
+	ctx = repository.WithLedgerDays(ctx)
 	from, to, err := resolvePeriod(period, s.now())
 	if err != nil {
 		return nil, err
@@ -185,7 +186,12 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 	if err != nil {
 		return nil, err
 	}
-	worth, err := s.value(ctx, book, holdings, s.now(), currency)
+	at := s.now()
+	req, err := s.prepareHoldingRequest(ctx, book, holdings, currency, at)
+	if err != nil {
+		return nil, err
+	}
+	worth, err := s.valueWith(ctx, req.val, book, holdings, at, currency)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +247,7 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		PrincipalPaidComplete: principalComplete,
 	}
 	if !book.Shared {
-		summary.AfterTax, err = s.afterTax(ctx, book, worth.total, holdings, currency)
+		summary.AfterTax, err = s.afterTax(ctx, book, worth.total, holdings, currency, at, req)
 		if err != nil {
 			return nil, err
 		}
@@ -270,13 +276,17 @@ type worth struct {
 // a price is left out of the total, and an unconfirmed quantity counts at its
 // ledger value; both mark their kind, and so the total, incomplete.
 func (s *DashboardService) value(ctx context.Context, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
+	return s.valueWith(ctx, s.val, book, holdings, at, currency)
+}
+
+func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
 	out := worth{complete: true, byKind: []KindValue{}, unpriced: []UnpricedAsset{}}
 	kinds := map[string]decimal.Decimal{}
 	partial := map[string]bool{}
 	named := map[int64]bool{}
 	for _, h := range holdings {
 		kind := model.AllocationKind(h.Kind, h.Symbol)
-		v, err := s.val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, at.UTC(), currency.ID)
+		v, err := val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, at.UTC(), currency.ID)
 		if err != nil && !errors.Is(err, valuation.ErrNoPrice) {
 			return worth{}, fmt.Errorf("value asset %d: %w", h.AssetID, err)
 		}
@@ -394,6 +404,7 @@ func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, s
 // Each point values what the ledger held on that day at that day's prices
 // (#282), so today's agrees with the headline.
 func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, span Span) ([]NetWorthPoint, error) {
+	ctx = repository.WithLedgerDays(ctx)
 	now := s.now()
 	tomorrow := utcDay(now).AddDate(0, 0, 1)
 	steps, err := span.steps()
@@ -426,8 +437,25 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, s
 	if err != nil {
 		return nil, err
 	}
+	assetIDs := map[int64]bool{}
+	for _, day := range holdings {
+		for _, h := range day {
+			assetIDs[h.AssetID] = true
+		}
+	}
+	for _, o := range openings {
+		assetIDs[o.AssetID] = true
+	}
+	assets, err := s.repo.Assets(ctx, sortedAssetIDs(assetIDs))
+	if err != nil {
+		return nil, err
+	}
+	priceRows, err := repository.PricesForRange(ctx, s.repo.DB(), valuationPairs(assetIDs, assets, currency.ID), instants[0], instants[len(instants)-1])
+	if err != nil {
+		return nil, fmt.Errorf("net worth: prices: %w", err)
+	}
 	trend := *s
-	trend.val = s.val.ForSeries(instants[len(instants)-1])
+	trend.val = s.val.WithPreloaded(priceRows, sortedAssets(assets))
 	joins, err := trend.joins(ctx, openings, steps[0].from, instants[len(instants)-1], currency)
 	if err != nil {
 		return nil, err
@@ -573,6 +601,27 @@ func joinedValues(book repository.Book, joins []join) []JoinedValue {
 		}
 	}
 	return out
+}
+
+// HistoryBounds are the first ledger day and the first day with income or
+// spending, the same values the summary carries. Insights reads them before
+// the slow summary so its cards can settle without waiting for net worth (#1294).
+type HistoryBounds struct {
+	HistoryFrom *string `json:"history_from"`
+	FlowsFrom   *string `json:"flows_from"`
+}
+
+// HistoryBounds reports where the book's history and flows start.
+func (s *DashboardService) HistoryBounds(ctx context.Context, book repository.Book) (HistoryBounds, error) {
+	history, err := s.repo.EarliestEntryDate(ctx, book)
+	if err != nil {
+		return HistoryBounds{}, err
+	}
+	flows, err := s.repo.EarliestFlowDate(ctx, book)
+	if err != nil {
+		return HistoryBounds{}, err
+	}
+	return HistoryBounds{HistoryFrom: dateOrNil(history), FlowsFrom: dateOrNil(flows)}, nil
 }
 
 // Allocation returns today's holdings by asset kind (fiat, equity, fund,

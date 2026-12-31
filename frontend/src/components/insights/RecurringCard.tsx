@@ -23,7 +23,7 @@ export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onO
   const active = items?.filter((r) => r.status !== 'lapsed')
   const hasReportsOnly = data.scope === 'household' && data.accounts.some((a) => a.visibility === 'reports_only')
   return (
-    <section aria-label="Recurring charges" className="card card-pad">
+    <section aria-label="Recurring charges" className="card card-pad min-w-0">
       <CardHeader title="Recurring charges" detail={items && items.length > 0 ? { label: 'Recurring charge details', onOpen } : undefined} />
       {!items || !active ? (
         <p className="empty" role="status">Loading…</p>

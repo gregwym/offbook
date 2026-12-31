@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -178,5 +179,5 @@ func (h *GlobalAISettingsHandler) writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": input.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not read or save AI settings.", "code": "INTERNAL"})
+	apierror.Internal(c, err)
 }

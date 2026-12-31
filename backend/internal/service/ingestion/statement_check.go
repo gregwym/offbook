@@ -282,6 +282,28 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 	return checked, notices
 }
 
+// RowsMoveDebtBackwards reports whether a card's or loan's rows say that money
+// was paid while the printed debt grew by that much, or the reverse. CheckTotals
+// accepts either sign for these accounts, because the debt may be printed as a
+// positive or a negative number, so it does not notice rows that were all read
+// the wrong way round.
+func RowsMoveDebtBackwards(ext *Extraction) bool {
+	st := ext.Statement
+	if st == nil || !model.IsLiabilityAccountType(strings.ToLower(strings.TrimSpace(st.AccountType))) {
+		return false
+	}
+	opening, okOpening := printedAmount(st.Summary.Opening)
+	closing, okClosing := printedAmount(st.Summary.Closing)
+	if !okOpening || !okClosing {
+		return false
+	}
+	grew := closing.Sub(opening)
+	if opening.Add(closing).IsNegative() {
+		grew = grew.Neg()
+	}
+	return !grew.IsZero() && CashMovement(ext.Rows).Net.Equal(grew)
+}
+
 // loanPaymentHasBreakdown reports whether a payment prints any part of how it
 // was applied.
 func loanPaymentHasBreakdown(p LoanPayment) bool {

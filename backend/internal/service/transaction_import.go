@@ -216,7 +216,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err != nil {
 		return nil, err
 	}
-	b, err := readBook(ctx, s.db, uid, aid, commit)
+	b, err := s.readAccountBook(ctx, uid, aid, commit)
 	if err != nil {
 		return nil, err
 	}
@@ -239,12 +239,8 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	var loanDetails *ingestion.LoanDetails
 	var prepared *ingestion.Extraction
 	if a.AccountType == "loan" && ext.Loan != nil {
-		var previous []model.LoanTerm
-		if s.db != nil {
-			_ = s.db.WithContext(ctx).Where("user_id = ? AND account_id = ?", uid, aid).
-				Order("effective_on ASC, id ASC").Find(&previous).Error
-		}
-		owner, err := ownerLoanPayments(ctx, s.db, uid, aid)
+		previous, _ := s.loanTermsFor(ctx, uid, aid)
+		owner, err := s.ownerLoanPaymentsFor(ctx, uid, aid)
 		if err != nil {
 			return nil, err
 		}
@@ -282,7 +278,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
-	r.Version = checksum(uid, aid, s.documentHash, source, ext.Rows, ext.Positions, ext.ClosingBalance, ext.ClosingBalanceAt, opt, b)
+	if !s.omitImportVersion || commit {
+		r.Version = importVersionChecksum(uid, aid, s.documentHash, source, ext, opt, b)
+	}
 	if commit && s.review.Version != "" && r.Version != s.review.Version {
 		return nil, ErrDifferenceChanged
 	}
@@ -324,7 +322,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 	}
 	if a.Currency == "" && s.assetRepo != nil && (stated != "" || slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Currency != "" })) {
-		quote, err := s.assetRepo.GetByID(ctx, a.PrimaryQuoteAssetID)
+		quote, err := s.assetByID(ctx, a.PrimaryQuoteAssetID)
 		if err != nil {
 			return nil, err
 		}
@@ -386,7 +384,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l := &lines[i]
 		l.row = row
 		l.asset = a.PrimaryQuoteAssetID
-		sourceKey := checksum(s.documentHash, row.Line)
+		sourceKey := checksumSourceKey(s.documentHash, row.Line)
 		if row.Currency == "" && row.Symbol == "" && row.Cash == nil {
 			row.Currency = stated
 		}
@@ -479,8 +477,14 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		l.read = row
 		l.tx = buildImportTxn(uid, a, source, row, jobID)
 		l.tx.AssetID = l.asset
+		// A summary is not written to the ledger, so a row's digest is only
+		// needed when an earlier link or an undone entry is checked against it.
+		digest := ""
+		if !s.summaryOnly {
+			digest = checksum(row)
+		}
 		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
-			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
+			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: digest, ReferenceDigest: referenceDigest(uid, aid, row),
 			JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly), Current: true,
 		}}
 		keys = append(keys, sourceKey)
@@ -512,6 +516,18 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	undone, err := s.undoneLines(ctx, uid, aid, source, keys)
 	if err != nil {
 		return nil, err
+	}
+	if s.summaryOnly {
+		hasUndone := map[string]bool{}
+		for k := range undone {
+			hasUndone[k[0]] = true
+		}
+		for i := range lines {
+			e := &lines[i].evidence
+			if e.Digest == "" && (hasUndone[e.SourceKey] || b.link(source, e.SourceKey) != nil) {
+				e.Digest = checksum(lines[i].read)
+			}
+		}
 	}
 	used := map[int64]bool{}
 	// An owner's choice keeps its entry even when an earlier line would
@@ -565,7 +581,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			rr.Status = ImportReport
 			continue
 		}
-		rr.Candidates = e.candidates(b.Rows)
+		rr.Candidates = b.candidatesFor(*e)
 		choice, explicit := opt.Matches[row.Line]
 		if explicit && period != nil {
 			// The line may belong to an entry of another day.
@@ -778,9 +794,8 @@ replan:
 	// second one, so the balance and the payment list keep one row.
 	if a.AccountType == "loan" && s.db != nil {
 		usedManual := map[int64]bool{}
-		var manual []model.Transaction
-		if err = s.db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND source = 'manual' AND kind = ? AND amount > 0 AND deleted_at IS NULL", uid, aid, model.KindFlow).
-			Order("transaction_date ASC, id ASC").Find(&manual).Error; err != nil {
+		manual, err := s.loanManualEntries(ctx, uid, aid)
+		if err != nil {
 			return nil, err
 		}
 		for i := range lines {
@@ -798,8 +813,10 @@ replan:
 			}
 		}
 	}
-	if err = s.fileImport(ctx, a, lines, choices, loanBank); err != nil {
-		return nil, err
+	if !s.summaryOnly || model.IsLiabilityAccountType(a.AccountType) {
+		if err = s.fileImport(ctx, a, lines, choices, loanBank); err != nil {
+			return nil, err
+		}
 	}
 	if period != nil {
 		if r.NotListed, err = b.reviewStatement(*period, closing, lines, opt.LeaveOut); err != nil {
@@ -855,7 +872,7 @@ replan:
 			}
 		}
 		if loanPreview != nil && loanDetails != nil {
-			presentLoanPreviewRows(r, loanDetails, a, s.db, ext)
+			s.presentLoanPreviewRows(ctx, r, loanDetails, a, ext)
 		}
 		return r, nil
 	}
@@ -1005,6 +1022,13 @@ func (s *TransactionService) undoneLines(ctx context.Context, uid, aid int64, so
 	if s.db == nil || s.documentHash == "" {
 		return out, nil
 	}
+	if s.reads != nil {
+		rows, err := s.undoneRecords(ctx, uid, aid)
+		if err != nil {
+			return nil, err
+		}
+		return undoneByKey(source, rows, undoneKeySet(keys)), nil
+	}
 	for chunk := range slices.Chunk(keys, 500) {
 		var rows []model.SourceRecord
 		if err := s.db.WithContext(ctx).Select("source_key", "digest", "transaction_id").
@@ -1034,7 +1058,7 @@ func (s *TransactionService) cashAsset(ctx context.Context, code string) (*model
 	if s.assetRepo == nil {
 		return nil, nil
 	}
-	currency, err := s.assetRepo.GetBySymbolKind(ctx, strings.ToUpper(code), model.AssetKindFiat)
+	currency, err := s.assetBySymbolKind(ctx, strings.ToUpper(code), model.AssetKindFiat)
 	if errors.Is(err, repository.ErrNotFound) {
 		return nil, nil
 	}

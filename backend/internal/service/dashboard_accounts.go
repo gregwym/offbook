@@ -91,6 +91,7 @@ type AccountChange struct {
 // is what its transactions say. A linked credit card shows its posted balance,
 // so its change leaves out what is pending as well.
 func (s *DashboardService) AccountChanges(ctx context.Context, book repository.Book, from time.Time) ([]AccountChange, error) {
+	ctx = repository.WithLedgerDays(ctx)
 	if !from.Before(s.now()) {
 		return nil, NewInputError("from must be a day that has begun")
 	}
@@ -111,25 +112,25 @@ func (s *DashboardService) AccountChanges(ctx context.Context, book repository.B
 	if err != nil {
 		return nil, err
 	}
+	starts, err := s.repo.EarliestEntryDatesByAccount(ctx, book.Flows)
+	if err != nil {
+		return nil, err
+	}
+	heldByAccount, err := s.repo.HoldingsByAccountAt(ctx, book.Flows, before)
+	if err != nil {
+		return nil, err
+	}
 	out := []AccountChange{}
 	for _, a := range accounts {
 		balance := now[a.ID]
 		if !balance.Complete {
 			continue
 		}
-		only := repository.Accounts(a.ID)
-		start, err := s.repo.EarliestEntryDate(ctx, repository.Book{Balances: only})
-		if err != nil {
-			return nil, err
-		}
-		if start == nil || start.After(before) {
+		start, known := starts[a.ID]
+		if !known || start.After(before) {
 			continue
 		}
-		held, err := s.repo.HoldingsAt(ctx, only, before)
-		if err != nil {
-			return nil, err
-		}
-		was, err := s.value(ctx, book, held, before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
+		was, err := s.value(ctx, book, heldByAccount[a.ID], before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
 		if err != nil {
 			return nil, err
 		}

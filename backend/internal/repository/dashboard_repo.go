@@ -452,9 +452,9 @@ func holdingsOf(rows []dayHolding) []Holding {
 	return out
 }
 
-// holdings reads the holdings of each day, comma-separated YYYY-MM-DD. An open
-// day is read on its own.
-func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
+// readDayHoldings reads the holdings of each day, comma-separated YYYY-MM-DD,
+// one row per account and asset. An open day is read on its own.
+func (r *DashboardRepository) readDayHoldings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
 	join, err := ledgerDays(ctx, r.db, accounts)
 	if err != nil {
 		return nil, err
@@ -490,14 +490,43 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 	if err != nil {
 		return nil, err
 	}
+	for i := range rows {
+		row := &rows[i]
+		row.Day = row.Day.UTC()
+		applyHoldingVesting(&row.Holding, timeline, row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond))
+	}
+	return rows, nil
+}
+
+// HoldingsByAccountAt is HoldingsAt for every account at once, grouped by
+// account. It reads the ledger once instead of once per account.
+func (r *DashboardRepository) HoldingsByAccountAt(ctx context.Context, accounts AccountSet, at time.Time) (map[int64][]Holding, error) {
+	rows, err := r.readDayHoldings(ctx, accounts, at.Format(time.DateOnly), !at.Before(time.Now()))
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64][]Holding, len(rows))
+	for _, row := range rows {
+		holding := row.Holding
+		holding.AccountID = 0
+		out[row.AccountID] = append(out[row.AccountID], holding)
+	}
+	return out, nil
+}
+
+// holdings reads the holdings of each day, merging accounts that hold the same
+// asset.
+func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
+	rows, err := r.readDayHoldings(ctx, accounts, days, open)
+	if err != nil {
+		return nil, err
+	}
 	type dayAsset struct{ day, asset int64 }
 	byKey := map[dayAsset]*dayHolding{}
 	reasons := map[dayAsset][]string{}
 	var order []dayAsset
 	for i := range rows {
 		row := &rows[i]
-		row.Day = row.Day.UTC()
-		applyHoldingVesting(&row.Holding, timeline, row.Day.AddDate(0, 0, 1).Add(-time.Nanosecond))
 		if row.VestingReason != "" {
 			reasons[dayAsset{row.Day.Unix(), row.AssetID}] = append(reasons[dayAsset{row.Day.Unix(), row.AssetID}], row.VestingReason)
 		}
@@ -611,6 +640,31 @@ func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (
 // book counts, or nil when there is none.
 func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, book Book) (*time.Time, error) {
 	return r.transactionDate(ctx, book.Balances, "MIN("+ledgerDaySQL+")")
+}
+
+// EarliestEntryDatesByAccount is EarliestEntryDate for every account at once,
+// read in one pass over the ledger instead of one pass per account.
+func (r *DashboardRepository) EarliestEntryDatesByAccount(ctx context.Context, accounts AccountSet) (map[int64]time.Time, error) {
+	join, err := ledgerDays(ctx, r.db, accounts)
+	if err != nil {
+		return nil, err
+	}
+	condition, value := accounts.where("t.user_id", "t.account_id")
+	var rows []struct {
+		AccountID int64
+		Day       time.Time
+	}
+	err = r.db.WithContext(ctx).Raw(
+		`SELECT t.account_id, MIN(`+ledgerDaySQL+`) AS day FROM transactions t `+join+
+			` WHERE t.deleted_at IS NULL AND `+condition+` GROUP BY t.account_id`, value).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]time.Time, len(rows))
+	for _, row := range rows {
+		out[row.AccountID] = row.Day.UTC()
+	}
+	return out, nil
 }
 
 // LatestTransactionDate is how far the book's named transactions reach, or

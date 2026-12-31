@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/apierror"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -35,7 +36,7 @@ func (b Books) read(c *gin.Context) (book repository.Book, ok bool) {
 	case errors.Is(err, service.ErrNoHousehold):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "NO_HOUSEHOLD"})
 	case err != nil:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		apierror.Internal(c, err)
 	}
 	return book, err == nil
 }
