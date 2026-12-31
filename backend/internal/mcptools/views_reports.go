@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -79,7 +80,12 @@ func report[I scoped, T any](src Sources, name, about, category string, read fun
 func (src Sources) reportViews() []View {
 	return []View{
 		report(src, "reports.summary", "Net worth, income and spending.", "totals", func(ctx context.Context, book repository.Book, in periodInput) (*service.DashboardSummary, error) {
-			return src.Dashboard.Summarize(ctx, book, in.Period)
+			bookName := mcpscope.Personal
+			if in.Shared {
+				bookName = mcpscope.Household
+			}
+			onlyCash := !AccessFrom(ctx).Can(bookName, mcpscope.Investments)
+			return src.Dashboard.Summarize(ctx, book, in.Period, onlyCash)
 		}),
 		report(src, "reports.accounts", "Accounts with their balances and who owns them.", "accounts", func(ctx context.Context, book repository.Book, _ scope) ([]service.AccountBalance, error) {
 			return src.Dashboard.Accounts(ctx, book)

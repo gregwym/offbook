@@ -159,7 +159,9 @@ func (r *DashboardRepository) Currency(ctx context.Context, book Book) (model.As
 // Summarize aggregates over [from, to). The account count is current; income,
 // spending, transaction count and categories belong to the period. Transfers
 // and hidden lines are excluded, as in every other report.
-func (r *DashboardRepository) Summarize(ctx context.Context, book Book, from, to time.Time) (*DashboardSummaryAggregates, error) {
+// onlyCash leaves out investment-account and non-cash rows from the
+// transaction count, as a limited key without Investments must not count them.
+func (r *DashboardRepository) Summarize(ctx context.Context, book Book, from, to time.Time, onlyCash ...bool) (*DashboardSummaryAggregates, error) {
 	out := &DashboardSummaryAggregates{}
 	db := r.db.WithContext(ctx)
 
@@ -169,10 +171,15 @@ func (r *DashboardRepository) Summarize(ctx context.Context, book Book, from, to
 		return nil, err
 	}
 	condition, value = book.Flows.where("user_id", "account_id")
-	if err := db.Table("transactions").
+	count := db.Table("transactions").
 		Where("deleted_at IS NULL AND transaction_date >= ? AND transaction_date < ?", from, to).
-		Where(condition, value).
-		Count(&out.TransactionCount).Error; err != nil {
+		Where(condition, value)
+	if len(onlyCash) > 0 && onlyCash[0] {
+		count = count.
+			Where("account_id NOT IN (SELECT id FROM accounts WHERE account_type IN ('investment', 'crypto'))").
+			Where("asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')")
+	}
+	if err := count.Count(&out.TransactionCount).Error; err != nil {
 		return nil, err
 	}
 

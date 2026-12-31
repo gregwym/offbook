@@ -35,10 +35,10 @@ Commercial APIs split read from write and grant data categories separately. The 
 
 **One category cannot leak through another.** The rules live with the views and the read tool:
 
-- Without Investments: `account`, `accounts` and `balance_at` omit positions, holding sources, gain and unpriced asset names; `transactions`, `transaction`, `tags`, `category_usage`, `suggestions` and `improvements` leave out investment accounts and non-cash assets, including totals, search and `spend_total`; `reports.summary` omits `net_worth_unpriced` while keeping `net_worth_complete`; `reports.net_worth` joined entries omit `kind`.
+- Without Investments: `account`, `accounts` and `balance_at` omit positions, holding sources, gain, unpriced asset names, `holdings_notice` and `vesting_reason`; `transactions`, `transaction`, `tags`, `category_usage`, `suggestions` and `improvements` leave out investment accounts and non-cash assets, including totals, search and `spend_total`; `reports.summary` omits `net_worth_unpriced` while keeping `net_worth_complete` and counts only cash rows in `transaction_count`; `reports.net_worth` joined entries omit `kind`.
 - Without Accounts: transactions still carry `account_name` (not a balance); `reports.net_worth` joined entries omit `account_id` and `name`; `reports.portfolio` omits its account list and account ids.
 - Without Spending: `reports.summary` omits `by_category`.
-- Without Budgets: `category_usage` omits the budget count and `improvements` omits budget moves.
+- Without Budgets: `category_usage` omits the budget count and `improvements` omits budget moves and the merged-category budget count.
 - Without Investments, `reports.summary.after_tax` keeps only `currency`, `net_worth`, `estimated_tax`, `after_tax`, `needs_rates` and `complete`; `settings.preferences` omits both tax rates; accounts omit `tax_treatment`. With Investments these fields and the after-tax holdings/unknown-cost lists, gains, rates and taxed amounts are returned in full.
 - Household reads still follow [ADR 0044](0044-one-book.md): a balance-only share shows in `reports.accounts` and as shared portfolio value, never its holdings, trades or transactions.
 
@@ -63,4 +63,4 @@ Fields are removed from the MCP result by mapping its JSON in `internal/mcptools
 - Adding a view without a category fails `TestEveryViewDeclaresCategory`; granting a new category needs a UI row and the backend constants in `internal/mcpscope`.
 - Full access keys and existing integrations keep every behavior.
 
-See `internal/mcpscope`, `internal/mcptools/access.go`, `internal/mcptools/restrict.go`, `TestLimitedKeyScopeMatrix`, `TestLimitedKeyDataIsolation`, `TestLimitedKeyRefusesWrites`, `TestLimitedKeyScopeChangesTakeEffect`, `TestMigration000110_KeyScopes`, `TestLimitedKeyAfterTaxSummary` and `TestLimitedKeySettingsTaxRates`, `MCPKeySection.test.tsx` and `acceptance/settings/mcp-keys.spec.ts`.
+See `internal/mcpscope`, `internal/mcptools/access.go`, `internal/mcptools/restrict.go`, `TestLimitedKeyScopeMatrix`, `TestLimitedKeyDataIsolation`, `TestLimitedKeyRefusesWrites`, `TestLimitedKeyScopeChangesTakeEffect`, `TestMigration000110_KeyScopes`, `TestLimitedKeyAfterTaxSummary`, `TestLimitedKeySettingsTaxRates`, `TestLimitedKeyAccountHidesHoldingsNotices`, `TestLimitedKeyImprovementsHideBudgets`, `MCPKeySection.test.tsx` and `acceptance/settings/mcp-keys.spec.ts`.

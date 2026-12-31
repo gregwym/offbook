@@ -161,12 +161,15 @@ func (s *DashboardService) SetClock(fn func() time.Time) {
 	s.now = fn
 }
 
-func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, period string) (*DashboardSummary, error) {
+// Summarize reports one period. onlyCash keeps investment-account and
+// non-cash rows out of the transaction count for limited keys without
+// Investments.
+func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, period string, onlyCash ...bool) (*DashboardSummary, error) {
 	from, to, err := resolvePeriod(period, s.now())
 	if err != nil {
 		return nil, err
 	}
-	agg, err := s.repo.Summarize(ctx, book, from, to)
+	agg, err := s.repo.Summarize(ctx, book, from, to, onlyCash...)
 	if err != nil {
 		return nil, err
 	}

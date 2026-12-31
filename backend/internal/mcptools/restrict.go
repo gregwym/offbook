@@ -65,7 +65,10 @@ func restrictViewData(ctx context.Context, book, name string, data any) any {
 			return data
 		}
 		out := asJSON(data)
-		eachObject(out, func(m map[string]any) { delete(m, "budget_moves") })
+		eachObject(out, func(m map[string]any) {
+			delete(m, "budget_moves")
+			delete(m, "budgets")
+		})
 		return out
 	case "reports.summary":
 		if spending && investments {
@@ -132,7 +135,8 @@ func restrictViewData(ctx context.Context, book, name string, data any) any {
 		}
 		out := asJSON(data)
 		eachObject(out, func(m map[string]any) {
-			dropFields(m, "positions", "holding_sources", "holdings_gain", "unpriced_assets", "tax_treatment")
+			dropFields(m, "positions", "holding_sources", "holdings_gain", "unpriced_assets", "tax_treatment",
+				"holdings_notice", "vesting_reason")
 		})
 		return out
 	case "account":
@@ -140,7 +144,8 @@ func restrictViewData(ctx context.Context, book, name string, data any) any {
 			return data
 		}
 		out := asJSON(data)
-		dropFields(out, "positions", "holding_sources", "holdings_gain", "unpriced_assets", "tax_treatment")
+		dropFields(out, "positions", "holding_sources", "holdings_gain", "unpriced_assets", "tax_treatment",
+			"holdings_notice", "vesting_reason")
 		return out
 	case "reports.portfolio":
 		if accounts {

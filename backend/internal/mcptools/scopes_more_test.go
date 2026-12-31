@@ -2,6 +2,7 @@ package mcptools_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -376,6 +377,9 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 	if summary["net_worth"] != "1500" || summary["spending"] != "200" {
 		t.Errorf("summary net worth/spending: %v / %v", summary["net_worth"], summary["spending"])
 	}
+	if summary["transaction_count"] != float64(2) {
+		t.Errorf("summary without Investments transaction_count %v, want 2 (cash rows only)", summary["transaction_count"])
+	}
 	if _, ok := summary["by_category"]; ok {
 		t.Errorf("summary without Spending still has by_category: %v", summary["by_category"])
 	}
@@ -509,6 +513,9 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 		}
 	}
 	summary = withInv.readMap("reports.summary", nil)
+	if summary["transaction_count"] != float64(4) {
+		t.Errorf("summary with Investments transaction_count %v, want 4", summary["transaction_count"])
+	}
 	if _, ok := summary["net_worth_unpriced"]; !ok {
 		t.Errorf("summary with Investments should list unpriced assets")
 	} else {
@@ -670,4 +677,75 @@ func TestLimitedKeySettingsTaxRates(t *testing.T) {
 		}
 	}
 	contains(t, fullInv.read("account", obj{"account_id": broker.ID}), `"tax_treatment":"taxable"`)
+}
+
+// TestLimitedKeyAccountHidesHoldingsNotices covers the holdings details that
+// ride on an account: a skipped-holding sync notice and the vesting reason
+// naming units held. Without Investments neither may appear in accounts or
+// account.
+func TestLimitedKeyAccountHidesHoldingsNotices(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	user := w.user("account-notices")
+	cookie := w.keySession(user)
+	acct := w.account(user, "Broker", "investment")
+	symbol := w.unique("VST")
+	stock := add(w, model.Asset{Symbol: symbol, Kind: model.AssetKindEquity})
+	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: today().AddDate(0, 0, -2), Price: decimal.NewFromInt(50), Source: "test"})
+	add(w, model.Position{UserID: user, AccountID: acct.ID, AssetID: stock.ID, Quantity: decimal.NewFromInt(10)})
+	notice := service.HoldingNoticeLine(acct.ID, symbol, "Missing quantity", time.Time{})
+	item := add(w, model.PlaidItem{UserID: user, PlaidItemID: w.unique("item"), AccessTokenEnc: []byte("fixture"),
+		Status: "active", LastSyncStatus: "ok_with_errors", LastSyncError: &notice})
+	w.ok(w.db.Model(acct).Update("plaid_item_id", item.PlaidItemID).Error)
+	total := decimal.NewFromInt(10)
+	vested, zero := decimal.NewFromInt(4), decimal.Zero
+	add(w, model.HoldingVestingEvidence{UserID: user, AccountID: acct.ID, AssetID: stock.ID,
+		AsOf: today().AddDate(0, 0, -2), Source: "plaid", State: model.VestingPartial,
+		Quantity: &total, VestedQuantity: &vested, UnvestedQuantity: &zero, Reason: "Bank reports partial vesting"})
+	stmtVested, stmtUnvested := decimal.NewFromInt(3), decimal.NewFromInt(2)
+	add(w, model.HoldingVestingEvidence{UserID: user, AccountID: acct.ID, AssetID: stock.ID,
+		AsOf: today().AddDate(0, 0, -1), Source: model.VestingSourceStatement, State: model.VestingComplete,
+		Quantity: &total, VestedQuantity: &stmtVested, UnvestedQuantity: &stmtUnvested})
+
+	full := w.connect(user)
+	fullDetail := full.read("account", obj{"account_id": acct.ID})
+	contains(t, fullDetail, `"holdings_notice"`, symbol, "Missing quantity", `"vesting_reason"`,
+		"reports 3 vested and 2 unvested units for 10 units held")
+	contains(t, full.read("accounts", nil), `"holdings_notice"`, symbol)
+
+	acctOnly, _, _ := w.limitedKey(user, cookie, []string{"personal:accounts"})
+	lacks(t, acctOnly.read("accounts", nil), "holdings_notice", "vesting_reason", "reports 3 vested", "Missing quantity")
+	lacks(t, acctOnly.read("account", obj{"account_id": acct.ID}), "holdings_notice", "vesting_reason", "reports 3 vested", "Missing quantity")
+
+	withInv, _, _ := w.limitedKey(user, cookie, []string{"personal:accounts", "personal:investments"})
+	contains(t, withInv.read("accounts", nil), `"holdings_notice"`, symbol, "Missing quantity")
+	contains(t, withInv.read("account", obj{"account_id": acct.ID}), `"holdings_notice"`, `"vesting_reason"`,
+		"reports 3 vested and 2 unvested units for 10 units held")
+}
+
+// TestLimitedKeyImprovementsHideBudgets covers a merged-category suggestion:
+// its budget moves and budget count stay behind Budgets.
+func TestLimitedKeyImprovementsHideBudgets(t *testing.T) {
+	w := newWorld(t, config.Config{})
+	user := w.user("improvements")
+	cookie := w.keySession(user)
+	w.ok(w.db.Model(&model.User{}).Where("id = ?", user).Update("is_admin", true).Error)
+	root := categoryID(t, w, "groceries")
+	shopping := categoryID(t, w, "shopping")
+	twin := add(w, model.Category{Name: "Groceries", Slug: w.unique("twin"), ParentID: &shopping})
+	checking := w.account(user, "Checking", "checking")
+	add(w, model.Transaction{UserID: user, AccountID: checking.ID, AssetID: w.usd, CategoryID: &root,
+		Kind: model.KindFlow, Source: "manual", Amount: decimal.RequireFromString("-5"), TransactionDate: today()})
+	add(w, model.Budget{UserID: &user, CategoryID: twin.ID, Amount: decimal.NewFromInt(100), Period: "monthly", IsActive: true})
+	key := fmt.Sprintf("merge:%d:%d", min(root, twin.ID), max(root, twin.ID))
+	add(w, model.SuggestionReview{UserID: user, Offered: []string{key}, Dismissed: map[string]int{},
+		Overlaps: json.RawMessage(`[]`)})
+
+	txOnly, _, _ := w.limitedKey(user, cookie, []string{"personal:transactions"})
+	out := txOnly.read("improvements", nil)
+	contains(t, out, "Same name in two places")
+	lacks(t, out, `"budgets"`, `"budget_moves"`)
+
+	withBudgets, _, _ := w.limitedKey(user, cookie, []string{"personal:transactions", "personal:budgets"})
+	out = withBudgets.read("improvements", nil)
+	contains(t, out, "Same name in two places", `"budgets":1`, `"budget_moves"`)
 }
