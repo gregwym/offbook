@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -933,6 +934,83 @@ func TestLedgerScale_QueryCountsDoNotGrowWithHoldings(t *testing.T) {
 		t.Errorf("net-worth SQL statements grew with holdings: 3 priced assets %d, 43 priced assets %d", baseNetWorth, withHoldingsNetWorth)
 	}
 	t.Logf("QUERYCOUNT summary 3=%d 43=%d; net-worth 3=%d 43=%d", baseSummary, withHoldingsSummary, baseNetWorth, withHoldingsNetWorth)
+}
+
+// rowCounter adds up the rows that every statement returns.
+type rowCounter struct {
+	sqlRecorder
+	rows atomic.Int64
+}
+
+func (r *rowCounter) LogMode(logger.LogLevel) logger.Interface { return r }
+func (r *rowCounter) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	_, rows := fc()
+	r.rows.Add(max(rows, 0))
+}
+
+// The after-tax estimate needs the ledger rows of the holdings it taxes, so
+// more bank and card purchases must not make the summary read more rows.
+func TestLedgerScale_SummaryRowsDoNotGrowWithPurchases(t *testing.T) {
+	s := makeScaleLedger(t)
+	seedScaleEdgeHoldings(t, s)
+	read := func() int64 {
+		rec := &rowCounter{}
+		svc := dashboardServiceWithDB(s.g.Session(&gorm.Session{Logger: rec}))
+		if _, err := svc.Summarize(context.Background(), repository.PersonalBook(s.user), service.PeriodCurrentMonth); err != nil {
+			t.Fatal(err)
+		}
+		return rec.rows.Load()
+	}
+	before := read()
+	groceries := categorySlugID(t, s.g, "groceries")
+	purchases := make([]*model.Transaction, 500)
+	for i := range purchases {
+		purchases[i] = &model.Transaction{
+			UserID: s.user, AccountID: s.accounts["LGR Checking 0"], AssetID: s.usd, CategoryID: &groceries, Kind: model.KindFlow,
+			Amount: decimal.NewFromInt(-7), TransactionDate: scaleDate(2026, time.March, 1+i%28), Source: "manual",
+		}
+	}
+	if err := s.g.CreateInBatches(&purchases, 500).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after := read(); after != before {
+		t.Errorf("summary read %d rows, and %d after 500 more purchases", before, after)
+	}
+}
+
+// One read of many days adds the ledger up in steps between them. Every day
+// must hold what a read of that day alone finds, whatever the gaps between the
+// days: around a split, a split-up cash opening and the first entries.
+func TestLedgerScale_ManyDaysHoldWhatEachDayHolds(t *testing.T) {
+	s := makeScaleLedger(t)
+	seedScaleEdgeHoldings(t, s)
+	repo := repository.NewDashboardRepository(s.g)
+	accounts := repository.PersonalBook(s.user).Balances
+	var instants []time.Time
+	for _, day := range []time.Time{
+		scaleDate(2024, time.November, 30), scaleDate(2024, time.December, 1), scaleDate(2025, time.February, 9),
+		scaleDate(2025, time.February, 10), scaleDate(2025, time.February, 11), scaleDate(2025, time.April, 11),
+		scaleDate(2025, time.May, 29), scaleDate(2025, time.June, 1), scaleDate(2025, time.December, 31), scaleDate(2026, time.May, 14),
+	} {
+		instants = append(instants, day.AddDate(0, 0, 1).Add(-time.Nanosecond))
+	}
+	together, err := repo.HoldingsOn(t.Context(), accounts, instants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, at := range instants {
+		alone, err := repo.HoldingsAt(t.Context(), accounts, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, want := fmt.Sprintf("%+v", together[i]), fmt.Sprintf("%+v", alone)
+		if got != want {
+			t.Errorf("%s: read with other days\n got %s\nwant %s", at.Format(time.DateOnly), got, want)
+		}
+	}
+	if len(together[0]) != 0 || len(together[len(together)-1]) < 5 {
+		t.Errorf("holdings before the first entry = %d, on the last day = %d", len(together[0]), len(together[len(together)-1]))
+	}
 }
 
 // TestLedgerScale_MeasureHoldings records the five-run medians for the 43

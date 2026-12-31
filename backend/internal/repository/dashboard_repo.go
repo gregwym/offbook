@@ -453,26 +453,37 @@ func holdingsOf(rows []dayHolding) []Holding {
 }
 
 // readDayHoldings reads the holdings of each day, comma-separated YYYY-MM-DD,
-// one row per account and asset. An open day is read on its own.
+// one row per account and asset. An open day is read on its own. The ledger is
+// added up once, into steps between the asked days: days_before is how many of
+// them end before a row counts. Each day then adds steps, not ledger rows.
 func (r *DashboardRepository) readDayHoldings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
 	join, err := ledgerDays(ctx, r.db, accounts)
 	if err != nil {
 		return nil, err
 	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
-	args := []any{model.KindOpeningBalance, days, value}
+	args := []any{days, model.KindOpeningBalance, value}
 	positions := trendPositions(open, days, accounts, &args)
 	// Keep accounts separate until vesting is applied: one account's unvested
 	// units must never be deducted from another account's holding.
 	var rows []dayHolding
 	err = r.db.WithContext(ctx).Raw(`
-		WITH balances AS (
-			SELECT day, t.user_id, t.account_id, t.asset_id,
-			       SUM(`+ledgerAmountSQL+`) FILTER (WHERE (t.kind = ? AND began.amount IS NULL) OR `+ledgerDaySQL+` <= day) AS quantity
-			FROM transactions t `+join+`, unnest(string_to_array(?, ',')::date[]) AS day
+		WITH asked AS MATERIALIZED (
+			SELECT ARRAY(SELECT DISTINCT unnest(string_to_array(?, ',')::date[]) ORDER BY 1) AS days
+		), steps AS MATERIALIZED (
+			SELECT t.user_id, t.account_id, t.asset_id,
+			       t.kind = ? AND began.amount IS NULL AS whole_opening,
+			       width_bucket(`+ledgerDaySQL+` - 1, asked.days) AS days_before,
+			       SUM(`+ledgerAmountSQL+`) AS quantity
+			FROM asked, transactions t `+join+`
 			WHERE t.deleted_at IS NULL AND `+condition+`
-			GROUP BY day, t.user_id, t.account_id, t.asset_id
-			HAVING MIN(`+ledgerDaySQL+`) <= day
+			GROUP BY 1, 2, 3, 4, 5
+		), balances AS (
+			SELECT d.day, s.user_id, s.account_id, s.asset_id,
+			       SUM(s.quantity) FILTER (WHERE s.whole_opening OR s.days_before < d.n) AS quantity
+			FROM steps s, asked, unnest(asked.days) WITH ORDINALITY AS d(day, n)
+			GROUP BY d.day, d.n, s.user_id, s.account_id, s.asset_id
+			HAVING MIN(s.days_before) < d.n
 		)
 		SELECT p.day, p.account_id, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
 		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed, BOOL_OR(p.mapped) AS mapped
