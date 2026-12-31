@@ -283,7 +283,7 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	}
 
 	// With only reports-only accounts left, totals still cover them, no
-	// transaction date or merchant is named, and coverage of flows remains.
+	// merchant is named, and coverage dates still follow those accounts.
 	if _, err := a.households.SetShare(ctx, owner, checking.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	}
 	wantDecimal(t, "reports-only income", reportsOnly.Income, "3200")
 	wantDecimal(t, "reports-only spending", reportsOnly.Spending, "1585")
-	if len(reportsOnly.Groups) != 3 || reportsOnly.HistoryFrom != nil || reportsOnly.FlowsFrom == nil || *reportsOnly.FlowsFrom != "2026-12-01" {
+	if len(reportsOnly.Groups) != 3 || reportsOnly.HistoryFrom == nil || *reportsOnly.HistoryFrom != "2026-12-01" || reportsOnly.FlowsFrom == nil || *reportsOnly.FlowsFrom != "2026-12-01" {
 		t.Errorf("reports-only-only book = %+v", reportsOnly)
 	}
 	onlyRest := namedMerchants(owner)
@@ -427,7 +427,7 @@ func TestHouseholdReports_HistoryFollowsSharingOnOneConnection(t *testing.T) {
 	}{
 		{model.VisibilityPrivate, later},
 		{model.VisibilityFullRead, early},
-		{model.VisibilityReportsOnly, later},
+		{model.VisibilityReportsOnly, early},
 	} {
 		t.Run(step.visibility, func(t *testing.T) {
 			a.share(t, other, step.visibility)

@@ -689,3 +689,88 @@ func TestHouseholdInvestments_Levels(t *testing.T) {
 		t.Errorf("after unshare: end=%s accounts=%+v", p.End, p.Accounts)
 	}
 }
+
+// TestHouseholdSharingLevels_ReportsOnlyCoverageDates keeps Insights cash flow,
+// category trends and Reports All time covering reports-only accounts: their
+// dates count like their numbers, while private accounts stay out. It is the
+// regression case for a household whose shares are all reports-only.
+func TestHouseholdSharingLevels_ReportsOnlyCoverageDates(t *testing.T) {
+	a := newApp(t)
+	db := a.db
+	owner, partner := seedUser(t, db, "cov-owner"), seedUser(t, db, "cov-partner")
+	_ = a.family(t, owner, partner)
+	a.reports.SetClock(func() time.Time { return time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC) })
+	income := incomeCategory(t, a)
+	groceries := seedCategory(t, db, "Coverage Groceries")
+	reports := seedAccount(t, db, partner, "Partner Reports Card")
+	a.share(t, reports, model.VisibilityReportsOnly)
+	private := seedAccount(t, db, owner, "Owner Private")
+	day := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
+
+	// The earliest rows are reports-only; a private account is older still and
+	// must neither start nor supply any coverage.
+	seedSharedTxn(t, db, reports, income, "Quiet Payroll", day(2, 27), "2500")
+	seedSharedTxn(t, db, reports, groceries, "Quiet Market", day(3, 10), "-90")
+	seedSharedTxn(t, db, reports, groceries, "Quiet Market", day(4, 10), "-120")
+	seedSharedTxn(t, db, reports, groceries, "Quiet Market", day(5, 10), "-70")
+	seedSharedTxn(t, db, private, groceries, "SECRET Private Market", day(1, 5), "-999")
+
+	var summary service.DashboardSummary
+	summaryBody := a.get(t, owner, "/dashboard/summary?scope=household", &summary)
+	if summary.FlowsFrom == nil || *summary.FlowsFrom != "2026-02-27" || summary.HistoryFrom == nil || *summary.HistoryFrom != "2026-02-27" {
+		t.Errorf("reports-only summary coverage = %v / %v, want 2026-02-27", summary.HistoryFrom, summary.FlowsFrom)
+	}
+	for _, forbidden := range []string{"Quiet Payroll", "Quiet Market", "SECRET"} {
+		if strings.Contains(summaryBody, forbidden) {
+			t.Errorf("reports-only summary names %q: %s", forbidden, summaryBody)
+		}
+	}
+
+	var options service.ReportOptions
+	optionsBody := a.get(t, owner, "/reports/options?scope=household", &options)
+	if options.HistoryFrom == nil || *options.HistoryFrom != "2026-02-27" || options.FlowsFrom == nil || *options.FlowsFrom != "2026-02-27" {
+		t.Errorf("reports-only options coverage = %v / %v, want 2026-02-27", options.HistoryFrom, options.FlowsFrom)
+	}
+	if strings.Contains(optionsBody, "Quiet") || strings.Contains(optionsBody, "SECRET") {
+		t.Errorf("reports-only options name a merchant: %s", optionsBody)
+	}
+
+	// All time starts at history_from; the February income and March–May
+	// spending are all inside it.
+	var all service.ReportSummary
+	allBody := a.get(t, owner, "/reports/summary?scope=household&interval=month&from=2026-02-01&to=2026-06-01", &all)
+	wantDecimal(t, "reports-only all-time income", all.Income, "2500")
+	wantDecimal(t, "reports-only all-time spending", all.Spending, "280")
+	if all.HistoryFrom == nil || *all.HistoryFrom != "2026-02-27" || all.FlowsFrom == nil || *all.FlowsFrom != "2026-02-27" {
+		t.Errorf("reports-only reports coverage = %v / %v, want 2026-02-27", all.HistoryFrom, all.FlowsFrom)
+	}
+	if strings.Contains(allBody, "Quiet") || strings.Contains(allBody, "SECRET") {
+		t.Errorf("reports-only report names a merchant: %s", allBody)
+	}
+
+	var flow []service.CashFlowStep
+	a.get(t, owner, "/dashboard/cash-flow?scope=household&from=2026-02-01&to=2026-06-01&interval=month", &flow)
+	if len(flow) != 4 || flow[0].Inflow != "2500" || flow[0].Outflow != "0" ||
+		flow[1].Outflow != "90" || flow[2].Outflow != "120" || flow[3].Outflow != "70" {
+		t.Errorf("reports-only cash flow = %+v", flow)
+	}
+
+	// Feb–Apr are the history months: (0 + 90 + 120) / 3 = 70. With no
+	// reports-only flow start, the average would have no earlier months.
+	trend, err := a.reports.CategoryTrend(t.Context(), householdBook(t, a, owner), time.Time{}, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groceriesTrend *service.CategoryTrendItem
+	for i := range trend {
+		if trend[i].CategoryID != nil && *trend[i].CategoryID == groceries.ID {
+			groceriesTrend = &trend[i]
+		}
+	}
+	if groceriesTrend == nil {
+		t.Fatalf("groceries missing from category trend: %+v", trend)
+	}
+	if groceriesTrend.TrailingMonths != 3 || groceriesTrend.TrailingAverage != "70" {
+		t.Errorf("reports-only category trend trailing = %s over %d months, want 70 over 3", groceriesTrend.TrailingAverage, groceriesTrend.TrailingMonths)
+	}
+}

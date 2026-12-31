@@ -128,10 +128,11 @@ type ReportSummary struct {
 	Complete         bool   `json:"complete"`
 	// HistoryFrom is the day of the first ledger entry of the book and
 	// FlowsFrom that of its first income or spending, both nil when there is
-	// none. Like Insights, they read only accounts that share their
-	// transactions, so a balance-only household has neither. Unlike Insights,
-	// HistoryFrom leaves hidden rows out and FlowsFrom follows the summary's
-	// line rules: transfer-only, hidden, non-flow and zero rows do not start it.
+	// none. Both cover every account whose numbers count in the book
+	// (Balances), including reports-only household shares; the dates carry no
+	// merchant or line detail. HistoryFrom leaves hidden rows out and
+	// FlowsFrom follows the summary's line rules: transfer-only, hidden,
+	// non-flow and zero rows do not start it.
 	HistoryFrom *string `json:"history_from"`
 	FlowsFrom   *string `json:"flows_from"`
 	// PrincipalPaid is the net of the rows of loan payment groups in the

@@ -601,29 +601,32 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 }
 
 // EarliestFlowDate is where the book's income and spending history starts, or
-// nil when it has none. Averages skip the months before it (#692).
+// nil when it has none. Averages skip the months before it (#692). Every
+// account whose numbers count in the book starts that history, named or not.
 func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MIN(t.transaction_date) FILTER (WHERE t.kind = 'flow')")
+	return r.transactionDate(ctx, book.Balances, "MIN(t.transaction_date) FILTER (WHERE t.kind = 'flow')")
 }
 
 // EarliestEntryDate is the day of the first ledger entry of any kind that the
-// book may show, or nil when there is none.
+// book counts, or nil when there is none.
 func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MIN("+ledgerDaySQL+")")
+	return r.transactionDate(ctx, book.Balances, "MIN("+ledgerDaySQL+")")
 }
 
-// LatestTransactionDate is how far the book's data reaches, or nil when it is
-// empty. A charge has stopped only when the book has moved past it (#653).
+// LatestTransactionDate is how far the book's named transactions reach, or
+// nil when it has none. A charge has stopped only when the book has moved past
+// it (#653). Recurring charges name merchants, so their horizon follows only
+// fully readable accounts (Flows).
 func (r *DashboardRepository) LatestTransactionDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MAX(t.transaction_date)")
+	return r.transactionDate(ctx, book.Flows, "MAX(t.transaction_date)")
 }
 
-func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, aggregate string) (*time.Time, error) {
-	condition, value := book.Flows.where("t.user_id", "t.account_id")
+func (r *DashboardRepository) transactionDate(ctx context.Context, accounts AccountSet, aggregate string) (*time.Time, error) {
+	condition, value := accounts.where("t.user_id", "t.account_id")
 	join := ""
 	if strings.Contains(aggregate, "began") {
 		var err error
-		if join, err = ledgerDays(ctx, r.db, book.Flows); err != nil {
+		if join, err = ledgerDays(ctx, r.db, accounts); err != nil {
 			return nil, err
 		}
 	}

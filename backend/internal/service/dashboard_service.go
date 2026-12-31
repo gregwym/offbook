@@ -48,8 +48,8 @@ type DashboardSummary struct {
 	Income             string     `json:"income"`
 	Spending           string     `json:"spending"`
 	// HistoryFrom is the day of the first entry in the ledger, and FlowsFrom that
-	// of the first income or spending. Both come only from accounts that share
-	// their transactions: the date of one is a detail of a transaction.
+	// of the first income or spending. Both cover every account whose numbers
+	// count in the book (Balances); a date carries no merchant or line detail.
 	HistoryFrom      *string                         `json:"history_from"`
 	FlowsFrom        *string                         `json:"flows_from"`
 	AccountCount     int64                           `json:"account_count"`

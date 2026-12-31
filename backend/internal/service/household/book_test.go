@@ -116,9 +116,11 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 			summary.Spending != "126" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
 			t.Errorf("summary for %d: %+v", reader, summary)
 		}
-		// When a balance-only account began is a date of its transactions.
-		if first := month.AddDate(0, -3, 0).Format(time.DateOnly); summary.HistoryFrom == nil || *summary.HistoryFrom != first {
-			t.Errorf("history for %d starts %v, want %s", reader, summary.HistoryFrom, first)
+		// A reports-only account counts in coverage too: its year-old row
+		// starts both the ledger history and the flow history.
+		if first := month.AddDate(-1, 0, 0).Format(time.DateOnly); summary.HistoryFrom == nil || *summary.HistoryFrom != first ||
+			summary.FlowsFrom == nil || *summary.FlowsFrom != first {
+			t.Errorf("coverage for %d starts %v / %v, want %s", reader, summary.HistoryFrom, summary.FlowsFrom, first)
 		}
 		var accounts []service.AccountBalance
 		a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)

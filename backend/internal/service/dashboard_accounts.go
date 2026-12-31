@@ -118,7 +118,7 @@ func (s *DashboardService) AccountChanges(ctx context.Context, book repository.B
 			continue
 		}
 		only := repository.Accounts(a.ID)
-		start, err := s.repo.EarliestEntryDate(ctx, repository.Book{Flows: only})
+		start, err := s.repo.EarliestEntryDate(ctx, repository.Book{Balances: only})
 		if err != nil {
 			return nil, err
 		}
