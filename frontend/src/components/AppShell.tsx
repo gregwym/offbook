@@ -1,20 +1,12 @@
 import {
-  ChartColumnIncreasing,
-  ChartPie,
-  ChartNoAxesCombined,
   ChevronDown,
   ChevronsUpDown,
   Ellipsis,
-  LayoutDashboard,
   LogOut,
   Palette,
-  ReceiptText,
-  Settings,
-  Target,
   UserPlus,
   UserRound,
   UsersRound,
-  Wallet,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
@@ -27,36 +19,8 @@ import { useScopeStore } from '../store/scopeStore'
 import { keepScroll } from '../lib/keptScroll'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { bookForPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
+import { orderNavItems, PHONE_BAR_COUNT, useNavOrder, type NavItem } from '../lib/navigation'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
-
-type NavItem = { to: string; label: string; icon: typeof LayoutDashboard }
-
-// Personal-scope routes — mutually exclusive with HOUSEHOLD_NAV per
-// .claude/rules/frontend.md (sidebar renders only the active scope's list).
-// Investments compares accounts. Account management and trades stay in
-// Accounts and Transactions respectively.
-const PERSONAL_NAV: NavItem[] = [
-  { to: '/insights',      label: 'Insights',      icon: LayoutDashboard },
-  { to: '/accounts',      label: 'Accounts',      icon: Wallet },
-  { to: '/transactions',  label: 'Transactions',  icon: ReceiptText },
-  { to: '/investments',   label: 'Investments',   icon: ChartNoAxesCombined },
-  { to: '/reports',       label: 'Reports',       icon: ChartColumnIncreasing },
-  { to: '/budgets',       label: 'Budgets',       icon: ChartPie },
-  { to: '/savings-goals', label: 'Goals',         icon: Target },
-  { to: '/settings',      label: 'Settings',      icon: Settings },
-]
-
-// Household-scope routes — all under /h/* (frontend rule). Only rendered when
-// the user has an active membership AND has picked household scope.
-const HOUSEHOLD_NAV: NavItem[] = [
-  { to: '/h/insights',  label: 'Insights',     icon: LayoutDashboard },
-  { to: '/h/investments', label: 'Investments', icon: ChartNoAxesCombined },
-  { to: '/h/budgets',   label: 'Budgets',      icon: ChartPie },
-  { to: '/h/goals',     label: 'Goals',        icon: Target },
-  { to: '/h/reports',   label: 'Reports',      icon: ChartColumnIncreasing },
-  { to: '/h/members',   label: 'Members',      icon: UsersRound },
-  { to: '/h/settings',  label: 'Settings',     icon: Settings },
-]
 
 export function AppShell() {
   const { active, available, householdId, hydrated, loading, error, hydrate, setScope, syncActive } = useScopeStore()
@@ -73,6 +37,7 @@ export function AppShell() {
   const householdAllowed = available.includes(SCOPE_HOUSEHOLD) && householdId != null
   const householdUnavailable = routeScope === SCOPE_HOUSEHOLD && !householdAllowed
   const effective: Scope = householdUnavailable ? SCOPE_PERSONAL : routeScope
+  const navOrder = useNavOrder(user?.id, effective)
 
   // Another page starts at the top. The way back leads to where it was left.
   const last = useRef<string>(null)
@@ -154,11 +119,12 @@ export function AppShell() {
 
   const pageReady = active === effective
   const household = effective === SCOPE_HOUSEHOLD
-  const items = household ? HOUSEHOLD_NAV : PERSONAL_NAV
+  const items = orderNavItems(effective, navOrder)
   const BookIcon = household ? UsersRound : UserRound
   const bookName = household ? 'Household' : 'Personal'
-  // The dock holds five. When the book has more pages, the rest go under More.
-  const docked = items.length > 5 ? items.slice(0, 4) : items
+  // The dock holds five. When the book has more pages, the first four follow
+  // the person's order and the rest go under More.
+  const docked = items.length > PHONE_BAR_COUNT + 1 ? items.slice(0, PHONE_BAR_COUNT) : items
   const more = items.slice(docked.length)
 
   const books: MenuItem[] = [

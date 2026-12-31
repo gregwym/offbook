@@ -1,6 +1,7 @@
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { setThemePreference, type ThemePreference, useThemePreference } from '../../lib/theme'
 import { SettingsCard } from './SettingsCard'
+import { TabOrderSection } from './TabOrderSection'
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; icon: typeof Sun }> = [
   { value: 'system', label: 'System', icon: Monitor },
@@ -13,29 +14,32 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; icon: typeof
 export function AppearanceSection() {
   const theme = useThemePreference()
   return (
-    <SettingsCard title="Appearance" sub="Choose how Offbook looks on this device.">
-      <fieldset>
-        <legend className="sr-only">Theme</legend>
-        <div className="grid grid-cols-3 gap-2.5 md:gap-4">
-          {THEME_OPTIONS.map((option) => (
-            <label key={option.value} className="group relative flex cursor-pointer flex-col gap-2 rounded-xl border border-line p-2 has-checked:border-accent has-checked:bg-tint has-focus-visible:outline-3 has-focus-visible:outline-accent/60 md:p-2.5">
-              <Preview look={option.value} />
-              <span className="flex items-center gap-1.5 pb-0.5 pl-0.5 text-[0.8125rem] font-medium text-body group-has-checked:text-accent">
-                <input
-                  type="radio"
-                  name="appearance-theme"
-                  value={option.value}
-                  checked={theme === option.value}
-                  onChange={() => setThemePreference(option.value)}
-                  className="absolute inset-0 size-full cursor-pointer opacity-0"
-                />
-                <option.icon size={15} aria-hidden="true" /> {option.label}
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-    </SettingsCard>
+    <div className="flex flex-col gap-4">
+      <SettingsCard title="Appearance" sub="Choose how Offbook looks on this device.">
+        <fieldset>
+          <legend className="sr-only">Theme</legend>
+          <div className="grid grid-cols-3 gap-2.5 md:gap-4">
+            {THEME_OPTIONS.map((option) => (
+              <label key={option.value} className="group relative flex cursor-pointer flex-col gap-2 rounded-xl border border-line p-2 has-checked:border-accent has-checked:bg-tint has-focus-visible:outline-3 has-focus-visible:outline-accent/60 md:p-2.5">
+                <Preview look={option.value} />
+                <span className="flex items-center gap-1.5 pb-0.5 pl-0.5 text-[0.8125rem] font-medium text-body group-has-checked:text-accent">
+                  <input
+                    type="radio"
+                    name="appearance-theme"
+                    value={option.value}
+                    checked={theme === option.value}
+                    onChange={() => setThemePreference(option.value)}
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                  />
+                  <option.icon size={15} aria-hidden="true" /> {option.label}
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </SettingsCard>
+      <TabOrderSection />
+    </div>
   )
 }
 
