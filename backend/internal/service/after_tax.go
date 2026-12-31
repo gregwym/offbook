@@ -149,8 +149,10 @@ func (s *DashboardService) afterTax(ctx context.Context, book repository.Book, n
 			continue
 		}
 		cost, err := PositionCost(ctx, s.repo.DB(), txRepo, priceRepo, model.Position{
-			UserID: userID, AccountID: h.AccountID, AssetID: h.AssetID, Quantity: qty,
+			UserID: userID, AccountID: h.AccountID, AssetID: h.AssetID, Quantity: h.Quantity,
 			CostBasis: h.CostBasis, Mapped: h.Mapped, UnitsDiffer: h.UnitsDiffer,
+			VestingTracked: h.VestingTracked, VestedQuantity: h.CountedQuantity, UnvestedQuantity: h.UnvestedQuantity,
+			UnknownVestingQuantity: h.UnknownVestingQuantity, VestingState: h.VestingState, VestingReason: h.VestingReason,
 		}, currency.ID)
 		if err != nil {
 			return nil, fmt.Errorf("after tax: cost %d/%d: %w", h.AccountID, h.AssetID, err)

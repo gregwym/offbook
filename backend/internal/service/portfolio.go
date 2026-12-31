@@ -743,12 +743,13 @@ func (s *DashboardService) fillPortfolio(ctx context.Context, run *portfolioRun)
 	costs := map[holdingKey]*decimal.Decimal{}
 	for _, p := range run.positions {
 		a := run.replay.assets[p.AssetID]
-		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat ||
-			(p.VestingTracked && (p.VestingState != model.VestingComplete || p.UnvestedQuantity.IsPositive() || p.UnknownVestingQuantity.IsPositive())) {
+		if p.Quantity.IsZero() || p.CostCurrencyID != run.replay.currency.ID || model.AllocationKind(a.Kind, a.Symbol) == model.AssetKindFiat {
 			continue
 		}
 		cost, err := PositionCost(ctx, s.repo.DB(), entries, prices, model.Position{UserID: p.OwnerUserID, AccountID: p.AccountID,
-			AssetID: p.AssetID, Quantity: p.Quantity, CostBasis: p.CostBasis, Mapped: p.Mapped}, p.CostCurrencyID)
+			AssetID: p.AssetID, Quantity: p.Quantity, CostBasis: p.CostBasis, Mapped: p.Mapped,
+			VestingTracked: p.VestingTracked, VestedQuantity: p.VestedQuantity, UnvestedQuantity: p.UnvestedQuantity,
+			UnknownVestingQuantity: p.UnknownVestingQuantity, VestingState: p.VestingState, VestingReason: p.VestingReason}, p.CostCurrencyID)
 		if err != nil {
 			return err
 		}
