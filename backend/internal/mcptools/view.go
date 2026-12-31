@@ -103,14 +103,11 @@ func (d days) bounds() (from, to *time.Time, err error) {
 // period returns the days as a half-open range, this month when none are given.
 func (d days) period() (from, until time.Time, err error) {
 	start, end, err := d.bounds()
-	last := time.Now().UTC()
-	if end != nil {
-		last = *end
-	}
-	from = time.Date(last.Year(), last.Month(), 1, 0, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
+	from = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	until = from.AddDate(0, 1, 0)
 	if end != nil {
-		until = last.AddDate(0, 0, 1)
+		until = end.AddDate(0, 0, 1)
 	}
 	if start != nil {
 		from = *start
