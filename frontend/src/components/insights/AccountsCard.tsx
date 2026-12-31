@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
+import { useAuthStore } from '../../store/authStore'
 import { accountTypeLabel } from '../../types/account'
 import { AccountBalance } from '../AccountBalance'
 import { CardHeader } from '../CardHeader'
@@ -13,6 +14,11 @@ import { RowLink } from '../RowLink'
 
 export function AccountsCard({ data }: { data: InsightsData }) {
   const personal = data.scope === 'personal'
+  const userID = useAuthStore((s) => s.user?.id)
+  // A member who just joined sees the others' accounts here, but none of
+  // their own count until they choose which ones to share.
+  const noneMine = !personal && !data.accounts.some((a) => a.owner_user_id === userID)
+  const chooseShared = <DetailLink to="/h/settings" className="link">Choose which accounts to share in Household settings</DetailLink>
   const [ledger, setLedger] = useState<InsightsData['accounts'][number] | null>(null)
   return (
     <section aria-label="Accounts" className="card card-pad min-w-0">
@@ -23,7 +29,7 @@ export function AccountsCard({ data }: { data: InsightsData }) {
             'No accounts yet — add your first account to start.'
           ) : (
             <>
-              No shared accounts yet. <DetailLink to="/h/settings" className="link">Choose which accounts to share in Household settings</DetailLink>.
+              No shared accounts yet. {chooseShared}.
             </>
           )}
         </p>
@@ -56,6 +62,9 @@ export function AccountsCard({ data }: { data: InsightsData }) {
             </li>
           ))}
         </ul>
+      )}
+      {noneMine && data.accounts.length > 0 && (
+        <p className="mt-3 text-xs text-sub">None of your accounts are shared yet. {chooseShared}.</p>
       )}
       {ledger && (
         <HouseholdAccountLedger
