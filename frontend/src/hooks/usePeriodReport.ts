@@ -51,8 +51,8 @@ async function previously(scope: Scope, { previous }: Period) {
 // last complete report stays and `loading` is true. On the first load each part
 // appears as soon as it arrives, with the parts still pending marked undefined.
 export function usePeriodReport(scope: Scope, period: Period | null, version: number) {
-  const [loaded, setLoaded] = useState<{ key: string; scope: Scope; report: PeriodReport } | null>(null)
-  const loadedRef = useRef<{ key: string; scope: Scope; report: PeriodReport } | null>(null)
+  const [loaded, setLoaded] = useState<{ key: string; scope: Scope; report: PeriodReport; complete: boolean } | null>(null)
+  const loadedRef = useRef<{ key: string; scope: Scope; report: PeriodReport; complete: boolean } | null>(null)
   useEffect(() => { loadedRef.current = loaded }, [loaded])
   const [attempt, setAttempt] = useState(0)
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
@@ -78,7 +78,7 @@ export function usePeriodReport(scope: Scope, period: Period | null, version: nu
       // The first read fills each card in place. When the days change, hold
       // the complete report already on screen until every new part is here.
       if (previous && remaining > 0) return
-      setLoaded({ key, scope, report: { ...report } })
+      setLoaded({ key, scope, report: { ...report }, complete: remaining === 0 })
     }
     // Each part is null when its read failed, never left pending.
     const settle = <T,>(read: Promise<T | null>, apply: (value: T | null) => void) => {
@@ -101,5 +101,10 @@ export function usePeriodReport(scope: Scope, period: Period | null, version: nu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
-  return { report: loaded?.scope === scope ? loaded.report : null, loading: loaded?.key !== key, retry }
+  return {
+    report: loaded?.scope === scope ? loaded.report : null,
+    loading: loaded?.key !== key,
+    complete: loaded?.key === key && loaded.complete,
+    retry,
+  }
 }

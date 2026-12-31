@@ -19,17 +19,9 @@ export function keepScroll(key: string, box: Element, source: EventTarget = box)
     cancelAnimationFrame(frame)
     frame = 0
   }
-  // Keep holding for a moment after the height looks right: cards that fill
-  // in after the first render can change height above the resting point and
-  // the browser's scroll anchoring would otherwise move it.
-  let lastHeight = -1
-  let steady = 0
   const hold = (at: Place) => {
     box.scrollTop = at.top
-    const height = box.scrollHeight
-    steady = height === lastHeight && height >= at.height ? steady + 1 : 0
-    lastHeight = height
-    frame = (height < at.height || steady < 30) && performance.now() < until ? requestAnimationFrame(() => hold(at)) : 0
+    frame = box.scrollHeight < at.height && performance.now() < until ? requestAnimationFrame(() => hold(at)) : 0
   }
   if (kept) hold(kept)
   else note()
