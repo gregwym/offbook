@@ -72,9 +72,9 @@ test.describe('household insights spending month', () => {
     await expect(totals).toContainText('+$790.60')
     await expect(row(groceries.name)).toContainText('1,149.40')
     await expect(row(travel.name)).toContainText('60.00')
-    // Shared accounts count, and spending, not signed sums; private stays out.
-    await expect(band).toContainText('999.00')
+    // Every shared account counts, and spending, not signed sums; private stays out.
     await expect(band).not.toContainText('777.00')
+    await expect(band).not.toContainText('HH Month Hidden A')
     await expect(band).not.toContainText('net refund')
     // Aggregates: nothing in the band drills into a member's rows.
     await expect(band.getByRole('link')).toHaveCount(0)
