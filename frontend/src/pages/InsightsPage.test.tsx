@@ -807,7 +807,7 @@ describe('InsightsPage accounts band labels', () => {
   it('shows the balance check date only on the household row that supplies one', async () => {
     setHouseholdScope(1)
     const shared = { name: 'Shared savings', account_id: 10, account_type: 'savings', currency: 'USD',
-      balance: '200', complete: true, owner_user_id: 2, visibility: 'balance_only' }
+      balance: '200', complete: true, owner_user_id: 2, visibility: 'reports_only' }
     server.use(http.get('*/dashboard/accounts', () => HttpResponse.json({
       data: [{ ...shared, balance_checked_on: '2026-11-03' }, { ...shared, account_id: 11, name: 'Undated' }],
       total: 2,
@@ -1981,6 +1981,44 @@ describe('InsightsPage category groups', () => {
     await waitFor(() => expect(within(band).getByText('Food & Dining')).toBeVisible())
     list = within(band).getByRole('list')
     expect(await within(list).findByText('Groceries')).toBeVisible()
+  })
+})
+
+describe('InsightsPage household sharing levels', () => {
+  beforeEach(() => { resetStores() })
+
+  it('shows merchant and recurring names only from fully visible accounts and says when reports-only accounts are left out', async () => {
+    setHouseholdScope(1)
+    server.use(
+      http.get('*/dashboard/accounts', () => HttpResponse.json({
+        data: [
+          { account_id: 1, name: 'Joint checking', account_type: 'checking', currency: 'USD', balance: '200', complete: true, owner_user_id: 1, visibility: 'full_read' },
+          { account_id: 2, name: 'Quiet savings', account_type: 'savings', currency: 'USD', balance: '300', complete: true, owner_user_id: 2, visibility: 'reports_only' },
+        ],
+        total: 2,
+      })),
+      http.get('*/dashboard/top-merchants', () => HttpResponse.json({
+        data: [
+          { merchant: 'Cafe Read', amount: '80', count: 2, complete: true },
+          { merchant: 'From accounts shared for reports only', amount: '40', count: 0, complete: true, reports_only: true },
+        ],
+      })),
+      http.get('*/dashboard/recurring', () => HttpResponse.json({ data: [], total: 0 })),
+    )
+    renderPage(<InsightsPage />)
+    const spending = await card('Spending')
+    fireEvent.click(within(spending).getByRole('button', { name: 'Merchants' }))
+    const list = await within(spending).findByRole('list', { name: 'Top merchants' })
+    expect(within(list).getByText('Cafe Read').closest('li')).toHaveTextContent('80.00')
+    const rest = within(list).getByText('From accounts shared for reports only').closest('li')
+    expect(rest).toHaveTextContent('40.00')
+    expect(rest).not.toHaveTextContent('×')
+    expect(list).not.toHaveTextContent('Quiet Bistro')
+    expect(spending).toHaveTextContent('accounts shared for reports only is included in totals and shown as one row, not by merchant')
+    expect(within(list).queryAllByRole('link')).toHaveLength(0)
+
+    const recurring = await card('Recurring charges')
+    expect(await within(recurring).findByText(/No recurring charges from fully visible accounts/)).toHaveTextContent('accounts shared for reports only aren’t listed')
   })
 })
 

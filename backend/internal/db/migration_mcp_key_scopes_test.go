@@ -43,9 +43,8 @@ func TestMigration000110_KeyScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := m.Up(); err != nil {
-		t.Fatal(err)
-	}
+	// Pin 110: later migrations may have no down file of their own.
+	mustMigrateTo(t, m, 110)
 	var fullScopes, limitedScopes sql.NullString
 	if err := conn.QueryRow(`SELECT scopes::text FROM mcp_keys WHERE id = $1`, fullID).Scan(&fullScopes); err != nil {
 		t.Fatal(err)

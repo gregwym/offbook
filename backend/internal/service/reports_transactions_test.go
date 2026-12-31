@@ -698,7 +698,7 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 		t.Errorf("empty options = %+v", empty)
 	}
 	// A shared book carries categories and shared coverage only.
-	shared := repository.Book{CurrencyOf: userID, Flows: repository.Accounts(checkingID, second.ID), Shared: true}
+	shared := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID, second.ID), Flows: repository.Accounts(checkingID, second.ID), Shared: true}
 	sharedOptions, err := dash.ReportsOptions(ctx, shared)
 	if err != nil {
 		t.Fatal(err)
@@ -714,7 +714,7 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 	}
 	// Shared coverage follows the shared accounts only: another user's rows
 	// and hidden rows cannot move it.
-	onlySharedBook := repository.Book{CurrencyOf: userID, Flows: repository.Accounts(checkingID), Shared: true}
+	onlySharedBook := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID), Flows: repository.Accounts(checkingID), Shared: true}
 	onlyShared, err := dash.ReportsOptions(ctx, onlySharedBook)
 	if err != nil {
 		t.Fatal(err)

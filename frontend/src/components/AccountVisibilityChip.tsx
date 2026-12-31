@@ -5,6 +5,7 @@ import {
   setAccountShare,
   type AccountShareVisibility,
 } from '../api/accountShares'
+import { describeError } from '../lib/errors'
 import { Menu } from './Menu'
 
 type Props = {
@@ -15,41 +16,46 @@ type Props = {
 const OPTIONS: Array<{ value: AccountShareVisibility; label: string; description: string; icon: React.ComponentType<{ size?: number }> }> = [
   {
     value: 'private',
-    label: 'Private',
-    description: 'Hidden from the household. Default for new accounts.',
+    label: 'Not shared',
+    description: 'Hidden from the household. New accounts start here.',
     icon: Lock,
   },
   {
-    value: 'balance_only',
-    label: 'Balance-only',
-    description: "Household sees this account's balance in aggregates. Transactions stay private.",
+    value: 'reports_only',
+    label: 'In household reports',
+    description: 'Balance and totals count in household reports. Transactions, merchants and holdings stay private.',
     icon: EyeOff,
   },
   {
-    value: 'balance_and_txns',
-    label: 'Balance + transactions',
-    description: 'Household sees the balance and every transaction in shared aggregates.',
+    value: 'full_read',
+    label: 'Fully visible',
+    description: 'Balance and totals count in household reports, and household members can see this account’s merchants, recurring charges and holdings. Read-only.',
     icon: Eye,
   },
 ]
 
 const STYLES: Record<AccountShareVisibility, string> = {
   private: '',
-  balance_only: 'badge-accent',
-  balance_and_txns: 'badge-gain',
+  reports_only: 'badge-accent',
+  full_read: 'badge-gain',
 }
+
+const KNOWN = new Set(OPTIONS.map((o) => o.value))
 
 // AccountVisibilityChip shows what the household sees of an account
 // and lets its owner change it.
 // Read happens lazily on mount; PUT is optimistic with rollback on error.
 export function AccountVisibilityChip({ accountID, householdID }: Props) {
   const [visibility, setVisibility] = useState<AccountShareVisibility>('private')
-  const [state, setState] = useState<'loading' | 'ready' | 'saving' | 'unread' | 'unsaved'>('loading')
+  const [state, setState] = useState<'loading' | 'ready' | 'saving' | 'unread' | 'unsaved' | 'stale'>('loading')
 
   const load = useCallback(() => listAccountShares(accountID)
     .then((shares) => {
       // A user is in one household at most, so an account has one share or none.
-      setVisibility(shares[0]?.visibility ?? 'private')
+      const found = shares[0]?.visibility ?? 'private'
+      // A level this page does not know is never guessed as another one.
+      if (!KNOWN.has(found)) { setState('unread'); return }
+      setVisibility(found)
       setState('ready')
     })
     .catch(() => setState('unread')), [accountID])
@@ -63,9 +69,12 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
     try {
       await setAccountShare(accountID, householdID, next)
       setState('ready')
-    } catch {
+    } catch (err) {
       setVisibility(prev)
-      setState('unsaved')
+      const message = describeError(err).message.toLowerCase()
+      // An old page sent a level the server no longer knows (or the page is
+      // behind a reload): keep the old level and ask to refresh before choosing.
+      setState(message.includes('refresh') ? 'stale' : 'unsaved')
     }
   }
 
@@ -105,6 +114,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
         }))}
       />
       {state === 'unsaved' && <span role="alert" className="text-xs text-loss">Not saved. Try again.</span>}
+      {state === 'stale' && <span role="alert" className="text-xs text-loss">Sharing options changed. Refresh the page, then choose again.</span>}
     </span>
   )
 }

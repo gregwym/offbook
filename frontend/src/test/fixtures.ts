@@ -297,7 +297,7 @@ export const accountBalances: AccountBalance[] = [
     complete: true,
     balance_checked_on: '2026-07-01',
     owner_user_id: 1,
-    visibility: 'balance_and_txns',
+    visibility: 'full_read',
   },
 ]
 

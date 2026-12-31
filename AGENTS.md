@@ -34,7 +34,7 @@ See [local setup](README.md#quick-start), [acceptance tests](docs/QA.md) and [Co
 ## Money and privacy
 
 - Preserve exact decimals, original bank records and manual edits. An import or sync can run twice without changing the result. Tell a missing quantity, a missing price and a confirmed zero apart.
-- Derive identity from the session. A household sees an account only as its owner shares it: `private`, `balance_only` or `balance_and_txns`.
+- Derive identity from the session. A household sees an account only as its owner shares it: not shared (`private`), in household reports (`reports_only`) or fully readable (`full_read`). See [ADR 0065](docs/ADR/0065-household-sharing-levels.md).
 - In development and QA use `PLAID_ENV=sandbox` with its own client ID, secret and `PLAID_TOKEN_KEY`. See [Plaid setup](docs/ops/plaid-production.md).
 
 Follow the [Go](.claude/rules/go-backend.md), [database](.claude/rules/database.md), [frontend](.claude/rules/frontend.md) and [testing](.claude/rules/testing.md) rules, and check [architecture](docs/ARCHITECTURE.md) before moving a boundary.

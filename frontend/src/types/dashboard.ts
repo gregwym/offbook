@@ -136,8 +136,8 @@ export type AssetClassAllocation = {
 export type AccountChange = { account_id: number; change: string }
 
 // AccountBalance mirrors backend service.AccountBalance: one account of the
-// book and whose it is. In the household book, visibility says whether its
-// entries are shared or only its balance.
+// book and whose it is. In the household book, reports_only counts in every
+// total; full_read also shows the account's merchants, holdings and entries.
 export type AccountBalance = {
   account_id: number
   name: string
@@ -149,7 +149,7 @@ export type AccountBalance = {
   prices_from?: string
   balance_checked_on?: string
   owner_user_id: number
-  visibility: 'balance_only' | 'balance_and_txns'
+  visibility: 'reports_only' | 'full_read'
 }
 
 // MerchantSpendItem mirrors backend service.MerchantSpendItem (#367).
@@ -159,6 +159,9 @@ export type MerchantSpendItem = {
   merchant: string
   amount: string
   count: number
+  // The closing total row of a household for accounts shared for reports
+  // only: their merchants may not be named.
+  reports_only?: boolean
 }
 
 // RecurringItem mirrors backend service.RecurringItem (#368) — a

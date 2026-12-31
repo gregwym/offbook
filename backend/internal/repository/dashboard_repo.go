@@ -214,10 +214,45 @@ func (r *DashboardRepository) CategoryTrend(ctx context.Context, book Book, thro
 }
 
 // TopMerchants is spending net of refunds by merchant over [from, to), largest
-// first. A row without a merchant name uses its description.
+// first. A row without a merchant name uses its description. Only accounts
+// whose transactions may be read are named.
 func (r *DashboardRepository) TopMerchants(ctx context.Context, book Book, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
 	db := r.db.WithContext(ctx)
-	return reportTopMerchants(db, spendLines(db, book), from, to, limit)
+	return reportTopMerchants(db, namedSpendLines(db, book), from, to, limit)
+}
+
+// ReportsOnlySpending is the spending in [from, to) of accounts shared for
+// reports only, net of refunds and with the same rules as TopMerchants. It
+// never names a merchant or counts transactions: Present is false when the
+// book has no such account or no matching expense.
+type ReportsOnlySpending struct {
+	Present  bool
+	Amount   decimal.Decimal
+	Complete bool
+}
+
+// ReportsOnlySpending totals what the household accounts it cannot name spent
+// in [from, to), for the "other accounts" row of the merchant list.
+func (r *DashboardRepository) ReportsOnlySpending(ctx context.Context, book Book, from, to time.Time) (ReportsOnlySpending, error) {
+	only := book.ReportsOnlyAccounts()
+	if only.Empty() {
+		return ReportsOnlySpending{Complete: true}, nil
+	}
+	db := r.db.WithContext(ctx)
+	var row struct {
+		Count    int64
+		Amount   decimal.Decimal
+		Complete bool
+	}
+	err := db.Table("(?) AS t", reportedExpenses(db, only.lines(pricedSpendLines(db, reportCurrency(db, book))), from, to)).
+		Where("t.account_type <> ?", "loan").
+		Select(`COUNT(*) AS count, COALESCE(SUM(-t.reported_amount), 0) AS amount,
+			COALESCE(BOOL_AND(t.reported_amount IS NOT NULL), TRUE) AS complete`).
+		Scan(&row).Error
+	if err != nil {
+		return ReportsOnlySpending{}, err
+	}
+	return ReportsOnlySpending{Present: row.Count > 0, Amount: row.Amount, Complete: row.Complete}, nil
 }
 
 // TradeSummaryByKind counts trades over [from, to) by the kind of asset, with
@@ -606,15 +641,16 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 }
 
 // EarliestFlowDate is where the book's income and spending history starts, or
-// nil when it has none. Averages skip the months before it (#692).
+// nil when it has none. Averages skip the months before it (#692). Every
+// account whose numbers count in the book starts that history, named or not.
 func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MIN(t.transaction_date) FILTER (WHERE t.kind = 'flow')")
+	return r.transactionDate(ctx, book.Balances, "MIN(t.transaction_date) FILTER (WHERE t.kind = 'flow')")
 }
 
 // EarliestEntryDate is the day of the first ledger entry of any kind that the
-// book may show, or nil when there is none.
+// book counts, or nil when there is none.
 func (r *DashboardRepository) EarliestEntryDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MIN("+ledgerDaySQL+")")
+	return r.transactionDate(ctx, book.Balances, "MIN("+ledgerDaySQL+")")
 }
 
 // EarliestEntryDatesByAccount is EarliestEntryDate for every account at once,
@@ -642,18 +678,20 @@ func (r *DashboardRepository) EarliestEntryDatesByAccount(ctx context.Context, a
 	return out, nil
 }
 
-// LatestTransactionDate is how far the book's data reaches, or nil when it is
-// empty. A charge has stopped only when the book has moved past it (#653).
+// LatestTransactionDate is how far the book's named transactions reach, or
+// nil when it has none. A charge has stopped only when the book has moved past
+// it (#653). Recurring charges name merchants, so their horizon follows only
+// fully readable accounts (Flows).
 func (r *DashboardRepository) LatestTransactionDate(ctx context.Context, book Book) (*time.Time, error) {
-	return r.transactionDate(ctx, book, "MAX(t.transaction_date)")
+	return r.transactionDate(ctx, book.Flows, "MAX(t.transaction_date)")
 }
 
-func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, aggregate string) (*time.Time, error) {
-	condition, value := book.Flows.where("t.user_id", "t.account_id")
+func (r *DashboardRepository) transactionDate(ctx context.Context, accounts AccountSet, aggregate string) (*time.Time, error) {
+	condition, value := accounts.where("t.user_id", "t.account_id")
 	join := ""
 	if strings.Contains(aggregate, "began") {
 		var err error
-		if join, err = ledgerDays(ctx, r.db, book.Flows); err != nil {
+		if join, err = ledgerDays(ctx, r.db, accounts); err != nil {
 			return nil, err
 		}
 	}

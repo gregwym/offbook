@@ -8,10 +8,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// Book is what the user's household shares: the balances of every shared
-// account, and the transactions of those shared in full. It reports in the
-// owner's currency. This is the only place that decides what one member sees
-// of another's accounts.
+// Book is what the user's household shares: every share counts in the
+// numbers (Balances), while only a fully readable share opens its transactions,
+// merchants and holdings (Flows). It reports in the owner's currency. This is
+// the only place that decides what one member sees of another's accounts.
 func (s *Service) Book(ctx context.Context, userID int64) (repository.Book, error) {
 	st := s.read()
 	me, err := st.member(ctx, userID)
@@ -29,7 +29,7 @@ func (s *Service) Book(ctx context.Context, userID int64) (repository.Book, erro
 	var balances, flows []int64
 	for _, share := range shares {
 		balances = append(balances, share.AccountID)
-		if share.Visibility == model.VisibilityBalanceAndTxns {
+		if share.Visibility == model.VisibilityFullRead {
 			flows = append(flows, share.AccountID)
 		}
 	}

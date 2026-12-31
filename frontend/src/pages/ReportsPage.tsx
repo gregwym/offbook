@@ -293,7 +293,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
       )}
 
       {!personal && (
-        <p className="mt-3 text-xs text-sub">Shared accounts only · Balance-only accounts are excluded.</p>
+        <p className="mt-3 text-xs text-sub">Shared accounts only · Every shared account counts in totals; names come only from fully visible accounts.</p>
       )}
 
       {optionsResult.state === 'error' && <LoadFailed what="report filters" retry={optionsResult.retry} />}

@@ -10,7 +10,7 @@ var (
 
 	ErrEmptyName            = service.NewInputError("name must not be empty")
 	ErrInvalidRole          = service.NewInputError("invalid role")
-	ErrInvalidVisibility    = service.NewInputError("invalid visibility")
+	ErrInvalidVisibility    = service.NewInputError("invalid visibility; refresh the page and choose a sharing level again")
 	ErrCannotPromoteToOwner = service.NewInputError("cannot promote to owner; use transfer-owner")
 
 	// ErrChanged answers a page that still shows a household the person has

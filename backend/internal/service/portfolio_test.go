@@ -400,7 +400,7 @@ func TestPortfolio_CommonPeriodAndUnexplained(t *testing.T) {
 	}
 }
 
-func TestPortfolio_Household(t *testing.T) {
+func TestPortfolio_HouseholdTotalsCoverReportsOnlyWithoutNames(t *testing.T) {
 	p := newPortfolio(t)
 	shown, balance := p.account("Shown", "investment"), p.account("Balance", "investment")
 	p.entry(shown, p.usd, on(4, 1), "100", model.KindOpeningBalance)
@@ -412,20 +412,21 @@ func TestPortfolio_Household(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want(t, "detail", r.End, "100")
-	if r.Shared == nil || r.Shared.Value != "1050" || r.Shared.Points[len(r.Shared.Points)-1].Total != "1050" {
-		t.Fatalf("shared = %+v", r.Shared)
+	want(t, "total", r.End, "1050")
+	if len(r.Points) == 0 || r.Points[len(r.Points)-1].Value.String() != "1050" {
+		t.Fatalf("points = %+v, want the last at 1050", r.Points)
 	}
-	for _, point := range r.Shared.Points {
-		if len(point.ByKind) != 0 || len(point.Joined) != 0 {
-			t.Errorf("shared point exposed details: %+v", point)
+	if a := r.Accounts[1]; a.Visibility != model.VisibilityReportsOnly || a.RecordsFrom != nil || a.Selected || !a.Value.Equal(decimal.NewFromInt(950)) || !a.End.IsZero() {
+		t.Errorf("the reports-only account shows %+v", a)
+	}
+	want(t, "gain over all shared accounts", r.Gain.Total, "50")
+	if r.Activities != 0 || len(r.Activity) != 0 {
+		t.Errorf("the dividend activity of a reports-only account shows: %+v", r.Activity)
+	}
+	for _, h := range r.Holdings {
+		if h.AssetID != p.usd {
+			t.Errorf("reports-only account holding shows: %+v", h)
 		}
-	}
-	if a := r.Accounts[1]; a.Visibility != model.VisibilityBalanceOnly || a.RecordsFrom != nil || a.Selected || !a.Value.Equal(decimal.NewFromInt(950)) || !a.End.IsZero() {
-		t.Errorf("the balance-only account shows %+v", a)
-	}
-	if r.Activities != 0 || !r.Gain.Total.IsZero() {
-		t.Errorf("the dividend of a balance-only account shows: %+v", r.Activity)
 	}
 	if _, err := p.svc.Portfolio(t.Context(), book, service.PortfolioQuery{Span: year(), AccountID: balance}); err == nil {
 		t.Error("the detail of a balance-only account was reported")

@@ -30,6 +30,7 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 	food := seedCategory(t, db, "Shared food")
 	travel := seedCategory(t, db, "Shared travel")
 	salary := seedCategory(t, db, "Shared salary")
+	savings := seedCategory(t, db, "Shared savings")
 	var incomeID int64
 	if err := db.Raw(`SELECT id FROM categories WHERE slug = 'income' AND deleted_at IS NULL`).Scan(&incomeID).Error; err != nil || incomeID == 0 {
 		t.Fatalf("income category: id %d err %v", incomeID, err)
@@ -40,17 +41,17 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 	secret := seedCategory(t, db, "SECRET category")
 	checking := seedAccount(t, db, owner, "Joint checking")
 	partnerCard := seedAccount(t, db, partner, "Partner card")
-	balanceOnly := seedAccount(t, db, partner, "Balance only savings")
+	reportsOnly := seedAccount(t, db, partner, "Reports-only savings")
 	private := seedAccount(t, db, partner, "SECRET private")
-	a.share(t, checking, model.VisibilityBalanceAndTxns)
-	a.share(t, partnerCard, model.VisibilityBalanceAndTxns)
-	a.share(t, balanceOnly, model.VisibilityBalanceOnly)
+	a.share(t, checking, model.VisibilityFullRead)
+	a.share(t, partnerCard, model.VisibilityFullRead)
+	a.share(t, reportsOnly, model.VisibilityReportsOnly)
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	seedSharedTxn(t, db, checking, salary, "Tide Design", day(1), "3200")
 	seedSharedTxn(t, db, checking, food, "Town Market", day(15), "-465")
 	seedSharedTxn(t, db, partnerCard, salary, "Partner Studio", day(2), "8300")
 	seedSharedTxn(t, db, partnerCard, travel, "Partner travel", day(12), "-3080")
-	seedSharedTxn(t, db, balanceOnly, secret, "SECRET savings shop", day(10), "-111")
+	seedSharedTxn(t, db, reportsOnly, savings, "Savings shop", day(10), "-111")
 	seedSharedTxn(t, db, private, secret, "SECRET private shop", day(10), "-222")
 	hiddenEarly := seedSharedTxn(t, db, checking, food, "Hidden early", day(1), "-333")
 	if err := db.Model(&model.Transaction{}).Where("id = ?", hiddenEarly.ID).Update("hidden_at", time.Now().UTC()).Error; err != nil {
@@ -63,9 +64,9 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 			var sum service.ReportSummary
 			body := a.get(t, reader, "/reports/summary?"+rangeQ+"&scope=household", &sum)
 			wantDecimal(t, "shared income", sum.Income, "11500")
-			wantDecimal(t, "shared spending", sum.Spending, "3545")
-			wantDecimal(t, "shared net", sum.Net, "7955")
-			if sum.Count != 0 || len(sum.Missing) != 0 || len(sum.Groups) != 3 || sum.Trend[0].From != "2026-12-01" {
+			wantDecimal(t, "shared spending", sum.Spending, "3656")
+			wantDecimal(t, "shared net", sum.Net, "7844")
+			if sum.Count != 0 || len(sum.Missing) != 0 || len(sum.Groups) != 4 || sum.Trend[0].From != "2026-12-01" {
 				t.Errorf("reader %d shared summary = %+v", reader, sum)
 			}
 			for _, g := range sum.Groups {
@@ -73,7 +74,7 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 					t.Errorf("reader %d shared group %s carries count %d", reader, g.Name, g.Count)
 				}
 			}
-			for _, forbidden := range []string{"SECRET", `"count"`, `"account_id"`, `"merchant"`, `"missing"`, `"111"`, `"222"`} {
+			for _, forbidden := range []string{"SECRET", "Savings shop", `"count"`, `"account_id"`, `"merchant"`, `"missing"`, `"222"`} {
 				if strings.Contains(body, forbidden) {
 					t.Errorf("reader %d shared summary leaks %q: %s", reader, forbidden, body)
 				}
@@ -84,8 +85,8 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 	t.Run("shared options are categories only", func(t *testing.T) {
 		var options service.ReportOptions
 		body := a.get(t, partner, "/reports/options?scope=household", &options)
-		if len(options.Categories) != 3 || options.Currency != "USD" {
-			t.Errorf("shared options = %+v, want three shared categories", options)
+		if len(options.Categories) != 4 || options.Currency != "USD" {
+			t.Errorf("shared options = %+v, want four shared categories", options)
 		}
 		if options.HistoryFrom == nil || *options.HistoryFrom != "2026-12-01" || options.FlowsFrom == nil || *options.FlowsFrom != "2026-12-01" {
 			t.Errorf("shared options coverage = %v / %v, want 2026-12-01", options.HistoryFrom, options.FlowsFrom)
@@ -97,10 +98,10 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 				t.Errorf("shared options name a private category")
 			}
 		}
-		if !keys["category:"+decimalString(food.ID)] || !keys["category:"+decimalString(travel.ID)] || !keys["category:"+decimalString(salary.ID)] {
+		if !keys["category:"+decimalString(food.ID)] || !keys["category:"+decimalString(travel.ID)] || !keys["category:"+decimalString(salary.ID)] || !keys["category:"+decimalString(savings.ID)] {
 			t.Errorf("shared option keys = %v", keys)
 		}
-		for _, forbidden := range []string{`"accounts"`, `"merchants"`, `"tags"`, "SECRET", "Town Market", "Balance only"} {
+		for _, forbidden := range []string{`"accounts"`, `"merchants"`, `"tags"`, "SECRET", "Town Market", "Savings shop", "reports_only"} {
 			if strings.Contains(body, forbidden) {
 				t.Errorf("shared options leak %q: %s", forbidden, body)
 			}
@@ -128,7 +129,7 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 		// narrow it nor turn it into a personal account list.
 		var options service.ReportOptions
 		body := a.get(t, owner, "/reports/options?scope=household&account_id="+decimalString(private.ID)+"&merchant=SECRET", &options)
-		if len(options.Accounts) != 0 || len(options.Merchants) != 0 || len(options.Tags) != 0 || len(options.Categories) != 3 {
+		if len(options.Accounts) != 0 || len(options.Merchants) != 0 || len(options.Tags) != 0 || len(options.Categories) != 4 {
 			t.Errorf("forged options = %+v", options)
 		}
 		for _, forbidden := range []string{"SECRET", "Private", "shared_accounts", `"accounts"`, `"merchants"`} {
@@ -144,7 +145,7 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 				"from=2026-12-01&to=2027-01-01&direction=spending&scope=household",
 				"from=2026-12-01&to=2027-01-01&direction=spending&scope=household&group_key=category:" + decimalString(food.ID),
 				"from=2026-12-01&to=2027-01-01&direction=net&scope=household&group_by=account&group_key=account:" + decimalString(checking.ID),
-				"from=2026-12-01&to=2027-01-01&direction=income&scope=household&account_id=" + decimalString(balanceOnly.ID) + "&merchant=SECRET+private+shop&tag=home",
+				"from=2026-12-01&to=2027-01-01&direction=income&scope=household&account_id=" + decimalString(reportsOnly.ID) + "&merchant=SECRET+private+shop&tag=home",
 			} {
 				res := a.send(t, reader, http.MethodGet, "/reports/transactions?"+query, "")
 				if res.Code != http.StatusForbidden || codeOfJSON(t, res.Body.Bytes()) != "FORBIDDEN" {
@@ -207,9 +208,9 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 			}
 			if scope == "&scope=household" {
 				wantDecimal(t, "shared long income", fallback.Income, "11500")
-				wantDecimal(t, "shared long spending", fallback.Spending, "3545")
-				wantDecimal(t, "shared long net", fallback.Net, "7955")
-				if fallback.Count != 0 || len(fallback.Missing) != 0 || len(fallback.Groups) != 3 {
+				wantDecimal(t, "shared long spending", fallback.Spending, "3656")
+				wantDecimal(t, "shared long net", fallback.Net, "7844")
+				if fallback.Count != 0 || len(fallback.Missing) != 0 || len(fallback.Groups) != 4 {
 					t.Errorf("shared long summary = %+v", fallback)
 				}
 				for _, forbidden := range []string{"SECRET", "Town Market", "Partner"} {
@@ -246,31 +247,58 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 		wantDecimal(t, "filtered shared long spending", filtered.Spending, "465")
 	})
 
-	t.Run("lowering a share updates the next response", func(t *testing.T) {
-		if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityBalanceOnly); err != nil {
+	t.Run("lowering a share to reports only keeps totals and stops names", func(t *testing.T) {
+		if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 			t.Fatal(err)
 		}
 		var sum service.ReportSummary
-		body := a.get(t, owner, "/reports/summary?"+rangeQ+"&scope=household", &sum)
-		wantDecimal(t, "lowered income", sum.Income, "3200")
-		wantDecimal(t, "lowered spending", sum.Spending, "465")
-		wantDecimal(t, "lowered net", sum.Net, "2735")
-		if strings.Contains(body, "8300") || strings.Contains(body, "3080") || strings.Contains(body, "Partner") {
-			t.Errorf("lowered share summary still has partner data: %s", body)
+		a.get(t, owner, "/reports/summary?"+rangeQ+"&scope=household", &sum)
+		wantDecimal(t, "reports-only income", sum.Income, "11500")
+		wantDecimal(t, "reports-only spending", sum.Spending, "3656")
+		wantDecimal(t, "reports-only net", sum.Net, "7844")
+		if len(sum.Groups) != 4 {
+			t.Errorf("reports-only summary groups = %+v, want every shared category", sum.Groups)
 		}
-		// Even as partner asks for the household, the lowered account is out.
+		var merchants []service.MerchantSpendItem
+		merchantBody := a.get(t, owner, "/dashboard/top-merchants?scope=household", &merchants)
+		if len(merchants) == 0 || merchants[len(merchants)-1].Merchant != service.ReportsOnlyMerchant || merchants[len(merchants)-1].Amount != "3191" {
+			t.Errorf("reports-only merchant ranking = %+v, want a 3191 total row", merchants)
+		}
+		if strings.Contains(merchantBody, "Partner travel") || strings.Contains(merchantBody, "Savings shop") {
+			t.Errorf("reports-only merchant ranking names a merchant: %s", merchantBody)
+		}
+		// A category total is still offered because its numbers are still shared.
+		var options service.ReportOptions
+		a.get(t, partner, "/reports/options?scope=household", &options)
+		found := false
+		for _, c := range options.Categories {
+			found = found || c.Name == "Shared travel"
+		}
+		if !found {
+			t.Errorf("reports-only category no longer offered: %+v", options.Categories)
+		}
+		// Making it private removes it from every total and option at once.
+		if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityPrivate); err != nil {
+			t.Fatal(err)
+		}
+		body := a.get(t, owner, "/reports/summary?"+rangeQ+"&scope=household", &sum)
+		wantDecimal(t, "private income", sum.Income, "3200")
+		wantDecimal(t, "private spending", sum.Spending, "576")
+		wantDecimal(t, "private net", sum.Net, "2624")
+		if strings.Contains(body, "8300") || strings.Contains(body, "3080") || strings.Contains(body, "Partner") || strings.Contains(body, "Shared travel") {
+			t.Errorf("private share summary still has partner data: %s", body)
+		}
 		var fromPartner service.ReportSummary
 		a.get(t, partner, "/reports/summary?"+rangeQ+"&scope=household", &fromPartner)
-		wantDecimal(t, "partner sees lowered shared income", fromPartner.Income, "3200")
-		var options service.ReportOptions
+		wantDecimal(t, "partner sees private shared income", fromPartner.Income, "3200")
 		optionsBody := a.get(t, partner, "/reports/options?scope=household", &options)
 		for _, c := range options.Categories {
 			if c.Name == "Shared travel" {
-				t.Errorf("lowered account category still offered: %+v", options.Categories)
+				t.Errorf("private account category still offered: %+v", options.Categories)
 			}
 		}
 		if strings.Contains(optionsBody, "Shared travel") {
-			t.Errorf("lowered share options still have travel category: %s", optionsBody)
+			t.Errorf("private share options still have travel category: %s", optionsBody)
 		}
 	})
 

@@ -21,6 +21,7 @@ const CADENCE = { weekly: 'Weekly', monthly: 'Monthly', annual: 'Yearly' }
 export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onOpen: () => void; retry: () => void }) {
   const items = data.recurring
   const active = items?.filter((r) => r.status !== 'lapsed')
+  const hasReportsOnly = data.scope === 'household' && data.accounts.some((a) => a.visibility === 'reports_only')
   return (
     <section aria-label="Recurring charges" className="card card-pad min-w-0">
       <CardHeader title="Recurring charges" detail={items && items.length > 0 ? { label: 'Recurring charge details', onOpen } : undefined} />
@@ -29,9 +30,14 @@ export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onO
       ) : data.recurring_failed ? (
         <LoadFailed what="recurring charges" retry={retry} />
       ) : items.length === 0 ? (
-        <p className="empty">No recurring charges detected yet.</p>
+        hasReportsOnly
+          ? <p className="empty">No recurring charges from fully visible accounts. Charges on accounts shared for reports only aren’t listed.</p>
+          : <p className="empty">No recurring charges detected yet.</p>
       ) : active.length === 0 ? (
-        <p className="empty">No recurring charges are active right now.</p>
+        <>
+          <p className="empty">No recurring charges are active right now.</p>
+          {hasReportsOnly && <p className="mt-2 text-xs text-sub">Charges on accounts shared for reports only aren’t listed.</p>}
+        </>
       ) : (
         <>
           <Monthly active={active} currency={data.net_worth_currency} />
@@ -39,6 +45,7 @@ export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onO
             {active.slice(0, 4).map((r) => <Charge key={r.merchant + r.currency} item={r} to={behind(r, data)} />)}
           </ul>
           {active.length > 4 && <p className="mt-2 text-xs text-sub">{active.length - 4} more</p>}
+          {hasReportsOnly && <p className="mt-2 text-xs text-sub">Charges on accounts shared for reports only aren’t listed.</p>}
         </>
       )}
     </section>
@@ -88,9 +95,11 @@ export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose
   const items = data.recurring ?? []
   const active = items.filter((r) => r.status !== 'lapsed')
   const stopped = items.filter((r) => r.status === 'lapsed')
+  const hasReportsOnly = data.scope === 'household' && data.accounts.some((a) => a.visibility === 'reports_only')
   return (
     <DetailSheet title="Recurring charges" onClose={onClose}>
       <div className="sheet-body">
+        {hasReportsOnly && <p className="mb-2 text-xs text-sub">Charges on accounts shared for reports only aren’t listed.</p>}
         {active.length === 0 ? <p className="empty">No recurring charges are active right now.</p> : (
           <>
             <Monthly active={active} currency={data.net_worth_currency} />

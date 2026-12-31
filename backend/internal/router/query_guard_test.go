@@ -46,7 +46,7 @@ func guardExtra(t *testing.T, s *shelf, kind guardKind, n int) {
 	case guardAccounts:
 		for i := range n {
 			acc := s.account(fmt.Sprintf("extra-%d", i), fmt.Sprintf("Extra account %d", i), "checking", false)
-			s.share(acc, model.VisibilityBalanceAndTxns)
+			s.share(acc, model.VisibilityFullRead)
 		}
 	case guardHoldings:
 		for i := range n {

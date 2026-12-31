@@ -67,11 +67,12 @@ func (p plan) of(c model.Category) int64 {
 }
 
 // leaves lists the categories that rows this plan counts are in now. A
-// household counts only accounts that are shared with their transactions.
+// household counts every account that is shared, whether or not its
+// transactions may be read by name.
 func (p plan) leaves(rows []row) []int64 {
 	var out []int64
 	for _, r := range rows {
-		if id := value(r.CategoryID); p.book.NamesHoldings(r.AccountID) && !slices.Contains(out, id) {
+		if id := value(r.CategoryID); p.book.Counts(r.AccountID) && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}

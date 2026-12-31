@@ -48,8 +48,8 @@ type DashboardSummary struct {
 	Income             string     `json:"income"`
 	Spending           string     `json:"spending"`
 	// HistoryFrom is the day of the first entry in the ledger, and FlowsFrom that
-	// of the first income or spending. Both come only from accounts that share
-	// their transactions: the date of one is a detail of a transaction.
+	// of the first income or spending. Both cover every account whose numbers
+	// count in the book (Balances); a date carries no merchant or line detail.
 	HistoryFrom      *string                         `json:"history_from"`
 	FlowsFrom        *string                         `json:"flows_from"`
 	AccountCount     int64                           `json:"account_count"`
@@ -329,7 +329,7 @@ func missingPrice(book repository.Book, h repository.Holding, err error) (Unpric
 	if h.AccountCurrency != "" && (h.AssetID == h.AccountCurrencyID || (missingRate && rate.From == h.AccountCurrencyID)) {
 		return UnpricedAsset{AssetID: h.AccountCurrencyID, Symbol: h.AccountCurrency, Kind: model.AssetKindFiat}, true
 	}
-	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}, book.NamesHoldings(h.AccountID)
+	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}, book.Names(h.AccountID)
 }
 
 // SpendByCategory returns the pie-chart payload for [from, to). Defaults
@@ -587,7 +587,7 @@ func joinedValues(book repository.Book, joins []join) []JoinedValue {
 	sums := map[JoinedValue]decimal.Decimal{}
 	for _, j := range joins {
 		var row JoinedValue
-		if book.NamesHoldings(j.AccountID) {
+		if book.Names(j.AccountID) {
 			row.Kind = model.AllocationKind(j.Kind, j.Symbol)
 			row.AccountID, row.Name, row.Date = j.AccountID, j.AccountName, j.Day.Format(time.DateOnly)
 		}

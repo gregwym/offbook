@@ -21,8 +21,8 @@ type PrincipalPaid struct {
 	Complete bool
 }
 
-func principalPaidLines(db *gorm.DB, book Book, from, to time.Time, accountIDs []int64) *gorm.DB {
-	condition, value := book.Flows.where("tx.user_id", "tx.account_id")
+func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to time.Time, accountIDs []int64) *gorm.DB {
+	condition, value := accounts.where("tx.user_id", "tx.account_id")
 	lines := db.Table("transactions AS tx").
 		Joins("JOIN accounts a ON a.id = tx.account_id").
 		Joins(chosenAssetJoin).
@@ -49,7 +49,7 @@ func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from
 		Amount   decimal.Decimal
 		Complete bool
 	}
-	err := db.Table("(?) AS t", principalPaidLines(db, book, from, to, accountIDs)).
+	err := db.Table("(?) AS t", principalPaidLines(db, book, book.Balances, from, to, accountIDs)).
 		Select(`COUNT(*) AS count, COALESCE(SUM(t.reported_amount), 0) AS amount,
 			COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`).
 		Scan(&row).Error
@@ -65,7 +65,7 @@ func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from
 // up to the converted total.
 func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, book Book, from, to time.Time, accountIDs []int64, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
 	db := r.db.WithContext(ctx)
-	base := db.Table("(?) AS t", principalPaidLines(db, book, from, to, accountIDs)).
+	base := db.Table("(?) AS t", principalPaidLines(db, book, book.Flows, from, to, accountIDs)).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
 		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
 		Where("t.reported_amount IS NOT NULL OR t.amount = 0")

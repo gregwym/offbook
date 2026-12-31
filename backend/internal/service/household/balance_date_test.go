@@ -20,7 +20,7 @@ func TestHouseholdSharedBalanceDate(t *testing.T) {
 	account := seedAccount(t, db, owner, "Shared savings")
 	usd := testutil.LookupUSDAssetID(t, db)
 	hold(t, db, account, usd, "200")
-	a.share(t, account, model.VisibilityBalanceOnly)
+	a.share(t, account, model.VisibilityReportsOnly)
 	observe := func(asset int64, day int, quantity int64, source string) {
 		t.Helper()
 		row := model.AccountBalanceObservation{

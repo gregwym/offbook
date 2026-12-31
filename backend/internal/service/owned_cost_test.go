@@ -256,7 +256,7 @@ func TestOwnedCost_HouseholdSharedLedgerUsesSameRule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	share := &model.AccountShare{AccountID: plan, HouseholdID: home.ID, Visibility: model.VisibilityBalanceAndTxns}
+	share := &model.AccountShare{AccountID: plan, HouseholdID: home.ID, Visibility: model.VisibilityFullRead}
 	if err := p.g.Create(share).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestOwnedCost_HouseholdSharedLedgerUsesSameRule(t *testing.T) {
 		t.Errorf("household shared value = %s, want 480", h.Value)
 	}
 
-	if err := p.g.Model(share).Update("visibility", model.VisibilityBalanceOnly).Error; err != nil {
+	if err := p.g.Model(share).Update("visibility", model.VisibilityReportsOnly).Error; err != nil {
 		t.Fatal(err)
 	}
 	sharedBook, err = homeSvc.Book(ctx, member)
@@ -287,10 +287,10 @@ func TestOwnedCost_HouseholdSharedLedgerUsesSameRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(balanceOnly.Holdings) != 0 {
-		t.Errorf("balance-only shared holdings = %+v, want none", balanceOnly.Holdings)
+		t.Errorf("reports-only shared holdings = %+v, want none", balanceOnly.Holdings)
 	}
-	if balanceOnly.Shared == nil || balanceOnly.Shared.Value != "480" {
-		t.Errorf("balance-only shared = %+v, want value 480", balanceOnly.Shared)
+	if balanceOnly.End.String() != "480" {
+		t.Errorf("reports-only shared end = %s, want 480", balanceOnly.End)
 	}
 	raw, err := json.Marshal(balanceOnly)
 	if err != nil {

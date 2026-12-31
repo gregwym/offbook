@@ -58,10 +58,11 @@ func seedSharedTxn(t *testing.T, db *gorm.DB, acct *model.Account, category *mod
 }
 
 // TestHouseholdReports_OnlySharedCategoryTotals checks that a household
-// summary adds up only the transactions of accounts shared in full. It has
-// category names and amounts only: no counts, merchant, account, tag,
-// original-currency or private details, and a forged grouping or filter is
-// refused. Changing what is shared changes the next summary at once.
+// summary adds up every shared account, including one shared for reports
+// only, and has category names and amounts only: no counts, merchant, account,
+// tag, original-currency or private details, and a forged grouping or filter is
+// refused. Names of merchants come only from fully readable accounts. Changing
+// what is shared changes the next summary at once.
 func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	a := newApp(t)
 	db := a.db
@@ -73,6 +74,7 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	childcare := seedCategory(t, db, "Childcare")
 	travel := seedCategory(t, db, "Travel")
 	salary := seedCategory(t, db, "Salary")
+	savings := seedCategory(t, db, "Savings")
 	var incomeID int64
 	if err := db.Raw(`SELECT id FROM categories WHERE slug = 'income' AND deleted_at IS NULL`).Scan(&incomeID).Error; err != nil || incomeID == 0 {
 		t.Fatalf("income category: id %d, err %v", incomeID, err)
@@ -84,12 +86,12 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 
 	checking := seedAccount(t, db, owner, "Joint checking")
 	partnerCard := seedAccount(t, db, partner, "Partner card")
-	balanceOnly := seedAccount(t, db, partner, "Balance only savings")
+	partnerSavings := seedAccount(t, db, partner, "Reports-only savings")
 	private := seedAccount(t, db, partner, "SECRET private")
 	outside := seedAccount(t, db, stranger, "Outside checking")
-	a.share(t, checking, model.VisibilityBalanceAndTxns)
-	a.share(t, partnerCard, model.VisibilityBalanceAndTxns)
-	a.share(t, balanceOnly, model.VisibilityBalanceOnly)
+	a.share(t, checking, model.VisibilityFullRead)
+	a.share(t, partnerCard, model.VisibilityFullRead)
+	a.share(t, partnerSavings, model.VisibilityReportsOnly)
 
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	seedSharedTxn(t, db, checking, salary, "Tide Design", day(1), "3200")
@@ -97,7 +99,7 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	seedSharedTxn(t, db, checking, childcare, "Clover Club", day(19), "-1120")
 	seedSharedTxn(t, db, partnerCard, salary, "Partner Studio", day(2), "8300")
 	seedSharedTxn(t, db, partnerCard, travel, "Partner travel", day(12), "-3080")
-	seedSharedTxn(t, db, balanceOnly, secret, "SECRET savings shop", day(10), "-111")
+	seedSharedTxn(t, db, partnerSavings, savings, "Savings shop", day(10), "-111")
 	seedSharedTxn(t, db, private, secret, "SECRET private shop", day(10), "-222")
 	seedSharedTxn(t, db, outside, secret, "SECRET outside shop", day(10), "-333")
 	// A hidden shared row before December must not start the coverage dates.
@@ -119,8 +121,8 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 			t.Fatalf("reader %d: %v", reader, err)
 		}
 		wantDecimal(t, "shared income", sum.Income, "11500")
-		wantDecimal(t, "shared spending", sum.Spending, "4665")
-		wantDecimal(t, "shared net", sum.Net, "6835")
+		wantDecimal(t, "shared spending", sum.Spending, "4776")
+		wantDecimal(t, "shared net", sum.Net, "6724")
 		if !sum.Complete || !sum.IncomeComplete || !sum.SpendingComplete || sum.Currency != "USD" ||
 			sum.From != "2026-12-01" || sum.To != "2027-01-01" || sum.Count != 0 || len(sum.Missing) != 0 {
 			t.Errorf("reader %d summary header = %+v", reader, sum)
@@ -129,8 +131,8 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 			t.Errorf("reader %d coverage = %v / %v, want the first shared flow day", reader, sum.HistoryFrom, sum.FlowsFrom)
 		}
 		groups := householdGroups(sum)
-		if len(groups) != 4 {
-			t.Errorf("reader %d groups = %+v, want 4 shared categories", reader, sum.Groups)
+		if len(groups) != 5 {
+			t.Errorf("reader %d groups = %+v, want 5 shared categories", reader, sum.Groups)
 		}
 		for _, g := range sum.Groups {
 			if g.Count != 0 {
@@ -144,17 +146,18 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		wantDecimal(t, "Groceries", groups[fmt.Sprintf("category:%d", food.ID)].Spending, "465")
 		wantDecimal(t, "Childcare", groups[fmt.Sprintf("category:%d", childcare.ID)].Spending, "1120")
 		wantDecimal(t, "Travel", groups[fmt.Sprintf("category:%d", travel.ID)].Spending, "3080")
-		if len(sum.Trend) != 1 || len(sum.Trend[0].Parts) != 4 {
-			t.Fatalf("reader %d trend = %+v, want one month with 4 category parts", reader, sum.Trend)
+		wantDecimal(t, "reports-only Savings", groups[fmt.Sprintf("category:%d", savings.ID)].Spending, "111")
+		if len(sum.Trend) != 1 || len(sum.Trend[0].Parts) != 5 {
+			t.Fatalf("reader %d trend = %+v, want one month with 5 category parts", reader, sum.Trend)
 		}
-		wantDecimal(t, "trend spending", sum.Trend[0].Spending, "4665")
+		wantDecimal(t, "trend spending", sum.Trend[0].Spending, "4776")
 
 		raw, err := json.Marshal(sum)
 		if err != nil {
 			t.Fatal(err)
 		}
 		text := string(raw)
-		for _, forbidden := range []string{"SECRET", `"count"`, `"missing"`, `"111"`, `"222"`, `"333"`, "Balance only", "Town Market", "Joint checking", "trip"} {
+		for _, forbidden := range []string{"SECRET", "Savings shop", "Town Market", `"count"`, `"missing"`, `"222"`, `"333"`} {
 			if strings.Contains(text, forbidden) {
 				t.Errorf("reader %d JSON leaks %q: %s", reader, forbidden, text)
 			}
@@ -177,7 +180,7 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		}
 	}
 
-	// Filtering by a category is allowed and still covers shared accounts only.
+	// Filtering by a category is allowed and covers every shared account.
 	onlyFood, err := a.reports.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth,
 		Filter: service.ReportFilter{CategoryIDs: []int64{food.ID}}})
 	if err != nil {
@@ -187,6 +190,12 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	if len(onlyFood.Groups) != 1 || onlyFood.Groups[0].Name != "Groceries" {
 		t.Errorf("Groceries filter groups = %+v", onlyFood.Groups)
 	}
+	onlySavings, err := a.reports.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth,
+		Filter: service.ReportFilter{CategoryIDs: []int64{savings.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDecimal(t, "reports-only filter spending", onlySavings.Spending, "111")
 	for _, filter := range []service.ReportFilter{{CategoryIDs: []int64{secret.ID}}, {Uncategorized: true}} {
 		empty, err := a.reports.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth, Filter: filter})
 		if err != nil {
@@ -198,7 +207,27 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		wantDecimal(t, "filtered shared spending", empty.Spending, "0")
 	}
 
-	// Hiding the joint account takes it out of the shared flows at once.
+	// Merchant names come only from fully readable accounts: the reports-only
+	// savings merchant is one total row and its name never appears.
+	namedMerchants := func(reader int64) []service.MerchantSpendItem {
+		t.Helper()
+		rows, err := a.reports.TopMerchants(ctx, householdBook(t, a, reader), from, to, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := namedMerchants(partner)
+	if len(before) != 4 || before[3].Merchant != service.ReportsOnlyMerchant || before[3].Amount != "111" || !before[3].ReportsOnly {
+		t.Fatalf("merchant ranking = %+v, want three named merchants and the reports-only total row", before)
+	}
+	for _, row := range before {
+		if row.Merchant == "Savings shop" {
+			t.Errorf("merchant ranking names a reports-only merchant: %+v", before)
+		}
+	}
+
+	// Hiding the joint account takes it out of the shared numbers at once.
 	if err := db.Model(&model.Account{}).Where("id = ?", checking.ID).Update("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -207,44 +236,100 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantDecimal(t, "hidden joint income", hidden.Income, "8300")
-	wantDecimal(t, "hidden joint spending", hidden.Spending, "3080")
-	wantDecimal(t, "hidden joint net", hidden.Net, "5220")
+	wantDecimal(t, "hidden joint spending", hidden.Spending, "3191")
+	wantDecimal(t, "hidden joint net", hidden.Net, "5109")
 	if err := db.Model(&model.Account{}).Where("id = ?", checking.ID).Update("is_active", true).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	// Lowering the partner's card to balance-only removes their transactions.
-	if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityBalanceOnly); err != nil {
+	// Lowering the partner's card to reports only keeps its numbers in every
+	// total but drops its merchants from the named ranking.
+	if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 		t.Fatal(err)
 	}
 	lowered, err := a.reports.ReportsSummary(ctx, householdBook(t, a, owner), q)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantDecimal(t, "shared-only income", lowered.Income, "3200")
-	wantDecimal(t, "shared-only spending", lowered.Spending, "1585")
-	wantDecimal(t, "shared-only net", lowered.Net, "1615")
-	if len(lowered.Groups) != 3 {
-		t.Errorf("shared-only groups = %d, want 3", len(lowered.Groups))
+	wantDecimal(t, "reports-only card income", lowered.Income, "11500")
+	wantDecimal(t, "reports-only card spending", lowered.Spending, "4776")
+	wantDecimal(t, "reports-only card net", lowered.Net, "6724")
+	if len(lowered.Groups) != 5 {
+		t.Errorf("reports-only card groups = %d, want 5", len(lowered.Groups))
+	}
+	afterLower := namedMerchants(owner)
+	if len(afterLower) != 3 || afterLower[2].Merchant != service.ReportsOnlyMerchant || afterLower[2].Amount != "3191" || !afterLower[2].ReportsOnly {
+		t.Errorf("merchant ranking after lowering = %+v, want two named merchants and a 3191 reports-only row", afterLower)
+	}
+	for _, row := range afterLower {
+		if row.Merchant == "Partner travel" {
+			t.Errorf("merchant ranking still names a lowered merchant: %+v", afterLower)
+		}
 	}
 
-	// With balances only and no shared transactions, coverage is empty and
-	// the totals are zero, so the page can say it cannot compute cash flow.
-	if _, err := a.households.SetShare(ctx, owner, checking.ID, home.ID, model.VisibilityBalanceOnly); err != nil {
+	// Making the card private removes it from every total.
+	if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityPrivate); err != nil {
+		t.Fatal(err)
+	}
+	privateCard, err := a.reports.ReportsSummary(ctx, householdBook(t, a, owner), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDecimal(t, "private card income", privateCard.Income, "3200")
+	wantDecimal(t, "private card spending", privateCard.Spending, "1696")
+	wantDecimal(t, "private card net", privateCard.Net, "1504")
+	if len(privateCard.Groups) != 4 {
+		t.Errorf("private card groups = %d, want 4", len(privateCard.Groups))
+	}
+
+	// With only reports-only accounts left, totals still cover them, no
+	// merchant is named, and coverage dates still follow those accounts.
+	if _, err := a.households.SetShare(ctx, owner, checking.ID, home.ID, model.VisibilityReportsOnly); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.households.SetShare(ctx, partner, partnerSavings.ID, home.ID, model.VisibilityPrivate); err != nil {
+		t.Fatal(err)
+	}
+	reportsOnly, err := a.reports.ReportsSummary(ctx, householdBook(t, a, owner), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDecimal(t, "reports-only income", reportsOnly.Income, "3200")
+	wantDecimal(t, "reports-only spending", reportsOnly.Spending, "1585")
+	if len(reportsOnly.Groups) != 3 || reportsOnly.HistoryFrom == nil || *reportsOnly.HistoryFrom != "2026-12-01" || reportsOnly.FlowsFrom == nil || *reportsOnly.FlowsFrom != "2026-12-01" {
+		t.Errorf("reports-only-only book = %+v", reportsOnly)
+	}
+	onlyRest := namedMerchants(owner)
+	if len(onlyRest) != 1 || onlyRest[0].Merchant != service.ReportsOnlyMerchant || onlyRest[0].Amount != "1585" || !onlyRest[0].ReportsOnly {
+		t.Errorf("reports-only-only merchant ranking = %+v, want the single total row", onlyRest)
+	}
+	var options service.ReportOptions
+	a.get(t, owner, "/reports/options?scope=household", &options)
+	if len(options.Categories) != 3 || len(options.Merchants) != 0 || len(options.Accounts) != 0 {
+		t.Errorf("reports-only-only options = %+v, want three categories and no names", options)
+	}
+	var recurring []service.RecurringItem
+	recBody := a.get(t, owner, "/dashboard/recurring?scope=household", &recurring)
+	if len(recurring) != 0 || strings.Contains(recBody, "Savings shop") || strings.Contains(recBody, "Town Market") {
+		t.Errorf("reports-only-only recurring = %s", recBody)
+	}
+
+	// Once every share is gone the book is empty, with no coverage.
+	if _, err := a.households.SetShare(ctx, owner, checking.ID, home.ID, model.VisibilityPrivate); err != nil {
 		t.Fatal(err)
 	}
 	empty, err := a.reports.ReportsSummary(ctx, householdBook(t, a, owner), q)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if empty.HistoryFrom != nil || empty.FlowsFrom != nil || len(empty.Groups) != 0 || !empty.Complete {
-		t.Errorf("balance-only book = %+v, want no coverage and no groups", empty)
+	if empty.HistoryFrom != nil || empty.FlowsFrom != nil || len(empty.Groups) != 0 || !empty.Complete || len(empty.Trend[0].Parts) != 0 {
+		t.Errorf("empty book = %+v, want no coverage and no groups", empty)
 	}
-	wantDecimal(t, "balance-only income", empty.Income, "0")
-	wantDecimal(t, "balance-only spending", empty.Spending, "0")
+	wantDecimal(t, "empty income", empty.Income, "0")
+	wantDecimal(t, "empty spending", empty.Spending, "0")
 	raw, _ := json.Marshal(empty)
 	if strings.Contains(string(raw), `"count"`) || strings.Contains(string(raw), `"missing"`) {
-		t.Errorf("balance-only JSON = %s", raw)
+		t.Errorf("empty JSON = %s", raw)
 	}
 }
 
@@ -262,7 +347,7 @@ func TestHouseholdReports_MissingRateIsPartialWithoutCurrencyDetail(t *testing.T
 	if err := db.Model(&model.Account{}).Where("id = ?", acct.ID).Update("primary_quote_asset_id", eur).Error; err != nil {
 		t.Fatal(err)
 	}
-	a.share(t, acct, model.VisibilityBalanceAndTxns)
+	a.share(t, acct, model.VisibilityFullRead)
 	dining := seedCategory(t, db, "Shared dining")
 	day := time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC)
 	tx := seedSharedTxn(t, db, acct, dining, "Le Jardin", day, "-68")
@@ -313,7 +398,7 @@ func TestHouseholdReports_HistoryFollowsSharingOnOneConnection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a.share(t, shared, model.VisibilityBalanceAndTxns)
+	a.share(t, shared, model.VisibilityFullRead)
 	usd := testutil.LookupUSDAssetID(t, db)
 	early := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	later := early.AddDate(0, 1, 0)
@@ -341,8 +426,8 @@ func TestHouseholdReports_HistoryFollowsSharingOnOneConnection(t *testing.T) {
 		want       time.Time
 	}{
 		{model.VisibilityPrivate, later},
-		{model.VisibilityBalanceAndTxns, early},
-		{model.VisibilityBalanceOnly, later},
+		{model.VisibilityFullRead, early},
+		{model.VisibilityReportsOnly, early},
 	} {
 		t.Run(step.visibility, func(t *testing.T) {
 			a.share(t, other, step.visibility)

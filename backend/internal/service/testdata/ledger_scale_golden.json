@@ -1744,7 +1744,7 @@
         "start": "17000",
         "starts_with_balance": true,
         "value": "74901.25",
-        "visibility": "balance_and_txns"
+        "visibility": "full_read"
       },
       {
         "account_id": "account:Broker-B",
@@ -1758,7 +1758,7 @@
         "start": "502.5",
         "starts_with_balance": true,
         "value": "15469.125",
-        "visibility": "balance_and_txns"
+        "visibility": "full_read"
       },
       {
         "account_id": "account:Broker-Merge",
@@ -1772,7 +1772,7 @@
         "start": "0",
         "starts_with_balance": false,
         "value": "17",
-        "visibility": "balance_and_txns"
+        "visibility": "full_read"
       }
     ],
     "activity": [
@@ -2967,7 +2967,6 @@
       }
     ],
     "return": "0.107517",
-    "shared": null,
     "start": "17502.5",
     "to": "2026-04-30",
     "unpriced": [
@@ -2993,7 +2992,7 @@
         "start": "17000",
         "starts_with_balance": true,
         "value": "74901.25",
-        "visibility": "balance_and_txns"
+        "visibility": "full_read"
       },
       {
         "account_id": "account:Broker-B",
@@ -3007,7 +3006,7 @@
         "start": "502.5",
         "starts_with_balance": true,
         "value": "15469.125",
-        "visibility": "balance_and_txns"
+        "visibility": "full_read"
       },
       {
         "account_id": "account:Broker-Merge",
@@ -3021,7 +3020,7 @@
         "start": "0",
         "starts_with_balance": false,
         "value": "17",
-        "visibility": "balance_and_txns"
+        "visibility": "full_read"
       }
     ],
     "activity": [
@@ -4216,7 +4215,6 @@
       }
     ],
     "return": "0.107517",
-    "shared": null,
     "start": "17502.5",
     "to": "2026-04-30",
     "unpriced": [
@@ -4232,19 +4230,19 @@
     "account_count": 14,
     "by_category": [
       {
-        "amount": "3284.19",
+        "amount": "3645.09",
         "category_id": "category:income",
         "complete": true,
         "name": "Income"
       },
       {
-        "amount": "-1311.037",
+        "amount": "-1455.107",
         "category_id": "category:groceries",
         "complete": true,
         "name": "Groceries"
       },
       {
-        "amount": "-1193.094",
+        "amount": "-1302.734",
         "category_id": "category:shopping",
         "complete": true,
         "name": "Shopping"
@@ -4253,7 +4251,7 @@
     "flow_complete": true,
     "flows_from": "2025-01-01",
     "history_from": "2024-12-01",
-    "income": "3284.19",
+    "income": "3645.09",
     "net_worth": "-1360599.234",
     "net_worth_complete": false,
     "net_worth_currency": "USD",
@@ -4264,7 +4262,7 @@
       "key": "current_month",
       "to": "2026-06-01T00:00:00Z"
     },
-    "spending": "2504.131",
+    "spending": "2757.841",
     "transaction_count": 140
   },
   "summary.personal": {

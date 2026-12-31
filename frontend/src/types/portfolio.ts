@@ -1,6 +1,5 @@
 import type { Interval } from '../lib/period'
 import type { Vesting } from '../lib/vesting'
-import type { NetWorthPoint } from './dashboard'
 
 // Portfolio mirrors backend service.Portfolio. Money is in `currency`, as
 // decimal strings. start + net_deposits.total + gain.total = end.
@@ -33,9 +32,6 @@ export type Portfolio = {
   // The latest few of activity_count.
   activity: PortfolioActivity[]
   activity_count: number
-  // The value of all accounts a household shares, when some share only their
-  // balance. Everything else covers the others.
-  shared: { value: string; complete: boolean; points: NetWorthPoint[] } | null
 }
 
 export type PortfolioAccount = {
@@ -43,11 +39,13 @@ export type PortfolioAccount = {
   name: string
   account_type: string
   owner_user_id: number
-  visibility: 'balance_only' | 'balance_and_txns'
+  visibility: 'reports_only' | 'full_read'
   selected: boolean
   // What it holds now.
   value: string
   complete: boolean
+  // Present only for a fully readable account; a reports-only account gives
+  // its value but no records or per-account return.
   records_from: string | null
   // It held something before its records start.
   starts_with_balance: boolean

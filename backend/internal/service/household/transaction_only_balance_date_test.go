@@ -51,7 +51,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 			t.Fatal(err)
 		}
 		hold(t, db, account, usd, "200")
-		a.share(t, account, model.VisibilityBalanceOnly)
+		a.share(t, account, model.VisibilityReportsOnly)
 	}
 	t.Cleanup(func() {
 		for _, record := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}, &model.PlaidItem{}} {

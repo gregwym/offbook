@@ -140,7 +140,7 @@ func TestDashboard_NetWorth_ConnectingABrokerageIsNoChange(t *testing.T) {
 
 	// Both accounts have the same history, also for the change of a balance.
 	held := repository.NewDashboardRepository(g)
-	if start, err := held.EarliestEntryDate(t.Context(), repository.Book{Flows: repository.Accounts(second)}); err != nil || start == nil || !start.Equal(on(4, 6)) {
+	if start, err := held.EarliestEntryDate(t.Context(), repository.Book{Balances: repository.Accounts(second)}); err != nil || start == nil || !start.Equal(on(4, 6)) {
 		t.Errorf("second account starts %v (%v), want Apr 6", start, err)
 	}
 	// Prices are fetched for the days a holding now covers.
@@ -158,7 +158,7 @@ func TestDashboard_NetWorth_ConnectingABrokerageIsNoChange(t *testing.T) {
 	if err := g.Model(noTrades).Update("acknowledged_at", on(5, 14)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if start, err := held.EarliestEntryDate(t.Context(), repository.Book{Flows: repository.Accounts(second)}); err != nil || start == nil || !start.Equal(on(5, 10)) {
+	if start, err := held.EarliestEntryDate(t.Context(), repository.Book{Balances: repository.Accounts(second)}); err != nil || start == nil || !start.Equal(on(5, 10)) {
 		t.Errorf("second account starts %v (%v), want the owner's May 10", start, err)
 	}
 }

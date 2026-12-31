@@ -403,7 +403,7 @@ describe('ReportsPage book switch', () => {
     expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
     expect(screen.queryByLabelText('Group by')).toBeNull()
     expect(screen.getByText('By category')).toBeVisible()
-    expect(screen.getByText('Shared accounts only · Balance-only accounts are excluded.')).toBeVisible()
+    expect(screen.getByText('Shared accounts only · Every shared account counts in totals; names come only from fully visible accounts.')).toBeVisible()
     expect(screen.getByRole('tab', { name: 'Cash Flow' })).toHaveAttribute('aria-selected', 'true')
 
     const householdRequests = queries.summary.filter((query) => query.get('scope') === 'household')
@@ -489,7 +489,7 @@ describe('ReportsPage empty and partial states', () => {
     renderPage(<ReportsPage />)
     expect(await screen.findByRole('heading', { name: 'No shared transactions' })).toBeVisible()
     expect(screen.getByText('Balances alone cannot show cash flow.')).toBeVisible()
-    expect(screen.getByText('Shared accounts only · Balance-only accounts are excluded.')).toBeVisible()
+    expect(screen.getByText('Shared accounts only · Every shared account counts in totals; names come only from fully visible accounts.')).toBeVisible()
     expect(screen.queryByLabelText('Report totals')).toBeNull()
     expect(screen.queryByText(/\$0/)).toBeNull()
   })

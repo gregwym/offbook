@@ -331,7 +331,7 @@ func TestMergeBudgetTakesTargetExistingSpendingFromParent(t *testing.T) {
 	w := newWorld(t)
 	home, err := household.NewService(w.db, "").Create(t.Context(), w.user, "Our home")
 	w.ok(err)
-	_, err = household.NewService(w.db, "").SetShare(t.Context(), w.user, w.account, home.ID, model.VisibilityBalanceAndTxns)
+	_, err = household.NewService(w.db, "").SetShare(t.Context(), w.user, w.account, home.ID, model.VisibilityFullRead)
 	w.ok(err)
 	shopping, groceries := w.category("shopping"), w.category("groceries")
 	a := w.newCategory("Bakeware", groceries, 0)
@@ -627,5 +627,36 @@ func TestRulesPageShowsRunsWithEntries(t *testing.T) {
 	w.ok(err)
 	if len(runs) != 0 {
 		t.Fatalf("got %+v", runs)
+	}
+}
+
+// A share for reports only still counts in household budgets, so a budget
+// suggestion that moves its spending between categories still moves the
+// household budget.
+func TestMergeBudgetCountsReportsOnlyHouseholdSpending(t *testing.T) {
+	w := newWorld(t)
+	home, err := household.NewService(w.db, "").Create(t.Context(), w.user, "Our home")
+	w.ok(err)
+	_, err = household.NewService(w.db, "").SetShare(t.Context(), w.user, w.account, home.ID, model.VisibilityReportsOnly)
+	w.ok(err)
+	shopping, groceries := w.category("shopping"), w.category("groceries")
+	a := w.newCategory("Bakeware", groceries, 0)
+	b := w.newCategory("Bakeware", shopping, 0)
+	for _, budget := range []model.Budget{
+		{HouseholdID: &home.ID, CategoryID: a, Period: "monthly", Amount: decimal.NewFromInt(25), IsActive: true},
+		{HouseholdID: &home.ID, CategoryID: shopping, Period: "monthly", Amount: decimal.NewFromInt(100), IsActive: true},
+	} {
+		w.ok(w.db.Create(&budget).Error)
+	}
+	w.spend("Whisk", "-12", filed(b, "manual"))
+	v := w.only(w.look())
+	if v.Kind != mergeCategory || v.CategoryID != a || v.TargetID != b || v.Count != 0 {
+		t.Fatalf("got %+v", v)
+	}
+	if want := []BudgetMove{
+		{Household: true, From: v.Subject, To: v.Target},
+		{Household: true, From: "Shopping", To: v.Target, Existing: true},
+	}; !slices.Equal(v.BudgetMoves, want) {
+		t.Fatalf("budget moves = %+v, want %+v", v.BudgetMoves, want)
 	}
 }

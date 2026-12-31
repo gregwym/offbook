@@ -57,7 +57,7 @@ func TestVestingVisibilityMCP(t *testing.T) {
 	home := add(w, model.Household{Name: "MCP vesting home"})
 	add(w, model.HouseholdMember{HouseholdID: home.ID, UserID: owner, Role: model.RoleOwner, JoinedAt: time.Now()})
 	add(w, model.HouseholdMember{HouseholdID: home.ID, UserID: member, Role: model.RoleViewOnly, JoinedAt: time.Now()})
-	add(w, model.AccountShare{AccountID: plan.ID, HouseholdID: home.ID, Visibility: model.VisibilityBalanceOnly})
+	add(w, model.AccountShare{AccountID: plan.ID, HouseholdID: home.ID, Visibility: model.VisibilityReportsOnly})
 	t.Cleanup(func() {
 		w.db.Unscoped().Where("household_id = ?", home.ID).Delete(&model.AccountShare{})
 		w.db.Unscoped().Where("household_id = ?", home.ID).Delete(&model.HouseholdMember{})

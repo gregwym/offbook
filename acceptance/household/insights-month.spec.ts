@@ -4,12 +4,12 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping, expectReachable } from '../fixtures/layout.mjs'
 import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
-// Household Insights last month (#619): a member moves the shared page back to
-// last month and reads the same Income / Spending / Net figures and category
-// rows as personal Insights, from
-// shared balance_and_txns accounts only — a balance_only and a private
-// account's spending never shows. Household figures are aggregates, so no
-// figure is a drill-through link. Throwaway household; desktop and mobile.
+// Household Insights last month (#619, #1283): a member moves the shared page
+// back to last month and reads the same Income / Spending / Net figures and
+// category rows as personal Insights, from every shared account — a
+// reports-only account counts in totals, while a private account's spending
+// never shows. Household figures are aggregates, so no figure is a
+// drill-through link yet. Throwaway household; desktop and mobile.
 
 test.describe('household insights spending month', () => {
   test('step back to last month: tiles and rows equal the shared rows', async ({ page }, testInfo) => {
@@ -35,8 +35,8 @@ test.describe('household insights spending month', () => {
     const shared = await account('HH Month Joint')
     const balOnly = await account('HH Month Savings')
     const priv = await account('HH Month Private')
-    await call(cookie, 'PUT', `/accounts/${shared}/shares`, { household_id: householdID, visibility: 'balance_and_txns' })
-    await call(cookie, 'PUT', `/accounts/${balOnly}/shares`, { household_id: householdID, visibility: 'balance_only' })
+    await call(cookie, 'PUT', `/accounts/${shared}/shares`, { household_id: householdID, visibility: 'full_read' })
+    await call(cookie, 'PUT', `/accounts/${balOnly}/shares`, { household_id: householdID, visibility: 'reports_only' })
 
     const now = new Date()
     const ymd = (monthOffset: number, d: number) =>
@@ -51,7 +51,8 @@ test.describe('household insights spending month', () => {
     await tx(shared, '-150.40', 'HH Month Grocer', ymd(-1, 9), groceries.id)
     await tx(shared, '-60.00', 'HH Month Train', ymd(-1, 14), travel.id)
     await tx(shared, '-25.00', 'HH Month Grocer today', ymd(0, 1), groceries.id)
-    // Never in household spending: balance_only and private accounts.
+    // A reports-only account counts in household spending totals and category
+    // rows; a private account never does.
     await tx(balOnly, '-999.00', 'HH Month Hidden A', ymd(-1, 9), groceries.id)
     await tx(priv, '-777.00', 'HH Month Hidden B', ymd(-1, 9), groceries.id)
 
@@ -67,13 +68,13 @@ test.describe('household insights spending month', () => {
 
     await choosePeriod(page, 'Last month')
     await expect(totals).toContainText('Income$2,000.00')
-    await expect(totals).toContainText('Spending$210.40')
-    await expect(totals).toContainText('+$1,789.60')
-    await expect(row(groceries.name)).toContainText('150.40')
+    await expect(totals).toContainText('Spending$1,209.40')
+    await expect(totals).toContainText('+$790.60')
+    await expect(row(groceries.name)).toContainText('1,149.40')
     await expect(row(travel.name)).toContainText('60.00')
-    // Shared balance_and_txns only, and spending, not signed sums.
-    await expect(band).not.toContainText('999.00')
+    // Every shared account counts, and spending, not signed sums; private stays out.
     await expect(band).not.toContainText('777.00')
+    await expect(band).not.toContainText('HH Month Hidden A')
     await expect(band).not.toContainText('net refund')
     // Aggregates: nothing in the band drills into a member's rows.
     await expect(band.getByRole('link')).toHaveCount(0)
@@ -93,10 +94,10 @@ test.describe('household insights spending month', () => {
 
     // What the household sees of an account changes on its page, on a phone too.
     await page.goto('/accounts')
-    await expect(page.getByRole('row').filter({ hasText: 'HH Month Joint' })).not.toContainText('Balance + transactions')
+    await expect(page.getByRole('row').filter({ hasText: 'HH Month Joint' })).not.toContainText('Fully visible')
     await page.getByRole('link', { name: 'HH Month Joint', exact: true }).click()
     const joint = page.getByRole('region', { name: 'Account HH Month Joint' })
-    await joint.getByRole('button', { name: 'Household visibility: Balance + transactions' }).click()
+    await joint.getByRole('button', { name: 'Household visibility: Fully visible' }).click()
     await expectNoClipping(page, 'sharing an account')
     // On a narrow phone the button wraps to the left, with less room beside it than the menu is wide.
     const choices = page.getByRole('menu', { name: 'Household visibility' })
@@ -104,14 +105,14 @@ test.describe('household insights spending month', () => {
     await expectReachable(choices)
     await page.setViewportSize({ width: 320, height: 700 })
     await expectReachable(choices)
-    for (const [choice, file] of [['Balance-only', 'sharing-balance-only.png'], ['Private', 'sharing-private.png']] as const) {
+    for (const [choice, file] of [['In household reports', 'sharing-reports-only.png'], ['Not shared', 'sharing-private.png']] as const) {
       await page.getByRole('menuitemradio', { name: choice }).click()
       await joint.getByRole('button', { name: `Household visibility: ${choice}` }).click()
       await expectReachable(choices)
       await page.screenshot({ path: testInfo.outputPath(file) })
     }
-    await page.getByRole('menuitemradio', { name: 'Balance-only' }).click()
-    await expect(joint.getByRole('button', { name: 'Household visibility: Balance-only' })).toBeVisible()
+    await page.getByRole('menuitemradio', { name: 'In household reports' }).click()
+    await expect(joint.getByRole('button', { name: 'Household visibility: In household reports' })).toBeVisible()
     await page.setViewportSize(screen)
     await page.screenshot({ path: testInfo.outputPath('accounts-sharing.png'), fullPage: true })
   })
