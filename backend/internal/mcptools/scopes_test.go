@@ -146,3 +146,10 @@ func TestLimitedKeyReadsOnlyGranted(t *testing.T) {
 		t.Fatalf("limited tools: %v", list.Tools)
 	}
 }
+
+func (w *world) assetSymbol(t *testing.T, id int64) string {
+	t.Helper()
+	var a model.Asset
+	w.ok(w.db.First(&a, id).Error)
+	return a.Symbol
+}

@@ -546,19 +546,20 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 	hhInv.refuses("household", nil, "not in a household")
 }
 
-// TestLimitedKeyAfterTaxAndRates covers #1271's fields added after the first
-// draft: after-tax summary details and tax rates in settings stay with
-// Investments; totals-only keys see only the aggregate summary.
-func TestLimitedKeyAfterTaxAndRates(t *testing.T) {
-	w := newWorld(t, config.Config{})
-	user := w.user("after-tax")
-	cookie := w.keySession(user)
-	broker := w.account(user, "Broker", "investment")
+// afterTaxFixture seeds one brokerage with a known-cost holding and one
+// unknown-cost holding, sets both tax rates and returns the fixture.
+func afterTaxFixture(t *testing.T) (w *world, user int64, cookie string, broker *model.Account, known, unknown int64) {
+	t.Helper()
+	w = newWorld(t, config.Config{})
+	user = w.user("after-tax")
+	cookie = w.keySession(user)
+	broker = w.account(user, "Broker", "investment")
 	w.ok(w.db.Model(broker).Update("tax_treatment", model.TaxTreatmentTaxable).Error)
-	known := add(w, model.Asset{Symbol: w.unique("KNOWN"), Kind: model.AssetKindEquity})
-	unknown := add(w, model.Asset{Symbol: w.unique("UNKNOWN"), Kind: model.AssetKindEquity})
-	add(w, model.Price{AssetID: known.ID, QuoteAssetID: w.usd, AsOf: today().AddDate(0, 0, -2), Price: decimal.NewFromInt(50), Source: "test"})
-	add(w, model.Price{AssetID: unknown.ID, QuoteAssetID: w.usd, AsOf: today().AddDate(0, 0, -2), Price: decimal.NewFromInt(100), Source: "test"})
+	knownAsset := add(w, model.Asset{Symbol: w.unique("KNOWN"), Kind: model.AssetKindEquity})
+	unknownAsset := add(w, model.Asset{Symbol: w.unique("UNKNOWN"), Kind: model.AssetKindEquity})
+	known, unknown = knownAsset.ID, unknownAsset.ID
+	add(w, model.Price{AssetID: known, QuoteAssetID: w.usd, AsOf: today().AddDate(0, 0, -2), Price: decimal.NewFromInt(50), Source: "test"})
+	add(w, model.Price{AssetID: unknown, QuoteAssetID: w.usd, AsOf: today().AddDate(0, 0, -2), Price: decimal.NewFromInt(100), Source: "test"})
 	add(w, model.Transaction{UserID: user, AccountID: broker.ID, AssetID: w.usd, Kind: model.KindOpeningBalance,
 		Source: "manual", Amount: decimal.NewFromInt(1000), TransactionDate: today().AddDate(0, -2, 0)})
 	trade := func(asset int64, qty, cash string, day time.Time) {
@@ -570,9 +571,9 @@ func TestLimitedKeyAfterTaxAndRates(t *testing.T) {
 		w.ok(w.db.Model(a).Update("transfer_pair_id", b.ID).Error)
 		w.ok(w.db.Model(b).Update("transfer_pair_id", a.ID).Error)
 	}
-	trade(known.ID, "2", "40", today().AddDate(0, -1, 10))
+	trade(known, "2", "40", today().AddDate(0, -1, 10))
 	transferCat := categoryID(t, w, model.TransferCategorySlug)
-	add(w, model.Transaction{UserID: user, AccountID: broker.ID, AssetID: unknown.ID, CategoryID: &transferCat,
+	add(w, model.Transaction{UserID: user, AccountID: broker.ID, AssetID: unknown, CategoryID: &transferCat,
 		Kind: model.KindFlow, Source: "manual", Amount: decimal.NewFromInt(5), TransactionDate: today().AddDate(0, -1, 5)})
 	// Settle current positions from the ledger, as the app does.
 	w.ok(w.db.Exec(`INSERT INTO positions (user_id, account_id, asset_id, quantity)
@@ -582,9 +583,17 @@ func TestLimitedKeyAfterTaxAndRates(t *testing.T) {
 	_, err := service.NewUserSettingsService(repository.NewUserSettingsRepository(w.db)).Update(t.Context(), user,
 		service.UserSettingsChange{LongTermTaxRate: &longRate, ShortTermTaxRate: &shortRate})
 	w.ok(err)
+	return w, user, cookie, broker, known, unknown
+}
 
-	// Totals only: after_tax keeps the aggregate fields and hides holdings,
-	// unknown costs, gains, rates and taxed amounts; settings hides both rates.
+// TestLimitedKeyAfterTaxSummary covers #1271's after_tax details: without
+// Investments only the six aggregate fields remain; with Investments the
+// holdings list (known cost), unknown-cost list, gains, rates and taxed
+// amounts all return.
+func TestLimitedKeyAfterTaxSummary(t *testing.T) {
+	w, user, cookie, broker, knownID, unknownID := afterTaxFixture(t)
+	known, unknown := w.assetSymbol(t, knownID), w.assetSymbol(t, unknownID)
+
 	totals, _, _ := w.limitedKey(user, cookie, []string{"personal:totals"})
 	summaryText := totals.read("reports.summary", nil)
 	summary := totals.readMap("reports.summary", nil)
@@ -606,21 +615,8 @@ func TestLimitedKeyAfterTaxAndRates(t *testing.T) {
 	if afterTax["complete"] != false {
 		t.Errorf("after_tax should stay marked incomplete while a cost is unknown: %v", afterTax)
 	}
-	lacks(t, summaryText, known.Symbol, unknown.Symbol, "Broker", "holdings", "unknown_cost", "long_term_rate", "short_term_rate", "long_term_gain", "short_term_gain", "taxed_long_term_gain", "taxed_short_term_gain", "taxed_withdrawal_value")
-	prefs, ok := totals.readMap("settings", nil)["preferences"].(obj)
-	if !ok {
-		t.Fatalf("settings has no preferences object")
-	}
-	for _, field := range []string{"long_term_tax_rate", "short_term_tax_rate"} {
-		if _, ok := prefs[field]; ok {
-			t.Errorf("settings leaks %s without Investments: %v", field, prefs[field])
-		}
-	}
-	// Accounts without Investments also omit tax_treatment.
-	acctKey, _, _ := w.limitedKey(user, cookie, []string{"personal:accounts"})
-	lacks(t, acctKey.read("account", obj{"account_id": broker.ID}), "tax_treatment")
+	lacks(t, summaryText, known, unknown, "Broker", "holdings", "unknown_cost", "long_term_rate", "short_term_rate", "long_term_gain", "short_term_gain", "taxed_long_term_gain", "taxed_short_term_gain", "taxed_withdrawal_value")
 
-	// With Investments both the after-tax detail and the two tax rates return.
 	fullInv, _, _ := w.limitedKey(user, cookie, []string{"personal:totals", "personal:investments", "personal:accounts"})
 	summaryText = fullInv.read("reports.summary", nil)
 	summary = fullInv.readMap("reports.summary", nil)
@@ -638,14 +634,35 @@ func TestLimitedKeyAfterTaxAndRates(t *testing.T) {
 		t.Errorf("after_tax holdings = %v, want one known-cost holding", afterTax["holdings"])
 	} else {
 		h := holdings[0].(obj)
-		if h["symbol"] != known.Symbol || h["account_name"] != "Broker" {
-			t.Errorf("after_tax holding = %v, want %s at Broker", h, known.Symbol)
+		if h["symbol"] != known || h["account_name"] != "Broker" {
+			t.Errorf("after_tax holding = %v, want %s at Broker", h, known)
 		}
 	}
 	unknownList, _ := afterTax["unknown_cost"].([]any)
-	if len(unknownList) != 1 || unknownList[0].(obj)["symbol"] != unknown.Symbol {
-		t.Errorf("after_tax unknown_cost = %v, want %s", afterTax["unknown_cost"], unknown.Symbol)
+	if len(unknownList) != 1 || unknownList[0].(obj)["symbol"] != unknown {
+		t.Errorf("after_tax unknown_cost = %v, want %s", afterTax["unknown_cost"], unknown)
 	}
+	_ = broker
+}
+
+// TestLimitedKeySettingsTaxRates covers #1271's other MCP fields: tax rates in
+// settings and tax_treatment on accounts stay behind Investments.
+func TestLimitedKeySettingsTaxRates(t *testing.T) {
+	w, user, cookie, broker, _, _ := afterTaxFixture(t)
+	totals, _, _ := w.limitedKey(user, cookie, []string{"personal:totals"})
+	prefs, ok := totals.readMap("settings", nil)["preferences"].(obj)
+	if !ok {
+		t.Fatalf("settings has no preferences object")
+	}
+	for _, field := range []string{"long_term_tax_rate", "short_term_tax_rate"} {
+		if _, ok := prefs[field]; ok {
+			t.Errorf("settings leaks %s without Investments: %v", field, prefs[field])
+		}
+	}
+	acctKey, _, _ := w.limitedKey(user, cookie, []string{"personal:accounts"})
+	lacks(t, acctKey.read("account", obj{"account_id": broker.ID}), "tax_treatment")
+
+	fullInv, _, _ := w.limitedKey(user, cookie, []string{"personal:totals", "personal:investments", "personal:accounts"})
 	prefs = fullInv.readMap("settings", nil)["preferences"].(obj)
 	for _, field := range []string{"long_term_tax_rate", "short_term_tax_rate"} {
 		if _, ok := prefs[field]; !ok {

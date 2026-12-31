@@ -63,4 +63,4 @@ Fields are removed from the MCP result by mapping its JSON in `internal/mcptools
 - Adding a view without a category fails `TestEveryViewDeclaresCategory`; granting a new category needs a UI row and the backend constants in `internal/mcpscope`.
 - Full access keys and existing integrations keep every behavior.
 
-See `internal/mcpscope`, `internal/mcptools/access.go`, `internal/mcptools/restrict.go`, `TestLimitedKeyScopeMatrix`, `TestLimitedKeyDataIsolation`, `TestLimitedKeyRefusesWrites`, `TestLimitedKeyScopeChangesTakeEffect`, `TestMigration000110_KeyScopes`, `TestLimitedKeyAfterTaxAndRates`, `MCPKeySection.test.tsx` and `acceptance/settings/mcp-keys.spec.ts`.
+See `internal/mcpscope`, `internal/mcptools/access.go`, `internal/mcptools/restrict.go`, `TestLimitedKeyScopeMatrix`, `TestLimitedKeyDataIsolation`, `TestLimitedKeyRefusesWrites`, `TestLimitedKeyScopeChangesTakeEffect`, `TestMigration000110_KeyScopes`, `TestLimitedKeyAfterTaxSummary` and `TestLimitedKeySettingsTaxRates`, `MCPKeySection.test.tsx` and `acceptance/settings/mcp-keys.spec.ts`.
