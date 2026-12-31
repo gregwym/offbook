@@ -39,6 +39,14 @@ type HoldingSource struct {
 	// TargetVesting is the split of all current sources of the same asset when
 	// one statement explains their sum. It is shown once at the asset level.
 	TargetVesting *HoldingVestingSummary `json:"target_vesting,omitempty" gorm:"-"`
+	// TargetDifference is the group's owned reported units less the ledger,
+	// with the same rule as reconciliation. It is set once on the group's
+	// first source and stays nil when the owned part is unknown.
+	TargetDifference *decimal.Decimal `json:"target_difference,omitempty" gorm:"-"`
+	// MatchDifferences is, for a historical source, the difference each
+	// reported asset would have after matching this source to it, keyed by
+	// asset ID. A key with a null value means the owned part is unknown.
+	MatchDifferences map[int64]*decimal.Decimal `json:"match_differences,omitempty" gorm:"-"`
 }
 
 type HoldingVestingSummary struct {
@@ -155,8 +163,10 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 			}
 		}
 	}
-	if timeline, err := repository.LoadVestingTimeline(ctx, s.db, repository.Accounts(accountID)); err == nil {
-		at := time.Now().UTC()
+	at := time.Now().UTC()
+	vesting, vestingErr := loadReportedVesting(ctx, s.db, repository.Accounts(accountID))
+	if vestingErr == nil {
+		timeline := vesting.timeline
 		hasStatement := func(assetID int64) bool {
 			return slices.ContainsFunc(timeline.Records[repository.VestingKey{AccountID: accountID, AssetID: assetID}], func(r model.HoldingVestingEvidence) bool {
 				return r.Source == model.VestingSourceStatement
@@ -208,6 +218,56 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
 			if split.Tracked {
 				apply(row, split)
 			}
+		}
+	}
+	if vestingErr != nil {
+		vesting = reportedVesting{kinds: map[int64]string{}}
+	}
+	// One difference per reported asset, from the sum of its current sources.
+	type targetGroup struct {
+		anchor   *HoldingSource
+		quantity decimal.Decimal
+		complete bool
+	}
+	groups := map[int64]*targetGroup{}
+	for i := range rows {
+		row := &rows[i]
+		if row.TargetID == nil {
+			continue
+		}
+		group := groups[*row.TargetID]
+		if group == nil {
+			group = &targetGroup{anchor: row, complete: true}
+			groups[*row.TargetID] = group
+		}
+		if row.Quantity == nil {
+			group.complete = false
+			continue
+		}
+		group.quantity = group.quantity.Add(*row.Quantity)
+	}
+	for target, group := range groups {
+		if !group.complete || group.anchor.Ledger == nil {
+			continue
+		}
+		split := vesting.split(accountID, target, group.quantity, at)
+		group.anchor.TargetDifference = vesting.ownedDifference(split, accountID, target, at, group.quantity, *group.anchor.Ledger)
+	}
+	for i := range old {
+		row := &old[i]
+		if row.ActivityUnits == nil {
+			continue
+		}
+		for target, group := range groups {
+			if !group.complete || group.anchor.Ledger == nil {
+				continue
+			}
+			if row.MatchDifferences == nil {
+				row.MatchDifferences = map[int64]*decimal.Decimal{}
+			}
+			projected := group.anchor.Ledger.Add(*row.ActivityUnits)
+			split := vesting.split(accountID, target, group.quantity, at)
+			row.MatchDifferences[target] = vesting.ownedDifference(split, accountID, target, at, group.quantity, projected)
 		}
 	}
 	return append(rows, old...), nil

@@ -135,3 +135,84 @@ it('has no RSU section in an ordinary brokerage account', () => {
   expect(screen.getByRole('rowgroup', { name: 'Stocks' })).toHaveTextContent('100 units')
   expect(screen.queryByRole('rowgroup', { name: 'RSUs' })).toBeNull()
 })
+
+it('does not flag unvested units as a difference when the ledger matches the vested ones', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({ ledger: '40', target_difference: '0' })] }} refreshAccount={() => {}} />)
+  expect(screen.queryByText(/Difference to review/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VEST' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VEST' }))
+  expect(dialog.queryByText('Difference')).toBeNull()
+  expect(dialog.getByText('Plaid').closest('div')).toHaveTextContent('100')
+  expect(dialog.getByText('Ledger').closest('div')).toHaveTextContent('40')
+  expect(dialog.getByText(/Vested 40 · Unvested 60/)).toBeVisible()
+})
+
+it('shows the backend owned difference in the row and dialog', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({ ledger: '35', target_difference: '5' })] }} refreshAccount={() => {}} />)
+  expect(screen.getByText('Difference to review: 5')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VEST' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VEST' }))
+  expect(dialog.getByText('Difference').closest('div')).toHaveTextContent('5')
+  expect(dialog.getByText('Plaid').closest('div')).toHaveTextContent('100')
+  expect(dialog.getByText('Ledger').closest('div')).toHaveTextContent('35')
+  expect(dialog.getByText(/Vested 40 · Unvested 60/)).toBeVisible()
+})
+
+it('hides the difference when vesting is unknown', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({
+    ledger: '40', vested_quantity: undefined, unvested_quantity: undefined, unknown_vesting_quantity: '100',
+    vesting_state: 'unknown', vesting_reason: 'Vesting details missing from this report',
+  })] }} refreshAccount={() => {}} />)
+  expect(screen.queryByText(/Difference to review/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VEST' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VEST' }))
+  expect(dialog.queryByText('Difference')).toBeNull()
+  expect(dialog.getByText('Plaid').closest('div')).toHaveTextContent('100')
+  expect(dialog.getByText('Ledger').closest('div')).toHaveTextContent('40')
+})
+
+it('keeps the difference for a holding without vesting info', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({
+    quantity: '4', ledger: '6', target_difference: '-2',
+    vested_quantity: undefined, unvested_quantity: undefined, unknown_vesting_quantity: undefined, vesting_state: undefined,
+  })] }} refreshAccount={() => {}} />)
+  expect(screen.getByText('Difference to review: -2')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VEST' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VEST' }))
+  expect(dialog.getByText('Difference').closest('div')).toHaveTextContent('-2')
+})
+
+it('adds two sources into one asset difference shown once', () => {
+  render(<ReportedHoldings account={{ ...portfolio, holding_sources: [
+    source({ id: 81, symbol: 'VESTA', quantity: '60', ledger: '35', target_difference: '5' }),
+    source({ id: 82, symbol: 'VESTB', quantity: '40', ledger: '35' }),
+  ] }} refreshAccount={() => {}} />)
+  expect(screen.getAllByRole('button', { name: /^Reported / })).toHaveLength(1)
+  expect(screen.getAllByText('Difference to review: 5')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VESTA + VESTB' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'VESTA + VESTB' }))
+  expect(dialog.getAllByText('Difference')).toHaveLength(1)
+  expect(dialog.getByText('Difference').closest('div')).toHaveTextContent('5')
+})
+
+it('uses the same owned difference on one holding page', () => {
+  render(<ReportedHoldings assetId={22} account={{ ...portfolio, holding_sources: [
+    source({ id: 81, symbol: 'VEST', ledger: '35', target_difference: '5' }),
+    source({ id: 82, symbol: 'OTHER', automatic_id: 23, target_id: 23, quantity: '10', ledger: '10', target_difference: '0' }),
+  ] }} refreshAccount={() => {}} />)
+  expect(screen.queryByRole('button', { name: 'Reported OTHER' })).toBeNull()
+  expect(screen.getByText('Difference to review: 5')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Reported VEST' }))
+  expect(within(screen.getByRole('dialog', { name: 'VEST' })).getByText('Difference').closest('div')).toHaveTextContent('5')
+})
+
+it('restores the owned difference when a source is matched to another asset and back', () => {
+  const original = source({ ledger: '35', target_difference: '5' })
+  const account = { ...portfolio, holding_sources: [original] }
+  const { rerender } = render(<ReportedHoldings account={account} refreshAccount={() => {}} />)
+  expect(screen.getByText('Difference to review: 5')).toBeVisible()
+  rerender(<ReportedHoldings account={{ ...portfolio, holding_sources: [source({ chosen_asset_id: 23, target_id: 23, ledger: '35', target_difference: '0' })] }} refreshAccount={() => {}} />)
+  expect(screen.queryByText(/Difference to review/)).toBeNull()
+  rerender(<ReportedHoldings account={account} refreshAccount={() => {}} />)
+  expect(screen.getByText('Difference to review: 5')).toBeVisible()
+})
