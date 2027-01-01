@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for [#1272](https://github.com/gregwym/offbook/issues/1272). Extends [ADR 0042](0042-one-change-path.md) and [ADR 0060](0060-named-assistant-keys.md): a key can now be Full access (what every key was before) or Limited (read-only, scoped by book × data category).
+Accepted for [#1272](https://github.com/gregwym/offbook/issues/1272). Extends [ADR 0042](0042-one-change-path.md) and [ADR 0060](0060-named-assistant-keys.md): a key can now be Full access (what every key was before) or Limited (read-only, scoped by book × data category). [ADR 0066](0066-debug-key.md) adds Debug, for administrators.
 
 ## Context
 

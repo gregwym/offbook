@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/gregwym/offbook/backend/internal/mcpscope"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -39,12 +40,19 @@ type Keys interface {
 // Tool is one operation offered to a client. Its caller comes from the key,
 // never from the input.
 type Tool struct {
-	spec *mcp.Tool
-	call func(ctx context.Context, userID int64, raw json.RawMessage) (any, error)
+	spec  *mcp.Tool
+	debug bool
+	call  func(ctx context.Context, userID int64, raw json.RawMessage) (any, error)
 }
 
 // Effect tells a client what calling a tool can do.
 type Effect struct{ Writes, Destroys, Repeats bool }
+
+// ForDebug offers the tool only to Debug keys.
+func (t Tool) ForDebug() Tool {
+	t.debug = true
+	return t
+}
 
 // NewTool describes a tool. I is a struct whose JSON fields are the input.
 func NewTool[I any](name, title, about string, effect Effect, call func(context.Context, int64, I) (any, error)) Tool {
@@ -107,9 +115,10 @@ func NewHandler(opts Options) *Handler {
 		}
 		server := mcp.NewServer(&mcp.Implementation{Name: "offbook", Version: opts.Version},
 			&mcp.ServerOptions{Instructions: opts.Instructions, SchemaCache: cache})
+		access := mcpscope.New(p.Scopes)
 		for _, tool := range opts.Tools {
 			// A limited key is read-only: its tool list carries only read-only tools.
-			if len(p.Scopes) > 0 && !tool.spec.Annotations.ReadOnlyHint {
+			if !access.Full() && !tool.spec.Annotations.ReadOnlyHint || tool.debug && !access.Debug() {
 				continue
 			}
 			server.AddTool(tool.spec, h.run(tool, p))

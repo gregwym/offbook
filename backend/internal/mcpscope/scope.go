@@ -22,6 +22,10 @@ const (
 	Budgets       = "budgets"
 	SourceRecords = "source_records"
 
+	// Debug is the one scope of a key that reads and writes everything on this
+	// Offbook, whoever it belongs to. Only an administrator can give it.
+	Debug = "debug"
+
 	// Always marks a view of catalogues and display settings that every key may read.
 	Always = "always"
 )
@@ -57,6 +61,9 @@ func HouseholdCanGrant(category string) bool {
 // Normalize keeps the valid scopes in display order without duplicates. An
 // empty input stays empty (full access); the caller decides whether that is allowed.
 func Normalize(raw []string) ([]string, error) {
+	if slices.Equal(raw, []string{Debug}) {
+		return raw, nil
+	}
 	allowed := map[string]bool{}
 	for _, s := range raw {
 		book, category, ok := strings.Cut(s, ":")
@@ -95,6 +102,7 @@ func Normalize(raw []string) ([]string, error) {
 // Access answers what one key may read. An empty scope list is full access.
 type Access struct {
 	full   bool
+	debug  bool
 	scopes map[string]bool
 }
 
@@ -104,6 +112,9 @@ func New(scopes []string) Access {
 	if len(scopes) == 0 {
 		return Access{full: true}
 	}
+	if slices.Equal(scopes, []string{Debug}) {
+		return Access{full: true, debug: true}
+	}
 	allow := make(map[string]bool, len(scopes))
 	for _, s := range scopes {
 		allow[s] = true
@@ -111,7 +122,11 @@ func New(scopes []string) Access {
 	return Access{scopes: allow}
 }
 
+// Full reports whether the key may read and change everything of its user.
 func (a Access) Full() bool { return a.full }
+
+// Debug reports whether the key also reaches every other user and table.
+func (a Access) Debug() bool { return a.debug }
 
 // Can reports whether the key may read this category of this book.
 func (a Access) Can(book, category string) bool {

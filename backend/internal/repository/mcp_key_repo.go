@@ -40,6 +40,11 @@ func (r *MCPKeyRepository) Create(ctx context.Context, key *model.MCPKey) error 
 	})
 }
 
+// IsAdmin reports whether the user is an administrator.
+func (r *MCPKeyRepository) IsAdmin(ctx context.Context, userID int64) (bool, error) {
+	return NewCategoryRepository(r.db).IsAdmin(ctx, userID)
+}
+
 // List returns the user's keys, oldest first.
 func (r *MCPKeyRepository) List(ctx context.Context, userID int64) ([]model.MCPKey, error) {
 	keys := []model.MCPKey{}

@@ -112,6 +112,10 @@ func (h *MCPKeyHandler) failOrRefuse(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_SCOPE"})
 		return
 	}
+	if errors.Is(err, auth.ErrDebugAdmin) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only an administrator can give a key Debug access.", "code": "ADMIN_REQUIRED"})
+		return
+	}
 	h.fail(c, err)
 }
 

@@ -25,9 +25,12 @@ func (s *MCPKeyService) List(ctx context.Context, userID int64) ([]model.MCPKey,
 	return s.keys.List(ctx, userID)
 }
 
+// ErrDebugAdmin refuses a Debug key to someone who is not an administrator.
+var ErrDebugAdmin = errors.New("only an administrator can give a key Debug access")
+
 // access turns a requested access into stored scopes. Every request must say
-// whether the key is full access or limited; an empty or unknown scope is refused.
-func access(fullAccess *bool, scopes []string) (model.Scopes, error) {
+// whether the key is full access or not; an empty or unknown scope is refused.
+func (s *MCPKeyService) access(ctx context.Context, userID int64, fullAccess *bool, scopes []string) (model.Scopes, error) {
 	switch {
 	case fullAccess == nil && scopes == nil:
 		return nil, fmt.Errorf("%w: say full_access or scopes", mcpscope.ErrInvalid)
@@ -43,12 +46,21 @@ func access(fullAccess *bool, scopes []string) (model.Scopes, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mcpscope.New(normalized).Debug() {
+		admin, err := s.keys.IsAdmin(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if !admin {
+			return nil, ErrDebugAdmin
+		}
+	}
 	return model.Scopes(normalized), nil
 }
 
 // Create adds a key for the user. The returned secret is not stored.
 func (s *MCPKeyService) Create(ctx context.Context, userID int64, name string, fullAccess *bool, scopes []string) (string, model.MCPKey, error) {
-	stored, err := access(fullAccess, scopes)
+	stored, err := s.access(ctx, userID, fullAccess, scopes)
 	if err != nil {
 		return "", model.MCPKey{}, err
 	}
@@ -66,7 +78,7 @@ func (s *MCPKeyService) Create(ctx context.Context, userID int64, name string, f
 
 // UpdateScopes changes what a key may read without replacing the key itself.
 func (s *MCPKeyService) UpdateScopes(ctx context.Context, userID, id int64, fullAccess *bool, scopes []string) (model.MCPKey, error) {
-	stored, err := access(fullAccess, scopes)
+	stored, err := s.access(ctx, userID, fullAccess, scopes)
 	if err != nil {
 		return model.MCPKey{}, err
 	}
