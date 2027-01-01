@@ -132,7 +132,10 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err := persistSourceCaptures(ctx, tx, captures); err != nil {
 			return err
 		}
-		return reconcileAbsentHoldings(ctx, tx, item.UserID, selected, holdings)
+		if err := reconcileAbsentHoldings(ctx, tx, item.UserID, selected, holdings); err != nil {
+			return err
+		}
+		return service.SettleSplits(ctx, tx, item.UserID)
 	})
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)

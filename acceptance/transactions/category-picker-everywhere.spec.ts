@@ -66,7 +66,7 @@ async function mockApp(page: Page, writes: string[], scope: 'personal' | 'househ
         ? { active: 'household', available: ['personal', 'household'], household_id: 10 }
         : { active: 'personal', available: ['personal'], household_id: null } })
     }
-    if (pathname === '/me/settings') return json(route, { data: { user_id: 1, auto_price_refresh: false } })
+    if (pathname === '/me/settings') return json(route, { data: { user_id: 1 } })
     if (pathname === '/ai/settings') return json(route, { data: { connections: [], use_cases: [] } })
     if (pathname === '/categories') return json(route, { data: categories, total: categories.length })
     if (pathname === '/accounts') return json(route, { data: [account], total: 1 })

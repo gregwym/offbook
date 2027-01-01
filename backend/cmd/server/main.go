@@ -95,10 +95,10 @@ func main() {
 	notifier := notify.Build(cfg, log.Printf)
 	runner := jobs.NewRunner(log.Printf, notifier)
 
-	// price-refresh (#338 Phase 3): background prices for users who opted
-	// in via Settings (ADR-0014 §3 — background egress needs stored consent).
-	settingsRepo := repository.NewUserSettingsRepository(gormDB)
-	priceScheduler := prices.NewScheduler(priceSvc, settingsRepo.ListAutoRefreshUserIDs)
+	// price-refresh (#338 Phase 3): background prices for everyone, once an
+	// administrator turned it on (ADR-0014 §3 — background egress needs stored
+	// consent).
+	priceScheduler := prices.NewScheduler(priceSvc, repository.NewInstanceConfigRepository(gormDB).ListPriceRefreshUserIDs)
 	runner.Register(jobs.Job{
 		Name:         "price-refresh",
 		Interval:     10 * time.Minute, // refreshes once a day; else only fills days the ledger newly needs

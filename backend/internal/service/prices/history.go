@@ -101,7 +101,7 @@ func (d *asked) add(today time.Time, asset int64, got span) {
 // one request per stock and also brings any day a source left out before.
 // During the day it asks only when the ledger needs more, so an older trade
 // added later brings its own prices.
-func (s *Service) saveCloses(ctx context.Context, accounts []repository.AccountSet, assets map[int64]model.Asset, usd int64, round round, result *RefreshResult) error {
+func (s *Service) saveCloses(ctx context.Context, accounts []repository.AccountSet, assets map[int64]model.Asset, usd int64, round *round, result *RefreshResult) error {
 	held, err := s.positions.HeldAssets(ctx, accounts...)
 	if err != nil {
 		return err
@@ -131,7 +131,8 @@ func (s *Service) saveCloses(ctx context.Context, accounts []repository.AccountS
 			if !source.Supports(a) || round.refused[source.Name()] {
 				continue
 			}
-			n, err := s.saveAssetCloses(ctx, source, a, usd, days)
+			n, split, err := s.saveAssetCloses(ctx, source, a, usd, days)
+			round.splits = round.splits || split
 			result.Historical += n
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -156,7 +157,7 @@ func (s *Service) saveCloses(ctx context.Context, accounts []repository.AccountS
 // savingError is a failure of our own database, not of a source.
 type savingError struct{ error }
 
-func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.Asset, usd int64, days span) (int64, error) {
+func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.Asset, usd int64, days span) (n int64, split bool, err error) {
 	// Start a month early, so a purchase on a weekend or holiday has a close
 	// too, and the source sees a calendar month instead of a trade date.
 	from := time.Date(days.first.Year(), days.first.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
@@ -171,9 +172,9 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 		}
 		rows = append(rows, model.Price{AssetID: a.ID, QuoteAssetID: usd, AsOf: closeTime(c.Day), Price: c.Price, Source: c.Source})
 	}
-	n, err := s.prices.InsertCloses(ctx, rows)
+	n, err = s.prices.InsertCloses(ctx, rows)
 	if err != nil {
-		return n, &savingError{fmt.Errorf("save closes: %w", err)}
+		return n, false, &savingError{fmt.Errorf("save closes: %w", err)}
 	}
 	splitRows := make([]model.StockSplit, 0, len(splits))
 	for _, split := range splits {
@@ -181,7 +182,7 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 			UnitsAfter: decimal.NewNullDecimal(split.UnitsAfter), UnitsBefore: decimal.NewNullDecimal(split.UnitsBefore)})
 	}
 	if err := s.prices.SaveSplits(ctx, splitRows); err != nil {
-		return n, &savingError{fmt.Errorf("save splits: %w", err)}
+		return n, false, &savingError{fmt.Errorf("save splits: %w", err)}
 	}
-	return n, fetchErr
+	return n, len(splitRows) > 0, fetchErr
 }

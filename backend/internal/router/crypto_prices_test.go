@@ -1,6 +1,7 @@
 package router_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -154,16 +155,14 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	}
 	unavailable = false
 	svc := prices.NewService(repository.NewUserRepository(db), repository.NewPositionRepository(db), repository.NewAssetRepository(db), repository.NewPriceRepository(db)).WithHistory(prices.Histories()...)
-	settings := repository.NewUserSettingsRepository(db)
-	scheduler := prices.NewScheduler(svc, settings.ListAutoRefreshUserIDs)
-	check(db.Exec("CREATE TEMP TABLE user_settings (LIKE public.user_settings INCLUDING ALL) ON COMMIT DROP").Error)
-	check(settings.Update(t.Context(), user.ID, map[string]any{"auto_price_refresh": false}))
+	var refreshed []int64
+	scheduler := prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return refreshed, nil })
 	previous := calls
 	scheduler.RunOnce(t.Context())
 	if previous != calls {
 		t.Fatal("scheduled history without consent")
 	}
-	check(settings.Update(t.Context(), user.ID, map[string]any{"auto_price_refresh": true}))
+	refreshed = []int64{user.ID}
 	scheduler.RunOnce(t.Context())
 	for _, p := range trend() {
 		if !p.Complete || p.Total != "-79" {

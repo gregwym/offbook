@@ -25,6 +25,9 @@ type ReconciliationCheckpoint struct {
 	AsOf             time.Time             `json:"as_of"`
 	Source           string                `json:"source"`
 	ObservedQuantity decimal.Decimal       `json:"observed_quantity"`
+	// Split is set when the difference can be confirmed and looks like a stock
+	// split that the market does not name. Confirming it records a split.
+	Split *SplitRatio `json:"split,omitempty"`
 	// PriorFold is the ledger balance before this checkpoint's reconciling
 	// row was applied. Plaid activity is dated by day and adjustments use
 	// their linked observation order within that day.
@@ -403,6 +406,21 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			totals[i].Reported = held
 		}
 		checkpoints = append(checkpoints, cp)
+	}
+	differ := map[int64]decimal.Decimal{}
+	for _, cp := range checkpoints {
+		if cp.CanConfirm && cp.Source == "plaid" {
+			differ[cp.AssetID] = cp.Ledger
+		}
+	}
+	likely, err := likelySplits(ctx, s.db, account, observations, differ)
+	if err != nil {
+		return nil, err
+	}
+	for i := range checkpoints {
+		if split, ok := likely[checkpoints[i].AssetID]; ok && checkpoints[i].CanConfirm {
+			checkpoints[i].Split = &split.SplitRatio
+		}
 	}
 
 	// Activity-only assets have no observation to drive a checkpoint. Read the

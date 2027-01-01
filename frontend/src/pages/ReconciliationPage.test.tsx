@@ -507,6 +507,25 @@ describe('ReconciliationPage', () => {
       expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent(/^Add 3 ACME shares on May 8(, 2026)?\. Today’s ledger will change from 32 to 35 shares\.$/)
     })
 
+    it('names the split that a difference looks like and records that', async () => {
+      const split = { after: '8', before: '1' }
+      const preview = { observation_id: 8, asset_id: 2, difference: '147', current: '21' }
+      const posted: unknown[] = []
+      server.use(http.post('/api/v1/accounts/:id/reconciliation/adjustment', async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json({}, { status: 201 })
+      }))
+      show({ checkpoints: [{ ...statement, ...preview, source: 'plaid', observed_quantity: '168', ledger: '21', after: '168', split }],
+        totals: [total({ asset_id: 2, posted: '21', reported: reported({ quantity: '168', ledger: '21', difference: '147', observation_id: 8 }) })] })
+      expect(await screen.findByText('Looks like a stock split, 8 for 1.')).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Preview split' }))
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Add 147 ACME shares. Today’s ledger will change from 21 to 168 shares.')
+      expect(screen.getByText(/no deposit, income or gain/)).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm split' }))
+      expect(await screen.findByText('Stock split recorded. The ledger has been updated.')).toBeVisible()
+      expect(posted).toEqual([{ ...preview, split }])
+    })
+
     it('keeps an older statement’s adjustment off a newer report in parts', async () => {
       show({ checkpoints: [statement], totals: [total({ asset_id: 2, posted: '32', reported: reported({ ...vesting, vested_quantity: '40', unvested_quantity: '10', ledger: '32', difference: '8' }) })] })
       await screen.findByText('1 difference')

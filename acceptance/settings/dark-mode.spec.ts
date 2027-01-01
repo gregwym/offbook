@@ -22,7 +22,7 @@ const PAGES = [
   { slug: 'savings-goals', path: '/savings-goals', heading: 'Goals' },
   { slug: 'settings', path: '/settings/categories', heading: 'Categories' },
   { slug: 'settings-ai', path: '/settings/ai', heading: 'AI settings' },
-  { slug: 'h-settings', path: '/h/settings', heading: 'Household settings' },
+  { slug: 'h-settings', path: '/settings/household', heading: 'What your household sees' },
 ] as const
 
 // The light values of canvas, surface and sub in frontend/src/index.css.

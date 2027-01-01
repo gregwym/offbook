@@ -64,7 +64,7 @@ describe('product name', () => {
   it('uses Offbook in settings copy', async () => {
     renderPage(createElement(Routes, null, createElement(Route, { path: '/settings/:section', element: createElement(SettingsPage) })), '/settings/ai')
     expect(screen.getByRole('heading', { name: 'Settings' })).toBeVisible()
-    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
+    expect(await screen.findByText('Changes this Offbook for everyone.')).toBeVisible()
     expect(document.body).not.toHaveTextContent(/\bfrontend\b/i)
   })
 })

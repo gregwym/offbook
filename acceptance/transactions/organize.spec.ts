@@ -55,7 +55,7 @@ async function serve(page: Page) {
       '/setup/status': { bootstrapped: true, signup_mode: 'invite_only' },
       '/me': { id: 1, user_id: 1, email: 'synthetic@example.test', is_admin: true },
       '/me/scope': { active: 'personal', available: ['personal'], household_id: null },
-      '/me/settings': { user_id: 1, auto_price_refresh: false },
+      '/me/settings': { user_id: 1 },
       '/ai/settings': { connections: [], use_cases: [] },
       '/categories': categories, '/accounts': [account],
       '/changes/runs': [], '/changes/21/undo': { restored: 3, kept: 0, kept_categories: 0 },

@@ -19,7 +19,7 @@ import { useReconnectStore } from '../store/reconnectStore'
 import { useScopeStore } from '../store/scopeStore'
 import { keepScroll } from '../lib/keptScroll'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
-import { bookForPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
+import { bookForPath, isSettingsPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
 import { orderNavItems, PHONE_BAR_COUNT, useNavOrder, type NavItem } from '../lib/navigation'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
@@ -34,10 +34,12 @@ export function AppShell() {
   // The URL names the book this page belongs to. A household URL is usable
   // only when /me/scope lists the household book AND gives its id; everyone
   // else lands on the personal safe entry without mounting the household page.
-  const routeScope = bookForPath(pathname)
+  // Settings belongs to no book, so the menu around it keeps the last one.
+  const inSettings = isSettingsPath(pathname)
+  const routeScope = inSettings ? active : bookForPath(pathname)
   const householdAllowed = available.includes(SCOPE_HOUSEHOLD) && householdId != null
-  const householdUnavailable = routeScope === SCOPE_HOUSEHOLD && !householdAllowed
-  const effective: Scope = householdUnavailable ? SCOPE_PERSONAL : routeScope
+  const effective: Scope = householdAllowed ? routeScope : SCOPE_PERSONAL
+  const householdUnavailable = !inSettings && routeScope !== effective
   const navOrder = useNavOrder(user?.id, effective)
 
   // Another page starts at the top. The way back leads to where it was left.
@@ -80,7 +82,8 @@ export function AppShell() {
     if (next === effective) return
     const view = await setScope(next)
     if (!view || view.active === effective) return
-    navigate(pathForBookSwitch(view.active, pathname))
+    if (inSettings) syncActive(view.active)
+    else navigate(pathForBookSwitch(view.active, pathname))
   }
 
   // Wait for /me/scope before committing to a book or rendering any page so
@@ -247,11 +250,12 @@ export function AppShell() {
           <Menu label="Account" triggerLabel="Account menu" triggerClassName="grid size-11 place-items-center" trigger={avatar} header={user?.email} items={account} />
         </div>
         <div className="mx-auto max-w-[87.5rem] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-2 md:px-6 md:pb-10 md:pt-7 lg:px-8 lg:pt-9 xl:px-11">
-          {pageReady ? (
+          {pageReady || inSettings ? (
             <>
               {/* Keying by book remounts the page on a switch so an open
-                  form or late response from the previous book is dropped. */}
-              <Outlet key={effective} />
+                  form or late response from the previous book is dropped.
+                  Settings stays as it is. */}
+              <Outlet key={inSettings ? 'settings' : effective} />
             </>
           ) : (
             <div className="flex min-h-[60vh] items-center justify-center text-soft">Loading…</div>

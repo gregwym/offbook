@@ -414,37 +414,29 @@ func TestScheduler_RunOnce_SharesADailyLimit(t *testing.T) {
 	}
 }
 
-// TestScheduler_RunOnce_RefreshesOptedInUsersOnly: the background pass
-// (#338 Phase 3) covers exactly the users whose auto_price_refresh setting
-// is true — consent is stored, not implied (ADR-0014 §3). Wired through the
-// real ListAutoRefreshUserIDs repo lister.
-func TestScheduler_RunOnce_RefreshesOptedInUsersOnly(t *testing.T) {
+// The background pass covers what everyone holds once the server's setting is
+// on, and sends nothing while it is off: consent is stored, not implied
+// (ADR-0014 §3).
+func TestScheduler_RunOnce_FollowsServerSetting(t *testing.T) {
 	g := openTestDB(t)
 	ctx := context.Background()
-	optIn := seedUser(t, g)
-	optOut := seedUser(t, g)
-	acctIn := seedAccount(t, g, optIn)
-	acctOut := seedAccount(t, g, optOut)
+	first := seedUser(t, g)
+	second := seedUser(t, g)
+	acctFirst := seedAccount(t, g, first)
+	acctSecond := seedAccount(t, g, second)
 	btc := testutil.LookupAssetID(t, g, "BTC", "crypto")
 	eth := testutil.LookupAssetID(t, g, "ETH", "crypto")
-	seedPosition(t, g, optIn, acctIn.ID, btc, "1")
-	seedPosition(t, g, optOut, acctOut.ID, eth, "1")
+	seedPosition(t, g, first, acctFirst.ID, btc, "1")
+	seedPosition(t, g, second, acctSecond.ID, eth, "1")
 
-	for _, s := range []*model.UserSettings{
-		{UserID: optIn, AutoPriceRefresh: true},
-		{UserID: optOut, AutoPriceRefresh: false},
-	} {
-		if err := g.Create(s).Error; err != nil {
-			t.Fatalf("seed settings: %v", err)
-		}
+	config := repository.NewInstanceConfigRepository(g)
+	if err := config.Upsert(ctx, &model.InstanceConfig{SignupMode: model.SignupModeInviteOnly}); err != nil {
+		t.Fatalf("seed server settings: %v", err)
 	}
-	t.Cleanup(func() {
-		g.Unscoped().Where("user_id IN ?", []int64{optIn, optOut}).Delete(&model.UserSettings{})
-	})
+	t.Cleanup(func() { g.Delete(&model.InstanceConfig{ID: 1}) })
 
 	asOf := time.Date(2026, 6, 10, 14, 0, 0, 0, time.UTC)
 	fake := &fakeProvider{price: decimal.New(1, 0), asOf: asOf}
-	settingsRepo := repository.NewUserSettingsRepository(g)
 	svc := prices.NewService(
 		repository.NewUserRepository(g),
 		repository.NewPositionRepository(g),
@@ -456,10 +448,21 @@ func TestScheduler_RunOnce_RefreshesOptedInUsersOnly(t *testing.T) {
 		g.Unscoped().Where("source = ? AND as_of = ?", "fake", asOf).Delete(&model.Price{})
 	})
 
-	prices.NewScheduler(svc, settingsRepo.ListAutoRefreshUserIDs).RunOnce(ctx)
-
-	if len(fake.requested) != 1 || fake.requested[0].ID != btc {
-		t.Errorf("provider asked for %+v, want exactly opted-in user's BTC (opt-out user's ETH must not egress)", fake.requested)
+	scheduler := prices.NewScheduler(svc, config.ListPriceRefreshUserIDs)
+	scheduler.RunOnce(ctx)
+	if len(fake.requested) != 0 {
+		t.Fatalf("provider asked for %+v while updates are off", fake.requested)
+	}
+	if err := config.Update(ctx, map[string]any{"auto_price_refresh": true}); err != nil {
+		t.Fatal(err)
+	}
+	scheduler.RunOnce(ctx)
+	asked := map[int64]bool{}
+	for _, a := range fake.requested {
+		asked[a.ID] = true
+	}
+	if !asked[btc] || !asked[eth] {
+		t.Errorf("provider asked for %+v, want what both users hold", fake.requested)
 	}
 }
 
