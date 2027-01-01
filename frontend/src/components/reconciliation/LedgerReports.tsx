@@ -19,6 +19,8 @@ export type Settling = {
   // The report whose adjustment is shown, or all of them.
   preview: number | 'all' | null
   posting: boolean
+  // An earlier answer changed here is not the current one yet.
+  blocked: boolean
   onPreview: (target: number | 'all' | null) => void
   onConfirm: (checkpoints: ReconciliationCheckpoint[]) => void
 }
@@ -258,7 +260,7 @@ function sideOf(difference: string, asset: QuantityAsset): string {
 
 // Settle offers the adjustment that would close a difference, after a look at
 // what it changes.
-function Settle({ cp, asset, settling: { preview, posting, onPreview, onConfirm } }: { cp: ReconciliationCheckpoint; asset: QuantityAsset; settling: Settling }) {
+function Settle({ cp, asset, settling: { preview, posting, blocked, onPreview, onConfirm } }: { cp: ReconciliationCheckpoint; asset: QuantityAsset; settling: Settling }) {
   if (preview === 'all') return null
   const day = cp.as_of.slice(0, 10)
   return (
@@ -271,14 +273,14 @@ function Settle({ cp, asset, settling: { preview, posting, onPreview, onConfirm 
           </p>
           <p>{cp.split ? 'The split counts from the day the bank first reported it. It is no deposit, income or gain.' : 'Net worth changes from that date. Income and spending stay the same.'}</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={posting} onClick={() => onConfirm([cp])} className="btn btn-primary">{posting ? 'Recording…' : cp.split ? 'Confirm split' : 'Confirm adjustment'}</button>
+            <button type="button" disabled={posting || blocked} onClick={() => onConfirm([cp])} className="btn btn-primary">{posting ? 'Recording…' : cp.split ? 'Confirm split' : 'Confirm adjustment'}</button>
             <button type="button" disabled={posting} onClick={() => onPreview(null)} className="btn">Cancel</button>
           </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <p className="text-sub">{cp.split ? `Looks like a ${splitName(cp)}.` : 'Check for missing, pending or duplicate transactions first.'}</p>
-          <button type="button" disabled={posting} onClick={() => onPreview(cp.observation_id)} className="btn">{cp.split ? 'Preview split' : 'Preview adjustment'}</button>
+          <button type="button" disabled={posting || blocked} onClick={() => onPreview(cp.observation_id)} className="btn">{cp.split ? 'Preview split' : 'Preview adjustment'}</button>
         </div>
       )}
     </div>
@@ -302,12 +304,12 @@ function Today({ cp, asset, to }: { cp: ReconciliationCheckpoint; asset: Quantit
 
 // SettleAll posts every adjustment that can be posted in one step, such as the
 // holdings of a newly imported file.
-export function SettleAll({ checkpoints, asset, settling: { preview, posting, onPreview, onConfirm } }: { checkpoints: ReconciliationCheckpoint[]; asset: Assets; settling: Settling }) {
+export function SettleAll({ checkpoints, asset, settling: { preview, posting, blocked, onPreview, onConfirm } }: { checkpoints: ReconciliationCheckpoint[]; asset: Assets; settling: Settling }) {
   const count = checkpoints.length
   if (preview !== 'all') {
     return (
       <div className={`pb-3 ${PAD}`}>
-        <button type="button" disabled={posting} onClick={() => onPreview('all')} className="btn btn-sm">Preview all adjustments</button>
+        <button type="button" disabled={posting || blocked} onClick={() => onPreview('all')} className="btn btn-sm">Preview all adjustments</button>
       </div>
     )
   }
@@ -327,7 +329,7 @@ export function SettleAll({ checkpoints, asset, settling: { preview, posting, on
       </ul>
       <p className="border-t border-line pt-2">Each adjustment changes net worth from its report date. Income and spending stay the same.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" disabled={posting} onClick={() => onConfirm(checkpoints)} className="btn btn-primary">{posting ? 'Recording…' : `Confirm ${count} adjustments`}</button>
+        <button type="button" disabled={posting || blocked} onClick={() => onConfirm(checkpoints)} className="btn btn-primary">{posting ? 'Recording…' : `Confirm ${count} adjustments`}</button>
         <button type="button" disabled={posting} onClick={() => onPreview(null)} className="btn">Cancel</button>
       </div>
     </section>
