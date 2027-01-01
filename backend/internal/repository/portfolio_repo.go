@@ -52,10 +52,14 @@ func (h AccountAssets) where(account, asset string) (string, []any) {
 // PortfolioEntries lists every ledger row of the accounts up to a day, oldest
 // first.
 func (r *DashboardRepository) PortfolioEntries(ctx context.Context, accounts AccountSet, through time.Time) ([]PortfolioEntry, error) {
+	if err := storeNames(ctx, r.db, accounts); err != nil {
+		return nil, err
+	}
 	return r.portfolioEntries(ctx, accounts, through, "TRUE", nil)
 }
 
-// PortfolioEntriesOf is PortfolioEntries for some holdings of the accounts.
+// PortfolioEntriesOf is PortfolioEntries for some holdings of the accounts. It is
+// for sums: an entry that has no stored name yet is labelled with the bank's text.
 func (r *DashboardRepository) PortfolioEntriesOf(ctx context.Context, accounts AccountSet, holdings AccountAssets, through time.Time) ([]PortfolioEntry, error) {
 	only, args := holdings.where("t.account_id", "COALESCE(m.chosen_asset_id, t.asset_id)")
 	return r.portfolioEntries(ctx, accounts, through, only, args)
@@ -81,8 +85,8 @@ func (r *DashboardRepository) portfolioEntries(ctx context.Context, accounts Acc
 			       CASE WHEN began.split THEN '`+model.StockSplitsCategorySlug+`' ELSE COALESCE(c.slug, '') END AS slug, COALESCE(parent.slug, '') AS parent_slug,
 			       t.transfer_pair_id AS pair_id,
 			       t.total_cost IS NOT NULL AS has_total_cost,
-			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label
-			FROM transactions t `+join+`
+			       COALESCE(`+payeeName("t")+`, '') AS label
+			FROM transactions t `+join+payeeNameJoin("t")+`
 			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 			LEFT JOIN categories c ON c.id = t.category_id
 			LEFT JOIN categories parent ON parent.id = c.parent_id

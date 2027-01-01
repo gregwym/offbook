@@ -3,7 +3,8 @@ package model
 import "time"
 
 // CSVDisplayName is the separate, recomputable cache of readable names for
-// imported CSV flow rows. It never changes the ledger row it describes.
+// entries with a bank's text, from a file or a connection (ADR 0058). It never
+// changes the ledger row it describes.
 type CSVDisplayName struct {
 	ID            int64      `gorm:"primaryKey"`
 	UserID        int64      `gorm:"not null"`

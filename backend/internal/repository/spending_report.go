@@ -35,9 +35,10 @@ func spendingLine(line string) string {
 func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
 		Select(`l.*, `+incomeLine("l")+` AS is_income, `+spendingLine("l")+` AS is_spending,
-            COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+            `+reportPayee("tx")+` AS merchant,
             l.amount * `+reportRateSQL+` AS reported_amount, tx.tags AS tags, a.account_type AS account_type`).
 		Joins("JOIN transactions tx ON tx.id = l.id").
+		Joins(payeeNameJoin("tx")).
 		Joins("JOIN accounts a ON a.id = tx.account_id").
 		Joins(chosenAssetJoin).
 		Joins("CROSS JOIN (?) AS quote", reportingCurrency).
