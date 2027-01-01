@@ -2,7 +2,6 @@ package prices
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -15,8 +14,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/household"
 )
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
@@ -40,7 +37,7 @@ type Service struct {
 	prices    repository.PriceRepository
 	providers []Provider
 	histories []History
-	shared    func(ctx context.Context, userID int64) (repository.Book, error)
+	shared    func(ctx context.Context, userIDs []int64) ([]int64, error)
 	asked     asked
 	now       func() time.Time
 	logf      func(format string, args ...any)
@@ -72,14 +69,14 @@ func NewLiveService(db *gorm.DB, alphaVantageKey string) *Service {
 		repository.NewAssetRepository(db),
 		repository.NewPriceRepository(db),
 		Providers(alphaVantageKey)...,
-	).WithHistory(Histories()...).WithHousehold(household.NewService(db, "").Book)
+	).WithHistory(Histories()...).WithHousehold(repository.NewHouseholdRepository(db).SharedWith)
 }
 
-// WithHousehold also prices what counts in the reports of a person's household.
-// The book is the one the household pages read, so a member whose own prices are
-// not refreshed leaves no gap in the reports of one whose prices are.
-func (s *Service) WithHousehold(book func(ctx context.Context, userID int64) (repository.Book, error)) *Service {
-	s.shared = book
+// WithHousehold also prices what counts in the reports of a person's household,
+// so a member whose own prices are not refreshed leaves no gap in the reports
+// of one whose prices are. shared lists those accounts for several people.
+func (s *Service) WithHousehold(shared func(ctx context.Context, userIDs []int64) ([]int64, error)) *Service {
+	s.shared = shared
 	return s
 }
 
@@ -140,15 +137,14 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, use
 	var shown, all []repository.AccountSet
 	for _, id := range userIDs {
 		shown, all = append(shown, repository.ShownAccounts(id)), append(all, repository.AccountsWithHidden(id))
-		if s.shared == nil {
-			continue
-		}
-		book, err := s.shared(ctx, id)
-		if err != nil && !errors.Is(err, service.ErrNoHousehold) {
+	}
+	if s.shared != nil {
+		accounts, err := s.shared(ctx, userIDs)
+		if err != nil {
 			return nil, fmt.Errorf("prices: household: %w", err)
 		}
-		if err == nil && !book.Balances.Empty() {
-			all = append(all, book.Balances)
+		if len(accounts) > 0 {
+			all = append(all, repository.Accounts(accounts...))
 		}
 	}
 	// Hidden accounts get their prices too, so that they are up to date when

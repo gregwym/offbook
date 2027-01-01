@@ -11,7 +11,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -289,7 +288,7 @@ func TestRefreshForUser_PricesWhatTheHouseholdShares(t *testing.T) {
 
 	market, quotes := &fakeMarket{}, &fakeProvider{price: decimal.NewFromInt(7), asOf: now}
 	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repository.NewPriceRepository(g), quotes).
-		WithHistory(market).WithHousehold(household.NewService(g, "").Book)
+		WithHistory(market).WithHousehold(repository.NewHouseholdRepository(g).SharedWith)
 	svc.SetClock(func() time.Time { return now })
 	got, err := svc.RefreshForUser(t.Context(), owner)
 	if err != nil {
@@ -307,5 +306,21 @@ func TestRefreshForUser_PricesWhatTheHouseholdShares(t *testing.T) {
 	}
 	if _, err := svc.RefreshForUser(t.Context(), seedUser(t, g)); err != nil {
 		t.Errorf("without a household: %v", err)
+	}
+
+	// Two members and a stranger refreshed together: one lookup, each account once.
+	lookups := 0
+	svc.WithHousehold(func(ctx context.Context, userIDs []int64) ([]int64, error) {
+		lookups++
+		accounts, err := repository.NewHouseholdRepository(g).SharedWith(ctx, userIDs)
+		if !slices.Equal(accounts, []int64{reports.ID}) {
+			t.Errorf("shared accounts %v, want %d once", accounts, reports.ID)
+		}
+		return accounts, err
+	})
+	stranger := seedUser(t, g)
+	prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{owner, member, stranger}, nil }).RunOnce(t.Context())
+	if lookups != 1 {
+		t.Errorf("%d household lookups for three people, want 1", lookups)
 	}
 }

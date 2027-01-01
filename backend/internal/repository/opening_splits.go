@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/lib/pq"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
@@ -30,36 +29,36 @@ type marketSplit struct {
 // the units it added count from that day. The pieces of an opening always add
 // up to it. A split that the account has an entry for is no part of the
 // opening. Nothing is split when the trades do not fit the ratio, such as those
-// of a bank that restates old trades in new units. days are the openings with
-// the days they count from, as openingDaysSQL gives them.
+// of a bank that restates old trades in new units. days are the openings that
+// openingDaysSQL moves; any other counts from its own day. An opening that the
+// owner confirmed is left alone.
 func openingSplitPieces(ctx context.Context, db *gorm.DB, days []ledgerDayRow, sets []AccountSet) ([]openingPiece, error) {
 	users, args := accountSetUsers(sets)
-	if users == "FALSE" || len(days) == 0 {
+	if users == "FALSE" {
 		return nil, nil
 	}
 	countsFrom := make(map[int64]time.Time, len(days))
-	ids := make([]int64, 0, len(days))
 	for _, day := range days {
 		countsFrom[day.ID] = day.CountsFrom
-		ids = append(ids, day.ID)
 	}
 	var found []struct {
 		ID, AccountID, AssetID int64
 		Amount                 decimal.Decimal
+		TransactionDate        time.Time
 		EffectiveOn            time.Time
 		UnitsAfter             decimal.Decimal
 		UnitsBefore            decimal.Decimal
 	}
 	err := db.WithContext(ctx).Raw(`
-		SELECT o.id, o.account_id, o.asset_id, o.amount, market.effective_on, market.units_after, market.units_before
+		SELECT o.id, o.account_id, o.asset_id, o.amount, o.transaction_date, market.effective_on, market.units_after, market.units_before
 		FROM transactions o
-		JOIN accounts a ON a.id = o.account_id
-		JOIN account_balance_observations report ON report.id = o.caused_by_observation_id
+		JOIN accounts a ON a.id = o.account_id AND a.account_type IN ('investment', 'crypto')
+		JOIN account_balance_observations report ON report.id = o.caused_by_observation_id AND report.source = 'plaid'
 		LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = o.account_id AND m.asset_id = o.asset_id
 		JOIN stock_splits market ON market.asset_id = COALESCE(m.chosen_asset_id, o.asset_id)
 		  AND market.effective_on < (report.as_of AT TIME ZONE 'UTC')::date
 		  AND LEAST(market.units_after, market.units_before) <= ?
-		WHERE o.id = ANY(?::bigint[]) AND o.kind = ? AND `+users+`
+		WHERE o.deleted_at IS NULL AND o.kind = ? AND o.source = 'system' AND o.acknowledged_at IS NULL AND `+users+`
 		  AND NOT EXISTS (
 		    SELECT 1 FROM transactions s
 		    JOIN categories c ON c.id = s.category_id
@@ -68,7 +67,7 @@ func openingSplitPieces(ctx context.Context, db *gorm.DB, days []ledgerDayRow, s
 		      AND '`+model.StockSplitsCategorySlug+`' IN (c.slug, parent.slug)
 		      AND s.transaction_date BETWEEN market.effective_on - 14 AND market.effective_on + 14)
 		ORDER BY o.id, market.effective_on
-	`, append([]any{maxSplitSide, pq.Array(ids), model.KindOpeningBalance}, args...)...).Scan(&found).Error
+	`, append([]any{maxSplitSide, model.KindOpeningBalance}, args...)...).Scan(&found).Error
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
@@ -101,7 +100,10 @@ func openingSplitPieces(ctx context.Context, db *gorm.DB, days []ledgerDayRow, s
 	for i := 0; i < len(found); {
 		o := found[i]
 		rows := moves[holding{o.AccountID, o.AssetID}]
-		began := countsFrom[o.ID]
+		began, moved := countsFrom[o.ID]
+		if !moved {
+			began = o.TransactionDate
+		}
 		if len(rows) > 0 && rows[0].Day.Before(began) {
 			began = rows[0].Day
 		}
@@ -137,7 +139,7 @@ func splitOpening(opening openingPiece, splits []marketSplit, traded func(from, 
 	var added []openingPiece
 	for i := len(splits) - 1; i >= 0; i-- {
 		split := splits[i]
-		if !held.IsPositive() {
+		if held.IsNegative() {
 			return nil
 		}
 		before := held.Mul(split.Before).DivRound(split.After, 10)
@@ -152,10 +154,13 @@ func splitOpening(opening openingPiece, splits []marketSplit, traded func(from, 
 		if i == 0 && held.IsNegative() && held.Neg().Mul(split.After).LessThan(split.Before) {
 			units, held = units.Add(held), decimal.Zero
 		}
+		if units.IsZero() { // Nothing was held on that day.
+			continue
+		}
 		rest = rest.Sub(units)
 		added = append(added, openingPiece{ID: opening.ID, Day: split.Day, Amount: units, Split: true})
 	}
-	if held.IsNegative() {
+	if held.IsNegative() || len(added) == 0 {
 		return nil
 	}
 	if !rest.IsZero() {

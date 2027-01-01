@@ -280,7 +280,7 @@ The reports of a household count accounts of every member, while a refresh cover
 only the holdings of the person who asked or opted in. A member who never opted in
 left holdings without past closes, and the household report showed them as new money
 on the first day with a price. Both refreshes now also cover the accounts that count
-in the reports of that person's household (`household.Service.Book`), the same
+in the reports of that person's household (`SharedWith`, one lookup for everybody refreshed), the same
 accounts whose holdings the household pages already show. The sources still get
 only symbols and calendar windows, never a person, a quantity or an amount. An
 account that is not shared is priced only for its owner. The answer of a refresh

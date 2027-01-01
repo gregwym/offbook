@@ -26,23 +26,32 @@ func TestPortfolio_OpeningHoldsTheUnitsOfASplit(t *testing.T) {
 		entries       []entry
 		was, is       string // units on the day before the split, and on it
 		splits        int
+		late          bool // first reported days after the account
+		earlier       bool // another split on April 10
 	}{
-		"all of it bought since":   {"8", "1", "147", []entry{{on(4, 6), "21", trade}}, "21", "168", 1},
-		"held all along":           {"8", "1", "80", nil, "10", "80", 1},
-		"traded before and after":  {"8", "1", "37", []entry{{on(4, 7), "3", trade}, {on(4, 28), "-8", trade}}, "5", "40", 1},
-		"traded on the day":        {"8", "1", "72", []entry{{on(4, 21), "8", trade}}, "9", "80", 1},
-		"reverse":                  {"1", "10", "5", nil, "50", "5", 1},
-		"reverse, bought since":    {"1", "10", "-90", []entry{{on(4, 7), "100", trade}}, "100", "10", 1},
-		"cash for a fraction":      {"3", "2", "3", []entry{{on(4, 7), "7", trade}}, "7", "10", 1},
-		"the bank lists the split": {"8", "1", "10", []entry{{on(4, 22), "70", model.StockSplitsCategorySlug}}, "10", "80", 1},
-		"old trades in new units":  {"8", "1", "8", []entry{{on(4, 7), "80", trade}}, "88", "88", 0},
-		"a part spun off":          {"1281", "1000", "10", nil, "10", "10", 0},
+		"all of it bought since":    {"8", "1", "147", []entry{{on(4, 6), "21", trade}}, "21", "168", 1, false, false},
+		"reported later":            {"8", "1", "147", []entry{{on(4, 6), "21", trade}}, "21", "168", 1, true, false},
+		"bought between two splits": {"8", "1", "35", []entry{{on(4, 14), "5", trade}}, "5", "40", 1, false, true},
+		"held all along":            {"8", "1", "80", nil, "10", "80", 1, false, false},
+		"traded before and after":   {"8", "1", "37", []entry{{on(4, 7), "3", trade}, {on(4, 28), "-8", trade}}, "5", "40", 1, false, false},
+		"traded on the day":         {"8", "1", "72", []entry{{on(4, 21), "8", trade}}, "9", "80", 1, false, false},
+		"reverse":                   {"1", "10", "5", nil, "50", "5", 1, false, false},
+		"reverse, bought since":     {"1", "10", "-90", []entry{{on(4, 7), "100", trade}}, "100", "10", 1, false, false},
+		"cash for a fraction":       {"3", "2", "3", []entry{{on(4, 7), "7", trade}}, "7", "10", 1, false, false},
+		"the bank lists the split":  {"8", "1", "10", []entry{{on(4, 22), "70", model.StockSplitsCategorySlug}}, "10", "80", 1, false, false},
+		"old trades in new units":   {"8", "1", "8", []entry{{on(4, 7), "80", trade}}, "88", "88", 0, false, false},
+		"a part spun off":           {"1281", "1000", "10", nil, "10", "10", 0, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPortfolio(t)
 			stock, other := stockAsset(t, p.g, "POPENSPLIT"), stockAsset(t, p.g, "POPENSTART")
 			if err := p.g.Exec("INSERT INTO stock_splits (asset_id, effective_on, units_after, units_before) VALUES (?, ?, ?, ?)", stock, on(4, 21), tt.after, tt.before).Error; err != nil {
 				t.Fatal(err)
+			}
+			if tt.earlier {
+				if err := p.g.Exec("INSERT INTO stock_splits (asset_id, effective_on, units_after, units_before) VALUES (?, ?, 2, 1)", stock, on(4, 10)).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			p.prices(stock, on(1, 2), "80", on(4, 21), "10")
 			p.prices(other, on(1, 2), "1")
@@ -60,7 +69,15 @@ func TestPortfolio_OpeningHoldsTheUnitsOfASplit(t *testing.T) {
 					day = e.day
 				}
 			}
-			opening := reportedOpening(t, p.g, p.user, account, stock, tt.opening, day, on(5, 10).Add(15*time.Hour), "")
+			kind := ""
+			if tt.late {
+				kind = "holding"
+				connected := &model.AccountBalanceObservation{UserID: p.user, AccountID: account, AssetID: other, ObservedQuantity: decimal.NewFromInt(1), AsOf: on(5, 1), Source: "plaid", ReportKind: kind}
+				if err := p.g.Create(connected).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			opening := reportedOpening(t, p.g, p.user, account, stock, tt.opening, day, on(5, 10).Add(15*time.Hour), kind)
 			p.settle()
 
 			read := func(through time.Time) (units decimal.Decimal) {
