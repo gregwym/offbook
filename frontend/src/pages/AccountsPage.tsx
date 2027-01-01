@@ -15,14 +15,15 @@ import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
-import { useAnswer, useOnReturn } from '../hooks/useAnswer'
+import { StaleNote } from '../components/StaleNote'
+import { useAnswer, useLastAnswer, useOnReturn } from '../hooks/useAnswer'
 import { accountHoldingsHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { groupAccounts, institutionLabel, summarizeAccounts } from '../lib/accountGroups'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { addDays } from '../lib/period'
 import { needsNotice, syncNeedsNotice } from '../lib/syncAge'
 import { todayISO } from '../lib/today'
-import { useAccountsStore } from '../store/accountsStore'
+import { accountsKey, useAccountsStore } from '../store/accountsStore'
 import { type Account, accountTypeLabel, isLiabilityType } from '../types/account'
 import { SCOPE_PERSONAL } from '../types/scope'
 
@@ -43,7 +44,9 @@ type Changes = Map<number, string> | undefined
 // that moved lately. A connection shows only when something is wrong with it;
 // the account's own page has the rest (#1098).
 export function AccountsPage() {
-  const { accounts, hidden, loaded, error, fetch, fetchHidden, setHidden } = useAccountsStore()
+  const { accounts, hidden, loaded, error, filter, fetch, fetchHidden, setHidden } = useAccountsStore()
+  const answer = useLastAnswer(accountsKey(filter))
+  const stale = answer?.error != null && answer.data !== undefined
   const [dialog, setDialog] = useState<{ action: AccountAction; account: Account } | null>(null)
   // A manual account just created on /accounts/add (#520): confirm it and
   // offer importing its transactions as the next step. Read once from router
@@ -87,7 +90,8 @@ export function AccountsPage() {
         <Link to="/accounts/add" className="btn btn-primary"><Plus size={16} /> Add account</Link>
       </PageHeader>
 
-      {error && loaded && <div role="alert" className="note note-error mb-4">{error}</div>}
+      {stale && <StaleNote answers={[answer]} retry={load} />}
+      {error && loaded && !stale && <div role="alert" className="note note-error mb-4">{error}</div>}
 
       {justCreated && (
         <div role="status" className="note note-ok mb-4 flex items-start gap-3">

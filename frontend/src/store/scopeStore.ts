@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { getScope, setScope as apiSetScope } from '../api/scope'
+import { keepStore } from '../lib/deviceCopy'
+import { useAuthStore } from './authStore'
 import { SCOPE_PERSONAL, type Scope, type ScopeView } from '../types/scope'
 
 type ScopeState = {
@@ -12,6 +14,8 @@ type ScopeState = {
   available: Scope[]
   householdId: number | null
   hydrated: boolean
+  // From an earlier visit, and not read again yet.
+  earlier: boolean
   loading: boolean
   error: string | null
   hydrate: () => Promise<void>
@@ -27,14 +31,19 @@ let hydrateRequest: Promise<void> | null = null
 // AppShell route gate decides the mounted book from the URL plus `available`
 // and `householdId`; mutations go through PATCH /me/scope only on an explicit
 // switch. We never mutate the server preference locally without persisting.
-export const useScopeStore = create<ScopeState>((set) => ({
-  active: SCOPE_PERSONAL,
-  preferred: SCOPE_PERSONAL,
-  available: [SCOPE_PERSONAL],
+const nothing = {
+  active: SCOPE_PERSONAL as Scope,
+  preferred: SCOPE_PERSONAL as Scope,
+  available: [SCOPE_PERSONAL] as Scope[],
   householdId: null,
   hydrated: false,
+  earlier: false,
   loading: false,
   error: null,
+}
+
+export const useScopeStore = create<ScopeState>((set) => ({
+  ...nothing,
 
   hydrate: () => {
     if (hydrateRequest) return hydrateRequest
@@ -50,6 +59,7 @@ export const useScopeStore = create<ScopeState>((set) => ({
           available: view.available,
           householdId: view.household_id ?? null,
           hydrated: true,
+          earlier: false,
         }))
       } catch (err) {
         set({
@@ -87,3 +97,11 @@ export const useScopeStore = create<ScopeState>((set) => ({
   // requested book has been verified as available. This never calls the API.
   syncActive: (scope) => set({ active: scope }),
 }))
+
+// The next user in this tab may belong to another household, or none.
+useAuthStore.subscribe((now, before) => {
+  if (before.user && now.user?.id !== before.user.id) useScopeStore.setState(nothing)
+})
+
+keepStore('scope', useScopeStore, ({ hydrated, preferred, available, householdId }) =>
+  (hydrated ? { hydrated, preferred, active: preferred, available, householdId, earlier: true } : null))

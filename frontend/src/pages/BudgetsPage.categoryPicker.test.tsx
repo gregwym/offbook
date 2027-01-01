@@ -3,8 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
-import { renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
-import { useAuthStore } from '../store/authStore'
+import { renderPage, resetStores, signInAs, setHouseholdScope } from '../test/testUtils'
 import { BudgetsPage } from './BudgetsPage'
 
 const API = '/api/v1'
@@ -201,7 +200,7 @@ describe('Budgets page nested category picker (#959)', () => {
 
   it('shows the shared custom category but no create option to an ordinary member', async () => {
     setHouseholdScope(10)
-    useAuthStore.setState({ user: { id: 2, is_admin: false } })
+    signInAs(2)
     server.use(
       http.get(`${API}/categories`, () => HttpResponse.json({ data: [...nested, CUSTOM], total: nested.length + 1 })),
       http.get(`${API}/budgets`, () => HttpResponse.json({ data: [], total: 0 })),

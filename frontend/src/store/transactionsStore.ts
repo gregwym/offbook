@@ -74,7 +74,7 @@ function restored(before: Transaction[], now: Transaction[], failed: Set<number>
 type List = Awaited<ReturnType<typeof listTransactions>>
 
 // request is what a list asks the server for, and its place in the read cache.
-function request({ filter, page, pageSize }: Pick<State, 'filter' | 'page' | 'pageSize'>) {
+export function request({ filter, page, pageSize }: Pick<State, 'filter' | 'page' | 'pageSize'>) {
   const query = { ...filter, limit: pageSize, offset: page * pageSize }
   return { query, key: `${SCOPE_PERSONAL}/transactions/${JSON.stringify(query)}` }
 }

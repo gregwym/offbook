@@ -8,12 +8,14 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { HouseholdCreateModal } from './HouseholdCreateModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
 import { UpdateAvailableToast } from './UpdateAvailableToast'
+import { useOnReturn, useShownSince } from '../hooks/useAnswer'
+import { updatedAt } from '../lib/updatedAt'
 import { useAuthStore } from '../store/authStore'
 import { useReconnectStore } from '../store/reconnectStore'
 import { useScopeStore } from '../store/scopeStore'
@@ -26,7 +28,7 @@ import { useAccountViews, useNavOrder } from '../store/accountViewsStore'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
 export function AppShell() {
-  const { active, available, householdId, hydrated, loading, error, hydrate, setScope, syncActive } = useScopeStore()
+  const { active, available, householdId, hydrated, earlier, loading, error, hydrate, setScope, syncActive } = useScopeStore()
   const user = useAuthStore((s) => s.user)
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
@@ -64,10 +66,9 @@ export function AppShell() {
   useEffect(() => { window.history.scrollRestoration = 'manual' }, [])
 
   useEffect(() => {
-    if (!hydrated) {
-      void hydrate()
-    }
-  }, [hydrated, hydrate])
+    if (!hydrated || earlier) void hydrate()
+  }, [hydrated, earlier, hydrate])
+  useOnReturn(useCallback(() => { if (earlier) void hydrate() }, [earlier, hydrate]))
 
   // Every page is a chance to see that a bank stopped or works again. Linked
   // banks belong to the personal book only (AGENTS.md).
@@ -350,8 +351,21 @@ export function AppShell() {
       </nav>
       {createOpen && <HouseholdCreateModal onClose={() => setCreateOpen(false)} />}
       <UpdateAvailableToast />
+      <EarlierVisit />
     </div>
   )
 }
 
 const DOCK = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[clamp(0.55rem,2.65vw,0.65625rem)]'
+
+// EarlierVisit says from when the figures are while those of an earlier visit
+// wait for newer ones. It floats, so the page does not move when it goes.
+function EarlierVisit() {
+  const since = useShownSince()
+  if (since == null) return null
+  return (
+    <div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-20 flex justify-center px-4 md:bottom-5">
+      <span className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs text-sub shadow-float">Updating… Last updated {updatedAt(new Date(since))}</span>
+    </div>
+  )
+}

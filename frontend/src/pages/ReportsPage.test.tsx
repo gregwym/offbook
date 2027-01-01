@@ -4,11 +4,10 @@ import { Link, Outlet, RouterProvider, createMemoryRouter, useLocation, useNavig
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
-import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { expectHealthySmoke, renderPage, resetStores, signInAs, setHouseholdScope } from '../test/testUtils'
 import { bookForPath } from '../lib/bookRoutes'
 import { keepView } from '../lib/keptViews'
 import { emptyReadCache } from '../lib/readCache'
-import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
 import { backendReportsFor, createBackendReport } from '../test/accountBackend'
 import type { ReportGroup, ReportGroupBy, ReportOptions, ReportSummary, ReportTrendBucket } from '../types/reports'
@@ -2843,7 +2842,7 @@ describe('ReportsPage saved views and restore', () => {
     first.unmount()
 
     act(() => {
-      useAuthStore.setState({ user: { id: 2, is_admin: true } })
+      signInAs(2)
     })
     const queries = reportServer()
     const second = renderPage(<ReportsPage />, '/')
@@ -2863,7 +2862,7 @@ describe('ReportsPage saved views and restore', () => {
     second.unmount()
 
     act(() => {
-      useAuthStore.setState({ user: { id: 1, is_admin: true } })
+      signInAs(1)
     })
     // How the page was left went with the sign-out; the saved views did not.
     const userOneAgain = reportServer()

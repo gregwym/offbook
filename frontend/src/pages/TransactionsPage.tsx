@@ -30,7 +30,9 @@ import { TransactionFilterBar } from '../components/transactions/TransactionFilt
 import { TransactionRow } from '../components/transactions/TransactionRow'
 import { TransactionTable } from '../components/transactions/TransactionTable'
 import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
-import { useOnReturn } from '../hooks/useAnswer'
+import { StaleNote } from '../components/StaleNote'
+import { useLastAnswer, useOnReturn } from '../hooks/useAnswer'
+import { answerTo, refresh } from '../lib/readCache'
 import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
@@ -43,7 +45,8 @@ import { useAccountsStore } from '../store/accountsStore'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
-import { createTransactionsStore, useTransactionsStore, visitedLists } from '../store/transactionsStore'
+import { SCOPE_PERSONAL } from '../types/scope'
+import { createTransactionsStore, request, useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import type { Account } from '../types/account'
 import type { CreateRuleInput } from '../types/categorizationRule'
 import type { Category } from '../types/category'
@@ -51,6 +54,9 @@ import type { TagCount, Transaction } from '../types/transaction'
 
 // `version` goes up when the account page changed something in the list.
 type Scope = { account: Account; assetId?: number; version: number; refreshAccount: () => void }
+
+// The place of the user's tags in the read cache.
+const TAGS = `${SCOPE_PERSONAL}/tags`
 
 // One dialog is open at a time.
 type Dialog =
@@ -99,19 +105,23 @@ function TransactionList({ scope }: { scope?: Scope }) {
     transactions, total, spendTotal, spendCurrency, spendComplete, loading, error, appliedSearch, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
   } = useStore(store)
-  const { accounts: allAccounts, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
+  // The list on screen, also when it could not be read again.
+  const filter = useStore(store, (s) => s.filter)
+  const answer = useLastAnswer(request({ filter, page, pageSize }).key)
+  const stale = answer?.error != null && answer.data !== undefined
+  const { accounts: allAccounts, loaded: accountsLoaded, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
   const scopedAccount = scope?.account
   const accounts = useMemo(() => scopedAccount ? [scopedAccount] : allAccounts, [allAccounts, scopedAccount])
   const { categories, fetch: fetchCategories, error: categoriesError } = useCategoriesStore()
   const { rules, fetch: fetchRules, create: createRule } = useRulesStore()
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
-  const [tags, setTags] = useState<TagCount[]>([])
+  const [tags, setTags] = useState(() => answerTo<TagCount[]>(TAGS).data ?? [])
   const [tagsFailed, setTagsFailed] = useState(false)
   const [accountsRead, setAccountsRead] = useState(false)
   const refreshTags = useCallback(() => {
-    void listTransactionTags()
+    void refresh(TAGS, listTransactionTags)
       .then((read) => { setTags(read); setTagsFailed(false) })
-      .catch(() => setTagsFailed(true))
+      .catch(() => setTagsFailed(answerTo(TAGS).data === undefined))
   }, [])
   const loadChoices = useCallback(() => {
     refreshTags()
@@ -121,7 +131,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
   }, [fetchAccounts, fetchCategories, fetchRules, refreshTags, scopedAccount])
   useEffect(loadChoices, [loadChoices])
   const missing = [
-    !scopedAccount && accountsError && 'your accounts',
+    !scopedAccount && accountsError && !accountsLoaded && 'your accounts',
     categoriesError && 'your categories',
     tagsFailed && 'your tags',
   ].filter((name) => typeof name === 'string')
@@ -325,7 +335,8 @@ function TransactionList({ scope }: { scope?: Scope }) {
           onShowAll={() => filters.setAccountID('')}
         />
       )}
-      {error && !shown && (
+      {stale && <StaleNote answers={[answer]} retry={reload} />}
+      {error && !shown && !stale && (
         <div role="alert" className="note note-error mb-4">
           {error}{scope && <> <button type="button" className="min-h-10 font-medium underline" onClick={reload}>Try again</button></>}
         </div>

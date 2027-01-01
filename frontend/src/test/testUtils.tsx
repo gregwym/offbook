@@ -92,6 +92,14 @@ export function resetStores() {
   resetCategoryGroupsMemory()
 }
 
+// signInAs hands the tab to another user who has the same books. Without
+// AppShell nothing reads the books of the next user again.
+export function signInAs(id: number) {
+  const books = useScopeStore.getState()
+  useAuthStore.setState({ user: { id, is_admin: id === 1 } })
+  useScopeStore.setState(books)
+}
+
 // setHouseholdScope switches the shared scope store into household scope
 // for the household-surface smoke tests.
 export function setHouseholdScope(householdId: number) {

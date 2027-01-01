@@ -9,6 +9,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const user = await createThrowawayUser({ suite: `unreachable-${colorScheme}-${testInfo.project.name}` })
     await page.emulateMedia({ colorScheme })
     await signIn(page, user.email, user.password)
+    // Nothing kept from an earlier visit; what is kept shows instead
+    // (acceptance/transactions/reopen.spec.ts).
+    await page.addInitScript(() => { indexedDB.deleteDatabase('offbook') })
     await page.route('**/api/v1/**', (route) => route.fulfill({ status: 502, body: 'bad gateway' }))
     await page.goto('/settings/about')
 
