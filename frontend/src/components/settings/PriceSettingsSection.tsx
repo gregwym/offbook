@@ -54,7 +54,8 @@ export function PriceSettingsSection() {
             <span className="font-medium text-ink">Refresh prices automatically (daily)</span>
             <span className="mt-1 block text-[0.8125rem] text-sub">
               Saves each day’s closing price overnight, from the day you first bought a holding. An older
-              purchase you add later gets its prices within minutes.
+              purchase you add later gets its prices within minutes. Accounts that count in your household’s
+              reports get theirs too.
             </span>
             <span className="mt-1 block text-[0.8125rem] text-sub">
               Sends only symbols and dates to CoinGecko and Coinbase (crypto), Frankfurter

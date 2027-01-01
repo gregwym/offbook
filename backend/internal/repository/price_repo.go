@@ -44,8 +44,9 @@ type PriceRepository interface {
 	Insert(ctx context.Context, p *model.Price) error
 	// InsertCloses adds daily closes and returns how many were new.
 	InsertCloses(ctx context.Context, rows []model.Price) (int64, error)
-	// InsertSplits adds the days on which splits of an asset took effect.
-	InsertSplits(ctx context.Context, rows []model.StockSplit) error
+	// SaveSplits saves the days on which splits of an asset took effect, and
+	// their ratios.
+	SaveSplits(ctx context.Context, rows []model.StockSplit) error
 }
 
 type priceRepo struct {
@@ -211,9 +212,12 @@ func (r *priceRepo) InsertCloses(ctx context.Context, rows []model.Price) (int64
 	return result.RowsAffected, result.Error
 }
 
-func (r *priceRepo) InsertSplits(ctx context.Context, rows []model.StockSplit) error {
+func (r *priceRepo) SaveSplits(ctx context.Context, rows []model.StockSplit) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "asset_id"}, {Name: "effective_on"}},
+		DoUpdates: clause.AssignmentColumns([]string{"units_after", "units_before"}),
+	}).Create(&rows).Error
 }

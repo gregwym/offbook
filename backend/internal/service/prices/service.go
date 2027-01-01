@@ -37,6 +37,7 @@ type Service struct {
 	prices    repository.PriceRepository
 	providers []Provider
 	histories []History
+	shared    func(ctx context.Context, userIDs []int64) ([]int64, error)
 	asked     asked
 	now       func() time.Time
 	logf      func(format string, args ...any)
@@ -68,7 +69,15 @@ func NewLiveService(db *gorm.DB, alphaVantageKey string) *Service {
 		repository.NewAssetRepository(db),
 		repository.NewPriceRepository(db),
 		Providers(alphaVantageKey)...,
-	).WithHistory(Histories()...)
+	).WithHistory(Histories()...).WithHousehold(repository.NewHouseholdRepository(db).SharedWith)
+}
+
+// WithHousehold also prices what counts in the reports of a person's household,
+// so a member whose own prices are not refreshed leaves no gap in the reports
+// of one whose prices are. shared lists those accounts for several people.
+func (s *Service) WithHousehold(shared func(ctx context.Context, userIDs []int64) ([]int64, error)) *Service {
+	s.shared = shared
+	return s
 }
 
 // SetClock overrides the time source (tests).
@@ -76,9 +85,9 @@ func (s *Service) SetClock(fn func() time.Time) { s.now = fn }
 
 // RefreshForUser fetches current prices for every asset the user holds
 // (positions ≠ 0), quoted in the user's primary currency, and appends the
-// observations to `prices`. It also saves the daily closes the ledger needs. The egress is public symbols and calendar windows, and only
-// for this user's holdings — never another tenant's (the position read is
-// user-scoped). Held assets no provider can quote are returned in Skipped.
+// observations to `prices`. It also saves the daily closes the ledger needs,
+// and does both for what counts in the reports of the user's household. The
+// egress is public symbols and calendar windows, never whose they are. Held assets no provider can quote are returned in Skipped.
 func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshResult, error) {
 	user, err := s.users.GetByID(ctx, userID)
 	if err != nil {
@@ -129,8 +138,18 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, use
 	for _, id := range userIDs {
 		shown, all = append(shown, repository.ShownAccounts(id)), append(all, repository.AccountsWithHidden(id))
 	}
+	if s.shared != nil {
+		accounts, err := s.shared(ctx, userIDs)
+		if err != nil {
+			return nil, fmt.Errorf("prices: household: %w", err)
+		}
+		if len(accounts) > 0 {
+			all = append(all, repository.Accounts(accounts...))
+		}
+	}
 	// Hidden accounts get their prices too, so that they are up to date when
-	// they are shown again. They come second and stay out of the answer.
+	// they are shown again, and so do those the household shares. They come
+	// second and stay out of the answer.
 	result, unseen := &RefreshResult{Skipped: []string{}, AsOf: s.now().UTC()}, &RefreshResult{}
 	round := newRound()
 	for _, pass := range []struct {

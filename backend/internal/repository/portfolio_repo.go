@@ -19,7 +19,9 @@ type PortfolioEntry struct {
 	AssetID   int64
 	// Day is the day the row counts from (ledgerDaySQL). An opening counts from
 	// the first row of its asset, whatever date it was written on, and a split
-	// from the day it took effect in the market.
+	// from the day it took effect in the market. An opening that a stock split
+	// multiplied is two rows: what was held before, and a split entry with the
+	// units it added.
 	Day    time.Time
 	Kind   string
 	Amount decimal.Decimal
@@ -75,7 +77,8 @@ func (r *DashboardRepository) portfolioEntries(ctx context.Context, accounts Acc
 			            CASE WHEN began.amount IS NOT NULL THEN began.counts_from
 			                 ELSE MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, t.asset_id) END
 			            ELSE `+ledgerDaySQL+` END AS day,
-			       t.kind, `+ledgerAmountSQL+` AS amount, COALESCE(c.slug, '') AS slug, COALESCE(parent.slug, '') AS parent_slug,
+			       CASE WHEN began.split THEN '`+model.KindFlow+`' ELSE t.kind END AS kind, `+ledgerAmountSQL+` AS amount,
+			       CASE WHEN began.split THEN '`+model.StockSplitsCategorySlug+`' ELSE COALESCE(c.slug, '') END AS slug, COALESCE(parent.slug, '') AS parent_slug,
 			       t.transfer_pair_id AS pair_id,
 			       t.total_cost IS NOT NULL AS has_total_cost,
 			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label

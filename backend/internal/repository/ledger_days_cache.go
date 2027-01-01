@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ type ledgerDayRow struct {
 	ID         int64
 	CountsFrom time.Time
 	Amount     decimal.NullDecimal
+	// Split marks the units that a stock split added to an opening.
+	Split bool
 }
 
 // ledgerDaysKey is the context key that carries one request's ledger-day memo.
@@ -194,7 +197,7 @@ func ledgerDaysJoin(rows []ledgerDayRow) string {
 	var b strings.Builder
 	b.WriteString("LEFT JOIN (VALUES ")
 	if len(rows) == 0 {
-		b.WriteString("(NULL::bigint, NULL::date, NULL::numeric)")
+		b.WriteString("(NULL::bigint, NULL::date, NULL::numeric, FALSE)")
 	} else {
 		for i, row := range rows {
 			if i > 0 {
@@ -204,15 +207,16 @@ func ledgerDaysJoin(rows []ledgerDayRow) string {
 			if row.Amount.Valid {
 				amount = "'" + row.Amount.Decimal.String() + "'::numeric"
 			}
-			fmt.Fprintf(&b, "(%d::bigint, DATE '%s', %s)", row.ID, row.CountsFrom.UTC().Format(time.DateOnly), amount)
+			fmt.Fprintf(&b, "(%d::bigint, DATE '%s', %s, %t)", row.ID, row.CountsFrom.UTC().Format(time.DateOnly), amount, row.Split)
 		}
 	}
-	b.WriteString(") AS began(id, counts_from, amount) ON began.id = t.id")
+	b.WriteString(") AS began(id, counts_from, amount, split) ON began.id = t.id")
 	return b.String()
 }
 
 // computeLedgerDays runs the rule once for an account scope: the opening and
-// split dates plus the split cash-opening pieces of rule A.
+// split dates, the split cash-opening pieces of rule A, and the units of
+// openings that a stock split added.
 func computeLedgerDays(ctx context.Context, db *gorm.DB, sets []AccountSet) ([]ledgerDayRow, error) {
 	pieces, excluded, err := ruleAPieces(ctx, db, sets...)
 	if err != nil {
@@ -227,8 +231,15 @@ func computeLedgerDays(ctx context.Context, db *gorm.DB, sets []AccountSet) ([]l
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range pieces {
-		rows = append(rows, ledgerDayRow{ID: p.ID, CountsFrom: p.Day, Amount: decimal.NewNullDecimal(p.Amount)})
+	splitPieces, err := openingSplitPieces(ctx, db, rows, sets)
+	if err != nil {
+		return nil, err
+	}
+	rows = slices.DeleteFunc(rows, func(row ledgerDayRow) bool {
+		return slices.ContainsFunc(splitPieces, func(p openingPiece) bool { return p.ID == row.ID })
+	})
+	for _, p := range append(pieces, splitPieces...) {
+		rows = append(rows, ledgerDayRow{ID: p.ID, CountsFrom: p.Day, Amount: decimal.NewNullDecimal(p.Amount), Split: p.Split})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	return rows, nil

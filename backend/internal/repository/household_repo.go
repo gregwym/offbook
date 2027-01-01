@@ -112,14 +112,28 @@ type SharedAccount struct {
 // not hide.
 func (r *HouseholdRepository) Shares(ctx context.Context, householdID int64) ([]SharedAccount, error) {
 	var out []SharedAccount
-	err := r.db.WithContext(ctx).Model(&model.AccountShare{}).
+	err := r.shares(ctx).Where("account_shares.household_id = ?", householdID).
 		Select("account_shares.account_id, a.user_id, account_shares.visibility").
-		Joins("JOIN accounts a ON a.id = account_shares.account_id AND a.deleted_at IS NULL AND a.is_active").
-		Joins("JOIN household_members m ON m.user_id = a.user_id AND m.household_id = account_shares.household_id").
-		Where("account_shares.household_id = ?", householdID).
 		Order("account_shares.account_id").
 		Scan(&out).Error
 	return out, err
+}
+
+// SharedWith lists the accounts that Shares gives for the households of these
+// users, each once.
+func (r *HouseholdRepository) SharedWith(ctx context.Context, userIDs []int64) ([]int64, error) {
+	var out []int64
+	err := r.shares(ctx).
+		Where("account_shares.household_id IN (SELECT household_id FROM household_members WHERE user_id IN ?)", userIDs).
+		Distinct().Order("account_shares.account_id").
+		Pluck("account_shares.account_id", &out).Error
+	return out, err
+}
+
+func (r *HouseholdRepository) shares(ctx context.Context) *gorm.DB {
+	return r.db.WithContext(ctx).Model(&model.AccountShare{}).
+		Joins("JOIN accounts a ON a.id = account_shares.account_id AND a.deleted_at IS NULL AND a.is_active").
+		Joins("JOIN household_members m ON m.user_id = a.user_id AND m.household_id = account_shares.household_id")
 }
 
 // Share sets what the household sees of an account.
