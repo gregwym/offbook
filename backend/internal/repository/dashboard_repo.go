@@ -214,8 +214,11 @@ func (r *DashboardRepository) CategoryTrend(ctx context.Context, book Book, thro
 }
 
 // TopMerchants is spending net of refunds by merchant over [from, to), largest
-// first. A row without a merchant name uses its description.
+// first. A row without a merchant name uses its short name (payeeName).
 func (r *DashboardRepository) TopMerchants(ctx context.Context, book Book, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return nil, err
+	}
 	db := r.db.WithContext(ctx)
 	return reportTopMerchants(db, spendLines(db, book), from, to, limit)
 }
@@ -578,17 +581,21 @@ func uniqueStrings(in []string) []string {
 // merchant then date. The service finds the repeating charges, so its rules
 // stay in one testable place.
 func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book) ([]RecurringTxnRow, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return nil, err
+	}
 	condition, value := book.Balances.where("tx.user_id", "tx.account_id")
 	db := r.db.WithContext(ctx)
 	var rows []RecurringTxnRow
 	err := db.Raw(`
 		SELECT
-			COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+			`+reportPayee("tx")+` AS merchant,
 			own.symbol AS currency, `+reportRateSQL+` AS rate,
 			tx.amount, tx.transaction_date AS date
 		FROM transactions tx
 		JOIN assets own ON own.id = tx.asset_id
 		JOIN accounts acct ON acct.id = tx.account_id AND acct.account_type <> 'loan'
+		`+payeeNameJoin("tx")+`
 		`+chosenAssetJoin+`
 		CROSS JOIN (?) AS quote
 		WHERE tx.deleted_at IS NULL

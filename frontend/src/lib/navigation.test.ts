@@ -1,19 +1,17 @@
-import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL } from '../types/scope'
 import {
   HOUSEHOLD_NAV,
   NAV_ORDER_STORAGE_PREFIX,
   PERSONAL_NAV,
   defaultNavOrder,
-  getNavOrder,
   isDefaultNavOrder,
-  moveNavItem,
+  movedNavOrder,
   navOrderStorageKey,
   normalizeNavOrder,
   orderNavItems,
-  resetNavOrder,
-  useNavOrder,
+  readLegacyNavOrder,
+  removeLegacyNavOrder,
 } from './navigation'
 
 beforeEach(() => {
@@ -32,10 +30,10 @@ describe('navigation defaults', () => {
     expect(defaultNavOrder(SCOPE_HOUSEHOLD)).toEqual(HOUSEHOLD_NAV.map((item) => item.key))
   })
 
-  it('returns the default order without a user id, so a shared device keeps no order', () => {
-    expect(getNavOrder(null, SCOPE_PERSONAL)).toEqual(defaultNavOrder(SCOPE_PERSONAL))
-    expect(getNavOrder(undefined, SCOPE_HOUSEHOLD)).toEqual(defaultNavOrder(SCOPE_HOUSEHOLD))
-    expect(window.localStorage.length).toBe(0)
+  it('names the legacy browser key by user and book', () => {
+    expect(NAV_ORDER_STORAGE_PREFIX).toBe('offbook.nav.order')
+    expect(navOrderStorageKey(1, SCOPE_PERSONAL)).toBe('offbook.nav.order.1.personal')
+    expect(navOrderStorageKey(null, SCOPE_PERSONAL)).toBeNull()
   })
 })
 
@@ -61,75 +59,46 @@ describe('normalizeNavOrder', () => {
   it('never lets Settings move from the end', () => {
     expect(normalizeNavOrder(['budgets', 'settings', 'insights'], SCOPE_PERSONAL).at(-1)).toBe('settings')
   })
+
+  it('knows when an order is the default', () => {
+    expect(isDefaultNavOrder(defaultNavOrder(SCOPE_PERSONAL), SCOPE_PERSONAL)).toBe(true)
+    expect(isDefaultNavOrder(defaultNavOrder(SCOPE_HOUSEHOLD), SCOPE_PERSONAL)).toBe(false)
+  })
 })
 
-describe('stored order', () => {
-  it('moves a tab one step, saves it under the user and book key, and leaves other books alone', () => {
-    moveNavItem(1, SCOPE_PERSONAL, 'transactions', -1)
-
-    const key = `${NAV_ORDER_STORAGE_PREFIX}.1.personal`
-    expect(navOrderStorageKey(1, SCOPE_PERSONAL)).toBe(key)
-    expect(getNavOrder(1, SCOPE_PERSONAL)).toEqual([
-      'insights', 'accounts', 'investments', 'transactions', 'reports', 'budgets', 'goals', 'settings',
-    ])
-    expect(JSON.parse(window.localStorage.getItem(key) ?? 'null')).toEqual(getNavOrder(1, SCOPE_PERSONAL))
-    expect(getNavOrder(1, SCOPE_HOUSEHOLD)).toEqual(defaultNavOrder(SCOPE_HOUSEHOLD))
-    expect(getNavOrder(2, SCOPE_PERSONAL)).toEqual(defaultNavOrder(SCOPE_PERSONAL))
-  })
-
-  it('keeps Settings pinned and ignores moves past either end', () => {
+describe('movedNavOrder', () => {
+  it('moves a tab one step, keeps Settings pinned and ignores moves past either end', () => {
     const before = defaultNavOrder(SCOPE_PERSONAL)
-    moveNavItem(1, SCOPE_PERSONAL, 'insights', -1)
-    moveNavItem(1, SCOPE_PERSONAL, 'settings', -1)
-    moveNavItem(1, SCOPE_PERSONAL, 'goals', 1)
-    expect(getNavOrder(1, SCOPE_PERSONAL)).toEqual(before)
+    expect(movedNavOrder(before, SCOPE_PERSONAL, 'insights', -1)).toEqual(before)
+    expect(movedNavOrder(before, SCOPE_PERSONAL, 'settings', -1)).toEqual(before)
+    expect(movedNavOrder(before, SCOPE_PERSONAL, 'goals', 1)).toEqual(before)
 
-    moveNavItem(1, SCOPE_PERSONAL, 'budgets', 1)
-    expect(getNavOrder(1, SCOPE_PERSONAL)).toEqual([
+    expect(movedNavOrder(before, SCOPE_PERSONAL, 'budgets', 1)).toEqual([
       'insights', 'accounts', 'investments', 'reports', 'transactions', 'goals', 'budgets', 'settings',
     ])
-  })
-
-  it('sends a moved order back to the defaults with Reset, removing the stored key', () => {
-    moveNavItem(1, SCOPE_HOUSEHOLD, 'goals', -1)
-    expect(getNavOrder(1, SCOPE_HOUSEHOLD)).toEqual([
-      'insights', 'investments', 'reports', 'goals', 'budgets', 'settings',
+    expect(movedNavOrder(['bogus' as never, ...before], SCOPE_PERSONAL, 'transactions', -1)).toEqual([
+      'insights', 'accounts', 'investments', 'transactions', 'reports', 'budgets', 'goals', 'settings',
     ])
-    resetNavOrder(1, SCOPE_HOUSEHOLD)
-    expect(window.localStorage.getItem(navOrderStorageKey(1, SCOPE_HOUSEHOLD) ?? '')).toBeNull()
-    expect(isDefaultNavOrder(getNavOrder(1, SCOPE_HOUSEHOLD), SCOPE_HOUSEHOLD)).toBe(true)
-  })
-
-  it('reads a broken stored value as the default', () => {
-    window.localStorage.setItem(navOrderStorageKey(1, SCOPE_PERSONAL) ?? '', '{oops')
-    expect(getNavOrder(1, SCOPE_PERSONAL)).toEqual(defaultNavOrder(SCOPE_PERSONAL))
   })
 })
 
-describe('useNavOrder', () => {
-  it('updates the page on a move and follows another tab writing the same key', () => {
-    const { result } = renderHook(() => useNavOrder(1, SCOPE_PERSONAL))
-    expect(result.current).toEqual(defaultNavOrder(SCOPE_PERSONAL))
+describe('pre-upgrade browser order', () => {
+  it('reads a stored order for that user and book and removes it only there', () => {
+    const key = navOrderStorageKey(1, SCOPE_PERSONAL)!
+    window.localStorage.setItem(key, JSON.stringify(['budgets', 'insights', 'settings']))
+    window.localStorage.setItem('offbook.nav.order.2.personal', JSON.stringify(['goals']))
+    expect(readLegacyNavOrder(1, SCOPE_PERSONAL)).toEqual({ present: true, value: ['budgets', 'insights', 'settings'] })
+    expect(readLegacyNavOrder(1, SCOPE_HOUSEHOLD)).toEqual({ present: false, value: null })
+    expect(readLegacyNavOrder(null, SCOPE_PERSONAL)).toEqual({ present: false, value: null })
 
-    act(() => moveNavItem(1, SCOPE_PERSONAL, 'reports', -1))
-    expect(result.current.slice(0, 4)).toEqual(['insights', 'accounts', 'reports', 'investments'])
-
-    const next = [...defaultNavOrder(SCOPE_PERSONAL)]
-    act(() => {
-      window.localStorage.setItem(navOrderStorageKey(1, SCOPE_PERSONAL) ?? '', JSON.stringify(next))
-      window.dispatchEvent(new StorageEvent('storage', { key: navOrderStorageKey(1, SCOPE_PERSONAL) }))
-    })
-    expect(result.current).toEqual(next)
+    removeLegacyNavOrder(1, SCOPE_PERSONAL)
+    expect(window.localStorage.getItem(key)).toBeNull()
+    expect(window.localStorage.getItem('offbook.nav.order.2.personal')).not.toBeNull()
   })
 
-  it('keeps a move for the session when storage refuses the write', () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('blocked')
-    })
-    const { result } = renderHook(() => useNavOrder(99, SCOPE_PERSONAL))
-    act(() => moveNavItem(99, SCOPE_PERSONAL, 'accounts', 1))
-    expect(result.current.slice(0, 3)).toEqual(['insights', 'investments', 'accounts'])
-    setItem.mockRestore()
+  it('reads a broken stored value as present and null', () => {
+    window.localStorage.setItem(navOrderStorageKey(1, SCOPE_PERSONAL) ?? '', '{oops')
+    expect(readLegacyNavOrder(1, SCOPE_PERSONAL)).toEqual({ present: true, value: null })
   })
 })
 

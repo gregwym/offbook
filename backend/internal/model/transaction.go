@@ -130,10 +130,10 @@ type Transaction struct {
 	// are kept for the user to re-save, but reporting falls back to the
 	// parent row until then. Derived on read; never persisted.
 	SplitsNeedAttention bool `gorm:"-" json:"splits_need_attention,omitempty"`
-	// CSVDisplayName (#1117) is the readable name derived for a CSV flow from
-	// its own cache table. Derived on read; never persisted and never used as
-	// a merchant, classification or matching field. Organize only joins what
-	// it shows by it.
+	// CSVDisplayName (#1117) is the readable name of an entry from a file or a
+	// bank connection, kept in its own cache table. Derived on read; never
+	// persisted and never used as a merchant, classification or matching field.
+	// Organize and reports only join what they show by it.
 	CSVDisplayName *string `gorm:"-" json:"csv_display_name,omitempty"`
 	// PaidThrough is the payment app, marketplace or terminal between the owner
 	// and the merchant, as the bank reports it. Derived on read; never persisted.

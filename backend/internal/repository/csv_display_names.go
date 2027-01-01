@@ -1,11 +1,14 @@
 package repository
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -16,7 +19,30 @@ import (
 const csvEarned = `COALESCE((SELECT c.slug FROM categories c JOIN accounts a ON a.id = t.account_id
 	WHERE c.id = t.category_id AND a.account_type IN ('investment', 'crypto')), '')`
 
-// CSVDisplayGroup is one distinct CSV template and direction waiting for a
+// The sources whose entries carry a bank's own text (ADR 0058). The model names
+// only what came from a file. An entry from a bank connection is cleaned here
+// and never sent, and one typed by hand stays as it was typed.
+const (
+	fileSources  = `('csv', 'pdf', 'photo')`
+	namedSources = `('csv', 'pdf', 'photo', 'plaid')`
+)
+
+// payeeName is the name lists, search and reports show for transaction tx, or
+// NULL. It needs payeeNameJoin and, for names that are not stored yet,
+// storeNames. Reports group and filter by it.
+func payeeName(tx string) string {
+	return `COALESCE(NULLIF(` + tx + `.merchant_name, ''), NULLIF(payee.display_name, ''), NULLIF(` +
+		tx + `.description_clean, ''), ` + tx + `.description)`
+}
+
+// reportPayee is payeeName for a report line, which always has a name.
+func reportPayee(tx string) string { return `COALESCE(` + payeeName(tx) + `, 'Unknown')` }
+
+func payeeNameJoin(tx string) string {
+	return ` LEFT JOIN csv_display_names payee ON payee.user_id = ` + tx + `.user_id AND payee.transaction_id = ` + tx + `.id `
+}
+
+// CSVDisplayGroup is one distinct template and direction waiting for a
 // readable name. Rows in a group share one model question.
 type CSVDisplayGroup struct {
 	UserID   int64
@@ -34,7 +60,7 @@ func (g CSVDisplayGroup) Direction() string {
 }
 
 // AttachCSVDisplayNames fills CSVDisplayName on transaction rows from the
-// separate cache table. Non-CSV rows are left untouched. The cache row holds
+// separate cache table. Rows typed by hand are left untouched. The cache row holds
 // the same resolved name that search matches: the model answer once one is
 // saved, or the trustworthy local short name until then. A row whose cache
 // entry has not been materialized yet computes the same local name on read.
@@ -116,7 +142,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 }
 
 func csvDisplayEligible(t *model.Transaction) bool {
-	return t != nil && t.Source == "csv" && t.Kind == model.KindFlow &&
+	return t != nil && strings.Contains(namedSources, "'"+t.Source+"'") && t.Kind == model.KindFlow &&
 		t.Description != nil && strings.TrimSpace(*t.Description) != ""
 }
 
@@ -127,188 +153,174 @@ func DeleteCSVDisplayName(ctx context.Context, db *gorm.DB, uid, transactionID i
 		Delete(&model.CSVDisplayName{}).Error
 }
 
-// EnsureCSVDisplayNames keeps one cache row per live CSV flow and copies a
-// successful model answer to identical templates of the same user. It also
-// stores the local short name for rows the model has not answered, so reads
-// and search use one materialized display name. It never asks the model.
-// Running it again changes nothing that is already in place.
+// EnsureCSVDisplayNames keeps one cache row per live entry with a bank's text
+// and copies a successful model answer to identical templates of the same user.
+// It also stores the local short name for rows the model has not answered, so
+// reads, search and reports use one materialized display name. It never asks the
+// model. Running it again changes nothing that is already in place.
 func EnsureCSVDisplayNames(ctx context.Context, db *gorm.DB) (int64, error) {
-	return ensureCSVDisplayNames(ctx, db, 0, false)
+	return ensureCSVDisplayNames(ctx, db, "TRUE")
 }
 
-// EnsureCSVDisplayNamesForUser materializes missing cache rows for one user.
-// Search calls it before filtering, so a name visible on a freshly imported
-// or re-imported row is searchable before the next background pass runs.
-func EnsureCSVDisplayNamesForUser(ctx context.Context, db *gorm.DB, uid int64) (int64, error) {
-	if uid <= 0 {
-		return 0, nil
+// storeNames stores the names these accounts' entries are still missing. Search
+// and reports call it first, so that they read the name the list shows for an
+// entry that arrived after the last background pass.
+func storeNames(ctx context.Context, db *gorm.DB, accounts AccountSet) error {
+	condition, value := accounts.where("t.user_id", "t.account_id")
+	_, err := ensureCSVDisplayNames(ctx, db, "d.id IS NULL AND "+condition, value)
+	return err
+}
+
+// namedRow is an entry with a bank's text and what the cache holds for it.
+type namedRow struct {
+	TxID          int64
+	UserID        int64
+	Description   string
+	Earned        string
+	Debit         bool
+	FromFile      bool
+	CacheID       *int64
+	CacheKey      string
+	CacheName     string
+	CacheAiName   *string
+	key, template string
+}
+
+// resolve works out the cache entry a row should have. answer is the model's
+// name for its template, if there is one. fresh means the model is to be asked
+// again.
+func (r *namedRow) resolve(answer string) (name string, ai *string, fresh bool) {
+	text := merchant.CSVNameText(r.Description, r.Earned, r.Debit)
+	old := ""
+	if r.CacheAiName != nil {
+		old = strings.TrimSpace(*r.CacheAiName)
 	}
-	return ensureCSVDisplayNames(ctx, db, uid, true)
+	shown := strings.TrimSpace(r.CacheName)
+	fresh = r.CacheKey != r.key || old != "" && !merchant.KeepsCSVName(r.template, old)
+	switch {
+	case !fresh && old != "":
+		return cmp.Or(shown, old), r.CacheAiName, false
+	case merchant.KeepsCSVName(r.template, answer) && answer != "":
+		return answer, &answer, fresh
+	case fresh && old != "" && r.FromFile:
+		// The cleaning, the checks or the category changed: ask again, but show
+		// the old name until the new answer is there. What the money was goes
+		// into it at once.
+		return merchant.CSVNameText(old, r.Earned, r.Debit), nil, true
+	case fresh:
+		return merchant.LocalCSVDisplayName(text), nil, true
+	}
+	return cmp.Or(shown, merchant.LocalCSVDisplayName(text)), nil, false
 }
 
-func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, missingOnly bool) (int64, error) {
+func ensureCSVDisplayNames(ctx context.Context, db *gorm.DB, which string, args ...any) (int64, error) {
 	var total int64
 	afterID := int64(0)
 	for {
-		type txRow struct {
-			TXID        int64
-			UserID      int64
-			Description string
-			Earned      string
-			Amount      string
-			CacheID     *int64
-			CacheKey    *string
-			CacheName   *string
-			CacheAiName *string
-		}
-		var rows []txRow
-		query := `
-			SELECT t.id AS tx_id, t.user_id, t.description, ` + csvEarned + ` AS earned, t.amount::text AS amount,
-			       d.id AS cache_id, d.input_key AS cache_key, d.display_name AS cache_name, d.ai_name AS cache_ai_name
+		var rows []namedRow
+		if err := db.WithContext(ctx).Raw(`
+			SELECT t.id AS tx_id, t.user_id, t.description, `+csvEarned+` AS earned, t.amount < 0 AS debit, t.source IN `+fileSources+` AS from_file,
+			       d.id AS cache_id, COALESCE(d.input_key, '') AS cache_key, COALESCE(d.display_name, '') AS cache_name, d.ai_name AS cache_ai_name
 			FROM transactions t
 			LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id
-			WHERE t.id > ? AND t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
-			  AND t.description IS NOT NULL AND btrim(t.description) <> ''`
-		args := []any{afterID}
-		if uid > 0 {
-			query += ` AND t.user_id = ?`
-			args = append(args, uid)
-		}
-		if missingOnly {
-			query += ` AND d.id IS NULL`
-		}
-		query += ` ORDER BY t.id LIMIT 500`
-		if err := db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
+			WHERE t.id > ? AND t.source IN `+namedSources+` AND t.kind = 'flow' AND t.deleted_at IS NULL
+			  AND t.description IS NOT NULL AND btrim(t.description) <> '' AND `+which+`
+			ORDER BY t.id LIMIT 500`, append([]any{afterID}, args...)...).Scan(&rows).Error; err != nil {
 			return total, err
 		}
 		if len(rows) == 0 {
 			return total, nil
 		}
-		type desired struct {
-			row   txRow
-			key   string
-			input string
-			local string
-		}
-		wanted := make([]desired, 0, len(rows))
-		keys := make([]string, 0, len(rows))
-		for _, r := range rows {
-			debit := strings.HasPrefix(strings.TrimSpace(r.Amount), "-")
-			text := merchant.CSVNameText(r.Description, r.Earned, debit)
-			key := merchant.CSVDisplayKey(text, debit)
-			wanted = append(wanted, desired{row: r, key: key, input: merchant.CSVDisplayInput(text), local: merchant.LocalCSVDisplayName(text)})
-			keys = append(keys, key)
-		}
-		type templateKey struct {
-			userID int64
-			key    string
-		}
-		// Find model answers that identical templates of this user already have.
-		userIDs := make([]int64, 0, len(wanted))
-		for _, w := range wanted {
-			userIDs = append(userIDs, w.row.UserID)
-		}
-		var owned []struct {
-			UserID       int64
-			InputKey     string
-			ResolvedName string
-		}
-		if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (user_id, input_key) user_id, input_key, ai_name AS resolved_name
-			FROM csv_display_names
-			WHERE user_id IN ? AND input_key IN ? AND ai_name IS NOT NULL AND btrim(ai_name) <> ''
-			ORDER BY user_id, input_key, id`, userIDs, keys).
-			Scan(&owned).Error; err != nil {
-			return total, err
-		}
-		success := make(map[templateKey]string, len(owned))
-		for _, o := range owned {
-			success[templateKey{o.UserID, o.InputKey}] = o.ResolvedName
-		}
-		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			now := time.Now().UTC()
-			for _, w := range wanted {
-				r := w.row
-				old := ""
-				if r.CacheAiName != nil {
-					old = strings.TrimSpace(*r.CacheAiName)
-				}
-				reuse := success[templateKey{r.UserID, w.key}]
-				if !merchant.KeepsCSVName(w.input, reuse) {
-					reuse = ""
-				}
-				display := w.local
-				var ai any
-				if reuse != "" {
-					display = reuse
-					ai = reuse
-				}
-				switch {
-				case r.CacheID == nil:
-					res := tx.Exec(`INSERT INTO csv_display_names
-						(user_id, transaction_id, input_key, display_name, ai_name, attempts, created_at, updated_at)
-						VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-						ON CONFLICT (user_id, transaction_id) DO NOTHING`,
-						r.UserID, r.TXID, w.key, display, ai, now, now)
-					if res.Error != nil {
-						return res.Error
-					}
-					total += res.RowsAffected
-				case r.CacheKey == nil || *r.CacheKey != w.key || old != "" && !merchant.KeepsCSVName(w.input, old):
-					// The cleaning, the checks or the category changed: ask
-					// again, but show the old name until the new answer is
-					// there. What the money was goes into it at once.
-					if reuse == "" && old != "" {
-						display = merchant.CSVNameText(old, r.Earned, strings.HasPrefix(strings.TrimSpace(r.Amount), "-"))
-					}
-					res := tx.Exec(`UPDATE csv_display_names
-						SET input_key = ?, display_name = ?, ai_name = ?, attempts = 0, retry_after = NULL, updated_at = ?
-						WHERE id = ?`, w.key, display, ai, now, *r.CacheID)
-					if res.Error != nil {
-						return res.Error
-					}
-					total += res.RowsAffected
-				case old == "":
-					switch {
-					case reuse != "":
-						res := tx.Exec(`UPDATE csv_display_names
-							SET display_name = ?, ai_name = ?, retry_after = NULL, updated_at = ?
-							WHERE id = ? AND (ai_name IS NULL OR btrim(ai_name) = '')`,
-							reuse, reuse, now, *r.CacheID)
-						if res.Error != nil {
-							return res.Error
-						}
-						total += res.RowsAffected
-					case (r.CacheName == nil || strings.TrimSpace(*r.CacheName) == "") && w.local != "":
-						res := tx.Exec(`UPDATE csv_display_names
-							SET display_name = ?, updated_at = ?
-							WHERE id = ? AND (ai_name IS NULL OR btrim(ai_name) = '')`,
-							w.local, now, *r.CacheID)
-						if res.Error != nil {
-							return res.Error
-						}
-						total += res.RowsAffected
-					}
-				case r.CacheName == nil || strings.TrimSpace(*r.CacheName) == "":
-					res := tx.Exec(`UPDATE csv_display_names SET display_name = ai_name, updated_at = ? WHERE id = ?`,
-						now, *r.CacheID)
-					if res.Error != nil {
-						return res.Error
-					}
-					total += res.RowsAffected
-				}
-			}
-			return nil
-		})
+		afterID = rows[len(rows)-1].TxID
+		n, err := saveNames(ctx, db, rows)
+		total += n
 		if err != nil {
 			return total, err
 		}
-		afterID = rows[len(rows)-1].TXID
 	}
 }
 
+// saveNames brings the cache entries of one page of rows up to date with one
+// read and at most two writes.
+func saveNames(ctx context.Context, db *gorm.DB, rows []namedRow) (int64, error) {
+	users, keys := make([]int64, len(rows)), make([]string, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		text := merchant.CSVNameText(r.Description, r.Earned, r.Debit)
+		r.key, r.template = merchant.CSVDisplayKey(text, r.Debit), merchant.CSVDisplayInput(text)
+		users[i], keys[i] = r.UserID, r.key
+	}
+	// Model answers that identical templates of this user already have.
+	type template struct {
+		user int64
+		key  string
+	}
+	var owned []struct {
+		UserID           int64
+		InputKey, AiName string
+	}
+	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (user_id, input_key) user_id, input_key, btrim(ai_name) AS ai_name
+		FROM csv_display_names
+		WHERE user_id IN ? AND input_key IN ? AND btrim(ai_name) <> ''
+		ORDER BY user_id, input_key, id`, users, keys).Scan(&owned).Error; err != nil {
+		return 0, err
+	}
+	answers := make(map[template]string, len(owned))
+	for _, o := range owned {
+		answers[template{o.UserID, o.InputKey}] = o.AiName
+	}
+	var added []model.CSVDisplayName
+	type change struct {
+		ID    int64   `json:"id"`
+		Key   string  `json:"input_key"`
+		Name  string  `json:"display_name"`
+		AI    *string `json:"ai_name"`
+		Was   *string `json:"was"`
+		Fresh bool    `json:"fresh"`
+	}
+	var changed []change
+	for i := range rows {
+		r := &rows[i]
+		name, ai, fresh := r.resolve(answers[template{r.UserID, r.key}])
+		switch {
+		case r.CacheID == nil:
+			added = append(added, model.CSVDisplayName{UserID: r.UserID, TransactionID: r.TxID, InputKey: r.key, DisplayName: name, AIName: ai})
+		case fresh || name != r.CacheName || (ai == nil) != (r.CacheAiName == nil):
+			changed = append(changed, change{*r.CacheID, r.key, name, ai, r.CacheAiName, fresh})
+		}
+	}
+	var total int64
+	if len(added) > 0 {
+		res := db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&added)
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += res.RowsAffected
+	}
+	if len(changed) > 0 {
+		values, err := json.Marshal(changed)
+		if err != nil {
+			return total, err
+		}
+		// An answer saved since the read wins.
+		res := db.WithContext(ctx).Exec(`UPDATE csv_display_names d
+			SET input_key = v.input_key, display_name = v.display_name, ai_name = v.ai_name, updated_at = now(),
+			    attempts = CASE WHEN v.fresh THEN 0 ELSE d.attempts END,
+			    retry_after = CASE WHEN v.fresh OR v.ai_name IS NOT NULL THEN NULL ELSE d.retry_after END
+			FROM jsonb_to_recordset(?::jsonb) AS v(id bigint, input_key text, display_name text, ai_name text, was text, fresh boolean)
+			WHERE d.id = v.id AND d.ai_name IS NOT DISTINCT FROM v.was`, string(values))
+		if res.Error != nil {
+			return total, res.Error
+		}
+		total += res.RowsAffected
+	}
+	return total, nil
+}
+
 // DueCSVDisplayGroups returns unresolved template groups whose retry time
-// has passed, oldest first, outside hidden accounts. A row with a local display name still waits for
-// the model until ai_name holds its answer.
+// has passed, oldest first, outside hidden accounts and only from files. A row
+// with a local display name still waits for the model until ai_name holds its
+// answer.
 func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit int) ([]CSVDisplayGroup, error) {
 	if limit <= 0 {
 		limit = 20
@@ -327,7 +339,7 @@ func DueCSVDisplayGroups(ctx context.Context, db *gorm.DB, now time.Time, limit 
 		       BOOL_AND(t.amount < 0) AS debit
 		FROM csv_display_names d
 		JOIN transactions t ON t.id = d.transaction_id AND t.user_id = d.user_id
-		WHERE t.source = 'csv' AND t.kind = 'flow' AND t.deleted_at IS NULL
+		WHERE t.source IN `+fileSources+` AND t.kind = 'flow' AND t.deleted_at IS NULL
 		  AND `+Shown("t.account_id")+`
 		  AND t.description IS NOT NULL AND btrim(t.description) <> ''
 		  AND (d.ai_name IS NULL OR btrim(d.ai_name) = '')

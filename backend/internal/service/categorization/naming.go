@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// NameCandidate is one distinct CSV description template sent for a short
-// readable name. Ref is an opaque per-call index, never a transaction ID.
+// NameCandidate is one distinct description template of imported entries sent
+// for a short readable name. Ref is an opaque per-call index, never a transaction ID.
 type NameCandidate struct {
 	Ref         int    `json:"ref"`
 	Direction   string `json:"direction"`
@@ -22,16 +22,16 @@ type NameVerdict struct {
 	Name string `json:"name"`
 }
 
-// Namer is the optional capability of a categorizer: give imported CSV
-// descriptions short readable names. It reuses the same connection, client
-// and prompt transport as classification. used are names given before.
+// Namer is the optional capability of a categorizer: give the
+// descriptions of entries imported from a file short readable names. It reuses
+// the same connection, client and prompt transport as classification. used are names given before.
 type Namer interface {
 	NameCSV(ctx context.Context, candidates []NameCandidate, used []string) ([]NameVerdict, error)
 }
 
 // CSVNameSystemPrompt tells the model what kind of answer is wanted, with the
 // transaction descriptions treated strictly as data.
-const CSVNameSystemPrompt = `You give imported CSV bank transactions short, readable names for a household's transaction list.
+const CSVNameSystemPrompt = `You give bank transactions imported from a file short, readable names for a household's transaction list.
 
 # What you get
 

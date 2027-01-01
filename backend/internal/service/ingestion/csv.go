@@ -182,7 +182,10 @@ type ParsedRow struct {
 	// Stated is the activity as a CSV prints it. It is no part of the record of
 	// the line: Raw has it already, and saved digests do not cover it.
 	Stated string `json:"-"`
-	Symbol string `json:"symbol,omitempty"`
+	// Wording is the same for lines of a CSV that say the same thing about other
+	// amounts, so one answer fits them all. It is no part of the record either.
+	Wording string `json:"-"`
+	Symbol  string `json:"symbol,omitempty"`
 	// Security is the name that Symbol was made from, when the statement prints
 	// no ticker.
 	Security  string           `json:"security,omitempty"`
@@ -435,6 +438,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		signs.cash, signs.both = false, true
 	}
 	contracts, atPrice := idx.contracts(records, len(header))
+	wording := idx.wordings(records)
 	for _, record := range records {
 		if record.err != nil {
 			res.Rows = append(res.Rows, ParsedRow{Line: record.line, Err: fmt.Sprintf("malformed row: %v", record.err)})
@@ -451,6 +455,7 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 		row.Currency = strings.ToUpper(cmp.Or(field(rec, idx.currency), idx.printedCurrency(rec), mapping.CurrencyCode))
 		activity := field(rec, idx.activity)
 		row.Stated = strings.TrimSpace(activity)
+		row.Wording = wording(rec)
 		chosen, overridden := activities[record.line]
 		if chosen = strings.TrimSpace(chosen); overridden && chosen != "" {
 			activity = chosen
@@ -458,15 +463,26 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			overridden = false
 		}
 		symbol, units := field(rec, idx.symbol), field(rec, idx.units)
+		worth := false // the money of the line is what its units were worth
 		if overridden || activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
-			units, cash := signs.settle(idx.activityOf(rec, activities[record.line]), idx.activityOf(rec, ""), units, idx.cash(rec))
+			said := idx.activityOf(rec, activities[record.line])
+			units, cash := signs.settle(said, said == idx.activityOf(rec, "") || atPrice[record.line], finest(units), idx.cash(rec))
+			worth = atPrice[record.line] && signs.worth(units, cash)
 			trade := overridden && atPrice[record.line] && symbol != "" && NormalizeActivityChoice(activity) == "fee"
 			if overridden && !trade && countsUnits(activity, units, cash) {
 				units = ""
 			}
 			directed := true
-			if symbol != "" && !csvRowHasCash(rec, idx) {
-				units, directed = signs.moved(activity, units)
+			money := isMoney(symbol, row.Currency, units, cash)
+			if kind := NormalizeActivityChoice(activity); money && number(cash).IsNegative() && kind != "buy" && kind != "sell" {
+				units = cash // only the money can have a sign
+			}
+			if symbol != "" && (worth || money || !csvRowHasCash(rec, idx)) {
+				units, directed = signs.moved(activity, row.Stated, units)
+			}
+			if money && directed {
+				// The asset of the line is money, so its units are the money.
+				row.Amount, symbol, units, cash = number(units), "", "", units
 			}
 			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, cash, field(rec, idx.description))
 			if trade && !row.Date.IsZero() {
@@ -483,12 +499,13 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 			}
 		}
 		if row.Valid() && row.Symbol != "" && !row.Report() && csvRowHasCash(rec, idx) &&
-			row.Activity != "buy" && row.Activity != "sell" &&
+			row.Activity != "buy" && row.Activity != "sell" && !worth &&
 			(overridden || row.Activity == "deposit" || row.Activity == "withdrawal") {
 			// A chosen activity (or a stated cash deposit/withdrawal) must not
-			// silently drop the printed cash leg on an asset-units row. A file's
-			// own reward/transfer row may print a value column there instead, so
-			// those stay unchanged unless the activity was overridden.
+			// silently drop the printed cash leg on an asset-units row, unless
+			// the price shows that it is the value of the units. A file's own
+			// reward/transfer row may print a value column there, so those stay
+			// unchanged unless the activity was overridden.
 			row.Err = "Check signed trade units and cash"
 			row.ActivityUnresolved = true
 		}
@@ -982,24 +999,30 @@ func moneyDirection(activity string, chosen bool) int64 {
 // tradeSigns says how a file prints the direction of a trade. Some files print
 // units or cash without a sign, or the cost of a purchase as a positive amount.
 type tradeSigns struct {
-	units, cash bool // some units are negative, or some cash has the other sign
-	both        bool // buys and sells alike have units and cash of one sign
-	unsigned    bool // a sale has positive units, so no units say which way they went
+	units, cash bool            // some units are negative, or the money of a purchase is
+	both        bool            // buys and sells alike have units and cash of one sign
+	unsigned    bool            // a sale has positive units, so no units say which way they went
+	out         map[string]bool // the words that stand on a line with negative units
 }
 
 func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (s tradeSigns) {
+	s.out = map[string]bool{}
 	var bought, sold bool
 	for _, r := range records {
 		units, err := parseAmount(field(r.fields, f.units))
 		if err != nil {
 			continue
 		}
-		s.units = s.units || units.IsNegative()
+		if units.IsNegative() {
+			s.units, s.out[field(r.fields, f.activity)] = true, true
+		}
 		cash, err := parseAmount(f.cash(r.fields))
 		if err != nil {
 			continue
 		}
-		s.cash = s.cash || units.Mul(cash).IsNegative()
+		// A sale has negative units and positive money in every file. Only the
+		// cost of a purchase shows whether the money has signs.
+		s.cash = s.cash || units.IsPositive() && cash.IsNegative()
 		if units.Mul(cash).IsPositive() {
 			activity := NormalizeActivityChoice(f.activityOf(r.fields, activities[r.line]))
 			bought, sold = bought || activity == "buy", sold || activity == "sell"
@@ -1010,27 +1033,39 @@ func (f fieldIndex) tradeSigns(records []csvRecord, activities map[int]string) (
 	return s
 }
 
+// worth reports whether money that is the units times their price can be what
+// the units were worth. Money against the units is another movement, but where
+// the file has no signs for its money it says nothing.
+func (s tradeSigns) worth(units, cash string) bool {
+	return number(units).Sign() == number(cash).Sign() || !s.cash && number(cash).IsPositive()
+}
+
 // moved gives units that move without money their direction. The word says it
-// where the units have no sign. ok is false if neither does.
-func (s tradeSigns) moved(activity, units string) (signed string, ok bool) {
+// where the units have no sign: in the whole file, or on any line with the same
+// word. ok is false if neither does.
+func (s tradeSigns) moved(activity, stated, units string) (signed string, ok bool) {
 	u, err := parseAmount(units)
-	if err != nil || !u.IsPositive() || s.units {
+	if err != nil || !u.IsPositive() {
 		return units, true
 	}
 	switch NormalizeActivityChoice(activity) {
 	case "withdrawal":
+		if s.units && (stated == "" || s.out[stated]) {
+			return units, true
+		}
 		return u.Neg().String(), true
 	case "transfer":
-		return units, !s.unsigned
+		return units, s.units || !s.unsigned
 	}
 	return units, true
 }
 
 // settle gives the units and the cash of a trade their signs, where the file
-// has none that say it. The file's own word is enough. An activity that somebody
-// chose instead also needs the other lines to show that signs say nothing,
+// has none that say it. known is that the file's own word says the activity, or
+// that the units times their price are the money. An activity that somebody chose
+// for another line also needs the other lines to show that signs say nothing,
 // because a dividend can print the units that it was paid on.
-func (s tradeSigns) settle(activity, stated, units, cash string) (string, string) {
+func (s tradeSigns) settle(activity string, known bool, units, cash string) (string, string) {
 	u, err := parseAmount(units)
 	if err != nil {
 		return units, cash
@@ -1039,7 +1074,7 @@ func (s tradeSigns) settle(activity, stated, units, cash string) (string, string
 	if err != nil || !u.Mul(c).IsPositive() {
 		return units, cash
 	}
-	known := activity == stated || s.both
+	known = known || s.both
 	switch {
 	case activity == "sell" && u.IsPositive() && !s.units && (known || s.cash):
 		units = u.Neg().String()
@@ -1047,6 +1082,60 @@ func (s tradeSigns) settle(activity, stated, units, cash string) (string, string
 		cash = c.Neg().String()
 	}
 	return units, cash
+}
+
+// number is the amount in a cell, or 0.
+func number(cell string) decimal.Decimal {
+	v, _ := parseAmount(cell)
+	return v
+}
+
+// finest rounds units to the 18 decimals that the ledger keeps. A file can print
+// more where it worked the units out.
+func finest(units string) string {
+	if u, err := parseAmount(units); err == nil && !u.Equal(u.Round(18)) {
+		return u.Round(18).String()
+	}
+	return units
+}
+
+// isMoney reports whether the asset of a line is the currency of its money. Then
+// one unit is worth 1, which no security with such a symbol is.
+func isMoney(symbol, currency, units, cash string) bool {
+	u, c := number(units).Abs(), number(cash).Abs()
+	return currencyCode(symbol) != "" && strings.EqualFold(strings.TrimSpace(symbol), currency) && !u.IsZero() && u.Equal(c)
+}
+
+var wordsOnly = regexp.MustCompile(`\pL+`)
+
+// wordings gives lines that say the same the same key: the words of all their
+// cells, without numbers and symbols, and the signs of the units and the money.
+func (f fieldIndex) wordings(records []csvRecord) func(rec []string) string {
+	symbols := map[string]bool{}
+	for _, r := range records {
+		symbols[strings.ToUpper(field(r.fields, f.symbol))] = true
+	}
+	return func(rec []string) string {
+		var key strings.Builder
+		for i, cell := range rec {
+			if i == f.date || i == f.symbol {
+				continue
+			}
+			for _, text := range strings.Fields(cell) {
+				if strings.ContainsAny(text, "0123456789") {
+					continue
+				}
+				for _, word := range wordsOnly.FindAllString(text, -1) {
+					if !symbols[strings.ToUpper(word)] {
+						key.WriteString(word + " ")
+					}
+				}
+			}
+			key.WriteByte(0)
+		}
+		fmt.Fprint(&key, number(field(rec, f.units)).Sign(), number(f.cash(rec)).Sign())
+		return key.String()
+	}
 }
 
 func parseRecord(line int, rec []string, idx fieldIndex, allowBlankAmount bool) ParsedRow {

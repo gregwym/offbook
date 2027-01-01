@@ -28,6 +28,71 @@ func sameCash(a, b decimal.Decimal, n int) bool {
 	return a.Equal(b) || a.Sign() == b.Sign() && a.Sub(b).Abs().LessThan(halfCent.Mul(decimal.NewFromInt(int64(n))))
 }
 
+// feeShare is how much of its cash a trade can lose to a fee or a spread that
+// only one source counts: 3%. It is our own choice, above what retail orders and
+// conversions usually cost.
+var feeShare = decimal.New(3, -2)
+
+// nearCash: two sources tell the same trade and only one of them counts the fee.
+func nearCash(a, b decimal.Decimal) bool {
+	return a.Sign() == b.Sign() && a.Sub(b).Abs().LessThanOrEqual(decimal.Max(a.Abs(), b.Abs()).Mul(feeShare))
+}
+
+// matchFees settles the trades of a file that entries have with a little more or
+// less cash. The units, the day and the direction are the same, and both sources
+// list as many of them, so each has its entry. With another number one of them
+// can be a trade that only one source knows, and the owner is asked.
+func (b accountBook) matchFees(lines []importLine, which []int, used map[int64]bool, matches map[int]int64) {
+	type side struct {
+		asset      int64
+		day, units string
+	}
+	groups := map[side][]int{}
+	var order []side
+	for _, i := range which {
+		l := &lines[i]
+		if l.row.Cash == nil || l.asset == 0 || l.result.Match > 0 || l.result.Status == ImportReviewRow {
+			continue
+		}
+		key := side{l.asset, l.row.Date.Format(time.DateOnly), l.row.Amount.String()}
+		if groups[key] == nil {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], i)
+	}
+	cash := func(id int64) decimal.Decimal { return b.row(*b.row(id).TransferPairID).Amount }
+	for _, key := range order {
+		group := groups[key]
+		var ids []int64
+		asks := false
+		for _, i := range group {
+			_, chosen := matches[lines[i].row.Line]
+			asks = asks || chosen
+			for _, c := range lines[i].result.Candidates {
+				if !used[c.ID] && !slices.Contains(ids, c.ID) && linkable(b, b.row(c.ID), lines[i].row.Cash) {
+					ids, asks = append(ids, c.ID), asks || c.Pending
+				}
+			}
+		}
+		if asks || len(ids) != len(group) {
+			continue
+		}
+		slices.SortFunc(ids, func(x, y int64) int { return cmp.Or(cash(x).Cmp(cash(y)), cmp.Compare(x, y)) })
+		slices.SortStableFunc(group, func(x, y int) int { return lines[x].row.Cash.Cmp(*lines[y].row.Cash) })
+		fits := true
+		for n, i := range group {
+			fits = fits && nearCash(*lines[i].row.Cash, cash(ids[n])) &&
+				slices.ContainsFunc(lines[i].result.Candidates, func(c Candidate) bool { return c.ID == ids[n] })
+		}
+		for n, i := range group {
+			if fits {
+				lines[i].matchEntry(*b.row(ids[n]))
+				used[ids[n]] = true
+			}
+		}
+	}
+}
+
 // tradeMove is one trade of an asset, as one source tells it.
 type tradeMove struct {
 	id          int64

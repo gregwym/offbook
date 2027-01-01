@@ -8,7 +8,6 @@ import {
   Target,
   Wallet,
 } from 'lucide-react'
-import { useSyncExternalStore } from 'react'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
 export type NavKey =
@@ -27,7 +26,8 @@ export type NavItem = { key: NavKey; to: string; label: string; icon: typeof Lay
 // .claude/rules/frontend.md (sidebar renders only the active scope's list).
 // Investments compares accounts. Account management and trades stay in
 // Accounts and Transactions respectively. The order here is the default order;
-// each person can reorder the tabs below Settings on their device.
+// each person can reorder the tabs below Settings and the order follows the
+// account to every device.
 export const PERSONAL_NAV: NavItem[] = [
   { key: 'insights',     to: '/insights',      label: 'Insights',     icon: LayoutDashboard },
   { key: 'accounts',     to: '/accounts',      label: 'Accounts',     icon: Wallet },
@@ -55,6 +55,8 @@ export const HOUSEHOLD_NAV: NavItem[] = [
 export const PINNED_NAV_KEY: NavKey = 'settings'
 export const PHONE_BAR_COUNT = 4
 
+// The browser keys from before the order followed the account (#1343). They
+// are read once to bring an old device's order up, then removed.
 export const NAV_ORDER_STORAGE_PREFIX = 'offbook.nav.order'
 
 export function navItemsFor(scope: Scope): NavItem[] {
@@ -116,108 +118,43 @@ export function orderNavItems(scope: Scope, order: NavKey[]): NavItem[] {
   return items
 }
 
-const listeners = new Set<() => void>()
-const snapshots = new Map<string, { raw: string | null; order: NavKey[] }>()
-// A blocked or full storage still lets the choice apply for this session.
-const memory = new Map<string, NavKey[]>()
-let storageBound = false
-
-function emit(): void {
-  listeners.forEach((listener) => listener())
-}
-
-function readRaw(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-// getNavOrder returns the person's order for one scope on this device. Without
-// a user id it stays on the defaults, so a shared device never leaks one
-// person's order into another's session.
-export function getNavOrder(userId: number | null | undefined, scope: Scope): NavKey[] {
-  const key = navOrderStorageKey(userId, scope)
-  if (!key) return DEFAULT_ORDERS[scope]
-  const remembered = memory.get(key)
-  if (remembered) return remembered
-  const raw = readRaw(key)
-  const hit = snapshots.get(key)
-  if (hit && hit.raw === raw) return hit.order
-  let parsed: unknown = null
-  if (raw !== null) {
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      parsed = null
-    }
-  }
-  const order = normalizeNavOrder(parsed, scope)
-  snapshots.set(key, { raw, order })
-  return order
-}
-
-function writeNavOrder(userId: number | null | undefined, scope: Scope, order: NavKey[]): void {
-  const key = navOrderStorageKey(userId, scope)
-  if (!key) return
-  const normalized = normalizeNavOrder(order, scope)
-  const raw = isDefaultNavOrder(normalized, scope) ? null : JSON.stringify(normalized)
-  try {
-    if (raw === null) window.localStorage.removeItem(key)
-    else window.localStorage.setItem(key, raw)
-    memory.delete(key)
-    snapshots.set(key, { raw: readRaw(key), order: normalized })
-  } catch {
-    memory.set(key, normalized)
-    snapshots.set(key, { raw: readRaw(key), order: normalized })
-  }
-  emit()
-}
-
-// moveNavItem swaps one tab with its neighbour. Settings never moves, and no
+// movedNavOrder swaps one tab with its neighbour. Settings never moves, and no
 // tab can move past Settings.
-export function moveNavItem(userId: number | null | undefined, scope: Scope, key: NavKey, direction: -1 | 1): void {
-  const current = [...getNavOrder(userId, scope)]
-  const movable = current.filter((k) => k !== PINNED_NAV_KEY)
+export function movedNavOrder(current: NavKey[], scope: Scope, key: NavKey, direction: -1 | 1): NavKey[] {
+  const normalized = normalizeNavOrder(current, scope)
+  const movable = normalized.filter((k) => k !== PINNED_NAV_KEY)
   const from = movable.indexOf(key)
   const to = from + direction
-  if (from < 0 || to < 0 || to >= movable.length) return
+  if (from < 0 || to < 0 || to >= movable.length) return normalized
   ;[movable[from], movable[to]] = [movable[to], movable[from]]
-  writeNavOrder(userId, scope, [...movable, ...current.filter((k) => k === PINNED_NAV_KEY)])
+  return normalizeNavOrder([...movable, ...normalized.filter((k) => k === PINNED_NAV_KEY)], scope)
 }
 
-export function resetNavOrder(userId: number | null | undefined, scope: Scope): void {
-  writeNavOrder(userId, scope, defaultOrder(scope))
-}
-
-function onStorage(event: StorageEvent): void {
-  if (event.key !== null && !event.key.startsWith(`${NAV_ORDER_STORAGE_PREFIX}.`)) return
-  if (event.key === null) {
-    snapshots.clear()
-    memory.clear()
-  } else {
-    snapshots.delete(event.key)
-    memory.delete(event.key)
+// readLegacyNavOrder returns the order left on this device before tab order
+// moved to the account. present is false when there is no old value.
+export function readLegacyNavOrder(userId: number | null | undefined, scope: Scope): { present: boolean; value: unknown } {
+  const key = navOrderStorageKey(userId, scope)
+  if (!key) return { present: false, value: null }
+  let raw: string | null
+  try {
+    raw = window.localStorage.getItem(key)
+  } catch {
+    return { present: false, value: null }
   }
-  emit()
-}
-
-function subscribe(listener: () => void): () => void {
-  if (!storageBound && typeof window !== 'undefined') {
-    storageBound = true
-    window.addEventListener('storage', onStorage)
-  }
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
+  if (raw === null) return { present: false, value: null }
+  try {
+    return { present: true, value: JSON.parse(raw) }
+  } catch {
+    return { present: true, value: null }
   }
 }
 
-export function useNavOrder(userId: number | null | undefined, scope: Scope): NavKey[] {
-  return useSyncExternalStore(
-    subscribe,
-    () => getNavOrder(userId, scope),
-    () => DEFAULT_ORDERS[scope],
-  )
+export function removeLegacyNavOrder(userId: number | null | undefined, scope: Scope): void {
+  const key = navOrderStorageKey(userId, scope)
+  if (!key) return
+  try {
+    window.localStorage.removeItem(key)
+  } catch {
+    // Browser storage is blocked; there is nothing to clear.
+  }
 }

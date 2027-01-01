@@ -10,8 +10,9 @@ import { closeTx, openTx, txAction, txRow } from '../fixtures/transactionRow.mjs
 // #1117: imported CSV transactions lead with a readable name from the
 // isolated synthetic model, keep the raw bank description in the drawer, let
 // a user rename win and stay searchable by both the new name and the original
-// entry. Runs on desktop and mobile against the real stack with the synthetic
-// AI receiver; no real provider or production data is used.
+// entry. Reports call a payee by the same name (#1333). Runs on desktop and
+// mobile against the real stack with the synthetic AI receiver; no real
+// provider or production data is used.
 
 const mockURL = process.env.QA_AI_MOCK_URL ?? 'http://localhost:18001'
 
@@ -31,14 +32,18 @@ const interestRaw = 'INTEREST PAID FROM 01/01/2026 TO 01/31/2026'
 const rentRaw = 'PAYMENT TO FABRIKAM CARD-HOUSING Q1W2E3R4T5'
 const rentAgainRaw = 'PAYMENT TO FABRIKAM CARD-HOUSING Z9Y8X7W6V5'
 const cardRaw = 'PAYMENT TO FABRIKAM CARD-PMT K1L2M3N4P5'
+// Within the current month and not after today, so Insights shows it at once.
+const now = new Date()
+const day = (n: number) =>
+  `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(n, now.getUTCDate())).padStart(2, '0')}`
 const csv = [
   'Date,Description,Amount',
-  `2026-07-01,${transferRaw},-25.00`,
-  `2026-07-02,${payrollRaw},2100.00`,
-  `2026-07-03,${interestRaw},1.25`,
-  `2026-07-04,${rentRaw},-900.00`,
-  `2026-07-05,${rentAgainRaw},-901.00`,
-  `2026-07-06,${cardRaw},-55.00`,
+  `${day(1)},${transferRaw},-25.00`,
+  `${day(2)},${payrollRaw},2100.00`,
+  `${day(3)},${interestRaw},1.25`,
+  `${day(4)},${rentRaw},-900.00`,
+  `${day(5)},${rentAgainRaw},-901.00`,
+  `${day(6)},${cardRaw},-55.00`,
 ].join('\n')
 
 test.describe('CSV readable display names', () => {
@@ -164,6 +169,20 @@ test.describe('CSV readable display names', () => {
       await testInfo.attach(`${testInfo.project.name}-csv-names-search`, {
         body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
       })
+
+      // Insights adds up both rents under the name the list shows.
+      await page.goto('/insights')
+      await page.getByRole('button', { name: 'Merchants', exact: true }).click()
+      const rent = page.getByRole('list', { name: 'Top merchants' }).getByRole('listitem').filter({ hasText: 'Fabrikam rent payment' })
+      await expect(rent).toHaveCount(1)
+      await expect(rent).toContainText('×2')
+      await expect(rent).toContainText('1,801.00')
+      await expectNoOverflow(page)
+      await rent.scrollIntoViewIfNeeded()
+      await testInfo.attach(`${testInfo.project.name}-csv-names-insights`, {
+        body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
+      })
+      await page.goto('/transactions')
 
       // Organize asks once per payee and purpose under the same name and still
       // shows the bank's text of each row.

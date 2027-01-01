@@ -3,6 +3,7 @@ package organize
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -680,4 +681,47 @@ func TestCSVDisplayNamesSayWhatWasEarned(t *testing.T) {
 	w.pass()
 	local["8"] = "AI Interest from Other Bank"
 	check("filed by the owner", local)
+}
+
+// The model names what came from a file, old PDF rows too, and one wording is
+// asked once whatever file it came from. What a bank connection delivers is
+// cleaned here and never sent; what the owner typed stays.
+func TestDisplayNamesBySource(t *testing.T) {
+	w := newWorld(t)
+	w.target.Since = new(time.Now().UTC().Add(24 * time.Hour))
+	from := func(source, desc string) *model.Transaction {
+		return csvTx(w, desc, "-25.00", onDay(3), func(row *model.Transaction) { row.Source = source })
+	}
+	shared := "HARBOR MARKET PPD ID: 1234567890"
+	rows := map[*model.Transaction]string{
+		from("csv", shared): "Harbor Market (AI)", from("pdf", shared): "Harbor Market (AI)", from("photo", shared): "Harbor Market (AI)",
+		from("pdf", "COFFEE HUT 445566"):                               "Coffee Hut (AI)",
+		from("plaid", "Zelle payment to Jane Example Conf# a1b2c3d4e"): "Zelle payment to Jane Example",
+		from("plaid", "Zelle payment to Jane Example Conf# k9qwertyz"): "Zelle payment to Jane Example",
+		from("manual", "Lunch Conf# a1b2c3d4e"):                        "",
+	}
+	w.model.nameHook = func(_ int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+		var out []categorization.NameVerdict
+		for _, c := range asked {
+			out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: csvmerchant.LocalCSVDisplayName(c.Description) + " (AI)"})
+		}
+		return out, nil
+	}
+	w.pass()
+	w.pass()
+	for tx, want := range rows {
+		if got := getDisplayName(t, w, w.user, tx.ID); got != want {
+			t.Errorf("%s %q is called %q, want %q", tx.Source, *tx.Description, got, want)
+		}
+	}
+	var asked []string
+	for _, call := range w.model.nameCalls {
+		for _, c := range call {
+			asked = append(asked, c.Description)
+		}
+	}
+	slices.Sort(asked)
+	if !slices.Equal(asked, []string{"COFFEE HUT", "HARBOR MARKET"}) {
+		t.Errorf("asked about %q", asked)
+	}
 }

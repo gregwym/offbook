@@ -21,12 +21,13 @@ var (
 	letters = regexp.MustCompile(`[\pL]+`)
 	word    = regexp.MustCompile(`\b[A-Za-z]{2,}\b`)
 
-	// generic words say how money moved, never with whom or what for.
+	// generic words say how money moved or are a courtesy, never with whom or
+	// what for.
 	generic = wordSet(`a ach an and at atm auto autopay bank banking bill billpay by card cash check co company corp
 		crd credit debit deposit direct electronic epay expense for from funds in inc incoming into llc llp ltd money mobile
 		monthly of on online out outgoing paid pay payment payments paypal pmt pmts pos ppd purchase pymt received
-		recurring sent system the to trade transaction transfer transfers trnsfr venmo via web wire with withdrawal
-		xfer your zelle`)
+		recurring sent system thank thanks the to trade transaction transfer transfers trnsfr venmo via web wire with
+		withdrawal xfer you your zelle`)
 
 	// acronyms are written in capitals. Longer words without a vowel are as
 	// often shortened ones, such as BTL or MKT, so only known ones count.

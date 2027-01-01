@@ -21,6 +21,7 @@ func TestNormalizeMerchantKey(t *testing.T) {
 		{"a name of digits stays", ptr("365 24"), nil, "365 24"},
 		{"the account counts, the reference does not", nil, ptr("Online Transfer to CHK ...1234 transaction#: 99887766 05/04"), "ONLINE TRANSFER TO CHK 1234"},
 		{"masked accounts count", nil, ptr("Transfer to XXXX5678"), "TRANSFER TO XXXX 5678"},
+		{"accounts without a space count", nil, ptr("Transfer to CHK5678"), "TRANSFER TO CHK 5678"},
 		{"check numbers count", nil, ptr("Check Paid #1042"), "CHECK PAID 1042"},
 		{"a name with check in it is a name", ptr("Check Into Gyms 12"), nil, "CHECK INTO GYMS"},
 		{"both nil", nil, nil, ""},

@@ -11,6 +11,7 @@ import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { FiltersDialog } from '../components/reports/FiltersDialog'
 import { ReportSummaryView } from '../components/reports/ReportSummaryView'
 import { SavedReportsDialog } from '../components/reports/SavedReportsDialog'
+import { useAccountViews } from '../store/accountViewsStore'
 import { type PeriodChoice, periodOf, readChoice, writeChoice } from '../lib/period'
 import {
   buildReportQuery,
@@ -67,6 +68,7 @@ export function ReportsPage() {
   const categories = useCategoriesStore((state) => state.categories)
   const fetchCategories = useCategoriesStore((state) => state.fetch)
   const categoryViewKey = useCategoryViewKey(scope)
+  useAccountViews(userId)
   const [params, setParams] = useSearchParams()
   const catalog = useMemo(() => categoryCatalog(categories), [categories])
   useEffect(() => {

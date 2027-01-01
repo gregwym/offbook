@@ -269,7 +269,7 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 	if err != nil {
 		return err
 	}
-	if held, err := service.ReviewProviderActivity(b.ctx, b.tx, &pt.source.row, &row, nil, b.lookalikes(pt)); err != nil {
+	if held, err := service.ReviewProviderActivity(b.ctx, b.tx, &pt.source.row, &row, nil, b.lookalikes(pt), false); err != nil {
 		return err
 	} else if held != nil {
 		return pt.source.hold(b.ctx, b.tx, held)

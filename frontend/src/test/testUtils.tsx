@@ -5,6 +5,7 @@ import type { ReactElement } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { expect } from 'vitest'
+import { useAccountViewsStore } from '../store/accountViewsStore'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAssetsStore } from '../store/assetsStore'
 import { useAuthStore } from '../store/authStore'
@@ -17,6 +18,7 @@ import { useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import { resetReportViewMemory } from '../lib/reportSavedViews'
 import { resetCategoryGroupsMemory } from '../store/categoryGroupsStore'
 import { SCOPE_PERSONAL } from '../types/scope'
+import { resetAccountBackend } from './accountBackend'
 
 // renderPage mounts a page component the way AppShell would — inside a
 // router (several pages use <Link>/useNavigate) — without pulling in the
@@ -65,6 +67,8 @@ export function resetStores() {
   })
   useHouseholdStore.setState({ detail: null, error: null })
   useReconnectStore.setState({ waiting: [], expiring: [], closed: [] })
+  useAccountViewsStore.getState().reset()
+  resetAccountBackend()
   resetReportViewMemory()
   resetCategoryGroupsMemory()
 }

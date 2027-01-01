@@ -130,7 +130,7 @@ func NormalizeMerchantKey(merchantName, descriptionClean *string) string {
 var labeledReference = regexp.MustCompile(`(?i)\b(conf(irmation)?|ref(erence)?|trace|trans(action)?)\b\s*(id|no\.?|number|code)?\s*[#:]+\s*[\pL\pN-]+`)
 
 // accountEnding is the end of an account number, which says where money went.
-var accountEnding = regexp.MustCompile(`(\.{2,}|[X*]{2,}|\b(?:CHK|SAV|CHECKING|SAVINGS|ACCT|ACCOUNT)\b[ #.:]*)(\d{3,5})\b`)
+var accountEnding = regexp.MustCompile(`(\.{2,}|[X*]{2,}|\b(?:CHK|SAV|CHECKING|SAVINGS|ACCT|ACCOUNT)[ #.:]*)(\d{3,5})\b`)
 
 // Words normalizes a name so that every transaction with one merchant compares
 // the same. It drops what differs each time: references, store numbers, share

@@ -25,6 +25,7 @@ func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to ti
 	condition, value := accounts.where("tx.user_id", "tx.account_id")
 	lines := db.Table("transactions AS tx").
 		Joins("JOIN accounts a ON a.id = tx.account_id").
+		Joins(payeeNameJoin("tx")).
 		Joins(chosenAssetJoin).
 		Joins("CROSS JOIN (?) AS quote", reportCurrency(db, book)).
 		Where("tx.kind = ? AND tx.deleted_at IS NULL AND tx.hidden_at IS NULL AND tx.loan_payment_id IS NOT NULL", model.KindFlow).
@@ -35,7 +36,7 @@ func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to ti
 	}
 	return lines.Select(`tx.id, tx.user_id, tx.account_id, tx.category_id, tx.transaction_date, tx.amount,
 		tx.loan_payment_part,
-		COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+		` + reportPayee("tx") + ` AS merchant,
 		tx.tags, tx.amount * ` + reportRateSQL + ` AS reported_amount`)
 }
 
@@ -65,6 +66,9 @@ func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from
 // up to the converted total.
 func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, book Book, from, to time.Time, accountIDs []int64, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
 	db := r.db.WithContext(ctx)
+	if err := storeNames(ctx, r.db, book.Listed); err != nil {
+		return nil, 0, decimal.Zero, err
+	}
 	base := db.Table("(?) AS t", principalPaidLines(db, book, book.Listed, from, to, accountIDs)).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
 		Joins("LEFT JOIN accounts a ON a.id = t.account_id").

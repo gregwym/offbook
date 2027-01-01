@@ -8,13 +8,17 @@ import (
 	"unicode"
 )
 
-// CSV display names (#1117) are derived only from an imported row's own
-// description and direction. The raw ledger description is never rewritten.
+// Display names (#1117, #1333) are derived only from a row's own description
+// and direction. The raw ledger description is never rewritten.
 
 var (
-	emailNoise  = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
-	urlNoise    = regexp.MustCompile(`(?i)https?://\S+`)
-	secretNoise = regexp.MustCompile(`(?i)\b(?:account|acct|iban|routing|ssn|password|passcode|otp|pin)\b(?:\s*[:#=]\s*\S+|\s+[A-Z0-9@._+\-]{3,})`)
+	emailNoise = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
+	urlNoise   = regexp.MustCompile(`(?i)https?://\S+`)
+	// "Account" and "pin" are also ordinary words: "Account transfer fee" and
+	// "Pin Oak" name no number.
+	secretNoise = regexp.MustCompile(`(?i)\b(?:account|acct|iban|routing|ssn|password|passcode|otp|pin)\b\s*[:#=]\s*\S+` +
+		`|\b(?:iban|routing|ssn|password|passcode|otp)\s+[A-Z0-9@._+\-]{3,}` +
+		`|\b(?:account|acct|pin)\s+[A-Z@._+\-]*\d[A-Z0-9@._+\-]*`)
 	dateRange   = regexp.MustCompile(`(?i)\b(?:from|between)\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\s+(?:to|thru|through|and)\s+\d{1,2}/\d{1,2}(?:/\d{2,4})?\b`)
 	dateToken   = regexp.MustCompile(`(?i)(?:\bon\s+)?\b(?:\d{1,2}/\d{1,2}(?:/\d{2,4})?|\d{4}-\d{2}-\d{2})\b`)
 	maskedDigit = regexp.MustCompile(`^[#*xX]*\d{4,}$`)
@@ -25,22 +29,73 @@ var (
 
 // spelledOutChannel removes the channel boilerplate left after
 // CleanDescription: "INTERNET BANKING", "ONLINE BANKING" and the standalone
-// channel words that do not tell what the money was for.
+// channel words and ACH entry classes that do not tell what the money was for.
 var channelWords = map[string]bool{
 	"internet": true, "online": true, "mobile": true, "web": true,
-	"banking": true, "pos": true, "ach": true,
+	"banking": true, "pos": true, "ach": true, "ppd": true, "ccd": true,
 }
 
-// referenceWords drop themselves and the token after them: reference numbers
+// referenceWords drop themselves and the code after them: reference numbers
 // are not part of a merchant or purpose.
 var referenceWords = map[string]bool{
-	"ref": true, "reference": true, "trace": true, "trc": true, "auth": true,
-	"authorization": true, "confirmation": true, "confirm": true, "txn": true,
-	"transaction": true, "seq": true, "sequence": true, "terminal": true, "term": true,
+	"ref": true, "reference": true, "refid": true, "id": true, "trace": true, "trc": true,
+	"auth": true, "authorization": true, "conf": true, "confirmation": true, "confirm": true,
+	"txn": true, "transaction": true, "seq": true, "sequence": true, "terminal": true, "term": true,
+}
+
+// referenceEnd finds where the reference that starts at token i ends: "Conf#
+// k9qwertyz", "REF # 1234" and "Reference Number: 1234", but nothing in
+// "Foreign transaction fee" or "Term loan". It returns i when there is none.
+func referenceEnd(tokens []string, i int) int {
+	label, code, glued := strings.Cut(tokens[i], ":")
+	word := func(s string) string { return strings.ToLower(strings.Trim(s, tokenEdge+".-#*")) }
+	if !referenceWords[word(label)] {
+		return i
+	}
+	if glued && code != "" {
+		if countDigits(code) > 0 {
+			return i + 1
+		}
+		return i
+	}
+	// A mark says that a code follows, also one without digits.
+	marked := strings.ContainsAny(tokens[i], "#:")
+	next := i + 1
+	for ; next < len(tokens); next++ {
+		w := word(tokens[next])
+		if w != "" && w != "number" && w != "num" && w != "nbr" && w != "no" {
+			break
+		}
+		marked = marked || strings.ContainsAny(tokens[next], "#:")
+	}
+	switch {
+	case next == len(tokens):
+		// The code was last and is gone already. "ID" can end a name too.
+		if marked || word(label) != "id" {
+			return next
+		}
+		return i
+	case marked || strings.HasPrefix(tokens[next], "#") || countDigits(tokens[next]) >= 3:
+		return next + 1
+	}
+	return i
+}
+
+const tokenEdge = " \t\r\n,;:()[]{}<>\"'"
+
+func countDigits(s string) int {
+	n := 0
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n
 }
 
 // CSVDisplayInput returns the short, de-identified text shown to the model and
-// used to group identical templates, in the bank's own capitals. It reuses the
+// used to group identical templates, in the bank's own capitals. Entries from a
+// bank connection are named by it alone. It reuses the
 // cleaning of CleanDescription and removes channel boilerplate, dates,
 // references, machine codes and long account-like numbers.
 func CSVDisplayInput(description string) string {
@@ -55,21 +110,17 @@ func CSVDisplayInput(description string) string {
 		return ""
 	}
 	var out []string
-	skipNext := false
-	for _, token := range strings.Fields(stripNoise(raw)) {
-		clean := strings.Trim(token, " \t\r\n,;:()[]{}<>\"'")
+	tokens := strings.Fields(stripNoise(raw))
+	for i := 0; i < len(tokens); i++ {
+		if end := referenceEnd(tokens, i); end > i {
+			i = end - 1
+			continue
+		}
+		clean := strings.Trim(tokens[i], tokenEdge)
 		if clean == "" {
 			continue
 		}
 		lower := strings.ToLower(strings.Trim(clean, ".-#*"))
-		if skipNext {
-			skipNext = false
-			continue
-		}
-		if referenceWords[lower] {
-			skipNext = true
-			continue
-		}
 		if channelWords[lower] {
 			continue
 		}
@@ -88,7 +139,15 @@ func CSVDisplayInput(description string) string {
 		if head, tail, ok := cutLast(clean, '-'); ok && isMachineCode(tail) {
 			clean = head
 		}
+		if head, tail, ok := cutLast(clean, ':'); ok && (isMachineCode(tail) || maskedDigit.MatchString(tail)) {
+			clean = head
+		}
 		out = append(out, clean)
+	}
+	// A code with few digits looks like a brand ("STUDIO54LOUNGE"). At the end
+	// it is a code when the text before it already names a payee.
+	if n := len(out); n > 1 && isMixedCode(out[n-1]) && len(payees(strings.Join(out[:n-1], " "))) > 0 {
+		out = out[:n-1]
 	}
 	if len(out) == 0 {
 		return ""
@@ -104,23 +163,35 @@ var codeLabel = regexp.MustCompile(`^[A-Za-z]{2,3}[-:#]$`)
 // and digits that keep alternating ("X38VK7F9Q9"). Brands such as 1800FLOWERS,
 // Forever21 or 24HourFitness are neither.
 func isMachineCode(s string) bool {
-	letters, digits, turns := 0, 0, 0
+	length, digits, turns := codeShape(s)
+	return digits < length && (digits >= 5 || turns >= 3 && length >= 7)
+}
+
+// isMixedCode reports whether a long token has digits between letters
+// ("QRS99bdfghjk").
+func isMixedCode(s string) bool {
+	length, _, turns := codeShape(s)
+	return turns >= 2 && length >= 10
+}
+
+// codeShape counts the characters and digits of a token of only letters and
+// digits, and how often it changes between the two. Any other token has none.
+func codeShape(s string) (length, digits, turns int) {
 	var prev rune
 	for _, r := range s {
-		switch {
-		case unicode.IsDigit(r):
+		if !unicode.IsDigit(r) && !unicode.IsLetter(r) {
+			return 0, 0, 0
+		}
+		if unicode.IsDigit(r) {
 			digits++
-		case unicode.IsLetter(r):
-			letters++
-		default:
-			return false
 		}
 		if prev != 0 && unicode.IsDigit(prev) != unicode.IsDigit(r) {
 			turns++
 		}
+		length++
 		prev = r
 	}
-	return letters > 0 && (digits >= 5 || turns >= 3 && letters+digits >= 7)
+	return length, digits, turns
 }
 
 func cutLast(s string, sep byte) (string, string, bool) {
@@ -169,7 +240,8 @@ func CSVDisplayKey(description string, debit bool) string {
 }
 
 // LocalCSVDisplayName is the trustworthy local short name used while the
-// model is off, unavailable or has not answered a row yet. It is empty when
+// model is off, unavailable or has not answered a row yet, and the name of every
+// entry from a bank connection. It is empty when
 // nothing safe remains to show (for example only an account number); callers
 // then fall back to the existing cleaned or raw display name.
 func LocalCSVDisplayName(description string) string {

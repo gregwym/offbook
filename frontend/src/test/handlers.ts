@@ -4,6 +4,15 @@
 // `server.use(...)` for just that one route (see useScopedInsights.test.ts).
 import { http, HttpResponse } from 'msw'
 import * as fx from './fixtures'
+import {
+  accountSettingsView,
+  createBackendReport,
+  currentBackendUser,
+  deleteBackendReport,
+  listBackendReports,
+  patchAccountSettings,
+  updateBackendReport,
+} from './accountBackend'
 
 const API = '/api/v1'
 const list = <T,>(data: T[]) => HttpResponse.json({ data, total: data.length })
@@ -16,8 +25,47 @@ export const handlers = [
   http.get(`${API}/me/scope`, () => item({ active: 'personal', available: ['personal'], household_id: null })),
   http.patch(`${API}/me/scope`, () => item({ active: 'personal', available: ['personal'], household_id: null })),
   http.get(`${API}/me/mcp-keys`, () => list([])),
-  http.get(`${API}/me/settings`, () => item({ user_id: 1, classification_preferences: '' })),
-  http.patch(`${API}/me/settings`, () => item({ user_id: 1, classification_preferences: '' })),
+  http.get(`${API}/me/settings`, () => item(accountSettingsView())),
+  http.patch(`${API}/me/settings`, async ({ request }) => {
+    const body = await request.json() as Record<string, unknown>
+    try {
+      return item(patchAccountSettings(currentBackendUser(), body))
+    } catch (e) {
+      return HttpResponse.json({ error: e instanceof Error ? e.message : 'invalid request', code: 'INVALID_REQUEST' }, { status: 400 })
+    }
+  }),
+  http.get(`${API}/me/saved-reports`, () => {
+    const rows = listBackendReports(currentBackendUser())
+    return HttpResponse.json({ data: rows, total: rows.length })
+  }),
+  http.post(`${API}/me/saved-reports`, async ({ request }) => {
+    const body = await request.json() as Record<string, unknown>
+    try {
+      const { status, row } = createBackendReport(currentBackendUser(), body)
+      return HttpResponse.json({ data: row }, { status })
+    } catch (e) {
+      const err = e as Error & { status?: number; code?: string }
+      return HttpResponse.json({ error: err.message, code: err.code ?? 'INVALID_REQUEST' }, { status: err.status ?? 400 })
+    }
+  }),
+  http.patch(`${API}/me/saved-reports/:id`, async ({ request, params }) => {
+    const body = await request.json() as Record<string, unknown>
+    try {
+      return item(updateBackendReport(currentBackendUser(), Number(params.id), body))
+    } catch (e) {
+      const err = e as Error & { status?: number; code?: string }
+      return HttpResponse.json({ error: err.message, code: err.code ?? 'INVALID_REQUEST' }, { status: err.status ?? 400 })
+    }
+  }),
+  http.delete(`${API}/me/saved-reports/:id`, ({ params }) => {
+    try {
+      deleteBackendReport(currentBackendUser(), Number(params.id))
+      return new HttpResponse(null, { status: 204 })
+    } catch (e) {
+      const err = e as Error & { status?: number; code?: string }
+      return HttpResponse.json({ error: err.message, code: err.code ?? 'INVALID_REQUEST' }, { status: err.status ?? 400 })
+    }
+  }),
   http.get(`${API}/server/settings`, () => item({ can_manage: true, auto_price_refresh: false, signup_mode: 'invite_only' })),
   http.get(`${API}/ai/settings`, () => item(fx.globalAISettings)),
   http.post(`${API}/ai/connections`, () => HttpResponse.json({ data: fx.globalAISettings.connections[0] }, { status: 201 })),

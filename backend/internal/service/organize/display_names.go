@@ -12,10 +12,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-// nameCSV gives imported CSV flow rows readable names in their own cache
-// table. It uses the same model target, client, batch size, daily budget and
-// failure backoff as classification, but never blocks classification, import
-// or the ledger. Missing answers fall back to the local short name on reads.
+// nameCSV gives entries readable names in their own cache table. The model is
+// asked only about entries imported from a file. It uses the same model target,
+// client, batch size, daily budget and failure backoff as classification, but
+// never blocks classification, import or the ledger. Missing answers fall back to the local short name on reads.
 func (s *Service) nameCSV(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

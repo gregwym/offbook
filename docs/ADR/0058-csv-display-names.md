@@ -1,10 +1,12 @@
-# ADR 0058: Imported CSV rows lead with a readable name, kept beside the ledger
+# ADR 0058: Entries lead with a readable name, kept beside the ledger
 
 ## Status
 
 Accepted for [#1117](https://github.com/gregwym/offbook/issues/1117). Extends [ADR 0043](0043-one-classification-flow.md) and keeps the ledger fields of [ADR 0046](0046-private-fields-with-their-rows.md) untouched.
 
 Amended on 2026-12-26: Organize shows these names and joins what it shows by them, names say who and what for, and names that would be refused today are asked about again. See [Names in Organize](#names-in-organize).
+
+Amended on 2027-01-01 for [#1333](https://github.com/gregwym/offbook/issues/1333): every imported file gets these names, entries from a bank connection get a local one, and reports group by the name. See [Every source, and reports](#every-source-and-reports). It replaces what is said below about CSV as the only source and about report keys.
 
 ## Context
 
@@ -37,19 +39,40 @@ Organize showed the bank's text and grouped by it, so one payee with a new code 
 - **Same payee, same name.** One template has one name in every account and file of a user. A request also carries up to 100 names in use, so that another template of the same payee gets the same spelling.
 - **Better rules, better names.** The key has no version. An edit of the description or direction drops the cache row, so a row whose key no longer fits its description was made by an earlier cleaning: its template is asked about again. So is a name that today's checks would refuse. The old name stays visible until the new answer is there, within the daily budget and the usual backoff; every other name is kept without asking. Nothing is migrated. An older release keeps the names whose template it cleans the same way and asks again about the rest.
 
+### Every source, and reports
+
+Only CSV rows had a name, although a PDF or a photo carries the same bank text. Reports read the bank's text of every row, so payments to one person with a new confirmation number each time were a line each.
+
+| Entry | Name without a merchant name |
+| --- | --- |
+| From a file: CSV, PDF, photo | The model's, in the same pass, budget and retry as before. The local one until then, or while the model is off |
+| From a bank connection | The local one. Most of these have a merchant name from the bank already, so the model is never asked about them. One with exactly the text of an entry from a file takes the answer that is there |
+| Typed by hand | None. It stays as typed |
+
+- **One rule.** `fileSources` and `namedSources` in `repository/csv_display_names.go` are the only place that says which sources these are. Nothing is imported again: the next pass finds the entries that have no name.
+- **One name everywhere.** `payeeName` is the merchant name, else the name stored here, else the bank's text, as in `txDisplayName`. Top merchants, the merchant groups, details and filter of Reports, recurring charges, loan principal and investment income read it. A merchant name from the owner, a rule or the bank still comes first.
+- **Reports group by the current name.** This ADR used to rule that out, because a model may write a name differently tomorrow. That still keeps names out of rules, history, saved answers and duplicate checks, where a changed name would lose somebody's choice. A report saves nothing: it groups what is there when it is opened. A changed name moves an entry to another line, and the line, its details and the merchant filter move together. Amounts, totals, categories and budgets never depend on it.
+- **Names before reports.** A report first stores the names its accounts are missing, as search does, so an entry that arrived a second ago is on the right line. It reads only entries without one, never asks the model, and writes them in batches.
+- **Codes.** The cleaning also drops codes behind Conf, Confirmation, Reference Number, REFID, Trace and PPD or CCD ID, and a long mixed code after a payee. A label counts only with a mark or at least three digits after it, so "Foreign transaction fee" and "Term loan payment" stay whole. A short code without a label can look like part of a name and stays.
+- **Household.** Names follow [ADR 0065](0065-household-sharing-levels.md): an account shared for reports only adds to the line with its name, and its entries are not listed.
+
+The table, its columns and the field `csv_display_name` keep their names, so that there is no migration and an older release reads the same data.
+
 ## Alternatives
+
+- *Ask the model about bank connections too.* Banks send a merchant name for most of these, and the rest are mostly transfers that the local cleaning makes readable. It would cost requests for little.
 
 - *Use the readable name as the matching key of rules, history and saved answers.* It would join more, but a model writes the name and may write it differently tomorrow. Rules and answers would then stop matching without anybody changing them. Rejected.
 
-- *Rewrite `description` or `description_clean`.* Cheap to display, but changes deduplication, rule matching, Top merchants and historical grouping. Rejected.
+- *Rewrite `description` or `description_clean`.* Cheap to display, but changes deduplication, rule matching and the owner's history. Rejected.
 - *Only clean locally without a model.* Readable for simple templates, but cannot turn a bank's `DEPOSIT FROM NORTHWIND PAYROLL TRACE ...` into a natural title or reliably separate purpose from boilerplate.
 - *Ask the model for every row.* Costs one question per transaction and sends repeated templates again. Grouping by cleaned template and direction asks once per pattern.
 - *Block import until names are ready.* A slow or failed model would hold money data back. The ledger commits first and the cache fills in the background.
 
 ## Consequences
 
-New and old CSV rows show a readable title without a new screen or action. The model can be off or down and users still see a local short name; when it recovers, missing names fill automatically. Existing classification, import, undo and ledger calculations are unchanged.
+New and old imported rows show a readable title without a new screen or action. The model can be off or down and users still see a local short name; when it recovers, missing names fill automatically. Existing classification, import, undo and ledger calculations are unchanged.
 
 Migration 97 adds `csv_display_names` and `csv_display_name_calls`.
 
-See `csv_groups_test.go` in `internal/service/organize`, `TestCSVDisplayNamesHistory`, `TestCSVDisplayNamesFallback`, `TestCSVDisplayNamesSayWhatWasEarned`, `TestCSVDisplayNamesOfEarlierImports`, `TestCSVDisplayNamesPreserveLedger`, `txName.test.ts`, `TransactionsPage.test.tsx` and `acceptance/transactions/csv-display-names.spec.ts`.
+See `csv_groups_test.go` in `internal/service/organize`, `TestCSVDisplayNamesHistory`, `TestCSVDisplayNamesFallback`, `TestCSVDisplayNamesSayWhatWasEarned`, `TestCSVDisplayNamesOfEarlierImports`, `TestCSVDisplayNamesPreserveLedger`, `TestDisplayNamesBySource`, `TestReportsNamePayeesLikeTheList`, `TestOtherReportsUseShortNames`, `TestNamingTakesAFixedNumberOfStatements`, `txName.test.ts`, `TransactionsPage.test.tsx` and `acceptance/transactions/csv-display-names.spec.ts`.

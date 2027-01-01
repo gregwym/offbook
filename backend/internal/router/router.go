@@ -147,7 +147,9 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	organizeSvc := organize.New(gormDB, globalAISvc.ResolveCategorization, ai.NewPatternCategorizer, organize.Config{
 		Batch: cfg.AICategorizeBatchSize, Threshold: cfg.AICategorizeConfidenceThreshold, DailyCalls: cfg.AICategorizeDailyBudget,
 	})
-	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
+	savedReportSvc := service.NewSavedReportService(repository.NewSavedReportRepository(gormDB))
+	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc).WithSavedReports(savedReportSvc)
+	savedReportHandler := handler.NewSavedReportHandler(savedReportSvc)
 	globalAIHandler := handler.NewGlobalAISettingsHandler(globalAISvc)
 
 	transactionHandler.WithGlobalAI(globalAISvc)
@@ -196,6 +198,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		handler.NewChangeHandler(records.New(gormDB, householdSvc.Book)).Register(secured)
 		handler.NewSourceRecordHandler(plaidSourceSvc).Register(secured)
 		userSettingsHandler.Register(secured)
+		savedReportHandler.Register(secured)
 		handler.NewServerSettingsHandler(service.NewServerSettingsService(repository.NewInstanceConfigRepository(gormDB), userRepo)).Register(secured)
 		globalAIHandler.Register(secured)
 	}

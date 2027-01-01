@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -16,11 +17,19 @@ import (
 // UserSettingsHandler exposes per-user preferences. AI settings are
 // instance-wide and live on GlobalAISettingsHandler.
 type UserSettingsHandler struct {
-	svc *service.UserSettingsService
+	svc     *service.UserSettingsService
+	reports *service.SavedReportService
 }
 
 func NewUserSettingsHandler(s *service.UserSettingsService) *UserSettingsHandler {
 	return &UserSettingsHandler{svc: s}
+}
+
+// WithSavedReports includes the owner's saved reports in the settings view, so
+// opening the app reads them together with the tab order in one request.
+func (h *UserSettingsHandler) WithSavedReports(s *service.SavedReportService) *UserSettingsHandler {
+	h.reports = s
+	return h
 }
 
 func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
@@ -29,10 +38,28 @@ func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
 }
 
 type userPreferencesView struct {
-	UserID                    int64            `json:"user_id"`
-	ClassificationPreferences string           `json:"classification_preferences"`
-	LongTermTaxRate           *decimal.Decimal `json:"long_term_tax_rate,omitempty"`
-	ShortTermTaxRate          *decimal.Decimal `json:"short_term_tax_rate,omitempty"`
+	UserID                    int64               `json:"user_id"`
+	ClassificationPreferences string              `json:"classification_preferences"`
+	LongTermTaxRate           *decimal.Decimal    `json:"long_term_tax_rate,omitempty"`
+	ShortTermTaxRate          *decimal.Decimal    `json:"short_term_tax_rate,omitempty"`
+	NavOrderPersonal          *[]string           `json:"nav_order_personal,omitempty"`
+	NavOrderHousehold         *[]string           `json:"nav_order_household,omitempty"`
+	SavedReports              []model.SavedReport `json:"saved_reports"`
+}
+
+// navOrderView reads the stored array; null or a missing value stays unset.
+func navOrderView(raw json.RawMessage) *[]string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var order []string
+	if err := json.Unmarshal(raw, &order); err != nil {
+		return nil
+	}
+	if order == nil {
+		order = []string{}
+	}
+	return &order
 }
 
 func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err error) {
@@ -44,9 +71,19 @@ func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err
 		apierror.Internal(c, err)
 		return
 	}
+	saved := []model.SavedReport{}
+	if h.reports != nil {
+		saved, err = h.reports.List(c.Request.Context(), s.UserID)
+		if err != nil {
+			apierror.Internal(c, err)
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{
 		UserID: s.UserID, ClassificationPreferences: s.ClassificationPreferences,
 		LongTermTaxRate: s.LongTermTaxRate, ShortTermTaxRate: s.ShortTermTaxRate,
+		NavOrderPersonal: navOrderView(s.NavOrderPersonal), NavOrderHousehold: navOrderView(s.NavOrderHousehold),
+		SavedReports: saved,
 	}})
 }
 
@@ -58,7 +95,7 @@ func (h *UserSettingsHandler) Get(c *gin.Context) {
 // Update changes the preferences the request names and leaves the others.
 func (h *UserSettingsHandler) Update(c *gin.Context) {
 	var body service.UserSettingsChange
-	if err := c.ShouldBindJSON(&body); err != nil || body == (service.UserSettingsChange{}) {
+	if err := c.ShouldBindJSON(&body); err != nil || body.Empty() {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
 		return
 	}

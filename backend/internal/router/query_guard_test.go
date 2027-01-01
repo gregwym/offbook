@@ -707,6 +707,7 @@ var growingTables = map[string]bool{
 	"csv_display_name_calls":       true,
 	"plaid_sync_errors":            true,
 	"sessions":                     true,
+	"saved_reports":                true,
 }
 
 type planCheck struct {
