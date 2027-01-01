@@ -2,7 +2,10 @@ package categorization
 
 import (
 	"context"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // CategoryOption is one candidate category a Categorizer may choose from.
@@ -115,10 +118,53 @@ func NormalizeMerchantKey(merchantName, descriptionClean *string) string {
 		if p == nil {
 			continue
 		}
-		v := strings.ToUpper(strings.TrimSpace(*p))
-		if v != "" {
+		if v := Words(*p); v != "" {
 			return v
 		}
 	}
 	return ""
+}
+
+// labeledReference is a code that a bank prints after saying that it is one.
+// It can be all letters, so it does not always look like a number.
+var labeledReference = regexp.MustCompile(`(?i)\b(conf(irmation)?|ref(erence)?|trace|trans(action)?)\b\s*(id|no\.?|number|code)?\s*[#:]+\s*[\pL\pN-]+`)
+
+// accountEnding is the end of an account number, which says where money went.
+var accountEnding = regexp.MustCompile(`(\.{2,}|[X*]{2,}|\b(?:CHK|SAV|CHECKING|SAVINGS|ACCT|ACCOUNT)[ #.:]*)(\d{3,5})\b`)
+
+// Words normalizes a name so that every transaction with one merchant compares
+// the same. It drops what differs each time: references, store numbers, share
+// counts and prices. The end of an account number stays.
+func Words(s string) string {
+	split := func(s string) []string {
+		return strings.FieldsFunc(strings.ToUpper(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	named := strings.ToUpper(labeledReference.ReplaceAllString(s, " "))
+	var endings []string
+	for _, m := range accountEnding.FindAllStringSubmatch(named, -1) {
+		endings = append(endings, m[2])
+	}
+	kept := slices.DeleteFunc(split(accountEnding.ReplaceAllString(named, "$1 $2")), func(w string) bool {
+		return strings.ContainsFunc(w, unicode.IsDigit) && !slices.Contains(endings, w)
+	})
+	if len(kept) == 0 || onlyCheck(kept) {
+		kept = split(s)
+	}
+	return strings.Join(kept, " ")
+}
+
+// onlyCheck reports whether nothing is left that says who was paid. The number
+// is then all that tells one check from another.
+func onlyCheck(words []string) bool {
+	check := false
+	for _, w := range words {
+		switch w {
+		case "CHECK", "CHECKS", "CHEQUE":
+			check = true
+		case "PAID", "PAYMENT", "WITHDRAWAL", "CLEARED", "NO", "NUMBER":
+		default:
+			return false
+		}
+	}
+	return check
 }

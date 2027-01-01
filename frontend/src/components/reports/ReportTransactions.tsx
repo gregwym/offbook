@@ -10,14 +10,18 @@ import { EditDetailsModal } from '../EditDetailsModal'
 import { RuleFormModal } from '../RuleFormModal'
 import { SplitTransactionModal } from '../SplitTransactionModal'
 import { SourceRecordsModal } from '../transactions/SourceRecordsModal'
+import { EditNote } from '../transactions/EditNote'
 import { TransactionDrawer } from '../transactions/TransactionDrawer'
+import { undoChange } from '../../api/changes'
 import {
+  categorizeTransaction,
   deleteTransaction,
   listTransactionTags,
   listTransactions,
   updateTransaction,
 } from '../../api/transactions'
 import { useReportTransactions } from '../../hooks/useReportTransactions'
+import { followedText } from '../../hooks/useTransactionActions'
 import { errMsg } from '../../lib/errors'
 import { rangeLabel } from '../../lib/month'
 import { num } from '../../lib/money'
@@ -77,6 +81,8 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [tags, setTags] = useState<TagCount[]>([])
   const [adding, setAdding] = useState<{ name: string; apply: (category: Category) => void } | null>(null)
+  const [followed, setFollowed] = useState<{ message: string; receiptID: number } | null>(null)
+  const [undoing, setUndoing] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const scrollPanel = useRef<HTMLElement | null>(null)
   const scrollPosition = useRef(0)
@@ -139,6 +145,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
     setTx(null)
     setLoadError(null)
     setActionError(null)
+    setFollowed(null)
     setTags([])
     setOpenId(id)
   }
@@ -179,11 +186,23 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const applyCategory = (categoryID: number | null) => {
     if (!tx) return
     setActionError(null)
-    updateTransaction(tx.id, categoryID == null ? { clear_category: true } : { category_id: categoryID }).then(
-      () => changed(),
+    categorizeTransaction(tx.id, categoryID).then(
+      ({ followed: count, receipt_id: receiptID }) => {
+        setFollowed(count && receiptID ? { message: followedText(count), receiptID } : null)
+        changed()
+      },
       (err) => setActionError(errMsg(err)),
     )
   }
+  const undoFollowed = () => {
+    if (!followed) return
+    setUndoing(true)
+    undoChange(followed.receiptID).then(
+      () => { setFollowed(null); changed() },
+      () => setFollowed({ ...followed, message: 'Could not undo that. Nothing was changed; try again.' }),
+    ).finally(() => setUndoing(false))
+  }
+  const note = followed && { message: followed.message, busy: undoing, onUndo: undoFollowed }
   const toggleHidden = () => {
     if (!tx) return
     setActionError(null)
@@ -200,6 +219,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
       <ModalShell look="drawer" size="lg" title={name} sub={sub} onClose={onClose} dismissable>
         <p className="border-b border-line px-4 py-2.5 text-xs text-sub md:px-6">{help}</p>
         <div className="sheet-body" ref={bodyRef}>
+          {note && <div className="mb-3"><EditNote {...note} /></div>}
           {error ? (
             <LoadFailed what="these transactions" retry={retry} />
           ) : loading ? (
@@ -294,6 +314,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
         <TransactionDrawer
           tx={tx}
           error={actionError}
+          note={note}
           account={accountByID.get(tx.account_id)}
           asset={assetByID.get(tx.asset_id)}
           categories={categories}

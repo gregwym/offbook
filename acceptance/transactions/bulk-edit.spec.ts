@@ -3,7 +3,7 @@ import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
-import { txRow } from '../fixtures/transactionRow.mjs'
+import { openTx, txRow } from '../fixtures/transactionRow.mjs'
 
 // Journey for bulk edit (#567): filter to one merchant's rows, select them,
 // set one category, undo, then hide and unhide them, with the server state
@@ -79,6 +79,38 @@ test.describe('transaction bulk edit', () => {
     rows = await listShop(cookie)
     expect(rows.every((t) => t.hidden_at == null)).toBe(true)
     await expectNoClipping(page, 'after bulk edit')
+  })
+
+  test('a category chosen for one transaction reaches the whole merchant, and one undo takes it back', async ({ page }, testInfo) => {
+    process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+    const user = await createThrowawayUser({ suite: `merchant-edit-${testInfo.project.name}` })
+    const cookie = await signin(user.email, user.password)
+    const acct = await call(cookie, 'POST', '/accounts', {
+      name: 'Merchant Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
+    })
+    for (const [i, d] of [...shop, 'Corner Shoes'].entries()) {
+      await call(cookie, 'POST', '/transactions', {
+        account_id: acct.data.id, amount: `-${10 + i}.25`, description: d, transaction_date: `2026-09-1${i + 1}`, source: 'csv',
+      })
+    }
+    const categories = await call(cookie, 'GET', '/categories')
+    const groceries = categories.data.find((c: { slug: string }) => c.slug === 'groceries')
+
+    await signIn(page, user.email, user.password)
+    await page.goto('/transactions')
+    const drawer = await openTx(page, 'Corner Shop 1')
+    await chooseCategory(drawer, 'Category for Corner Shop 1', 'Groceries')
+    const note = drawer.getByRole('status')
+    await expect(note).toContainText('2 transactions from the same merchant changed too.')
+    await expectNoClipping(page, 'merchant note')
+    await page.screenshot({ path: testInfo.outputPath('merchant-followed.png') })
+    expect((await listShop(cookie)).map((t) => t.category_id)).toEqual([groceries.id, groceries.id, groceries.id])
+    const shoes = await call(cookie, 'GET', '/transactions?search=Corner%20Shoes')
+    expect(shoes.data[0].category_id ?? null).toBeNull()
+
+    await note.getByRole('button', { name: 'Undo' }).click()
+    await expect(note).toContainText('Undone: 3 transactions restored.')
+    expect((await listShop(cookie)).map((t) => t.category_id ?? null)).toEqual([null, null, null])
   })
 })
 

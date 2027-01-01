@@ -163,6 +163,9 @@ func (Transaction) TableName() string { return "transactions" }
 // of: the bank gave it with low confidence, or the owner had deleted the row.
 const CategorizationGuess = "guess"
 
+// CategorizationBank is the category the bank is sure of.
+const CategorizationBank = "plaid_default"
+
 // Unsettled reports whether the row still needs a category somebody is sure
 // of. The owner leaving it without one settles it too.
 func (t *Transaction) Unsettled() bool {

@@ -154,7 +154,7 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.load(ctx, uid, run, nil)
+	b, err := s.load(ctx, uid, run, false)
 	if err != nil {
 		return nil, err
 	}

@@ -87,4 +87,14 @@ describe('transactionsStore changes while the list loads', () => {
     expect(await failed).toBeInstanceOf(Error)
     expect(shown()).toEqual([null, 7])
   })
+
+  it('loads the list again when the merchant\'s other rows followed', async () => {
+    server.use(http.patch(`${API}/transactions/:id`, () => {
+      saved.set(1, 7).set(2, 7)
+      return HttpResponse.json({ data: rows()[0], followed: 1, receipt_id: 5 })
+    }))
+    const edit = await useTransactionsStore.getState().setCategory(1, 7)
+    expect(edit).toEqual({ followed: 1, receipt_id: 5 })
+    expect(shown()).toEqual([7, 7])
+  })
 })

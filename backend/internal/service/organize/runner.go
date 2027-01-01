@@ -47,7 +47,7 @@ func (s *Service) Start(ctx context.Context, uid int64, everything bool) (*model
 			return nil, err
 		}
 	}
-	b, err := s.load(ctx, uid, run, nil)
+	b, err := s.load(ctx, uid, run, false)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (s *Service) Progress(ctx context.Context, uid int64) (*model.Classificatio
 	if err != nil || run == nil {
 		return nil, err
 	}
-	b, err := s.load(ctx, uid, run, nil)
+	b, err := s.load(ctx, uid, run, false)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func (s *Service) Pass(ctx context.Context) error {
 }
 
 func (s *Service) ownerRun(ctx context.Context, run *model.ClassificationRun) error {
-	err := s.askAll(ctx, run, func() (*book, error) { return s.load(ctx, run.UserID, run, nil) }, nil)
+	err := s.askAll(ctx, run, func() (*book, error) { return s.load(ctx, run.UserID, run, false) }, nil)
 	if err == nil && run.Since != nil && run.Suggestions == nil {
 		if err := s.review(ctx, run); err != nil {
 			// The transactions are done; suggestions for the category list
@@ -258,40 +258,33 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 	}
 }
 
-// auto classifies transactions added since automatic classification was
-// switched on.
+// auto classifies what nobody looked at yet while automatic classification is
+// on. An entry counts as looked at by what filed it, never by its date.
 func (s *Service) auto(ctx context.Context) error {
 	target, err := s.target(ctx)
 	if err != nil || target == nil || target.Since == nil {
 		return err
 	}
-	users, err := s.runs.UsersWithNewRows(ctx, *target.Since)
+	users, err := s.runs.UsersToFile(ctx)
 	if err != nil {
 		return err
 	}
 	for _, uid := range users {
-		if err := s.autoUser(ctx, uid, *target.Since); err != nil {
+		if err := s.autoUser(ctx, uid); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) autoUser(ctx context.Context, uid int64, since time.Time) error {
-	last, err := s.runs.LastAutoRun(ctx, uid)
-	if err != nil {
-		return err
-	}
-	if last != nil && last.State == model.RunFailed && s.now().Before(last.UpdatedAt.Add(retryAfter(last.ErrorCode))) {
-		return nil
-	}
+func (s *Service) autoUser(ctx context.Context, uid int64) error {
 	// Automatic runs share the answers of the owner's current run.
 	owner, err := s.runs.OwnerRun(ctx, uid)
 	if err != nil {
 		return err
 	}
 	load := func() (*book, error) {
-		b, err := s.load(ctx, uid, owner, &since)
+		b, err := s.load(ctx, uid, owner, true)
 		if err != nil {
 			return nil, err
 		}
@@ -300,6 +293,15 @@ func (s *Service) autoUser(ctx context.Context, uid int64, since time.Time) erro
 	b, err := load()
 	if err != nil || b.target == nil || len(b.pending()) == 0 {
 		return err
+	}
+	// What the ledger itself knows is saved by now, also while the model cannot
+	// be asked.
+	last, err := s.runs.LastAutoRun(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if last != nil && last.State == model.RunFailed && s.now().Before(last.UpdatedAt.Add(retryAfter(last.ErrorCode))) {
+		return nil
 	}
 	// Calls count for the day their run began, so no run outlives its day.
 	day := s.now().UTC().Truncate(24 * time.Hour)
@@ -359,7 +361,7 @@ type Estimate struct {
 }
 
 func (s *Service) Estimate(ctx context.Context, uid int64) (*Estimate, error) {
-	b, err := s.load(ctx, uid, s.everything(uid), nil)
+	b, err := s.load(ctx, uid, s.everything(uid), false)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +397,7 @@ func (s *Service) Estimate(ctx context.Context, uid int64) (*Estimate, error) {
 // review asks once, after a run over everything, whether the category list
 // itself should change.
 func (s *Service) review(ctx context.Context, run *model.ClassificationRun) error {
-	b, err := s.load(ctx, run.UserID, run, nil)
+	b, err := s.load(ctx, run.UserID, run, false)
 	if err != nil {
 		return err
 	}
