@@ -72,7 +72,6 @@ export type CashFlowGroupRow = {
   depth?: 0 | 1
   expandable?: boolean
   expanded?: boolean
-  heading?: boolean
   parentKey?: string
 }
 
@@ -150,7 +149,6 @@ function sideRowFromGroup(
     depth: 0,
     expandable: merged,
     expanded: merged && expanded,
-    heading: merged && expanded,
   }
 }
 
@@ -268,26 +266,24 @@ function flatCashFlowSideGroups(summary: ReportSummary, side: ReportSide, option
 export type SankeyNode = {
   key: string
   name: string
-  // Positive magnitude shown in the diagram and used for its width.
+  // Positive magnitude shown in the label.
   amount: string
+  // What the diagram draws. An expanded parent is as wide as the branches
+  // behind it; subcategories on the other side are drawn there.
   value: number
   color: string
   selection: CashFlowSelection
-  // Category hierarchy for in-chart expansion: the root group key
-  // ("category:<id>") for a parent or one of its components. Absent for
-  // non-category groupings, Net left and Shortfall.
-  categoryGroupKey?: string
-  // True for a child or direct posting drawn in place of its expanded parent.
-  component?: boolean
-  // True only for a collapsed parent with visible children: activating it
-  // selects that direction's parent and opens the group.
-  expandable?: boolean
-}
-
-function sankeyCategoryMeta(row: CashFlowGroupRow): Pick<SankeyNode, 'categoryGroupKey' | 'component' | 'expandable'> {
-  if (row.depth === 1 && row.parentKey) return { categoryGroupKey: row.parentKey, component: true }
-  if (row.expandable !== undefined) return { categoryGroupKey: row.groupKey, expandable: row.expandable }
-  return {}
+  // The side list row this node stands for. A net refund is drawn on the
+  // left but is still a Spending row.
+  rowKey?: string
+  // The row of the expanded parent this node belongs to.
+  parentRowKey?: string
+  // Set for a parent with subcategories: the group that activating it opens
+  // or closes.
+  toggleKey?: string
+  expanded?: boolean
+  // The subcategories of an expanded parent that flow the same way.
+  children?: SankeyNode[]
 }
 
 export type CashFlowSankey = {
@@ -300,6 +296,45 @@ export type CashFlowSankey = {
 export const reportPartial = (report: ReportSummary): boolean =>
   !report.complete || (report.missing?.length ?? 0) > 0
 
+// sankeySide places one side list in the flow: amounts that run with the
+// side on its own side, reversed ones (refunds, income taken back) on the
+// other. An expanded parent keeps its place and carries its subcategories;
+// those that run the other way stand on the other side by themselves.
+function sankeySide(rows: CashFlowGroupRow[], side: ReportSide): { own: SankeyNode[]; reversed: SankeyNode[] } {
+  const node = (row: CashFlowGroupRow): SankeyNode => {
+    const link = {
+      rowKey: row.key,
+      ...(row.parentKey ? { parentRowKey: `${side}:${row.parentKey}` } : {}),
+      ...(row.expandable ? { toggleKey: row.groupKey, expanded: row.expanded === true } : {}),
+    }
+    const base = { amount: row.magnitude, value: Math.abs(row.value), color: row.color, ...link }
+    if (row.value >= 0) return { ...base, key: row.key, name: row.name, selection: row.selection }
+    if (side === 'income') return { ...base, key: row.key, name: `${row.name} (negative)`, selection: row.selection }
+    // The label shows the magnitude, while the selection keeps the signed
+    // spending amount so the selection bar and detail total agree.
+    const key = `refund:${row.identity ?? row.groupKey}`
+    const name = `${row.name} refunds`
+    return { ...base, key, name, selection: { ...row.selection, key, name, kind: 'refund' } }
+  }
+  const own: SankeyNode[] = []
+  const reversed: SankeyNode[] = []
+  const put = (row: CashFlowGroupRow, item: SankeyNode) => (row.value > 0 ? own : reversed).push(item)
+  for (const row of rows) {
+    if (row.depth === 1) continue
+    if (!row.expanded) {
+      if (row.value !== 0) put(row, node(row))
+      continue
+    }
+    const children = rows.filter((child) => child.parentKey === row.groupKey && child.value !== 0)
+    const along = children.filter((child) => child.value * row.value > 0)
+    if (along.length > 0) {
+      put(row, { ...node(row), value: along.reduce((sum, child) => sum + Math.abs(child.value), 0), children: along.map(node) })
+    }
+    for (const child of children) if (!along.includes(child)) put(child, node(child))
+  }
+  return { own, reversed }
+}
+
 // cashFlowSankey turns the summary groups into the two sides of the flow:
 // income and refunds on the left, spending and income categories that lost more
 // than they brought in on the right, plus Net left when
@@ -311,64 +346,11 @@ export function cashFlowSankey(
   catalog: CategoryCatalog = EMPTY_CATALOG,
   expanded: ReadonlySet<string> = EMPTY_EXPANDED,
 ): CashFlowSankey {
-  const income = cashFlowSideGroups(summary, 'income', options, catalog, expanded).filter((row) => !row.heading)
-  const losses = income.filter((row) => row.value < 0)
-  const spending = cashFlowSideGroups(summary, 'spending', options, catalog, expanded).filter((row) => !row.heading)
-  const refunds = spending.filter((row) => row.value < 0)
-  const purchases = spending.filter((row) => row.value > 0)
+  const income = sankeySide(cashFlowSideGroups(summary, 'income', options, catalog, expanded), 'income')
+  const spending = sankeySide(cashFlowSideGroups(summary, 'spending', options, catalog, expanded), 'spending')
+  const left = [...income.own, ...spending.reversed]
+  const right = [...spending.own, ...income.reversed]
   const partial = reportPartial(summary)
-
-  const left: SankeyNode[] = [
-    ...income.filter((row) => row.value > 0).map((row) => ({
-      key: row.key,
-      name: row.name,
-      amount: row.amount,
-      value: row.value,
-      color: row.color,
-      selection: row.selection,
-      ...sankeyCategoryMeta(row),
-    })),
-    ...refunds.map((row) => {
-      const key = `refund:${row.identity ?? row.groupKey}`
-      const name = `${row.name} refunds`
-      return {
-        key,
-        name,
-        amount: row.magnitude,
-        value: -row.value,
-        color: row.color,
-        ...sankeyCategoryMeta(row),
-        selection: {
-          // The node width and label use the magnitude, while the selection
-          // and its drill-down use the signed spending amount (a net refund
-          // is negative) so the selection bar and detail total agree.
-          ...row.selection,
-          key, name, amount: row.amount, kind: 'refund' as const, partial: row.partial,
-          direction: 'spending' as const,
-        },
-      }
-    }),
-  ]
-  const right: SankeyNode[] = [
-    ...purchases.map((row) => ({
-      key: row.key,
-      name: row.name,
-      amount: row.amount,
-      value: row.value,
-      color: row.color,
-      selection: row.selection,
-      ...sankeyCategoryMeta(row),
-    })),
-    ...losses.map((row) => ({
-      key: row.key,
-      name: `${row.name} (negative)`,
-      amount: row.magnitude,
-      value: -row.value,
-      color: row.color,
-      selection: row.selection,
-      ...sankeyCategoryMeta(row),
-    })),
-  ]
 
   const net = num(summary.net)
   if (net > 0) {

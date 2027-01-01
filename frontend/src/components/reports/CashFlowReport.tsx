@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { ChartColumnIncreasing, ChevronDown, ChevronRight, Info, X } from 'lucide-react'
 import { AmountDisplay } from '../AmountDisplay'
 import { PrincipalPaid } from '../PrincipalPaid'
@@ -58,14 +58,6 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
   const [listOpen, setListOpen] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
   const [principalOpen, setPrincipalOpen] = useState(false)
-  const [focusCollapseRequest, setFocusCollapseRequest] = useState(0)
-  const [chartFocus, setChartFocus] = useState<string | null>(null)
-  const collapseRef = useRef<HTMLButtonElement | null>(null)
-  const clearChartFocus = useCallback(() => setChartFocus(null), [])
-  useEffect(() => {
-    if (focusCollapseRequest === 0) return
-    collapseRef.current?.focus()
-  }, [focusCollapseRequest])
 
   const whole: CashFlowSelection = {
     key: 'whole',
@@ -81,7 +73,9 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
   }
   const choices = new Map<string, CashFlowSelection>()
   choices.set(whole.key, whole)
-  for (const node of [...sankey.left, ...sankey.right]) choices.set(node.key, node.selection)
+  for (const node of [...sankey.left, ...sankey.right]) {
+    for (const item of [node, ...(node.children ?? [])]) choices.set(item.key, item.selection)
+  }
   for (const bucket of trend.buckets) {
     // Only periods and parts the Trend chart can select are valid choices:
     // an empty month is a plain label and a zero part is not drawn.
@@ -122,37 +116,11 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
     }
     toggle(groupKey)
   }
-  // Activating a collapsed parent in the chart selects that direction's parent
-  // and opens the group in one step; components simply select themselves.
+  // Activating a parent in the chart selects it and opens its branches, or
+  // takes them back when they are open. Other nodes only select themselves.
   const selectSankeyNode = (node: SankeyNode) => {
-    if (node.expandable && node.categoryGroupKey && !expanded.has(node.categoryGroupKey)) {
-      const direction = node.selection.direction === 'income' ? 'income' : 'spending'
-      setSelectedKey(`${direction}:${node.categoryGroupKey}`)
-      toggle(node.categoryGroupKey)
-      setFocusCollapseRequest((request) => request + 1)
-      return
-    }
-    setSelectedKey(node.key)
-  }
-  // Only the Sankey adds Collapse to the selection bar, while the selected
-  // parent or one of its components belongs to an expanded group. Trend and
-  // other charts keep their existing list-only collapse. Clearing selection
-  // stays separate.
-  const collapseTarget = (() => {
-    if (chart !== 'sankey' || !selected) return null
-    const direction = selected.direction
-    if (direction !== 'income' && direction !== 'spending') return null
-    const groupKey = selected.parentKey
-      ?? (selected.key.startsWith(`${direction}:`) ? selected.key.slice(direction.length + 1) : null)
-    if (!groupKey || !expanded.has(groupKey)) return null
-    const parentRow = [...incomeRows, ...spendingRows].find((row) => row.key === `${direction}:${groupKey}` && row.expandable)
-    if (!parentRow) return null
-    return { key: groupKey, direction, name: parentRow.name }
-  })()
-  const collapseSelectedGroup = () => {
-    if (!collapseTarget) return
-    toggleGroup(collapseTarget.key)
-    setChartFocus(`${collapseTarget.direction}:${collapseTarget.key}`)
+    if (node.toggleKey) toggleGroup(node.toggleKey)
+    setSelectedKey(node.toggleKey && node.rowKey ? node.rowKey : node.key)
   }
   const periodBuckets = trend.buckets.filter((bucket) => bucket.hasData)
   const unfiled = report.groups.find((group) => group.key === 'category:none')
@@ -269,8 +237,6 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
               selectedKey={selected?.key ?? null}
               onSelect={selectSankeyNode}
               currency={currency}
-              focusKey={chartFocus}
-              onFocusHandled={clearChartFocus}
             />
           )}
 
@@ -289,17 +255,6 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
               </div>
               <div className="mt-0.5 text-xs text-sub">{subtitle}</div>
             </div>
-            {collapseTarget && (
-              <button
-                ref={collapseRef}
-                type="button"
-                onClick={collapseSelectedGroup}
-                title={`Collapse ${collapseTarget.name}`}
-                className="link inline-flex min-h-10 shrink-0 items-center px-1.5 text-xs font-medium"
-              >
-                Collapse
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setDetailKey(shown.key)}
