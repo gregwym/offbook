@@ -10,7 +10,7 @@ const gain = { total: '20', market: '18', dividends: '2', interest: '0', rewards
 const account = { account_id: 1, name: 'Broker', account_type: 'investment', owner_user_id: 1, visibility: 'full_read' as const,
   selected: true, value: '170', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '170' }
 const sample: Portfolio = {
-  from: '2026-01-01', to: '2026-01-31', current: true, currency: 'USD', interval: 'month', limited_by: [],
+  from: '2026-01-01', to: '2026-01-31', current: true, currency: 'USD', interval: 'month', joined: [],
   gain, accounts: [account], complete: true, start: '100', end: '170', return: '0.20',
   net_deposits: { total: '50', deposits: '50', withdrawals: '0', other: '0' },
   points: [
@@ -106,9 +106,9 @@ it('shows the totals of a household whose only investment account is shared for 
 it('shows coverage and missing prices, and accepts a holding search', async () => {
   const missing = { ...sample.holdings[0], value: null, price: null, cost: null }
   server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, holdings: [missing],
-    limited_by: [1], complete: false, return: null, unpriced: [{ asset_id: 10, symbol: 'ACME', kind: 'fund', priced_from: null }] } })))
+    complete: false, return: null, unpriced: [{ asset_id: 10, symbol: 'ACME', kind: 'fund', priced_from: null }] } })))
   renderPage(<InvestmentsPage />, '/investments')
-  expect(await screen.findByText(/Comparing from/)).toHaveTextContent('Broker')
+  expect(await screen.findByText(/Partial\. Some holdings/)).toBeVisible()
   expect(screen.getByText('No price')).toBeVisible()
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'other' } })
   expect(screen.getByText('No matching holdings.')).toBeVisible()
@@ -156,7 +156,7 @@ it('shows current holdings when switching from Show sold to an account without s
 
 it('explains coverage before the first record without presenting a reversed date range or zero return', async () => {
   server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: {
-    ...sample, from: '2025-04-01', to: '2025-03-31', current: false, limited_by: [1],
+    ...sample, from: '2025-04-01', to: '2025-03-31', current: false,
     points: [], holdings: [], income: [], return: null,
   } })))
   renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-03-01&to=2025-03-31')
@@ -169,10 +169,10 @@ it('explains coverage before the first record without presenting a reversed date
   expect(dialog).not.toHaveTextContent(/Mar(ch)? 31/)
 })
 
-it('names a linked day that comes before the shared records instead of passing off the latest value', async () => {
+it('names a linked day that comes before the records instead of passing off the latest value', async () => {
   renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-09-30&interval=month')
   const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
-  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for September 2025\. These accounts compare from Jan 1/)
+  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for September 2025\. Records start Jan 1/)
   fireEvent.keyDown(card.getByRole('slider'), { key: 'ArrowLeft' })
   expect(card.queryByRole('status')).toBeNull()
 })
@@ -192,7 +192,7 @@ it.each([
     points: [{ ...sample.points[0], value: '0' }, { ...sample.points[1], date: '2026-01-30', value: '160' }, sample.points[1]] } })))
   renderPage(<InvestmentsPage />, '/investments?period=custom&from=2025-06-01&to=2026-01-31&pin=2025-12-31&interval=month')
   const card = within(await screen.findByRole('region', { name: 'Portfolio value' }))
-  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for December 2025\. These accounts compare from Jan 1/)
+  expect(card.getByRole('status')).toHaveTextContent(/No comparable value for December 2025\. Records start Jan 1/)
   expect(card.getByRole('slider')).toHaveAttribute('aria-valuetext', expect.stringContaining('January 2026'))
   // Reading the chart to its left end stays within the records, in both metrics.
   for (const [metric, name, first] of [['Value', 'Portfolio value', /Jan 30, 2026: \$160/], ['Return', 'Time-weighted return', /Jan 30, 2026: \+20/]] as const) {
@@ -224,13 +224,14 @@ it('keeps the day before the period when another account already had records', a
   expect(card.queryByRole('status')).toBeNull()
 })
 
-it('says why a holding is missing when the accounts overlap only later', async () => {
-  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, limited_by: [1] } })))
-  renderPage(<InvestmentsPage />, '/investments?panel=holding&asset=99&period=all')
-  const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getByText(/No holding for this period/)).toHaveTextContent('compared from 2026-01-01, when records overlap for Broker')
-  fireEvent.click(dialog.getByRole('button', { name: 'See coverage' }))
-  expect(await screen.findByText('Records from 2025-04-01')).toBeVisible()
+it('says from which day a later account counts, without calling the report partial', async () => {
+  const later = { ...account, account_id: 2, name: 'New broker', records_from: '2026-01-20' }
+  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, accounts: [account, later], joined: [{ account_id: 2, from: '2026-01-20' }] } })))
+  renderPage(<InvestmentsPage />, '/investments')
+  const note = await screen.findByRole('button', { name: /New broker counts from Jan 20/ })
+  expect(note).not.toHaveTextContent('Partial')
+  fireEvent.click(note)
+  expect(await screen.findByText('Records from 2026-01-20')).toBeVisible()
 })
 
 it('lets a nested detail return to a directly linked panel or close to the portfolio', async () => {

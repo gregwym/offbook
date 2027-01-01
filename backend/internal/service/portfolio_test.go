@@ -165,8 +165,8 @@ func TestPortfolio_GainAndReturn(t *testing.T) {
 	p.settle()
 
 	r := p.read(service.PortfolioQuery{Span: year()})
-	if r.From != "2026-01-10" || r.To != "2026-05-15" || !slices.Equal(r.LimitedBy, []int64{broker}) || !r.Current || !r.Complete || r.Interval != "week" {
-		t.Errorf("covers %s to %s by %s, limited by %v, current %t, complete %t", r.From, r.To, r.Interval, r.LimitedBy, r.Current, r.Complete)
+	if r.From != "2026-01-10" || r.To != "2026-05-15" || len(r.Joined) != 0 || !r.Current || !r.Complete || r.Interval != "week" {
+		t.Errorf("covers %s to %s by %s, joined %v, current %t, complete %t", r.From, r.To, r.Interval, r.Joined, r.Current, r.Complete)
 	}
 	if r.Points[0].Date != "2026-01-09" || *r.Accounts[0].RecordsFrom != "2026-01-10" || !r.Accounts[0].StartsWith {
 		t.Errorf("starts with %+v from %+v", r.Points[0], r.Accounts)
@@ -211,7 +211,7 @@ func TestPortfolio_GainAndReturn(t *testing.T) {
 	}
 	// A past range holds what was held then.
 	march := p.read(service.PortfolioQuery{Span: service.Span{From: on(3, 1), To: on(4, 1), Every: "month"}})
-	if march.Current || len(march.LimitedBy) != 0 || len(march.Points) != 2 {
+	if march.Current || len(march.Joined) != 0 || len(march.Points) != 2 {
 		t.Errorf("march = %+v", march)
 	}
 	want(t, "end of March", march.End, "2670")
@@ -275,8 +275,8 @@ func TestPortfolio_CoinsAndTransfers(t *testing.T) {
 	p.settle()
 
 	r := p.read(service.PortfolioQuery{Span: year()})
-	if r.From != "2026-02-01" || len(r.LimitedBy) != 0 {
-		t.Errorf("starts on %s, limited by %v: an account that began empty limits nothing", r.From, r.LimitedBy)
+	if r.From != "2026-02-01" || len(r.Joined) != 0 {
+		t.Errorf("starts on %s, joined %v: an account that began empty brings nothing in", r.From, r.Joined)
 	}
 	want(t, "start", r.Start, "0")
 	// 41 coins, 20 others, 490 stable and 15 late ones.
@@ -351,7 +351,7 @@ func TestPortfolio_CoinsAndTransfers(t *testing.T) {
 
 // Records of one account start later than those of another, and the accounts
 // now hold something the ledger does not explain.
-func TestPortfolio_CommonPeriodAndUnexplained(t *testing.T) {
+func TestPortfolio_LaterAccountAndUnexplained(t *testing.T) {
 	p := newPortfolio(t)
 	fund := fundAsset(t, p.g, "PCOMMON")
 	p.prices(fund, on(1, 1), "10", on(5, 1), "12")
@@ -369,16 +369,21 @@ func TestPortfolio_CommonPeriodAndUnexplained(t *testing.T) {
 	seedBankCost(t, p.g, p.user, old, fund, "10", "90")
 
 	r := p.read(service.PortfolioQuery{Span: year()})
-	if r.From != "2026-04-01" || !slices.Equal(r.LimitedBy, []int64{young}) {
-		t.Errorf("from %s, limited by %v", r.From, r.LimitedBy)
+	if r.From != "2026-01-05" || !slices.Equal(r.Joined, []service.PortfolioJoined{{AccountID: young, From: "2026-04-01"}}) {
+		t.Errorf("from %s, joined %v", r.From, r.Joined)
 	}
-	want(t, "start", r.Start, "180") // The later opening of the young account counts from April 1 as well.
+	want(t, "start", r.Start, "100") // The young account has no part in it.
 	// Ten and five, one more that nobody explained, 50 and -30 in cash.
 	want(t, "end", r.End, "212")
-	want(t, "net deposits", r.NetDeposits.Total, "2") // 20 - 30 + 12
+	want(t, "net deposits", r.NetDeposits.Total, "82") // 50 and 30 already held, 20 - 30 + 12
+	want(t, "deposits", r.NetDeposits.Deposits, "20")
 	want(t, "gain", r.Gain.Total, "30")
+	// 10 to 12 on 150 of 200, then -30. What the young account brought in is
+	// no return.
 	if r.Return == nil {
 		t.Error("an adjustment is no reason to have no return")
+	} else {
+		want(t, "return", *r.Return, "0.15")
 	}
 	if a := r.Activity[0]; a.Kind != service.ActivityAdjustment || a.TransactionID != nil || !a.Quantity.Equal(decimal.NewFromInt(1)) {
 		t.Errorf("latest activity %+v", a)
@@ -388,16 +393,17 @@ func TestPortfolio_CommonPeriodAndUnexplained(t *testing.T) {
 		t.Errorf("the cost is known for one account only: %+v", h)
 	}
 	all := p.read(service.PortfolioQuery{AccountID: old})
-	if all.From != "2026-01-05" || len(all.LimitedBy) != 1 {
+	if all.From != "2026-01-05" || len(all.Joined) != 0 {
 		t.Errorf("since the records start = %s", all.From)
 	}
 	want(t, "cost in one account", *holdingOf(t, all, fund).Cost, "90")
 
-	// With nothing in common there is no report.
-	none := p.read(service.PortfolioQuery{Span: service.Span{From: on(1, 1), To: on(3, 1)}})
-	if len(none.Points) != 0 || !slices.Equal(none.LimitedBy, []int64{young}) {
-		t.Errorf("no common days: %+v", none)
+	// Days before the young account are those of the old one.
+	before := p.read(service.PortfolioQuery{Span: service.Span{From: on(1, 1), To: on(3, 1)}})
+	if before.From != "2026-01-05" || len(before.Points) == 0 || len(before.Joined) != 0 {
+		t.Errorf("before the young account: %+v", before)
 	}
+	want(t, "end before the young account", before.End, "100")
 }
 
 func TestPortfolio_HouseholdTotalsCoverReportsOnlyWithoutNames(t *testing.T) {

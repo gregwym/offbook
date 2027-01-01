@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import type { PortfolioQuery } from '../api/portfolio'
 import { BackLink } from '../components/BackLink'
+import { DateDisplay } from '../components/DateDisplay'
 import { PageHeader } from '../components/PageHeader'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { PortfolioCard, type Metric } from '../components/investments/PortfolioCard'
@@ -79,8 +80,8 @@ export function InvestmentsPage() {
             {panels.current?.panel === 'coverage' && <PortfolioDetails view={view} by={by} />}
           </>
           : <>
-            {(report.limited_by.length > 0 || !report.complete) && <button className="note note-warn text-left" onClick={() => panels.open({ panel: 'coverage' })}>
-              {report.limited_by.length > 0 && <>Comparing from {report.from}, when records overlap for {report.limited_by.map(id => accountName(report, id)).join(', ')}. </>}
+            {(report.joined.length > 0 || !report.complete) && <button className={'note text-left' + (report.complete ? '' : ' note-warn')} onClick={() => panels.open({ panel: 'coverage' })}>
+              {report.joined.map(j => <Fragment key={j.account_id}>{accountName(report, j.account_id)} counts from <DateDisplay value={j.from} />, when its records start. </Fragment>)}
               {!report.complete && 'Partial. Some holdings or prices are missing. '}<span className="link">See coverage</span>
             </button>}
             <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">

@@ -23,7 +23,7 @@ func (b *relinkBank) hide(hidden bool, names ...string) {
 
 // changing is what differs between two books that say the same: the IDs, and
 // when a row was written.
-var changing = regexp.MustCompile(`"(\w*id|\w+_at|\w*prices_from|as_of|read_at|key|limited_by)":("[^"]*"|\[[\d,]*\]|\d+|null),?|"?(old|new)-\d{15,}"?`)
+var changing = regexp.MustCompile(`"(\w*id|\w+_at|\w*prices_from|as_of|read_at|key)":("[^"]*"|\[[\d,]*\]|\d+|null),?|"?(old|new)-\d{15,}"?`)
 
 // everything is all that the ledger keeps and all that the owner reads.
 func (b *relinkBank) everything() []string {

@@ -484,7 +484,7 @@ func (ids scaleIDs) normalize(v any) any {
 		for k, value := range x {
 			var table map[int64]string
 			switch k {
-			case "account_id", "limited_by":
+			case "account_id":
 				table = ids.accounts
 			case "asset_id":
 				table = ids.assets

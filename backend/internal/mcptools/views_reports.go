@@ -134,7 +134,7 @@ func (src Sources) reportViews() []View {
 			}
 			return src.Dashboard.Trades(ctx, book, from, until)
 		}),
-		report(src, "reports.portfolio", "What investment and crypto accounts are worth and earned: start + net deposits + gain = end, with holdings, income, a time-weighted return and what is missing. The last twelve months when no days are given. limited_by names accounts whose records start later than that.", "investments", func(ctx context.Context, book repository.Book, in portfolioInput) (*service.Portfolio, error) {
+		report(src, "reports.portfolio", "What investment and crypto accounts are worth and earned: start + net deposits + gain = end, with holdings, income, a time-weighted return and what is missing. The last twelve months when no days are given. joined names accounts whose records start within those days; what they already held counts from then and is no gain.", "investments", func(ctx context.Context, book repository.Book, in portfolioInput) (*service.Portfolio, error) {
 			query, err := in.query(src)
 			if err != nil {
 				return nil, err

@@ -2825,10 +2825,7 @@
       }
     ],
     "interval": "month",
-    "limited_by": [
-      "account:Broker-A",
-      "account:Broker-B"
-    ],
+    "joined": [],
     "net_deposits": {
       "deposits": "42.75",
       "other": "62706.875",
@@ -4073,10 +4070,7 @@
       }
     ],
     "interval": "month",
-    "limited_by": [
-      "account:Broker-A",
-      "account:Broker-B"
-    ],
+    "joined": [],
     "net_deposits": {
       "deposits": "42.75",
       "other": "62706.875",
