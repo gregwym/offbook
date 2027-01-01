@@ -6,7 +6,8 @@ import type { ReportDirection, ReportGroup, ReportGroupBy, ReportOptions, Report
 import { groupReportCategories, reportGroupTarget, targetCategoryIDs, type ReportCategoryGroup, type SpendTarget } from './categoryGroups'
 import { categoryDisplayColor } from './categoryColor'
 import { type CategoryCatalog } from './categoryTree'
-import { absDecimal } from './decimal'
+import { outflowColor, sumOutflows } from './cashFlow'
+import { absDecimal, subDecimal } from './decimal'
 import { num, percentText } from './money'
 import { rangeLabel } from './month'
 import { stepLabel, stepTick } from './period'
@@ -42,10 +43,11 @@ export type CashFlowSelection = {
   name: string
   amount: string
   showPlus?: boolean
-  kind: 'whole' | 'group' | 'refund' | 'net' | 'bucket' | 'part'
+  kind: 'whole' | 'group' | 'refund' | 'net' | 'outflow' | 'bucket' | 'part'
   count?: number
   partial?: boolean
-  series?: ReportSide
+  // What a part of one period is part of, by name.
+  series?: string
   direction?: ReportDirection
   groupKey?: string
   // Merged parent category union and its components' parent link.
@@ -296,6 +298,13 @@ export type CashFlowSankey = {
 export const reportPartial = (report: ReportSummary): boolean =>
   !report.complete || (report.missing?.length ?? 0) > 0
 
+// outflowSelections open the loan payment rows behind each other outflow.
+export const outflowSelections = (summary: ReportSummary): CashFlowSelection[] =>
+  (summary.other_outflows ?? []).map((item) => ({
+    key: `outflow:${item.key}`, name: item.name, amount: item.amount, kind: 'outflow',
+    partial: !item.complete, direction: 'principal', groupKey: item.key,
+  }))
+
 // sankeySide places one side list in the flow: amounts that run with the
 // side on its own side, reversed ones (refunds, income taken back) on the
 // other. An expanded parent keeps its place and carries its subcategories;
@@ -336,10 +345,11 @@ function sankeySide(rows: CashFlowGroupRow[], side: ReportSide): { own: SankeyNo
 }
 
 // cashFlowSankey turns the summary groups into the two sides of the flow:
-// income and refunds on the left, spending and income categories that lost more
-// than they brought in on the right, plus Net left when
-// there is a surplus or Shortfall when spending was higher. A shortfall is
-// never added to income. Both sides always carry the same total.
+// income and refunds on the left, spending and income taken back on the
+// right. Each other outflow is a branch of its own on the right, because it
+// is money out that is not spending. What is then left is Net left, or Shortfall
+// on the left when more went out than came in; a shortfall is never added to
+// income. Both sides always carry the same total.
 export function cashFlowSankey(
   summary: ReportSummary,
   options: ReportOptions | null,
@@ -350,31 +360,29 @@ export function cashFlowSankey(
   const spending = sankeySide(cashFlowSideGroups(summary, 'spending', options, catalog, expanded), 'spending')
   const left = [...income.own, ...spending.reversed]
   const right = [...spending.own, ...income.reversed]
-  const partial = reportPartial(summary)
 
-  const net = num(summary.net)
-  if (net > 0) {
-    right.push({
-      key: 'net-left',
-      name: 'Net left',
-      amount: summary.net,
-      value: net,
-      color: 'var(--color-gain)',
-      selection: {
-        key: 'net-left', name: 'Net left', amount: summary.net, showPlus: true,
-        kind: 'net', count: summary.count, partial, direction: 'net',
-      },
+  // A lender adding interest or fees to what is owed makes an outflow
+  // negative: spending that took no cash, so it comes in on the left.
+  for (const selection of outflowSelections(summary)) {
+    const paid = num(selection.amount)
+    if (paid === 0) continue
+    const side = paid > 0 ? right : left
+    side.push({
+      key: selection.key, name: paid > 0 ? selection.name : 'Added to loans', amount: absDecimal(selection.amount),
+      value: Math.abs(paid), color: outflowColor(selection.groupKey!), selection,
     })
-  } else if (net < 0) {
-    left.push({
-      key: 'shortfall',
-      name: 'Shortfall',
-      amount: absDecimal(summary.net),
-      value: -net,
-      color: 'var(--color-loss)',
+  }
+  const net = num(summary.net)
+  if (net !== 0) {
+    const [key, name, color] = net > 0
+      ? ['net-left', 'Net left', 'var(--color-gain)']
+      : ['shortfall', 'Shortfall', 'var(--color-loss)']
+    const side = net > 0 ? right : left
+    side.push({
+      key, name, color, amount: absDecimal(summary.net), value: Math.abs(net),
       selection: {
-        key: 'shortfall', name: 'Shortfall', amount: summary.net, showPlus: true,
-        kind: 'net', count: summary.count, partial, direction: 'net',
+        key, name, amount: summary.net, showPlus: true, kind: 'net', count: summary.count,
+        partial: reportPartial(summary), direction: 'net',
       },
     })
   }
@@ -384,7 +392,7 @@ export function cashFlowSankey(
 
 export type TrendPartView = {
   key: string
-  series: ReportSide
+  income: boolean
   name: string
   color: string
   // The signed amount of this part, as stored in the summary.
@@ -412,6 +420,8 @@ export type TrendBucketView = {
 
 export type CashFlowTrend = {
   dense: boolean
+  // What the bars beside or below income are made of, by name.
+  out: string[]
   buckets: TrendBucketView[]
   partial: boolean
 }
@@ -442,29 +452,34 @@ export const trendLabel = (from: string, to: string, every: ReportSummary['every
 // cashFlowTrend builds one bar per returned trend bucket. Up to 16 buckets
 // income and spending stand side by side; more buckets stack income above
 // zero and spending below it so every bucket stays visible on a phone.
+// Other outflows continue the spending bar as parts of their own.
 export function cashFlowTrend(summary: ReportSummary): CashFlowTrend {
   const raw = summary.trend ?? []
   const dense = raw.length > 16
   const buckets = raw.map((bucket): TrendBucketView => {
     const label = trendLabel(bucket.from, bucket.to, summary.every)
     const tick = trendTick(bucket.from, summary.every, summary.from, summary.to)
-    const partial = !bucket.income_complete || !bucket.spending_complete
-    const hasData = num(bucket.income) !== 0 || num(bucket.spending) !== 0
+    const outflows = (bucket.other_outflows ?? []).filter((item) => num(item.amount) !== 0)
+    const partial = !bucket.income_complete || !bucket.spending_complete || outflows.some((item) => !item.complete)
+    const hasData = num(bucket.income) !== 0 || num(bucket.spending) !== 0 || outflows.length > 0
     const parts: TrendPartView[] = []
     let plus = 0
     let minus = 0
-    const addPart = (series: ReportSide, amount: string, complete: boolean, color: string, name: string) => {
+    const addPart = (direction: 'income' | 'spending' | 'principal', amount: string, complete: boolean, color: string, name: string, groupKey?: string) => {
+      const income = direction === 'income'
       const rawValue = num(amount)
-      const plot = dense && series === 'spending' ? -rawValue : rawValue
-      const offset = dense ? (plot >= 0 ? plus : minus) : 0
-      if (dense) {
+      const plot = dense && !income ? -rawValue : rawValue
+      // Only what runs the same way stacks.
+      const stacks = dense || !income
+      const offset = !stacks ? 0 : plot >= 0 ? plus : minus
+      if (stacks) {
         if (plot >= 0) plus += plot
         else minus += plot
       }
-      const key = `part:${series}:${bucket.from}`
+      const key = `part:${groupKey ?? direction}:${bucket.from}`
       parts.push({
         key,
-        series,
+        income,
         name,
         color,
         amount,
@@ -472,13 +487,14 @@ export function cashFlowTrend(summary: ReportSummary): CashFlowTrend {
         offset,
         partial: !complete,
         selection: {
-          key, name: `${name} · ${label}`, amount, kind: 'part', partial: !complete, series,
-          direction: series, from: bucket.from, to: bucket.to,
+          key, name: `${name} · ${label}`, amount, kind: 'part', partial: !complete, series: name,
+          direction, groupKey, from: bucket.from, to: bucket.to,
         },
       })
     }
     addPart('income', bucket.income, bucket.income_complete, 'var(--color-income)', 'Income')
     addPart('spending', bucket.spending, bucket.spending_complete, 'var(--color-chart)', 'Spending')
+    for (const item of outflows) addPart('principal', item.amount, item.complete, outflowColor(item.key), item.name, item.key)
     return {
       key: bucket.from,
       from: bucket.from,
@@ -495,7 +511,10 @@ export function cashFlowTrend(summary: ReportSummary): CashFlowTrend {
       parts,
     }
   })
-  return { dense, buckets, partial: reportPartial(summary) }
+  return {
+    dense, buckets, partial: reportPartial(summary),
+    out: ['Spending', ...sumOutflows(raw).filter((item) => buckets.some((bucket) => bucket.parts.some((part) => part.name === item.name))).map((item) => item.name.toLowerCase())],
+  }
 }
 
 export type CashFlowStats = {
@@ -509,11 +528,12 @@ export type CashFlowStats = {
 }
 
 // savingsRate is only for a complete, unfiltered Personal book with positive
-// income. A shortfall is a negative rate, not extra income.
+// income. Overspending is a negative rate, not extra income. Other outflows
+// count as saved: they pay for something owned or lower what is owed.
 export function savingsRate(report: ReportSummary, personal: boolean, hasFilters: boolean): string | null {
   if (!personal || hasFilters || !report.complete || report.missing?.length) return null
   if (num(report.income) <= 0) return null
-  return percentText(num(report.net) / num(report.income), 1)
+  return percentText(num(subDecimal(report.income, report.spending)) / num(report.income), 1)
 }
 
 export function cashFlowStats(report: ReportSummary, personal: boolean, hasFilters: boolean): CashFlowStats {

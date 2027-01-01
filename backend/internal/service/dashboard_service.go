@@ -97,15 +97,17 @@ type SpendByCategoryItem struct {
 	Amount     string `json:"amount"`
 }
 
-// CashFlowStep is the income and spending of the days [From, To), both
-// YYYY-MM-DD.
+// CashFlowStep is the money in and out of the days [From, To), both
+// YYYY-MM-DD. OtherOutflows is cash paid out that is not spending; Net
+// subtracts it too.
 type CashFlowStep struct {
-	Complete bool   `json:"complete"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Inflow   string `json:"inflow"`
-	Outflow  string `json:"outflow"`
-	Net      string `json:"net"`
+	Complete      bool           `json:"complete"`
+	From          string         `json:"from"`
+	To            string         `json:"to"`
+	Inflow        string         `json:"inflow"`
+	Outflow       string         `json:"outflow"`
+	OtherOutflows []OtherOutflow `json:"other_outflows"`
+	Net           string         `json:"net"`
 }
 
 // NetWorthPoint is the valuation at the end of a day. Only the latest one also
@@ -215,7 +217,7 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 			Amount:     row.Amount.String(),
 		})
 	}
-	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, nil)
+	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, repository.LoanFilter{})
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +363,7 @@ func (s *DashboardService) PrincipalPaid(ctx context.Context, book repository.Bo
 		f, t, _ := resolvePeriod(PeriodCurrentMonth, s.now())
 		from, to = f, t
 	}
-	res, err := s.repo.PrincipalPaid(ctx, book, utcDay(from), utcDay(to), nil)
+	res, err := s.repo.PrincipalPaid(ctx, book, utcDay(from), utcDay(to), repository.LoanFilter{})
 	if err != nil {
 		return nil, err
 	}
@@ -384,8 +386,17 @@ func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, s
 	if err != nil {
 		return nil, err
 	}
+	loans, err := s.repo.PrincipalPaidDays(ctx, book, steps[0].from, steps[len(steps)-1].to, repository.LoanFilter{})
+	if err != nil {
+		return nil, err
+	}
 	out := make([]CashFlowStep, 0, len(steps))
 	for _, step := range steps {
+		var other outflowAcc
+		for len(loans) > 0 && loans[0].Day.Before(step.to) {
+			other.add(loans[0])
+			loans = loans[1:]
+		}
 		complete, inflow, outflow := true, decimal.Zero, decimal.Zero
 		for len(days) > 0 && days[0].Day.Before(step.to) {
 			complete = complete && days[0].Complete
@@ -393,12 +404,13 @@ func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, s
 			days = days[1:]
 		}
 		out = append(out, CashFlowStep{
-			Complete: complete,
-			From:     step.from.Format(time.DateOnly),
-			To:       step.to.Format(time.DateOnly),
-			Inflow:   inflow.String(),
-			Outflow:  outflow.String(),
-			Net:      inflow.Sub(outflow).String(),
+			Complete:      complete && !other.partial,
+			OtherOutflows: other.list(),
+			From:          step.from.Format(time.DateOnly),
+			To:            step.to.Format(time.DateOnly),
+			Inflow:        inflow.String(),
+			Outflow:       outflow.String(),
+			Net:           inflow.Sub(outflow).Sub(other.total).String(),
 		})
 	}
 	return out, nil

@@ -46,7 +46,7 @@ func TestOtherReportsUseShortNames(t *testing.T) {
 		}
 	}
 	forget()
-	paid, _, _, err := dash.PrincipalPaidTransactions(ctx, book, from, to, nil, 10, 0)
+	paid, _, _, err := dash.PrincipalPaidTransactions(ctx, book, from, to, repository.LoanFilter{}, 10, 0)
 	if err != nil || len(paid) != 1 || paid[0].Merchant != want {
 		t.Errorf("principal = %+v, %v", paid, err)
 	}

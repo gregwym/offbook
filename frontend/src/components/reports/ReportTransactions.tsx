@@ -22,6 +22,7 @@ import {
 } from '../../api/transactions'
 import { useReportTransactions } from '../../hooks/useReportTransactions'
 import { followedText } from '../../hooks/useTransactionActions'
+import { subDecimal } from '../../lib/decimal'
 import { errMsg } from '../../lib/errors'
 import { rangeLabel } from '../../lib/month'
 import { num } from '../../lib/money'
@@ -177,6 +178,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const listed = details && (!household || total > 0) ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''
   const sub = `${household ? 'Household' : 'Personal'} · ${range}${listed}`
   const reportsOnly = details?.reports_only_amount
+  const outflows = details?.other_outflows ?? []
   const showReportsOnly = reportsOnly != null && num(reportsOnly) !== 0
 
   const changed = () => {
@@ -224,7 +226,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
             <LoadFailed what="these transactions" retry={retry} />
           ) : loading ? (
             <div className="empty" role="status">Loading…</div>
-          ) : rows.length === 0 && !showReportsOnly ? (
+          ) : rows.length === 0 && !showReportsOnly && outflows.length === 0 ? (
             <div className="empty">
               No matching transactions. Try another date range or clear your filters.
             </div>
@@ -296,6 +298,12 @@ export function ReportTransactions({ scope, report, query, version, name, amount
               />
             </div>
           )}
+          {outflows.map((item) => (
+            <div key={item.key} className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-t border-line py-3 text-sm">
+              <span className="min-w-0 flex-1 font-medium text-body">{item.name}</span>
+              <AmountDisplay amount={subDecimal('0', item.amount)} currency={currency} showPlus className="shrink-0 font-semibold text-ink" />
+            </div>
+          ))}
         </div>
         <div className="sheet-foot">
           <div className="flex w-full flex-wrap items-center justify-between gap-3">

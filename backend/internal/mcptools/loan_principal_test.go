@@ -53,4 +53,5 @@ func TestReportsSummary_PrincipalPaidAndLoanCategories(t *testing.T) {
 	out := w.connect(u).read("reports.summary", obj{"period": "current_month"})
 	contains(t, out, `"spending":"2600"`, `"principal_paid":"750"`, `"Mortgage Interest"`, `"Escrow"`)
 	lacks(t, out, `"Rent/Mortgage"`)
+	contains(t, w.connect(u).read("reports.cash_flow", obj{"months": 1}), `"outflow":"2600","other_outflows":[{"key":"fixed_assets","name":"Fixed assets","amount":"750","complete":true}],"net":"-3350"`)
 }

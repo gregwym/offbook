@@ -40,6 +40,7 @@ type CreateAccountInput struct {
 	LastFour        *string
 	IsActive        *bool
 	TaxTreatment    *string
+	Unsecured       *bool
 }
 
 // UpdateAccountInput is a sparse patch. Pointer fields distinguish "not provided"
@@ -54,6 +55,7 @@ type UpdateAccountInput struct {
 	LastFour        *string
 	IsActive        *bool
 	TaxTreatment    *string
+	Unsecured       *bool
 }
 
 // AccountService owns business rules for accounts.
@@ -139,6 +141,9 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 		} else {
 			a.TaxTreatment = &t
 		}
+	}
+	if a.Unsecured = model.UnsecuredLoan(a.AccountType, a.Name, a.InstitutionSlug); in.Unsecured != nil {
+		a.Unsecured = *in.Unsecured
 	}
 	if err := validate(a); err != nil {
 		return nil, err
@@ -310,6 +315,10 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 		} else {
 			a.TaxTreatment = &t
 		}
+	}
+
+	if in.Unsecured != nil {
+		a.Unsecured = *in.Unsecured
 	}
 
 	if err := validate(a); err != nil {

@@ -1,4 +1,4 @@
-import type { FlowTotals as Totals } from '../../lib/cashFlow'
+import { outflowColor, type FlowTotals as Totals } from '../../lib/cashFlow'
 import { subDecimal } from '../../lib/decimal'
 import { AmountDisplay } from '../AmountDisplay'
 
@@ -23,6 +23,16 @@ export function FlowTotals({ totals, label, reading = false, currency, before }:
       <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[0.8125rem]">
         <Part label="Income" color="var(--color-income)" amount={totals.inflow} before={than?.flow.inflow} currency={currency} />
         <Part label="Spending" color="var(--color-chart)" amount={totals.outflow} before={than?.flow.outflow} currency={currency} />
+        {totals.other_outflows?.map((item) => (
+          <Part
+            key={item.key}
+            label={item.name}
+            color={outflowColor(item.key)}
+            amount={item.amount}
+            before={than && (than.flow.other_outflows?.find((old) => old.key === item.key)?.amount ?? '0')}
+            currency={currency}
+          />
+        ))}
       </div>
       {than && <p className="mt-1 text-xs text-sub">Change from {than.label}</p>}
       {!totals.complete && <p className="mt-2 text-xs text-warn">Partial totals. Transactions without an exchange rate on their date are excluded.</p>}

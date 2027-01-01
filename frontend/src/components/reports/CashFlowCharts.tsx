@@ -23,7 +23,7 @@ function sankeyColumns(narrow: boolean, leftOpen: boolean, rightOpen: boolean) {
 }
 
 // CashFlowSankeyChart draws income and refunds flowing into the middle and
-// spending, Net left or Shortfall flowing out. Every node has a button
+// spending, other outflows and Net left flowing out. Every node has a button
 // label for touch and keyboard; the SVG paths are the same choice for a
 // mouse. An expanded parent stays where it is and its subcategories branch
 // off behind it.
@@ -129,8 +129,7 @@ export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency }:
         // refunds and net-refund parents are spending even when drawn left.
         const label = `${node.name} ${moneyText(node.amount, currency)}, ${node.selection.direction ?? 'net'}`
         const edge = BAR + space
-        // An open parent's label lies over its own branches and leaves the rest
-        // of their way to the tips clear.
+        // An open parent's label lies over its own branches and leaves the rest of their way to the tips clear.
         const open = node.children != null
         const room = open
           ? `min(${Math.abs((isRight ? columns.R : columns.L) - x) * 0.95}%, ${narrow ? 5 : 9}rem)`
@@ -174,7 +173,8 @@ export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency }:
 const PLOT_HEIGHT = 228
 
 // CashFlowTrendChart draws income up and spending either beside it (few
-// buckets) or below the zero line (many buckets). Each bar and each date is a
+// buckets) or below the zero line (many buckets), with the other outflows
+// stacked on the spending bar. Each bar and each date is a
 // button, so small bars remain selectable from the date list as well.
 export function CashFlowTrendChart({ trend, every, selectedKey, onSelect, currency }: {
   trend: CashFlowTrend
@@ -184,7 +184,7 @@ export function CashFlowTrendChart({ trend, every, selectedKey, onSelect, curren
   currency: string
 }) {
   const wide = useMinWidth(736)
-  const { buckets, dense, partial } = trend
+  const { buckets, dense, partial, out } = trend
   const intervalName = every === 'total' ? 'Whole range' : INTERVALS[every].name
   if (buckets.length === 0) return <p className="note note-info mt-3">No trend steps in these dates.</p>
   let high = 0
@@ -201,7 +201,7 @@ export function CashFlowTrendChart({ trend, every, selectedKey, onSelect, curren
   const k = PLOT_HEIGHT / (top - bottom || 1)
   const labelFor = (tick: number) => dense ? scale.label(Math.abs(tick)) : scale.label(tick)
   const spacing = Math.max(1, Math.ceil(buckets.length / (wide ? 11 : 5)))
-  const caption = `${intervalName} · ${dense ? 'Income ↑ / Spending ↓' : 'Select a bar or date'}${partial ? ' · * partial' : ''}`
+  const caption = `${intervalName} · ${dense ? `Income ↑ / ${out.join(', ')} ↓` : 'Select a bar or date'}${partial ? ' · * partial' : ''}`
 
   return (
     <div className="mt-4">
@@ -245,11 +245,11 @@ export function CashFlowTrendChart({ trend, every, selectedKey, onSelect, curren
                           <PartButton key={part.key} part={part} bucketLabel={bucket.label} top={top} k={k} selectedKey={selectedKey} currency={currency} onSelect={onSelect} />
                         ))}
                       </div>
-                    ) : bucket.parts.map((part) => (
-                      <div key={part.key} className="relative h-full min-w-0 max-w-8 flex-1">
-                        {part.plot === 0 ? null : (
-                          <PartButton part={part} bucketLabel={bucket.label} top={top} k={k} selectedKey={selectedKey} currency={currency} onSelect={onSelect} />
-                        )}
+                    ) : [true, false].map((income) => (
+                      <div key={String(income)} className="relative h-full min-w-0 max-w-8 flex-1">
+                        {bucket.parts.filter((part) => part.plot !== 0 && part.income === income).map((part) => (
+                          <PartButton key={part.key} part={part} bucketLabel={bucket.label} top={top} k={k} selectedKey={selectedKey} currency={currency} onSelect={onSelect} />
+                        ))}
                       </div>
                     ))}
                   </div>

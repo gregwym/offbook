@@ -21,7 +21,14 @@ type PrincipalPaid struct {
 	Complete bool
 }
 
-func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to time.Time, accountIDs []int64) *gorm.DB {
+// LoanFilter narrows principal paid to some accounts, and to the loans that
+// have no fixed asset behind them or to those that have one.
+type LoanFilter struct {
+	AccountIDs []int64
+	Unsecured  *bool
+}
+
+func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to time.Time, loans LoanFilter) *gorm.DB {
 	condition, value := accounts.where("tx.user_id", "tx.account_id")
 	lines := db.Table("transactions AS tx").
 		Joins("JOIN accounts a ON a.id = tx.account_id").
@@ -31,11 +38,14 @@ func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to ti
 		Where("tx.kind = ? AND tx.deleted_at IS NULL AND tx.hidden_at IS NULL AND tx.loan_payment_id IS NOT NULL", model.KindFlow).
 		Where("tx.transaction_date >= ? AND tx.transaction_date < ?", from, to).
 		Where(condition, value)
-	if len(accountIDs) > 0 {
-		lines = lines.Where("tx.account_id IN ?", accountIDs)
+	if len(loans.AccountIDs) > 0 {
+		lines = lines.Where("tx.account_id IN ?", loans.AccountIDs)
+	}
+	if loans.Unsecured != nil {
+		lines = lines.Where("a.unsecured = ?", *loans.Unsecured)
 	}
 	return lines.Select(`tx.id, tx.user_id, tx.account_id, tx.category_id, tx.transaction_date, tx.amount,
-		tx.loan_payment_part,
+		tx.loan_payment_part, a.unsecured,
 		` + reportPayee("tx") + ` AS merchant,
 		tx.tags, tx.amount * ` + reportRateSQL + ` AS reported_amount`)
 }
@@ -43,14 +53,14 @@ func principalPaidLines(db *gorm.DB, book Book, accounts AccountSet, from, to ti
 // PrincipalPaid totals the net of loan payment rows in [from, to). It reads
 // every row of a payment group, including a receipt filed under Transfer, so
 // the net is always the principal the group paid down.
-func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from, to time.Time, accountIDs []int64) (PrincipalPaid, error) {
+func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from, to time.Time, loans LoanFilter) (PrincipalPaid, error) {
 	db := r.db.WithContext(ctx)
 	var row struct {
 		Count    int64
 		Amount   decimal.Decimal
 		Complete bool
 	}
-	err := db.Table("(?) AS t", principalPaidLines(db, book, book.Balances, from, to, accountIDs)).
+	err := db.Table("(?) AS t", principalPaidLines(db, book, book.Balances, from, to, loans)).
 		Select(`COUNT(*) AS count, COALESCE(SUM(t.reported_amount), 0) AS amount,
 			COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`).
 		Scan(&row).Error
@@ -60,16 +70,38 @@ func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from
 	return PrincipalPaid{Present: row.Count > 0, Amount: row.Amount, Complete: row.Complete}, nil
 }
 
+// PrincipalPaidDay is the principal paid on one day on the loans of one kind.
+type PrincipalPaidDay struct {
+	Day       time.Time
+	Unsecured bool
+	Amount    decimal.Decimal
+	Complete  bool
+}
+
+// PrincipalPaidDays gives PrincipalPaid by day and kind of loan, so one query
+// serves a range total and its trend. Days without a loan payment row are left
+// out.
+func (r *DashboardRepository) PrincipalPaidDays(ctx context.Context, book Book, from, to time.Time, loans LoanFilter) ([]PrincipalPaidDay, error) {
+	db := r.db.WithContext(ctx)
+	var days []PrincipalPaidDay
+	err := db.Table("(?) AS t", principalPaidLines(db, book, book.Balances, from, to, loans)).
+		Select(`t.transaction_date AS day, t.unsecured, COALESCE(SUM(t.reported_amount), 0) AS amount,
+			BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0) AS complete`).
+		Group("t.transaction_date, t.unsecured").Order("t.transaction_date, t.unsecured").
+		Scan(&days).Error
+	return days, err
+}
+
 // PrincipalPaidTransactions returns one page of the loan payment rows whose
 // net PrincipalPaid totals, newest first, with the count and net of every
 // page of the same selection. Unpriced rows are left out so the amounts add
 // up to the converted total.
-func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, book Book, from, to time.Time, accountIDs []int64, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
+func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, book Book, from, to time.Time, loans LoanFilter, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
 	db := r.db.WithContext(ctx)
 	if err := storeNames(ctx, r.db, book.Listed); err != nil {
 		return nil, 0, decimal.Zero, err
 	}
-	base := db.Table("(?) AS t", principalPaidLines(db, book, book.Listed, from, to, accountIDs)).
+	base := db.Table("(?) AS t", principalPaidLines(db, book, book.Listed, from, to, loans)).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
 		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
 		Where("t.reported_amount IS NOT NULL OR t.amount = 0")

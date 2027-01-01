@@ -65,7 +65,7 @@ var tables = []Table{
 			_, err := s.accounts.Create(s.ctx, s.userID, service.CreateAccountInput{
 				Name: f.Name.Or(""), InstitutionSlug: f.Institution.Or(""), AccountType: f.Type.Or(""), Currency: f.Currency.Or(""),
 				LastFour: f.LastFour.Value, IsActive: f.Active.Value, OpeningBalance: f.Opening.Or(Amount{}).Decimal,
-				TaxTreatment: f.TaxTreatment.Value,
+				TaxTreatment: f.TaxTreatment.Value, Unsecured: f.Unsecured.Value,
 			})
 			return err
 		},
@@ -75,7 +75,7 @@ var tables = []Table{
 			}
 			_, err := s.accounts.Update(s.ctx, s.userID, id, service.UpdateAccountInput{
 				Name: f.Name.Value, InstitutionSlug: f.Institution.Value, AccountType: f.Type.Value, Currency: f.Currency.Value,
-				LastFour: f.LastFour.Value, IsActive: f.Active.Value, TaxTreatment: f.TaxTreatment.Value,
+				LastFour: f.LastFour.Value, IsActive: f.Active.Value, TaxTreatment: f.TaxTreatment.Value, Unsecured: f.Unsecured.Value,
 			})
 			return err
 		},
@@ -415,6 +415,7 @@ type accountFields struct {
 	LastFour     Field[string] `json:"last_four" use:"create update null"`
 	Active       Field[bool]   `json:"is_active" about:"false hides the account from every view and total while its bank keeps syncing; true shows it again."`
 	TaxTreatment Field[string] `json:"tax_treatment" use:"create update null" about:"How after-tax net worth treats this investment account: taxable (default when null), taxed_on_withdrawal (401(k), traditional IRA) or tax_free (Roth, HSA)."`
+	Unsecured    Field[bool]   `json:"unsecured" use:"create update" about:"Loans only. true when no fixed asset such as a home or car is behind the loan, as with a student loan: principal paid is then debt repaid instead of money into fixed assets."`
 	Opening      Field[Amount] `json:"opening_balance" use:"create" about:"What the account holds today. Debts are negative."`
 }
 

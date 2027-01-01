@@ -491,6 +491,7 @@ func (b *accountBinder) create(row DiscoveredAccount, link accountLink) (*accoun
 		UserID: b.item.UserID, Name: row.Name, InstitutionSlug: b.institution,
 		AccountType: link.AccountType, PrimaryQuoteAssetID: quote.ID, LastFour: row.Mask, IsActive: true,
 		TaxTreatment: TaxTreatmentForAccount(row.Type, row.Subtype),
+		Unsecured:    model.UnsecuredLoan(link.AccountType, row.Name, b.institution, row.Subtype),
 		PlaidItemID:  &b.item.PlaidItemID, PlaidAccountID: &row.PlaidAccountID, PlaidPersistentID: strPtr(row.PersistentID),
 	}
 	if err := repository.NewAccountRepository(b.tx).Create(b.ctx, &account); err != nil {

@@ -8,6 +8,11 @@ it('leaves out the steps before the first income or spending and adds up the res
   const shown = flowPeriods(steps, 'month', '2026-11-20')
   expect(shown.map((p) => [p.label, p.tick])).toEqual([['November 2026', 'Nov ’26'], ['Dec 1 – Dec 24, 2026', 'Dec ’26']])
   expect(totalFlow(shown)).toMatchObject({ net: '5.05', outflow: '5.05', complete: false })
+  expect(totalFlow(shown).other_outflows).toEqual([])
+  const fixed = (amount: string) => ({ key: 'fixed_assets', name: 'Fixed assets', amount, complete: true })
+  const debt = { key: 'debt', name: 'Debt repayment', amount: '9', complete: false }
+  expect(totalFlow([{ ...shown[0], other_outflows: [debt] }, { ...shown[0], other_outflows: [fixed('2.50'), debt] }, { ...shown[0], other_outflows: [fixed('1')] }]).other_outflows)
+    .toEqual([fixed('3.5'), { ...debt, amount: '18' }])
   expect(flowPeriods(steps, 'month', null)).toEqual([])
 })
 
