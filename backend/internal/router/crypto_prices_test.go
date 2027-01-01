@@ -123,7 +123,11 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	session = request("POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, user.Email, password)).Result().Cookies()[0]
 	trend := func() []service.NetWorthPoint {
 		var res struct{ Data []service.NetWorthPoint }
-		check(json.Unmarshal(request("GET", "/dashboard/net-worth?"+testutil.LastMonths(35), "").Body.Bytes(), &res))
+		// End the range at the fixture's own day, not the wall clock's month: the
+		// trend covers the 24 months before it plus the current one, always 25 points.
+		next := month.AddDate(0, 1, 0)
+		from, to := start.Format(time.DateOnly), next.Format(time.DateOnly)
+		check(json.Unmarshal(request("GET", fmt.Sprintf("/dashboard/net-worth?from=%s&to=%s&interval=month", from, to), "").Body.Bytes(), &res))
 		if len(res.Data) != 25 {
 			t.Fatalf("points: %d", len(res.Data))
 		}

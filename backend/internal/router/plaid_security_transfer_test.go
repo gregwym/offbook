@@ -357,8 +357,34 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		t.Fatal("activity choice lost on replay")
 	}
 	// The match values the past too: units, income and closes follow the coin.
+	// Cash moved by the Plaid trades has no balance report, so net worth marks
+	// months from day(22) on as unconfirmed; check the months before it.
+	netWorthPastComplete := func() bool {
+		var out struct {
+			Data []struct {
+				Date     string
+				Complete bool
+			}
+		}
+		check(json.Unmarshal(request("GET", "/dashboard/net-worth?"+testutil.LastMonths(3), "", 200).Body.Bytes(), &out))
+		checked := false
+		for _, m := range out.Data {
+			if m.Date >= day(22) {
+				continue
+			}
+			if !m.Complete {
+				return false
+			}
+			checked = true
+		}
+		return checked
+	}
 	for _, path := range pastReports {
-		if !complete(path) {
+		ok := complete(path)
+		if strings.HasPrefix(path, "/dashboard/net-worth") {
+			ok = netWorthPastComplete()
+		}
+		if !ok {
 			t.Fatalf("%s ignores the match: %s", path, request("GET", path, "", 200).Body)
 		}
 	}

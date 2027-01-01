@@ -230,7 +230,8 @@ func decimalEqual(t *testing.T, got, want string) {
 
 func TestCardCreditImport(t *testing.T) {
 	month := time.Now().UTC().Format("2006-01")
-	dayA, dayB := month+"-05", month+"-06"
+	// Cap the days at today so the rows never sit after today on the first days of a month.
+	dayA, dayB := fmt.Sprintf("%s-%02d", month, min(5, time.Now().UTC().Day())), fmt.Sprintf("%s-%02d", month, min(6, time.Now().UTC().Day()))
 
 	t.Run("original", func(t *testing.T) {
 		h := newCardCreditHarness(t)

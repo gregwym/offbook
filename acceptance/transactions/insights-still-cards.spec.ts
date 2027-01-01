@@ -98,11 +98,14 @@ test('cards already shown keep their top edges while fixed charges and summary a
 test('with nothing to say the cards do not move when the delayed parts arrive', async ({ page }, testInfo) => {
   if (testInfo.project.name.startsWith('mobile')) await page.setViewportSize({ width: 390, height: 844 })
   const { user, cookie, account, groceries } = await newUserAccount(`still-cards-quiet-${testInfo.project.name}`)
-  // One ordinary purchase with no earlier spending, no budget and no regular
-  // charge: What stands out has nothing to add.
+  // One ordinary purchase before today with no earlier spending, no budget
+  // and no regular charge: What stands out has nothing to add. Dating it
+  // before today keeps a reading before today's on the first of a month, when
+  // day 1 of this month is today.
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
   await call(cookie, 'POST', '/transactions', {
     account_id: account, amount: '-24.00', description: 'Quiet month',
-    transaction_date: monthDay(0, 1), source: 'csv', category_id: groceries.id,
+    transaction_date: yesterday, source: 'csv', category_id: groceries.id,
   })
 
   await signIn(page, user.email, user.password)

@@ -19,8 +19,9 @@ test.describe('custom categories', () => {
       name: 'Cat Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const now = new Date()
+    // Stay within the current month and not after today, so the journey holds on the first days of a month.
     const day = (n: number) =>
-      `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`
+      `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(n, now.getUTCDate())).padStart(2, '0')}`
     for (const [i, [d, amt]] of [['Catcafe Latte', '-4.50'], ['Catcafe Beans', '-18.00']].entries()) {
       await call(cookie, 'POST', '/transactions', {
         account_id: acct, amount: amt, description: d, transaction_date: day(i + 1), source: 'csv',
