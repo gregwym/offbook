@@ -2,7 +2,6 @@ package household_test
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -76,8 +75,8 @@ func TestHouseholdCurrency(t *testing.T) {
 	}
 }
 
-// A missing price is named only when some member shows the holding.
-func TestMissingPriceStaysPrivate(t *testing.T) {
+// Every missing price of a shared account is named, whatever its level.
+func TestMissingPriceIsNamed(t *testing.T) {
 	a := newApp(t)
 	db := a.db
 	owner, reader := seedUser(t, db, "price-owner"), seedUser(t, db, "price-reader")
@@ -91,33 +90,27 @@ func TestMissingPriceStaysPrivate(t *testing.T) {
 	hold(t, db, broker, currency, "2")
 	a.share(t, broker, model.VisibilityReportsOnly)
 
-	check := func(total string, complete bool, notices ...service.UnpricedAsset) {
+	check := func(total string, missing ...string) {
 		t.Helper()
 		var got service.DashboardSummary
-		body := a.get(t, reader, "/dashboard/summary?scope=household", &got)
-		if got.NetWorth != total || got.NetWorthComplete != complete || !slices.Equal(got.NetWorthUnpriced, notices) {
-			t.Errorf("want %s complete=%t notices=%v, got %+v", total, complete, notices, got)
+		a.get(t, reader, "/dashboard/summary?scope=household", &got)
+		var named []string
+		for _, u := range got.NetWorthUnpriced {
+			named = append(named, u.Symbol)
 		}
-		if strings.Contains(body, "TESTFX") || (len(notices) == 0 && strings.Contains(body, "SHAREDTEST")) {
-			t.Errorf("the summary names a holding of a balance-only account: %s", body)
+		if got.NetWorth != total || got.NetWorthComplete != (len(missing) == 0) || !slices.Equal(named, missing) {
+			t.Errorf("want %s without %v, got %+v", total, missing, got)
 		}
 	}
-	check("100", false)
-	// Another member shows the same stock in full.
-	full := seedAccount(t, db, reader, "shared")
-	hold(t, db, full, stock, "1")
-	a.share(t, full, model.VisibilityFullRead)
-	check("100", false, service.UnpricedAsset{AssetID: stock, Symbol: "SHAREDTEST", Kind: model.AssetKindEquity, Quote: "USD"})
-	a.share(t, full, model.VisibilityReportsOnly)
-	check("100", false)
+	check("100", "SHAREDTEST", "TESTFX")
 	insertPrice(t, db, stock, usd, "10", time.Now())
-	check("140", false)
+	check("130", "TESTFX")
 	insertPrice(t, db, currency, usd, "2", time.Now())
-	check("144", true)
+	check("134")
 }
 
 // A stock priced in the account's own currency only needs that currency's
-// exchange rate, which can be named: the account row already shows it.
+// exchange rate, which can be named.
 func TestMissingExchangeRateIsNamed(t *testing.T) {
 	a := newApp(t)
 	db := a.db
@@ -140,14 +133,12 @@ func TestMissingExchangeRateIsNamed(t *testing.T) {
 	check := func(total string, complete bool, notices ...service.UnpricedAsset) {
 		t.Helper()
 		var got service.DashboardSummary
-		if body := a.get(t, reader, "/dashboard/summary?scope=household", &got); strings.Contains(body, "HIDDENJPY") {
-			t.Errorf("the summary names a hidden holding: %s", body)
-		}
+		a.get(t, reader, "/dashboard/summary?scope=household", &got)
 		if got.NetWorth != total || got.NetWorthComplete != complete || !slices.Equal(got.NetWorthUnpriced, notices) {
 			t.Errorf("want %s complete=%t notices=%v, got %+v", total, complete, notices, got)
 		}
 	}
-	check("100", false)
+	check("100", false, service.UnpricedAsset{AssetID: stock, Symbol: "HIDDENJPY", Kind: model.AssetKindEquity, Quote: "USD"})
 	insertPrice(t, db, stock, jpy, "200", now)
 	var accounts []service.AccountBalance
 	a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)

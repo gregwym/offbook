@@ -37,8 +37,8 @@ describe('Reports view in the address', () => {
       categories: ['category:1', 'category:none'],
       merchant: 'Nori House',
       tag: 'trip',
-    }, SCOPE_PERSONAL)
-    const view = readReportView(params, SCOPE_PERSONAL)
+    })
+    const view = readReportView(params)
     expect(view).toEqual({
       tab: 'spending',
       chart: 'rank',
@@ -58,7 +58,7 @@ describe('Reports view in the address', () => {
   })
 
   it('falls back to safe defaults for unknown values and keeps a trailing merchant space', () => {
-    const view = readReportView(new URLSearchParams('tab=nope&chart=donut&group_by=tag&interval=hour&merchant=Space+Shop+'), SCOPE_PERSONAL)
+    const view = readReportView(new URLSearchParams('tab=nope&chart=donut&group_by=tag&interval=hour&merchant=Space+Shop+'))
     expect(view).toEqual({
       tab: 'cash-flow',
       chart: 'sankey',
@@ -68,50 +68,49 @@ describe('Reports view in the address', () => {
       interval: 'auto',
       filters: { accounts: [], categories: [], merchant: 'Space Shop ', tag: '' },
     })
-    expect(readReportView(new URLSearchParams('chart=trend'), SCOPE_PERSONAL).chart).toBe('trend')
-    expect(readReportView(new URLSearchParams('chart=trend'), SCOPE_HOUSEHOLD).chart).toBe('trend')
-    expect(readReportView(new URLSearchParams('tab=spending&chart=rank'), SCOPE_PERSONAL).chart).toBe('rank')
+    expect(readReportView(new URLSearchParams('chart=trend')).chart).toBe('trend')
+    expect(readReportView(new URLSearchParams('chart=trend')).chart).toBe('trend')
+    expect(readReportView(new URLSearchParams('tab=spending&chart=rank')).chart).toBe('rank')
     // An older chart address stays with the tab it belonged to when switching.
     const legacy = writeReportTab(new URLSearchParams('chart=trend'), 'spending')
     expect(legacy.get('chart')).toBeNull()
     expect(legacy.get('cashflow_chart')).toBe('trend')
     expect(legacy.get('tab')).toBe('spending')
-    expect(readReportView(legacy, SCOPE_PERSONAL).chart).toBe('donut')
+    expect(readReportView(legacy).chart).toBe('donut')
   })
 
   it('remembers Spending, Income and Cash Flow charts independently', () => {
     let params = writeReportChart(new URLSearchParams(''), 'trend', 'cash-flow')
     expect(params.get('cashflow_chart')).toBe('trend')
     params = writeReportTab(params, 'spending')
-    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('donut')
+    expect(readReportView(params).chart).toBe('donut')
     params = writeReportChart(params, 'rank', 'spending')
     params = writeReportChart(params, 'treemap', 'income')
     params = writeReportTab(params, 'income')
-    expect(readReportView(params, SCOPE_PERSONAL).charts).toEqual({
+    expect(readReportView(params).charts).toEqual({
       'cash-flow': 'trend', spending: 'rank', income: 'treemap',
     })
-    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('treemap')
+    expect(readReportView(params).chart).toBe('treemap')
     params = writeReportTab(params, 'spending')
-    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('rank')
+    expect(readReportView(params).chart).toBe('rank')
     params = writeReportTab(params, 'cash-flow')
-    expect(readReportView(params, SCOPE_PERSONAL).chart).toBe('trend')
+    expect(readReportView(params).chart).toBe('trend')
     expect(writeReportChart(params, 'sankey', 'cash-flow').get('cashflow_chart')).toBeNull()
     expect(writeReportChart(params, 'donut', 'spending').get('spending_chart')).toBeNull()
   })
 
-  it('household ignores personal grouping and filters and sends categories only', () => {
-    const params = new URLSearchParams('group_by=merchant&account_id=1&merchant=Nori+House&tag=trip&category_id=1&uncategorized=true')
-    const view = readReportView(params, SCOPE_HOUSEHOLD)
-    expect(view.groupBy).toBe('category')
-    expect(view.filters).toEqual({ accounts: [], categories: ['category:1', 'category:none'], merchant: '', tag: '' })
-    const query = buildReportQuery(periodOf({ key: 'month' }, '2026-12-27', null), view, SCOPE_HOUSEHOLD)
-    expect(summaryRequestParams(query)).toEqual({
+  it('keeps every grouping and filter in the request', () => {
+    const view = readReportView(new URLSearchParams('book=household&group_by=merchant&account_id=1&merchant=Nori+House&tag=trip&category_id=1&uncategorized=true'))
+    expect(summaryRequestParams(buildReportQuery(periodOf({ key: 'month' }, '2026-12-27', null), view))).toEqual({
       from: '2026-12-01',
       to: '2026-12-28',
       interval: 'day',
-      group_by: 'category',
+      group_by: 'merchant',
+      account_id: '1',
       category_id: '1',
       uncategorized: 'true',
+      merchant: 'Nori House',
+      tag: 'trip',
     })
   })
 
@@ -129,7 +128,7 @@ describe('Reports view in the address', () => {
 
   it('removes one filter or clears all while keeping the other view settings', () => {
     let params = new URLSearchParams('tab=income&period=3y&account_id=1&category_id=1&merchant=Nori+House&tag=trip&interval=quarter')
-    params = removeReportFilter(params, 'categories', SCOPE_PERSONAL)
+    params = removeReportFilter(params, 'categories')
     expect(params.get('category_id')).toBeNull()
     expect(params.get('account_id')).toBe('1')
     expect(params.get('merchant')).toBe('Nori House')
@@ -148,20 +147,20 @@ describe('Reports filters and query', () => {
   it('builds chips and counts each active dimension once', () => {
     const filters = { accounts: [1, 2], categories: ['category:1', 'category:2'], merchant: 'Nori House', tag: '' }
     expect(filterCount(filters)).toBe(3)
-    expect(filterChips(filters, fx.reportOptions, SCOPE_PERSONAL).map((chip) => chip.text)).toEqual([
+    expect(filterChips(filters, fx.reportOptions).map((chip) => chip.text)).toEqual([
       'Account · Checking, Savings',
       'Category · Groceries, Dining',
       'Merchant · Nori House',
     ])
     expect(filterCount(EMPTY_REPORT_FILTERS)).toBe(0)
-    expect(filterChips(EMPTY_REPORT_FILTERS, fx.reportOptions, SCOPE_PERSONAL)).toEqual([])
+    expect(filterChips(EMPTY_REPORT_FILTERS, fx.reportOptions)).toEqual([])
   })
 
   it('uses the period interval for Auto, a manual preference otherwise, and sends all filters', () => {
     const period = periodOf({ key: '3m' }, '2026-12-27', null)
-    const auto = readReportView(new URLSearchParams('category_id=1,2&account_id=1&merchant=Nori+House&tag=trip'), SCOPE_PERSONAL)
+    const auto = readReportView(new URLSearchParams('category_id=1,2&account_id=1&merchant=Nori+House&tag=trip'))
     expect(requestedInterval(period, auto)).toBe('day')
-    const query = buildReportQuery(period, auto, SCOPE_PERSONAL)
+    const query = buildReportQuery(period, auto)
     expect(summaryRequestParams(query)).toEqual({
       from: '2026-09-27',
       to: '2026-12-28',
@@ -174,7 +173,7 @@ describe('Reports filters and query', () => {
     })
     const manual = clientView('interval=day&group_by=account')
     expect(requestedInterval(period, manual)).toBe('day')
-    expect(buildReportQuery(period, { ...manual, interval: 'quarter' }, SCOPE_PERSONAL).interval).toBe('quarter')
+    expect(buildReportQuery(period, { ...manual, interval: 'quarter' }).interval).toBe('quarter')
   })
 
   it('explains a coarser actual interval or one whole-range total', () => {
@@ -219,5 +218,5 @@ describe('Reports filters and query', () => {
 })
 
 function clientView(query: string) {
-  return readReportView(new URLSearchParams(query), SCOPE_PERSONAL)
+  return readReportView(new URLSearchParams(query))
 }

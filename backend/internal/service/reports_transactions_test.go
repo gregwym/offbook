@@ -521,19 +521,18 @@ func TestReportsTransactions_Validation(t *testing.T) {
 	if page.Limit != 200 {
 		t.Errorf("limit 999 resolved to %d, want 200", page.Limit)
 	}
-	// A shared book reads detail only with its own category filter and
-	// category or merchant grouping. A forged account filter, merchant/tag
-	// filter or account grouping is refused before any row is read.
-	shared := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID), Flows: repository.Accounts(checkingID), Shared: true}
+	// A shared book takes every filter and grouping. An account outside it
+	// matches nothing.
+	shared := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID), Listed: repository.Accounts(checkingID), Shared: true}
 	for _, q := range []service.ReportDetailQuery{
 		{From: from, To: to, Direction: service.ReportNet, GroupBy: service.ReportByAccount, GroupKey: "account:999"},
 		{From: from, To: to, Direction: service.ReportSpending, Filter: service.ReportFilter{AccountIDs: []int64{checkingID}}},
 		{From: from, To: to, Direction: service.ReportSpending, Filter: service.ReportFilter{Merchants: []string{"Payee"}}},
 		{From: from, To: to, Direction: service.ReportSpending, Filter: service.ReportFilter{Tags: []string{"trip"}}},
 	} {
-		_, err := dash.ReportsTransactions(ctx, shared, q)
-		if _, ok := errors.AsType[*service.InputError](err); !ok {
-			t.Errorf("shared detail %+v: err = %v, want InputError", q, err)
+		page, err := dash.ReportsTransactions(ctx, shared, q)
+		if err != nil || page.Total != 0 || page.AmountTotal != "0" {
+			t.Errorf("shared detail %+v = %+v, %v, want an empty page", q, page, err)
 		}
 	}
 	for _, q := range []service.ReportDetailQuery{
@@ -716,14 +715,14 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 	if len(empty.Categories) != 0 || len(empty.Accounts) != 0 || len(empty.Merchants) != 0 || len(empty.Tags) != 0 || empty.HistoryFrom != nil || empty.FlowsFrom != nil {
 		t.Errorf("empty options = %+v", empty)
 	}
-	// A shared book carries categories and shared coverage only.
-	shared := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID, second.ID), Flows: repository.Accounts(checkingID, second.ID), Shared: true}
+	// A shared book offers the values of its accounts.
+	shared := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID, second.ID), Listed: repository.Accounts(checkingID, second.ID), Shared: true}
 	sharedOptions, err := dash.ReportsOptions(ctx, shared)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sharedOptions.Accounts) != 0 || len(sharedOptions.Merchants) != 0 || len(sharedOptions.Tags) != 0 {
-		t.Errorf("shared options leaked personal fields: %+v", sharedOptions)
+	if len(sharedOptions.Accounts) != 2 || len(sharedOptions.Merchants) != 5 || len(sharedOptions.Tags) != 2 {
+		t.Errorf("shared options = %+v, want those of both accounts", sharedOptions)
 	}
 	if len(sharedOptions.Categories) != 4 {
 		t.Errorf("shared category options = %+v, want the 4 visible categories", sharedOptions.Categories)
@@ -733,7 +732,7 @@ func TestReportsOptions_VisibleValuesOnly(t *testing.T) {
 	}
 	// Shared coverage follows the shared accounts only: another user's rows
 	// and hidden rows cannot move it.
-	onlySharedBook := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID), Flows: repository.Accounts(checkingID), Shared: true}
+	onlySharedBook := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(checkingID), Listed: repository.Accounts(checkingID), Shared: true}
 	onlyShared, err := dash.ReportsOptions(ctx, onlySharedBook)
 	if err != nil {
 		t.Fatal(err)

@@ -101,7 +101,7 @@ func TestTradeSummaryCountsExplicitUnpairedBuysOnce(t *testing.T) {
 	tx(hidden.ID, stock1, &buy.ID, model.KindFlow, "8", day)
 	tx(foreign.ID, stock1, &buy.ID, model.KindFlow, "9", day)
 
-	book := repository.Book{CurrencyOf: user, Flows: repository.Accounts(account.ID)}
+	book := repository.Book{CurrencyOf: user, Balances: repository.Accounts(account.ID)}
 	rows, err := repository.NewDashboardRepository(g).TradeSummaryByKind(t.Context(), book, day.AddDate(0, 0, -1), day.AddDate(0, 0, 1))
 	if err != nil {
 		t.Fatal(err)

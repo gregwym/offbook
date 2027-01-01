@@ -2,11 +2,9 @@ package service_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -819,17 +817,8 @@ func TestVestingVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shared.End.String() != "400" || len(shared.Holdings) != 0 {
-		t.Errorf("shared portfolio = end %s holdings %+v, want end 400 and no holdings", shared.End, shared.Holdings)
-	}
-	raw, err := json.Marshal(shared)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, secret := range []string{"NVEST9", "vested", "unvested", "vesting", "holding_sources"} {
-		if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(secret)) {
-			t.Errorf("shared portfolio exposes %q: %s", secret, raw)
-		}
+	if shared.End.String() != "400" || len(shared.Holdings) != 1 || !shared.Holdings[0].Value.Equal(decimal.NewFromInt(400)) || shared.Activities != 0 {
+		t.Errorf("shared portfolio = end %s holdings %+v activity %+v, want the vested 400 and no activity", shared.End, shared.Holdings, shared.Activity)
 	}
 	// A household member and a stranger cannot open the owner's account detail.
 	for _, other := range []int64{member, stranger} {

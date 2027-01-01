@@ -41,9 +41,9 @@ export function InvestmentsPage() {
   }
   const first = report?.from ?? report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
   const view = report && { scope, report, query: { ...query, from: report.from }, panels }
-  const detailed = report?.accounts.filter(a => a.visibility === 'full_read') ?? []
+  const accounts = report?.accounts ?? []
   // An account that is no longer listed, such as a hidden one, narrows nothing.
-  const lapsed = !loading && !!report && query.account_id != null && !detailed.some(a => a.account_id === query.account_id)
+  const lapsed = !loading && !!report && query.account_id != null && !accounts.some(a => a.account_id === query.account_id)
   useEffect(() => {
     if (!lapsed) return
     const next = new URLSearchParams(params)
@@ -53,14 +53,14 @@ export function InvestmentsPage() {
   return <>
     {origin && <BackLink label={origin.label} to={origin.path} />}
     <PageHeader title="Investments" sub={report?.points.length ? spanLabel(report) : undefined}>
-      {(!!detailed.length || query.account_id != null) && <select aria-label="Investment account" className="btn max-w-full truncate" value={query.account_id ?? ''} onChange={e => {
+      {(!!accounts.length || query.account_id != null) && <select aria-label="Investment account" className="btn max-w-full truncate" value={query.account_id ?? ''} onChange={e => {
         const next = new URLSearchParams(params)
         if (e.target.value) next.set('account', e.target.value)
         else next.delete('account')
         update(next)
       }}>
         <option value="">All accounts</option>
-        {detailed.map(a => <option key={a.account_id} value={a.account_id}>{a.name}</option>)}
+        {accounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name}</option>)}
       </select>}
       <PeriodPicker name="Investment period" choice={choice} period={periodOf(choice, todayISO(), first)} start={first}
         onChange={next => update(writeChoice(params, next, '1y'))} />
@@ -69,7 +69,7 @@ export function InvestmentsPage() {
       : !report || !view ? <p role="status">Loading investments…</p>
       : !report.accounts.length ? <p className="card card-pad">No investment or crypto accounts yet.</p>
       : <div aria-busy={loading} className="grid min-w-0 gap-4 aria-busy:pointer-events-none aria-busy:opacity-60">
-        {(detailed.length > 0 || report.points.length > 0) && (!report.points.length
+        {!report.points.length
           ? <>
             <p className="card card-pad">
               {report.from > report.to
@@ -94,7 +94,7 @@ export function InvestmentsPage() {
               <ActivityCard view={view} />
             </div>
             {panels.current && <PortfolioDetails view={view} by={by} />}
-          </>)}
+          </>}
       </div>}
   </>
 }

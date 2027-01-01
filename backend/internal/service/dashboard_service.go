@@ -124,8 +124,6 @@ type NetWorthPoint struct {
 
 // JoinedValue is what an account already held of one asset kind on the day its
 // history starts, at the prices of the day before, or at its first price.
-// Accounts that share only their balance come as one sum, without a kind,
-// account or day.
 type JoinedValue struct {
 	AccountID int64  `json:"account_id,omitempty"`
 	Name      string `json:"name,omitempty"`
@@ -191,7 +189,7 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 	if err != nil {
 		return nil, err
 	}
-	worth, err := s.valueWith(ctx, req.val, book, holdings, at, currency)
+	worth, err := s.valueWith(ctx, req.val, holdings, at, currency)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +273,7 @@ type worth struct {
 // headline, its split by kind and every point of the trend. A holding without
 // a price is left out of the total, and an unconfirmed quantity counts at its
 // ledger value; both mark their kind, and so the total, incomplete.
-func (s *DashboardService) value(ctx context.Context, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
+func (s *DashboardService) value(ctx context.Context, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
 	assetIDs := map[int64]bool{}
 	for _, h := range holdings {
 		assetIDs[h.AssetID] = true
@@ -284,10 +282,10 @@ func (s *DashboardService) value(ctx context.Context, book repository.Book, hold
 	if err != nil {
 		return worth{}, err
 	}
-	return s.valueWith(ctx, val, book, holdings, at, currency)
+	return s.valueWith(ctx, val, holdings, at, currency)
 }
 
-func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
+func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
 	out := worth{complete: true, byKind: []KindValue{}, unpriced: []UnpricedAsset{}}
 	kinds := map[string]decimal.Decimal{}
 	partial := map[string]bool{}
@@ -302,8 +300,8 @@ func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service
 			out.complete, partial[kind] = false, true
 		}
 		if err != nil && !h.BalanceUnconfirmed {
-			missing, visible := missingPrice(book, h, err)
-			if visible && !named[missing.AssetID] {
+			missing := missingPrice(h, err)
+			if !named[missing.AssetID] {
 				named[missing.AssetID] = true
 				missing.Quote = currency.Symbol
 				out.unpriced = append(out.unpriced, missing)
@@ -322,14 +320,13 @@ func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service
 
 // missingPrice names what keeps a total from being complete. When only
 // the exchange rate of the account's own currency is missing, that currency is
-// named: the holding itself has a price. A holding of an account that shares
-// only its balance is not named at all.
-func missingPrice(book repository.Book, h repository.Holding, err error) (UnpricedAsset, bool) {
+// named: the holding itself has a price.
+func missingPrice(h repository.Holding, err error) UnpricedAsset {
 	rate, missingRate := errors.AsType[*valuation.MissingExchangeRate](err)
 	if h.AccountCurrency != "" && (h.AssetID == h.AccountCurrencyID || (missingRate && rate.From == h.AccountCurrencyID)) {
-		return UnpricedAsset{AssetID: h.AccountCurrencyID, Symbol: h.AccountCurrency, Kind: model.AssetKindFiat}, true
+		return UnpricedAsset{AssetID: h.AccountCurrencyID, Symbol: h.AccountCurrency, Kind: model.AssetKindFiat}
 	}
-	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}, book.Names(h.AccountID)
+	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}
 }
 
 // SpendByCategory returns the pie-chart payload for [from, to). Defaults
@@ -475,7 +472,7 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, s
 		if len(holdings[i]) == 0 && len(out) == 0 {
 			continue
 		}
-		worth, err := trend.value(ctx, book, holdings[i], at, currency)
+		worth, err := trend.value(ctx, holdings[i], at, currency)
 		if err != nil {
 			return nil, err
 		}
@@ -483,7 +480,7 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, s
 		joins = joins[countThrough(joins, at):]
 		var joined []JoinedValue
 		if len(out) > 0 { // The first point is what the rest is compared with.
-			joined = joinedValues(book, since[:len(since)-len(joins)])
+			joined = joinedValues(since[:len(since)-len(joins)])
 		}
 		out = append(out, NetWorthPoint{
 			Date:     at.Format(time.DateOnly),
@@ -580,16 +577,14 @@ func countThrough(joins []join, at time.Time) int {
 	return after
 }
 
-// joinedValues adds up joins by account and asset kind. Which account of those
-// that share only a balance held what stays private, so they are one.
-func joinedValues(book repository.Book, joins []join) []JoinedValue {
+// joinedValues adds up joins by account and asset kind.
+func joinedValues(joins []join) []JoinedValue {
 	var out []JoinedValue
 	sums := map[JoinedValue]decimal.Decimal{}
 	for _, j := range joins {
-		var row JoinedValue
-		if book.Names(j.AccountID) {
-			row.Kind = model.AllocationKind(j.Kind, j.Symbol)
-			row.AccountID, row.Name, row.Date = j.AccountID, j.AccountName, j.Day.Format(time.DateOnly)
+		row := JoinedValue{
+			AccountID: j.AccountID, Name: j.AccountName, Date: j.Day.Format(time.DateOnly),
+			Kind: model.AllocationKind(j.Kind, j.Symbol),
 		}
 		if !j.value.Valid {
 			if !slices.Contains(out, row) {
@@ -643,7 +638,7 @@ func (s *DashboardService) Allocation(ctx context.Context, book repository.Book)
 	if err != nil {
 		return nil, err
 	}
-	worth, err := s.value(ctx, book, holdings, s.now(), currency)
+	worth, err := s.value(ctx, holdings, s.now(), currency)
 	return worth.byKind, err
 }
 

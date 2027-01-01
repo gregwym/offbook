@@ -279,7 +279,7 @@ func TestShareNeedsAMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if none := repository.Accounts(); !reflect.DeepEqual(book.Balances, none) || !reflect.DeepEqual(book.Flows, none) {
+	if none := repository.Accounts(); !reflect.DeepEqual(book.Balances, none) || !reflect.DeepEqual(book.Listed, none) {
 		t.Errorf("the household still sees %+v", book)
 	}
 }

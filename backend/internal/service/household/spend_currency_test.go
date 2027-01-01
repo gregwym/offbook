@@ -73,7 +73,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		t.Cleanup(func() { db.Delete(&split) })
 	}
 	book(day, yen, jpy, 200)
-	book(day, balanceOnly, usd, -500)
+	sharedPurchase := book(day, balanceOnly, usd, -500)
 	book(day, private, usd, -900)
 
 	clock := func() time.Time { return day.Add(12 * time.Hour) }
@@ -163,24 +163,17 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		})
 		t.Run("/dashboard/top-merchants?scope=household", func(t *testing.T) {
 			rows := readRows(t, "/dashboard/top-merchants?scope=household")
-			if len(rows) != 2 || string(rows[0]["count"]) != "3" || string(rows[1]["reports_only"]) != "true" || string(rows[1]["count"]) != "0" {
-				t.Fatalf("household top merchants = %v, want a named row counting 3 and a reports-only total row", rows)
+			if len(rows) != 1 || string(rows[0]["count"]) != "4" {
+				t.Fatalf("household top merchants = %v, want one row counting 4", rows)
 			}
-			var namedComplete, restComplete bool
-			_ = json.Unmarshal(rows[0]["complete"], &namedComplete)
-			_ = json.Unmarshal(rows[1]["complete"], &restComplete)
-			wantNamed, wantRest := "28", "500"
+			var complete bool
+			_ = json.Unmarshal(rows[0]["complete"], &complete)
+			want := "528"
 			if !priced {
-				wantNamed = "20"
+				want = "520"
 			}
-			if got := amountOf(t, rows[0], "amount"); !got.Equal(decimal.RequireFromString(wantNamed)) || namedComplete != priced {
-				t.Errorf("named merchant amount %s complete %t, want %s %t", got, namedComplete, wantNamed, priced)
-			}
-			if got := amountOf(t, rows[1], "amount"); !got.Equal(decimal.RequireFromString(wantRest)) || !restComplete {
-				t.Errorf("reports-only total %s complete %t, want 500 true", got, restComplete)
-			}
-			if string(rows[1]["merchant"]) != fmt.Sprintf("%q", service.ReportsOnlyMerchant) {
-				t.Errorf("reports-only label = %s", rows[1]["merchant"])
+			if got := amountOf(t, rows[0], "amount"); !got.Equal(decimal.RequireFromString(want)) || complete != priced {
+				t.Errorf("household top merchant amount %s complete %t, want %s %t", got, complete, want, priced)
 			}
 		})
 		for _, tc := range []struct {
@@ -220,18 +213,20 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			})
 		}
 		t.Run("rank a USD merchant ahead of the yen purchase after conversion", func(t *testing.T) {
-			tx := db.Model(&model.Transaction{}).Where("id = ?", dollarPurchase)
-			if err := tx.Update("merchant_name", "Dollar market").Error; err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := tx.Update("merchant_name", nil).Error; err != nil {
-					t.Error(err)
+			for id, name := range map[int64]string{dollarPurchase: "Dollar market", sharedPurchase: "Shared market"} {
+				tx := db.Model(&model.Transaction{}).Where("id = ?", id)
+				if err := tx.Update("merchant_name", name).Error; err != nil {
+					t.Fatal(err)
 				}
-			})
-			rows := readRows(t, "/dashboard/top-merchants?scope=household&limit=1")
-			if len(rows) != 2 || string(rows[0]["merchant"]) != `"Dollar market"` || string(rows[0]["amount"]) != `"20"` || string(rows[0]["complete"]) != fmt.Sprint(priced) || string(rows[1]["reports_only"]) != "true" {
-				t.Fatalf("rank 1: %v; want Dollar market at 20 USD, complete=%t, then the reports-only total", rows, priced)
+				t.Cleanup(func() {
+					if err := tx.Update("merchant_name", nil).Error; err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			rows := readRows(t, "/dashboard/top-merchants?scope=household&limit=2")
+			if len(rows) != 2 || string(rows[0]["merchant"]) != `"Shared market"` || string(rows[1]["merchant"]) != `"Dollar market"` || string(rows[1]["amount"]) != `"20"` || string(rows[1]["complete"]) != fmt.Sprint(priced) {
+				t.Fatalf("ranks 1 and 2: %v; want Shared market, then Dollar market at 20 USD, complete=%t", rows, priced)
 			}
 		})
 	}
@@ -297,9 +292,8 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		for _, id := range []int64{owner, member} {
 			reader = id
 			rows := readRows(t, "/dashboard/top-merchants?scope=household")
-			if len(rows) != 2 || string(rows[0]["amount"]) != `"2800"` || string(rows[0]["complete"]) != "true" ||
-				string(rows[1]["amount"]) != `"50000"` || string(rows[1]["reports_only"]) != "true" {
-				t.Errorf("top merchants %v; want 2800 JPY named and 50000 JPY reports-only", rows)
+			if len(rows) != 1 || string(rows[0]["amount"]) != `"52800"` || string(rows[0]["complete"]) != "true" {
+				t.Errorf("top merchants %v; want 52800 JPY", rows)
 			}
 			if item := trend(t, home(t), 1); item.ThisMonth != "52800" || !item.Complete {
 				t.Errorf("category trend %+v; want 52800 JPY and complete", item)

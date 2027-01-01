@@ -22,7 +22,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -292,7 +291,7 @@ func TestEveryView(t *testing.T) {
 		contains(t, found[name], want)
 	}
 	for name, want := range map[string]string{
-		"reports.summary": `"spending":"43"`, "reports.accounts": "owner-balance-account", "reports.merchants": "owner-shared-merchant",
+		"reports.summary": `"spending":"43"`, "reports.accounts": "owner-balance-account", "reports.merchants": "owner-balance-merchant",
 		"reports.portfolio": `"accounts":[]`, "reports.portfolio_activity": `"data":[]`,
 		"reports.net_worth": `"total":"-43"`, "reports.recurring": `"data":[]`, "reports.trades": `"source":"`, "reports.allocation": `"source":"`,
 		"reports.cash_flow": `"outflow":"43"`, "reports.spending": `"43"`, "reports.category_trend": `"source":"`,
@@ -308,7 +307,10 @@ func TestEveryView(t *testing.T) {
 		if name == "reports.cash_flow" {
 			contains(t, got, `"month":"`+today().Format("2006-01")+`-01"`)
 		}
-		lacks(t, got, "owner-private", "member-private", "owner-balance-merchant", "member-own", "former-home")
+		lacks(t, got, "owner-private", "member-private", "member-own", "former-home")
+		if name != "reports.merchants" {
+			lacks(t, got, "owner-balance-merchant")
+		}
 	}
 }
 
@@ -651,7 +653,7 @@ func TestKeySettings(t *testing.T) {
 }
 
 // TestHouseholdSharingLevels_MCPFollowsBook reads shared reports through MCP:
-// a reports-only account counts in totals but names no merchant, holding or
+// a reports-only account counts in totals, merchants and holdings but lists no
 // activity, and making it private removes it on the next read.
 func TestHouseholdSharingLevels_MCPFollowsBook(t *testing.T) {
 	w := newWorld(t, config.Config{})
@@ -667,16 +669,15 @@ func TestHouseholdSharingLevels_MCPFollowsBook(t *testing.T) {
 	shared := obj{"shared": true}
 
 	summary := c.read("reports.summary", shared)
-	contains(t, summary, `"spending":"43"`, `"transaction_count":1`)
+	contains(t, summary, `"spending":"43"`, `"transaction_count":2`)
 	lacks(t, summary, "owner-balance-merchant", "owner-private")
 	merchants := c.read("reports.merchants", shared)
-	contains(t, merchants, "owner-shared-merchant", service.ReportsOnlyMerchant)
-	lacks(t, merchants, "owner-balance-merchant")
+	contains(t, merchants, "owner-shared-merchant", "owner-balance-merchant")
+	lacks(t, merchants, "owner-private")
 	accounts := c.read("reports.accounts", shared)
 	contains(t, accounts, "owner-reports-brokerage", `"visibility":"reports_only"`, `"balance":"100"`)
 	port := c.read("reports.portfolio", shared)
-	contains(t, port, `"end":"100"`, `"holdings":[]`, `"activity":[]`, `"visibility":"reports_only"`)
-	lacks(t, port, stock.Symbol, `"quantity":"4"`)
+	contains(t, port, `"end":"100"`, stock.Symbol, `"quantity":"4"`, `"activity":[]`, `"visibility":"reports_only"`)
 	activity := c.read("reports.portfolio_activity", shared)
 	contains(t, activity, `"data":[]`)
 	lacks(t, activity, stock.Symbol)

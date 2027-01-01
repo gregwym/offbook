@@ -140,18 +140,13 @@ const idsOf = (values: string[]): number[] => {
   return out
 }
 
-function parseFilters(params: URLSearchParams, scope: Scope): ReportViewFilters {
+function parseFilters(params: URLSearchParams): ReportViewFilters {
   const ids = idsOf(params.getAll('category_id'))
   const categories = [
     ...ids.map((id) => `category:${id}`),
     ...(params.get('uncategorized') === 'true' || params.get('uncategorized') === '1' ? ['category:none'] : []),
   ]
   const uniqueCategories = [...new Set(categories)]
-  if (scope === SCOPE_HOUSEHOLD) {
-    // A shared book filters by category only; stale personal parameters from
-    // another book or an old address never reach its requests.
-    return { accounts: [], categories: uniqueCategories, merchant: '', tag: '' }
-  }
   return {
     accounts: idsOf(params.getAll('account_id')),
     categories: uniqueCategories,
@@ -183,12 +178,10 @@ export function withReportScope(params: URLSearchParams, scope: Scope): URLSearc
   return next
 }
 
-export function readReportView(params: URLSearchParams, scope: Scope): ReportViewState {
+export function readReportView(params: URLSearchParams): ReportViewState {
   const tab = REPORT_TABS.find((t) => t.value === params.get('tab'))?.value ?? 'cash-flow'
   const rawGroup = params.get('group_by')
-  const groupBy: ReportGroupBy = scope === SCOPE_HOUSEHOLD || (rawGroup !== 'merchant' && rawGroup !== 'account')
-    ? 'category'
-    : rawGroup
+  const groupBy: ReportGroupBy = rawGroup === 'merchant' || rawGroup === 'account' ? rawGroup : 'category'
   const rawInterval = params.get('interval')
   const charts = chartsFor(params, tab, params.get('chart'))
   return {
@@ -198,7 +191,7 @@ export function readReportView(params: URLSearchParams, scope: Scope): ReportVie
     style: params.get('style') === 'grouped' ? 'grouped' : 'stacked',
     groupBy,
     interval: isRequestedInterval(rawInterval) ? rawInterval : 'auto',
-    filters: parseFilters(params, scope),
+    filters: parseFilters(params),
   }
 }
 
@@ -251,17 +244,17 @@ export function writeReportInterval(params: URLSearchParams, interval: Requested
   return next
 }
 
-export function writeReportFilters(params: URLSearchParams, filters: ReportViewFilters, scope: Scope): URLSearchParams {
+export function writeReportFilters(params: URLSearchParams, filters: ReportViewFilters): URLSearchParams {
   const next = new URLSearchParams(params)
   for (const name of FILTER_PARAMS) next.delete(name)
   const categoryIDs = filters.categories
     .filter((key) => key.startsWith('category:') && key !== 'category:none')
     .map((key) => key.slice('category:'.length))
-  if (scope !== SCOPE_HOUSEHOLD && filters.accounts.length > 0) next.set('account_id', filters.accounts.join(','))
+  if (filters.accounts.length > 0) next.set('account_id', filters.accounts.join(','))
   if (categoryIDs.length > 0) next.set('category_id', categoryIDs.join(','))
   if (filters.categories.includes('category:none')) next.set('uncategorized', 'true')
-  if (scope !== SCOPE_HOUSEHOLD && filters.merchant) next.set('merchant', filters.merchant)
-  if (scope !== SCOPE_HOUSEHOLD && filters.tag) next.set('tag', filters.tag)
+  if (filters.merchant) next.set('merchant', filters.merchant)
+  if (filters.tag) next.set('tag', filters.tag)
   return next
 }
 
@@ -271,13 +264,13 @@ export function clearReportFilters(params: URLSearchParams): URLSearchParams {
   return next
 }
 
-export function removeReportFilter(params: URLSearchParams, key: FilterKey, scope: Scope): URLSearchParams {
-  const filters = parseFilters(params, scope)
+export function removeReportFilter(params: URLSearchParams, key: FilterKey): URLSearchParams {
+  const filters = parseFilters(params)
   if (key === 'accounts') filters.accounts = []
   else if (key === 'categories') filters.categories = []
   else if (key === 'merchant') filters.merchant = ''
   else filters.tag = ''
-  return writeReportFilters(params, filters, scope)
+  return writeReportFilters(params, filters)
 }
 
 export function filterCount(filters: ReportViewFilters): number {
@@ -302,9 +295,9 @@ export function categoryLabel(options: ReportOptions | null, key: string): strin
 
 export type FilterChip = { key: FilterKey; label: string; text: string }
 
-export function filterChips(filters: ReportViewFilters, options: ReportOptions | null, scope: Scope): FilterChip[] {
+export function filterChips(filters: ReportViewFilters, options: ReportOptions | null): FilterChip[] {
   const chips: FilterChip[] = []
-  if (scope !== SCOPE_HOUSEHOLD && filters.accounts.length > 0) {
+  if (filters.accounts.length > 0) {
     const names = filters.accounts.map((id) => accountLabel(options, id))
     chips.push({ key: 'accounts', label: 'Account', text: `Account · ${names.join(', ')}` })
   }
@@ -312,10 +305,10 @@ export function filterChips(filters: ReportViewFilters, options: ReportOptions |
     const names = filters.categories.map((key) => categoryLabel(options, key))
     chips.push({ key: 'categories', label: 'Category', text: `Category · ${names.join(', ')}` })
   }
-  if (scope !== SCOPE_HOUSEHOLD && filters.merchant) {
+  if (filters.merchant) {
     chips.push({ key: 'merchant', label: 'Merchant', text: `Merchant · ${filters.merchant}` })
   }
-  if (scope !== SCOPE_HOUSEHOLD && filters.tag) {
+  if (filters.tag) {
     chips.push({ key: 'tag', label: 'Tag', text: `Tag · ${filters.tag}` })
   }
   return chips
@@ -326,16 +319,13 @@ export function filterChips(filters: ReportViewFilters, options: ReportOptions |
 export const requestedInterval = (period: Period, view: ReportViewState): Interval =>
   view.interval === 'auto' ? period.interval : view.interval
 
-export function buildReportQuery(period: Period, view: ReportViewState, scope: Scope): ReportSummaryQuery {
-  const filter = scope === SCOPE_HOUSEHOLD
-    ? { accounts: [], categories: view.filters.categories, merchant: '', tag: '' }
-    : view.filters
+export function buildReportQuery(period: Period, view: ReportViewState): ReportSummaryQuery {
   return {
     from: period.from,
     to: period.to,
     interval: requestedInterval(period, view),
-    groupBy: scope === SCOPE_HOUSEHOLD ? 'category' : view.groupBy,
-    filter,
+    groupBy: view.groupBy,
+    filter: view.filters,
   }
 }
 
@@ -364,7 +354,7 @@ export function summaryRequestParams(query: ReportSummaryQuery): ReportSummaryPa
   }
 }
 
-// ReportDetailQuery is the one predicate behind a personal drill-down: the
+// ReportDetailQuery is the one predicate behind a drill-down: the
 // summary's filters and grouping plus the selected direction, group and dates.
 export type ReportDetailQuery = {
   from: string

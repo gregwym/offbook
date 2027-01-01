@@ -45,8 +45,6 @@ export type PortfolioAccount = {
   // What it holds now.
   value: string
   complete: boolean
-  // Present only for a fully readable account; a reports-only account gives
-  // its value but no records or per-account return.
   records_from: string | null
   // It held something before its records start.
   starts_with_balance: boolean

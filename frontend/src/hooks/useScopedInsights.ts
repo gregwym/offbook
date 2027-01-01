@@ -1,6 +1,6 @@
 // useScopedInsights loads the Insights page for the active book (see
-// README.md). Both books read the same reports; only the account list differs,
-// because the household sees less about each account than its owner does.
+// README.md). Both books read the same reports. In the household the reader's
+// own accounts keep what only their owner sees.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listAccounts } from '../api/accounts'
 import { listCategories } from '../api/categories'
@@ -28,16 +28,16 @@ type InsightsAccountRow = {
   prices_from?: string
   balance_checked_on?: string
   // Where the account lives, in the same words Accounts uses
-  // (institutionLabel, #659). Null in household scope: how a member's account
-  // is connected is theirs to know.
+  // (institutionLabel, #659). Null for another member's account: how it is
+  // connected is theirs to know.
   institution: string | null
-  // The #370 unacknowledged-adjustment flag; personal scope only.
+  // The #370 unacknowledged-adjustment flag; the reader's own accounts only.
   needs_attention?: boolean
-  // Household scope: reports_only counts in totals; full_read also names
-  // merchants, recurring charges and holdings.
+  // The reader's own account, which opens as in their own book.
+  own?: boolean
+  // Household scope: another member's full_read account lets the reader open
+  // its transactions; a reports_only one counts in every figure but stays closed.
   visibility?: 'reports_only' | 'full_read'
-  // Household scope: whose account it is.
-  owner_user_id?: number
 }
 
 export type InsightsData = {
@@ -61,6 +61,9 @@ export type InsightsData = {
   allocation: AssetClassAllocation[]
   goals: SavingsGoal[]
   accounts: InsightsAccountRow[]
+  // Household scope: the reader's own accounts that are not shared. They count
+  // in no household figure.
+  unshared: InsightsAccountRow[]
   // Null while it is on its way: this slow read arrives after the page (#814).
   recurring: RecurringItem[] | null
   // One of the user's own banks no longer lets Offbook in, or may not, so
@@ -129,7 +132,7 @@ type BaseData = {
   allocation: AssetClassAllocation[]
   goals: SavingsGoal[]
   categories: ReadonlyMap<number, Category>
-  accounts: { rows: InsightsAccountRow[]; disconnected: boolean }
+  accounts: { rows: InsightsAccountRow[]; unshared: InsightsAccountRow[]; disconnected: boolean }
   history_from: string | null
   flows_from: string | null
 }
@@ -155,6 +158,7 @@ function assemble(
     categories: base.categories,
     goals: base.goals,
     accounts: base.accounts.rows,
+    unshared: base.accounts.unshared,
     bank_disconnected: base.accounts.disconnected,
     recurring: recurring.items,
     recurring_failed: recurring.failed,
@@ -166,7 +170,7 @@ async function loadBase(scope: Scope): Promise<BaseData> {
     getAllocation(scope),
     listGoals(scope),
     listCategories(),
-    scope === SCOPE_HOUSEHOLD ? householdAccounts(scope).then((rows) => ({ rows, disconnected: false })) : ownAccounts(),
+    scope === SCOPE_HOUSEHOLD ? householdAccounts(scope) : ownAccounts().then((own) => ({ ...own, unshared: [] })),
     getHistoryBounds(scope).catch(() => ({ history_from: null, flows_from: null })),
   ])
   return {
@@ -196,15 +200,17 @@ async function ownAccounts(): Promise<{ rows: InsightsAccountRow[]; disconnected
     prices_from: a.prices_from,
     institution: institutionLabel(a, names),
     needs_attention: a.needs_attention,
+    own: true,
   }))
   // Not known counts as out of reach: better no forecast than a wrong one.
   const disconnected = linked ? linked.items.some((it) => it.last_sync_status === 'reauth_required' && !it.all_hidden) : items.some((a) => a.plaid_item_id)
   return { rows, disconnected }
 }
 
-async function householdAccounts(scope: Scope): Promise<InsightsAccountRow[]> {
-  const shared = await getAccountBalances(scope)
-  return shared.map((a) => ({
+async function householdAccounts(scope: Scope): Promise<BaseData['accounts']> {
+  const [shared, { rows: own }] = await Promise.all([getAccountBalances(scope), ownAccounts()])
+  const mine = new Map(own.map((a) => [a.id, a]))
+  const rows = shared.map((a) => ({
     id: a.account_id,
     name: a.name,
     account_type: a.account_type,
@@ -213,8 +219,11 @@ async function householdAccounts(scope: Scope): Promise<InsightsAccountRow[]> {
     balance_complete: a.complete,
     prices_from: a.prices_from,
     balance_checked_on: a.balance_checked_on,
-    institution: null,
+    institution: mine.get(a.account_id)?.institution ?? null,
+    needs_attention: mine.get(a.account_id)?.needs_attention,
+    own: mine.has(a.account_id),
     visibility: a.visibility,
-    owner_user_id: a.owner_user_id,
   }))
+  const counted = new Set(rows.map((a) => a.id))
+  return { rows, unshared: own.filter((a) => !counted.has(a.id)), disconnected: false }
 }

@@ -52,8 +52,8 @@ func TestVestingVisibilityMCP(t *testing.T) {
 	balanceAt := c.read("balance_at", obj{"account_id": plan.ID, "on": base.Format(time.DateOnly)})
 	contains(t, balanceAt, `"balance":"400"`, `"vested_quantity":"40"`, `"unvested_quantity":"60"`, `"prices_complete":true`)
 
-	// Household balance-only share: member sees the same value but no holding
-	// detail, source or vesting fields.
+	// Household reports-only share: the household report gives the member the
+	// holding and its value. The account itself stays closed.
 	home := add(w, model.Household{Name: "MCP vesting home"})
 	add(w, model.HouseholdMember{HouseholdID: home.ID, UserID: owner, Role: model.RoleOwner, JoinedAt: time.Now()})
 	add(w, model.HouseholdMember{HouseholdID: home.ID, UserID: member, Role: model.RoleViewOnly, JoinedAt: time.Now()})
@@ -65,12 +65,7 @@ func TestVestingVisibilityMCP(t *testing.T) {
 	})
 	viewer := w.connect(member)
 	sharedPortfolio := viewer.read("reports.portfolio", obj{"shared": true})
-	contains(t, sharedPortfolio, `"value":"400"`)
-	for _, secret := range []string{symbol, "vested", "unvested", "vesting", "holding_sources"} {
-		if strings.Contains(strings.ToLower(sharedPortfolio), strings.ToLower(secret)) {
-			t.Errorf("balance-only portfolio exposes %q: %s", secret, sharedPortfolio)
-		}
-	}
+	contains(t, sharedPortfolio, `"value":"400"`, symbol, `"vested_quantity":"40"`, `"activity":[]`)
 	sharedSummary := viewer.read("reports.summary", obj{"shared": true})
 	contains(t, sharedSummary, `"net_worth":"400"`)
 	if strings.Contains(sharedSummary, symbol) || strings.Contains(sharedSummary, "vested") {

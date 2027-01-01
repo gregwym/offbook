@@ -36,10 +36,7 @@ function reportServer(respond?: (query: URLSearchParams) => ReportSummary | unde
     http.get('*/reports/options', ({ request }) => {
       const query = new URL(request.url).searchParams
       queries.options.push(query)
-      const options: ReportOptions = query.get('scope') === 'household'
-        ? { ...fx.reportOptions, accounts: undefined, merchants: undefined, tags: undefined }
-        : fx.reportOptions
-      return item(options)
+      return item(fx.reportOptions)
     }),
     http.get('*/reports/summary', ({ request }) => {
       const query = new URL(request.url).searchParams
@@ -365,7 +362,7 @@ describe('ReportsPage filters and grouping', () => {
 })
 
 describe('ReportsPage book switch', () => {
-  it('clears old conditions and results on switch and keeps Household category-only', async () => {
+  it('clears old conditions and results on switch and offers the same filters in Household', async () => {
     const queries = reportServer((query) => {
       const from = query.get('from')!
       const to = query.get('to')!
@@ -401,9 +398,8 @@ describe('ReportsPage book switch', () => {
     expect(screen.getByLabelText('Report totals')).toHaveTextContent('Shared net−$865.00')
     expect(screen.queryByText('Savings rate')).toBeNull()
     expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
-    expect(screen.queryByLabelText('Group by')).toBeNull()
-    expect(screen.getByText('By category')).toBeVisible()
-    expect(screen.getByText('Shared accounts only · Every shared account counts in totals; names come only from fully visible accounts.')).toBeVisible()
+    expect(screen.getByLabelText('Group by')).toBeVisible()
+    expect(screen.getByText('Shared accounts only · Every shared account counts. Other members’ transactions are listed only from fully visible accounts.')).toBeVisible()
     expect(screen.getByRole('tab', { name: 'Cash Flow' })).toHaveAttribute('aria-selected', 'true')
 
     const householdRequests = queries.summary.filter((query) => query.get('scope') === 'household')
@@ -418,12 +414,11 @@ describe('ReportsPage book switch', () => {
     }
     expect(queries.options.some((query) => query.get('scope') === 'household')).toBe(true)
 
-    // Household filters offer categories only.
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     const filters = await screen.findByRole('dialog', { name: 'Filters' })
-    expect(within(filters).queryByText('Account')).toBeNull()
-    expect(within(filters).queryByLabelText('Merchant')).toBeNull()
-    expect(within(filters).queryByLabelText('Tag')).toBeNull()
+    expect(within(filters).getByText('Account')).toBeVisible()
+    expect(within(filters).getByLabelText('Merchant')).toBeVisible()
+    expect(within(filters).getByLabelText('Tag')).toBeVisible()
     expect(within(filters).getByRole('checkbox', { name: 'Groceries' })).toBeVisible()
     fireEvent.click(within(filters).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull()
@@ -489,7 +484,7 @@ describe('ReportsPage empty and partial states', () => {
     renderPage(<ReportsPage />)
     expect(await screen.findByRole('heading', { name: 'No shared transactions' })).toBeVisible()
     expect(screen.getByText('Balances alone cannot show cash flow.')).toBeVisible()
-    expect(screen.getByText('Shared accounts only · Every shared account counts in totals; names come only from fully visible accounts.')).toBeVisible()
+    expect(screen.getByText('Shared accounts only · Every shared account counts. Other members’ transactions are listed only from fully visible accounts.')).toBeVisible()
     expect(screen.queryByLabelText('Report totals')).toBeNull()
     expect(screen.queryByText(/\$0/)).toBeNull()
   })
@@ -1445,7 +1440,6 @@ describe('ReportsPage Spending and Income charts', () => {
     expect(details).toHaveTextContent('Shared accounts only · Summary')
     expect(details).not.toHaveTextContent(/transaction/)
     expect(within(spendingReport).getByRole('button', { name: 'Transactions' })).toBeVisible()
-    expect(screen.getByText('By category')).toBeVisible()
     fireEvent.click(within(spendingReport).getByRole('button', { name: 'Groceries $465.00 in spending' }))
     expect(details).toHaveTextContent('Groceries · $465.00')
     expect(details).toHaveTextContent('Shared accounts only · Summary')
@@ -2860,7 +2854,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(within(dialog).queryByRole('button', { name: /User two view/ })).toBeNull()
   })
 
-  it('keeps Household saved views category-only and separate from Personal', async () => {
+  it('keeps Household saved views separate from Personal', async () => {
     const queries = reportServer((query) => {
       if (query.get('scope') === 'household') {
         return rangeSummary({
@@ -2889,7 +2883,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(householdRequests.at(-1)?.get('category_id')).toBeNull()
     expect(householdRequests.at(-1)?.get('merchant')).toBeNull()
 
-    // Household saves only shared categories and keeps its own list.
+    // Household keeps its own list.
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     const filters = await screen.findByRole('dialog', { name: 'Filters' })
     fireEvent.click(within(filters).getByRole('checkbox', { name: 'Groceries' }))
@@ -2902,7 +2896,6 @@ describe('ReportsPage saved views and restore', () => {
     fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Shared groceries' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
     await within(dialog).findByRole('button', { name: /Shared groceries/ })
-    expect(within(dialog).queryByText(/Account|Merchant|Tag/)).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: /Shared groceries/ }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
     expect(queries.summary.at(-1)?.get('scope')).toBe('household')
@@ -3022,9 +3015,6 @@ describe('ReportsPage saved views and restore', () => {
         householdOptionCalls++
         return item({
           ...fx.reportOptions,
-          accounts: undefined,
-          merchants: undefined,
-          tags: undefined,
           categories: fx.reportOptions.categories.filter((category) => groceriesAvailable || category.key !== 'category:1'),
         })
       }
@@ -3042,7 +3032,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(await within(dialog).findByRole('button', { name: /Shared groceries/ })).toBeVisible()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
 
-    // Switch the sole shared account to Balance only on the server. The open
+    // Stop sharing the only account with groceries on the server. The open
     // page still holds the old options; opening Saved reports must fetch the
     // current ones before showing or applying anything.
     groceriesAvailable = false
@@ -3233,9 +3223,9 @@ describe('ReportsPage saved views and restore', () => {
   })
 })
 
-describe('ReportsPage household read-only transaction drawer', () => {
+describe('ReportsPage household transaction drawer', () => {
   const row = (id: number, merchant: string, date: string, amount: string, extra: Record<string, unknown> = {}) => ({
-    transaction_id: id, date, merchant, account_id: 1, account_name: 'Shared Checking', amount,
+    transaction_id: id, date, merchant, account_id: 77, account_name: 'Shared Checking', amount,
     categories: ['Groceries'], refund: false, split: false, ...extra,
   })
   const detail = (query: URLSearchParams, over: Record<string, unknown> = {}) => ({
@@ -3278,7 +3268,7 @@ describe('ReportsPage household read-only transaction drawer', () => {
     expect(dialog).toHaveTextContent('Spending amounts · Refunds subtract')
     const list = within(dialog).getByRole('list', { name: 'Groceries transactions' })
     expect(within(list).getAllByText('Green Market')).toHaveLength(2)
-    // The household list is read-only: rows do not open an editor and there are no edit controls.
+    // Another member's rows do not open an editor and there are no edit controls.
     expect(within(list).queryByRole('button')).toBeNull()
     expect(within(dialog).queryByText('Original records')).toBeNull()
     expect(within(dialog).queryByRole('button', { name: /Edit|Split|Delete|rule/i })).toBeNull()
@@ -3301,6 +3291,29 @@ describe('ReportsPage household read-only transaction drawer', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Back to report' }))
     expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
     expect(within(report).getByLabelText('Selection details')).toHaveTextContent('Groceries · $960.00')
+  })
+
+  it('opens the editor for the reader’s own row and leaves another member’s row as it is', async () => {
+    setHouseholdScope(1)
+    reportServer((query) => householdSummary(query))
+    server.use(
+      http.get('*/accounts', () => HttpResponse.json({ data: [fx.account1], total: 1 })),
+      http.get('*/reports/transactions', ({ request }) => HttpResponse.json(detail(new URL(request.url).searchParams, {
+        total: 2, amount_total: '960',
+        data: [
+          row(201, 'Green Market', '2026-12-21', '500', { account_id: fx.account1.id, account_name: 'Checking' }),
+          row(202, 'Their Market', '2026-12-12', '460'),
+        ],
+      }))),
+    )
+    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    const report = await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
+    fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
+    expect(await within(dialog).findByRole('button', { name: /Green Market/ })).toBeVisible()
+    expect(within(dialog).getByText('Their Market')).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: /Their Market/ })).toBeNull()
   })
 
   it('shows the reports-only row and no empty message when every matching amount is from reports-only accounts', async () => {

@@ -88,7 +88,7 @@ export type ReportOptions = {
   tags?: string[]
 }
 
-// ReportDetails mirrors the personal-only /reports/transactions response.
+// ReportDetails mirrors the /reports/transactions response.
 // Amount is signed in the chosen direction: spending keeps purchases positive
 // and refunds negative; income keeps money in positive; net uses the ledger
 // sign. AmountTotal equals the selected summary value across all pages.
@@ -119,7 +119,7 @@ export type ReportDetails = {
   limit: number
   offset: number
   amount_total: string
-  // The part of amount_total from household accounts shared for reports
-  // only. Absent when that part is zero or the book is personal.
+  // The part of amount_total from other members' accounts shared for reports
+  // only, whose rows are not listed. Absent when that part is zero or the book is personal.
   reports_only_amount?: string
 }

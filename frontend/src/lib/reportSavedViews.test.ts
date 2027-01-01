@@ -41,7 +41,7 @@ afterEach(() => {
 describe('report view queries', () => {
   it('round-trips every view setting and keeps preset periods dynamic', () => {
     const original = view()
-    const query = reportQueryFromState({ key: 'month' }, original, 'personal')
+    const query = reportQueryFromState({ key: 'month' }, original)
     expect(query).not.toContain('period=')
     expect(query).not.toContain('from=')
     expect(query).toContain('spending_chart=rank')
@@ -54,45 +54,32 @@ describe('report view queries', () => {
     expect(query).toContain('category_id=1')
     expect(query).toContain('merchant=Nori+House')
     expect(query).toContain('tag=trip')
-    const parsed = reportStateFromQuery(query, 'personal')
+    const parsed = reportStateFromQuery(query)
     expect(parsed.choice).toEqual({ key: 'month' })
     expect(parsed.view).toEqual(original)
     expect(defaultSavedViewName(parsed.choice, parsed.view)).toBe('Spending · This month')
-    expect(savedViewSummary(parsed, 'personal', fx.reportOptions)).toBe('Spending · Rank · This month · Checking · Groceries · Nori House · trip')
+    expect(savedViewSummary(parsed, fx.reportOptions)).toBe('Spending · Rank · This month · Checking · Groceries · Nori House · trip')
 
-    const custom = reportQueryFromState({ key: 'custom', from: '2026-10-05', to: '2026-10-15' }, original, 'personal')
+    const custom = reportQueryFromState({ key: 'custom', from: '2026-10-05', to: '2026-10-15' }, original)
     expect(custom).toContain('period=custom')
     expect(custom).toContain('from=2026-10-05')
     expect(custom).toContain('to=2026-10-15')
-    expect(reportStateFromQuery(custom, 'personal').choice).toEqual({ key: 'custom', from: '2026-10-05', to: '2026-10-15' })
+    expect(reportStateFromQuery(custom).choice).toEqual({ key: 'custom', from: '2026-10-05', to: '2026-10-15' })
   })
 
-  it('writes Household views with categories only and recognises report address parameters', () => {
-    const household = view({ groupBy: 'merchant', filters: filters({ categories: ['category:1'] }) })
-    const query = reportQueryFromState({ key: '1y' }, household, 'household')
-    expect(query).not.toContain('group_by=merchant')
-    expect(query).toContain('category_id=1')
-    expect(query).not.toMatch(/account_id=|merchant=|tag=/)
-    expect(reportViewParams({ key: '1y' }, household, 'household').get('period')).toBe('1y')
-    expect(reportStateFromQuery(query, 'household').view.groupBy).toBe('category')
+  it('recognises report address parameters beside the book marker', () => {
+    expect(reportViewParams({ key: '1y' }, view()).get('period')).toBe('1y')
     expect(hasReportViewParams(new URLSearchParams('book=household'))).toBe(false)
     expect(hasReportViewParams(new URLSearchParams('book=household&tab=spending'))).toBe(true)
     expect(hasReportViewParams(new URLSearchParams('merchant=Nori+House'))).toBe(true)
   })
 
-  it('keeps only filter values the current options offer, including a category-only Household', () => {
+  it('keeps only filter values the current options offer', () => {
     const revoked = filters({ accounts: [2, 9], categories: ['category:1', 'category:99'], merchant: 'Nori House', tag: 'gone' })
-    expect(filtersPermitted(revoked, 'personal', fx.reportOptions)).toBe(false)
-    const clean = sanitizeFilters(revoked, 'personal', fx.reportOptions)
+    expect(filtersPermitted(revoked, fx.reportOptions)).toBe(false)
+    const clean = sanitizeFilters(revoked, fx.reportOptions)
     expect(clean).toEqual(filters({ accounts: [2], categories: ['category:1'], merchant: 'Nori House' }))
-
-    const revokedHousehold = filters({ accounts: [1], categories: ['category:1', 'category:99'], merchant: 'Nori House', tag: 'trip' })
-    expect(filtersPermitted(revokedHousehold, 'household', fx.reportOptions)).toBe(false)
-    expect(sanitizeFilters(revokedHousehold, 'household', fx.reportOptions)).toEqual(filters({ categories: ['category:1'] }))
-    expect(filtersPermitted(filters({ categories: ['category:1'] }), 'household', fx.reportOptions)).toBe(true)
-    const removedCategory = sanitizeFilters(filters({ categories: ['category:99'] }), 'household', fx.reportOptions)
-    expect(removedCategory).toEqual(filters())
-    expect(filtersPermitted(filters({ categories: ['category:99'] }), 'household', fx.reportOptions)).toBe(false)
+    expect(filtersPermitted(clean, fx.reportOptions)).toBe(true)
   })
 })
 

@@ -406,14 +406,14 @@ func TestPortfolio_LaterAccountAndUnexplained(t *testing.T) {
 	want(t, "end before the young account", before.End, "100")
 }
 
-func TestPortfolio_HouseholdTotalsCoverReportsOnlyWithoutNames(t *testing.T) {
+func TestPortfolio_HouseholdListsNoActivityOfReportsOnly(t *testing.T) {
 	p := newPortfolio(t)
 	shown, balance := p.account("Shown", "investment"), p.account("Balance", "investment")
 	p.entry(shown, p.usd, on(4, 1), "100", model.KindOpeningBalance)
 	p.entry(balance, p.usd, on(4, 1), "900", model.KindOpeningBalance)
 	p.entry(balance, p.usd, on(5, 1), "50", "dividends")
 	p.settle()
-	book := repository.Book{CurrencyOf: p.user, Balances: repository.Accounts(shown, balance), Flows: repository.Accounts(shown)}
+	book := repository.Book{CurrencyOf: p.user, Balances: repository.Accounts(shown, balance), Listed: repository.Accounts(shown)}
 	r, err := p.svc.Portfolio(t.Context(), book, service.PortfolioQuery{Span: year()})
 	if err != nil {
 		t.Fatal(err)
@@ -422,21 +422,21 @@ func TestPortfolio_HouseholdTotalsCoverReportsOnlyWithoutNames(t *testing.T) {
 	if len(r.Points) == 0 || r.Points[len(r.Points)-1].Value.String() != "1050" {
 		t.Fatalf("points = %+v, want the last at 1050", r.Points)
 	}
-	if a := r.Accounts[1]; a.Visibility != model.VisibilityReportsOnly || a.RecordsFrom != nil || a.Selected || !a.Value.Equal(decimal.NewFromInt(950)) || !a.End.IsZero() {
+	if a := r.Accounts[1]; a.Visibility != model.VisibilityReportsOnly || a.RecordsFrom == nil || !a.Selected || !a.Value.Equal(decimal.NewFromInt(950)) || !a.End.Equal(a.Value) {
 		t.Errorf("the reports-only account shows %+v", a)
 	}
 	want(t, "gain over all shared accounts", r.Gain.Total, "50")
 	if r.Activities != 0 || len(r.Activity) != 0 {
 		t.Errorf("the dividend activity of a reports-only account shows: %+v", r.Activity)
 	}
-	for _, h := range r.Holdings {
-		if h.AssetID != p.usd {
-			t.Errorf("reports-only account holding shows: %+v", h)
-		}
+	if len(r.Holdings) != 1 || len(r.Holdings[0].Accounts) != 2 {
+		t.Errorf("holdings = %+v, want the dollars of both accounts", r.Holdings)
 	}
-	if _, err := p.svc.Portfolio(t.Context(), book, service.PortfolioQuery{Span: year(), AccountID: balance}); err == nil {
-		t.Error("the detail of a balance-only account was reported")
+	one, err := p.svc.Portfolio(t.Context(), book, service.PortfolioQuery{Span: year(), AccountID: balance})
+	if err != nil {
+		t.Fatal(err)
 	}
+	want(t, "the reports-only account alone", one.End, "950")
 }
 
 func TestPortfolio_SameDayFlowsDoNotReduceInvestedCapital(t *testing.T) {

@@ -442,9 +442,9 @@ func (s *Service) AccountVisibilities(ctx context.Context, userID int64) ([]repo
 	return st.MyAccountVisibilities(ctx, userID, m.HouseholdID)
 }
 
-// AccountLedger is one page of a fully visible household account's ledger,
-// read-only. Every other account (reports-only, private, hidden, another
-// household's or nonexistent) reads as not found.
+// AccountLedger is one page of the ledger of a household account whose
+// transactions the reader may see, read-only. Every other account (reports-only,
+// private, hidden, another household's or nonexistent) reads as not found.
 type AccountLedger struct {
 	Data   []model.Transaction `json:"data"`
 	Total  int64               `json:"total"`
@@ -453,7 +453,7 @@ type AccountLedger struct {
 }
 
 // AccountLedger returns one page of an account's entries for a household
-// member when the account is shared fully readable. It reads the ledger
+// member when the household book lists its transactions. It reads the ledger
 // directly and changes nothing.
 func (s *Service) AccountLedger(ctx context.Context, userID, accountID int64, limit, offset int) (*AccountLedger, error) {
 	if limit <= 0 {
@@ -469,7 +469,7 @@ func (s *Service) AccountLedger(ctx context.Context, userID, accountID int64, li
 	if err != nil {
 		return nil, err
 	}
-	if !book.Names(accountID) {
+	if !book.Lists(accountID) {
 		return nil, ErrAccountNotVisible
 	}
 	rows, total, err := repository.NewHouseholdRepository(s.db).AccountLedger(ctx, accountID, limit, offset)

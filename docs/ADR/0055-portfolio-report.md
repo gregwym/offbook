@@ -26,7 +26,7 @@ A person holds the same fund in several accounts and wants to know what all of t
 
 **What is missing is said.** A holding without a price is listed with its units and left out of totals and return. The starting value uses only quotes available at the preceding close. A first quote on day one therefore appears as a change of coverage on day one.
 
-**A household sees detail only of what is shared in detail.** Accounts that share their balance add to one line of value over time and nothing else.
+**A household sees every shared account.** Holdings, gain and return cover all of them ([ADR 0065](0065-household-sharing-levels.md)). Single trades are listed only from the reader's own accounts and those another member made fully visible.
 
 ## Alternatives
 

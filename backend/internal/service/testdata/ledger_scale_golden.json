@@ -33,6 +33,10 @@
       "change": "107.19"
     },
     {
+      "account_id": "account:LGR-Checking-8",
+      "change": "107.19"
+    },
+    {
       "account_id": "account:EUR-Savings",
       "change": "107.19"
     },
@@ -4257,7 +4261,7 @@
       "to": "2026-06-01T00:00:00Z"
     },
     "spending": "2757.841",
-    "transaction_count": 140
+    "transaction_count": 154
   },
   "summary.personal": {
     "account_count": 16,

@@ -76,8 +76,8 @@ export function groupsOf(report: Portfolio, by: GroupBy): Group[] {
 }
 
 export const selected = ({ accounts }: Portfolio): PortfolioAccount[] => accounts.filter((a) => a.selected)
-// Accounts shared for reports only count in every total; their holdings,
-// activity and per-account returns are not listed.
+// Other members' accounts shared for reports only count in every figure; their
+// activity is not listed.
 export const reportsOnlyAccounts = ({ accounts }: Portfolio): PortfolioAccount[] => accounts.filter((a) => a.visibility === 'reports_only')
 
 // entryTitle names an entry by what it did.

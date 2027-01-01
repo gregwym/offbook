@@ -3,6 +3,7 @@ import type { Panel, PanelTarget } from '../../hooks/usePanels'
 import { addDays, isDay, stepLabel } from '../../lib/period'
 import { num, priceDigits } from '../../lib/money'
 import { splitVesting } from '../../lib/vesting'
+import { useAuthStore } from '../../store/authStore'
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { DetailLink } from '../DetailLink'
@@ -11,7 +12,7 @@ import { GainAmount, ReturnBadge } from './Change'
 import { EntryRow, EntryValue } from './EntryRow'
 import { HoldingIcon } from './HoldingIcon'
 import { PanelRow } from './PanelRow'
-import { accountName, entryTitle, groupsOf, incomeOf, INCOME, reportsOnlyAccounts, selected, sinceBought, spanLabel, unitsText, type GroupBy, type PortfolioView } from './view'
+import { accountName, entryTitle, groupsOf, incomeOf, INCOME, selected, sinceBought, spanLabel, unitsText, type GroupBy, type PortfolioView } from './view'
 
 const titles: Record<Panel, string> = {
   performance: 'Performance', start: 'Start value', deposits: 'Net deposits', contributors: 'Investment gain',
@@ -41,6 +42,13 @@ export function PortfolioDetails({ view, by }: Props) {
   </DetailSheet>
 }
 
+// useOwns says whether an account is the reader's own, to open as in their own
+// book. In a household the others stay closed.
+function useOwns({ scope, report }: PortfolioView) {
+  const userID = useAuthStore((s) => s.user?.id)
+  return (id: number) => scope === 'personal' || report.accounts.some((a) => a.account_id === id && a.owner_user_id === userID)
+}
+
 function Content({ view, by, target }: Props & { target: PanelTarget }) {
   const { report: r, panels, scope, query } = view
   const { currency, gain, net_deposits: flows } = r
@@ -48,6 +56,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
   const signed = (value: string | null) => value == null ? '—' : <GainAmount amount={value} currency={currency} />
   const go = (panel: Panel, options?: Partial<PanelTarget>) => () => panels.open({ panel, day: target.day, ...options })
   const accounts = selected(r)
+  const owns = useOwns(view)
   const h = r.holdings.find(row => row.asset_id === target.asset)
   const breakdown = <ul>
     <PanelRow title="Market change" value={signed(gain.market)} />
@@ -74,16 +83,13 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
         {r.return == null && <p className="note note-warn">No comparable return. A missing value or a day without a positive starting investment can prevent a comparison.</p>}
         <button className="link" onClick={go('coverage')}>See coverage</button>
       </div>
-    case 'coverage': {
-      const reportsOnly = reportsOnlyAccounts(r)
+    case 'coverage':
       return <>
-        <p>An account counts from the day its records start. What it already held then is a change in coverage, not a gain. Accounts shared for reports only count in totals; their holdings are not listed.</p>
+        <p>An account counts from the day its records start. What it already held then is a change in coverage, not a gain.</p>
         <ul>{accounts.map(a => <PanelRow key={a.account_id} title={a.name} sub={a.records_from ? 'Records from ' + a.records_from : 'No history'} value={a.complete ? undefined : 'Partial'} />)}
-          {reportsOnly.map(a => <PanelRow key={a.account_id} title={a.name} sub="Shared for reports only" value={a.complete ? undefined : 'Incomplete'} />)}
           {r.unpriced.map(u => <PanelRow key={u.asset_id} title={u.symbol} sub={u.priced_from ? 'First price on ' + u.priced_from : 'No price available'} />)}
         </ul>
       </>
-    }
     case 'start':
       return <ul>{accounts.map(a => <PanelRow key={a.account_id} title={a.name} value={amount(a.start)} sub={a.records_from ? 'Records from ' + a.records_from : undefined} />)}
         <PanelRow title="Total" value={amount(r.start)} /></ul>
@@ -142,7 +148,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
         <h3 className="mt-5 font-semibold">Accounts</h3>
         <ul>{h.accounts.map(a => <PanelRow key={a.account_id} title={accountName(r, a.account_id)}
           sub={<>{unitsText(h, a.vested_quantity ?? a.quantity)} · Cost {amount(a.cost)}</>} value={amount(a.value)}
-          to={scope === 'personal' ? '/accounts/' + a.account_id + '/holdings/' + h.asset_id : undefined} />)}</ul>
+          to={owns(a.account_id) ? '/accounts/' + a.account_id + '/holdings/' + h.asset_id : undefined} />)}</ul>
         {query.account_id && <DetailLink className="link" to={(scope === 'personal' ? '' : '/h') + '/investments?period=custom&from=' + r.from + '&to=' + r.to + '&panel=holding&asset=' + h.asset_id}>View {h.symbol} across accounts</DetailLink>}
         <h3 className="mt-5 font-semibold">Activity</h3>
         <Activity view={view} asset={h.asset_id} />
@@ -179,6 +185,7 @@ function Entry({ view }: { view: PortfolioView }) {
 function EntryOnDay({ view, date }: { view: PortfolioView; date: string }) {
   const { scope, report: r, panels } = view
   const { currency } = r
+  const owns = useOwns(view)
   const ref = panels.entry!
   const { items, failed, retry, more } = useActivity(scope, { ...view.query, asset_id: ref.asset_id, kind: ref.kind, day: date })
   const e = items?.find(a => a.date === date && a.account_id === ref.account_id && a.asset_id === ref.asset_id && a.transaction_id === ref.transaction_id)
@@ -193,7 +200,7 @@ function EntryOnDay({ view, date }: { view: PortfolioView; date: string }) {
       <PanelRow title={accountName(r,e.account_id)} sub={e.date} value={<EntryValue entry={e} currency={currency} />} />
       <PanelRow title={e.symbol} value={e.quantity} onOpen={r.holdings.some(a => a.asset_id === e.asset_id) ? () => panels.open({ panel: 'holding', asset: e.asset_id, day: panels.current?.day }) : undefined} />
       {e.counter_symbol && <PanelRow title={e.counter_symbol} value={e.counter_quantity} />}
-      {scope === 'personal' && e.transaction_id && <PanelRow title="Original transaction" to={'/transactions?transaction=' + e.transaction_id} />}
+      {owns(e.account_id) && e.transaction_id && <PanelRow title="Original transaction" to={'/transactions?transaction=' + e.transaction_id} />}
     </ul>
   </>
 }

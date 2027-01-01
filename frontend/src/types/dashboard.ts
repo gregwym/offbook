@@ -136,8 +136,9 @@ export type AssetClassAllocation = {
 export type AccountChange = { account_id: number; change: string }
 
 // AccountBalance mirrors backend service.AccountBalance: one account of the
-// book and whose it is. In the household book, reports_only counts in every
-// total; full_read also shows the account's merchants, holdings and entries.
+// book and whose it is. Every account here counts in every figure. full_read
+// says that the reader can open its transactions: it is theirs, or another
+// member made it fully visible.
 export type AccountBalance = {
   account_id: number
   name: string
@@ -159,9 +160,6 @@ export type MerchantSpendItem = {
   merchant: string
   amount: string
   count: number
-  // The closing total row of a household for accounts shared for reports
-  // only: their merchants may not be named.
-  reports_only?: boolean
 }
 
 // RecurringItem mirrors backend service.RecurringItem (#368) — a

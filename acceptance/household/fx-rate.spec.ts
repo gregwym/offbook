@@ -49,8 +49,8 @@ test.describe('household missing exchange rate', () => {
     await expect(band).toContainText('1,000.00')
     await expect(band.getByText('partial', { exact: true }).first()).toBeVisible()
     await expect(band).toContainText(`No exchange rate yet: ${fx.ccy} → USD`)
-    // The private account's currency is never named in household scope.
-    await expect(page.locator('body')).not.toContainText(fx.priv)
+    // The private account's currency is in no household figure.
+    await expect(band).not.toContainText(fx.priv)
     await expectNoOverflow(page)
     await testInfo.attach('h-insights-needs-rate', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { flowPeriods, totalFlow } from '../../lib/cashFlow'
 import { num } from '../../lib/money'
@@ -13,10 +13,11 @@ import { PartialBadge } from '../PartialBadge'
 import { RowLink } from '../RowLink'
 import { DetailSheet } from './DetailSheet'
 import { DetailTable } from './DetailTable'
+import { DrillDrawer, type Drill } from './DrillDrawer'
 import { FlowTotals } from './FlowTotals'
 import { PeriodFailed } from './PeriodFailed'
 import { ReportsLink } from './ReportsLink'
-import { comparable, type PeriodView, whileLoading } from './view'
+import { comparable, type PeriodView, rangeDetailQuery, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView }
 
@@ -66,7 +67,7 @@ function Flow({ height, ...props }: Props & { height?: number }) {
 
 export function CashFlowDetail({ picker, choice, onClose, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void }) {
   const { data, view } = props
-  const personal = data.scope === 'personal'
+  const [drill, setDrill] = useState<Drill | null>(null)
   const currency = data.net_worth_currency
   const daily = view.period.interval === 'day'
   // Most days of a month have no income or spending, so only the others are listed.
@@ -89,7 +90,7 @@ export function CashFlowDetail({ picker, choice, onClose, ...props }: Props & { 
         {rows.length > 0 && (
           <DetailTable
             caption={daily ? 'Days with income or spending' : INTERVALS[view.period.interval].caption}
-            head={['Date', 'Income', 'Spending', 'Net', ...(personal ? [<span key="open" className="sr-only">Open</span>] : [])]}
+            head={['Date', 'Income', 'Spending', 'Net', <span key="open" className="sr-only">Open</span>]}
           >
             {rows.map((p) => (
               <tr key={p.key} className="border-t border-line">
@@ -97,12 +98,17 @@ export function CashFlowDetail({ picker, choice, onClose, ...props }: Props & { 
                 <td className="py-2 text-right"><AmountDisplay amount={p.inflow} currency={currency} /></td>
                 <td className="py-2 text-right"><AmountDisplay amount={p.outflow} currency={currency} /></td>
                 <td className="py-2 text-right text-ink"><AmountDisplay amount={p.net} currency={currency} showPlus /></td>
-                {personal && <td className="w-8.5 pl-1!"><RowLink to={spendingHref({ start: p.key, end: p.to, currency })} label={`${p.label} spending transactions`} /></td>}
+                <td className="w-8.5 pl-1!">
+                  {data.scope === 'personal'
+                    ? <RowLink to={spendingHref({ start: p.key, end: p.to, currency })} label={`${p.label} spending transactions`} />
+                    : <RowLink onOpen={() => setDrill({ name: p.label, amount: p.outflow, query: rangeDetailQuery({ from: p.key, to: p.to }, 'spending') })} label={`${p.label} spending transactions`} />}
+                </td>
               </tr>
             ))}
           </DetailTable>
         )}
       </div>
+      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.retry} />}
     </DetailSheet>
   )
 }

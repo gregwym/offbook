@@ -28,7 +28,7 @@ The two route lists are **mutually exclusive** in the sidebar — switching scop
 
 - **Why at most one household per user?** The hi-fi scope picker is a binary toggle. Multi-household membership would require a 3+ way picker and ambiguous defaults; the product spec explicitly closes this door.
 - **Why per-account visibility (not per-transaction)?** Per-transaction sharing forces the user to make hundreds of decisions and creates a constant leak risk on import. Per-account makes the unit of trust legible: "this account is shared with my household, balance + transactions."
-- **Why two shared levels (not more)?** `reports_only` delivers joint financial reports without surfacing transaction history, and `full_read` adds line detail when both people want it. The old `balance_only` level kept an account out of income, spending, budgets and returns, so the household report was incomplete; ADR 0065 replaced it.
+- **Why two shared levels (not more)?** `reports_only` delivers joint financial reports, merchants and holdings included, without surfacing single transactions, and `full_read` adds those when both people want it. The old `balance_only` level kept an account out of income, spending, budgets and returns, so the household report was incomplete; ADR 0065 replaced it.
 - **Why mutually exclusive route lists (not a unified sidebar)?** Avoids ambient context bleed. When you're acting on shared data you should *know* you are. The scope picker is the only mode signal users need.
 - **Why `invite_only` as default?** Even on a home box, default-open signup means a misconfigured port-forward becomes an account-takeover surface. `local_multi_tenant` is opt-in.
 

@@ -420,7 +420,7 @@ func TestLedgerScale_LedgerDaysComputedOncePerRequest(t *testing.T) {
 	}
 	large = append(large, s.accounts["Card"])
 	bookOf := func(ids []int64) repository.Book {
-		return repository.Book{Plans: repository.UserOwner(s.user), CurrencyOf: s.user, Balances: repository.Accounts(ids...), Flows: repository.Accounts(ids...)}
+		return repository.Book{Plans: repository.UserOwner(s.user), CurrencyOf: s.user, Balances: repository.Accounts(ids...), Listed: repository.Accounts(ids...)}
 	}
 	rec.Reset()
 	if _, err := svc.AccountChanges(ctx, bookOf(small), scaleDate(2026, time.May, 1)); err != nil {
@@ -547,7 +547,7 @@ func (s *scaleLedger) householdBook() repository.Book {
 	}
 	slices.Sort(balances)
 	slices.Sort(flows)
-	return repository.Book{Plans: repository.UserOwner(s.user), CurrencyOf: s.user, Balances: repository.Accounts(balances...), Flows: repository.Accounts(flows...), Shared: true}
+	return repository.Book{Plans: repository.UserOwner(s.user), CurrencyOf: s.user, Balances: repository.Accounts(balances...), Listed: repository.Accounts(flows...), Shared: true}
 }
 
 func scaleOutputs(t *testing.T, s *scaleLedger) map[string]any {

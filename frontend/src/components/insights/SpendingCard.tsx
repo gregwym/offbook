@@ -17,9 +17,6 @@ import type { PeriodReport } from '../../hooks/usePeriodReport'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { PrincipalPaid } from '../PrincipalPaid'
-import { ReportTransactions } from '../reports/ReportTransactions'
-import { EMPTY_REPORT_FILTERS, type ReportDetailQuery } from '../../lib/reports'
-import type { ReportSummary } from '../../types/reports'
 import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { CategoryIcon } from '../CategoryIcon'
@@ -31,7 +28,8 @@ import { Segmented } from '../Segmented'
 import { DetailSheet } from './DetailSheet'
 import { PeriodFailed } from './PeriodFailed'
 import { ReportsLink } from './ReportsLink'
-import { categoryDetailQuery, categoryPeriodHref, comparable, merchantDetailQuery, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
+import { DrillDrawer, type Drill } from './DrillDrawer'
+import { categoryDetailQuery, categoryPeriodHref, comparable, merchantDetailQuery, rangeDetailQuery, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
 
 type Props = { data: InsightsData; view: PeriodView; tab: SpendingView; onTab: (tab: SpendingView) => void }
 type Rows = { data: InsightsData; view: PeriodView; viewKey: string }
@@ -59,15 +57,10 @@ export function SpendingCard({ onOpen, viewKey, ...props }: Props & { onOpen: ()
 
 export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void; viewKey: string }) {
   const { data, view, tab, onTab } = props
-  const [principalOpen, setPrincipalOpen] = useState(false)
+  const [drill, setDrill] = useState<Drill | null>(null)
   const total = totalOf(view)
   const principal = view.report?.principal?.principal_paid
-  const principalReport: ReportSummary | null = principal != null ? {
-    from: view.period.from, to: view.period.to, every: 'month', group_by: 'category',
-    currency: data.net_worth_currency ?? 'USD', income: '0', spending: total ?? '0', net: '0',
-    income_complete: true, spending_complete: !view.report?.principal?.complete, complete: !view.report?.principal?.complete,
-    history_from: data.history_from, flows_from: data.flows_from, groups: [], trend: [],
-  } : null
+  const label = `${view.period.label} spending transactions`
   const reportView = tab === 'merchants'
     ? { groupBy: 'merchant' as const, chart: 'rank' as const }
     : tab === 'trend'
@@ -105,28 +98,18 @@ export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: P
                 amount={principal}
                 complete={view.report?.principal?.complete ?? true}
                 currency={data.net_worth_currency}
-                onOpen={data.scope === 'personal' ? () => setPrincipalOpen(true) : undefined}
+                onOpen={principal != null ? () => setDrill({ name: 'Principal paid', amount: principal, query: rangeDetailQuery(view.period, 'principal') }) : undefined}
                 className="mt-1 text-sm"
               />
             </div>
-            {data.scope === 'personal' && <RowLink to={spendingHref({ start: view.period.from, end: view.period.to, currency: data.net_worth_currency })} label={`${view.period.label} spending transactions`} />}
+            {data.scope === 'personal'
+              ? <RowLink to={spendingHref({ start: view.period.from, end: view.period.to, currency: data.net_worth_currency })} label={label} />
+              : <RowLink onOpen={() => setDrill({ name: 'Spending', amount: total, query: rangeDetailQuery(view.period, 'spending') })} label={label} />}
           </div>
         )}
         <Body {...props} viewKey={viewKey} />
       </div>
-      {data.scope === 'personal' && principalOpen && principalReport && principal != null && (
-        <ReportTransactions
-          scope={data.scope}
-          report={principalReport}
-          query={{ from: view.period.from, to: view.period.to, direction: 'principal', groupBy: 'category', filter: EMPTY_REPORT_FILTERS }}
-          version={0}
-          name="Principal paid"
-          amount={principal}
-          onClose={() => setPrincipalOpen(false)}
-          onChanged={view.retry}
-          onFilterTag={() => { setPrincipalOpen(false) }}
-        />
-      )}
+      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.retry} />}
     </DetailSheet>
   )
 }
@@ -138,8 +121,6 @@ function totalOf({ report }: PeriodView): string | null {
 }
 
 // The card shows the first few rows and onMore opens the rest.
-type Drill = { name: string; amount: string; query: ReportDetailQuery }
-
 function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; onMore?: () => void }) {
   const brief = onMore != null
   const { report } = view
@@ -167,17 +148,7 @@ function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; o
         <Categories data={data} view={view} viewKey={viewKey} onOpenCategory={openCategory} />
       )}
       {drill && (
-        <ReportTransactions
-          scope={data.scope}
-          report={{ currency: data.net_worth_currency ?? 'USD' }}
-          query={drill.query}
-          version={0}
-          name={drill.name}
-          amount={drill.amount}
-          onClose={() => setDrill(null)}
-          onChanged={() => {}}
-          onFilterTag={() => {}}
-        />
+        <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.retry} />
       )}
     </>
   )
@@ -195,8 +166,8 @@ const iconCategory = (data: InsightsData, id: number | null, fallback?: string |
 const colorOf = (data: InsightsData, id: number | null, fallback?: string | null) =>
   categoryDisplayColor(id == null ? null : { id, color: data.categories.get(id)?.color ?? fallback }, fallback)
 
-// behind links the transactions a figure sums (#571); household spending has
-// no list to show. A parent reaches its whole group, a child or direct row
+// behind links the transactions a figure sums (#571). A household opens its
+// drawer instead. A parent reaches its whole group, a child or direct row
 // stays exact.
 const behind = ({ data, view }: Pick<Rows, 'data' | 'view'>, target: SpendTarget) =>
   data.scope === 'personal'
@@ -411,27 +382,21 @@ function Merchants({ data, view, brief, onOpenMerchant }: Pick<Rows, 'data' | 'v
   const merchants = view.report!.merchants!
   const rows = brief ? merchants.slice(0, 5) : merchants
   const most = num(rows[0]?.amount ?? '0')
-  const hasReportsOnly = data.scope === 'household' && data.accounts.some((a) => a.visibility === 'reports_only')
   return (
     <>
       <ul aria-label="Top merchants" className={brief ? 'mt-3' : ''}>
         {rows.map((m) => (
           <BarRow
-            key={m.reports_only ? 'reports-only' : m.merchant}
+            key={m.merchant}
             name={m.merchant}
-            beside={m.reports_only ? undefined : `×${m.count}`}
-            to={m.reports_only ? undefined : merchantHref(data, view, m.merchant)}
-            onOpen={data.scope === 'household' && !m.reports_only ? () => onOpenMerchant(m.merchant, m.amount) : undefined}
+            beside={`×${m.count}`}
+            to={merchantHref(data, view, m.merchant)}
+            onOpen={data.scope === 'household' ? () => onOpenMerchant(m.merchant, m.amount) : undefined}
             fill={num(m.amount) / (most || 1)}
             side={<AmountDisplay amount={m.amount} currency={data.net_worth_currency} className="font-medium text-ink" />}
           />
         ))}
       </ul>
-      {hasReportsOnly && (
-        <p className="mt-2 text-xs text-sub">
-          Spending on accounts shared for reports only is included in totals and shown as one row, not by merchant.
-        </p>
-      )}
     </>
   )
 }

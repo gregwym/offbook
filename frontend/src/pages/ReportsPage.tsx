@@ -19,7 +19,6 @@ import {
   filterChips,
   filterCount,
   GROUP_BY_OPTIONS,
-  groupByLabel,
   intervalNotice,
   readReportView,
   removeReportFilter,
@@ -131,11 +130,11 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
   const recentRaw = !hasAddressView && !hasResolved && userId != null
     ? readRecentReportQuery(userId, scope)
     : null
-  const recent = recentRaw ? reportStateFromQuery(recentRaw, scope) : null
+  const recent = recentRaw ? reportStateFromQuery(recentRaw) : null
   const recentHasFilters = recent ? filterCount(recent.view.filters) > 0 : false
   const recentPending = recent != null && recentHasFilters && options == null
   const recentAllowed = recent != null
-    && (!recentHasFilters || (options != null && filtersPermitted(recent.view.filters, scope, options)))
+    && (!recentHasFilters || (options != null && filtersPermitted(recent.view.filters, options)))
 
   let choice: PeriodChoice
   let baseView: ReportViewState
@@ -146,25 +145,25 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
     } else {
       const empty = new URLSearchParams()
       choice = readChoice(empty)
-      baseView = readReportView(empty, scope)
+      baseView = readReportView(empty)
     }
   } else {
     choice = readChoice(addressParams)
-    baseView = readReportView(addressParams, scope)
+    baseView = readReportView(addressParams)
   }
   const addressHasFilters = !recent && hasAddressView && filterCount(baseView.filters) > 0
   const pendingOptions = recentPending || (addressHasFilters && options == null)
   const resolved = !pendingOptions
   const awaitingEditedOptions = optionsRefresh != null && optionsResult.completedRefresh < optionsRefresh
   const view = options && !awaitingEditedOptions
-    ? { ...baseView, filters: sanitizeFilters(baseView.filters, scope, options) }
+    ? { ...baseView, filters: sanitizeFilters(baseView.filters, options) }
     : baseView
   // While filters wait for the options that can permit them, never show old
   // names, chips or counts. Once options arrive only permitted filters remain.
   const displayFilters = pendingOptions ? EMPTY_REPORT_FILTERS : view.filters
   const start = options?.history_from ?? null
   const period = choice.key === 'all' && !options ? null : periodOf(choice, todayISO(), start)
-  const query = period && resolved ? buildReportQuery(period, view, scope) : null
+  const query = period && resolved ? buildReportQuery(period, view) : null
   const summary = useReportSummary(scope, query, version)
 
   // Write the address and this user's recent view together. In particular,
@@ -176,18 +175,18 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
       writeRecentReportQuery(
         userId,
         scope,
-        reportQueryFromState(readChoice(parsed), readReportView(parsed, scope), scope),
+        reportQueryFromState(readChoice(parsed), readReportView(parsed)),
       )
     }
     setParams(next, { replace: true, state: resolvedState })
   }
   // Controls edit the view that is currently on screen, including a recent
   // view still waiting for its options before it is written to the address.
-  const currentParams = reportViewParams(choice, view, scope)
+  const currentParams = reportViewParams(choice, view)
   const update = (change: (now: URLSearchParams) => URLSearchParams) =>
     commitParams(withReportScope(change(currentParams), scope))
 
-  const canonicalQuery = reportQueryFromState(choice, view, scope)
+  const canonicalQuery = reportQueryFromState(choice, view)
   const filtersChanged = hasAddressView && options != null && !filtersEqual(view.filters, baseView.filters)
   const shouldSyncUrl = resolved && (scoped.stale || (!hasAddressView && recent != null) || filtersChanged)
   const shouldMarkResolved = resolved && !hasResolved
@@ -213,8 +212,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
   }, [resolved, userId, scope, canonicalQuery])
 
   const pickPeriod = (next: PeriodChoice) => update((now) => writeChoice(now, next))
-  const personal = scope !== SCOPE_HOUSEHOLD
-  const chips = filterChips(displayFilters, options, scope)
+  const chips = filterChips(displayFilters, options)
   const count = filterCount(displayFilters)
   const notice = period && summary.report ? intervalNotice(requestedInterval(period, view), summary.report.every) : null
   const days = period?.label.replace(/(?<!–) /g, '\u00a0')
@@ -283,7 +281,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
               className="badge badge-accent"
               aria-label={`Remove ${chip.text}`}
               title={`Remove ${chip.label} filter`}
-              onClick={() => update((now) => removeReportFilter(now, chip.key, scope))}
+              onClick={() => update((now) => removeReportFilter(now, chip.key))}
             >
               {chip.text} <X size={12} aria-hidden="true" />
             </button>
@@ -292,8 +290,8 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
         </div>
       )}
 
-      {!personal && (
-        <p className="mt-3 text-xs text-sub">Shared accounts only · Every shared account counts in totals; names come only from fully visible accounts.</p>
+      {scope === SCOPE_HOUSEHOLD && (
+        <p className="mt-3 text-xs text-sub">Shared accounts only · Every shared account counts. Other members’ transactions are listed only from fully visible accounts.</p>
       )}
 
       {optionsResult.state === 'error' && <LoadFailed what="report filters" retry={optionsResult.retry} />}
@@ -316,26 +314,22 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
               ))}
             </select>
           </label>
-          {personal ? (
-            // Cash Flow Trend is always Income vs. spending; grouping belongs
-            // to the Sankey and the side lists around it.
-            view.tab !== 'cash-flow' || view.chart !== 'trend' ? (
-              <label className="flex items-center gap-2 text-xs text-sub">
-                Group by
-                <select
-                  aria-label="Group by"
-                  className="input input-sm"
-                  value={view.groupBy}
-                  onChange={(event) => update((now) => writeReportGroupBy(now, event.target.value as ReportGroupBy))}
-                >
-                  {GROUP_BY_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </label>
-            ) : null
-          ) : (
-            <span className="text-xs text-sub">By {groupByLabel('category').toLowerCase()}</span>
+          {/* Cash Flow Trend is always Income vs. spending; grouping belongs to
+              the Sankey and the side lists around it. */}
+          {(view.tab !== 'cash-flow' || view.chart !== 'trend') && (
+            <label className="flex items-center gap-2 text-xs text-sub">
+              Group by
+              <select
+                aria-label="Group by"
+                className="input input-sm"
+                value={view.groupBy}
+                onChange={(event) => update((now) => writeReportGroupBy(now, event.target.value as ReportGroupBy))}
+              >
+                {GROUP_BY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
       )}
@@ -367,7 +361,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
             setVersion((n) => n + 1)
             setOptionsRefresh(optionsResult.refresh())
           }}
-          onFilterTag={(tag) => update((now) => writeReportFilters(now, { ...view.filters, tag }, scope))}
+          onFilterTag={(tag) => update((now) => writeReportFilters(now, { ...view.filters, tag }))}
         />
       )}
 
@@ -379,7 +373,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
           filters={view.filters}
           onApply={(next) => {
             setFiltersOpen(false)
-            update((now) => writeReportFilters(now, next, scope))
+            update((now) => writeReportFilters(now, next))
           }}
           onClose={() => setFiltersOpen(false)}
         />
@@ -400,7 +394,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
           view={view}
           onApply={(nextChoice, nextView) => {
             setSavedOpen(false)
-            commitParams(withReportScope(reportViewParams(nextChoice, nextView, scope), scope))
+            commitParams(withReportScope(reportViewParams(nextChoice, nextView), scope))
             setVersion((n) => n + 1)
             setViewEpoch((n) => n + 1)
           }}

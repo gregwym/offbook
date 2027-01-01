@@ -27,10 +27,8 @@ export function reportsHref({ scope, choice, tab, groupBy = 'category', chart }:
     params.set('from', choice.from)
     params.set('to', choice.to)
   }
-  // A household only ever groups by category; never carry a personal group.
-  const safeGroup: ReportGroupBy = scope === SCOPE_HOUSEHOLD ? 'category' : groupBy
   params.set('tab', tab)
-  params.set('group_by', safeGroup)
+  params.set('group_by', groupBy)
   const withChart = chart ? writeReportChart(params, chart, tab) : params
   const scoped = withReportScope(withChart, scope)
   return `${scope === SCOPE_HOUSEHOLD ? '/h/reports' : '/reports'}?${scoped.toString()}`

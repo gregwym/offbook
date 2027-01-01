@@ -38,18 +38,22 @@ export function categoryPeriodHref(
   return present ? spendingHref({ start: days.from, end: days.to, ...target, currency: data.net_worth_currency }) : undefined
 }
 
+// rangeDetailQuery is the shared report detail behind everything one direction
+// adds up in these days.
+export const rangeDetailQuery = ({ from, to }: DateSpan, direction: 'spending' | 'principal'): ReportDetailQuery =>
+  ({ from, to, direction, groupBy: 'category', filter: EMPTY_REPORT_FILTERS })
+
 // categoryDetailQuery is the shared report detail behind a household
 // spending figure: the days and categories the figure sums, as the Reports
 // drawer reads them.
 export function categoryDetailQuery(days: DateSpan, target: SpendTarget): ReportDetailQuery {
-  const base = { from: days.from, to: days.to, direction: 'spending' as const, groupBy: 'category' as const, filter: EMPTY_REPORT_FILTERS }
+  const base = rangeDetailQuery(days, 'spending')
   if (target.categoryID == null) return { ...base, groupKey: 'category:none' }
   const ids = [target.categoryID, ...(target.subcategoryIDs ?? []).filter((id) => id !== target.categoryID)]
   return { ...base, categoryIDs: ids }
 }
 
-// merchantDetailQuery is the shared report detail behind one named household
-// merchant. Only fully readable accounts have merchant lines to list.
+// merchantDetailQuery is the shared report detail behind one merchant.
 export function merchantDetailQuery(days: DateSpan, merchant: string): ReportDetailQuery {
   return {
     from: days.from, to: days.to, direction: 'spending', groupBy: 'merchant',

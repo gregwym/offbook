@@ -10,23 +10,21 @@ type Book struct {
 	Plans PlanOwner
 	// CurrencyOf is the user whose primary currency the reports use.
 	CurrencyOf int64
-	// Balances are the accounts whose numbers count in reports and plans.
-	// Flows are the ones whose transactions, merchants and holdings may be
-	// read by name too. A household share counts in Balances; only a fully
-	// readable share is in Flows as well.
-	Balances, Flows AccountSet
+	// Balances are the accounts that count in reports and plans. Every sum over
+	// them may be shown, by category, merchant, account or holding.
+	// Listed are the ones among them whose single transactions may be shown:
+	// the reader's own, and those another member shares as fully visible.
+	Balances, Listed AccountSet
 	// ReadOnly means the user may look at the plans but not change them.
 	ReadOnly bool
-	// Shared is true for a household book. Household summaries carry
-	// aggregates by category only, and name content only from fully readable
-	// accounts.
+	// Shared is true for a household book.
 	Shared bool
 }
 
 // PersonalBook covers everything one person owns and does not hide.
 func PersonalBook(userID int64) Book {
 	own := ShownAccounts(userID)
-	return Book{Plans: UserOwner(userID), CurrencyOf: userID, Balances: own, Flows: own}
+	return Book{Plans: UserOwner(userID), CurrencyOf: userID, Balances: own, Listed: own}
 }
 
 // Counts reports whether the account's numbers count in the book.
@@ -34,22 +32,21 @@ func (b Book) Counts(accountID int64) bool {
 	return b.Balances.owner != 0 || slices.Contains(b.Balances.ids, accountID)
 }
 
-// Names reports whether the book may name what the account holds, its
-// merchants and its line details. A share for reports only counts its value
-// without naming its contents.
-func (b Book) Names(accountID int64) bool {
-	return b.Flows.owner != 0 || slices.Contains(b.Flows.ids, accountID)
+// Lists reports whether the book may show the account's single transactions.
+func (b Book) Lists(accountID int64) bool {
+	return b.Listed.owner != 0 || slices.Contains(b.Listed.ids, accountID)
 }
 
 // ReportsOnlyAccounts are the shared accounts that count in the book's
-// numbers but may not be named line by line. It is empty for a personal book.
+// numbers but whose transactions may not be listed. It is empty for a personal
+// book.
 func (b Book) ReportsOnlyAccounts() AccountSet {
 	if b.Balances.owner != 0 {
 		return AccountSet{}
 	}
 	var ids []int64
 	for _, id := range b.Balances.ids {
-		if !slices.Contains(b.Flows.ids, id) {
+		if !slices.Contains(b.Listed.ids, id) {
 			ids = append(ids, id)
 		}
 	}

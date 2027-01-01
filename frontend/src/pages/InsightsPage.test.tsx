@@ -716,7 +716,7 @@ describe('InsightsPage time period', () => {
     pick('Last month')
     await screen.findByLabelText('Sep 1 – Sep 30, 2026 totals')
     expect(await card('Spending')).toHaveTextContent('Dining$310.40')
-    expect(screen.queryByRole('link', { name: /transactions$/ })).toBeNull()
+    expect(within(await card('Spending')).queryByRole('link', { name: /transactions$/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Cash flow details' }))
     const detail = await screen.findByRole('dialog')
     // Household still has no links into member rows; only the Reports entry.
@@ -1009,7 +1009,7 @@ describe('InsightsPage spending drill-down links', () => {
     expect(rows()).toHaveLength(5)
   })
 
-  it('opens a household category’s shared transactions in the same read-only drawer', async () => {
+  it('opens a household category’s shared transactions in the drawer, another member’s read-only', async () => {
     setHouseholdScope(1)
     const queries: URLSearchParams[] = []
     server.use(http.get('*/reports/transactions', ({ request }) => {
@@ -1017,7 +1017,7 @@ describe('InsightsPage spending drill-down links', () => {
       queries.push(query)
       return HttpResponse.json({
         from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'category', currency: 'USD',
-        data: [{ transaction_id: 501, date: '2026-10-08', merchant: 'Green Market', account_id: 1, account_name: 'Shared Checking', amount: '120', categories: ['Groceries'], refund: false, split: false }],
+        data: [{ transaction_id: 501, date: '2026-10-08', merchant: 'Green Market', account_id: 77, account_name: 'Shared Checking', amount: '120', categories: ['Groceries'], refund: false, split: false }],
         total: 1, limit: 25, offset: 0, amount_total: '120', reports_only_amount: '30',
       })
     }))
@@ -1044,36 +1044,33 @@ describe('InsightsPage spending drill-down links', () => {
     expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
   })
 
-  it('opens a household named merchant’s shared transactions and leaves the reports-only row unlinked', async () => {
+  it('opens a household merchant’s shared transactions', async () => {
     setHouseholdScope(1)
     const queries: URLSearchParams[] = []
     server.use(
       http.get('*/dashboard/top-merchants', () => HttpResponse.json({
         data: [
-          { merchant: 'Travel market', amount: '90', count: 2, complete: true },
-          { merchant: 'From accounts shared for reports only', amount: '30', count: 0, complete: true, reports_only: true },
+          { merchant: 'Travel market', amount: '120', count: 2, complete: true },
         ],
-        total: 2,
+        total: 1,
       })),
       http.get('*/reports/transactions', ({ request }) => {
         const query = new URL(request.url).searchParams
         queries.push(query)
         return HttpResponse.json({
           from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'merchant', currency: 'USD',
-          data: [{ transaction_id: 502, date: '2026-10-09', merchant: 'Travel market', account_id: 1, account_name: 'Shared Checking', amount: '90', categories: ['Groceries'], refund: false, split: false }],
-          total: 1, limit: 25, offset: 0, amount_total: '90',
+          data: [{ transaction_id: 502, date: '2026-10-09', merchant: 'Travel market', account_id: 77, account_name: 'Shared Checking', amount: '90', categories: ['Groceries'], refund: false, split: false }],
+          total: 1, limit: 25, offset: 0, amount_total: '120', reports_only_amount: '30',
         })
       }),
     )
     renderPage(<InsightsPage />)
     const band = await card('Spending')
     fireEvent.click(within(band).getByRole('button', { name: 'Merchants' }))
-    const rest = (await within(band).findByText('From accounts shared for reports only')).closest('li') as HTMLElement
-    expect(within(rest).queryByRole('button')).toBeNull()
-    fireEvent.click(within(band).getByRole('button', { name: 'Travel market transactions' }))
+    fireEvent.click(await within(band).findByRole('button', { name: 'Travel market transactions' }))
     const drawer = await screen.findByRole('dialog', { name: 'Travel market' })
     expect(within(within(drawer).getByRole('list', { name: 'Travel market transactions' })).getByText('Travel market')).toBeVisible()
-    expect(within(drawer).queryByText('From accounts shared for reports only')).toBeNull()
+    expect(within(drawer).getByText('From accounts shared for reports only')).toBeVisible()
     expect(queries[0].get('scope')).toBe('household')
     expect(queries[0].get('direction')).toBe('spending')
     expect(queries[0].get('group_by')).toBe('merchant')
@@ -2098,38 +2095,41 @@ describe('InsightsPage category groups', () => {
 describe('InsightsPage household sharing levels', () => {
   beforeEach(() => { resetStores() })
 
-  it('shows merchant and recurring names only from fully visible accounts and says when reports-only accounts are left out', async () => {
+  it('names merchants and recurring charges of accounts shared for reports only, with the transactions behind them', async () => {
     setHouseholdScope(1)
+    const queries: URLSearchParams[] = []
     server.use(
-      http.get('*/dashboard/accounts', () => HttpResponse.json({
-        data: [
-          { account_id: 1, name: 'Joint checking', account_type: 'checking', currency: 'USD', balance: '200', complete: true, owner_user_id: 1, visibility: 'full_read' },
-          { account_id: 2, name: 'Quiet savings', account_type: 'savings', currency: 'USD', balance: '300', complete: true, owner_user_id: 2, visibility: 'reports_only' },
-        ],
-        total: 2,
-      })),
       http.get('*/dashboard/top-merchants', () => HttpResponse.json({
         data: [
           { merchant: 'Cafe Read', amount: '80', count: 2, complete: true },
-          { merchant: 'From accounts shared for reports only', amount: '40', count: 0, complete: true, reports_only: true },
+          { merchant: 'Quiet Bistro', amount: '40', count: 1, complete: true },
         ],
       })),
-      http.get('*/dashboard/recurring', () => HttpResponse.json({ data: [], total: 0 })),
+      http.get('*/dashboard/recurring', () => HttpResponse.json({ data: [{
+        merchant: 'Quiet Gym', cadence: 'monthly', last_amount: '25', monthly_equivalent: '25', reported_monthly: '25', currency: 'USD',
+        last_date: '2026-10-05', next_expected_date: '2026-11-05', status: 'active',
+      }], total: 1 })),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        queries.push(query)
+        return HttpResponse.json({
+          from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'merchant', currency: 'USD',
+          data: [], total: 0, limit: 25, offset: 0, amount_total: '300', reports_only_amount: '300',
+        })
+      }),
     )
     renderPage(<InsightsPage />)
     const spending = await card('Spending')
     fireEvent.click(within(spending).getByRole('button', { name: 'Merchants' }))
     const list = await within(spending).findByRole('list', { name: 'Top merchants' })
-    expect(within(list).getByText('Cafe Read').closest('li')).toHaveTextContent('80.00')
-    const rest = within(list).getByText('From accounts shared for reports only').closest('li')
-    expect(rest).toHaveTextContent('40.00')
-    expect(rest).not.toHaveTextContent('×')
-    expect(list).not.toHaveTextContent('Quiet Bistro')
-    expect(spending).toHaveTextContent('accounts shared for reports only is included in totals and shown as one row, not by merchant')
-    expect(within(list).queryAllByRole('link')).toHaveLength(0)
+    expect(within(list).getByText('Quiet Bistro').closest('li')).toHaveTextContent('40.00')
 
     const recurring = await card('Recurring charges')
-    expect(await within(recurring).findByText(/No recurring charges from fully visible accounts/)).toHaveTextContent('accounts shared for reports only aren’t listed')
+    fireEvent.click(await within(recurring).findByRole('button', { name: 'Quiet Gym transactions' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Quiet Gym' })
+    expect(await within(drawer).findByText('From accounts shared for reports only')).toBeVisible()
+    expect(queries[0].get('scope')).toBe('household')
+    expect(queries[0].get('group_key')).toBe('merchant:Quiet Gym')
   })
 })
 
@@ -2271,8 +2271,8 @@ describe('InsightsPage household account ledger', () => {
   const base = { user_id: 1, account_id: 1, asset_id: 1, kind: 'flow', source: 'manual', description_clean: null,
     merchant_name: null, transaction_date: '2026-10-10', created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }
   const sharedAccounts = [
-    { name: 'Shared Checking', account_id: 1, account_type: 'checking', currency: 'USD', balance: '900', complete: true, owner_user_id: 2, visibility: 'full_read' },
-    { name: 'Reports Savings', account_id: 2, account_type: 'savings', currency: 'USD', balance: '400', complete: true, owner_user_id: 2, visibility: 'reports_only' },
+    { name: 'Shared Checking', account_id: 71, account_type: 'checking', currency: 'USD', balance: '900', complete: true, owner_user_id: 2, visibility: 'full_read' },
+    { name: 'Reports Savings', account_id: 72, account_type: 'savings', currency: 'USD', balance: '400', complete: true, owner_user_id: 2, visibility: 'reports_only' },
   ]
 
   it('opens a fully visible shared account’s whole ledger read-only and pages through it', async () => {
@@ -2283,7 +2283,7 @@ describe('InsightsPage household account ledger', () => {
       http.get('*/household/accounts/:id/transactions', ({ request, params }) => {
         const query = new URL(request.url).searchParams
         calls.push(query)
-        expect(params.id).toBe('1')
+        expect(params.id).toBe('71')
         const offset = Number(query.get('offset') ?? 0)
         const data = offset === 0 ? [
           { ...base, id: 71, category_id: 1, amount: '-42.50', merchant_name: 'Corner Cafe', tags: ['trip'], transaction_date: '2026-10-12' },
@@ -2367,10 +2367,27 @@ describe('InsightsPage household account ledger', () => {
     expect(within(accounts).getByRole('link', prompt)).toHaveAttribute('href', '/h/settings')
     unmount()
 
-    shared = [sharedAccounts[0], { ...sharedAccounts[1], owner_user_id: 1 }]
+    shared = [sharedAccounts[0], { ...sharedAccounts[1], account_id: fx.account1.id, owner_user_id: 1, visibility: 'full_read' }]
     renderPage(<InsightsPage />)
     accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
     expect(await within(accounts).findByText('Reports Savings')).toBeVisible()
     expect(within(accounts).queryByRole('link', prompt)).toBeNull()
+  })
+
+  it('opens the reader’s own accounts as in their own book and lists those not shared for them alone', async () => {
+    setHouseholdScope(1)
+    const mine = { ...fx.account1, name: 'My Checking' }
+    server.use(
+      http.get('*/accounts', () => HttpResponse.json({ data: [mine, { ...mine, id: 9, name: 'Private Cash' }], total: 2 })),
+      http.get('*/dashboard/accounts', () => HttpResponse.json({
+        data: [...sharedAccounts, { ...sharedAccounts[0], account_id: mine.id, name: mine.name, owner_user_id: 1 }], total: 3,
+      })),
+    )
+    renderPage(<InsightsPage />)
+    const accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
+    expect(await within(accounts).findByRole('link', { name: 'My Checking transactions' })).toHaveAttribute('href', '/accounts/1')
+    expect(within(accounts).getByRole('heading', { name: 'Not shared' })).toBeVisible()
+    expect(within(accounts).getByText('Only you see these. They are not in household figures.')).toBeVisible()
+    expect(within(accounts).getByRole('link', { name: 'Private Cash transactions' })).toHaveAttribute('href', '/accounts/9')
   })
 })
