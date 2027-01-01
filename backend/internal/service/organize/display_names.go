@@ -103,18 +103,34 @@ const maxNamesInUse = 100
 // nameCSVBatch asks one batch. A garbled reply keeps its readable answers and
 // asks the unanswered rows once more on their own; so do omissions and names
 // that no longer say who was paid.
-// What still has no answer gets a retry time and stays local in the meantime.
+// A reply the model cut off halves the batch and asks again until every row
+// has an answer or is cut off alone; only that row gets a retry time and stays
+// local in the meantime. Every request counts against the daily budget.
 func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, hidden []int64, groups []repository.CSVDisplayGroup) error {
 	inUse, err := repository.CSVNamesInUse(ctx, s.db, groups[0].UserID, maxNamesInUse)
 	if err != nil {
 		return err
 	}
-	remaining := groups
-	for try := 1; len(remaining) > 0; try++ {
-		candidates := make([]categorization.NameCandidate, len(remaining))
-		for i, g := range remaining {
+	type waiting struct {
+		group   repository.CSVDisplayGroup
+		retried bool
+	}
+	queue := make([]waiting, len(groups))
+	for i, g := range groups {
+		queue[i] = waiting{group: g}
+	}
+	size, retryOnly := len(queue), 0
+	for len(queue) > 0 {
+		n := min(size, len(queue))
+		if retryOnly > 0 {
+			n = min(n, retryOnly)
+			retryOnly = 0
+		}
+		chunk := queue[:n]
+		candidates := make([]categorization.NameCandidate, n)
+		for i, w := range chunk {
 			candidates[i] = categorization.NameCandidate{
-				Ref: i, Direction: g.Direction(), Description: csvmerchant.CSVDisplayInput(g.Description),
+				Ref: i, Direction: w.group.Direction(), Description: csvmerchant.CSVDisplayInput(w.group.Description),
 			}
 		}
 		var verdicts []categorization.NameVerdict
@@ -133,6 +149,19 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 			verdicts, err = namer.NameCSV(ctx, candidates, inUse)
 			return err
 		})
+		if errors.Is(err, service.AnalysisTruncated) {
+			var single bool
+			size, single = cutOffBatch(n)
+			if single {
+				g := chunk[0].group
+				at := s.now().Add(retryAfter(failure(err)))
+				if merr := repository.RetryCSVDisplayName(ctx, s.db, g.UserID, g.InputKey, at); merr != nil {
+					return merr
+				}
+				queue = queue[1:]
+			}
+			continue
+		}
 		if err != nil && !errors.Is(err, service.AnalysisInvalid) {
 			if errors.Is(err, errStopped) || errors.Is(err, errHiddenChanged) {
 				return err
@@ -141,16 +170,16 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 				return ctx.Err()
 			}
 			at := s.now().Add(retryAfter(failure(err)))
-			for _, g := range remaining {
-				if merr := repository.RetryCSVDisplayName(ctx, s.db, g.UserID, g.InputKey, at); merr != nil {
+			for _, w := range queue {
+				if merr := repository.RetryCSVDisplayName(ctx, s.db, w.group.UserID, w.group.InputKey, at); merr != nil {
 					return merr
 				}
 			}
 			return err
 		}
-		answered := make([]bool, len(remaining))
+		answered := make([]bool, n)
 		for _, v := range verdicts {
-			if v.Ref < 0 || v.Ref >= len(remaining) || answered[v.Ref] {
+			if v.Ref < 0 || v.Ref >= n || answered[v.Ref] {
 				continue
 			}
 			name := csvmerchant.FixCapitals(categorization.NormalizeCSVDisplayName(v.Name))
@@ -158,31 +187,37 @@ func (s *Service) nameCSVBatch(ctx context.Context, namer categorization.Namer, 
 				continue
 			}
 			answered[v.Ref] = true
-			g := remaining[v.Ref]
+			g := chunk[v.Ref].group
 			if err := repository.SaveCSVDisplayName(ctx, s.db, g.UserID, g.InputKey, name); err != nil {
 				return err
 			}
 		}
-		var rest []repository.CSVDisplayGroup
-		for i, g := range remaining {
-			if !answered[i] {
-				rest = append(rest, g)
+		var retryNow, deferred []repository.CSVDisplayGroup
+		for i, w := range chunk {
+			if answered[i] {
+				continue
+			}
+			if w.retried {
+				deferred = append(deferred, w.group)
+				continue
+			}
+			retryNow = append(retryNow, w.group)
+		}
+		nextQueue := make([]waiting, 0, len(retryNow)+len(queue)-n)
+		for _, g := range retryNow {
+			nextQueue = append(nextQueue, waiting{group: g, retried: true})
+		}
+		nextQueue = append(nextQueue, queue[n:]...)
+		queue = nextQueue
+		retryOnly = len(retryNow)
+		if len(deferred) > 0 {
+			at := s.now().Add(retryAfter(string(service.AnalysisInvalid)))
+			for _, g := range deferred {
+				if err := repository.RetryCSVDisplayName(ctx, s.db, g.UserID, g.InputKey, at); err != nil {
+					return err
+				}
 			}
 		}
-		if len(rest) == 0 {
-			return nil
-		}
-		if try == 1 {
-			remaining = rest
-			continue
-		}
-		at := s.now().Add(retryAfter(string(service.AnalysisInvalid)))
-		for _, g := range rest {
-			if err := repository.RetryCSVDisplayName(ctx, s.db, g.UserID, g.InputKey, at); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
 	return nil
 }
