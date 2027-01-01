@@ -375,6 +375,82 @@ func TestFixedAsset_UpdateValuePastDateChangesOnlyNetWorth(t *testing.T) {
 	}
 }
 
+// Review regression: a value reported before the asset's first record makes
+// the asset join the history at that earlier day with the value reported then,
+// not with the later opening row's difference.
+func TestFixedAsset_BackfillBeforeFirstRecordShowsBackfilledValueInJoined(t *testing.T) {
+	for _, tc := range []struct {
+		name, added, backfilled string
+	}{
+		{"rose", "500000", "400000"},
+		{"fell", "20000", "30000"},
+		{"equal", "500000", "500000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newFAEnv(t)
+			ctx := context.Background()
+			backfillDay := e.today.AddDate(-2, 0, -10)
+			monthStart := time.Date(backfillDay.Year(), backfillDay.Month(), 1, 0, 0, 0, 0, time.UTC)
+			from := monthStart.AddDate(0, -1, 0)
+			to := monthStart.AddDate(0, 2, 0)
+			e.checking("Checking", "USD", "10000", from.AddDate(0, -1, 0))
+			home := e.asset("Home", "USD", tc.added, e.today)
+			asOf := backfillDay.Add(12 * time.Hour)
+			if _, err := e.accounts.UpdateBalance(ctx, e.uid, home.ID, service.UpdateBalanceInput{
+				Balance: fdec(tc.backfilled), AsOf: &asOf,
+			}); err != nil {
+				t.Fatalf("backfill value: %v", err)
+			}
+
+			points, err := e.dash.NetWorth(ctx, repository.PersonalBook(e.uid), service.Span{From: from, To: to, Every: service.EveryMonth})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantDate := backfillDay.Format(time.DateOnly)
+			var found *service.JoinedValue
+			for i := range points {
+				for j := range points[i].Joined {
+					if points[i].Joined[j].AccountID == home.ID && points[i].Joined[j].Date == wantDate {
+						found = &points[i].Joined[j]
+					}
+				}
+			}
+			if found == nil {
+				t.Fatalf("no joined entry for %s on %s in %+v", home.Name, wantDate, points)
+			}
+			if !fdec(found.Value).Equal(fdec(tc.backfilled)) {
+				t.Errorf("joined value = %s, want backfilled %s", found.Value, tc.backfilled)
+			}
+		})
+	}
+}
+
+// Changing an asset's account type returns its loans to "asset not added
+// here" instead of leaving a pointer to a non-asset behind.
+func TestFixedAsset_ChangingAssetTypeClearsLoanLinks(t *testing.T) {
+	e := newFAEnv(t)
+	ctx := context.Background()
+	on := e.day(-30)
+	home := e.asset("Home", "USD", "500000", on)
+	mortgage := e.loan("Mortgage", "USD", "-300000", on, false, ptr(home.ID))
+
+	if _, err := e.accounts.Update(ctx, e.uid, home.ID, service.UpdateAccountInput{
+		AccountType: ptr("checking"), InstitutionSlug: ptr("fixture"),
+	}); err != nil {
+		t.Fatalf("change asset type: %v", err)
+	}
+	loan, err := e.accounts.Get(ctx, e.uid, mortgage.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loan.FixedAssetAccountID != nil || loan.Unsecured {
+		t.Errorf("loan after asset type change = link %v unsecured %v, want not-added (nil, false)", loan.FixedAssetAccountID, loan.Unsecured)
+	}
+	if _, err := e.accounts.Update(ctx, e.uid, mortgage.ID, service.UpdateAccountInput{Name: ptr("Renamed")}); err != nil {
+		t.Errorf("saving loan after asset type change: %v", err)
+	}
+}
+
 // Acceptance 4/5 first part: attaching an already secured loan to a newly
 // added asset leaves past months' Fixed assets outflow and Net unchanged.
 func TestFixedAsset_AttachingExistingLoanKeepsPastOutflowsAndNet(t *testing.T) {

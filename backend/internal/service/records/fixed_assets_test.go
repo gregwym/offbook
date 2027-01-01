@@ -93,6 +93,20 @@ func TestFixedAsset_RecordsCreateLinkDeleteAndUndo(t *testing.T) {
 		t.Fatalf("re-linked loan link=%v unsecured=%v, want %d/false", stored.FixedAssetAccountID, stored.Unsecured, home)
 	}
 
+	// Changing the asset's type clears the loan pointer in the same receipt,
+	// and undo restores both rows.
+	retyped := b.change(edit("accounts", "update", home, fields{"account_type": "checking", "institution_slug": "fixture"}))
+	b.ok(b.db.First(&stored, loan).Error)
+	if stored.FixedAssetAccountID != nil || stored.Unsecured {
+		t.Fatalf("loan after asset type change link=%v unsecured=%v, want nil/false", stored.FixedAssetAccountID, stored.Unsecured)
+	}
+	b.undo(retyped)
+	b.ok(b.db.First(&stored, loan).Error)
+	if stored.FixedAssetAccountID == nil || *stored.FixedAssetAccountID != home || stored.Unsecured {
+		t.Fatalf("loan after undo type change link=%v unsecured=%v, want %d/false", stored.FixedAssetAccountID, stored.Unsecured, home)
+	}
+	b.has("accounts", home, fields{"account_type": "fixed_asset"})
+
 	_ = usd
 }
 

@@ -558,6 +558,8 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 			       (a.account_type = 'fixed_asset' OR (a.account_type = 'loan' AND a.fixed_asset_account_id IS NOT NULL)) AS fixed_asset,
 			       `+ledgerDaySQL+` AS row_day,
 			       CASE
+			         WHEN a.account_type = 'fixed_asset' THEN
+			           CASE WHEN `+ledgerDaySQL+` = MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, held.id, t.asset_id) THEN `+ledgerAmountSQL+` ELSE 0 END
 			         WHEN t.kind = '`+model.KindOpeningBalance+`' AND began.amount IS NULL THEN t.amount
 			         WHEN t.kind = '`+model.KindOpeningBalance+`' AND `+ledgerDaySQL+` = MIN(`+ledgerDaySQL+`) OVER (PARTITION BY t.account_id, held.id, t.asset_id) THEN began.amount
 			         ELSE 0 END AS qty

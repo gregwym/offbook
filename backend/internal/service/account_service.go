@@ -328,6 +328,7 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 	if in.InstitutionSlug != nil {
 		a.InstitutionSlug = strings.TrimSpace(*in.InstitutionSlug)
 	}
+	previousType := a.AccountType
 	if in.AccountType != nil {
 		a.AccountType = strings.TrimSpace(*in.AccountType)
 	}
@@ -406,7 +407,24 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 		}
 		a.PrimaryQuoteAssetID = asset.ID
 	}
-	if err := s.repo.Update(ctx, a); err != nil {
+	if previousType == "fixed_asset" && a.AccountType != "fixed_asset" {
+		// An asset that is no longer a fixed asset hands its loans back to
+		// "asset not added here" in the same transaction, as deletion does.
+		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := repository.NewAccountRepository(tx).Update(ctx, a); err != nil {
+				return err
+			}
+			return tx.WithContext(ctx).Model(&model.Account{}).
+				Where("user_id = ? AND fixed_asset_account_id = ? AND deleted_at IS NULL", userID, a.ID).
+				Update("fixed_asset_account_id", nil).Error
+		})
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return nil, ErrAccountNotFound
+			}
+			return nil, fmt.Errorf("update account: %w", err)
+		}
+	} else if err := s.repo.Update(ctx, a); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrAccountNotFound
 		}
