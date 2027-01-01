@@ -61,9 +61,14 @@ func TestDebugKey_ReadsAndChangesEveryUser(t *testing.T) {
 		t.Fatal(text)
 	}
 	contains(t, text, `"command":"UPDATE 1"`, `"preview":true`)
+	if text, failed = c.try("sql", obj{"statements": []string{update, "/**/commit"}, "preview": true}); !failed {
+		t.Errorf("a preview committed: %s", text)
+	}
 	for name, statements := range map[string][]string{
 		"a later failure":       {update, "SELECT * FROM no_such_table"},
 		"an early commit":       {update, "commit;"},
+		"a commented commit":    {update, "/* done */ -- now\nCOMMIT"},
+		"a result that escapes": {update, "SELECT repeat(chr(1), 200000)"},
 		"a result out of range": {update, "SELECT repeat('x', 1000) FROM generate_series(1, 2000)"},
 		"nothing":               {},
 	} {
@@ -78,6 +83,10 @@ func TestDebugKey_ReadsAndChangesEveryUser(t *testing.T) {
 	c.call("sql", obj{"statements": []string{update}})
 	if got := amount(); got == before {
 		t.Errorf("amount is still %s after the write", got)
+	}
+	mustTry(c, "SET application_name = 'left-behind'")
+	for range 5 {
+		lacks(t, mustTry(c, "SHOW application_name"), "left-behind")
 	}
 	contains(t, mustTry(c, "SELECT email FROM users WHERE id = "+itoa(other)), "debug-other")
 }

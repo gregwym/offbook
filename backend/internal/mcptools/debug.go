@@ -3,8 +3,10 @@ package mcptools
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
-	"slices"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,6 +54,10 @@ type sqlResult struct {
 	Command string      `json:"command"`
 }
 
+// endsTransaction matches a statement that would save a preview, or part of a
+// list that fails later. Comments can stand before it.
+var endsTransaction = regexp.MustCompile(`(?is)^(?:\s|;|--[^\n]*(?:\n|$)|/\*.*?\*/)*(commit|end|rollback|abort)\b`)
+
 var errSQLPreview = errors.New("mcptools: preview")
 
 func (src Sources) sqlTool() mcpserver.Tool {
@@ -65,10 +71,8 @@ func (src Sources) runSQL(ctx context.Context, _ int64, in sqlInput) (any, error
 		return nil, service.NewInputError("provide at least one statement")
 	}
 	for _, statement := range in.Statements {
-		// These would save a preview, or part of a list that fails later.
-		if first := strings.Fields(strings.ToUpper(strings.ReplaceAll(statement, ";", " "))); len(first) > 0 &&
-			slices.Contains([]string{"COMMIT", "END", "ROLLBACK", "ABORT"}, first[0]) {
-			return nil, service.NewInputError("leave out %s: the statements already run in one transaction", first[0])
+		if found := endsTransaction.FindStringSubmatch(statement); found != nil {
+			return nil, service.NewInputError("leave out %s: the statements already run in one transaction", found[1])
 		}
 	}
 	pool, err := src.DB.DB()
@@ -79,7 +83,9 @@ func (src Sources) runSQL(ctx context.Context, _ int64, in sqlInput) (any, error
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = conn.Close() }()
+	// SET, temporary tables and locks outlive a transaction, so this connection
+	// is thrown away instead of serving other requests.
+	defer func() { _ = conn.Raw(func(any) error { return driver.ErrBadConn }) }()
 	results, err := runInOne(ctx, conn, in)
 	var refused *pgconn.PgError
 	if errors.As(err, &refused) {
@@ -97,8 +103,8 @@ func (src Sources) runSQL(ctx context.Context, _ int64, in sqlInput) (any, error
 
 func runInOne(ctx context.Context, conn *sql.Conn, in sqlInput) ([]sqlResult, error) {
 	results := make([]sqlResult, 0, len(in.Statements))
-	err := conn.Raw(func(driver any) error {
-		return pgx.BeginFunc(ctx, driver.(*stdlib.Conn).Conn(), func(tx pgx.Tx) error {
+	err := conn.Raw(func(raw any) error {
+		return pgx.BeginFunc(ctx, raw.(*stdlib.Conn).Conn(), func(tx pgx.Tx) error {
 			size := 0
 			for _, statement := range in.Statements {
 				out, err := runOne(ctx, tx.Conn().PgConn(), statement, &size)
@@ -128,12 +134,17 @@ func runOne(ctx context.Context, conn *pgconn.PgConn, statement string, size *in
 	for reader.NextRow() {
 		row := make([]*string, len(reader.Values()))
 		for i, value := range reader.Values() {
-			*size += len(value) + 8
 			if value != nil {
 				row[i] = new(string(value))
 			}
 		}
-		if *size > maxSQLBytes {
+		// Escaping can make the answer several times longer than its values.
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			_, _ = reader.Close()
+			return out, err
+		}
+		if *size += len(encoded) + 1; *size > maxSQLBytes {
 			_, _ = reader.Close()
 			return out, service.NewInputError("the result is too large, so nothing was saved; select fewer rows or columns")
 		}
