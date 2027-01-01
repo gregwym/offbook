@@ -35,6 +35,7 @@ func TestNamesCSVSubject(t *testing.T) {
 		{"AMZN MKTP US", "Amazon Marketplace", true},
 		{"ATM WITHDRAWAL", "Cash withdrawal", true},
 		{"CARD TRANSFER", "Transfer out", true},
+		{"PAYMENT RECEIVED - THANK YOU", "Payment received", true},
 		// These would look the same as every other payee.
 		{"PAYMENT TO FABRIKAM CARD-HOUSING", "Card payment", false},
 		{"DEPOSIT FROM NORTHWIND", "Transfer in", false},
@@ -46,6 +47,7 @@ func TestNamesCSVSubject(t *testing.T) {
 		// Only how the money moved, for two kinds of payee.
 		{"PAYMENT TO FABRIKAM CARD-AUTO PAY", "Credit card payment", false},
 		{"TRANSFER TO CONTOSO", "Transfer", false},
+		{"THANK YOU CONTOSO", "Thank you", false},
 		// A purpose or a word such as "card" is not a part of a payee's name.
 		{"RENT PAYMENT TO RENTON PROPERTIES", "Rent payment", false},
 		{"RENT PAYMENT TO RENTAL HOMES", "Rent payment", false},
