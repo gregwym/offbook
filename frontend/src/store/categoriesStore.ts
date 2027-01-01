@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { createCategory, deleteCategory, listCategories, renameCategory, updateCategory, type CategoryPatch } from '../api/categories'
+import { keepStore } from '../lib/deviceCopy'
 import type { Category, CategoryUsage } from '../types/category'
 
 type State = {
@@ -97,6 +98,8 @@ export const useCategoriesStore = create<State>((set, get) => {
     },
   }
 })
+
+keepStore('categories', useCategoriesStore, ({ categories, loaded }) => (loaded ? { categories, loaded } : null))
 
 function refreshOnForeground() {
   const { loaded, loading, error, fetch } = useCategoriesStore.getState()

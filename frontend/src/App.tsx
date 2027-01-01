@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { ServerUnreachable } from './components/ServerUnreachable'
 import { setUnauthorizedHandler } from './api/client'
+import { page } from './lib/offline'
 import { useAuthStore } from './store/authStore'
 // Auth-flow pages are eager — they're the front door before sign-in and
 // shouldn't incur a Suspense flash on the very first paint.
@@ -16,21 +17,21 @@ import { SignupPage } from './pages/SignupPage'
 // who only ever visits /insights never downloads Recharts (Investments),
 // the AI chat surface, or the Plaid SDK shim.
 //
-// React.lazy wants default exports; our pages are named exports, so we
+// page() wants default exports, as React.lazy does; ours are named, so we
 // adapt each module inline. Keep the adaption shape identical so the
 // Suspense + chunk splits stay symmetric across pages.
-const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage').then((m) => ({ default: m.InvestmentsPage })))
-const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })))
-const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
-const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })))
-const AccountActivityPage = lazy(() => import('./pages/AccountActivityPage').then((m) => ({ default: m.AccountActivityPage })))
-const AccountsAddPage = lazy(() => import('./pages/AccountsAddPage').then((m) => ({ default: m.AccountsAddPage })))
-const PlaidOAuthReturnPage = lazy(() => import('./pages/PlaidOAuthReturnPage').then((m) => ({ default: m.PlaidOAuthReturnPage })))
-const TransactionsPage = lazy(() => import('./pages/TransactionsPage').then((m) => ({ default: m.TransactionsPage })))
-const RulesPage = lazy(() => import('./pages/RulesPage').then((m) => ({ default: m.RulesPage })))
-const BudgetsPage = lazy(() => import('./pages/BudgetsPage').then((m) => ({ default: m.BudgetsPage })))
-const SavingsGoalsPage = lazy(() => import('./pages/SavingsGoalsPage').then((m) => ({ default: m.SavingsGoalsPage })))
-const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+const InvestmentsPage = page(() => import('./pages/InvestmentsPage').then((m) => ({ default: m.InvestmentsPage })))
+const InsightsPage = page(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })))
+const ReportsPage = page(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
+const AccountsPage = page(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })))
+const AccountActivityPage = page(() => import('./pages/AccountActivityPage').then((m) => ({ default: m.AccountActivityPage })))
+const AccountsAddPage = page(() => import('./pages/AccountsAddPage').then((m) => ({ default: m.AccountsAddPage })))
+const PlaidOAuthReturnPage = page(() => import('./pages/PlaidOAuthReturnPage').then((m) => ({ default: m.PlaidOAuthReturnPage })))
+const TransactionsPage = page(() => import('./pages/TransactionsPage').then((m) => ({ default: m.TransactionsPage })))
+const RulesPage = page(() => import('./pages/RulesPage').then((m) => ({ default: m.RulesPage })))
+const BudgetsPage = page(() => import('./pages/BudgetsPage').then((m) => ({ default: m.BudgetsPage })))
+const SavingsGoalsPage = page(() => import('./pages/SavingsGoalsPage').then((m) => ({ default: m.SavingsGoalsPage })))
+const SettingsPage = page(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 
 export default function App() {
   const { hydrated, hydrate, signout } = useAuthStore()

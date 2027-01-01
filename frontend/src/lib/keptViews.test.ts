@@ -70,6 +70,7 @@ it('keeps nothing once the user signs out or the session ends', () => {
   leave('insights', 'period=1y')
   window.localStorage.setItem('offbook.reports.recent.1.personal', 'tab=income')
   useAuthStore.setState({ user: null })
-  expect(Object.keys(window.localStorage)).toEqual([])
+  // Only the word to the other tabs that nobody is signed in.
+  expect({ ...window.localStorage }).toEqual({ 'offbook.session': '' })
   expect(open('insights')).toBe('')
 })

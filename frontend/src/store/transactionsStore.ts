@@ -20,7 +20,7 @@ import type {
   UpdateTransactionInput,
 } from '../types/transaction'
 import { errMsg } from '../lib/errors'
-import { answerTo, refresh } from '../lib/readCache'
+import { answerTo, refresh, unchanged } from '../lib/readCache'
 import { SCOPE_PERSONAL } from '../types/scope'
 import { useAuthStore } from './authStore'
 
@@ -74,7 +74,7 @@ function restored(before: Transaction[], now: Transaction[], failed: Set<number>
 type List = Awaited<ReturnType<typeof listTransactions>>
 
 // request is what a list asks the server for, and its place in the read cache.
-function request({ filter, page, pageSize }: Pick<State, 'filter' | 'page' | 'pageSize'>) {
+export function request({ filter, page, pageSize }: Pick<State, 'filter' | 'page' | 'pageSize'>) {
   const query = { ...filter, limit: pageSize, offset: page * pageSize }
   return { query, key: `${SCOPE_PERSONAL}/transactions/${JSON.stringify(query)}` }
 }
@@ -130,7 +130,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
       // before a change would bring the old values back.
       const asked = request(get())
       const kept = answerTo<List>(asked.key)
-      if (asked.key !== shown && kept.data && kept.current && underWay.size === 0) show(asked.key, asked.query, kept.data)
+      if (asked.key !== shown && kept.data && unchanged(kept) && underWay.size === 0) show(asked.key, asked.query, kept.data)
       while (underWay.size > 0) await Promise.allSettled(underWay)
       if (seq !== fetchSeq) return
       const { page, pageSize } = get()
@@ -152,6 +152,9 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
         set({ loading: false })
       } catch (err) {
         if (seq !== fetchSeq) return
+        // Any earlier list is better than none; the page says it is one.
+        const last = answerTo<List>(key).data
+        if (key !== shown && last) show(key, query, last)
         set({ loading: false, error: errMsg(err) })
       }
     }

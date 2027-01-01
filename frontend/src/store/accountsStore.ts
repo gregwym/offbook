@@ -9,6 +9,8 @@ import {
 } from '../api/accounts'
 import type { Account, CreateAccountInput, HiddenAccount, UpdateAccountInput } from '../types/account'
 import { errMsg } from '../lib/errors'
+import { answerTo, refresh, unchanged } from '../lib/readCache'
+import { SCOPE_PERSONAL } from '../types/scope'
 import { useAuthStore } from './authStore'
 import { useReconnectStore } from './reconnectStore'
 
@@ -33,6 +35,9 @@ type State = {
 }
 
 const nothing = { accounts: [], total: 0, loaded: false, loading: false, error: null, filter: {}, hidden: null }
+
+// accountsKey is the place of a list in the read cache.
+export const accountsKey = (filter: AccountListFilter) => `${SCOPE_PERSONAL}/account-list/${JSON.stringify(filter)}`
 
 const signedIn = () => useAuthStore.getState().user?.id
 
@@ -60,11 +65,20 @@ export const useAccountsStore = create<State>((set, get) => ({
     const user = signedIn()
     const filter = f ?? get().filter
     set({ loading: true, error: null, filter })
+    const key = accountsKey(filter)
+    const showLast = () => {
+      const last = answerTo<Awaited<ReturnType<typeof listAccounts>>>(key).data
+      if (!get().loaded && last) set({ accounts: last.items, total: last.total, loaded: true })
+    }
+    // The list of an earlier visit shows while it is read again.
+    if (unchanged(answerTo(key))) showLast()
     try {
-      const { items, total } = await listAccounts(filter)
+      const { items, total } = await refresh(key, () => listAccounts(filter))
       if (user === signedIn()) set({ accounts: items, total, loaded: true, loading: false })
     } catch (err) {
-      if (user === signedIn()) set({ loading: false, error: errMsg(err) })
+      if (user !== signedIn()) return
+      showLast()
+      set({ loading: false, error: errMsg(err) })
     }
   },
 

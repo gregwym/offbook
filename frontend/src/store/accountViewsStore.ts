@@ -2,6 +2,7 @@ import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
 import { createSavedReport, deleteSavedReport, listSavedReports, updateSavedReport } from '../api/savedReports'
 import { getUserSettings, updateUserSettings } from '../api/userSettings'
+import { keepStore } from '../lib/deviceCopy'
 import { errMsg } from '../lib/errors'
 import {
   defaultNavOrder,
@@ -91,16 +92,18 @@ export const useAccountViewsStore = create<AccountViewsState>((set, get) => ({
 
   load: (userId, options) => {
     const current = get()
-    if (current.userId === userId && current.status === 'loading' && inflight?.userId === userId) {
+    if (current.userId === userId && inflight?.userId === userId) {
       return inflight.promise
     }
     if (current.userId === userId && current.status === 'ready' && !options?.force) {
       return Promise.resolve()
     }
     const switching = current.userId !== userId
+    // What is there stays while it is read again, also when that fails.
+    const settled = !switching && current.status === 'ready' ? 'ready' : null
     set({
       userId,
-      status: 'loading',
+      status: settled ?? 'loading',
       error: null,
       reportsStatus: 'loading',
       ...(switching ? { navOrders: { ...EMPTY_ORDERS }, savedReports: [] } : {}),
@@ -192,7 +195,7 @@ export const useAccountViewsStore = create<AccountViewsState>((set, get) => ({
         set({ status: 'ready', error: null, reportsStatus: 'ready', navOrders: orders, savedReports: reports })
       } catch (e) {
         if (get().userId !== userId) return
-        set({ status: 'error', error: errMsg(e), reportsStatus: 'error' })
+        set({ status: settled ?? 'error', error: errMsg(e), reportsStatus: 'error' })
       }
     })()
     inflight = { userId, promise }
@@ -314,3 +317,6 @@ export function useNavOrder(userId: number | null | undefined, scope: Scope): Na
   if (userId == null || owner !== userId || order == null) return defaultNavOrder(scope)
   return order
 }
+
+keepStore('views', useAccountViewsStore, ({ userId, status, navOrders, savedReports }) =>
+  (status === 'ready' ? { userId, status, navOrders, savedReports, reportsStatus: 'ready' as const } : null))

@@ -27,6 +27,9 @@ See [ADR 0068](../../../docs/ADR/0068-last-view-and-answers.md).
 - `useKeptView(scope, page)` is `useSearchParams` for a page that opens the way it was left. List what is remembered
   of a page in `lib/keptViews.ts`.
 - `useOnReturn(reload)` is for a list that has a store of its own.
+- `useLastAnswer(key)` is for a page whose list a store reads through the cache, so it can show a `StaleNote` too.
+- Answers are also kept on the device for the next visit. An answer must survive a structured clone: plain data, `Map`,
+  `Set` and dates, no functions. `keepStore` in `lib/deviceCopy.ts` keeps a store that every page needs.
 
 ## Insights: one period
 

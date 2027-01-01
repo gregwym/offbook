@@ -2,9 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { server } from '../test/server'
-import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { expectHealthySmoke, renderPage, resetStores, signInAs, setHouseholdScope } from '../test/testUtils'
 import * as fx from '../test/fixtures'
-import { useAuthStore } from '../store/authStore'
 import { BudgetsPage } from './BudgetsPage'
 import { InsightsPage } from './InsightsPage'
 
@@ -2009,7 +2008,7 @@ describe('InsightsPage category groups', () => {
     second.unmount()
 
     // Another user starts collapsed.
-    useAuthStore.setState({ user: { id: 2, email: 'other@example.com', is_admin: false } })
+    signInAs(2)
     serveBoth()
     const third = renderPage(<InsightsPage />)
     band = await card('Spending')
@@ -2019,7 +2018,7 @@ describe('InsightsPage category groups', () => {
     third.unmount()
 
     // The shared book is isolated from the personal expansion too.
-    useAuthStore.setState({ user: { id: 1, is_admin: true } })
+    signInAs(1)
     setHouseholdScope(1)
     serveBoth()
     renderPage(<InsightsPage />)

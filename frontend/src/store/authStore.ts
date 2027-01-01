@@ -10,6 +10,7 @@ import {
   signupWithInvite as apiSignupWithInvite,
 } from '../api/auth'
 import type { AuthUser, SetupStatus, SignupMode } from '../types/auth'
+import { claimCopy, emptyCopy, readCopy, restore } from '../lib/deviceCopy'
 import { errMsg } from '../lib/errors'
 import { useCategoriesStore } from './categoriesStore'
 import { useAccountViewsStore } from './accountViewsStore'
@@ -51,6 +52,19 @@ async function signedIn(): Promise<AuthUser | null> {
   }
 }
 
+type Session = Pick<AuthState, 'setup' | 'user'>
+
+// ask learns from the server who is signed in. Setup status comes first: a new
+// instance has nobody to ask about.
+async function ask(): Promise<Session> {
+  const setup = await getSetupStatus()
+  return { setup, user: setup.bootstrapped ? await signedIn() : null }
+}
+
+// How long to wait for the server before what this device kept is shown.
+const PATIENCE = 4000
+const patience = () => new Promise<null>((resolve) => { setTimeout(() => resolve(null), PATIENCE) })
+
 export const useAuthStore = create<AuthState>((set) => ({
   setup: null,
   user: null,
@@ -59,14 +73,22 @@ export const useAuthStore = create<AuthState>((set) => ({
   error: null,
 
   hydrate: async () => {
-    // Setup status comes first: a new instance has nobody to ask about.
-    try {
-      const setup = await getSetupStatus()
-      const me = setup.bootstrapped ? await signedIn() : null
-      set({ setup, user: me, hydrated: true, unreachable: false, error: null })
-    } catch {
+    const copy = await readCopy<Session>()
+    const asked = ask()
+    const heard = asked.catch(() => null)
+    const answer = await (copy ? Promise.race([heard, patience()]) : heard)
+    const session = answer ?? copy?.session
+    if (!session) {
       set({ user: null, hydrated: true, unreachable: true, error: 'Couldn’t reach Offbook. Try again in a moment.' })
+      return
     }
+    set({ ...session, hydrated: true, unreachable: false, error: null })
+    if (!session.user) void emptyCopy()
+    else if (copy?.session.user?.id === session.user.id) restore(copy.rows)
+    if (answer) return
+    // A late answer can still name somebody else, or nobody.
+    const late = await heard
+    if (late && late.user?.id !== session.user?.id) set(late)
   },
 
   setupAdmin: async (email, password, mode) => {
@@ -118,16 +140,38 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   signout: async () => {
+    // First, for the server may not answer.
+    void emptyCopy()
     try {
       await apiSignout()
     } catch {
       // Best-effort — server might already have deleted the session.
     }
-    // The next account must not see the previous session's cached categories.
-    useCategoriesStore.getState().reset()
-    useAccountViewsStore.getState().reset()
     set({ user: null })
   },
 
   clearError: () => set({ error: null }),
 }))
+
+// The tabs of this browser share one session, so each tells the others who is
+// signed in.
+const SESSION = 'offbook.session'
+
+// What is kept belongs to who is signed in: the next account must not see the
+// last one's. The device copy changes hands before other stores hear of it.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id === before.user?.id) return
+  if (before.user) {
+    useCategoriesStore.getState().reset()
+    useAccountViewsStore.getState().reset()
+  }
+  if (now.user) void claimCopy(now.user.id, { setup: now.setup, user: now.user } satisfies Session)
+  else void emptyCopy()
+  try {
+    window.localStorage.setItem(SESSION, String(now.user?.id ?? ''))
+  } catch { /* another tab finds out with its next request */ }
+})
+window.addEventListener('storage', ({ key, newValue }) => {
+  const { user, hydrate } = useAuthStore.getState()
+  if (key === SESSION && user && newValue !== String(user.id)) void hydrate()
+})

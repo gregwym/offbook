@@ -3,8 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
-import { renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
-import { useAuthStore } from '../store/authStore'
+import { renderPage, resetStores, signInAs, setHouseholdScope } from '../test/testUtils'
 import type { Category } from '../types/category'
 import type { ReportGroup, ReportGroupBy, ReportOptions, ReportSummary, ReportTrendBucket } from '../types/reports'
 import { ReportsPage } from './ReportsPage'
@@ -609,14 +608,14 @@ describe('Reports category groups: Spending and Income charts', () => {
     expect(within(report).getByRole('button', { name: 'Groceries $380.00 in spending' })).toBeVisible()
     second.unmount()
 
-    useAuthStore.setState({ user: { id: 2, email: 'other@example.com', is_admin: false } })
+    signInAs(2)
     const third = renderPage(<ReportsPage />, '/?tab=spending')
     report = await screen.findByRole('region', { name: 'Spending report' })
     expect(within(report).getByRole('button', { name: 'Expand Food & Dining' })).toHaveAttribute('aria-expanded', 'false')
     expect(within(report).queryByRole('button', { name: 'Groceries $380.00 in spending' })).toBeNull()
     third.unmount()
 
-    useAuthStore.setState({ user: { id: 1, is_admin: true } })
+    signInAs(1)
     setHouseholdScope(1)
     groupedServer((query) => query.get('scope') === 'household' ? { count: undefined, missing: undefined } : undefined)
     renderPage(<ReportsPage />, '/?book=household&tab=spending')
@@ -978,12 +977,12 @@ describe('Reports category groups: Sankey in-chart expand and collapse', () => {
     expect(await screen.findByRole('button', { name: 'Groceries $380.00, spending' })).toBeVisible()
     second.unmount()
 
-    useAuthStore.setState({ user: { id: 2, email: 'other@example.com', is_admin: false } })
+    signInAs(2)
     const third = renderPage(<ReportsPage />, '/?tab=cash-flow')
     expect(await screen.findByRole('button', { name: 'Food & Dining $620.00, spending' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('button', { name: 'Groceries $380.00, spending' })).toBeNull()
     third.unmount()
-    useAuthStore.setState({ user: { id: 1, is_admin: true } })
+    signInAs(1)
   })
 
   it('names every chart control with its transaction direction, including refunds and negative income', async () => {

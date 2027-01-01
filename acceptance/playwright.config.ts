@@ -15,6 +15,9 @@ export default defineConfig({
   outputDir: 'reports/artifacts',
   use: {
     baseURL,
+    // A page it answers for is out of reach of page.route(). The spec about
+    // opening without a connection lets it in.
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
