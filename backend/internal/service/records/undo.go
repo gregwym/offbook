@@ -220,7 +220,8 @@ func (s *session) remove(table clause.Table, r changeRow) error {
 	}
 	by := ""
 	if r.TableName == "transactions" {
-		by = ", deleted_by = 'user'"
+		// A split that the app added along with the entry was not the owner's.
+		by = ", deleted_by = CASE WHEN source = 'system' AND kind = 'flow' THEN 'sync' ELSE 'user' END"
 	}
 	return s.tx.Exec("UPDATE ? SET deleted_at = now(), updated_at = now()"+by+" WHERE "+rowColumn(r.TableName)+" = ?", table, r.RowID).Error
 }

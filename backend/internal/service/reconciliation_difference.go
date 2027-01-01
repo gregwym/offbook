@@ -91,6 +91,8 @@ type DifferencePreview struct {
 	ObservationID int64            `json:"observation_id" binding:"gt=0"`
 	Difference    *decimal.Decimal `json:"difference" binding:"required"`
 	Current       *decimal.Decimal `json:"current" binding:"required"`
+	// Split is the split that the report showed for the difference, if any.
+	Split *SplitRatio `json:"split"`
 }
 
 // ConfirmDifference serves the owner's web requests.
@@ -166,6 +168,25 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 		}
 		if n > 0 {
 			return ErrDifferenceChanged
+		}
+		likely, err := likelySplitOf(ctx, tx, account, latest, fold)
+		if err != nil {
+			return err
+		}
+		if (likely == nil) != (in.Split == nil) || likely != nil && (!likely.After.Equal(in.Split.After) || !likely.Before.Equal(in.Split.Before)) {
+			return ErrDifferenceChanged
+		}
+		if likely != nil {
+			split := []model.Transaction{splitEntry(model.Transaction{
+				UserID: userID, AccountID: accountID, AssetID: in.AssetID, Amount: delta,
+				TransactionDate: likely.day, CausedByObservationID: &latest.ID, AcknowledgedAt: &now,
+			}, likely.SplitRatio)}
+			if err := saveSplits(ctx, tx, split); err != nil {
+				return err
+			}
+			recorded = RecordedBalanceTxn{ID: split[0].ID, Kind: split[0].Kind, Amount: delta}
+			_, err := RefreshCost(ctx, tx, userID, accountID, in.AssetID)
+			return err
 		}
 		description := "Confirmed reconciliation adjustment"
 		row := &model.Transaction{
