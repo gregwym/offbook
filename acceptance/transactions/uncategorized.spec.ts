@@ -40,7 +40,7 @@ test('filing the only row on page 2 shows the remaining 50', async ({ page }, te
   await page.goto('/transactions')
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const filters = page.getByRole('dialog', { name: 'Filters' })
-  await filters.getByLabel('Category').selectOption('null')
+  await chooseCategory(filters, 'Category', 'Uncategorized')
   await filters.getByRole('button', { name: 'Show 51 transactions' }).click()
   await expect(page.getByText('51 transactions', { exact: true })).toBeVisible()
   const pager = page.getByRole('navigation', { name: 'Pagination' })

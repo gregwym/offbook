@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { budgetRow } from '../fixtures/budget.mjs'
 import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 
@@ -59,7 +60,7 @@ test.describe('delete and merge categories', () => {
       body: await page.screenshot(), contentType: 'image/png',
     })
 
-    await panel.getByLabel('Move everything to').selectOption({ label: cafesName })
+    await chooseCategory(panel, 'Move everything to', cafesName)
     await expect(panel).toContainText(`Everything moves to “${cafesName}”, which merges the two.`)
     await expect(panel).toContainText(`If “${cafesName}” already has a budget for the same period, the two amounts are added together.`)
     const merge = panel.getByRole('button', { name: `Merge into “${cafesName}”` })
@@ -102,7 +103,7 @@ test.describe('delete and merge categories', () => {
     await page.goto('/settings/categories')
     const panel2 = await openDelete(cafesName)
     await expect(panel2).toContainText('Used by 3 transactions, 1 rule and 1 budget.')
-    await panel2.getByLabel('Move everything to').selectOption({ label: 'Uncategorized' })
+    await chooseCategory(panel2, 'Move everything to', 'Uncategorized')
     await expect(panel2).toContainText(`Budgets for “${cafesName}” are removed.`)
     await panel2.getByRole('button', { name: `Delete “${cafesName}”` }).click()
     await expect(section.getByRole('status')).toContainText(`Deleted “${cafesName}” and moved 3 transactions`)
