@@ -378,8 +378,8 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		lineAsset[i] = -1
 	}
 	for i, row := range ext.Rows {
-		if row.Reference != "" && !row.Report() {
-			refs[row.Reference]++
+		if id := transactionID(source, row); id != "" {
+			refs[id]++
 		}
 		l := &lines[i]
 		l.row = row
@@ -484,7 +484,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			digest = checksum(row)
 		}
 		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
-			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: digest, ReferenceDigest: referenceDigest(uid, aid, row),
+			UserID: uid, AccountID: &aid, Source: source, SourceKey: sourceKey, Digest: digest, ReferenceDigest: referenceDigest(uid, aid, source, row),
 			JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly), Current: true,
 		}}
 		keys = append(keys, sourceKey)
@@ -591,24 +591,20 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		if id, known := b.reference(uid, aid, row.Reference); known || refs[row.Reference] > 1 {
+		ref := transactionID(source, row)
+		if id, known := b.reference(uid, aid, ref); known || refs[ref] > 1 {
 			match := slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == id && !c.Pending })
-			if match && !used[id] && refs[row.Reference] <= 1 && sameTrade(b, b.row(id), row.Cash) {
-				// This exact ID and both sides of the posting agree.
-				rr.Candidates = nil
-				rr.Status, rr.Match = ImportDuplicate, id
-				e.TransactionID = &rr.Match
-				used[id] = true
-				continue
-			}
-			// What a bank statement prints next to a payment can be the number of
-			// the company or card, which all its payments share. There the day,
-			// the amount and the balances tell entries apart.
-			if !settled || source == "csv" {
+			if !match || used[id] || refs[ref] > 1 || !sameTrade(b, b.row(id), row.Cash) {
 				rr.Candidates = nil
 				rr.Status, rr.Conflict, rr.Error = ImportReviewRow, true, "Conflicting transaction ID. Check the original and revised details."
 				continue
 			}
+			// This exact ID and both sides of the posting agree.
+			rr.Candidates = nil
+			rr.Status, rr.Match = ImportDuplicate, id
+			e.TransactionID = &rr.Match
+			used[id] = true
+			continue
 		}
 		if choice > 0 {
 			t := b.row(choice)
