@@ -43,8 +43,8 @@ const HOUSEHOLD: Group = {
   label: 'Your household',
   reach: 'Changes what everyone in your household sees.',
   sections: [
-    { key: 'members', label: 'Members', icon: UsersRound, Body: MembersSection },
     { key: 'household', label: 'Household', icon: House, Body: HouseholdSection },
+    { key: 'members', label: 'Members', icon: UsersRound, Body: MembersSection },
   ],
 }
 const SERVER: Group = {
