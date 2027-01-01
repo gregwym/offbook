@@ -3,6 +3,7 @@ package organize
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -58,6 +59,7 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		receipt := model.ChangeReceipt{UserID: uid, Origin: model.OriginOrganize}
+		var chosen []int64
 		if err := repository.OpenReceipt(ctx, tx, &receipt); err != nil {
 			return err
 		}
@@ -117,7 +119,11 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 				if err := transactions.Update(ctx, t); err != nil {
 					return err
 				}
+				chosen = append(chosen, t.ID)
 			}
+		}
+		if _, err := service.FollowChoices(ctx, tx, uid, chosen); err != nil {
+			return err
 		}
 		out.Updated, err = repository.CloseReceipt(ctx, tx, &receipt)
 		out.ReceiptID = receipt.ID
@@ -126,47 +132,57 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 	return out, err
 }
 
-// settle files what an automatic run is sure of. A new category is the owner's
-// to make.
+// settle files what an automatic run is sure of, all in one receipt. A new
+// category is the owner's to make.
 func (s *Service) settle(ctx context.Context, b *book) error {
+	type filing struct {
+		category int64
+		method   string
+	}
+	changes := map[filing][]int64{}
+	seen := map[int64]time.Time{}
+	for _, g := range b.groups {
+		to := g.suggested
+		if !to.sure || to.category == 0 {
+			continue
+		}
+		f := filing{to.category, to.source}
+		if f.method == fromBank {
+			f.method = service.MethodBank
+		}
+		for i := range g.rows {
+			t := &g.rows[i].Transaction
+			if !t.Unsettled() && value(t.CategoryID) == f.category && f.method != fromGuess {
+				continue
+			}
+			seen[t.ID] = t.UpdatedAt
+			changes[f] = append(changes[f], t.ID)
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		receipt := model.ChangeReceipt{UserID: b.uid, Origin: model.OriginAuto}
 		if err := repository.OpenReceipt(ctx, tx, &receipt); err != nil {
 			return err
 		}
-		transactions := repository.NewTransactionRepository(tx)
-		for _, g := range b.groups {
-			to := g.suggested
-			if !to.sure || to.category == 0 {
-				continue
-			}
-			method := to.source
-			if method == fromBank {
-				method = service.MethodBank
-			}
-			seen := map[int64]time.Time{}
-			var ids []int64
-			for i := range g.rows {
-				seen[g.rows[i].ID] = g.rows[i].UpdatedAt
-				ids = append(ids, g.rows[i].ID)
-			}
-			rows, err := lockRows(ctx, tx, b.uid, ids)
-			if err != nil {
+		rows, err := lockRows(ctx, tx, b.uid, slices.Collect(maps.Keys(seen)))
+		if err != nil {
+			return err
+		}
+		unchanged := map[int64]bool{}
+		for i := range rows {
+			// Otherwise the owner or a sync got there first.
+			unchanged[rows[i].ID] = rows[i].UpdatedAt.Equal(seen[rows[i].ID])
+		}
+		for f, ids := range changes {
+			ids = slices.DeleteFunc(ids, func(id int64) bool { return !unchanged[id] })
+			if err := repository.FileRows(ctx, tx, b.uid, ids, f.category, f.method); err != nil {
 				return err
 			}
-			for i := range rows {
-				t := &rows[i]
-				// The owner or a sync got there first.
-				if !t.Unsettled() || !t.UpdatedAt.Equal(seen[t.ID]) {
-					continue
-				}
-				t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = &to.category, &method, nil
-				if err := transactions.Update(ctx, t); err != nil {
-					return err
-				}
-			}
 		}
-		_, err := repository.CloseReceipt(ctx, tx, &receipt)
+		_, err = repository.CloseReceipt(ctx, tx, &receipt)
 		return err
 	})
 }

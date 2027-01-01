@@ -754,11 +754,72 @@ type BulkEditInput struct {
 }
 
 // BulkEditResult reports a bulk edit. ReceiptID undoes it and is left out when
-// nothing changed.
+// nothing changed. Followed counts the other transactions of the same merchants
+// that took over the category; Updated leaves them out.
 type BulkEditResult struct {
 	ReceiptID    int64 `json:"receipt_id,omitempty"`
 	Updated      int   `json:"updated"`
+	Followed     int   `json:"followed"`
 	SkippedSplit int   `json:"skipped_split"`
+}
+
+// EditResult is an edited transaction. When others of the same merchant took
+// over its new category, Followed counts them and ReceiptID undoes the edit
+// with all of them.
+type EditResult struct {
+	*model.Transaction
+	ReceiptID int64
+	Followed  int
+}
+
+// Edit is Update for a person's own edit: a category they pick also goes to
+// the same merchant's other transactions.
+func (s *TransactionService) Edit(ctx context.Context, userID, id int64, in UpdateTransactionInput) (*EditResult, error) {
+	out := &EditResult{}
+	if in.CategoryID == nil || in.ClearCategory || s.db == nil {
+		var err error
+		out.Transaction, err = s.Update(ctx, userID, id, in)
+		return out, err
+	}
+	err := s.inTx(ctx, func(ts *TransactionService) error {
+		receipt := model.ChangeReceipt{UserID: userID, Origin: model.OriginBulkEdit}
+		if err := repository.OpenReceipt(ctx, ts.db, &receipt); err != nil {
+			return err
+		}
+		var err error
+		if out.Transaction, err = ts.Update(ctx, userID, id, in); err != nil {
+			return err
+		}
+		if out.Followed, err = ts.Follow(ctx, userID, []int64{id}); err != nil {
+			return err
+		}
+		_, err = repository.CloseReceipt(ctx, ts.db, &receipt)
+		out.ReceiptID = receipt.ID
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Follow files the rest of the merchants just filed by hand and returns how
+// many transactions that were.
+func (s *TransactionService) Follow(ctx context.Context, userID int64, ids []int64) (int, error) {
+	rows, err := FollowChoices(ctx, s.db, userID, ids)
+	if err != nil {
+		return 0, err
+	}
+	done := map[[2]int64]bool{}
+	for _, t := range rows {
+		if key := [2]int64{t.AccountID, t.AssetID}; !done[key] {
+			done[key] = true
+			if err := s.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(rows), nil
 }
 
 // BulkEdit sets or clears the category of, or hides/unhides, the selected
@@ -790,9 +851,17 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 	}
 	var out *BulkEditResult
 	err := s.inTx(ctx, func(ts *TransactionService) error {
-		res, err := ts.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
-			CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden,
-		})
+		edit := repository.BulkEdit{CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden}
+		followed := 0
+		if in.CategoryID != nil {
+			edit.Follow = func(tx *gorm.DB) (err error) {
+				fs := *ts
+				fs.db = tx
+				followed, err = fs.Follow(ctx, userID, ids)
+				return err
+			}
+		}
+		res, err := ts.repo.BulkEdit(ctx, userID, ids, edit)
 		if err != nil {
 			return fmt.Errorf("bulk edit: %w", err)
 		}
@@ -813,7 +882,7 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 				}
 			}
 		}
-		out = new(BulkEditResult(res))
+		out = &BulkEditResult{ReceiptID: res.ReceiptID, Updated: res.Updated - followed, Followed: followed, SkippedSplit: res.SkippedSplit}
 		return nil
 	})
 	if err != nil {

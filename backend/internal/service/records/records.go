@@ -120,7 +120,8 @@ func (s *Service) Change(ctx context.Context, userID int64, in Request) (*Receip
 			}
 			ses.ids = append(ses.ids, id)
 		}
-		return nil
+		_, err := ses.transactions.Follow(ses.ctx, userID, ses.filed)
+		return err
 	})
 }
 

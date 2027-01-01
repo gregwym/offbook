@@ -4,12 +4,34 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // unmatchedTransferWindowDays is how far apart two opposite legs of the same
 // transfer may be dated and still count as matching.
 const unmatchedTransferWindowDays = 5
+
+// TransferWindow is the same as a duration.
+const TransferWindow = unmatchedTransferWindowDays * 24 * time.Hour
+
+// OppositeFlows are the cash and share movements in the given accounts that
+// have one of the opposite amount in another of them within the window.
+func OppositeFlows(ctx context.Context, db *gorm.DB, accounts AccountSet) ([]model.Transaction, error) {
+	where, arg := accounts.where("transactions.user_id", "transactions.account_id")
+	var rows []model.Transaction
+	err := wholeFlows(db.WithContext(ctx).Model(&model.Transaction{})).
+		Where("transactions.transfer_pair_id IS NULL").Where(where, arg).
+		Where(`EXISTS (SELECT 1 FROM transactions other
+			WHERE other.user_id = transactions.user_id AND other.asset_id = transactions.asset_id
+			  AND other.amount = -transactions.amount AND other.account_id <> transactions.account_id
+			  AND other.kind = ? AND other.transfer_pair_id IS NULL AND other.deleted_at IS NULL
+			  AND other.hidden_at IS NULL AND NOT other.pending
+			  AND ABS(other.transaction_date - transactions.transaction_date) <= ?)`, model.KindFlow, unmatchedTransferWindowDays).
+		Order("transactions.id").Find(&rows).Error
+	return rows, err
+}
 
 func (r *transactionRepo) ListUnmatchedTransfers(ctx context.Context, userID, accountID, assetID int64, after *time.Time, through time.Time) ([]model.Transaction, error) {
 	var out []model.Transaction

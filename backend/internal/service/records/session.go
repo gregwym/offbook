@@ -30,6 +30,8 @@ type session struct {
 	receiptID int64
 	origin    string
 	ids       []int64
+	// filed are the transactions that got a category by hand.
+	filed     []int64
 	household service.BookOf
 
 	accounts     *service.AccountService

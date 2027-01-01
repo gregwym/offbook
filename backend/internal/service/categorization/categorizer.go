@@ -2,7 +2,10 @@ package categorization
 
 import (
 	"context"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // CategoryOption is one candidate category a Categorizer may choose from.
@@ -115,10 +118,45 @@ func NormalizeMerchantKey(merchantName, descriptionClean *string) string {
 		if p == nil {
 			continue
 		}
-		v := strings.ToUpper(strings.TrimSpace(*p))
-		if v != "" {
+		if v := Words(*p); v != "" {
 			return v
 		}
 	}
 	return ""
+}
+
+// labeledReference is a code that a bank prints after saying that it is one.
+// It can be all letters, so it does not always look like a number.
+var labeledReference = regexp.MustCompile(`(?i)\b(conf(irmation)?|ref(erence)?|trace|trans(action)?)\b\s*(id|no\.?|number|code)?\s*[#:]+\s*[\pL\pN-]+`)
+
+// Words normalizes a name so that every transaction with one merchant compares
+// the same. It drops what differs each time: references, store numbers, share
+// counts and prices.
+func Words(s string) string {
+	split := func(s string) []string {
+		return strings.FieldsFunc(strings.ToUpper(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	}
+	kept := slices.DeleteFunc(split(labeledReference.ReplaceAllString(s, " ")), func(w string) bool {
+		return strings.ContainsFunc(w, unicode.IsDigit)
+	})
+	if len(kept) == 0 || onlyCheck(kept) {
+		kept = split(s)
+	}
+	return strings.Join(kept, " ")
+}
+
+// onlyCheck reports whether nothing is left that says who was paid. The number
+// is then all that tells one check from another.
+func onlyCheck(words []string) bool {
+	check := false
+	for _, w := range words {
+		switch w {
+		case "CHECK", "CHECKS", "CHEQUE":
+			check = true
+		case "PAID", "PAYMENT", "WITHDRAWAL", "CLEARED", "NO", "NUMBER":
+		default:
+			return false
+		}
+	}
+	return check
 }

@@ -3,6 +3,7 @@ package repository_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,21 +149,21 @@ func TestCategoryFunctionQueriesMatchAndCheckTreeOnce(t *testing.T) {
 	deletedTransferRow := f.txn(t, "2026-05-14", "-50", "Epsilon Deleted Transfer", "deleted transfer", &deletedTransfer, "plaid_default", false)
 	transferAuto := f.txn(t, "2026-05-15", "-60", "Zeta Transfer Auto", "transfer auto", &transferChild, "plaid_default", false)
 	spendAuto := f.txn(t, "2026-05-16", "-70", "Eta Spend Auto", "spend auto", &spend, "plaid_default", false)
-	_, _, _ = transferLive, deletedTransferRow, transferAuto
+	_, _ = deletedTransferRow, transferAuto
 
 	rec := &queryLog{}
 	g := f.g.Session(&gorm.Session{Logger: rec})
 	accounts := repository.Accounts(f.account)
 
-	// ManualChoices: only the live manual spending row; the Transfer child,
-	// missing category and deleted categories are all left out.
+	// ManualChoices: the live manual rows, a Transfer like any other. A missing
+	// category and deleted categories are left out.
 	rec.reset()
 	rows, err := repository.ManualChoices(ctx, g, accounts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].ID != spendLive.ID {
-		t.Fatalf("ManualChoices ids = %+v, want only %d", idsOf(rows), spendLive.ID)
+	if got := idsOf(rows); !slices.Equal(got, []int64{spendLive.ID, transferLive.ID}) {
+		t.Fatalf("ManualChoices ids = %+v, want %d and %d", got, spendLive.ID, transferLive.ID)
 	}
 	got := rows[0]
 	if got.Source != spendLive.Source || !got.TransactionDate.Equal(spendLive.TransactionDate) || got.AccountID != spendLive.AccountID ||

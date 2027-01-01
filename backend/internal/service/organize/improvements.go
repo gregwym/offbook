@@ -120,7 +120,7 @@ func (s *Service) Improvements(ctx context.Context, uid int64) ([]Improvement, e
 	if len(state.Offered) == 0 && len(proposed(run)) == 0 {
 		return nil, nil
 	}
-	b, err := s.load(ctx, uid, run, nil)
+	b, err := s.load(ctx, uid, run, false)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (s *Service) reviewFor(ctx context.Context, uid int64) error {
 	if err != nil {
 		return err
 	}
-	b, err := s.load(ctx, uid, run, nil)
+	b, err := s.load(ctx, uid, run, false)
 	if err != nil {
 		return err
 	}

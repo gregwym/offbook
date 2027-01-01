@@ -14,6 +14,8 @@ type BulkEdit struct {
 	CategoryID    *int64
 	ClearCategory bool
 	Hidden        *bool
+	// Follow changes what goes with the edit, in the same receipt.
+	Follow func(tx *gorm.DB) error
 }
 
 // BulkEdited says what a bulk edit did. ReceiptID undoes it and is zero when
@@ -54,6 +56,11 @@ func (r *transactionRepo) BulkEdit(ctx context.Context, userID int64, ids []int6
 		}
 		if err := rows.Updates(set).Error; err != nil {
 			return err
+		}
+		if edit.Follow != nil {
+			if err := edit.Follow(tx); err != nil {
+				return err
+			}
 		}
 		var err error
 		out.Updated, err = CloseReceipt(ctx, tx, &receipt)

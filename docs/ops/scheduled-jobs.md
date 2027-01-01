@@ -14,7 +14,7 @@ Offbook runs periodic maintenance in-app via a single job runner
 | `database-backup` | daily, with `BACKUP_DIR` set | Writes a dump and keeps the newest 14. See [backup and restore](backup-restore.md). |
 | `disk-space-check` | every 6h | Alerts when free disk space on `DISK_CHECK_PATH` (default `/`) drops below `LOW_DISK_THRESHOLD_PCT` (default 10%). |
 
-Automatic classification has no schedule. A worker looks for new transactions after each sync, import or edit and at startup, and keeps its progress in `classification_runs`. `AI_CATEGORIZE_DAILY_BUDGET` limits its requests per UTC day. See [ADR 0043](../ADR/0043-one-classification-flow.md).
+Automatic classification has no schedule. A worker looks for transactions of any date that it has not yet classified after each sync, import or edit and at startup, and keeps its progress in `classification_runs`. `AI_CATEGORIZE_DAILY_BUDGET` limits its requests per UTC day. See [ADR 0043](../ADR/0043-one-classification-flow.md).
 
 When Plaid is configured, look for `[job] plaid-transaction-sync: registered interval=1h0m0s initial_delay=3m0s` at startup. This confirms the schedule. The outcome below is logged separately after each run.
 

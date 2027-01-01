@@ -39,7 +39,7 @@ func TestTheLedgerAnswersBeforeTheModel(t *testing.T) {
 	}{
 		{"a rule", w.spend("Ruled Shop", "-2"), fromRule, shopping, true},
 		{"an earlier choice", w.spend("Known Market", "-3"), fromHistory, groceries, true},
-		{"the bank reports a transfer", w.bank(w.spend("Move", "-4"), "bank", says("TRANSFER_OUT", "TRANSFER_OUT_SAVINGS", "HIGH")), fromBank, transfer, true},
+		{"the bank reports a transfer", w.bank(w.spend("Move", "-4"), "bank", says("TRANSFER_OUT", "TRANSFER_OUT_SAVINGS", "HIGH")), fromBank, transfer, false},
 		{"the bank reports what a file showed first", repaid, fromBank, transfer, true},
 		{"the bank is sure", w.bank(w.spend("Sure Food", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH")), fromBank, groceries, true},
 		{"the bank guesses", w.bank(w.spend("Maybe Food", "-6"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "LOW")), fromBank, groceries, false},
@@ -57,7 +57,7 @@ func TestTheLedgerAnswersBeforeTheModel(t *testing.T) {
 		asked = append(asked, *c.MerchantName)
 	}
 	slices.Sort(asked)
-	if len(w.model.calls) != 1 || !slices.Equal(asked, []string{"Maybe Food", "Mystery"}) {
+	if len(w.model.calls) != 1 || !slices.Equal(asked, []string{"Maybe Food", "Move", "Mystery"}) {
 		t.Fatalf("asked %v in %d calls", asked, len(w.model.calls))
 	}
 }

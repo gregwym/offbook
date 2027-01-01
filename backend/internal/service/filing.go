@@ -25,15 +25,26 @@ type Filer struct {
 	stocks     map[int64]bool
 }
 
-// Merchant choices never cross accounts, currencies, purposes or money directions.
+// Merchant choices never cross currencies, purposes or money directions. What
+// the owner chose in the same account comes first; account 0 holds what they
+// chose in all accounts that are shown.
 type merchantKey struct {
 	account, asset int64
 	debit          bool
 	name, purpose  string
 }
 
-func choiceKey(t *model.Transaction, detail string) merchantKey {
-	return merchantKey{t.AccountID, t.AssetID, t.Amount.IsNegative(), categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean), detail}
+func choiceKey(t *model.Transaction, bank repository.BankCategory) merchantKey {
+	key := merchantKey{t.AccountID, t.AssetID, t.Amount.IsNegative(), categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean), bank.Detailed}
+	if bank.Product == "investment" && bank.Kind != "" {
+		key.purpose = strings.ToLower(bank.Kind + "|" + bank.Subtype)
+	}
+	if value(t.MerchantName) != "" && bankTransfer(bank) {
+		// The merchant of a payment app is the app. Who was paid and what for
+		// is in the rest of the name.
+		key.name += "|" + categorization.Words(value(t.DescriptionClean))
+	}
+	return key
 }
 
 type merchantChoice struct {
@@ -46,7 +57,7 @@ type merchantChoice struct {
 // How an entry got its category, as stored in categorization_method.
 const (
 	MethodHistory = "history"
-	MethodBank    = "plaid_default"
+	MethodBank    = model.CategorizationBank
 	// MethodGuess is the bank's category when it was not sure.
 	MethodGuess = model.CategorizationGuess
 )
@@ -102,28 +113,58 @@ func (f *Filer) loadChoices(ctx context.Context, db *gorm.DB, uid int64, account
 	if err != nil {
 		return err
 	}
+	var hidden []int64
+	if accounts.MayHide() {
+		if hidden, err = repository.NewClassificationRepository(db).HiddenAccountsOf(ctx, uid); err != nil {
+			return err
+		}
+	}
 	for i := range rows {
 		t := &rows[i]
-		key := choiceKey(t, bank[t.ID].Detailed)
+		key := choiceKey(t, bank[t.ID])
 		if key.name == "" {
 			continue
 		}
-		tags := personalTags(t)
-		c := f.choices[key]
-		if c.count == 0 {
-			c.category, c.tags = *t.CategoryID, tags
-		} else {
-			if c.category != *t.CategoryID {
-				c.category = 0
-			}
-			c.tags = slices.DeleteFunc(slices.Clone(c.tags), func(tag string) bool {
-				return !slices.ContainsFunc(tags, func(other string) bool { return strings.EqualFold(tag, other) })
-			})
+		f.choices[key] = f.choices[key].and(t)
+		if !slices.Contains(hidden, t.AccountID) {
+			key.account = 0
+			f.choices[key] = f.choices[key].and(t)
 		}
-		c.count++
-		f.choices[key] = c
 	}
 	return nil
+}
+
+func (c merchantChoice) and(t *model.Transaction) merchantChoice {
+	tags := personalTags(t)
+	if c.count == 0 {
+		return merchantChoice{category: *t.CategoryID, tags: tags, count: 1}
+	}
+	if c.category != *t.CategoryID {
+		c.category = 0
+	}
+	c.tags = slices.DeleteFunc(slices.Clone(c.tags), func(tag string) bool {
+		return !slices.ContainsFunc(tags, func(other string) bool { return strings.EqualFold(tag, other) })
+	})
+	c.count++
+	return c
+}
+
+// chosen is what the owner chose for the merchant of t before. In an account
+// that is new to the merchant, only a choice they made the same way everywhere
+// counts.
+func (f *Filer) chosen(t *model.Transaction, bank repository.BankCategory) merchantChoice {
+	key := choiceKey(t, bank)
+	if key.name == "" {
+		return merchantChoice{}
+	}
+	if c := f.choices[key]; c.count > 0 {
+		return c
+	}
+	key.account = 0
+	if c := f.choices[key]; c.category != 0 {
+		return c
+	}
+	return merchantChoice{}
 }
 
 // Filing is where a transaction belongs and how sure that is.
@@ -139,6 +180,9 @@ type Filing struct {
 	// Unsure: the evidence disagrees with itself, so the owner decides.
 	// Category is at most a guess.
 	Unsure bool
+	// Vague: the bank leaves open what the money was for, so a model looks at
+	// it as well.
+	Vague bool
 }
 
 // Rule returns what the first matching rule of the owner does to t. The zero
@@ -159,13 +203,28 @@ func (f *Filer) File(t *model.Transaction, bank repository.BankCategory) Filing 
 }
 
 // Decide finds the category of t from what is known, strongest first: the
-// owner's rule, a transfer the bank reports, what the owner chose for the
-// same merchant before, the bank's own category, and what the asset says.
+// owner's rule, what the owner chose for the same merchant before, the bank's
+// own category, and what the asset says.
 func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule categorization.Decision) Filing {
 	if rule.SetsCategory() {
 		return Filing{Category: *rule.CategoryID, Method: categorization.MethodRule, Rule: rule.RuleID, Sure: true}
 	}
 	debit, investment := t.Amount.IsNegative(), bank.Product == "investment"
+	chosen := f.chosen(t, bank)
+	if chosen.count == 0 && investment && !f.uncounted(f.slugs[investmentCategory(t, bank)]) {
+		// The ledger does not keep what a file called an entry. A choice made for
+		// one still counts, except for money that the file says was moved.
+		chosen = f.chosen(t, repository.BankCategory{})
+	}
+	if _, ok := f.categories[chosen.category]; ok {
+		filing := Filing{Category: chosen.category, Method: MethodHistory, Sure: true}
+		// One purchase can carry a one-off label. Only propagate repeated agreement.
+		if chosen.count > 1 {
+			filing.Tags = chosen.tags
+		}
+		return filing
+	}
+	conflict := chosen.count > 0
 	cardReward := !investment && !debit && t.TransferPairID == nil && bank.Primary != "LOAN_PAYMENTS" &&
 		namesCardReward(value(t.MerchantName)+" "+value(t.Description))
 	mapped := f.mapped[bank.Primary+"|"+bank.Detailed]
@@ -182,27 +241,11 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 	// What an institution files about its own investment account is a fact, and
 	// so is a card reward it names.
 	trusted := investment || cardReward || bank.Confidence == "HIGH" || bank.Confidence == "VERY_HIGH"
-	if f.uncounted(mapped) {
-		return bankFiling(mapped, trusted)
-	}
-	chosen := merchantChoice{}
-	if key := choiceKey(t, bank.Detailed); key.name != "" {
-		chosen = f.choices[key]
-	}
-	if _, ok := f.categories[chosen.category]; ok {
-		filing := Filing{Category: chosen.category, Method: MethodHistory, Sure: true}
-		// One purchase can carry a one-off label. Only propagate repeated agreement.
-		if chosen.count > 1 {
-			filing.Tags = chosen.tags
-		}
-		return filing
-	}
-	conflict := chosen.count > 0
 	filing := Filing{}
 	if mapped != 0 {
 		filing = bankFiling(mapped, trusted && !conflict)
 	}
-	filing.Unsure = conflict
+	filing.Unsure, filing.Vague = conflict, !investment && !cardReward && vague(bank)
 	if filing.Category == 0 && !conflict && t.Kind == model.KindFlow && f.stocks[t.AssetID] {
 		return bankFiling(f.slugs[shareCategory(t)], true)
 	}
@@ -222,7 +265,7 @@ func shareCategory(t *model.Transaction) string {
 }
 
 // Unaided is how t would be filed if the owner had never chosen anything for
-// its merchant, as in an account that is new to it.
+// its merchant, as when the bank files the merchant under another kind.
 func (f *Filer) Unaided(t *model.Transaction, bank repository.BankCategory) Filing {
 	fresh := *f
 	fresh.choices = nil
@@ -264,6 +307,14 @@ func (f *Filer) uncounted(id int64) bool {
 // between accounts or a card repayment.
 func bankTransfer(b repository.BankCategory) bool {
 	return strings.HasPrefix(b.Primary, "TRANSFER_") || strings.HasPrefix(b.Detailed, "TRANSFER_") || b.Detailed == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || b.Detailed == "LOAN_PAYMENTS_OTHER_PAYMENT"
+}
+
+// vague reports whether the bank's category leaves open what the money was for.
+// Banks file payments to people, rewards and cash as transfers, and a store
+// that sells everything as merchandise. A card repayment is what it says.
+func vague(b repository.BankCategory) bool {
+	return bankTransfer(b) && b.Detailed != "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" ||
+		b.Primary == "GENERAL_MERCHANDISE" || strings.Contains(b.Detailed, "_OTHER_")
 }
 
 // splitCategory is what an institution says of units that a stock split adds or
@@ -326,7 +377,8 @@ var (
 	// At a bank "reward" alone can be the name of an account or a shop, so only
 	// whole phrases say that a card paid its reward. A repayment never is one,
 	// whatever the card is called.
-	cardRewardWords = regexp.MustCompile(`(?i)\bcash ?back (rewards?|bonus|credit|redemption)\b|\b(cash|rewards?) redemption\b|\brewards? credit\b`)
+	cardRewardWords = regexp.MustCompile(`(?i)\bcash ?back (rewards?|bonus|credit|redemption)\b|\b(cash|rewards?) redemption\b|\brewards? credit\b|` +
+		`\b(points?|miles|rewards?|cash ?back)\b.{0,20}\bred(eem(ed|ing)?|emption)\b|\bred(eem(ed|ing)?|emption)\b.{0,20}\b(points?|miles|rewards?|cash ?back)\b`)
 	creditCardWords = regexp.MustCompile(`(?i)\bcredit card\b`)
 )
 

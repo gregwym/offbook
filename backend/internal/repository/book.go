@@ -86,6 +86,9 @@ func Shown(accountColumn string) string {
 	return accountColumn + " NOT IN (SELECT id FROM accounts WHERE NOT is_active)"
 }
 
+// MayHide reports whether the set can name an account that is hidden.
+func (s AccountSet) MayHide() bool { return s.owner == 0 || s.withHidden }
+
 // where is the condition on a table's owner and account columns, with its
 // argument.
 func (s AccountSet) where(ownerColumn, accountColumn string) (string, any) {

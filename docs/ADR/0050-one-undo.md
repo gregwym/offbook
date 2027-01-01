@@ -10,7 +10,7 @@ What an assistant changed was kept in `change_receipts` and `record_changes`, wr
 
 ## Decision
 
-**Every large change leaves a receipt.** Its `origin` says what made it: an assistant, a bulk edit, the owner's rules, Organize or automatic filing. The trigger writes the rows, before and after. `repository.OpenReceipt` starts one inside the transaction that makes the change and `CloseReceipt` ends it. An action that changed nothing leaves none. One that only changed the category list or tags leaves one too, but is not listed as a run.
+**Every large change leaves a receipt, and so does choosing the category of one transaction, because other transactions from the merchant can follow it.** Its `origin` says what made it: an assistant, a bulk edit, the owner's rules, Organize or automatic filing. The trigger writes the rows, before and after. `repository.OpenReceipt` starts one inside the transaction that makes the change and `CloseReceipt` ends it. An action that changed nothing leaves none. One that only changed the category list or tags leaves one too, but is not listed as a run.
 
 **One endpoint undoes it**: `POST /changes/:id/undo`. An action returns the `receipt_id` to send there. `GET /changes/runs` lists the last run the owner started, the last automatic one and the last bulk edit, for the Rules page.
 

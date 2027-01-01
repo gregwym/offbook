@@ -342,12 +342,16 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 		}
 		in.PostedDate = &pd
 	}
-	t, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
+	edited, err := h.svc.Edit(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": t})
+	body := gin.H{"data": edited.Transaction}
+	if edited.Followed > 0 {
+		body["followed"], body["receipt_id"] = edited.Followed, edited.ReceiptID
+	}
+	c.JSON(http.StatusOK, body)
 }
 
 type splitLineRequest struct {
