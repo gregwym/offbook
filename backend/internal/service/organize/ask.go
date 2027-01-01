@@ -228,6 +228,16 @@ func (s *Service) retry(ctx context.Context, hidden []int64, call func() error) 
 	}
 }
 
+// cutOffBatch is what classification and naming share when a reply did not
+// fit: ask half as many next time. A single row cannot be split further and
+// is settled on its own.
+func cutOffBatch(asked int) (next int, single bool) {
+	if asked <= 1 {
+		return 1, true
+	}
+	return max(asked/2, 1), false
+}
+
 func (s *Service) stillHidden(ctx context.Context, hidden []int64) error {
 	now, err := s.runs.HiddenAccounts(ctx)
 	if err == nil && !slices.Equal(now, hidden) {

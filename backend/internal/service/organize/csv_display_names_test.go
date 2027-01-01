@@ -725,3 +725,142 @@ func TestDisplayNamesBySource(t *testing.T) {
 		t.Errorf("asked about %q", asked)
 	}
 }
+
+// nameUntilBatch fits answers for the rows in asked, or reports a cut-off
+// reply when limit is smaller than the request.
+func nameUntilBatch(limit int) func(int, []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+	return func(_ int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+		if len(asked) > limit {
+			return nil, service.AnalysisTruncated
+		}
+		out := make([]categorization.NameVerdict, 0, len(asked))
+		for _, c := range asked {
+			out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: c.Description + " Store"})
+		}
+		return out, nil
+	}
+}
+
+func modelStoreName(desc string) string { return csvmerchant.CSVDisplayInput(desc) + " Store" }
+
+// A reply the model cut off is asked again with half the batch, so one long
+// reply never sends the whole batch to tomorrow.
+func TestCutOffNameReplyAsksSmallerBatches(t *testing.T) {
+	w := newWorld(t)
+	w.svc.Batch = 4
+	descs := []string{
+		"POS PURCHASE COFFEE HUT 100001",
+		"POS PURCHASE HARBOR MARKET 100002",
+		"POS PURCHASE NORTHWIND BOOKS 100003",
+		"POS PURCHASE SUNRISE CAFE 100004",
+	}
+	txs := make([]*model.Transaction, len(descs))
+	for i, desc := range descs {
+		txs[i] = csvTx(w, desc, fmt.Sprintf("-%d.00", i+1))
+	}
+	w.model.nameHook = nameUntilBatch(2)
+	w.pass()
+	if got := len(w.model.nameCalls); got != 3 {
+		t.Fatalf("asked %d times, want 4 then 2 then 2", got)
+	}
+	for i, tx := range txs {
+		if got, want := getDisplayName(t, w, w.user, tx.ID), modelStoreName(descs[i]); got != want {
+			t.Errorf("row %d named %q, want %q", i, got, want)
+		}
+	}
+}
+
+// A row whose reply is cut off even alone waits by itself; the rows beside it
+// still get their names today.
+func TestCutOffNameReplyDefersOnlyTheSingleRow(t *testing.T) {
+	w := newWorld(t)
+	w.svc.Batch = 3
+	good1 := csvTx(w, "POS PURCHASE COFFEE HUT 100001", "-1.00")
+	bad := csvTx(w, "POS PURCHASE PROBLEM PAYEE 100002", "-2.00")
+	good2 := csvTx(w, "POS PURCHASE HARBOR MARKET 100003", "-3.00")
+	truncateProblem := true
+	w.model.nameHook = func(_ int, asked []categorization.NameCandidate) ([]categorization.NameVerdict, error) {
+		if truncateProblem {
+			for _, c := range asked {
+				if strings.Contains(strings.ToUpper(c.Description), "PROBLEM") {
+					return nil, service.AnalysisTruncated
+				}
+			}
+		}
+		out := make([]categorization.NameVerdict, 0, len(asked))
+		for _, c := range asked {
+			out = append(out, categorization.NameVerdict{Ref: c.Ref, Name: c.Description + " Store"})
+		}
+		return out, nil
+	}
+	w.pass()
+	if got, want := getDisplayName(t, w, w.user, good1.ID), modelStoreName("POS PURCHASE COFFEE HUT 100001"); got != want {
+		t.Errorf("first good row named %q, want %q", got, want)
+	}
+	if got, want := getDisplayName(t, w, w.user, good2.ID), modelStoreName("POS PURCHASE HARBOR MARKET 100003"); got != want {
+		t.Errorf("second good row named %q, want %q", got, want)
+	}
+	if got := getDisplayName(t, w, w.user, bad.ID); got != csvmerchant.LocalCSVDisplayName("POS PURCHASE PROBLEM PAYEE 100002") {
+		t.Errorf("cut-off row named %q, want local fallback", got)
+	}
+	calls := len(w.model.nameCalls)
+	if calls != 4 {
+		t.Fatalf("asked %d times, want 3 split to 1 and 1, then the two good rows", calls)
+	}
+	w.pass()
+	if len(w.model.nameCalls) != calls {
+		t.Fatalf("cut-off row was asked again before its retry time")
+	}
+	truncateProblem = false
+	w.svc.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	w.pass()
+	if got, want := getDisplayName(t, w, w.user, bad.ID), modelStoreName("POS PURCHASE PROBLEM PAYEE 100002"); got != want {
+		t.Errorf("cut-off row next day named %q, want %q", got, want)
+	}
+	if len(w.model.nameCalls) != calls+1 {
+		t.Errorf("next day asked %d more times, want 1", len(w.model.nameCalls)-calls)
+	}
+}
+
+// Every request, including the smaller ones after a cut-off reply, counts
+// against the daily budget; the rest waits for the next day.
+func TestCutOffNameRerequestsCountTowardTheDailyLimit(t *testing.T) {
+	w := newWorld(t)
+	w.svc.Batch = 8
+	w.svc.DailyCalls = 3
+	payees := []string{"COFFEE HUT", "HARBOR MARKET", "NORTHWIND BOOKS", "SUNRISE CAFE", "RIVER GRILL", "OAK PHARMACY", "PINE HOTEL", "MAPLE BAKERY"}
+	var descs []string
+	var txs []*model.Transaction
+	for i, payee := range payees {
+		desc := fmt.Sprintf("POS PURCHASE %s %06d", payee, 200000+i)
+		descs = append(descs, desc)
+		txs = append(txs, csvTx(w, desc, "-10.00"))
+	}
+	w.model.nameHook = nameUntilBatch(2)
+	w.pass()
+	if got := len(w.model.nameCalls); got != 3 {
+		t.Fatalf("asked %d times on the first day, want 3 (8, 4, then 2)", got)
+	}
+	for i := 0; i < 2; i++ {
+		if got, want := getDisplayName(t, w, w.user, txs[i].ID), modelStoreName(descs[i]); got != want {
+			t.Errorf("row %d named %q, want %q", i, got, want)
+		}
+	}
+	for i := 2; i < len(txs); i++ {
+		if got := getDisplayName(t, w, w.user, txs[i].ID); got != csvmerchant.LocalCSVDisplayName(descs[i]) {
+			t.Errorf("row %d named %q, want local fallback while the budget is spent", i, got)
+		}
+	}
+	w.pass()
+	if got := len(w.model.nameCalls); got != 3 {
+		t.Fatalf("asked again on the same day after the budget ran out: %d calls", got)
+	}
+	w.svc.DailyCalls = 20
+	w.svc.now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	w.pass()
+	for i := range txs {
+		if got, want := getDisplayName(t, w, w.user, txs[i].ID), modelStoreName(descs[i]); got != want {
+			t.Errorf("row %d next day named %q, want %q", i, got, want)
+		}
+	}
+}

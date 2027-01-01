@@ -239,8 +239,10 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 		answers, sent := s.send(asked, b, next, claim)
 		if errors.Is(sent, service.AnalysisTruncated) {
 			// The reply did not fit. Ask for less at a time.
-			sent, size = nil, max(len(next)/2, 1)
-			if len(next) == 1 {
+			sent = nil
+			var single bool
+			size, single = cutOffBatch(len(next))
+			if single {
 				unreadable := b.answer(next[0].question, categorization.Verdict{Reason: categorization.NoSuggestionReason}, s.now())
 				unreadable.Unusable = true
 				answers = []model.ClassificationAnswer{unreadable}
