@@ -234,7 +234,8 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     expect(list).not.toHaveTextContent('Imported 2')
   })
 
-  it('keeps saving the rest when one commit fails', async () => {
+  it('tries a statement three times, then lists it and saves the rest', async () => {
+    let tries = 0
     const rows = [
       job(91, 'oct.pdf', { summary: readySummary('2026-10-16') }),
       job(92, 'nov.pdf', { summary: readySummary('2026-11-16') }),
@@ -243,7 +244,10 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     server.use(
       http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: rows, failed: [] })),
       http.get(`${API}/imports/:id`, ({ params }) => HttpResponse.json({ data: { ...rows.find((r) => r.id === Number(params.id))!, preview: preview({ version: `v-${params.id}` }) } })),
-      http.post(`${API}/imports/91/commit`, () => HttpResponse.json({ code: 'REVIEW_CHANGED', error: 'The records changed.' }, { status: 409 })),
+      http.post(`${API}/imports/91/commit`, () => {
+        tries++
+        return HttpResponse.json({ code: 'REVIEW_CHANGED', error: 'The records changed.' }, { status: 409 })
+      }),
       http.post(`${API}/imports/92/commit`, () => {
         committed.push(92)
         return HttpResponse.json({ data: { committed: true, source: 'pdf', total_rows: 4, new_count: 4, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 4, rows: [] } })
@@ -254,8 +258,60 @@ describe('ImportTransactionsModal batch import (#1249)', () => {
     await waitFor(() => expect(committed).toEqual([92]))
     const list = screen.getByRole('region', { name: 'Pending statements' })
     expect(list).toHaveTextContent('The ledger changed; open this statement to review it again.')
+    expect(tries).toBe(3)
     expect(list).toHaveTextContent('Imported')
     expect(await screen.findByText('Imported 1 statement. 1 still needs a look.')).toBeVisible()
+  })
+
+  // A bank sync that touches the ledger between the preview and the save.
+  it('takes a new preview and saves when the ledger changed in between', async () => {
+    const rows = [
+      job(95, 'oct.pdf', { summary: readySummary('2026-10-16') }),
+      job(96, 'nov.pdf', { summary: readySummary('2026-11-16') }),
+    ]
+    let previews = 0
+    const sent: string[] = []
+    server.use(
+      http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: rows, failed: [] })),
+      http.get(`${API}/imports/:id`, ({ params }) => HttpResponse.json({ data: { ...rows.find((r) => r.id === Number(params.id))!, preview: preview({ version: `v${++previews}` }) } })),
+      http.post(`${API}/imports/:id/commit`, async ({ params, request }) => {
+        const { version } = await request.json() as { version: string }
+        sent.push(`${params.id} ${version}`)
+        if (sent.length === 1) return HttpResponse.json({ code: 'REVIEW_CHANGED', error: 'The records changed.' }, { status: 409 })
+        return HttpResponse.json({ data: { committed: true, source: 'pdf', total_rows: 4, new_count: 4, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 4, rows: [] } })
+      }),
+    )
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 statements' }))
+    await waitFor(() => expect(sent).toEqual(['95 v1', '95 v2', '96 v3']))
+    expect(screen.queryByText(/The ledger changed/)).toBeNull()
+  })
+
+  it('does not save a statement that is no longer Ready after the ledger changed', async () => {
+    const row = job(97, 'oct.pdf', { summary: readySummary('2026-10-16') })
+    const changed = { ...row, summary: { ...row.summary!, state: 'needs_look' as const, reason: 'Rows are 12.00 off the statement total.' } }
+    let commits = 0
+    server.use(
+      http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [commits ? changed : row], failed: [] })),
+      http.get(`${API}/imports/97`, () => HttpResponse.json({ data: { ...(commits ? changed : row), preview: preview() } })),
+      http.post(`${API}/imports/97/commit`, () => {
+        commits++
+        return HttpResponse.json({ code: 'DIFFERENCE_CHANGED', error: 'The records changed.' }, { status: 409 })
+      }),
+    )
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 statement' }))
+    expect(await screen.findByText('Rows are 12.00 off the statement total.')).toBeVisible()
+    expect(commits).toBe(1)
+  })
+
+  it('says once that waiting statements are checked again', async () => {
+    const deferred = { day: '2026-04-01T00:00:00Z', kind: 'opening', reported: '1000', ledger: '900', difference: '100',
+      missing_from: '2026-03-01T00:00:00Z', missing_to: '2026-03-31T00:00:00Z', deferred: true }
+    const row = job(98, 'oct.pdf', { summary: readySummary('2026-10-16', { differences: [deferred, { ...deferred, kind: 'closing' }, { ...deferred, day: '2026-05-01T00:00:00Z' }] }) })
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ data: [], total: 0, active: [row], failed: [] })))
+    renderModal()
+    expect(await screen.findAllByText('Once the earlier files are saved, this will be checked again.')).toHaveLength(1)
   })
 
   it('drops the earlier-files note from an imported statement after a partial batch save', async () => {

@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, Clock } from 'lucide-react'
 import { StatementDifferenceLine } from './BalancePlan'
 import { AmountDisplay } from '../AmountDisplay'
+import { differencesToShow } from '../../lib/statementDifferences'
 import type { ImportHistoryEntry } from '../../types/transaction'
 import { partRead } from './importFile'
 import {
@@ -115,7 +116,7 @@ export function ImportManifest({ rows, history, updating = false, busy, dismissi
                       <span className={state === 'needs_look' || state === 'failed' ? 'text-warn' : 'text-sub'}>{reason}</span>
                     ) : null}
                   </span>
-                  {differences?.map((d, i) => (
+                  {differencesToShow(differences).map((d, i) => (
                     <span key={`${d.day}-${d.kind}-${i}`} className="mt-1 block text-xs text-warn">
                       <StatementDifferenceLine d={d} currency={currency || undefined} />
                     </span>

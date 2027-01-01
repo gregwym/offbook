@@ -1,6 +1,7 @@
 import { AmountDisplay } from '../AmountDisplay'
 import { DateDisplay } from '../DateDisplay'
 import { subDecimal } from '../../lib/decimal'
+import { differencesToShow } from '../../lib/statementDifferences'
 import type { BalanceChange, BalanceMove, StatementDifference } from '../../types/transaction'
 
 // BalancePlan shows what a statement does to the balance of a bank or card
@@ -28,7 +29,7 @@ export function BalancePlan({ plan, currency, owed }: { plan: BalanceChange; cur
       {plan.adjustments?.some((move) => move.after !== '0') && (
         <dd className="col-span-2 text-xs text-sub">An adjustment covers what the transactions before that statement do not explain. It changes by itself when you add what is missing.</dd>
       )}
-      {plan.differences?.map((d, i) => (
+      {differencesToShow(plan.differences).map((d, i) => (
         <dd key={`${d.day}-${d.kind}-${i}`} className="col-span-2 text-xs text-warn">
           <StatementDifferenceLine d={d} currency={currency} owed={owed} />
         </dd>

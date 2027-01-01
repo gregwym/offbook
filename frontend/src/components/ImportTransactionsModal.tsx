@@ -658,35 +658,42 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
     for (const row of ready) {
       if (control.stop) break
       const id = row.job!.id
-      try {
-        const fresh = await getImportJob(id)
-        setManifest((prev) => prev?.map((r) => (r.key === row.key ? { ...r, job: fresh, localReason: undefined } : r)) ?? prev)
-        if (fresh.status !== 'extracted' || fresh.summary?.state !== 'ready' || !fresh.preview?.version) {
-          if (fresh.status === 'extracted' && fresh.summary?.state === 'ready') {
-            updateManifestRow(row.key, (r) => ({ ...r, localReason: 'Open this statement to review it again.' }))
-          } else if (fresh.status !== 'extracted') {
-            updateManifestRow(row.key, (r) => ({ ...r, localReason: fresh.status === 'failed' ? jobFailureMessage(fresh) : 'This statement is not ready to import.' }))
+      for (let tries = 1; ; tries++) {
+        try {
+          const fresh = await getImportJob(id)
+          setManifest((prev) => prev?.map((r) => (r.key === row.key ? { ...r, job: fresh, localReason: undefined } : r)) ?? prev)
+          if (fresh.status !== 'extracted' || fresh.summary?.state !== 'ready' || !fresh.preview?.version) {
+            if (fresh.status === 'extracted' && fresh.summary?.state === 'ready') {
+              updateManifestRow(row.key, (r) => ({ ...r, localReason: 'Open this statement to review it again.' }))
+            } else if (fresh.status !== 'extracted') {
+              updateManifestRow(row.key, (r) => ({ ...r, localReason: fresh.status === 'failed' ? jobFailureMessage(fresh) : 'This statement is not ready to import.' }))
+            }
+            break
           }
-          continue
-        }
-        const result = await commitImportJob(id, { version: fresh.preview.version })
-        saved++
-        lastResult = result
-        updateManifestRow(row.key, (r) => ({ ...r, local: 'imported', localReason: undefined }))
-      } catch (err) {
-        const code = err instanceof ImportError ? err.code : undefined
-        if (code === 'REVIEW_CHANGED' || code === 'DIFFERENCE_CHANGED') {
-          const message = 'The ledger changed; open this statement to review it again.'
-          try {
-            const refreshed = await getImportJob(id)
-            updateManifestRow(row.key, (r) => ({ ...r, job: refreshed, localReason: message }))
-          } catch {
-            updateManifestRow(row.key, (r) => ({ ...r, localReason: message }))
+          const result = await commitImportJob(id, { version: fresh.preview.version })
+          saved++
+          lastResult = result
+          updateManifestRow(row.key, (r) => ({ ...r, local: 'imported', localReason: undefined }))
+          break
+        } catch (err) {
+          const code = err instanceof ImportError ? err.code : undefined
+          if (code === 'REVIEW_CHANGED' || code === 'DIFFERENCE_CHANGED') {
+            // A bank sync can touch the ledger between the preview and the save.
+            // Nothing was saved, so start again from a new preview.
+            if (tries < 3 && !control.stop) continue
+            const message = 'The ledger changed; open this statement to review it again.'
+            try {
+              const refreshed = await getImportJob(id)
+              updateManifestRow(row.key, (r) => ({ ...r, job: refreshed, localReason: message }))
+            } catch {
+              updateManifestRow(row.key, (r) => ({ ...r, localReason: message }))
+            }
+          } else if (code === 'IMPORT_JOB_NOT_PENDING') {
+            updateManifestRow(row.key, (r) => ({ ...r, localReason: 'This statement was already imported or changed. Open the list again to refresh.' }))
+          } else {
+            updateManifestRow(row.key, (r) => ({ ...r, localReason: `Couldn’t save this statement: ${importErrMsg(err)}` }))
           }
-        } else if (code === 'IMPORT_JOB_NOT_PENDING') {
-          updateManifestRow(row.key, (r) => ({ ...r, localReason: 'This statement was already imported or changed. Open the list again to refresh.' }))
-        } else {
-          updateManifestRow(row.key, (r) => ({ ...r, localReason: `Couldn’t save this statement: ${importErrMsg(err)}` }))
+          break
         }
       }
     }
