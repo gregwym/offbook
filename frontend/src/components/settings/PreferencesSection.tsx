@@ -18,7 +18,7 @@ export function PreferencesSection() {
 }
 
 function TaxRates() {
-  const { settings, failed, saving, error, saved, load, save } = useSavedSettings(getUserSettings, updateUserSettings)
+  const { settings, failed, saving, error, saved, load, save } = useSavedSettings('settings/user', getUserSettings, updateUserSettings)
   // null shows the saved rate; typing overrides it until it is saved.
   const [long, setLong] = useState<string | null>(null)
   const [short, setShort] = useState<string | null>(null)
@@ -55,7 +55,7 @@ function TaxRates() {
 }
 
 function CategoryPreferences() {
-  const { settings, failed, saving, error, saved, load, save } = useSavedSettings(getUserSettings, updateUserSettings)
+  const { settings, failed, saving, error, saved, load, save } = useSavedSettings('settings/user', getUserSettings, updateUserSettings)
   const [typed, setTyped] = useState<string | null>(null)
   const text = typed ?? settings?.classification_preferences ?? ''
   const submit = async (e: FormEvent) => {

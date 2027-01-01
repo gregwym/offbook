@@ -1,36 +1,39 @@
 import { type ReactNode, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
 import { useCategoryViewKey } from '../hooks/useCategoryGroups'
+import { useKeptView } from '../hooks/useKeptView'
 import { usePeriodReport } from '../hooks/usePeriodReport'
 import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights'
-import { type PeriodChoice, periodOf, readChoice, writeChoice } from '../lib/period'
+import { periodOf, readChoice, writeChoice } from '../lib/period'
 import { todayISO } from '../lib/today'
 import { DateDisplay } from '../components/DateDisplay'
 import { PageHeader } from '../components/PageHeader'
+import { StaleNote } from '../components/StaleNote'
 import { AccountsCard } from '../components/insights/AccountsCard'
 import { AllocationCard, AllocationDetail } from '../components/insights/AllocationCard'
-import { CashFlowCard, CashFlowDetail } from '../components/insights/CashFlowCard'
+import { CashFlowCard } from '../components/insights/CashFlowCard'
 import { NetWorthCard, NetWorthDetail } from '../components/insights/NetWorthCard'
 import { AfterTaxDetail } from '../components/insights/AfterTaxDetail'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
 import { RecurringCard, RecurringDetail, UpcomingDetail } from '../components/insights/RecurringCard'
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
-import { SpendingCard, SpendingDetail } from '../components/insights/SpendingCard'
+import { SpendingCard } from '../components/insights/SpendingCard'
 import { CompareDetail, Summary } from '../components/insights/Summary'
-import { type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from '../components/insights/view'
+import { type PeriodView, SPENDING_VIEWS, whileLoading } from '../components/insights/view'
 
 export function InsightsPage() {
   const result = useScopedInsights()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useKeptView(result.scope, 'insights')
   const choice = readChoice(params)
   const loaded = result.state === 'ready' ? result.data : null
   const chosen = periodOf(choice, todayISO(), loaded?.history_from)
   // The light history read brings where the ledger and flows start, so even
   // all time knows its days before the slow summary arrives.
   const known = result.ready && loaded != null
-  const { report, loading, complete: periodComplete, retry } = usePeriodReport(result.scope, known ? chosen : null, result.version)
+  const period = usePeriodReport(result.scope, known ? chosen : null)
+  const { report, loading, complete: periodComplete } = period
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
   const viewKey = useCategoryViewKey(result.scope)
   // What stands out needs the fixed charges, this and the compared period's
@@ -55,9 +58,12 @@ export function InsightsPage() {
   const needsHistory = result.state === 'ready' && result.data.summaryReady && result.data.scope === 'personal' &&
     !isFreshSignup(result.data) && (historyIncomplete || (report?.net_worth ?? []).some((p) => !p.complete))
 
-  const pick = (next: PeriodChoice) => setParams((now) => writeChoice(now, next), { replace: true })
-  const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={pick} />
-  const view = { period: report?.period ?? chosen, report, loading, retry, reload: result.reload }
+  const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={(next) => setParams((now) => writeChoice(now, next))} />
+  const reload = () => {
+    result.reload()
+    period.reload()
+  }
+  const view: PeriodView = { period: report?.period ?? chosen, choice, report, loading, retry: period.reload, reload }
   const started = loaded != null && !isFreshSignup(loaded)
   // The days on screen. Where they do not fit on one line, each date stays whole.
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
@@ -75,27 +81,29 @@ export function InsightsPage() {
           {(needsPrices || needsHistory) && (
             <RefreshPricesButton onRefreshed={(incomplete) => {
               setHistoryIncomplete(incomplete)
-              result.reload()
+              reload()
             }} />
           )}
         </PageHeader>
+        {!loading && <StaleNote answers={[...result.answers, ...period.answers]} retry={reload} />}
         {(result.state === 'loading' || (started && !showCards)) && <div className="card empty">Loading…</div>}
         {result.state === 'error' && <div className="note note-error">{result.error}</div>}
-        {loaded && (started ? (showCards ? <PeriodCards data={loaded} view={view} viewKey={viewKey} /> : null) : <FreshSignupEmpty />)}
+        {loaded && (started ? (showCards ? <PeriodCards data={loaded} view={view} viewKey={viewKey} params={params} setParams={setParams} /> : null) : <FreshSignupEmpty />)}
       </div>
-      {showCards && <TodayCards data={loaded} reload={result.reload} />}
-      {showCards && <Details data={loaded} view={view} viewKey={viewKey} choice={choice} picker={picker} reload={result.reload} />}
+      {showCards && <TodayCards data={loaded} reload={reload} />}
+      {showCards && <Details data={loaded} view={view} picker={picker} reload={reload} />}
     </div>
   )
 }
 
-const DETAILS = ['net-worth', 'after-tax', 'cash-flow', 'spending', 'allocation', 'recurring', 'compare', 'upcoming'] as const
+const DETAILS = ['net-worth', 'after-tax', 'allocation', 'recurring', 'compare', 'upcoming'] as const
 type Detail = (typeof DETAILS)[number]
 
 // What is open is kept in the address, so the way back from a page behind it
 // finds it open.
 function useOpened() {
   const [params, setParams] = useSearchParams()
+  const { state } = useLocation()
   const write = (changes: Record<string, string | undefined>) => setParams((now) => {
     const next = new URLSearchParams(now)
     for (const [name, value] of Object.entries(changes)) {
@@ -103,26 +111,41 @@ function useOpened() {
       else next.delete(name)
     }
     return next
-  }, { replace: true })
+  }, { replace: true, state })
   return {
     params,
     write,
     open: (detail: Detail, day?: string) => write({ detail, day }),
-    tab: SPENDING_VIEWS.find((v) => v.value === params.get('spending'))?.value ?? 'categories',
-    onTab: (next: SpendingView) => write({ spending: next === 'categories' ? undefined : next }),
   }
 }
 
-function PeriodCards({ data, view, viewKey }: { data: InsightsData; view: PeriodView; viewKey: string }) {
-  const { write, open, tab, onTab } = useOpened()
+function PeriodCards({ data, view, viewKey, params, setParams }: {
+  data: InsightsData
+  view: PeriodView
+  viewKey: string
+  params: URLSearchParams
+  setParams: ReturnType<typeof useKeptView>[1]
+}) {
+  const { write, open } = useOpened()
+  const tab = SPENDING_VIEWS.find((v) => v.value === params.get('spending'))?.value ?? 'categories'
+  const set = (name: string, value: string | null) => setParams((now) => {
+    const to = new URLSearchParams(now)
+    if (value) to.set(name, value)
+    else to.delete(name)
+    return to
+  })
   return (
     <div className="grid gap-3 md:gap-4 lg:gap-5">
       <Summary data={data} view={view} onCompare={(id) => write({ detail: 'compare', category: String(id ?? 'none') })} onUpcoming={() => open('upcoming')} />
       {/* A short phone shows both figures first, then what stands out. */}
       <div className="grid gap-3 *:min-w-0 short:contents short:*:nth-[-n+2]:order-first md:gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-5">
         <NetWorthCard data={data} view={view} onOpen={(day) => open('net-worth', day)} onOpenAfterTax={() => open('after-tax')} />
-        <CashFlowCard data={data} view={view} onOpen={() => open('cash-flow')} />
-        <SpendingCard data={data} view={view} viewKey={viewKey} tab={tab} onTab={onTab} onOpen={() => open('spending')} />
+        <CashFlowCard data={data} view={view} />
+        <SpendingCard
+          data={data} view={view} viewKey={viewKey}
+          tab={tab} onTab={(next) => set('spending', next === 'categories' ? null : next)}
+          every={params.get('changes') === 'all'} onEvery={(every) => set('changes', every ? 'all' : null)}
+        />
         <BudgetsCard data={data} view={view} />
       </div>
     </div>
@@ -148,14 +171,12 @@ function TodayCards({ data, reload }: { data: InsightsData; reload: () => void }
   )
 }
 
-function Details({ data, view, viewKey, choice, picker, reload }: { data: InsightsData; view: PeriodView; viewKey: string; choice: PeriodChoice; picker: ReactNode; reload: () => void }) {
-  const { params, write, tab, onTab } = useOpened()
+function Details({ data, view, picker, reload }: { data: InsightsData; view: PeriodView; picker: ReactNode; reload: () => void }) {
+  const { params, write } = useOpened()
   const close = () => write({ detail: undefined, day: undefined, category: undefined })
   switch (DETAILS.find((d) => d === params.get('detail'))) {
     case 'net-worth': return <NetWorthDetail data={data} view={view} picker={picker} at={params.get('day') ?? undefined} onClose={close} />
     case 'after-tax': return <AfterTaxDetail data={data} view={view} onClose={close} onSaved={reload} />
-    case 'cash-flow': return <CashFlowDetail data={data} view={view} choice={choice} picker={picker} onClose={close} />
-    case 'spending': return <SpendingDetail data={data} view={view} viewKey={viewKey} choice={choice} tab={tab} onTab={onTab} picker={picker} onClose={close} />
     case 'allocation': return <AllocationDetail data={data} view={view} onClose={close} />
     case 'compare': return <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />
     case 'upcoming': return <UpcomingDetail data={data} reload={reload} onClose={close} />

@@ -53,11 +53,12 @@ test.describe('insights spending band', () => {
     await expect(band.getByText('net refund')).toHaveCount(0)
     await expect(band).not.toContainText('−$70.00')
     // Spending bars render with a non-zero width.
-    await band.getByRole('button', { name: 'Spending details' }).click()
-    const details = page.getByRole('dialog', { name: 'Spending' })
-    const bar = details.getByRole('listitem').filter({ hasText: 'Groceries' }).locator('.meter > span')
+    await band.getByRole('button', { name: 'Merchants', exact: true }).click()
+    const bar = band.getByRole('listitem').filter({ hasText: 'QA Grocer' }).locator('.meter > span')
     const w = await bar.evaluate((el) => (el as HTMLElement).getBoundingClientRect().width)
-    expect(w, 'groceries bar has width').toBeGreaterThan(0)
+    expect(w, 'the bar has width').toBeGreaterThan(0)
+    await page.getByRole('button', { name: 'Net worth details' }).click()
+    const details = page.getByRole('dialog', { name: 'Net worth' })
     // A tap shows at once: the next one may follow before the page has drawn.
     const gone = await details.getByRole('button', { name: 'Close' }).evaluate(async (el) => {
       ;(el as HTMLElement).click()

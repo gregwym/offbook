@@ -22,7 +22,7 @@ export function HouseholdSection() {
   const { householdId } = useScopeStore()
   const hydrateScope = useScopeStore((s) => s.hydrate)
   const meID = useAuthStore((s) => s.user?.id ?? null)
-  const { detail, error, load, refresh, rename, leave, remove, clearError } = useHouseholdStore()
+  const { detail, error, load, rename, leave, remove, clearError } = useHouseholdStore()
   const navigate = useNavigate()
   // null shows the saved name; typing overrides it until it is saved.
   const [nameEdit, setNameEdit] = useState<string | null>(null)
@@ -147,7 +147,7 @@ export function HouseholdSection() {
           onConfirm={async () => {
             await transferOwner(transferTarget)
             // The page follows the new role: no owner controls.
-            await refresh()
+            await load()
             setTransferTarget('')
           }}
           onClose={() => setAsking(null)}

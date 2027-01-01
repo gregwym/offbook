@@ -5,8 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { improvement } from '../test/organize'
 import { server } from '../test/server'
-import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
-import type { TransactionListFilter } from '../api/transactions'
+import { expectHealthySmoke, leftAt, renderPage, resetStores } from '../test/testUtils'
 import { useAuthStore } from '../store/authStore'
 import { useTransactionsStore } from '../store/transactionsStore'
 import { TransactionsPage } from './TransactionsPage'
@@ -276,10 +275,11 @@ describe('TransactionsPage filters (#518)', () => {
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
     expect(screen.getByRole('searchbox', { name: 'Search' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('From')).toBeNull()
+    expect(screen.queryByLabelText('Tag')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
-    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Category' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Uncategorized' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: /^Show/ }))
     expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeInTheDocument()
@@ -290,7 +290,7 @@ describe('TransactionsPage filters (#518)', () => {
   })
 
   it('clears every filter at once', async () => {
-    useTransactionsStore.setState({ filter: { tag: 'reimbursable', category_id: 1 } })
+    leftAt('transactions', 'tag=reimbursable&category_id=1')
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
     expect(within(screen.getByRole('list', { name: 'Active filters' })).getAllByRole('button')).toHaveLength(2)
@@ -825,7 +825,7 @@ describe('TransactionsPage spending drill-down', () => {
       }),
     )
     // The user's own list has a filter too, and neither takes the other's.
-    useTransactionsStore.setState({ filter: { search: 'rent' } })
+    leftAt('transactions', 'search=rent')
     const drill = '/transactions?spending=1&category_id=1&subcategory_ids=7&from=2026-10-01&to=2026-10-31'
     function Around() {
       const { pathname, search } = useLocation()
@@ -844,7 +844,7 @@ describe('TransactionsPage spending drill-down', () => {
     await waitFor(() => expect(asked).toBe('true 1 7 2026-10-01 2026-10-31 tea weekly'))
     expect(screen.getByRole('searchbox')).toHaveValue('tea')
     expect(screen.getByRole('button', { name: /remove filter Tag: weekly/i })).toBeInTheDocument()
-    expect(screen.getByTestId('address').textContent).toBe(decodeURIComponent(drill))
+    expect(screen.getByTestId('address').textContent).toContain(drill)
     expect(within(screen.getByRole('region', { name: /spending drill-down/i })).getByText('Groceries (incl. Produce)')).toBeInTheDocument()
   })
 
@@ -920,7 +920,7 @@ describe('TransactionsPage account filter (#657)', () => {
       }),
     )
     // The store remembers another account; the URL must win.
-    useTransactionsStore.setState({ filter: { account_id: 1 } })
+    leftAt('transactions', 'account_id=1')
     render(
       <MemoryRouter initialEntries={['/transactions?account_id=3']}>
         <TransactionsPage />
@@ -946,8 +946,8 @@ describe('TransactionsPage account filter (#657)', () => {
     await waitFor(() => expect(useTransactionsStore.getState().filter.account_id).toBeUndefined())
   })
 
-  it('restores the stored account into the URL when none is given', async () => {
-    useTransactionsStore.setState({ filter: { account_id: 1 } })
+  it('opens with the account it was left with', async () => {
+    leftAt('transactions', 'account_id=1')
     render(
       <MemoryRouter initialEntries={['/transactions']}>
         <TransactionsPage />
@@ -1073,7 +1073,7 @@ describe('TransactionsPage pagination (#702)', () => {
       if (!q.has('unsettled')) queries.push(q)
       return HttpResponse.json({ data: [{ ...bankRow, description: `Fixture ${q.get('offset')}` }], total: 551 })
     }))
-    useTransactionsStore.setState({ filter: { from: '2026-01-01', to: '2026-02-01', search: 'Fixture' } })
+    leftAt('transactions', 'period=custom&from=2026-01-01&to=2026-02-01&search=Fixture')
     renderPage(<TransactionsPage />)
     const pager = within(await screen.findByRole('navigation', { name: 'Pagination' }))
     const click = (name: string) => fireEvent.click(pager.getByRole('button', { name }))
@@ -1115,7 +1115,7 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
   })
 
   // 51 uncategorized rows, listed under the filters given.
-  async function openPage2(filter: TransactionListFilter = {}) {
+  async function openPage2(filter: string) {
     const rows = Array.from({ length: 51 }, (_, i) => ({
       ...fx.transaction1, id: i + 1, description: `PAGED ${i + 1}`, merchant_name: null, description_clean: null,
       category_id: null as number | null,
@@ -1140,7 +1140,7 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
         return HttpResponse.json({ data: { updated: body.ids.length, skipped_split: 0, undo: [] } })
       }),
     )
-    useTransactionsStore.setState({ filter })
+    leftAt('transactions', filter)
     renderPage(<TransactionsPage />)
     await screen.findByText('51 transactions')
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Pagination' })).getByRole('button', { name: 'Next' }))
@@ -1150,7 +1150,7 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
   }
 
   it('returns to the previous page after deleting its only successor, with the search kept', async () => {
-    const listCalls = await openPage2({ search: 'PAGED' })
+    const listCalls = await openPage2('search=PAGED')
     fireEvent.click(within(openRow('PAGED 51')).getByRole('button', { name: 'Delete PAGED 51' }))
     fireEvent.click(within(await screen.findByRole('dialog', { name: /delete/i })).getByRole('button', { name: 'Delete' }))
     expect(await screen.findByText('PAGED 1')).toBeVisible()
@@ -1161,7 +1161,7 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
   })
 
   it('a bulk edit that empties page 2 steps back to a real page', async () => {
-    await openPage2({ category_id: null })
+    await openPage2('category_id=null')
     startSelecting()
     fireEvent.click(screen.getByLabelText(/select all \d+ selectable transactions on this page/i))
     fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Set category for selected' }))

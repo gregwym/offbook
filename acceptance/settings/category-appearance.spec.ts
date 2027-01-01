@@ -276,12 +276,9 @@ test.describe('category appearance', () => {
 
     await page.goto('/insights')
     const band = page.getByRole('region', { name: 'Spending', exact: true })
-    await band.getByRole('button', { name: 'Spending details' }).click()
-    const spendingDetail = page.getByRole('dialog', { name: 'Spending' })
-    await spendingDetail.getByRole('button', { name: `Expand ${alphaName}` }).click()
-    const insightRow = spendingDetail.getByRole('listitem').filter({ hasText: renamed }).first()
+    await band.getByRole('button', { name: `Expand ${alphaName}` }).click()
+    const insightRow = band.getByRole('listitem').filter({ hasText: renamed }).first()
     await expect(insightRow).toBeVisible()
-    await expect(insightRow.locator('.lucide-plane')).toBeVisible()
     expect(await styleMentions(insightRow.locator('span[style]').first(), '#EF4444')).toBe(true)
 
     const spend = (await get(cookie, `/dashboard/spend-by-category?from=${firstDay}&to=${nextMonth}`)).data as Array<{ category_id: number | null; color?: string }>

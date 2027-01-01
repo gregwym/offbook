@@ -109,9 +109,10 @@ export const isDay = (s: string | null): s is string => s != null && /^\d{4}-\d{
 // The choice is kept in the page address, so a reload and the way back keep it.
 // `usual` is what a page starts with, and is not in the address.
 export function readChoice(params: URLSearchParams, usual: PresetKey = 'month'): PeriodChoice {
-  const key = PERIODS.find((p) => p.key === params.get('period'))?.key ?? usual
-  if (key !== 'custom') return { key }
   const [from, to] = [params.get('from'), params.get('to')]
+  // A link to certain days may leave out that they are custom ones.
+  const key = PERIODS.find((p) => p.key === params.get('period'))?.key ?? (from && to ? 'custom' : usual)
+  if (key !== 'custom') return { key }
   return isDay(from) && isDay(to) && from <= to ? { key, from, to } : { key: usual }
 }
 

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
@@ -10,7 +10,7 @@ import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/sta
 // Throwaway household; desktop and mobile.
 
 const BANK = 'Context Bank'
-const top = (box: Locator) => box.evaluate((el) => el.scrollTop)
+const top = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 const loaded = (page: Page) => expect(page.getByText('Loading…')).toHaveCount(0)
 
 test('the days, the row and a closed notice survive the way back, and the household sees its own', async ({ page }, testInfo) => {
@@ -56,12 +56,11 @@ test('the days, the row and a closed notice survive the way back, and the househ
   await choosePeriod(page, '6M')
   const card = page.getByRole('region', { name: 'Spending', exact: true })
   await card.getByRole('button', { name: 'Trend', exact: true }).click()
-  await card.getByRole('button', { name: 'Spending details' }).click()
-  const sheet = page.getByRole('dialog', { name: 'Spending' })
-  const row = sheet.getByRole('listitem').last()
+  await card.getByRole('button', { name: `Show all ${kinds.length}` }).click()
+  const row = card.getByRole('listitem').last()
   const link = row.getByRole('link', { name: / transactions$/ })
   await link.scrollIntoViewIfNeeded()
-  const [left, text, target] = [await top(sheet), await row.innerText(), new URL(await link.getAttribute('href') ?? '', page.url())]
+  const [left, text, target] = [await top(page), await row.innerText(), new URL(await link.getAttribute('href') ?? '', page.url())]
   expect(left).toBeGreaterThan(100)
   await link.click()
   await expect(page.getByRole('region', { name: 'Spending drill-down' }).getByTestId('spend-total')).toContainText(text.match(/[\d,]+\.\d\d/)![0])
@@ -70,13 +69,12 @@ test('the days, the row and a closed notice survive the way back, and the househ
 
   await main.getByRole('link', { name: 'Back to Insights' }).click()
   await expect(row).toBeInViewport()
-  await expect.poll(async () => Math.abs(await top(sheet) - left)).toBeLessThanOrEqual(2)
+  await expect.poll(async () => Math.abs(await top(page) - left)).toBeLessThanOrEqual(2)
   expect(await row.innerText()).toBe(text)
-  await expect(sheet.getByRole('button', { name: 'Trend', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(sheet.getByRole('button', { name: 'Analysis period: 6M' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Trend', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Analysis period: 6M' }).first()).toBeVisible()
   await loaded(page)
   await expect(notice).toHaveCount(0)
-  await sheet.getByRole('button', { name: 'Close' }).click()
 
   await page.getByRole('button', { name: 'Switch book · Personal' }).filter({ visible: true }).click()
   await page.getByRole('menuitemradio', { name: 'Household' }).click()
@@ -84,14 +82,13 @@ test('the days, the row and a closed notice survive the way back, and the househ
   await choosePeriod(page, '6M')
   await loaded(page)
   await card.getByRole('button', { name: 'Categories', exact: true }).click()
-  await card.getByRole('button', { name: 'Spending details' }).click()
-  await expect(sheet.getByRole('listitem')).toHaveCount(1)
-  await expect(sheet.getByRole('listitem')).toContainText('$41.00')
+  await expect(card.getByRole('listitem')).toHaveCount(1)
+  await expect(card.getByRole('listitem')).toContainText('$41.00')
   // The only link is the Reports entry; no row opens a member's transactions.
-  await expect(sheet.getByRole('link')).toHaveCount(1)
-  await expect(sheet.getByRole('link', { name: 'Reports' })).toHaveAttribute(
-    'href', '/h/reports?period=6m&tab=spending&group_by=category&book=household',
+  await expect(card.getByRole('link')).toHaveCount(1)
+  await expect(card.getByRole('link', { name: 'Spending report' })).toHaveAttribute(
+    'href', '/h/reports?period=6m&tab=spending&group_by=category',
   )
-  await expect(sheet).not.toContainText('Context own')
+  await expect(card).not.toContainText('Context own')
   await expect(notice).toHaveCount(0)
 })

@@ -1,16 +1,18 @@
-import { Fragment, useEffect, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { Fragment, useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import type { PortfolioQuery } from '../api/portfolio'
 import { BackLink } from '../components/BackLink'
 import { DateDisplay } from '../components/DateDisplay'
 import { PageHeader } from '../components/PageHeader'
+import { StaleNote } from '../components/StaleNote'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { PortfolioCard, type Metric } from '../components/investments/PortfolioCard'
 import { AllocationCard } from '../components/investments/AllocationCard'
 import { HoldingsCard, IncomeCard, ActivityCard } from '../components/investments/Cards'
 import { PortfolioDetails } from '../components/investments/PortfolioDetails'
-import { type GroupBy, accountName, spanLabel } from '../components/investments/view'
+import { type GroupBy, GROUPS, accountName, spanLabel } from '../components/investments/view'
 import { usePortfolio } from '../hooks/usePortfolio'
+import { useKeptView } from '../hooks/useKeptView'
 import { usePanels } from '../hooks/usePanels'
 import { bookForPath } from '../lib/bookRoutes'
 import { useOrigin } from '../lib/origin'
@@ -21,7 +23,7 @@ export function InvestmentsPage() {
   const location = useLocation()
   const origin = useOrigin()
   const scope = bookForPath(location.pathname)
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useKeptView(scope, 'investments')
   const panels = usePanels()
   const choice = readChoice(params, '1y')
   const period = periodOf(choice, todayISO())
@@ -31,13 +33,19 @@ export function InvestmentsPage() {
     account_id: Number(params.get('account')) || undefined,
     from: choice.key === 'all' ? undefined : period.from, to: period.to,
   }
-  const { report, loading, failed, retry } = usePortfolio(scope, query)
-  const [by, setBy] = useState<GroupBy>('class')
-  const [metric, setMetric] = useState<Metric>('value')
+  const { report, loading, failed, answer, retry } = usePortfolio(scope, query)
+  const by: GroupBy = GROUPS.find((g) => g.value === params.get('by'))?.value ?? 'class'
+  const metric: Metric = params.get('metric') === 'return' ? 'return' : 'value'
+  const choose = (name: 'by' | 'metric', value: string, usual: string) => setParams((now) => {
+    const next = new URLSearchParams(now)
+    if (value === usual) next.delete(name)
+    else next.set(name, value)
+    return next
+  })
   const update = (next: URLSearchParams) => {
     next.delete('pin')
     next.delete('interval')
-    setParams(next, { replace: true, state: location.state })
+    setParams(() => next)
   }
   const first = report?.from ?? report?.accounts.flatMap(a => a.records_from ? [a.records_from] : []).sort()[0]
   const view = report && { scope, report, query: { ...query, from: report.from }, panels }
@@ -46,10 +54,12 @@ export function InvestmentsPage() {
   const lapsed = !loading && !!report && query.account_id != null && !accounts.some(a => a.account_id === query.account_id)
   useEffect(() => {
     if (!lapsed) return
-    const next = new URLSearchParams(params)
-    next.delete('account')
-    setParams(next, { replace: true, state: location.state })
-  }, [lapsed, params, setParams, location.state])
+    setParams((now) => {
+      const next = new URLSearchParams(now)
+      next.delete('account')
+      return next
+    })
+  }, [lapsed, setParams])
   return <>
     {origin && <BackLink label={origin.label} to={origin.path} />}
     <PageHeader title="Investments" sub={report?.points.length ? spanLabel(report) : undefined}>
@@ -65,6 +75,7 @@ export function InvestmentsPage() {
       <PeriodPicker name="Investment period" choice={choice} period={periodOf(choice, todayISO(), first)} start={first}
         onChange={next => update(writeChoice(params, next, '1y'))} />
     </PageHeader>
+    <StaleNote answers={[answer]} retry={retry} />
     {failed ? <p role="alert" className="note note-warn">Couldn’t load investments. <button className="link" onClick={retry}>Retry</button></p>
       : !report || !view ? <p role="status">Loading investments…</p>
       : !report.accounts.length ? <p className="card card-pad">No investment or crypto accounts yet.</p>
@@ -85,8 +96,8 @@ export function InvestmentsPage() {
               {!report.complete && 'Partial. Some holdings or prices are missing. '}<span className="link">See coverage</span>
             </button>}
             <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-              <PortfolioCard key={[report.from,report.to,report.interval,query.account_id,metric,params.get('pin')].join()} view={view} metric={metric} onMetric={setMetric} />
-              <AllocationCard view={view} by={by} onBy={setBy} />
+              <PortfolioCard key={[report.from,report.to,report.interval,query.account_id,metric,params.get('pin')].join()} view={view} metric={metric} onMetric={(next) => choose('metric', next, 'value')} />
+              <AllocationCard view={view} by={by} onBy={(next) => choose('by', next, 'class')} />
             </div>
             <HoldingsCard view={view} />
             <div className="grid min-w-0 gap-4 md:grid-cols-2">

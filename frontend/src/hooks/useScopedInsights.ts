@@ -1,19 +1,20 @@
 // useScopedInsights loads the Insights page for the active book (see
 // README.md). Both books read the same reports. In the household the reader's
 // own accounts keep what only their owner sees.
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { listAccounts } from '../api/accounts'
 import { listCategories } from '../api/categories'
-import { getAccountBalances, getAllocation, getDashboardSummary, getHistoryBounds, getRecurring } from '../api/dashboard'
+import { getAllocation, getDashboardSummary, getHistoryBounds, getRecurring } from '../api/dashboard'
 import { listItems } from '../api/plaid'
 import { listGoals } from '../api/savingsGoals'
 import { institutionLabel } from '../lib/accountGroups'
 import { errMsg } from '../lib/errors'
+import { type Answer, sharedAccounts } from '../lib/readCache'
 import type { UnpricedAsset } from '../types/account'
 import type { Category } from '../types/category'
 import type { AfterTaxSummary, AssetClassAllocation, RecurringItem } from '../types/dashboard'
 import type { SavingsGoal } from '../types/savingsGoal'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
+import { useAnswer } from './useAnswer'
 import { useBook } from './useBook'
 
 type InsightsAccountRow = {
@@ -78,56 +79,37 @@ type Result =
   | { state: 'error'; error: string }
   | { state: 'ready'; data: InsightsData }
 
+type Loaded = {
+  scope: Scope
+  ready: boolean
+  householdMissing: boolean
+  // What the page was read from, to say when it could not be brought up to date.
+  answers: Answer<unknown>[]
+  reload: () => void
+}
+
 // useScopedInsights loads what the page says about today. What belongs to the
-// chosen days comes from usePeriodReport. reload reads both again in place,
-// for instance after a price refresh; `version` counts those.
-export function useScopedInsights(): Result & { reload: () => void; version: number; scope: Scope; ready: boolean; householdMissing: boolean } {
+// chosen days comes from usePeriodReport. Every read starts at once and the
+// page shows each block as soon as it arrives, so a slow summary or chart never
+// holds the other cards.
+export function useScopedInsights(): Result & Loaded {
   const { scope, ready, householdMissing } = useBook()
-  const [result, setResult] = useState<Result>({ state: 'loading' })
-  const summaryRef = useRef<{ scope: Scope; data: Awaited<ReturnType<typeof getDashboardSummary>> } | null>(null)
-  const recurringRef = useRef<{ scope: Scope; items: RecurringItem[] } | null>(null)
-  const [version, setVersion] = useState(0)
-  const reload = useCallback(() => setVersion((n) => n + 1), [])
+  const key = (part: string) => (ready ? `${scope}/insights/${part}` : null)
+  const base = useAnswer(key('today'), () => loadBase(scope))
+  const summary = useAnswer(key('summary'), () => getDashboardSummary(scope, 'current_month'))
+  const recurring = useAnswer(key('recurring'), () => getRecurring(scope))
 
-  useEffect(() => {
-    if (!ready) return
-    let cancelled = false
-    let base: BaseData | null = null
-    // A reload keeps the last summary and recurring charges on screen until
-    // their replacements arrive, so nothing that is open unmounts.
-    let summary: Awaited<ReturnType<typeof getDashboardSummary>> | null =
-      summaryRef.current?.scope === scope ? summaryRef.current.data : null
-    let failed: unknown = null
-    let recurring: { items: RecurringItem[] | null; failed: boolean } =
-      { items: recurringRef.current?.scope === scope ? recurringRef.current.items : null, failed: false }
-    const publish = () => {
-      if (cancelled || !base) return
-      if (failed != null) {
-        setResult({ state: 'error', error: errMsg(failed) })
-        return
-      }
-      setResult({ state: 'ready', data: assemble(scope, base, summary, recurring) })
-    }
-    // Every read starts now; the page shows each block as soon as it arrives,
-    // so a slow summary or chart never holds the other cards.
-    getRecurring(scope).then(
-      (items) => { if (!cancelled) { recurringRef.current = { scope, items }; recurring = { items, failed: false }; publish() } },
-      () => { if (!cancelled) { recurring = { items: [], failed: true }; publish() } },
-    )
-    getDashboardSummary(scope, 'current_month').then(
-      (data) => { if (!cancelled) { summaryRef.current = { scope, data }; summary = data; publish() } },
-      (err: unknown) => { if (!cancelled) { failed = err; setResult({ state: 'error', error: errMsg(err) }) } },
-    )
-    loadBase(scope).then(
-      (data) => { if (!cancelled) { base = data; publish() } },
-      (err: unknown) => { if (!cancelled) { failed = err; setResult({ state: 'error', error: errMsg(err) }) } },
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [ready, scope, version])
-
-  return { ...result, reload, version, scope, ready, householdMissing }
+  const answers = [base, summary, recurring]
+  const failed = [base, summary].find((answer) => answer.error != null && answer.data === undefined)
+  const loaded: Loaded = {
+    scope, ready, householdMissing, answers,
+    reload: () => { for (const answer of answers) answer.reload() },
+  }
+  if (failed) return { ...loaded, state: 'error', error: errMsg(failed.error) }
+  if (!base.data) return { ...loaded, state: 'loading' }
+  const noCharges = recurring.data === undefined && recurring.error != null
+  const data = assemble(scope, base.data, summary.data ?? null, { items: recurring.data ?? (noCharges ? [] : null), failed: noCharges })
+  return { ...loaded, state: 'ready', data }
 }
 
 type BaseData = {
@@ -172,7 +154,7 @@ async function loadBase(scope: Scope): Promise<BaseData> {
     getAllocation(scope),
     listGoals(scope),
     listCategories(),
-    scope === SCOPE_HOUSEHOLD ? householdAccounts(scope) : ownAccounts().then((own) => ({ ...own, unshared: [] })),
+    scope === SCOPE_HOUSEHOLD ? householdAccounts() : ownAccounts().then((own) => ({ ...own, unshared: [] })),
     getHistoryBounds(scope).catch(() => ({ history_from: null, flows_from: null })),
   ])
   return {
@@ -209,8 +191,8 @@ async function ownAccounts(): Promise<{ rows: InsightsAccountRow[]; disconnected
   return { rows, disconnected }
 }
 
-async function householdAccounts(scope: Scope): Promise<BaseData['accounts']> {
-  const [shared, { rows: own }] = await Promise.all([getAccountBalances(scope), ownAccounts()])
+async function householdAccounts(): Promise<BaseData['accounts']> {
+  const [shared, { rows: own }] = await Promise.all([sharedAccounts(), ownAccounts()])
   const mine = new Map(own.map((a) => [a.id, a]))
   const rows = shared.map((a) => ({
     id: a.account_id,

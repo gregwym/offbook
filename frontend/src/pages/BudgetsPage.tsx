@@ -7,6 +7,7 @@ import { LoadFailed } from '../components/LoadFailed'
 import { MonthStepper } from '../components/MonthStepper'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { StaleNote } from '../components/StaleNote'
 import { monthLabel } from '../lib/month'
 import { type BudgetRow, useScopedBudgets } from '../hooks/useScopedBudgets'
 import { useCategoriesStore } from '../store/categoriesStore'
@@ -29,14 +30,14 @@ export function BudgetsPage() {
     summary,
     summaryFailed,
     loading,
-    error,
+    failed,
+    answers,
     canMutate,
     householdMissing,
     create,
     update,
     remove,
     reload,
-    clearError,
   } = useScopedBudgets()
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const [adding, setAdding] = useState(false)
@@ -106,12 +107,7 @@ export function BudgetsPage() {
       </PageHeader>
 
       <div className="space-y-4">
-        {error && loaded && (
-          <div role="alert" className="note note-error flex items-start justify-between gap-3">
-            <span>{error}</span>
-            <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
-          </div>
-        )}
+        <StaleNote answers={answers} retry={reload} />
         {summary && (summary.budget_count > 0 || Number(summary.total_spending) !== 0 || summary.spending_complete === false) && (
           <MonthTotals
             summary={summary}
@@ -123,10 +119,10 @@ export function BudgetsPage() {
             busy={loading}
           />
         )}
-        {missing.length > 0 && !loading && <LoadFailed what={missing.join(' and ')} retry={() => void reload()} />}
+        {missing.length > 0 && !loading && <LoadFailed what={missing.join(' and ')} retry={reload} />}
 
-        {error && !loaded ? (
-          <LoadFailed what="your budgets" retry={() => void reload()} />
+        {failed ? (
+          <LoadFailed what="your budgets" retry={reload} />
         ) : rows.length === 0 ? (
           <div className="card empty">
             {!loaded ? 'Loading…' : (

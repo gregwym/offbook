@@ -12,11 +12,10 @@ import { categoryDisplayColor } from '../../lib/categoryColor'
 import { addDecimal } from '../../lib/decimal'
 import { totalFlow } from '../../lib/cashFlow'
 import { num, share } from '../../lib/money'
-import type { PeriodChoice } from '../../lib/period'
 import type { PeriodReport } from '../../hooks/usePeriodReport'
+import { reportsHref } from '../../lib/reportLinks'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
-import { PrincipalPaid } from '../PrincipalPaid'
 import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { CategoryIcon } from '../CategoryIcon'
@@ -25,92 +24,47 @@ import type { Part, Pick as SlicePick, Slice } from '../charts/SliceRows'
 import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
-import { DetailSheet } from './DetailSheet'
 import { PeriodFailed } from './PeriodFailed'
-import { ReportsLink } from './ReportsLink'
 import { DrillDrawer, type Drill } from './DrillDrawer'
-import { categoryDetailQuery, categoryPeriodHref, comparable, merchantDetailQuery, rangeDetailQuery, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
+import { categoryDetailQuery, categoryPeriodHref, comparable, merchantDetailQuery, type PeriodView, SPENDING_VIEWS, type SpendingView, whileLoading } from './view'
 
-type Props = { data: InsightsData; view: PeriodView; tab: SpendingView; onTab: (tab: SpendingView) => void }
+type Props = {
+  data: InsightsData
+  view: PeriodView
+  tab: SpendingView
+  onTab: (tab: SpendingView) => void
+  // Trend lists every change, not only the largest.
+  every: boolean
+  onEvery: (every: boolean) => void
+}
 type Rows = { data: InsightsData; view: PeriodView; viewKey: string }
 
-export function SpendingCard({ onOpen, viewKey, ...props }: Props & { onOpen: () => void; viewKey: string }) {
+// REPORT is the same view of the spending on Reports.
+const REPORT = {
+  categories: { groupBy: 'category', chart: 'donut' },
+  merchants: { groupBy: 'merchant', chart: 'rank' },
+  trend: { groupBy: 'category', chart: 'trend' },
+} as const
+
+export function SpendingCard({ viewKey, ...props }: Props & { viewKey: string }) {
   const { data, view, tab, onTab } = props
+  const reports = reportsHref({ scope: data.scope, choice: view.choice, tab: 'spending', ...REPORT[tab] })
   const report = view.report
   const count = tab === 'categories' && report?.categories ? groupSpendByCategory(data.categories, report.categories).length : 0
   return (
     <section aria-label="Spending" aria-busy={view.loading} className={`card card-pad flex min-w-0 flex-col ${whileLoading(view)}`}>
       <CardHeader
         title="Spending"
-        detail={{ label: 'Spending details', onOpen }}
+        detail={{ label: 'Spending report', to: reports }}
       >
         <Segmented label="Spending view" value={tab} options={SPENDING_VIEWS} onChange={onTab} />
       </CardHeader>
-      <Body {...props} viewKey={viewKey} onMore={onOpen} />
+      <Body {...props} viewKey={viewKey} reports={reports} />
       <CardFoot>
         <span>{view.period.label}</span>
         {tab === 'categories' && count > 0 && <span>{count} {count === 1 ? 'category' : 'categories'}</span>}
       </CardFoot>
     </section>
-  )
-}
-
-export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: Props & { picker: ReactNode; choice: PeriodChoice; onClose: () => void; viewKey: string }) {
-  const { data, view, tab, onTab } = props
-  const [drill, setDrill] = useState<Drill | null>(null)
-  const total = totalOf(view)
-  const principal = view.report?.principal?.principal_paid
-  const label = `${view.period.label} spending transactions`
-  const reportView = tab === 'merchants'
-    ? { groupBy: 'merchant' as const, chart: 'rank' as const }
-    : tab === 'trend'
-      ? { groupBy: 'category' as const, chart: 'trend' as const }
-      : { groupBy: 'category' as const, chart: 'donut' as const }
-  return (
-    <DetailSheet
-      title="Spending"
-      sub={view.period.label}
-      onClose={onClose}
-      size="lg"
-      headerExtra={
-        <div className="mt-3 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {picker}
-            <ReportsLink
-              scope={data.scope}
-              choice={choice}
-              tab="spending"
-              groupBy={reportView.groupBy}
-              chart={reportView.chart}
-            />
-          </div>
-          <Segmented label="Spending view" value={tab} options={SPENDING_VIEWS} onChange={onTab} />
-        </div>
-      }
-    >
-      <div className={`sheet-body ${whileLoading(view)}`} aria-busy={view.loading}>
-        {tab === 'categories' && total && (
-          <div className="mb-3 flex items-center gap-3">
-            <div className="flex-1">
-              <div className="text-xs text-sub">Total spent</div>
-              <div className="text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink"><AmountDisplay amount={total} currency={data.net_worth_currency} headline /></div>
-              <PrincipalPaid
-                amount={principal}
-                complete={view.report?.principal?.complete ?? true}
-                currency={data.net_worth_currency}
-                onOpen={principal != null ? () => setDrill({ name: 'Principal paid', amount: principal, query: rangeDetailQuery(view.period, 'principal') }) : undefined}
-                className="mt-1 text-sm"
-              />
-            </div>
-            {data.scope === 'personal'
-              ? <RowLink to={spendingHref({ start: view.period.from, end: view.period.to, currency: data.net_worth_currency })} label={label} />
-              : <RowLink onOpen={() => setDrill({ name: 'Spending', amount: total, query: rangeDetailQuery(view.period, 'spending') })} label={label} />}
-          </div>
-        )}
-        <Body {...props} viewKey={viewKey} />
-      </div>
-      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.reload} />}
-    </DetailSheet>
   )
 }
 
@@ -120,9 +74,8 @@ function totalOf({ report }: PeriodView): string | null {
   return report?.categories?.length ? report.categories.reduce((sum, r) => addDecimal(sum, r.amount), '0') : null
 }
 
-// The card shows the first few rows and onMore opens the rest.
-function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; onMore?: () => void }) {
-  const brief = onMore != null
+// The card shows the first few rows. `reports` leads to all of them.
+function Body({ data, view, tab, every, onEvery, viewKey, reports }: Props & { viewKey: string; reports: string }) {
   const { report } = view
   const [drill, setDrill] = useState<Drill | null>(null)
   const openCategory = (target: SpendTarget, name: string, amount: string, days: { from: string; to: string } = view.period) =>
@@ -137,15 +90,13 @@ function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; o
     <>
       {(rows.some((r) => !r.complete) || (tab === 'categories' && report.flow?.some((s) => !s.complete))) && <PartialSpendingNote />}
       {tab === 'trend' ? (
-        <Changes data={data} view={view} viewKey={viewKey} brief={brief} onOpenCategory={openCategory} />
+        <Changes data={data} view={view} viewKey={viewKey} every={every} onEvery={onEvery} onOpenCategory={openCategory} />
       ) : rows.length === 0 ? (
         <p className="empty">No spending in these days.</p>
       ) : tab === 'merchants' ? (
-        <Merchants data={data} view={view} brief={brief} onOpenMerchant={openMerchant} />
-      ) : onMore ? (
-        <CategoryDonut data={data} view={view} viewKey={viewKey} onMore={onMore} onOpenCategory={openCategory} />
+        <Merchants data={data} view={view} onOpenMerchant={openMerchant} />
       ) : (
-        <Categories data={data} view={view} viewKey={viewKey} onOpenCategory={openCategory} />
+        <CategoryDonut data={data} view={view} viewKey={viewKey} reports={reports} onOpenCategory={openCategory} />
       )}
       {drill && (
         <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.reload} />
@@ -174,8 +125,8 @@ const behind = ({ data, view }: Pick<Rows, 'data' | 'view'>, target: SpendTarget
     ? spendingHref({ start: view.period.from, end: view.period.to, categoryID: target.categoryID, subcategoryIDs: target.subcategoryIDs, currency: data.net_worth_currency })
     : undefined
 
-function CategoryDonut({ data, view, viewKey, onMore, onOpenCategory }: Rows & {
-  onMore: () => void
+function CategoryDonut({ data, view, viewKey, reports, onOpenCategory }: Rows & {
+  reports: string
   onOpenCategory: (target: SpendTarget, name: string, amount: string) => void
 }) {
   const rows = view.report!.categories!
@@ -197,7 +148,7 @@ function CategoryDonut({ data, view, viewKey, onMore, onOpenCategory }: Rows & {
       key: 'rest',
       name: `${rest.length} others`,
       amount: rest.reduce((sum, group) => addDecimal(sum, group.amount), '0'),
-      onOpen: onMore,
+      to: reports,
     }] : []),
   ]
   return (
@@ -258,7 +209,7 @@ function CategorySlices({ parts, sum, on, pick, data, view, viewKey, groups, onO
                 <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(part.value, sum)}</span>
               </button>
               {part.to
-                ? <RowLink to={part.to} label={`${part.name} transactions`} />
+                ? <RowLink to={part.to} label={group ? `${part.name} transactions` : part.name} />
                 : part.onOpen
                   ? <RowLink onOpen={part.onOpen} label={part.name} />
                   : sharedDrill && group
@@ -328,63 +279,14 @@ function spendComponents(data: InsightsData, group: SpendCategoryGroup): SpendCo
   return list.sort((a, b) => num(b.amount) - num(a.amount) || a.name.localeCompare(b.name))
 }
 
-function Categories({ data, view, viewKey, onOpenCategory }: Rows & {
-  onOpenCategory: (target: SpendTarget, name: string, amount: string) => void
-}) {
-  const rows = view.report!.categories!
-  const groups = groupSpendByCategory(data.categories, rows)
-  const { expanded, toggle } = useExpandedCategories(viewKey)
-  const spent = groups.reduce((sum, group) => sum + Math.max(num(group.amount), 0), 0)
-  const most = groups.reduce((max, group) => Math.max(max, num(group.amount)), 0)
-  return (
-    <ul>
-      {groups.map((group) => {
-        const open = group.hasChildren && expanded.has(group.key)
-        const children = open ? spendComponents(data, group) : []
-        return (
-          <Fragment key={group.key}>
-            <BarRow
-              lead={group.hasChildren
-                ? <CategoryExpandButton expanded={open} name={group.name} onToggle={() => toggle(group.key)} />
-                : <CategoryExpandSpacer />}
-              icon={<CategoryIcon category={iconCategory(data, group.categoryID, group.direct?.color ?? group.color)} />}
-              name={group.name}
-              to={behind({ data, view }, group.target)}
-              onOpen={data.scope === 'household' ? () => onOpenCategory(group.target, group.name, group.amount) : undefined}
-              fill={num(group.amount) / (most || 1)}
-              color={colorOf(data, group.categoryID, group.direct?.color ?? group.color)}
-              side={<><AmountDisplay amount={group.amount} currency={data.net_worth_currency} className="font-medium text-ink" />{num(group.amount) < 0 ? <Refund /> : <span className="ml-2 text-xs">{share(num(group.amount), spent)}</span>}</>}
-            />
-            {children.map((item) => (
-              <BarRow
-                key={item.key}
-                indent
-                icon={<CategoryIcon category={item.icon} size={28} />}
-                name={item.name}
-                to={behind({ data, view }, item.target)}
-                onOpen={data.scope === 'household' ? () => onOpenCategory(item.target, item.name, item.amount) : undefined}
-                fill={num(item.amount) / (most || 1)}
-                color={item.color}
-                side={<><AmountDisplay amount={item.amount} currency={data.net_worth_currency} className="font-medium text-ink" />{num(item.amount) < 0 ? <Refund /> : <span className="ml-2 text-xs">{share(num(item.amount), spent)}</span>}</>}
-              />
-            ))}
-          </Fragment>
-        )
-      })}
-    </ul>
-  )
-}
-
-function Merchants({ data, view, brief, onOpenMerchant }: Pick<Rows, 'data' | 'view'> & {
-  brief: boolean
+function Merchants({ data, view, onOpenMerchant }: Pick<Rows, 'data' | 'view'> & {
   onOpenMerchant: (merchant: string, amount: string) => void
 }) {
-  const merchants = view.report!.merchants!
-  const rows = brief ? merchants.slice(0, 5) : merchants
+  const rows = view.report!.merchants!.slice(0, 5)
   const most = num(rows[0]?.amount ?? '0')
   return (
     <>
-      <ul aria-label="Top merchants" className={brief ? 'mt-3' : ''}>
+      <ul aria-label="Top merchants" className="mt-3">
         {rows.map((m) => (
           <BarRow
             key={m.merchant}
@@ -437,10 +339,11 @@ function BarRow({ lead, icon, name, beside, to, onOpen, fill, side, color, inden
 const merchantHref = (data: InsightsData, view: PeriodView, merchant: string) =>
   data.scope === 'personal' ? spendingHref({ start: view.period.from, end: view.period.to, merchant, currency: data.net_worth_currency }) : undefined
 
+const BRIEF = 5
+
 // Changes lists what each top-level category did against the days before,
 // largest move first. Each period is aggregated by parent before comparing.
-function Changes({ data, view, viewKey, brief, onOpenCategory }: Rows & {
-  brief: boolean
+function Changes({ data, view, viewKey, every, onEvery, onOpenCategory }: Rows & Pick<Props, 'every' | 'onEvery'> & {
   onOpenCategory: (target: SpendTarget, name: string, amount: string, days: { from: string; to: string }) => void
 }) {
   const { expanded, toggle } = useExpandedCategories(viewKey)
@@ -454,7 +357,7 @@ function Changes({ data, view, viewKey, brief, onOpenCategory }: Rows & {
     ? groupCategoryChanges(data.categories ?? new Map(), view.report.categories, before.categories)
     : []
   if (all.length === 0) return <p className="empty">No spending in either period.</p>
-  const visible = brief ? all.slice(0, 5) : all
+  const visible = every ? all : all.slice(0, BRIEF)
   const hrefFor = (target: SpendTarget) =>
     categoryPeriodHref(data, view.period, view.report?.categories, target)
     ?? categoryPeriodHref(data, previous, before.categories, target)
@@ -503,7 +406,14 @@ function Changes({ data, view, viewKey, brief, onOpenCategory }: Rows & {
           )
         })}
       </ul>
-      <p className="mt-3 text-xs text-sub">Compared with {previous.label}.</p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p className="text-xs text-sub">Compared with {previous.label}.</p>
+        {all.length > BRIEF && (
+          <button type="button" aria-expanded={every} onClick={() => onEvery(!every)} className="btn btn-sm btn-ghost">
+            {every ? 'Show fewer' : `Show all ${all.length}`}
+          </button>
+        )}
+      </div>
     </>
   )
 }

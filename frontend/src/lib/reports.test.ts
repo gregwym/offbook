@@ -12,9 +12,7 @@ import {
   readReportView,
   removeReportFilter,
   requestedInterval,
-  scopedReportParams,
   summaryRequestParams,
-  withReportScope,
   writeReportBarLayout,
   writeReportChart,
   writeReportFilters,
@@ -22,7 +20,6 @@ import {
   writeReportInterval,
   writeReportTab,
 } from './reports'
-import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL } from '../types/scope'
 
 describe('Reports view in the address', () => {
   it('round-trips tab, per-tab charts, bar layout, grouping, interval and filters', () => {
@@ -112,18 +109,6 @@ describe('Reports view in the address', () => {
       merchant: 'Nori House',
       tag: 'trip',
     })
-  })
-
-  it('ignores an address left over from the other book and tags Household addresses', () => {
-    const personal = scopedReportParams(new URLSearchParams('category_id=1&merchant=Nori+House'), SCOPE_HOUSEHOLD)
-    expect(personal.params.toString()).toBe('')
-    expect(personal.stale).toBe(true)
-    const household = scopedReportParams(new URLSearchParams('book=household&category_id=1'), SCOPE_HOUSEHOLD)
-    expect(household.stale).toBe(false)
-    expect(household.params.get('category_id')).toBe('1')
-    expect(scopedReportParams(new URLSearchParams('book=household&period=1y'), SCOPE_PERSONAL).stale).toBe(true)
-    expect(withReportScope(new URLSearchParams('period=3y'), SCOPE_HOUSEHOLD).toString()).toBe('period=3y&book=household')
-    expect(withReportScope(new URLSearchParams('period=3y&book=household'), SCOPE_PERSONAL).toString()).toBe('period=3y')
   })
 
   it('removes one filter or clears all while keeping the other view settings', () => {

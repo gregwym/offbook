@@ -115,11 +115,11 @@ export function LoanBalanceCard({ accountId, view, currency, onFillTerms }: {
   const [extraOnce, setExtraOnce] = useState('')
   const [extraBusy, setExtraBusy] = useState(false)
   const [extraError, setExtraError] = useState<string | null>(null)
-  const [extraState, setExtraState] = useState<{ view: LoanView; signature: string; extra: LoanExtraSummary } | null>(null)
+  const [extraState, setExtraState] = useState<{ signature: string; extra: LoanExtraSummary } | null>(null)
 
-  const signature = JSON.stringify([cleanNumber(extraMonthly), extraOnceOn, cleanNumber(extraOnce)])
+  const signature = JSON.stringify([view, cleanNumber(extraMonthly), extraOnceOn, cleanNumber(extraOnce)])
   const hasInput = Boolean(cleanNumber(extraMonthly) || cleanNumber(extraOnce))
-  const extra = extraState && extraState.view === view && extraState.signature === signature && hasInput ? extraState.extra : null
+  const extra = extraState && extraState.signature === signature && hasInput ? extraState.extra : null
   const proj = view.projection
   const kinds = proj.missing ?? []
   const { rows } = buildBalanceChartRows(view, extra)
@@ -140,7 +140,7 @@ export function LoanBalanceCard({ accountId, view, currency, onFillTerms }: {
         extra_once_on: extraOnceOn || undefined,
         extra_once: cleanNumber(extraOnce) ?? undefined,
       })
-      setExtraState({ view, signature: sentSignature, extra: res })
+      setExtraState({ signature: sentSignature, extra: res })
     } catch (err) {
       setExtraError(errMsg(err))
     } finally {

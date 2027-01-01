@@ -30,10 +30,12 @@ import { TransactionFilterBar } from '../components/transactions/TransactionFilt
 import { TransactionRow } from '../components/transactions/TransactionRow'
 import { TransactionTable } from '../components/transactions/TransactionTable'
 import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
+import { useOnReturn } from '../hooks/useAnswer'
 import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
 import { isBrokerage } from '../lib/accountActions'
+import { isBackToTab } from '../lib/keptScroll'
 import { useOrigin } from '../lib/origin'
 import { mapByID, tradePartners, tradeSides, transactionCount, uncounted } from '../lib/transactionRows'
 import { txDisplayName } from '../lib/txName'
@@ -76,7 +78,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
 const isSpending = (search: string) => new URLSearchParams(search).get('spending') === '1'
 
 function TransactionList({ scope }: { scope?: Scope }) {
-  const { key, search } = useLocation()
+  const { key, search, state } = useLocation()
   // A list opened from a spending figure has its own store, so the user's own
   // filters and page are still there afterwards. So has one account's list.
   const [store] = useState(() => visitedLists.get(key) ?? (scope
@@ -88,13 +90,13 @@ function TransactionList({ scope }: { scope?: Scope }) {
     : isSpending(search) ? createTransactionsStore({}) : useTransactionsStore))
   useEffect(() => { if (store !== useTransactionsStore) visitedLists.set(key, store) }, [key, store])
   // The way back leads to the page of the list that was left. Any other visit
-  // starts at the first one.
-  const returning = useNavigationType() === 'POP'
+  // starts at the first one, except by a tab.
+  const returning = useNavigationType() === 'POP' || isBackToTab(state)
   const [startOver] = useState(!returning)
   useLayoutEffect(() => { if (startOver) store.setState({ page: 0 }) }, [store, startOver])
   const origin = useOrigin()
   const {
-    transactions, total, spendTotal, spendCurrency, spendComplete, loading, error, filter, appliedSearch, page, pageSize,
+    transactions, total, spendTotal, spendCurrency, spendComplete, loading, error, appliedSearch, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
   } = useStore(store)
   const { accounts: allAccounts, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
@@ -132,8 +134,9 @@ function TransactionList({ scope }: { scope?: Scope }) {
     select([])
     setFilter(next)
   }, [select, setFilter])
-  const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, accountsRead, categories, remembered: filter, apply: onFilterChange })
+  const filters = useTransactionFilters({ scoped: scope !== undefined, spending: !scope && isSpending(search), accounts, accountsRead, categories, apply: onFilterChange })
   const { focusID } = filters
+  useOnReturn(fetch)
   const version = scope?.version ?? 0
   const [loadedVersion] = useState(version)
   useEffect(() => { if (version > loadedVersion) void fetch() }, [version, loadedVersion, fetch])

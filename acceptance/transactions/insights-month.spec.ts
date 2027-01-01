@@ -61,10 +61,7 @@ test.describe('insights spending month', () => {
     await expect(row(groceries.name)).toContainText('40.00')
     await expect(row(travel.name)).toHaveCount(0)
     // #617: the period is an inclusive human range, not the raw [from, to) window.
-    await band.getByRole('button', { name: 'Spending details' }).click()
-    const details = page.getByRole('dialog', { name: 'Spending' })
-    await expect(details).toContainText(soFar)
-    await details.getByRole('button', { name: 'Close' }).click()
+    await expect(band).toContainText(soFar)
     // This month: nothing in yet, 40 out (#609).
     const totals = cashFlow.getByLabel(`${soFar} totals`)
     const lastTotals = cashFlow.getByLabel(`${lastMonth} totals`)
@@ -154,22 +151,18 @@ test.describe('insights spending month', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    // Last month's spending total opens every row behind it, and only those.
+    // Last month's spending opens in Reports with the same days and total.
     await page.goBack()
-    await band.getByRole('button', { name: 'Spending details' }).click()
-    await details.getByRole('link', { name: `${lastMonth} spending transactions` }).click()
-    await expect(banner.getByTestId('spend-total')).toContainText('540.25')
-    await expect(banner).toContainText('3 transactions')
-    await expect(page.getByText('Month Salary')).toHaveCount(0)
-    await testInfo.attach(`${testInfo.project.name}-insights-last-month-total-drill`, {
+    await band.getByRole('link', { name: 'Spending report' }).click()
+    await expect(page.getByRole('button', { name: 'Report period: Last month' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Spending report' })).toContainText('540.25')
+    await testInfo.attach(`${testInfo.project.name}-insights-last-month-report`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    // The merchant figure opens the same month too. The way back finds the
-    // details still open.
+    // The merchant figure opens the same month too.
     await page.goBack()
-    await expect(details).toContainText(lastMonth)
-    await details.getByRole('button', { name: 'Close' }).click()
+    await expect(band).toContainText(lastMonth)
     await show('Merchants')
     await expect(row('Month Airline')).toContainText('410.25')
     await row('Month Airline').getByRole('link', { name: 'Month Airline transactions' }).click()

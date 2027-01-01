@@ -1,13 +1,15 @@
 // useScopedBudgets loads and edits the budgets of the active book (see
 // README.md), for the current periods or for one past month (#577).
-import { useCallback, useEffect, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { useMemo } from 'react'
 import { createBudget, deleteBudget, getBudgetSummary, listBudgets, listBudgetSpend, updateBudget } from '../api/budgets'
-import { errMsg } from '../lib/errors'
+import { pastMonth } from '../lib/keptViews'
 import { budgetsOn, currentMonth } from '../lib/month'
+import type { Answer } from '../lib/readCache'
 import type { Budget, BudgetMonthSummary, BudgetPeriod, BudgetSpend } from '../types/budget'
 import type { Scope } from '../types/scope'
+import { useAnswer, useHeld } from './useAnswer'
 import { useBook } from './useBook'
+import { useKeptView } from './useKeptView'
 
 // BudgetRow is a budget with its spending. spend is null for a paused budget
 // and when the spending did not load.
@@ -36,119 +38,75 @@ export type UseScopedBudgets = {
   // (summaryFailed) — the cards still render.
   summary: BudgetMonthSummary | null
   summaryFailed: boolean
+  // The figures on screen are not yet those of `month`.
   loading: boolean
-  error: string | null
+  // The budgets could not be read and none are known from before.
+  failed: boolean
+  answers: Answer<unknown>[]
   canMutate: boolean
   householdMissing: boolean
-  reload: () => Promise<void>
+  reload: () => void
   create: (input: BudgetInput) => Promise<void>
   update: (id: number, input: BudgetInput) => Promise<void>
   remove: (id: number) => Promise<void>
-  clearError: () => void
 }
 
 const NONE: BudgetRow[] = []
 
-type Loaded = { rows: BudgetRow[]; spendFailed: boolean; summary: BudgetMonthSummary | null }
-
 export function useScopedBudgets(): UseScopedBudgets {
   const { scope, ready, householdMissing, canMutate } = useBook()
-  const [read, setRead] = useState<Loaded | null>(null)
-  const [summaryFailed, setSummaryFailed] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   // In the address, so the way back from a budget's transactions keeps it.
-  const [params, setParams] = useSearchParams()
-  const { state } = useLocation()
+  const [params, setParams] = useKeptView(scope, 'budgets')
   const month = pastMonth(params.get('month'))
+  const on = month ?? currentMonth()
+  const key = (part: string) => (ready ? `${scope}/budgets${part}` : null)
+  // The budgets themselves have to load. Spending and the month's totals only
+  // leave their own part of the page empty when they fail (#266), and it says so.
+  const budgets = useAnswer(key(''), () => listBudgets(scope))
+  const spend = useAnswer(key(`/spend/${on}`), () => listBudgetSpend(scope, budgetsOn(month)))
+  const summary = useAnswer(key(`/summary/${on}`), () => getBudgetSummary(scope, month ?? undefined))
+  // While another month loads, the last one stays, marked as loading.
+  const shownSpend = useHeld(spend.data, scope)
+  const shownSummary = useHeld(summary.data, scope)
 
-  const show = useCallback((next: Loaded) => {
-    setRead(next)
-    setSummaryFailed(next.summary == null)
-    setError(null)
-  }, [])
+  const rows = useMemo(() => {
+    if (!budgets.data) return NONE
+    const of = new Map((shownSpend ?? []).filter((s) => s.is_active).map((s) => [s.budget_id, s]))
+    return budgets.data.map((b) => ({ ...b, spend: of.get(b.id) ?? null }))
+  }, [budgets.data, shownSpend])
 
-  useEffect(() => {
-    if (!ready) return
-    let cancelled = false
-    load(scope, month)
-      .then((next) => {
-        if (!cancelled) show(next)
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(errMsg(e))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [ready, scope, month, show])
-
-  const reload = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      show(await load(scope, month))
-    } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setLoading(false)
-    }
-  }, [scope, month, show])
-
-  const saved = useCallback(
-    async (write: Promise<unknown>) => {
-      await write
-      await reload()
-    },
-    [reload],
-  )
+  const answers = [budgets, spend, summary]
+  const reload = () => { for (const answer of answers) answer.reload() }
+  const saved = async (write: Promise<unknown>) => {
+    await write
+    reload()
+  }
+  const missing = (answer: Answer<unknown>) => answer.error != null && answer.data === undefined
+  const waiting = (answer: Answer<unknown>) => answer.data === undefined && answer.error == null
 
   return {
     scope,
     month,
-    // Flag the load up front so the page doesn't show the previous month's
-    // figures under the new month's label while it fetches.
-    setMonth: useCallback((next) => {
-      setLoading(true)
-      setParams((now) => {
-        const at = new URLSearchParams(now)
-        if (next) at.set('month', next)
-        else at.delete('month')
-        return at
-      }, { replace: true, state })
-    }, [setParams, state]),
-    rows: read?.rows ?? NONE,
-    loaded: read != null,
-    spendFailed: read?.spendFailed ?? false,
-    summary: read?.summary ?? null,
-    summaryFailed,
-    loading,
-    error,
+    setMonth: (next) => setParams((now) => {
+      const at = new URLSearchParams(now)
+      if (next) at.set('month', next)
+      else at.delete('month')
+      return at
+    }),
+    // The limits and their spending come in together.
+    rows: budgets.data && waiting(spend) && !shownSpend ? NONE : rows,
+    loaded: budgets.data !== undefined && !(waiting(spend) && !shownSpend),
+    spendFailed: missing(spend),
+    summary: missing(summary) ? null : shownSummary ?? null,
+    summaryFailed: missing(summary),
+    loading: waiting(budgets) || waiting(spend) || waiting(summary),
+    failed: missing(budgets),
+    answers,
     canMutate,
     householdMissing,
     reload,
-    create: useCallback((input) => saved(createBudget(scope, input)), [saved, scope]),
-    update: useCallback((id, input) => saved(updateBudget(scope, id, input)), [saved, scope]),
-    remove: useCallback((id) => saved(deleteBudget(scope, id)), [saved, scope]),
-    clearError: () => setError(null),
+    create: (input) => saved(createBudget(scope, input)),
+    update: (id, input) => saved(updateBudget(scope, id, input)),
+    remove: (id) => saved(deleteBudget(scope, id)),
   }
 }
-
-// The budgets themselves have to load. Spending and the month's totals only
-// leave their own part of the page empty when they fail (#266), and it says so.
-async function load(scope: Scope, month: string | null): Promise<Loaded> {
-  const [budgets, spend, summary] = await Promise.all([
-    listBudgets(scope),
-    listBudgetSpend(scope, budgetsOn(month)).catch(() => null),
-    getBudgetSummary(scope, month ?? undefined).catch(() => null),
-  ])
-  const spendOf = new Map((spend ?? []).filter((s) => s.is_active).map((s) => [s.budget_id, s]))
-  return { rows: budgets.map((b) => ({ ...b, spend: spendOf.get(b.id) ?? null })), spendFailed: spend == null, summary }
-}
-
-// pastMonth reads a month before this one.
-const pastMonth = (month: string | null) =>
-  month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month < currentMonth() ? month : null

@@ -96,9 +96,10 @@ test.describe('budget history', () => {
     await expect(banner).toContainText('2 transactions')
     await expect(page.getByText('History Grocer today')).toHaveCount(0)
 
-    // Back on Budgets, two steps back is an empty month; "This month" returns.
+    // Budgets opens at the month it was left at (#1336). Two months back is an
+    // empty one; "This month" returns.
     await page.goto('/budgets')
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
+    await expect(stepper).toContainText(label(-1))
     await stepper.getByRole('button', { name: 'Previous month' }).click()
     await expect(stepper).toContainText(label(-2))
     await expect(card(groceries.name)).toContainText('$0.00')

@@ -23,6 +23,7 @@ import { PageHeader } from '../components/PageHeader'
 import { PriceDate } from '../components/PriceDate'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
+import { useAnswer } from '../hooks/useAnswer'
 import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, accountTransactionsTabHref, isBrokerage } from '../lib/accountActions'
 import { errMsg } from '../lib/errors'
 import { priceDigits } from '../lib/money'
@@ -38,7 +39,7 @@ import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
 type View = { kind: 'overview' | 'transactions' | 'holdings' | 'reconciliation' } | { kind: 'asset'; assetId: number | null }
-type AccountLoad = { status: 'loading' | 'error' } | { status: 'hidden'; account: HiddenAccount } | { status: 'ready'; account: Account; stale: boolean }
+type Read = { account: Account } | { hidden: HiddenAccount }
 
 export function AccountActivityPage({ view }: { view: View['kind'] }) {
   const { id, assetId } = useParams()
@@ -63,12 +64,24 @@ function positiveID(value: string | undefined) {
   return value && /^\d+$/.test(value) && Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
+// readAccount finds a hidden account too. It reads as one that is not there;
+// only the list of hidden ones knows it.
+async function readAccount(id: number): Promise<Read> {
+  try {
+    return { account: await getAccount(id) }
+  } catch (err) {
+    const hidden = isAxiosError(err) && err.response?.status === 404
+      ? (await listHiddenAccounts().catch(() => [])).find((a) => a.id === id) : undefined
+    if (hidden) return { hidden }
+    throw err
+  }
+}
+
 function AccountActivity({ accountId, view }: { accountId: number; view: View }) {
   const navigate = useNavigate()
   const location = useLocation()
   const tab = useTabState()
-  const [load, setLoad] = useState<AccountLoad>({ status: 'loading' })
-  const [attempt, setAttempt] = useState(0)
+  const { data: read, error: readError, reload } = useAnswer(`personal/account/${accountId}`, () => readAccount(accountId))
   // Goes up when an action here changed what the open tab lists.
   const [version, setVersion] = useState(0)
   const [action, setAction] = useState<AccountAction | null>(null)
@@ -79,24 +92,6 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const setHidden = useAccountsStore((s) => s.setHidden)
   const [hideError, setHideError] = useState<string | null>(null)
 
-  useEffect(() => {
-    let active = true
-    getAccount(accountId)
-      .then((account) => { if (active) setLoad({ status: 'ready', account, stale: false }) })
-      // An account already on screen stays there when a later read fails, and
-      // says that its figures are the earlier ones.
-      .catch(async (err) => {
-        // A hidden account reads as one that is not there; only the list of
-        // hidden ones knows it.
-        const hidden = isAxiosError(err) && err.response?.status === 404
-          ? (await listHiddenAccounts().catch(() => [])).find((a) => a.id === accountId) : undefined
-        if (!active) return
-        if (hidden) setLoad({ status: 'hidden', account: hidden })
-        else setLoad((shown) => shown.status === 'ready' ? { ...shown, stale: true } : { status: 'error' })
-      })
-    return () => { active = false }
-  }, [accountId, attempt])
-
   const hide = async (hidden: boolean) => {
     setHideError(null)
     try {
@@ -106,45 +101,45 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       return
     }
     if (hidden) navigate('/accounts')
-    else setAttempt((previous) => previous + 1)
+    else void reload()
   }
   const hideFailed = hideError && <div role="alert" className="note note-error mb-4">{hideError}</div>
 
-  if (load.status === 'hidden') {
+  if (read && 'hidden' in read) {
     return (
       <>
         <BackLink to="/accounts" label="Accounts" />
-        <PageHeader focus title={load.account.name} sub="Hidden account" />
+        <PageHeader focus title={read.hidden.name} sub="Hidden account" />
         {hideFailed}
         <div className="card empty">
-          <p className="font-semibold text-ink">This account is hidden{load.account.syncing && ' and still syncing'}.</p>
+          <p className="font-semibold text-ink">This account is hidden{read.hidden.syncing && ' and still syncing'}.</p>
           <p className="mt-1">Offbook leaves it out of every total, list and chart until you show it again.</p>
           <button type="button" onClick={() => void hide(false)} className="btn btn-primary mt-4"><Eye size={16} /> Show account</button>
         </div>
       </>
     )
   }
-  if (load.status !== 'ready') {
+  if (!read) {
     return (
       <>
         <BackLink to="/accounts" label="Accounts" />
-        {load.status === 'loading' ? (
+        {readError == null ? (
           <p role="status" className="text-sub">Loading account…</p>
         ) : (
           <div role="alert" className="note note-error">
             Could not load this account.{' '}
-            <button type="button" className="min-h-10 font-medium underline" onClick={() => {
-              setLoad({ status: 'loading' })
-              setAttempt((previous) => previous + 1)
-            }}>Try again</button>
+            <button type="button" className="min-h-10 font-medium underline" onClick={() => void reload()}>Try again</button>
           </div>
         )}
       </>
     )
   }
 
-  const { account, stale } = load
-  const refreshAccount = () => setAttempt((previous) => previous + 1)
+  const { account } = read
+  // An account already on screen stays there when a later read fails, and says
+  // that its figures are the earlier ones.
+  const stale = readError != null
+  const refreshAccount = () => void reload()
   const outdated = stale && <div className="mb-4"><LoadFailed what="the latest figures for this account" retry={refreshAccount} /></div>
   const transactionsPath = accountTransactionsHref(account.id)
   const ledgerPath = accountTransactionsTabHref(account)

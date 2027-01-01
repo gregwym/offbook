@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Landmark, Plus, RefreshCw } from 'lucide-react'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { Link } from 'react-router-dom'
-import { createLinkToken, disconnectItem, listItems, needsPlaidRelinkReview, syncItem, updateItemPreferences } from '../api/plaid'
+import { createLinkToken, disconnectItem, LINKED_KEY, listItems, needsPlaidRelinkReview, syncItem, updateItemPreferences } from '../api/plaid'
 import { errMsg } from '../lib/errors'
+import { answerTo, refresh as read } from '../lib/readCache'
 import { consentOf } from '../lib/plaidConsent'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { needsSignIn, signInDue, syncHold, syncQuiet } from '../lib/syncReminder'
@@ -19,10 +20,12 @@ import { PlaidRelinkModal } from './PlaidRelinkModal'
 import { SyncErrorsModal } from './SyncErrorsModal'
 import { TimeAgo } from './TimeAgo'
 
+type Linked = Awaited<ReturnType<typeof listItems>>
+
 export function LinkedInstitutions() {
-  const [items, setItems] = useState<PlaidItem[]>([])
+  const [items, setItems] = useState(() => answerTo<Linked>(LINKED_KEY).data?.items ?? [])
   // Read at least once, so an empty list means nothing is linked.
-  const [loaded, setLoaded] = useState(false)
+  const [loaded, setLoaded] = useState(() => answerTo(LINKED_KEY).data !== undefined)
   const [error, setError] = useState<string | null>(null)
   const [disconnecting, setDisconnecting] = useState<PlaidItem | null>(null)
   const [syncing, setSyncing] = useState<string | null>(null)
@@ -40,18 +43,18 @@ export function LinkedInstitutions() {
   const writes = useRef(0)
 
   const refresh = useCallback(() => {
-    const read = (): Promise<void> => {
+    const list = (): Promise<void> => {
       const before = writes.current
-      return listItems()
+      return read(LINKED_KEY, listItems)
         .then((r) => {
-          if (before !== writes.current) return read()
+          if (before !== writes.current) return list()
           setItems(r.items)
           setLoaded(true)
           setError(null)
         })
         .catch((e: unknown) => setError(errMsg(e)))
     }
-    return read()
+    return list()
   }, [])
 
   useEffect(() => {

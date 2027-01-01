@@ -30,6 +30,9 @@ export async function syncItem(itemID: string): Promise<void> {
   await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`)
 }
 
+// LINKED_KEY is the place of listItems in the read cache (lib/readCache.ts).
+export const LINKED_KEY = 'personal/plaid/items'
+
 export async function listItems(): Promise<{ items: PlaidItem[]; total: number }> {
   const res = await apiClient.get<ApiList<PlaidItem>>('/plaid/items')
   return { items: res.data.data, total: res.data.total }

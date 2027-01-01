@@ -1,5 +1,4 @@
 import type { ReportDetailParams, ReportSummaryParams } from '../api/reports'
-import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 import type {
   ReportCategoryOption,
   ReportEvery,
@@ -153,29 +152,6 @@ function parseFilters(params: URLSearchParams): ReportViewFilters {
     merchant: params.get('merchant') ?? '',
     tag: params.get('tag') ?? '',
   }
-}
-
-// scopedReportParams keeps a view address from leaking into the other book.
-// Household addresses carry book=household so a stale personal address is
-// ignored on switch; a personal address carrying book=household is stale too.
-// The Reports view then starts from defaults and clears the address.
-export function scopedReportParams(params: URLSearchParams, scope: Scope): { params: URLSearchParams; stale: boolean } {
-  const book = params.get('book')
-  if (scope === SCOPE_HOUSEHOLD) {
-    if (book !== 'household') return { params: new URLSearchParams(), stale: params.toString() !== '' }
-    return { params: new URLSearchParams(params), stale: false }
-  }
-  if (book === 'household') return { params: new URLSearchParams(), stale: true }
-  return { params: new URLSearchParams(params), stale: false }
-}
-
-// withReportScope tags a household address so it can be restored on reload
-// without being mistaken for a personal address in the other book.
-export function withReportScope(params: URLSearchParams, scope: Scope): URLSearchParams {
-  const next = new URLSearchParams(params)
-  if (scope === SCOPE_HOUSEHOLD) next.set('book', 'household')
-  else next.delete('book')
-  return next
 }
 
 export function readReportView(params: URLSearchParams): ReportViewState {

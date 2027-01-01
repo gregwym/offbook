@@ -55,7 +55,7 @@ test.describe('transactions filters journey', () => {
     // The other filters are one press away and apply at once.
     await page.getByRole('button', { name: 'Filters', exact: true }).click()
     const filters = page.getByRole('dialog', { name: 'Filters' })
-    await expect(filters.getByLabel('From')).toBeVisible()
+    await expect(filters.getByLabel('Tag')).toBeVisible()
     await filters.getByLabel('Account').selectOption({ label: 'Filter Savings' })
     await testInfo.attach(`${testInfo.project.name}-filters-open`, { body: await page.screenshot(), contentType: 'image/png' })
     await filters.getByRole('button', { name: 'Show 1 transaction', exact: true }).click()

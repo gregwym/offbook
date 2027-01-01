@@ -20,6 +20,8 @@ import type {
   UpdateTransactionInput,
 } from '../types/transaction'
 import { errMsg } from '../lib/errors'
+import { answerTo, refresh } from '../lib/readCache'
+import { SCOPE_PERSONAL } from '../types/scope'
 import { useAuthStore } from './authStore'
 
 type State = {
@@ -69,6 +71,14 @@ function restored(before: Transaction[], now: Transaction[], failed: Set<number>
   return before.flatMap((t) => (failed.has(t.id) ? t : current.get(t.id) ?? []))
 }
 
+type List = Awaited<ReturnType<typeof listTransactions>>
+
+// request is what a list asks the server for, and its place in the read cache.
+function request({ filter, page, pageSize }: Pick<State, 'filter' | 'page' | 'pageSize'>) {
+  const query = { ...filter, limit: pageSize, offset: page * pageSize }
+  return { query, key: `${SCOPE_PERSONAL}/transactions/${JSON.stringify(query)}` }
+}
+
 type TransactionScope = { account_id?: number; asset_id?: number; group_trades?: boolean }
 
 export const createTransactionsStore = (scope?: TransactionScope) => {
@@ -100,38 +110,46 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
 
   fetch: (() => {
     let fetchSeq = 0
+    // The request the rows on screen answer.
+    let shown = ''
+    const show = (key: string, filter: TransactionListFilter, answer: List) => {
+      shown = key
+      set({
+        transactions: answer.items,
+        total: answer.total,
+        spendTotal: answer.spend_total ?? null,
+        spendCurrency: answer.spend_currency ?? null,
+        spendComplete: answer.spend_complete !== false,
+        appliedSearch: filter.search ?? '',
+      })
+    }
     return async () => {
       const seq = ++fetchSeq
       set({ loading: true, error: null })
+      // A list that was open before shows while it is read again. One from
+      // before a change would bring the old values back.
+      const asked = request(get())
+      const kept = answerTo<List>(asked.key)
+      if (asked.key !== shown && kept.data && kept.current && underWay.size === 0) show(asked.key, asked.query, kept.data)
       while (underWay.size > 0) await Promise.allSettled(underWay)
       if (seq !== fetchSeq) return
-      const { filter, page, pageSize } = get()
+      const { page, pageSize } = get()
+      const { key, query } = request(get())
       const seen = writes
       try {
-        const { items, total, spend_total, spend_currency, spend_complete } = await listTransactions({
-          ...filter,
-          limit: pageSize,
-          offset: page * pageSize,
-        })
+        const answer = await refresh(key, () => listTransactions(query))
         if (seq !== fetchSeq) return
         if (seen !== writes) return get().fetch()
         // A write elsewhere (bulk edit, delete) can shrink the list
         // so the page we asked for no longer exists (#708). Step back to the
         // last real page instead of showing an empty page with no way back.
-        const last = lastPage(total, pageSize)
-        if (items.length === 0 && page > last) {
+        const last = lastPage(answer.total, pageSize)
+        if (answer.items.length === 0 && page > last) {
           set({ page: last })
           return get().fetch()
         }
-        set({
-          transactions: items,
-          total,
-          spendTotal: spend_total ?? null,
-          spendCurrency: spend_currency ?? null,
-          spendComplete: spend_complete !== false,
-          loading: false,
-          appliedSearch: filter.search ?? '',
-        })
+        show(key, query, answer)
+        set({ loading: false })
       } catch (err) {
         if (seq !== fetchSeq) return
         set({ loading: false, error: errMsg(err) })

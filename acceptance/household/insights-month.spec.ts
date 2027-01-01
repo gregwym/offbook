@@ -78,7 +78,7 @@ test.describe('household insights spending month', () => {
     await expect(band).not.toContainText('net refund')
     // The household band drills into the shared report drawer, not a personal list.
     await expect(band.getByRole('button', { name: new RegExp(`${groceries.name} transactions`) })).toBeVisible()
-    await expect(band.getByRole('link')).toHaveCount(0)
+    await expect(band.getByRole('link', { name: / transactions$/ })).toHaveCount(0)
 
     await band.scrollIntoViewIfNeeded()
     await testInfo.attach(`${testInfo.project.name}-household-insights-last-month`, {

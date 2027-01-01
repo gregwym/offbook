@@ -135,7 +135,7 @@ describe('InsightsPage net-worth card', () => {
 
   it('shows the spending period as an inclusive range', async () => {
     renderPage(<InsightsPage />)
-    expect(await open('Spending details')).toHaveTextContent('Oct 1 – Oct 30, 2026')
+    expect(await card('Spending')).toHaveTextContent('Oct 1 – Oct 30, 2026')
   })
 })
 
@@ -509,9 +509,8 @@ describe('InsightsPage time period', () => {
     expect(changes.map((li) => li.textContent)).toEqual(['Travel$2,210.55+$2,210.55 new', 'Groceries$400.00−$100.00 ▼ 20%'])
     fireEvent.click(spending.getByRole('button', { name: 'Categories' }))
 
-    const details = await open('Spending details')
-    expect(details).toHaveTextContent('Total spent$2,610.55')
-    expect(within(details).getByRole('link', { name: 'Sep 1 – Sep 30, 2026 spending transactions' })).toHaveAttribute('href', `/transactions?spending=1&${days}&currency=USD`)
+    expect(await card('Spending')).toHaveTextContent('Total spent$2,610.55')
+    expect(spending.getByRole('link', { name: 'Spending report' })).toHaveAttribute('href', '/reports?period=last-month&tab=spending&group_by=category')
   })
 
   it('names the days on screen until the figures of the next ones arrive', async () => {
@@ -717,12 +716,11 @@ describe('InsightsPage time period', () => {
     await screen.findByLabelText('Sep 1 – Sep 30, 2026 totals')
     expect(await card('Spending')).toHaveTextContent('Dining$310.40')
     expect(within(await card('Spending')).queryByRole('link', { name: /transactions$/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Cash flow details' }))
-    const detail = await screen.findByRole('dialog')
     // Household still has no links into member rows; only the Reports entry.
-    expect(within(detail).queryAllByRole('link')).toHaveLength(1)
-    expect(within(detail).getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href', '/h/reports?period=last-month&tab=cash-flow&group_by=category&book=household',
+    const cash = within(await card('Cash flow'))
+    expect(cash.getAllByRole('link')).toHaveLength(1)
+    expect(cash.getByRole('link', { name: 'Cash flow report' })).toHaveAttribute(
+      'href', '/h/reports?period=last-month&tab=cash-flow&group_by=category',
     )
   })
 })
@@ -926,9 +924,6 @@ describe('InsightsPage spending band refunds', () => {
     expect(row).toHaveTextContent('net refund')
     // The ring draws only what was spent, so all of it is Groceries.
     expect(row).toHaveTextContent('0%')
-    const details = await open('Spending details')
-    const bar = within(details).getByText('Shopping').closest('li')!.querySelector('.meter > span') as HTMLElement
-    expect(bar.style.width).toBe('0%')
   })
 
   it('shows ordinary spending as positive with a bar, ignoring the signed summary (#456)', async () => {
@@ -952,11 +947,11 @@ describe('InsightsPage spending band refunds', () => {
       ),
     )
     renderPage(<InsightsPage />)
-    const band = await open('Spending details')
+    const band = await card('Spending')
     const row = (await within(band).findByText('Groceries')).closest('li') as HTMLElement
     expect(row).toHaveTextContent('130.00')
     expect(row).not.toHaveTextContent('net refund')
-    expect((row.querySelector('.meter > span') as HTMLElement).style.width).toBe('100%')
+    expect(row).toHaveTextContent('100%')
     expect(within(band).queryByText('Income')).toBeNull()
   })
 })
@@ -1023,7 +1018,7 @@ describe('InsightsPage spending drill-down links', () => {
     }))
     renderPage(<InsightsPage />)
     const band = await card('Spending')
-    expect(within(band).queryAllByRole('link')).toHaveLength(0)
+    expect(within(band).getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Spending report'])
     const open = await within(band).findByRole('button', { name: 'Groceries transactions' })
     fireEvent.click(open)
     const drawer = await screen.findByRole('dialog', { name: 'Groceries' })
@@ -1079,7 +1074,7 @@ describe('InsightsPage spending drill-down links', () => {
     expect(queries[0].get('to')).toBe('2026-10-31')
   })
 
-  it('opens the same drawer from the household spending details and trend rows', async () => {
+  it('opens the same drawer from the household category and trend rows', async () => {
     setHouseholdScope(1)
     const queries: URLSearchParams[] = []
     server.use(http.get('*/reports/transactions', ({ request }) => {
@@ -1090,17 +1085,14 @@ describe('InsightsPage spending drill-down links', () => {
         data: [], total: 0, limit: 25, offset: 0, amount_total: '70', reports_only_amount: '70',
       })
     }))
-    renderPage(<InsightsPage />)
+    const first = renderPage(<InsightsPage />)
     const band = await card('Spending')
-    fireEvent.click(within(band).getByRole('button', { name: 'Spending details' }))
-    const details = await screen.findByRole('dialog', { name: 'Spending' })
-    fireEvent.click(await within(details).findByRole('button', { name: 'Groceries transactions' }))
+    fireEvent.click(await within(band).findByRole('button', { name: 'Groceries transactions' }))
     const fromSheet = await screen.findByRole('dialog', { name: 'Groceries' })
     expect(within(fromSheet).getByText('From accounts shared for reports only')).toBeVisible()
     expect(fromSheet).not.toHaveTextContent('No matching transactions')
     expect(queries.at(-1)?.get('scope')).toBe('household')
     fireEvent.click(within(fromSheet).getByRole('button', { name: 'Back to report' }))
-    fireEvent.click(within(details).getByRole('button', { name: 'Close' }))
 
     // The Changes (trend) rows use the same drawer and the same detail query.
     server.use(
@@ -1113,6 +1105,7 @@ describe('InsightsPage spending drill-down links', () => {
         return HttpResponse.json({ data: [{ from, to: '2026-10-31', inflow: '0', outflow: from.startsWith('2026-10') ? '70' : '40', net: from.startsWith('2026-10') ? '-70' : '-40', complete: true }], total: 1 })
       }),
     )
+    first.unmount()
     renderPage(<InsightsPage />)
     const trendBand = await card('Spending')
     fireEvent.click(within(trendBand).getByRole('button', { name: 'Trend' }))
@@ -1125,22 +1118,31 @@ describe('InsightsPage spending drill-down links', () => {
     expect(queries.at(-1)?.get('group_by')).toBe('category')
   })
 
-  it('opens Reports from Cash flow and Spending details with dates, grouping and the selected view', async () => {
-    renderPage(<InsightsPage />, '/?period=custom&from=2026-09-05&to=2026-09-20&detail=spending&spending=trend')
-    const spending = await screen.findByRole('dialog', { name: 'Spending' })
-    expect(within(spending).getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href',
-      '/reports?period=custom&from=2026-09-05&to=2026-09-20&tab=spending&group_by=category&spending_chart=trend',
+  it('opens Reports from Cash flow and Spending with the same days and the view being read', async () => {
+    renderPage(<InsightsPage />, '/?period=custom&from=2026-09-05&to=2026-09-20&spending=trend')
+    const at = '/reports?period=custom&from=2026-09-05&to=2026-09-20'
+    const spending = within(await card('Spending'))
+    const report = () => spending.getByRole('link', { name: 'Spending report' })
+    expect(report()).toHaveAttribute('href', `${at}&tab=spending&group_by=category&spending_chart=trend`)
+    fireEvent.click(spending.getByRole('button', { name: 'Merchants' }))
+    expect(report()).toHaveAttribute('href', `${at}&tab=spending&group_by=merchant&spending_chart=rank`)
+    fireEvent.click(spending.getByRole('button', { name: 'Categories' }))
+    expect(report()).toHaveAttribute('href', `${at}&tab=spending&group_by=category`)
+    expect(within(await card('Cash flow')).getByRole('link', { name: 'Cash flow report' })).toHaveAttribute(
+      'href', `${at}&tab=cash-flow&group_by=category`,
     )
-    fireEvent.click(within(spending).getByRole('button', { name: 'Close' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cash flow details' }))
-    const cash = await screen.findByRole('dialog', { name: 'Cash flow' })
-    expect(within(cash).getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href',
-      '/reports?period=custom&from=2026-09-05&to=2026-09-20&tab=cash-flow&group_by=category',
-    )
+  it('shows every change in place from the Trend card', async () => {
+    const names = ['Travel', 'Dining', 'Groceries', 'Shopping', 'Health', 'Insurance', 'Gifts', 'Pets', 'Fuel']
+    server.use(read('spend-by-category', (q) => names.map((name, i) => ({ category_id: 20 + i, name, amount: q.get('from') === '2026-10-01' ? String(900 - i * 50) : '10', complete: true }))))
+    renderPage(<InsightsPage />, '/?spending=trend')
+    const spending = within(await card('Spending'))
+    const rows = () => within(spending.getByRole('list', { name: /^Change from / })).getAllByRole('listitem')
+    fireEvent.click(await spending.findByRole('button', { name: /^Show all/ }))
+    expect(rows()).toHaveLength(names.length)
+    fireEvent.click(spending.getByRole('button', { name: 'Show fewer' }))
+    expect(rows().length).toBeLessThan(names.length)
   })
 })
 
@@ -1469,7 +1471,7 @@ describe('InsightsPage income and spending over time', () => {
     flow('2026-10-01', '2026-10-31', '1002', '920.25', '81.75'),
   ]
 
-  it('reads each step in place and lists it in the details with its transactions', async () => {
+  it('reads each step in place', async () => {
     server.use(http.get('*/dashboard/cash-flow', () => json(months)))
     renderPage(<InsightsPage />, '/?period=1y')
     const band = await card('Cash flow')
@@ -1478,17 +1480,6 @@ describe('InsightsPage income and spending over time', () => {
     expect(within(band).getByLabelText('August 2026 totals')).toHaveTextContent('net · August 2026+$99.75')
     fireEvent.pointerDown(document.body)
     expect(within(band).getByLabelText('Nov 1, 2025 – Oct 30, 2026 totals')).toHaveTextContent('Income$3,003.00')
-
-    const table = within(await open('Cash flow details')).getByRole('table', { name: 'Month by month' })
-    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Oct 1 – Oct 30, 2026', 'September 2026', 'August 2026'])
-    expect(within(table).getByRole('link', { name: 'September 2026 spending transactions' })).toHaveAttribute('href', '/transactions?spending=1&from=2026-09-01&to=2026-09-30&currency=USD')
-  })
-
-  it('lists only the days with income or spending', async () => {
-    server.use(http.get('*/dashboard/cash-flow', () => json([flow('2026-10-01', '2026-10-02', '0', '0', '0'), flow('2026-10-02', '2026-10-03', '0', '12', '-12')])))
-    renderPage(<InsightsPage />)
-    const table = within(await open('Cash flow details')).getByRole('table', { name: 'Days with income or spending' })
-    expect(within(table).getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Oct 2, 2026'])
   })
 
   it('shows no chart for a new book, and starts the first one where its history does (#692)', async () => {
@@ -1562,7 +1553,7 @@ describe('InsightsPage summary', () => {
     expect(await within(await card('Budgets')).findByText('No budgets in Oct 2026.')).toBeVisible()
     expect(screen.queryByRole('link', { name: / over/ })).toBeNull()
     first.unmount()
-    renderPage(<InsightsPage />)
+    renderPage(<InsightsPage />, '/?period=month')
     expect(await screen.findByRole('link', { name: /is \$50\.00 over.*This week’s budget/ })).toHaveAttribute('href', '/budgets?budget=1')
   })
 
@@ -1760,29 +1751,10 @@ describe('InsightsPage category groups', () => {
     const sharedList = await within(shared).findByRole('list')
     fireEvent.click(within(sharedList).getByRole('button', { name: 'Expand Food & Dining' }))
     expect(within(sharedList).getByText('Groceries')).toBeVisible()
-    expect(within(shared).queryAllByRole('link')).toHaveLength(0)
+    expect(within(shared).getAllByRole('link').map((link) => link.getAttribute('aria-label'))).toEqual(['Spending report'])
   })
 
-  it('shows every group and its expansion in Spending details, with the same total', async () => {
-    serve()
-    renderPage(<InsightsPage />)
-    const band = await card('Spending')
-    fireEvent.click(await within(band).findByRole('button', { name: 'Expand Food & Dining' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Spending details' }))
-    const detail = await screen.findByRole('dialog', { name: 'Spending' })
-    expect(detail).toHaveTextContent('Total spent$1,000.00')
-    expect(row(detail, 'Food & Dining')).toHaveTextContent('$620.00')
-    expect(row(detail, 'Groceries')).toHaveTextContent('$380.00')
-    expect(row(detail, 'Restaurants')).toHaveTextContent('$210.00')
-    expect(row(detail, 'Directly in Food & Dining')).toHaveTextContent('$30.00')
-    expect(row(detail, 'Shopping')).toHaveTextContent('$250.00')
-    expect(row(detail, 'Utilities')).toHaveTextContent('$130.00')
-    fireEvent.click(within(detail).getByRole('button', { name: 'Collapse Food & Dining' }))
-    expect(within(detail).queryByText('Groceries')).toBeNull()
-    expect(detail).toHaveTextContent('Total spent$1,000.00')
-  })
-
-  it('ranks and groups Others by parent, keeps expanded children in place, and opens all groups in details', async () => {
+  it('ranks and groups Others by parent, keeps expanded children in place', async () => {
     const extras = [
       ...mixed,
       { category_id: 6, name: 'Insurance', amount: '100', complete: true },
@@ -1807,11 +1779,6 @@ describe('InsightsPage category groups', () => {
     expect(within(list).getByText('Utilities')).toBeVisible()
     expect(within(list).queryByText('Personal Care')).toBeNull()
     expect(within(list).getAllByText('$620.00')).toHaveLength(1)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Spending details' }))
-    const detail = await screen.findByRole('dialog', { name: 'Spending' })
-    expect(row(detail, 'Travel')).toHaveTextContent('$80.00')
-    expect(row(detail, 'Groceries')).toHaveTextContent('$380.00')
   })
 
   it('groups the Trend comparison by parent after aggregating each period, including previous-only groups', async () => {
@@ -2009,7 +1976,7 @@ describe('InsightsPage category groups', () => {
     expect(row(list, 'Directly in Food & Dining')).toHaveTextContent('$10.00')
   })
 
-  it('keeps each expanded group across tabs, details and remounts for the same user and book, isolated per scope', async () => {
+  it('keeps each expanded group across views and remounts for the same user and book, isolated per scope', async () => {
     const serveBoth = () => serve({
       current: () => mixed,
       previous: () => [
@@ -2031,10 +1998,6 @@ describe('InsightsPage category groups', () => {
     fireEvent.click(within(band).getByRole('button', { name: 'Trend' }))
     expect(await within(band).findByText('Groceries')).toBeVisible()
     fireEvent.click(within(band).getByRole('button', { name: 'Categories' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Spending details' }))
-    const detail = await screen.findByRole('dialog', { name: 'Spending' })
-    expect(within(detail).getByText('Groceries')).toBeVisible()
-    fireEvent.click(within(detail).getByRole('button', { name: 'Close' }))
     first.unmount()
 
     // Same user and book after a trip to Reports: still expanded.
@@ -2418,8 +2381,9 @@ describe('InsightsPage household account ledger', () => {
 
     shared = [sharedAccounts[0], { ...sharedAccounts[1], account_id: fx.account1.id, owner_user_id: 1, visibility: 'full_read' }]
     renderPage(<InsightsPage />)
-    accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
-    expect(await within(accounts).findByText('Reports Savings')).toBeVisible()
+    // What was shown before the sharing changed is gone with it.
+    accounts = (await screen.findByText('Reports Savings')).closest('section') as HTMLElement
+    expect(within(accounts).getByRole('heading', { name: 'Accounts' })).toBeVisible()
     expect(within(accounts).queryByRole('link', prompt)).toBeNull()
   })
 

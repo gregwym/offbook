@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createLoanTerm, deleteLoanTerm, getLoan, updateLoanTerm } from '../../api/loans'
+import { useAnswer } from '../../hooks/useAnswer'
 import { DateDisplay } from '../DateDisplay'
+import { StaleNote } from '../StaleNote'
 import { errMsg } from '../../lib/errors'
 import { LoanBalanceCard } from './LoanBalanceCard'
 import { LoanDisclosure } from './LoanDisclosure'
@@ -13,9 +15,8 @@ import type { Account } from '../../types/account'
 import type { LoanTermData, LoanTermInput, LoanView } from '../../types/loan'
 
 export function LoanPanel({ account, version, onChanged }: { account: Account; version: number; onChanged?: () => void }) {
-  const [view, setView] = useState<LoanView | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [reload, setReload] = useState(0)
+  const answer = useAnswer<LoanView>(`personal/account/${account.id}/loan`, () => getLoan(account.id))
+  const { data: view, error: loadError, reload } = answer
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [termsOpen, setTermsOpen] = useState(false)
   const [editingTerm, setEditingTerm] = useState<LoanTermData | 'new' | null>(null)
@@ -23,17 +24,11 @@ export function LoanPanel({ account, version, onChanged }: { account: Account; v
   const [busy, setBusy] = useState(false)
 
   const refresh = useCallback(() => {
-    setReload((n) => n + 1)
+    void reload()
     onChanged?.()
-  }, [onChanged])
+  }, [reload, onChanged])
 
-  useEffect(() => {
-    let active = true
-    getLoan(account.id)
-      .then((v) => { if (active) { setView(v); setLoadError(null) } })
-      .catch((err) => { if (active) setLoadError(errMsg(err)) })
-    return () => { active = false }
-  }, [account.id, reload, version])
+  useEffect(() => { void reload() }, [reload, version])
 
   const openTermsWithNew = () => {
     setTermsOpen(true)
@@ -71,7 +66,7 @@ export function LoanPanel({ account, version, onChanged }: { account: Account; v
     }
   }
 
-  if (loadError && !view) {
+  if (loadError != null && !view) {
     return (
       <section className="card card-pad mb-4" aria-label="Loan">
         <div role="alert" className="note note-error">Could not load loan details. <button type="button" className="underline" onClick={refresh}>Try again</button></div>
@@ -90,6 +85,7 @@ export function LoanPanel({ account, version, onChanged }: { account: Account; v
 
   return (
     <div className="space-y-4">
+      <StaleNote answers={[answer]} retry={() => void reload()} />
       <LoanSummaryCard view={view} currency={currency} onFillTerms={openTermsWithNew} />
       <LoanBalanceCard accountId={account.id} view={view} currency={currency} onFillTerms={openTermsWithNew} />
       <LoanPaymentsCard accountId={account.id} view={view} currency={currency} onChanged={refresh} />
