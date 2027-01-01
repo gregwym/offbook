@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Account } from '../../types/account'
 import type { ImportResult } from '../../types/transaction'
 import { ImportDetails } from '../ImportDecisions'
@@ -16,6 +16,10 @@ const show = (r: ImportResult, portfolio = true) => {
   render(<PreviewResult result={r} currency="USD" portfolio={portfolio} open={openDecisions(r, {})} />)
   return screen.getByRole('region', { name: 'Import result' })
 }
+
+// The expected dates omit the year only in 2026, so every test runs on Dec 31, 2026.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 31, 12) }) })
+afterEach(() => { vi.useRealTimers() })
 
 describe('PreviewResult (#1203)', () => {
   it('says that nothing is left to decide and that balances stay', () => {
