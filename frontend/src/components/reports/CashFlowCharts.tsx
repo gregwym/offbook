@@ -1,156 +1,165 @@
-import { useEffect, useRef } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import { moneyScale, moneyText } from '../../lib/money'
 import { INTERVALS } from '../../lib/period'
 import type { CashFlowSankey, CashFlowSelection, CashFlowTrend, SankeyNode } from '../../lib/reportsCashFlow'
 import type { ReportSummary } from '../../types/reports'
 
-// A category parent and its components share one group key; the direction
-// stays in the selection prefix so income and spending never collide.
-function groupSelectionKey(node: SankeyNode): string | undefined {
-  if (node.component || !node.categoryGroupKey) return undefined
-  const direction = node.selection.direction
-  return direction === 'income' || direction === 'spending' ? `${direction}:${node.categoryGroupKey}` : undefined
-}
+const BAR = 1.15
 
-function parentSelectionKey(node: SankeyNode): string | undefined {
-  if (!node.component || !node.categoryGroupKey) return undefined
-  const direction = node.selection.direction
-  return direction === 'income' || direction === 'spending' ? `${direction}:${node.categoryGroupKey}` : undefined
+// Where the columns stand, in percent of the width: the ends of the two sides,
+// the middle, and the column of parents on a side that has branches open.
+function sankeyColumns(narrow: boolean, leftOpen: boolean, rightOpen: boolean) {
+  if (leftOpen && rightOpen) {
+    return narrow
+      ? { L: 22, LP: 42, M: 50, RP: 58, R: 78 }
+      : { L: 16, LP: 33, M: 50, RP: 67, R: 84 }
+  }
+  if (!leftOpen && !rightOpen) return narrow ? { L: 28, LP: 28, M: 47, RP: 72, R: 72 } : { L: 20, LP: 20, M: 47, RP: 80, R: 80 }
+  const open = narrow ? { end: 24, middle: 33, parent: 42, tip: 75 } : { end: 19, middle: 37, parent: 53, tip: 82 }
+  return rightOpen
+    ? { L: open.end, LP: open.end, M: open.middle, RP: open.parent, R: open.tip }
+    : { L: 100 - open.tip, LP: 100 - open.parent, M: 100 - open.middle, RP: 100 - open.end, R: 100 - open.end }
 }
 
 // CashFlowSankeyChart draws income and refunds flowing into the middle and
-// spending, Net left or Shortfall flowing out. Every node has a button label
-// for touch and keyboard; the SVG paths are the same choice for a mouse.
-// Activating a collapsed parent with children selects that direction's parent
-// and opens the group; components fill its place until the selection bar
-// collapses the group again.
-export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency, focusKey, onFocusHandled }: {
+// spending, Net left or Shortfall flowing out. Every node has a button
+// label for touch and keyboard; the SVG paths are the same choice for a
+// mouse. An expanded parent stays where it is and its subcategories branch
+// off behind it.
+export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency }: {
   sankey: CashFlowSankey
   selectedKey: string | null
   onSelect: (node: SankeyNode) => void
   currency: string
-  focusKey?: string | null
-  onFocusHandled?: () => void
 }) {
   const wide = useMinWidth(590)
   const narrow = !wide
   const { left, right, total, empty } = sankey
-  const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
-  useEffect(() => {
-    if (!focusKey) return
-    const match = [...left, ...right].find((node) => node.key === focusKey || groupSelectionKey(node) === focusKey)
-    const target = match ? buttonRefs.current.get(match.key) : undefined
-    if (target) target.focus()
-    onFocusHandled?.()
-  }, [focusKey, left, right, onFocusHandled])
   if (empty) {
     return <p className="note note-info mt-3">Money in and out cancel out. See the amounts below.</p>
   }
-  const rows = Math.max(left.length, right.length)
-  const H = Math.max(narrow ? 255 : 302, rows * (narrow ? 39 : 46))
-  const size = (node: SankeyNode) => node.value
+  // Every branch tip gets its own line of text. A parent is as wide as its
+  // branches together, so it always fits beside them.
+  const tipsOf = (list: SankeyNode[]) => list.flatMap((node) => node.children ?? [node])
+  const leftTips = tipsOf(left)
+  const rightTips = tipsOf(right)
+  const H = Math.max(narrow ? 255 : 302, Math.max(leftTips.length, rightTips.length) * (narrow ? 39 : 46))
   const gap = (a: SankeyNode, b: SankeyNode, k: number) =>
-    Math.max(narrow ? 6 : 9, (narrow ? 36 : 43) - (size(a) + size(b)) * k / 2)
-  const height = (list: SankeyNode[], k: number) =>
+    Math.max(narrow ? 6 : 9, (narrow ? 36 : 43) - (a.value + b.value) * k / 2)
+  const height = (tips: SankeyNode[], k: number) =>
     total * k
-    + list.slice(1).reduce((sum, node, i) => sum + gap(list[i], node, k), 0)
-    + Math.max(0, 36 - size(list[0]) * k) / 2
-    + Math.max(0, 36 - size(list[list.length - 1]) * k) / 2
+    + tips.slice(1).reduce((sum, node, i) => sum + gap(tips[i], node, k), 0)
+    + Math.max(0, 36 - tips[0].value * k) / 2
+    + Math.max(0, 36 - tips[tips.length - 1].value * k) / 2
   let lo = 0
   let hi = H / total
   for (let i = 0; i < 20; i++) {
     const k = (lo + hi) / 2
-    if (Math.max(height(left, k), height(right, k)) > H - 4) hi = k
+    if (Math.max(height(leftTips, k), height(rightTips, k)) > H - 4) hi = k
     else lo = k
   }
   const scale = lo
-  const P = narrow ? 27 : 19
-  const L = P + 1
-  const R = 100 - L
-  const M = 47
-  const textWidth = narrow ? P - 2 : P - 1.5
+  const columns = sankeyColumns(narrow, left.some((node) => node.children), right.some((node) => node.children))
+  const space = narrow ? 1.85 : 1.35
 
-  type Placed = { node: SankeyNode; path: string; rectX: number; y: number; h: number; labelTop: number; isRight: boolean }
-  const place = (list: SankeyNode[], isRight: boolean): Placed[] => {
-    let y = (H - height(list, scale)) / 2 + Math.max(0, 36 - size(list[0]) * scale) / 2
+  type Placed = { node: SankeyNode; path: string; x: number; y: number; h: number; isRight: boolean }
+  const ribbon = (a: number, u: number, b: number, v: number, h: number) => {
+    const c = (a + b) / 2
+    return `M${a} ${u} C${c} ${u} ${c} ${v} ${b} ${v} v${h} C${c} ${v + h} ${c} ${u + h} ${a} ${u + h}Z`
+  }
+  const place = (list: SankeyNode[], tips: SankeyNode[], isRight: boolean): Placed[] => {
+    const tipY = new Map<SankeyNode, number>()
+    let y = (H - height(tips, scale)) / 2 + Math.max(0, 36 - tips[0].value * scale) / 2
+    tips.forEach((tip, index) => {
+      tipY.set(tip, y)
+      y += tip.value * scale + (tips[index + 1] ? gap(tip, tips[index + 1], scale) : 0)
+    })
+    const parentX = isRight ? columns.RP : columns.LP
+    const tipX = isRight ? columns.R : columns.L
     let mid = (H - total * scale) / 2
-    return list.map((node, index) => {
-      const h = size(node) * scale
-      const a = isRight ? M : L
-      const b = isRight ? R : M
-      const c = (a + b) / 2
-      const u = isRight ? mid : y
-      const v = isRight ? y : mid
-      const path = `M${a} ${u} C${c} ${u} ${c} ${v} ${b} ${v} v${h} C${c} ${v + h} ${c} ${u + h} ${a} ${u + h}Z`
-      const placed: Placed = { node, path, rectX: isRight ? R : L - 1.15, y, h, labelTop: y + h / 2, isRight }
-      y += h + (list[index + 1] ? gap(node, list[index + 1], scale) : 0)
+    return list.flatMap((node) => {
+      const h = node.value * scale
+      const children = node.children ?? []
+      const first = children[0]
+      const last = children[children.length - 1]
+      const top = first ? (tipY.get(first)! + tipY.get(last)! + last.value * scale - h) / 2 : tipY.get(node)!
+      const out: Placed[] = [{ node, path: ribbon(columns.M, mid, parentX, top, h), x: parentX, y: top, h, isRight }]
       mid += h
-      return placed
+      let from = top
+      for (const child of children) {
+        const childH = child.value * scale
+        const childY = tipY.get(child)!
+        out.push({ node: child, path: ribbon(parentX + (isRight ? BAR : -BAR), from, tipX, childY, childH), x: tipX, y: childY, h: childH, isRight })
+        from += childH
+      }
+      return out
     })
   }
-  const placed = [...place(left, false), ...place(right, true)]
-  const placedNodes = placed.map((item) => item.node)
-  const selectedParentExpanded = selectedKey != null
-    && placedNodes.some((node) => parentSelectionKey(node) === selectedKey)
-  const selectedNode = (node: SankeyNode) => selectedKey != null
-    && (selectedKey === node.key || selectedKey === groupSelectionKey(node))
+  const placed = [...place(left, leftTips, false), ...place(right, rightTips, true)]
+  const isSelected = (node: SankeyNode) => selectedKey != null && (selectedKey === node.key || selectedKey === node.rowKey)
+  const chosen = placed.find((item) => isSelected(item.node))?.node
+  // Selecting an open parent keeps the whole chart readable and only lifts
+  // its branches; selecting one branch also lifts the parent it comes from.
+  const parentOpen = selectedKey != null && placed.some((item) => item.node.parentRowKey === selectedKey)
+  const isLifted = (node: SankeyNode) => isSelected(node)
+    || (selectedKey != null && node.parentRowKey === selectedKey)
+    || (chosen?.parentRowKey != null && node.rowKey === chosen.parentRowKey)
 
   return (
     <div className="relative mt-3" style={{ height: H }}>
       <svg viewBox={`0 0 100 ${H}`} preserveAspectRatio="none" aria-hidden="true" className="h-full w-full overflow-visible">
-        {placed.map(({ node, path, rectX, y, h }) => {
-          const selected = selectedNode(node)
-          const member = selectedParentExpanded && parentSelectionKey(node) === selectedKey
-          const emphasized = selected || member
-          const dim = selectedKey != null && !selectedParentExpanded && !emphasized
-          const opacity = emphasized ? 1 : dim ? 0.25 : 0.56
+        {placed.map(({ node, path, x, y, h, isRight }) => {
+          const lifted = isLifted(node)
+          const dim = selectedKey != null && !parentOpen && !lifted
+          const opacity = lifted ? 1 : dim ? 0.25 : 0.56
           return (
             <g key={node.key} data-node-key={node.key} className="cursor-pointer" onClick={() => onSelect(node)}>
               <path d={path} fill={node.color} opacity={opacity} className="transition-opacity" />
-              <rect x={rectX} y={y} width={1.15} height={h} fill={node.color} opacity={dim ? 0.45 : 1} />
+              <rect x={isRight ? x : x - BAR} y={y} width={BAR} height={h} fill={node.color} opacity={dim ? 0.45 : 1} />
             </g>
           )
         })}
-        <rect x={M - 0.5} y={(H - total * scale) / 2} width={1} height={total * scale} fill="#475478" pointerEvents="none" />
+        <rect x={columns.M - 0.5} y={(H - total * scale) / 2} width={1} height={total * scale} fill="#475478" pointerEvents="none" />
       </svg>
-      {placed.map(({ node, labelTop, isRight }) => {
-        const selected = selectedNode(node)
-        const member = selectedParentExpanded && parentSelectionKey(node) === selectedKey
-        const emphasized = selected || member
-        const dim = selectedKey != null && !selectedParentExpanded && !emphasized
+      {placed.map(({ node, x, y, h, isRight }) => {
+        const selected = isSelected(node)
+        const dim = selectedKey != null && !parentOpen && !isLifted(node)
         // Name the transaction direction, not the side of the diagram:
         // refunds and net-refund parents are spending even when drawn left.
         const label = `${node.name} ${moneyText(node.amount, currency)}, ${node.selection.direction ?? 'net'}`
+        const edge = BAR + space
+        // An open parent's label lies over its own branches and leaves the rest
+        // of their way to the tips clear.
+        const open = node.children != null
+        const room = open
+          ? `min(${Math.abs((isRight ? columns.R : columns.L) - x) * 0.95}%, ${narrow ? 5 : 9}rem)`
+          : `${(isRight ? 100 - x : x) - edge}%`
+        const Chevron = node.expanded ? ChevronDown : ChevronRight
         return (
           <button
             key={node.key}
-            ref={(element) => {
-              if (element) buttonRefs.current.set(node.key, element)
-              else buttonRefs.current.delete(node.key)
-            }}
             data-node-key={node.key}
             type="button"
-            aria-pressed={emphasized}
-            aria-expanded={node.expandable ? false : undefined}
+            aria-pressed={selected}
+            aria-expanded={node.toggleKey ? node.expanded === true : undefined}
             aria-label={label}
             title={label}
             onClick={() => onSelect(node)}
-            className={`absolute flex min-h-6 -translate-y-1/2 flex-col justify-center gap-0.5 rounded-md px-1 text-[11px] leading-tight text-sub transition-opacity md:text-xs ${
+            className={`absolute flex min-h-6 -translate-y-1/2 flex-col justify-center gap-0.5 rounded-md px-1 text-[11px] leading-tight transition-opacity md:text-xs ${
               isRight ? 'items-start text-left' : 'items-end text-right'
-            } ${emphasized ? 'bg-tint text-accent' : ''}`}
+            } ${selected ? 'bg-tint text-accent' : open ? 'bg-surface/80 text-body' : 'text-sub'}`}
             style={{
-              top: labelTop,
-              left: isRight ? undefined : 0,
-              right: isRight ? 0 : undefined,
-              width: `${textWidth}%`,
-              opacity: emphasized ? 1 : dim ? 0.55 : 1,
+              top: y + h / 2,
+              left: isRight ? `${x + edge}%` : undefined,
+              right: isRight ? undefined : `${100 - x + edge}%`,
+              [open ? 'maxWidth' : 'width']: room,
+              opacity: dim ? 0.55 : 1,
             }}
           >
             <span className="flex max-w-full min-w-0 items-center gap-0.5">
               <span className="min-w-0 truncate">{node.name}</span>
-              {node.expandable && <ChevronRight size={12} aria-hidden="true" className="shrink-0" />}
+              {node.toggleKey && <Chevron size={12} aria-hidden="true" className="shrink-0" />}
             </span>
             <b className={`text-xs font-semibold md:text-[0.8125rem] ${
               node.key === 'shortfall' ? 'text-loss' : node.key === 'net-left' ? 'text-gain' : 'text-ink'

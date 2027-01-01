@@ -316,7 +316,7 @@ describe('grouped Spending/Income trend', () => {
 })
 
 describe('grouped Cash Flow side lists and Sankey', () => {
-  it('sums each side by parent and replaces the node on expand without moving the others', () => {
+  it('sums each side by parent and grows branches behind it on expand without moving the others', () => {
     const report = summary({
       income: '3000', spending: '1000', net: '2000',
       groups: [
@@ -339,14 +339,11 @@ describe('grouped Cash Flow side lists and Sankey', () => {
     expect(sankey.right.map((n) => [n.name, n.amount])).toEqual([
       ['Food & Dining', '620'], ['Shopping', '250'], ['Utilities', '130'], ['Net left', '2000'],
     ])
-    expect(sankey.right[0]).toMatchObject({ categoryGroupKey: 'category:1', expandable: true })
-    expect(sankey.right[1]).toMatchObject({ categoryGroupKey: 'category:4', expandable: false })
-    expect(sankey.right[1].component).toBeUndefined()
-    expect(sankey.right[3].categoryGroupKey).toBeUndefined()
-    expect(sankey.right[3].expandable).toBeUndefined()
+    expect(sankey.right.map((n) => n.toggleKey)).toEqual(['category:1', undefined, undefined, undefined])
+    expect(sankey.right[0]).toMatchObject({ rowKey: 'spending:category:1', expanded: false })
 
     const expandedRows = cashFlowSideGroups(report, 'spending', fx.reportOptions, catalog, new Set(['category:1']))
-    expect(expandedRows.map((r) => [r.name, r.amount, r.depth ?? 0, r.heading ?? false])).toEqual([
+    expect(expandedRows.map((r) => [r.name, r.amount, r.depth ?? 0, r.expanded ?? false])).toEqual([
       ['Food & Dining', '620', 0, true],
       ['Groceries', '380', 1, false], ['Restaurants', '210', 1, false], ['Directly in Food & Dining', '30', 1, false],
       ['Shopping', '250', 0, false], ['Utilities', '130', 0, false],
@@ -355,19 +352,14 @@ describe('grouped Cash Flow side lists and Sankey', () => {
     expect(expandedRows[3].selection).toMatchObject({ key: 'spending:direct:category:1', groupKey: 'category:1', parentKey: 'category:1' })
 
     const expandedSankey = cashFlowSankey(report, fx.reportOptions, catalog, new Set(['category:1']))
-    expect(expandedSankey.right.map((n) => [n.name, n.amount])).toEqual([
-      ['Groceries', '380'], ['Restaurants', '210'], ['Directly in Food & Dining', '30'], ['Shopping', '250'], ['Utilities', '130'], ['Net left', '2000'],
+    expect(expandedSankey.right.map((n) => [n.name, n.amount, n.value])).toEqual(sankey.right.map((n) => [n.name, n.amount, n.value]))
+    expect(expandedSankey.right[0]).toMatchObject({ toggleKey: 'category:1', expanded: true })
+    expect(expandedSankey.right[0].children!.map((n) => [n.name, n.amount, n.parentRowKey, n.toggleKey])).toEqual([
+      ['Groceries', '380', 'spending:category:1', undefined],
+      ['Restaurants', '210', 'spending:category:1', undefined],
+      ['Directly in Food & Dining', '30', 'spending:category:1', undefined],
     ])
-    expect(expandedSankey.right.some((n) => n.name === 'Food & Dining')).toBe(false)
     expect(expandedSankey.total).toBe(sankey.total)
-    expect(expandedSankey.right.slice(0, 3).map((n) => [n.name, n.categoryGroupKey, n.component === true, n.expandable]))
-      .toEqual([
-        ['Groceries', 'category:1', true, undefined],
-        ['Restaurants', 'category:1', true, undefined],
-        ['Directly in Food & Dining', 'category:1', true, undefined],
-      ])
-    expect(expandedSankey.right[3]).toMatchObject({ name: 'Shopping', categoryGroupKey: 'category:4', expandable: false })
-    expect(expandedSankey.right[3].component).toBeUndefined()
   })
 
   it('lists income without its one parent, groups refund parents and keeps net-refund sign and total on both sides', () => {
@@ -398,15 +390,14 @@ describe('grouped Cash Flow side lists and Sankey', () => {
     expect(expanded.left.map((n) => [n.name, n.amount, n.selection.kind])).toEqual([
       ['Income', '1000', 'group'], ['Salary', '500', 'group'], ['Restaurants refunds', '100', 'refund'],
     ])
-    expect(expanded.right.map((n) => [n.name, n.amount, n.selection.kind])).toEqual([
-      ['Directly in Food & Dining', '200', 'group'], ['Net left', '1400', 'net'],
-    ])
-    expect(expanded.left[2].selection).toMatchObject({ amount: '-100', groupKey: 'category:3', parentKey: 'category:2', kind: 'refund' })
-    expect(expanded.left[2]).toMatchObject({ categoryGroupKey: 'category:2', component: true })
-    expect(expanded.left[2].selection.direction).toBe('spending')
-    expect(expanded.right.some((n) => n.name === 'Food & Dining')).toBe(false)
-    expect(sankey.left[0]).toMatchObject({ name: 'Income', categoryGroupKey: 'category:20', expandable: false })
-    expect(sankey.right[0]).toMatchObject({ name: 'Food & Dining', categoryGroupKey: 'category:2', expandable: true })
+    // The refund subcategory flows the other way, so it stands on the left;
+    // the parent keeps its net amount and is as wide as what is behind it.
+    expect(expanded.right.map((n) => [n.name, n.amount, n.value])).toEqual([['Food & Dining', '100', 200], ['Net left', '1400', 1400]])
+    expect(expanded.right[0].children!.map((n) => [n.name, n.amount])).toEqual([['Directly in Food & Dining', '200']])
+    expect(expanded.left[2].selection).toMatchObject({ amount: '-100', groupKey: 'category:3', parentKey: 'category:2', kind: 'refund', direction: 'spending' })
+    expect(expanded.left[2]).toMatchObject({ parentRowKey: 'spending:category:2' })
+    expect(sankey.left[0].toggleKey).toBeUndefined()
+    expect(sankey.right[0]).toMatchObject({ name: 'Food & Dining', toggleKey: 'category:2' })
 
     const refunded = cashFlowSankey(summary({
       income: '500', spending: '-50', net: '550',
@@ -414,21 +405,19 @@ describe('grouped Cash Flow side lists and Sankey', () => {
     }), fx.reportOptions, mixedCatalog)
     expect(refunded.left.map((n) => [n.name, n.amount])).toEqual([['Shopping', '500'], ['Food & Dining refunds', '50']])
     expect(refunded.left[1].selection).toMatchObject({ amount: '-50', categoryIDs: [2, 3], kind: 'refund', direction: 'spending' })
-    expect(refunded.left[1]).toMatchObject({ categoryGroupKey: 'category:2', expandable: true })
+    expect(refunded.left[1]).toMatchObject({ toggleKey: 'category:2', rowKey: 'spending:category:2', expanded: false })
     const expandedRefund = cashFlowSankey(summary({
       income: '500', spending: '-50', net: '550',
       groups: [group('category:4', 'Shopping', '500', '0'), group('category:2', 'Food & Dining', '0', '100'), group('category:3', 'Restaurants', '0', '-150')],
     }), fx.reportOptions, mixedCatalog, new Set(['category:2']))
-    // Expanding a net-refund parent splits the left refund into its own
-    // component and leaves the positive direct posting on the right, both
-    // still tied to the spending direction of the same parent group.
-    expect(expandedRefund.left.map((n) => [n.name, n.amount, n.categoryGroupKey, n.component === true, n.selection.direction])).toEqual([
-      ['Shopping', '500', 'category:4', false, 'income'],
-      ['Restaurants refunds', '150', 'category:2', true, 'spending'],
+    // A net-refund parent stays on the left with its refund branch; what was
+    // spent directly stands on the right.
+    expect(expandedRefund.left.map((n) => [n.name, n.amount, n.value, n.selection.direction])).toEqual([
+      ['Shopping', '500', 500, 'income'], ['Food & Dining refunds', '50', 150, 'spending'],
     ])
-    expect(expandedRefund.right.map((n) => [n.name, n.amount, n.categoryGroupKey, n.component === true])).toEqual([
-      ['Directly in Food & Dining', '100', 'category:2', true],
-      ['Net left', '550', undefined, false],
+    expect(expandedRefund.left[1].children!.map((n) => [n.name, n.amount])).toEqual([['Restaurants refunds', '150']])
+    expect(expandedRefund.right.map((n) => [n.name, n.amount, n.parentRowKey])).toEqual([
+      ['Directly in Food & Dining', '100', 'spending:category:2'], ['Net left', '550', undefined],
     ])
     // Splitting the net refund out shows the gross refund and direct posting
     // on their own sides; both sides still describe the same 650 flow.
