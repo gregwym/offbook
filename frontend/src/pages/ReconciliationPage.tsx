@@ -8,6 +8,7 @@ import { BalanceHistory } from '../components/reconciliation/BalanceHistory'
 import { countDifferences, openDifferences } from '../components/reconciliation/holdings'
 import { StaleNote } from '../components/StaleNote'
 import { useAnswer } from '../hooks/useAnswer'
+import { unchanged } from '../lib/readCache'
 import { CashReports, HoldingReports, SettleAll, type Settling } from '../components/reconciliation/LedgerReports'
 import type { QuantityAsset } from '../components/reconciliation/Quantity'
 import { StatementDifferenceLine } from '../components/import/BalancePlan'
@@ -17,6 +18,29 @@ import type { ReconciliationCheckpoint, ReconciliationReport } from '../types/re
 import type { Account } from '../types/account'
 import { useAssetsStore } from '../store/assetsStore'
 
+type Preview =
+  | { kind: 'one'; observationId: number; figures: string }
+  | { kind: 'all'; figures: string[] }
+
+// adjustmentFigures names what a preview shows and confirms. A newer report
+// with the same figures keeps the preview, even under a newer observation id.
+const adjustmentFigures = (cp: ReconciliationCheckpoint) => JSON.stringify([
+  cp.asset_id, cp.as_of, cp.difference, cp.current, cp.after, cp.split?.before ?? null, cp.split?.after ?? null,
+])
+
+// previewTarget is what the current report can still show for a preview, if anything.
+function previewTarget(preview: Preview | null, checkpoints: ReconciliationCheckpoint[]): number | 'all' | null {
+  if (!preview) return null
+  if (preview.kind === 'all') {
+    const figures = checkpoints.map(adjustmentFigures)
+    return figures.length === preview.figures.length && figures.every((figure, i) => figure === preview.figures[i]) ? 'all' : null
+  }
+  const same = checkpoints.filter((cp) => adjustmentFigures(cp) === preview.figures)
+  const own = same.find((cp) => cp.observation_id === preview.observationId)
+  if (own) return own.observation_id
+  return same.length === 1 ? same[0].observation_id : null
+}
+
 export function ReconciliationPage({ account, refreshAccount }: { account: Account; refreshAccount: () => void }) {
   const accountId = account.id
   const { assets, loaded, fetch } = useAssetsStore()
@@ -25,12 +49,30 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
     : account.positions?.find((p) => p.asset_id === id) ?? assets.find((a) => a.id === id) ?? { symbol: `Asset #${id}`, kind: '' }
   const symbol = (id: number) => asset(id).symbol
   const [importing, setImporting] = useState(false)
-  const [preview, setPreview] = useState<Settling['preview']>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
   const [posting, setPosting] = useState(false)
   const [notice, setNotice] = useState('')
   const [imports, setImports] = useState(0)
   const answer = useAnswer<ReconciliationReport>(`personal/account/${accountId}/reconciliation`, () => getReconciliation(accountId))
   const { data: report, loading, reload: load } = answer
+  const usable = report !== undefined && unchanged(answer)
+  const confirmable = report ? openDifferences(report).filter((cp) => cp.can_confirm) : []
+  const [previewFor, setPreviewFor] = useState(report)
+  if (report !== previewFor) {
+    setPreviewFor(report)
+    if (previewTarget(preview, confirmable) == null) setPreview(null)
+  }
+  const shownPreview = usable ? previewTarget(preview, confirmable) : null
+  const openPreview = (target: number | 'all' | null) => {
+    if (target == null) {
+      setPreview(null)
+    } else if (target === 'all') {
+      setPreview({ kind: 'all', figures: confirmable.map(adjustmentFigures) })
+    } else {
+      const cp = confirmable.find((c) => c.observation_id === target)
+      if (cp) setPreview({ kind: 'one', observationId: cp.observation_id, figures: adjustmentFigures(cp) })
+    }
+  }
   const [refused, setRefused] = useState<string | null>(null)
   const error = refused ?? (answer.error == null || report ? null
     : answer.error instanceof Error ? answer.error.message : 'Failed to load reconciliation data.')
@@ -80,9 +122,8 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
   const unverified = report?.statement_status === 'unverified'
   const brokerage = isBrokerage(account)
-  const confirmable = report ? openDifferences(report).filter((cp) => cp.can_confirm) : []
   const different = report && brokerage ? countDifferences(report, asset) : 0
-  const settling: Settling = { accountId, preview, posting, onPreview: setPreview, onConfirm: (cps) => void confirm(cps) }
+  const settling: Settling = { accountId, preview: shownPreview, posting, blocked: !usable, onPreview: openPreview, onConfirm: (cps) => void confirm(cps) }
 
   return (
     <div className="space-y-4">

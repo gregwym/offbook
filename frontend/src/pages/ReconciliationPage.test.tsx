@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { apiClient } from '../api/client'
 import { account1, reconciliationReport, transaction1 } from '../test/fixtures'
 import { server } from '../test/server'
 import { expectHealthySmoke, resetStores } from '../test/testUtils'
@@ -333,6 +334,181 @@ describe('ReconciliationPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 adjustments' }))
     expect(await screen.findByText(notice)).toBeVisible()
     expect(posted).toEqual([7, 8])
+  })
+
+  describe('while a newer report is on its way', () => {
+    const checkAt = (id: number, difference: string, extra: object = {}) => ({
+      ...flagged.checkpoints[1], observation_id: id, latest: true, ledger: '110', observed_quantity: '100', difference,
+      current: '110', after: '100', can_confirm: true, kind: undefined, transaction_id: null, ...extra,
+    })
+    const reportWith = (checkpoints: object[], totals = [total()]) => ({ ...reconciliationReport, totals, checkpoints })
+    const later = <T,>() => {
+      let answer!: (value: T) => void
+      const promise = new Promise<T>((resolve) => { answer = resolve })
+      return { promise, answer }
+    }
+    const comeBack = () => act(async () => {
+      window.dispatchEvent(new Event('blur'))
+      window.dispatchEvent(new Event('focus'))
+    })
+    const changeHere = async () => {
+      server.use(http.post('/api/v1/accounts/1/reconciliation/statement', () => HttpResponse.json({ data: {} })))
+      await act(async () => { await apiClient.post('/accounts/1/reconciliation/statement', {}) })
+    }
+
+    it('keeps an open preview when the new report has the same adjustment under a new observation', async () => {
+      const next = later<object>()
+      let reads = 0
+      const posted: unknown[] = []
+      server.use(
+        http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+          data: reads++ === 0 ? reportWith([checkAt(7, '-10')]) : await next.promise,
+        })),
+        http.post('/api/v1/accounts/:id/reconciliation/adjustment', async ({ request }) => {
+          posted.push(await request.json())
+          return HttpResponse.json({}, { status: 201 })
+        }),
+      )
+      renderReconciliation()
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview adjustment' }))
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$10.00')
+      await comeBack()
+      expect(reads).toBe(2)
+      await act(async () => { next.answer(reportWith([checkAt(8, '-10')])) })
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$10.00')
+      expect(screen.queryByRole('button', { name: 'Preview adjustment' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm adjustment' }))
+      await waitFor(() => expect(posted).toHaveLength(1))
+      expect(posted[0]).toMatchObject({ observation_id: 8, difference: '-10', current: '110' })
+    })
+
+    it('does not preview or confirm the earlier figures after a change here until the new report is in', async () => {
+      const next = later<object>()
+      let reads = 0
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: reads++ === 0 ? reportWith([checkAt(7, '-10')]) : await next.promise,
+      })))
+      renderReconciliation()
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview adjustment' }))
+      expect(screen.getByRole('button', { name: 'Confirm adjustment' })).toBeVisible()
+      await changeHere()
+      expect(reads).toBe(2)
+      expect(screen.queryByRole('button', { name: 'Confirm adjustment' })).toBeNull()
+      const preview = screen.getByRole('button', { name: 'Preview adjustment' })
+      expect(preview).toBeDisabled()
+      fireEvent.click(preview)
+      expect(screen.queryByText(/Today’s ledger will change/)).toBeNull()
+      await act(async () => { next.answer(reportWith([checkAt(8, '-25', { observed_quantity: '85', after: '85' })])) })
+      expect(screen.getByRole('button', { name: 'Preview adjustment' })).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Preview adjustment' }))
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$25.00')
+    })
+
+    it('does not open a preview from an earlier report after a change here until the new report is in', async () => {
+      const next = later<object>()
+      let reads = 0
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: reads++ === 0 ? reportWith([checkAt(7, '-10')]) : await next.promise,
+      })))
+      renderReconciliation()
+      await screen.findByRole('button', { name: 'Preview adjustment' })
+      await changeHere()
+      expect(reads).toBe(2)
+      const preview = screen.getByRole('button', { name: 'Preview adjustment' })
+      expect(preview).toBeDisabled()
+      fireEvent.click(preview)
+      expect(screen.queryByText(/Today’s ledger will change/)).toBeNull()
+      await act(async () => { next.answer(reportWith([checkAt(8, '-25', { observed_quantity: '85', after: '85' })])) })
+      fireEvent.click(screen.getByRole('button', { name: 'Preview adjustment' }))
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$25.00')
+    })
+
+    it('keeps an open preview when coming back finds the same figures', async () => {
+      const next = later<object>()
+      let reads = 0
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: reads++ === 0 ? reportWith([checkAt(7, '-10')]) : await next.promise,
+      })))
+      renderReconciliation()
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview adjustment' }))
+      await comeBack()
+      await act(async () => { next.answer(reportWith([checkAt(7, '-10')])) })
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$10.00')
+      expect(screen.getByRole('button', { name: 'Confirm adjustment' })).toBeVisible()
+    })
+
+    it('stops an open preview from confirming when coming back finds a different difference', async () => {
+      const next = later<object>()
+      let reads = 0
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: reads++ === 0 ? reportWith([checkAt(7, '-10')]) : await next.promise,
+      })))
+      renderReconciliation()
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview adjustment' }))
+      await comeBack()
+      await act(async () => { next.answer(reportWith([checkAt(7, '-25', { observed_quantity: '85', after: '85' })])) })
+      expect(screen.queryByRole('button', { name: 'Confirm adjustment' })).toBeNull()
+      expect(screen.queryByText(/Today’s ledger will change/)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Preview adjustment' }))
+      expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$25.00')
+    })
+
+    it('keeps and drops Preview all adjustments by the same rules', async () => {
+      const at = (id: number, difference: string) => checkAt(id, difference, {
+        ledger: '0', observed_quantity: difference, current: '0', after: difference, asset_id: id === 8 ? 2 : 1,
+      })
+      const totals = [total({ posted: '0' }), total({ asset_id: 2, posted: '0' })]
+      const next = later<object>()
+      let reads = 0
+      let second = [at(7, '10'), at(8, '25')]
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: reads++ === 0
+          ? reportWith([at(7, '10'), at(8, '25')], totals)
+          : await next.promise,
+      })))
+      renderReconciliation()
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview all adjustments' }))
+      expect(screen.getByRole('region', { name: '2 adjustments' })).toBeVisible()
+      await comeBack()
+      await act(async () => { next.answer(reportWith(second, totals)) })
+      expect(screen.getByRole('region', { name: '2 adjustments' })).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByRole('button', { name: 'Preview all adjustments' })).toBeVisible()
+
+      second = [at(7, '10'), at(8, '30')]
+      const changed = later<object>()
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: await changed.promise,
+      })))
+      await comeBack()
+      fireEvent.click(screen.getByRole('button', { name: 'Preview all adjustments' }))
+      expect(screen.getByRole('region', { name: '2 adjustments' })).toBeVisible()
+      await act(async () => { changed.answer(reportWith(second, totals)) })
+      expect(screen.queryByRole('button', { name: 'Confirm 2 adjustments' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Preview all adjustments' })).toBeVisible()
+    })
+
+    it('does not preview or confirm all adjustments from figures outdated by a change here', async () => {
+      const at = (id: number, difference: string) => checkAt(id, difference, {
+        ledger: '0', observed_quantity: difference, current: '0', after: difference, asset_id: id === 8 ? 2 : 1,
+      })
+      const totals = [total({ posted: '0' }), total({ asset_id: 2, posted: '0' })]
+      const next = later<object>()
+      let reads = 0
+      server.use(http.get('/api/v1/accounts/:id/reconciliation', async () => HttpResponse.json({
+        data: reads++ === 0 ? reportWith([at(7, '10'), at(8, '25')], totals) : await next.promise,
+      })))
+      renderReconciliation()
+      fireEvent.click(await screen.findByRole('button', { name: 'Preview all adjustments' }))
+      expect(screen.getByRole('button', { name: 'Confirm 2 adjustments' })).toBeVisible()
+      await changeHere()
+      expect(reads).toBe(2)
+      expect(screen.queryByRole('button', { name: 'Confirm 2 adjustments' })).toBeNull()
+      const preview = screen.getByRole('button', { name: 'Preview all adjustments' })
+      expect(preview).toBeDisabled()
+      fireEvent.click(preview)
+      expect(screen.queryByRole('region', { name: '2 adjustments' })).toBeNull()
+    })
   })
 
   it('lists unmatched transfers under a mismatched checkpoint and links each row to the transaction', async () => {
