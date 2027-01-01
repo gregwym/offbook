@@ -27,8 +27,8 @@ export type Transaction = {
   description?: string | null
   description_clean?: string | null
   merchant_name?: string | null
-  // csv_display_name (#1117): a short readable name derived for an imported
-  // CSV row. A user or rule merchant name still wins; the raw description
+  // csv_display_name (#1117): a short readable name derived for a row
+  // from a file or a bank connection. A user or rule merchant name still wins; the raw description
   // stays in the drawer.
   csv_display_name?: string | null
   // paid_through (#876): the payment app, marketplace or terminal between the

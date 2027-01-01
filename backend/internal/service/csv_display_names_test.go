@@ -99,7 +99,7 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 	if err != nil || first.JobID == nil || first.InsertedCount != 5 {
 		t.Fatalf("import: %+v, %v", first, err)
 	}
-	// Other sources with a similar shape never enter the CSV cache.
+	// Entries of other sources with a similar shape.
 	for _, src := range []string{"manual", "plaid", "pdf"} {
 		desc := src + " CARD PAYMENT OTHER SOURCE 999001"
 		if _, err := svc.Create(ctx, userID, service.CreateTransactionInput{
@@ -181,15 +181,12 @@ func TestCSVDisplayNamesPreserveLedger(t *testing.T) {
 			balanceBefore, balanceAfter, posBefore, posAfter, reconAfter == reconBefore)
 	}
 
-	// Other sources get no CSV display name and no cache row.
-	for _, src := range []string{"manual", "plaid", "pdf"} {
+	// Every bank text gets a name. What was typed by hand stays as it is.
+	for src, want := range map[string]string{"manual": "", "plaid": "plaid CARD PAYMENT OTHER SOURCE", "pdf": "pdf CARD PAYMENT OTHER SOURCE"} {
 		tx := byDesc(src + " CARD PAYMENT")
-		if tx.CSVDisplayName != nil {
-			t.Errorf("%s row got csv_display_name %q", src, *tx.CSVDisplayName)
-		}
-		var n int64
-		if err := g.Model(&model.CSVDisplayName{}).Where("user_id = ? AND transaction_id = ?", userID, tx.ID).Count(&n).Error; err != nil || n != 0 {
-			t.Errorf("%s row entered CSV cache: %d %v", src, n, err)
+		var names []string
+		if err := g.Model(&model.CSVDisplayName{}).Where("user_id = ? AND transaction_id = ?", userID, tx.ID).Pluck("display_name", &names).Error; err != nil || strings.Join(names, "|") != want {
+			t.Errorf("%s row is called %q, want %q: %v", src, names, want, err)
 		}
 	}
 

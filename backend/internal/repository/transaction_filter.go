@@ -27,7 +27,7 @@ type TransactionFilter struct {
 	Unsettled bool
 	From      *time.Time // inclusive lower bound on transaction_date
 	To        *time.Time // inclusive upper bound on transaction_date
-	Search    string     // ILIKE %term% across description + merchant_name
+	Search    string     // ILIKE %term% across description, merchant_name and the shown name
 	// Tag, when non-empty, restricts to rows carrying this exact tag (#544).
 	Tag string
 	// Spending switches to the spending lens (#571): only rows with a
@@ -40,7 +40,7 @@ type TransactionFilter struct {
 	// match to these categories too — a group budget's covered set (#596).
 	SubcategoryIDs []int64
 	// Merchant, with Spending, restricts to rows whose merchant label
-	// (merchantLabelSQL) equals it exactly — the Top merchants grouping.
+	// (reportPayee) equals it exactly — the Top merchants grouping.
 	Merchant string
 	// Currency, with Spending, is the fiat symbol SpendTotal converts into
 	// (such as a budget's USD fallback). Empty or unknown uses the book currency.
@@ -53,10 +53,6 @@ type TransactionFilter struct {
 	Offset   int
 }
 
-// merchantLabelSQL is the merchant label Top merchants groups by, over
-// transactions aliased m.
-const merchantLabelSQL = `COALESCE(NULLIF(m.merchant_name, ''), NULLIF(m.description_clean, ''), m.description, 'Unknown')`
-
 // spendLineCond is the spending-lens predicate over spend_lines aliased s
 // (joined to its transaction as m) — the same rows SpendByCategory,
 // TopMerchants and budget spend sum (#571). It repeats the account and date
@@ -64,7 +60,7 @@ const merchantLabelSQL = `COALESCE(NULLIF(m.merchant_name, ''), NULLIF(m.descrip
 // is_transfer for every line it reads, so leaving the bounds outside made a
 // one-month drill-down pay for the whole history (#795).
 func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
-	return spendLineFilter("s", merchantLabelSQL, userID, f)
+	return spendLineFilter("s", reportPayee("m"), userID, f)
 }
 
 // spendLineFilter is spendLineCond over one spend_lines alias and its
@@ -104,13 +100,13 @@ func spendLineFilter(line, merchant string, userID int64, f TransactionFilter) (
 	return cond, args
 }
 
-// filtered builds the List query's WHERE over transactions. Search first
-// materializes the resolved CSV display names for this user, so a visible
-// name (model answer or local fallback) is always searchable through the
-// same display_name column the list reads.
+// filtered builds the List query's WHERE over transactions. Search and the
+// merchant filter first store the names that are still missing, so a visible
+// name (model answer or local fallback) is always found through the same
+// display_name column the list reads.
 func (r *transactionRepo) filtered(ctx context.Context, userID int64, f TransactionFilter) (*gorm.DB, error) {
-	if f.Search != "" {
-		if _, err := EnsureCSVDisplayNamesForUser(ctx, r.db, userID); err != nil {
+	if f.Search != "" || f.Merchant != "" {
+		if err := storeNames(ctx, r.db, ShownAccounts(userID)); err != nil {
 			return nil, err
 		}
 	}
@@ -130,7 +126,7 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	switch {
 	case f.Spending:
 		cond, args := spendLineCond(userID, f)
-		q = q.Where("id IN (SELECT s.id FROM spend_lines s JOIN transactions m ON m.id = s.id WHERE "+cond+")", args...)
+		q = q.Where("id IN (SELECT s.id FROM spend_lines s JOIN transactions m ON m.id = s.id"+payeeNameJoin("m")+"WHERE "+cond+")", args...)
 	case f.UncategorizedOnly:
 		q = q.Where("category_id IS NULL AND (NOT ("+reconciliationRow+") OR NOT EXISTS (?))",
 			reconciliationKinds, reconciliationCategory(r.db))

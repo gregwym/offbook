@@ -26,6 +26,23 @@ func TestCSVDisplayInputCleansTemplates(t *testing.T) {
 		{"1800FLOWERS ORDER", "1800FLOWERS ORDER"},
 		{"FOREVER21 SPRINGFIELD", "FOREVER21 SPRINGFIELD"},
 		{"24HOURFITNESS CLUB", "24HOURFITNESS CLUB"},
+		// Codes behind a label, and labels that are ordinary words.
+		{"Zelle payment to Jane Example Conf# a1b2c3d4e", "Zelle payment to Jane Example"},
+		{"Zelle payment to Jane Example Conf# k9qwertyz", "Zelle payment to Jane Example"},
+		{"Zelle payment to Jane Example Conf# zdvvbvdlz", "Zelle payment to Jane Example"},
+		{"Zelle payment to Jane Example 21234567890", "Zelle payment to Jane Example"},
+		{"Zelle payment to Jane Example QRS99bdfghjk", "Zelle payment to Jane Example"},
+		{"NORTHWIND PAYROLL PPD ID: 1234567890", "NORTHWIND PAYROLL"},
+		{"TRANSFER TO BROKERAGE Reference Number: 12345678901", "TRANSFER TO BROKERAGE"},
+		{"TRANSFER FROM BROKERAGE REFID:12345678901", "TRANSFER FROM BROKERAGE"},
+		{"TRANSFER TO SAVINGS REF # RP0ABCDEFG", "TRANSFER TO SAVINGS"},
+		{"CONTOSO DES:PAYMENT INDN:XXXX123456", "CONTOSO DES:PAYMENT INDN"},
+		{"FOREIGN TRANSACTION FEE", "FOREIGN TRANSACTION FEE"},
+		{"ACCOUNT TRANSFER FEE", "ACCOUNT TRANSFER FEE"},
+		{"TERM LOAN PAYMENT", "TERM LOAN PAYMENT"},
+		{"PIN OAK TERMINAL MARKET", "PIN OAK TERMINAL MARKET"},
+		{"PHOTO ID STUDIO", "PHOTO ID STUDIO"},
+		{"PAYMENT TO STUDIO54LOUNGE", "PAYMENT TO STUDIO54LOUNGE"},
 		// The bank's own capitals tell an abbreviation from a word.
 		{"Contoso WF dues", "Contoso WF dues"},
 	}

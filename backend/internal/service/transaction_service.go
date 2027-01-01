@@ -663,9 +663,9 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		t.AcknowledgedAt = new(time.Now().UTC())
 	}
 	moved := t.AccountID != previous.AccountID || t.AssetID != previous.AssetID
-	// A changed CSV description or direction no longer matches its cached
+	// A changed description or direction no longer matches its cached
 	// readable name; the cache row is dropped and derived again later.
-	cacheStale := t.Source == "csv" && t.Kind == model.KindFlow &&
+	cacheStale := t.Kind == model.KindFlow &&
 		(trimValue(previous.Description) != trimValue(t.Description) || previous.Amount.IsNegative() != t.Amount.IsNegative())
 	// The day an entry counts from decides which statement it belongs to.
 	categoryChanged := !sameID(t.CategoryID, previous.CategoryID)

@@ -6,6 +6,7 @@ import { qaDatabaseURL } from '../fixtures/env.mjs'
 import { call, createThrowawayUser, deleteThrowawayUsers, savePrice, signin, withQAClient } from '../fixtures/state.mjs'
 import { equityStatementReading, scatteredStatement, syntheticEquityStatementPDF } from '../fixtures/equity-statement.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
+import { closeTx, openTx, txRow } from '../fixtures/transactionRow.mjs'
 
 const mockURL = process.env.QA_AI_MOCK_URL ?? 'http://localhost:18001'
 const accountName = 'QA Equity Plan'
@@ -136,7 +137,11 @@ test('an equity plan statement is read on the first click and its holdings show'
     expect(descriptions.some((d) => d.includes('ESPP Purchase'))).toBe(true)
 
     await page.goto(`/accounts/${accountID}`)
-    await expect(page.getByText(/Release \(RB12345678\)/).first()).toBeVisible()
+    // The row leads with a short name, and its details keep the printed text.
+    const printed = 'Release (RB12345678)'
+    await expect(txRow(page, printed).getByText('Release', { exact: true })).toBeVisible()
+    await expect((await openTx(page, printed)).getByText(printed, { exact: true })).toBeVisible()
+    await closeTx(page)
     await expectNoOverflow(page)
     await page.goto(`/accounts/${accountID}/holdings`)
     await expect(page.getByText('ACME').first()).toBeVisible()

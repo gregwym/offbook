@@ -52,7 +52,7 @@ func (f ReportLineFilter) apply(q *gorm.DB) *gorm.DB {
 		q = q.Where("l.category_id IS NULL")
 	}
 	if len(f.Merchants) > 0 {
-		q = q.Where(`COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') IN ?`, f.Merchants)
+		q = q.Where(reportPayee("tx")+" IN ?", f.Merchants)
 	}
 	if len(f.Tags) > 0 {
 		q = q.Where("tx.tags && ?::text[]", pq.StringArray(f.Tags))
@@ -153,13 +153,17 @@ func reportRange(lines *gorm.DB, from, to time.Time, filter ReportLineFilter) *g
 func reportVisibleLines(db *gorm.DB, book Book) *gorm.DB {
 	return book.Balances.lines(db.Table("spend_lines AS l").
 		Joins("JOIN transactions tx ON tx.id = l.id").
+		Joins(payeeNameJoin("tx")).
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer").
-		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant, tx.tags AS tags`))
+		Select("l.*, " + reportPayee("tx") + " AS merchant, tx.tags AS tags"))
 }
 
 // ReportDays aggregates the book's lines in [from, to) by day and by category,
 // merchant or account. The same line rules as Insights apply through spendLines.
 func (r *DashboardRepository) ReportDays(ctx context.Context, book Book, from, to time.Time, groupBy string, filter ReportLineFilter) ([]ReportDayRow, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return nil, err
+	}
 	db := r.db.WithContext(ctx)
 	lines := reportRange(reportLines(db, book), from, to, filter)
 	var selectExpr, groupExpr string
@@ -214,6 +218,9 @@ func (r *DashboardRepository) ReportDays(ctx context.Context, book Book, from, t
 // ReportCount is the number of distinct priced transactions among the book's
 // lines in [from, to) that match the filter.
 func (r *DashboardRepository) ReportCount(ctx context.Context, book Book, from, to time.Time, filter ReportLineFilter) (int64, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return 0, err
+	}
 	db := r.db.WithContext(ctx)
 	lines := reportRange(reportLines(db, book), from, to, filter)
 	var count int64
@@ -227,6 +234,9 @@ func (r *DashboardRepository) ReportCount(ctx context.Context, book Book, from, 
 // their trade day, summed in their own currency. They are left out of
 // converted totals.
 func (r *DashboardRepository) ReportMissing(ctx context.Context, book Book, from, to time.Time, filter ReportLineFilter) ([]ReportMissingRow, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return nil, err
+	}
 	db := r.db.WithContext(ctx)
 	lines := reportRange(reportLines(db, book), from, to, filter)
 	var rows []ReportMissingRow
@@ -244,6 +254,9 @@ func (r *DashboardRepository) ReportMissing(ctx context.Context, book Book, from
 
 // ReportOptions lists the filter values the book's visible lines offer.
 func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book) (*ReportOptionRows, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return nil, err
+	}
 	db := r.db.WithContext(ctx)
 	out := &ReportOptionRows{}
 	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
@@ -280,7 +293,11 @@ func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book) (*Re
 // the direction: Income keeps money in positive
 // (a correction negative), Spending keeps money out
 // positive (a refund negative) and Net keeps the ledger sign.
-func (r *DashboardRepository) reportTxnQuery(db *gorm.DB, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (*gorm.DB, string, error) {
+func (r *DashboardRepository) reportTxnQuery(ctx context.Context, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (*gorm.DB, string, error) {
+	if err := storeNames(ctx, r.db, book.Balances); err != nil {
+		return nil, "", err
+	}
+	db := r.db.WithContext(ctx)
 	lines := reportRange(reportLines(db, book), from, to, filter)
 	q := db.Table("(?) AS t", lines).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
@@ -320,8 +337,7 @@ func (r *DashboardRepository) reportTxnQuery(db *gorm.DB, book Book, from, to ti
 // split of the same original is not included. Unpriced lines are left out so
 // the summed amounts equal the converted value of the summary selection.
 func (r *DashboardRepository) ReportTransactions(ctx context.Context, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
-	db := r.db.WithContext(ctx)
-	base, amountExpr, err := r.reportTxnQuery(db, book, from, to, direction, filter, selection)
+	base, amountExpr, err := r.reportTxnQuery(ctx, book, from, to, direction, filter, selection)
 	if err != nil {
 		return nil, 0, decimal.Zero, err
 	}
@@ -362,7 +378,7 @@ func (r *DashboardRepository) ReportTransactions(ctx context.Context, book Book,
 // ReportAmount sums what ReportTransactions lists over all pages, with the same
 // date range, filter, selection and unpriced-line rule, without reading a row.
 func (r *DashboardRepository) ReportAmount(ctx context.Context, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (decimal.Decimal, error) {
-	base, amountExpr, err := r.reportTxnQuery(r.db.WithContext(ctx), book, from, to, direction, filter, selection)
+	base, amountExpr, err := r.reportTxnQuery(ctx, book, from, to, direction, filter, selection)
 	if err != nil {
 		return decimal.Zero, err
 	}

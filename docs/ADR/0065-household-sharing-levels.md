@@ -12,7 +12,7 @@ A household used to share an account in one of three ways: `private`, `balance_o
 
 Every account is shared at one of two levels (absence of a row is still private):
 
-- **`reports_only`** ("In household reports"): the account counts in every household report and plan, and every summary shows it by name: balance, categories, merchants, recurring charges, holdings, gain and return. Only its transactions, one by one, stay private.
+- **`reports_only`** ("In household reports"): the account counts in every household report and plan, and every summary shows it by name: balance, categories, merchants, recurring charges, holdings, gain and return. Only its transactions, one by one, stay private. A merchant is the name its owner's list shows ([ADR 0058](0058-csv-display-names.md#every-source-and-reports)).
 - **`full_read`** ("Fully visible"): everything above, and household members may read its transactions and investment activity, read-only. Writes stay with the owner.
 
 **The book decides.** `household.Service.Book` puts every shared account in `Balances`, and every summary reads that list, names included. `Listed` holds the accounts whose transactions the reader may see one by one: `full_read` accounts and the reader's own shared accounts. `Book.ReportsOnlyAccounts` is the difference. Every report, budget, goal and MCP view already takes a `Book`, so none gets its own rule.

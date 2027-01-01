@@ -4,8 +4,8 @@ type NameFields = Pick<Transaction, 'merchant_name' | 'csv_display_name' | 'desc
 type SearchFields = Pick<Transaction, 'merchant_name' | 'csv_display_name' | 'description'> & { description_clean?: string | null }
 
 // The name a transaction row leads with (#579, #1117): a merchant the user
-// fixed or a rule renamed comes first, then a CSV row's readable display
-// name, then the old cleaned bank string, then the raw one. The raw bank string
+// fixed or a rule renamed comes first, then the short readable
+// name of a row from a file or bank connection, then the old cleaned bank string, then the raw one. The raw bank string
 // stays in the transaction's details.
 export function txDisplayName(t: NameFields): string {
   return (
