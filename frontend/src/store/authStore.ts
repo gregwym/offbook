@@ -54,14 +54,41 @@ async function signedIn(): Promise<AuthUser | null> {
 
 type Session = Pick<AuthState, 'setup' | 'user'>
 
-// ask learns from the server who is signed in. Setup status comes first: a new
-// instance has nobody to ask about.
+// A sign-out the server has not confirmed. Only the server can end the session
+// of its cookie, so until it does, this browser must not open with it again.
+const SIGNING_OUT = 'offbook.signingOut'
+
+function noteSigningOut(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(SIGNING_OUT, '1')
+    else window.localStorage.removeItem(SIGNING_OUT)
+  } catch { /* without storage only this page knows */ }
+}
+
+function signingOut(): boolean {
+  try {
+    return window.localStorage.getItem(SIGNING_OUT) != null
+  } catch {
+    return false
+  }
+}
+
+async function endSession() {
+  noteSigningOut(true)
+  await apiSignout(PATIENCE)
+  noteSigningOut(false)
+}
+
+// ask learns from the server who is signed in, after it ended a session that
+// was left. Setup status comes first: a new instance has nobody to ask about.
 async function ask(): Promise<Session> {
+  if (signingOut()) await endSession()
   const setup = await getSetupStatus()
   return { setup, user: setup.bootstrapped ? await signedIn() : null }
 }
 
-// How long to wait for the server before what this device kept is shown.
+// How long to wait for the server before what this device kept is shown, or
+// before a sign-out goes on without it.
 const PATIENCE = 4000
 const patience = () => new Promise<null>((resolve) => { setTimeout(() => resolve(null), PATIENCE) })
 
@@ -143,9 +170,9 @@ export const useAuthStore = create<AuthState>((set) => ({
     // First, for the server may not answer.
     void emptyCopy()
     try {
-      await apiSignout()
+      await endSession()
     } catch {
-      // Best-effort — server might already have deleted the session.
+      // The server hears of it the next time Offbook opens.
     }
     set({ user: null })
   },
@@ -165,8 +192,11 @@ useAuthStore.subscribe((now, before) => {
     useCategoriesStore.getState().reset()
     useAccountViewsStore.getState().reset()
   }
-  if (now.user) void claimCopy(now.user.id, { setup: now.setup, user: now.user } satisfies Session)
-  else void emptyCopy()
+  if (now.user) {
+    // Signing in replaced the session that was left.
+    noteSigningOut(false)
+    void claimCopy(now.user.id, { setup: now.setup, user: now.user } satisfies Session)
+  } else void emptyCopy()
   try {
     window.localStorage.setItem(SESSION, String(now.user?.id ?? ''))
   } catch { /* another tab finds out with its next request */ }

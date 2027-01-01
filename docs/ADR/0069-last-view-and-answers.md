@@ -1,4 +1,4 @@
-# ADR 0068: Each page keeps its last view and its last answers
+# ADR 0069: Each page keeps its last view and its last answers
 
 - Status: accepted
 - Date: 2027-01-01
@@ -29,6 +29,8 @@ pages for what Reports shows.
     its own, and a late answer still counts.
   - The copy names its user. A sign-out empties it before the server is asked, and another user or an ended session
     empties it too. A tab that still belongs to someone else can no longer write to it, and is told of the change.
+  - A sign-out that the server did not confirm is noted in this browser. Only the server can end the session of its
+    cookie, so Offbook ends it first the next time it opens, and nobody is signed in until then.
   - Household answers wait until the list of shared accounts is the same as last time. Only when the server cannot be
     reached do they show without that.
   - Each version of the app starts with an empty copy, so the shape of an answer may change freely. At most 300
