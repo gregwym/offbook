@@ -80,4 +80,18 @@ test('a reload without a connection shows the last figures, until the user signs
     await expect(page.getByText('$70.00')).toHaveCount(0)
     await context.setOffline(false)
   })
+
+  await test.step('a sign-out without a connection holds once there is one', async () => {
+    await signIn(page, user.email, user.password)
+    await page.goto('/insights')
+    await expect(spending).toBeVisible()
+    await context.setOffline(true)
+    await page.getByRole('button', { name: 'Account menu' }).filter({ visible: true }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await context.setOffline(false)
+    await page.goto('/insights')
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await expect(spending).toHaveCount(0)
+  })
 })

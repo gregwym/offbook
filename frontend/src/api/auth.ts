@@ -40,8 +40,8 @@ export async function signupWithInvite(
   return res.data.data
 }
 
-export async function signout(): Promise<void> {
-  await apiClient.post('/auth/signout')
+export async function signout(timeout: number): Promise<void> {
+  await apiClient.post('/auth/signout', undefined, { timeout })
 }
 
 export async function getMe(): Promise<CurrentUser> {

@@ -18,7 +18,7 @@ connected, a household member only sees its balance.
 
 ## Last views and answers
 
-See [ADR 0068](../../../docs/ADR/0068-last-view-and-answers.md).
+See [ADR 0069](../../../docs/ADR/0069-last-view-and-answers.md).
 
 - `useAnswer(key, read)` shows the last answer to a request at once and reads it again when the page opens, after any
   change and when the user comes back to the tab. The key starts with the book and names everything the request
