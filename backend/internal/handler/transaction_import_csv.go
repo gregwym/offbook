@@ -211,31 +211,29 @@ func (r csvImport) lines(ctx context.Context, reader *ai.CSVReader, src *ingesti
 
 // csvUnresolvedLines are rows whose date and amount parsed but whose activity
 // local rules could not settle. In an investment account that includes money
-// with a word no rule knows. Such lines with the same words and direction are
-// one question: the line that is asked keeps the others in the second result.
+// with a word no rule knows. Lines with the same words and direction are one
+// question: the line that is asked keeps the others in the second result.
 func csvUnresolvedLines(ext *ingestion.Extraction, portfolio bool) ([]int, map[int][]int) {
 	if ext == nil {
 		return nil, nil
 	}
-	type wording struct {
-		activity, description string
-		out                   bool
-	}
 	var needed []int
-	asked, alike := map[wording]int{}, map[int][]int{}
+	asked, alike := map[string]int{}, map[int][]int{}
 	for _, row := range ext.Rows {
-		switch {
-		case row.Err != "" && row.ActivityUnresolved:
-			needed = append(needed, row.Line)
-		case portfolio && row.Undecided():
-			key := wording{row.Stated, row.Description, row.Amount.IsNegative()}
-			if first, ok := asked[key]; ok {
-				alike[first] = append(alike[first], row.Line)
-				continue
-			}
-			asked[key] = row.Line
-			needed = append(needed, row.Line)
+		open := row.Err != "" && row.ActivityUnresolved || portfolio && row.Undecided()
+		if !open {
+			continue
 		}
+		key := row.Wording
+		if row.Stated == "" {
+			key += row.Description // the text is all that there is
+		}
+		if first, ok := asked[key]; ok {
+			alike[first] = append(alike[first], row.Line)
+			continue
+		}
+		asked[key] = row.Line
+		needed = append(needed, row.Line)
 	}
 	return needed, alike
 }

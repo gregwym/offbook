@@ -229,6 +229,9 @@ func dateOrder(records []csvRecord, date int) string {
 	return found
 }
 
+// cent is the finest money that most files print.
+var cent = decimal.New(1, -2)
+
 var digitGroups = regexp.MustCompile(`\d+`)
 
 // contracts are the lines that trade an option or another contract on the
@@ -243,10 +246,7 @@ func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPric
 	if f.units < 0 {
 		return nil, atPrice
 	}
-	number := func(cell string) decimal.Decimal {
-		v, _ := parseAmount(cell)
-		return v.Abs()
-	}
+	size := func(cell string) decimal.Decimal { return number(cell).Abs() }
 	text := func(r csvRecord) string { return field(r.fields, f.symbol) + "\n" + field(r.fields, f.description) }
 	within := func(v decimal.Decimal, low, high float64) bool {
 		return v.GreaterThan(decimal.NewFromFloat(low)) && v.LessThan(decimal.NewFromFloat(high))
@@ -260,12 +260,12 @@ func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPric
 		other := 0
 		var fits, priced []csvRecord
 		for _, r := range records {
-			cost, cash := number(field(r.fields, f.units)).Mul(number(field(r.fields, column))), number(f.cash(r.fields))
+			cost, cash := size(field(r.fields, f.units)).Mul(size(field(r.fields, column))), size(f.cash(r.fields))
 			if cost.IsZero() || cash.IsZero() {
 				continue
 			}
 			switch times := cash.Div(cost); {
-			case within(times, 0.8, 1.25):
+			case within(times, 0.8, 1.25), cash.Sub(cost).Abs().LessThan(cent): // or the money is too small to say
 				plain[r.line] = true
 				fits = append(fits, r)
 			case within(times, 80, 125) && len(digitGroups.FindAllString(text(r), 2)) == 2:
@@ -287,7 +287,7 @@ func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPric
 		}
 	}
 	for _, r := range records { // an assignment or an expiry has no price
-		if names[text(r)] && number(f.cash(r.fields)).IsZero() {
+		if names[text(r)] && size(f.cash(r.fields)).IsZero() {
 			out[r.line] = true
 		}
 	}

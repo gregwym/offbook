@@ -646,8 +646,10 @@ func (a ShareArrival) hold(input ingestion.ParsedRow, outcome, reason string, en
 // ReviewProviderActivity looks for an entry of a file that a new bank record
 // is about. It fills in what becomes of rec and returns the record in
 // Offbook's terms, or nil when the record is an entry of its own. An entry
-// whose name is closer to one of the waiting arrivals is left for it.
-func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceRecord, row, cash *model.Transaction, waiting []Arrival) (*ingestion.ParsedRow, error) {
+// whose name is closer to one of the waiting arrivals is left for it. repeated
+// says that the same update has another new trade of these units on this day, and
+// then different cash can mean the other one.
+func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceRecord, row, cash *model.Transaction, waiting []Arrival, repeated bool) (*ingestion.ParsedRow, error) {
 	uid, aid := row.UserID, row.AccountID
 	input := arrivalRow(rec, row, cash)
 	e := ActivityEvidence{SourceRecord: model.SourceRecord{BookedDate: row.TransactionDate.Format(time.DateOnly), AssetID: row.AssetID, Amount: row.Amount}}
@@ -720,6 +722,12 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, rec *model.SourceR
 		}
 		if err := q.Where("user_id=? AND account_id=? AND id IN ?", uid, aid, pairs).Order("id").Find(&b.Rows).Error; err != nil {
 			return nil, err
+		}
+	}
+	if cash != nil && !row.Pending && !repeated {
+		trades := slices.DeleteFunc(slices.Clone(candidates), func(c model.Transaction) bool { return !e.compatible(c) || !linkable(b, &c, input.Cash) })
+		if len(trades) == 1 && !trades[0].Pending && nearCash(cash.Amount, b.row(*trades[0].TransferPairID).Amount) {
+			return held(model.SourceLinked, "", &trades[0])
 		}
 	}
 	candidates = slices.DeleteFunc(candidates, func(c model.Transaction) bool {

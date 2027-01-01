@@ -45,7 +45,7 @@ func deliverPlaid(t *testing.T, g *gorm.DB, uid, aid int64, id, description, amo
 		UserID: uid, AccountID: &aid, PlaidItemID: &item.ID, Source: model.SourcePlaid, SourceKey: id, Digest: description,
 		Product: "bank", Event: "added", BookedDate: day, FirstSeenAt: now, LastSeenAt: now,
 	}
-	held, err := service.ReviewProviderActivity(t.Context(), g, &rec, &row, nil, nil)
+	held, err := service.ReviewProviderActivity(t.Context(), g, &rec, &row, nil, nil, false)
 	if err != nil {
 		t.Fatalf("review provider activity: %v", err)
 	}

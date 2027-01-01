@@ -10,7 +10,7 @@ import { readAgain } from '../fixtures/importFile.mjs'
 // A brokerage account that a bank connection keeps, and the owner's CSV of the
 // same account (#1203). The bank has the recent trades and dividends already.
 // The preview gives the result first, asks nothing that it can settle, and
-// asks about a trade only when its cash differs. Desktop and a narrow phone.
+// asks about a trade only when its cash differs by more than a fee. Desktop and a narrow phone.
 
 withoutAI(test)
 
@@ -139,7 +139,9 @@ test('a trade with different cash is the only question, and one answer settles i
   const before = await held()
   await signIn(page, user.email, user.password)
   await page.goto('/accounts')
-  const dialog = await preview(page, file((name, cash) => (name === 'Buy B' ? '-151.00' : cash)))
+  // Buy A differs by a fee, which needs no answer.
+  const cash: Record<string, string> = { 'Buy A': '-201.00', 'Buy B': '-160.00' }
+  const dialog = await preview(page, file((name, printed) => cash[name] ?? printed))
 
   const result = dialog.getByRole('region', { name: 'Import result' })
   await expect(result).toContainText('1 waiting for you')

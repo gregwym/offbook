@@ -18,6 +18,8 @@ import (
 
 const tradeFileHead = "Date,Description,Activity,Asset,Asset Kind,Quantity,Amount\n"
 
+var tradeDay = time.Date(2026, 5, 8, 0, 0, 0, 0, time.UTC)
+
 type tradeBook struct {
 	t        *testing.T
 	svc      *service.TransactionService
@@ -48,7 +50,7 @@ func newTradeBook(t *testing.T) tradeBook {
 // deliver sends one bank trade, and says how it was filed.
 func (b tradeBook) deliver(key, units, cash string) string {
 	b.t.Helper()
-	day := time.Date(2026, 5, 8, 0, 0, 0, 0, time.UTC)
+	day := tradeDay
 	item := model.PlaidItem{UserID: b.uid, PlaidItemID: fmt.Sprintf("trades-%d", b.aid), AccessTokenEnc: []byte("x"), Status: "active", LastSyncStatus: "ok"}
 	if err := b.g.Where("plaid_item_id = ?", item.PlaidItemID).FirstOrCreate(&item).Error; err != nil {
 		b.t.Fatal(err)
@@ -61,7 +63,7 @@ func (b tradeBook) deliver(key, units, cash string) string {
 	now := time.Now().UTC()
 	rec := model.SourceRecord{UserID: b.uid, AccountID: &b.aid, PlaidItemID: &item.ID, Source: model.SourcePlaid, SourceKey: key, Digest: units + cash,
 		Product: "investment", Event: "added", BookedDate: day.Format(time.DateOnly), FirstSeenAt: now, LastSeenAt: now}
-	held, err := service.ReviewProviderActivity(b.t.Context(), b.g, &rec, security, money, nil)
+	held, err := service.ReviewProviderActivity(b.t.Context(), b.g, &rec, security, money, nil, false)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -128,11 +130,11 @@ func TestAutoLinkTrades(t *testing.T) {
 
 	t.Run("different cash asks, and the owner can say it is the same", func(t *testing.T) {
 		b := newTradeBook(t)
-		b.deliver("a", "2", "-45.01")
+		b.deliver("a", "2", "-48")
 		file := mustExtract(t, tradeFileHead+buy)
 		preview := importAutoLinkFile(t, b.svc, b.uid, b.aid, "fee.csv", "fee", file, false, service.ImportReview{})
 		row := preview.Rows[0]
-		if row.Status != service.ImportReviewRow || len(row.Candidates) != 1 || row.Candidates[0].Cash == nil || row.Candidates[0].Cash.String() != "-45.01" {
+		if row.Status != service.ImportReviewRow || len(row.Candidates) != 1 || row.Candidates[0].Cash == nil || row.Candidates[0].Cash.String() != "-48" {
 			t.Fatalf("row %+v", row)
 		}
 		review := service.ImportReview{Matches: map[int]int64{row.Line: row.Candidates[0].ID}}
@@ -162,7 +164,7 @@ func TestAutoLinkTrades(t *testing.T) {
 	t.Run("file first with different cash waits", func(t *testing.T) {
 		b := newTradeBook(t)
 		previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "one.csv", mustExtract(t, tradeFileHead+buy), service.ImportReview{})
-		if got := b.deliver("a", "2", "-45.01"); got != model.SourceReview {
+		if got := b.deliver("a", "2", "-48"); got != model.SourceReview {
 			t.Fatalf("outcome %q, want review", got)
 		}
 		b.legs(2)
@@ -181,8 +183,19 @@ func TestAutoLinkTrades(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := b.deliver("a", "2", "-45.01"); got != model.SourceLinked {
+		if got := b.deliver("a", "2", "-48"); got != model.SourceLinked {
 			t.Fatalf("outcome %q after the choice, want linked", got)
+		}
+		b.legs(2)
+	})
+
+	t.Run("file first with a fee", func(t *testing.T) {
+		b := newTradeBook(t)
+		previewAndCommitAutoLink(t, b.svc, b.uid, b.aid, "one.csv", mustExtract(t, tradeFileHead+buy), service.ImportReview{})
+		for range 2 { // and the same record again
+			if got := b.deliver("a", "2", "-45.50"); got != model.SourceLinked {
+				t.Fatalf("outcome %q, want linked", got)
+			}
 		}
 		b.legs(2)
 	})

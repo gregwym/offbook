@@ -422,7 +422,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				var asset *model.Asset
 				var err error
 				needsChoice := false
-				if kind != "" {
+				if id := b.labelledMoney(symbol, a.PrimaryQuoteAssetID); id != 0 && (sourceKind == "" || sourceKind == model.AssetKindCrypto) {
+					asset = &model.Asset{ID: id}
+				} else if kind != "" {
 					asset, err = s.resolveAsset(ctx, symbol, kind)
 					if err != nil {
 						return nil, err
@@ -655,6 +657,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 	}
 	if !settled {
+		b.matchFees(lines, rest, used, opt.Matches)
 		b.matchTrades(lines, rest, used, opt.Matches)
 	}
 	whole := s.periodEnds(ext, lines, a.PrimaryQuoteAssetID)
