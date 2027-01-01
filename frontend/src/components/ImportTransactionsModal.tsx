@@ -4,12 +4,11 @@ import { Sparkles, UploadCloud } from 'lucide-react'
 import { requestImportActivity } from '../api/importActivity'
 import { ImportError, commitImportJob, discardImportJob, getImportJob, readImport, uploadImport } from '../api/imports'
 import { getGlobalAISettings } from '../api/aiSettings'
-import { listCategories } from '../api/categories'
+import { useCategoriesStore } from '../store/categoriesStore'
 import { isBrokerage } from '../lib/accountActions'
 import { isLiabilityType, type Account } from '../types/account'
 import type { GlobalAISettings, GlobalAIUseCase } from '../types/aiSettings'
 import type { ColumnMapping, ImportActivity, ImportHistoryEntry, ImportJob, ImportResult, ImportReview, ImportRowCategories, PriorImport, SampleRow } from '../types/transaction'
-import type { PickerCategory } from './CategoryPicker'
 import { Fold, ImportDecisions, ImportDetails } from './ImportDecisions'
 import { LoadFailed } from './LoadFailed'
 import { ModalShell } from './ModalShell'
@@ -81,8 +80,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const [outcome, setOutcome] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
   const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
-  const [categories, setCategories] = useState<PickerCategory[]>([])
-  const [categoriesFailed, setCategoriesFailed] = useState(false)
+  // The shared catalog keeps icons, colors and hierarchy; re-read it on open.
+  const categories = useCategoriesStore((s) => s.categories)
+  const fetchCategories = useCategoriesStore((s) => s.fetch)
+  const categoriesFailed = useCategoriesStore((s) => s.error != null)
   const [job, setJob] = useState<ImportJob | null>(initialJob ?? null)
   const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit' | 'discard'>(false)
   const [uploaded, setUploaded] = useState(false)
@@ -156,13 +157,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
 
   useEffect(() => { void loadAISettings() }, [loadAISettings])
 
-  const loadCategories = useCallback(() => listCategories()
-    .then((list) => {
-      setCategories(list.map((c) => ({ id: c.id, name: c.name, parent_id: c.parent_id })))
-      setCategoriesFailed(false)
-    })
-    .catch(() => setCategoriesFailed(true)), [])
-  useEffect(() => { void loadCategories() }, [loadCategories])
+  useEffect(() => { void fetchCategories() }, [fetchCategories])
 
   useEffect(() => {
     if (!accountID) return
@@ -962,7 +957,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               <NotOnStatement review={preview.not_listed} currency={account?.currency} onChange={(leave_out) => void change({ ...review, leave_out })} />
             </fieldset>
           )}
-          {categoriesFailed && <LoadFailed what="your categories" retry={() => void loadCategories()} />}
+          {categoriesFailed && <LoadFailed what="your categories" retry={() => void fetchCategories()} />}
           <PreviewSummary
             result={preview}
             currency={account?.currency}

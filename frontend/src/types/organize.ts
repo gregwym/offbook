@@ -43,6 +43,10 @@ export type OrganizeOption = {
   can_parent: boolean
   // The active budget that counts this category, or ''.
   budget: string
+  // Filled in from the shared category catalog for pickers; not part of the
+  // /organize response.
+  icon?: string | null
+  color?: string | null
 }
 
 export type OrganizeRun = {

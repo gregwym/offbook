@@ -302,4 +302,33 @@ func TestCategoryAppearance_DefaultColorIsStableAndEditable(t *testing.T) {
 			t.Errorf("partial update lost appearance: icon %v color %v", got.Icon, got.Color)
 		}
 	})
+
+	t.Run("accepts and saves the landmark icon", func(t *testing.T) {
+		created, err := svc.Create(ctx, admin, service.CreateCategoryInput{Name: name("Landmark Bank")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated, err := svc.Update(ctx, admin, created.ID, service.UpdateCategoryInput{SetIcon: true, Icon: new("landmark")})
+		if err != nil {
+			t.Fatalf("save landmark icon: %v", err)
+		}
+		if updated.Icon == nil || *updated.Icon != "landmark" {
+			t.Errorf("updated icon = %v, want landmark", updated.Icon)
+		}
+		var stored model.Category
+		if err := g.First(&stored, created.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.Icon == nil || *stored.Icon != "landmark" {
+			t.Errorf("stored icon = %v, want landmark", stored.Icon)
+		}
+		list, err := svc.List(ctx, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := findCategory(t, list, created.ID)
+		if got.Icon == nil || *got.Icon != "landmark" {
+			t.Errorf("listed icon = %v, want landmark", got.Icon)
+		}
+	})
 }

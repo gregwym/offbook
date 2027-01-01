@@ -6,7 +6,7 @@ import { useFlash } from '../../hooks/useFlash'
 import type { CategoryPatch } from '../../api/categories'
 import { buildCategoryTree } from '../../lib/categoryTree'
 import type { Category } from '../../types/category'
-import { categoryPath, plural } from './categoryText'
+import { plural } from './categoryText'
 import { CategoryIcon } from '../CategoryIcon'
 import { LoadFailed } from '../LoadFailed'
 import { NewCategoryDialog } from '../NewCategoryDialog'
@@ -28,7 +28,6 @@ export function CategoriesSection() {
 
   const tree = useMemo(() => buildCategoryTree(categories), [categories])
   const byID = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories])
-  const paths = useMemo(() => new Map(categories.map((c) => [c.id, categoryPath(c, byID)])), [categories, byID])
   // Only top-level categories can be a group; the taxonomy is two levels.
   const groups = categories.filter((c) => c.parent_id == null)
   const searchText = query.trim().toLowerCase()
@@ -160,7 +159,6 @@ export function CategoriesSection() {
           key={edited.id}
           category={edited}
           groups={groups}
-          paths={paths}
           replacements={categories.filter((x) => x.id !== edited.id)}
           onUpdate={(patch) => updateRow(edited, patch)}
           onDelete={(replaceWith) => deleteRow(edited, replaceWith)}

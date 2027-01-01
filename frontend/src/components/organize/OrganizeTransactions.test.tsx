@@ -1,10 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, it, vi } from 'vitest'
+import * as fx from '../../test/fixtures'
 import { entry, group, improvement, view } from '../../test/organize'
 import { server } from '../../test/server'
 import { renderPage, resetStores } from '../../test/testUtils'
 import { useAuthStore } from '../../store/authStore'
+import { useCategoriesStore } from '../../store/categoriesStore'
 import type { OrganizeApplied, OrganizeRun, OrganizeView } from '../../types/organize'
 import { OrganizeTransactions } from './OrganizeTransactions'
 
@@ -416,6 +418,73 @@ it('shows the whole bank text, and the original records without losing a choice'
   expect(row('Shop')).toHaveTextContent('Travel')
   expect(screen.getByRole('checkbox', { name: 'Select Entry 4 4' })).not.toBeChecked()
   expect(screen.getByRole('checkbox', { name: 'Select Entry 5 5' })).toBeChecked()
+})
+
+const styledOptions = [
+  { id: 1, name: 'Dining', can_parent: true, budget: 'Food' },
+  { id: 2, name: 'Travel', can_parent: true, budget: '' },
+  { id: 3, name: 'Hotels', parent_id: 2, can_parent: false, budget: '' },
+  { id: 4, name: 'Cafe', parent_id: 1, can_parent: false, budget: '' },
+  { id: 5, name: 'Bakery', parent_id: 1, can_parent: false, budget: '' },
+]
+const styledCategories = [
+  { ...fx.categoryGroceries, id: 1, name: 'Dining', icon: 'utensils', color: '#F59E0B' },
+  { ...fx.categoryGroceries, id: 2, name: 'Travel', icon: 'plane', color: '#3B82F6' },
+  { ...fx.categoryGroceries, id: 3, name: 'Hotels', parent_id: 2, icon: 'building', color: '#8B5CF6' },
+  { ...fx.categoryGroceries, id: 4, name: 'Cafe', parent_id: 1, icon: 'landmark', color: '#10B981' },
+  { ...fx.categoryGroceries, id: 5, name: 'Bakery', parent_id: 1, icon: 'gift', color: '#EC4899' },
+]
+const styledCategoriesHandler = () => http.get(`${API}/categories`, () =>
+  HttpResponse.json({ data: styledCategories, total: styledCategories.length }))
+
+it('keeps subcategory paths and real icons when the current category is the excluded parent', async () => {
+  const shop = group('Shop', [1], { from_id: 1, suggestion: { category_id: 4 }, source: 'ai', confidence: .9, ready: false })
+  serve(view([shop], { options: styledOptions }))
+  server.use(styledCategoriesHandler())
+  await open()
+  await waitFor(() => expect(useCategoriesStore.getState().categories).toHaveLength(5))
+  const trigger = row('Shop')
+  expect(trigger).toHaveClass('min-h-9')
+  fireEvent.click(trigger)
+  const list = screen.getByRole('listbox', { name: 'Category for Shop' })
+  const options = within(list).getAllByRole('option')
+  expect(options.map((o) => o.textContent)).toEqual([
+    'Suggested · Dining › Cafe', 'Keep Dining', 'Dining › Cafe', 'Dining › Bakery', 'Travel', 'Travel › Hotels', '+ New category',
+  ])
+  expect(within(list).queryByRole('option', { name: 'Dining' })).toBeNull()
+  expect(options[2].querySelector('.lucide-landmark')).not.toBeNull()
+  expect(options[2].querySelector('svg')).toHaveAttribute('width', '10')
+  expect(options[2].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#10B981')
+  expect(options[3].querySelector('.lucide-gift')).not.toBeNull()
+  expect(options[3].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#EC4899')
+  expect(options[5].querySelector('.lucide-building')).not.toBeNull()
+
+  fireEvent.click(options[5])
+  expect(trigger).toHaveTextContent('Travel › Hotels')
+  expect(trigger.querySelector('svg.lucide-building')).toHaveAttribute('width', '9')
+  expect(trigger.querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#8B5CF6')
+})
+
+it('shows real category icons and colors in the new-category replacement picker', async () => {
+  const vet = group('Vet', [1], { suggestion: { new: { name: 'Pets' } }, source: 'ai', confidence: .8, ready: true })
+  serve(view([vet], { options: styledOptions }))
+  server.use(styledCategoriesHandler())
+  await open()
+  await waitFor(() => expect(useCategoriesStore.getState().categories).toHaveLength(5))
+  expect(screen.getByRole('heading', { name: 'Confirm new categories' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Use existing' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Existing category' }))
+  const list = screen.getByRole('listbox', { name: 'Existing category' })
+  const options = within(list).getAllByRole('option')
+  expect(options.map((o) => o.textContent)).toEqual(['Dining', 'Cafe', 'Bakery', 'Travel', 'Hotels'])
+  expect(options[1]).toHaveClass('pl-8')
+  expect(options[1].querySelector('.lucide-landmark')).not.toBeNull()
+  expect(options[1].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#10B981')
+  expect(options[4].querySelector('.lucide-building')).not.toBeNull()
+  fireEvent.click(options[1])
+  const trigger = screen.getByRole('button', { name: 'Existing category' })
+  expect(trigger).toHaveTextContent('Dining / Cafe')
+  expect(trigger.querySelector('.lucide-landmark')).not.toBeNull()
 })
 
 it('works on a member’s own transactions without category administration', async () => {

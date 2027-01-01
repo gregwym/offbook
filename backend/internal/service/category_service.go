@@ -35,7 +35,7 @@ var categoryIcons = map[string]struct{}{
 	"arrow-down-to-line": {}, "arrow-left-right": {}, "arrow-up-from-line": {},
 	"building": {}, "car": {}, "coins": {}, "dollar-sign": {}, "film": {},
 	"fuel": {}, "gift": {}, "graduation-cap": {}, "heart-pulse": {}, "home": {},
-	"percent": {}, "plane": {}, "receipt": {}, "repeat": {}, "scale": {},
+	"landmark": {}, "percent": {}, "plane": {}, "receipt": {}, "repeat": {}, "scale": {},
 	"shield": {}, "shirt": {}, "shopping-bag": {}, "shopping-cart": {},
 	"sparkles": {}, "split": {}, "trending-up": {}, "utensils": {}, "zap": {},
 }

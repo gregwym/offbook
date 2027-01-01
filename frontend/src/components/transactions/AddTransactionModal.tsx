@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Account } from '../../types/account'
 import type { Category } from '../../types/category'
 import { type CreateTransactionInput, TRANSACTION_SOURCES, type TransactionSource } from '../../types/transaction'
+import { CategoryPicker } from '../CategoryPicker'
 import { ModalShell } from '../ModalShell'
 import { errMsg } from '../../lib/errors'
 import { Field } from '../Field'
@@ -68,11 +69,15 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </Field>
-        <Field label="Category">
-          <select className={inputClass} value={categoryID} onChange={(e) => setCategoryID(e.target.value)}>
-            <option value="">Uncategorized</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
+        <Field label="Category" plain>
+          <CategoryPicker
+            label="Category"
+            value={categoryID}
+            placeholder="Uncategorized"
+            categories={categories}
+            extras={[{ value: '', label: 'Uncategorized' }]}
+            onChange={setCategoryID}
+          />
         </Field>
         <Field label="Amount (negative = spending)">
           <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />

@@ -6,6 +6,7 @@ import { transactionCount } from '../../lib/transactionRows'
 import type { Account } from '../../types/account'
 import type { Category } from '../../types/category'
 import type { TagCount } from '../../types/transaction'
+import { CategoryPicker } from '../CategoryPicker'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
 import { ModalShell } from '../ModalShell'
@@ -84,12 +85,18 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
                 </select>
               </Field>
             )}
-            <Field label="Category">
-              <select className={inputClass} value={filters.categoryID} onChange={(e) => filters.setCategoryID(e.target.value)}>
-                <option value="">All</option>
-                <option value="null">Uncategorized</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+            <Field label="Category" plain>
+              <CategoryPicker
+                label="Category"
+                value={filters.categoryID}
+                placeholder="All"
+                categories={categories}
+                extras={[
+                  { value: '', label: 'All' },
+                  { value: 'null', label: 'Uncategorized' },
+                ]}
+                onChange={filters.setCategoryID}
+              />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="From" className="block min-w-0">
