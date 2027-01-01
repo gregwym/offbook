@@ -108,7 +108,7 @@ export function CashFlowDetail({ picker, choice, onClose, ...props }: Props & { 
           </DetailTable>
         )}
       </div>
-      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.retry} />}
+      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.reload} />}
     </DetailSheet>
   )
 }

@@ -57,7 +57,7 @@ export function InsightsPage() {
 
   const pick = (next: PeriodChoice) => setParams((now) => writeChoice(now, next), { replace: true })
   const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={pick} />
-  const view = { period: report?.period ?? chosen, report, loading, retry }
+  const view = { period: report?.period ?? chosen, report, loading, retry, reload: result.reload }
   const started = loaded != null && !isFreshSignup(loaded)
   // The days on screen. Where they do not fit on one line, each date stays whole.
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
@@ -140,7 +140,7 @@ function TodayCards({ data, reload }: { data: InsightsData; reload: () => void }
       </div>
       <div className="grid gap-3 *:min-w-0 md:gap-4 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
         <AllocationCard data={data} onOpen={() => open('allocation')} />
-        <RecurringCard data={data} retry={reload} onOpen={() => open('recurring')} />
+        <RecurringCard data={data} reload={reload} onOpen={() => open('recurring')} />
         <GoalsCard data={data} />
       </div>
       <AccountsCard data={data} />
@@ -158,8 +158,8 @@ function Details({ data, view, viewKey, choice, picker, reload }: { data: Insigh
     case 'spending': return <SpendingDetail data={data} view={view} viewKey={viewKey} choice={choice} tab={tab} onTab={onTab} picker={picker} onClose={close} />
     case 'allocation': return <AllocationDetail data={data} view={view} onClose={close} />
     case 'compare': return <CompareDetail data={data} view={view} categoryID={Number(params.get('category')) || null} onClose={close} />
-    case 'upcoming': return <UpcomingDetail data={data} onClose={close} />
-    case 'recurring': return <RecurringDetail data={data} onClose={close} />
+    case 'upcoming': return <UpcomingDetail data={data} reload={reload} onClose={close} />
+    case 'recurring': return <RecurringDetail data={data} reload={reload} onClose={close} />
   }
 }
 

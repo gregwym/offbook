@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { addDecimal } from '../../lib/decimal'
 import { currentMonth, rangeLabel, shiftMonth } from '../../lib/month'
@@ -21,7 +21,7 @@ const CADENCE = { weekly: 'Weekly', monthly: 'Monthly', annual: 'Yearly' }
 // Recurring charges the server found in past transactions (#368). Only active
 // ones count toward the monthly total; one that stopped arriving is listed
 // apart, without a cost (#653).
-export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onOpen: () => void; retry: () => void }) {
+export function RecurringCard({ data, onOpen, reload }: { data: InsightsData; onOpen: () => void; reload: () => void }) {
   const items = data.recurring
   const active = items?.filter((r) => r.status !== 'lapsed')
   return (
@@ -30,7 +30,7 @@ export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onO
       {!items || !active ? (
         <p className="empty" role="status">Loading…</p>
       ) : data.recurring_failed ? (
-        <LoadFailed what="recurring charges" retry={retry} />
+        <LoadFailed what="recurring charges" retry={reload} />
       ) : items.length === 0 ? (
         <p className="empty">No recurring charges detected yet.</p>
       ) : active.length === 0 ? (
@@ -39,7 +39,7 @@ export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onO
         <>
           <Monthly active={active} currency={data.net_worth_currency} />
           <ul className="mt-2 divide-y divide-line" aria-label="Active recurring charges">
-            {active.slice(0, 4).map((r) => <Charge key={r.merchant + r.currency} item={r} data={data} />)}
+            {active.slice(0, 4).map((r) => <Charge key={r.merchant + r.currency} item={r} data={data} reload={reload} />)}
           </ul>
           {active.length > 4 && <p className="mt-2 text-xs text-sub">{active.length - 4} more</p>}
         </>
@@ -63,8 +63,10 @@ function Monthly({ active, currency }: { active: RecurringItem[]; currency?: str
 }
 
 // BehindCharge opens the transactions of a charge. A year back holds at least
-// one of every charge that still arrives.
-function BehindCharge({ item: { merchant }, data }: { item: RecurringItem; data: InsightsData }) {
+// one of every charge that still arrives. An edit can end the charge and remove
+// this row, so the page is read again once the transactions are closed.
+function BehindCharge({ item: { merchant }, data, reload }: { item: RecurringItem; data: InsightsData; reload: () => void }) {
+  const edited = useRef(false)
   const [drill, setDrill] = useState<Drill | null>(null)
   const days = { from: `${shiftMonth(currentMonth(), -12)}-01`, to: `${shiftMonth(currentMonth(), 1)}-01` }
   const label = `${merchant} transactions`
@@ -74,13 +76,17 @@ function BehindCharge({ item: { merchant }, data }: { item: RecurringItem; data:
   return (
     <>
       <RowLink onOpen={() => setDrill({ name: merchant, amount: null, query: merchantDetailQuery(days, merchant) })} label={label} />
-      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} />}
+      {drill && <DrillDrawer data={data} drill={drill} onChanged={() => { edited.current = true }} onClose={() => {
+        setDrill(null)
+        if (edited.current) reload()
+        edited.current = false
+      }} />}
     </>
   )
 }
 
 // `expected` shows the next charge itself, not what it comes to each month.
-function Charge({ item: r, data, last, expected }: { item: RecurringItem; data: InsightsData; last?: boolean; expected?: boolean }) {
+function Charge({ item: r, data, reload, last, expected }: { item: RecurringItem; data: InsightsData; reload: () => void; last?: boolean; expected?: boolean }) {
   return (
     <li className="flex items-center gap-2 py-2.5 text-[0.8125rem]">
       <div className="min-w-0 flex-1">
@@ -92,12 +98,12 @@ function Charge({ item: r, data, last, expected }: { item: RecurringItem; data: 
         </div>
       </div>
       <div className="shrink-0 text-ink">{expected ? <AmountDisplay amount={r.last_amount} currency={r.currency} className="font-medium" /> : <><AmountDisplay amount={r.monthly_equivalent} currency={r.currency} className="font-medium" /><span className="text-xs text-sub">/mo</span></>}</div>
-      <BehindCharge item={r} data={data} />
+      <BehindCharge item={r} data={data} reload={reload} />
     </li>
   )
 }
 
-export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose: () => void }) {
+export function RecurringDetail({ data, reload, onClose }: { data: InsightsData; reload: () => void; onClose: () => void }) {
   const items = data.recurring ?? []
   const active = items.filter((r) => r.status !== 'lapsed')
   const stopped = items.filter((r) => r.status === 'lapsed')
@@ -108,7 +114,7 @@ export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose
           <>
             <Monthly active={active} currency={data.net_worth_currency} />
             <ul className="mt-2 divide-y divide-line" aria-label="All active recurring charges">
-              {active.map((r) => <Charge key={r.merchant + r.currency} item={r} data={data} last />)}
+              {active.map((r) => <Charge key={r.merchant + r.currency} item={r} data={data} reload={reload} last />)}
             </ul>
           </>
         )}
@@ -120,7 +126,7 @@ export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose
                 <li key={r.merchant + r.currency} className="flex items-center gap-2 py-1.5">
                   <span className="min-w-0 flex-1 truncate">{r.merchant}</span>
                   <span className="text-right text-sub">{CADENCE[r.cadence]} <AmountDisplay amount={r.last_amount} currency={r.currency} />, last on <DateDisplay value={r.last_date} /></span>
-                  <BehindCharge item={r} data={data} />
+                  <BehindCharge item={r} data={data} reload={reload} />
                 </li>
               ))}
             </ul>
@@ -132,7 +138,7 @@ export function RecurringDetail({ data, onClose }: { data: InsightsData; onClose
 }
 
 // UpcomingDetail lists the charges the summary counts.
-export function UpcomingDetail({ data, onClose }: { data: InsightsData; onClose: () => void }) {
+export function UpcomingDetail({ data, reload, onClose }: { data: InsightsData; reload: () => void; onClose: () => void }) {
   const today = todayISO()
   const charges = upcomingCharges(data, today)
   const { from, to } = upcoming(today)
@@ -142,7 +148,7 @@ export function UpcomingDetail({ data, onClose }: { data: InsightsData; onClose:
     <DetailSheet title="Expected charges" sub={rangeLabel(from, to)} onClose={onClose}>
       <div className="sheet-body">
         <ul className="divide-y divide-line" aria-label="Expected charges">
-          {charges.map((r) => <Charge key={r.merchant + r.currency} item={r} data={data} expected />)}
+          {charges.map((r) => <Charge key={r.merchant + r.currency} item={r} data={data} reload={reload} expected />)}
         </ul>
         {charges.length > 1 && total != null && (
           <dl className="border-t border-line pt-2 text-[0.8125rem]"><DetailLine label="Total"><AmountDisplay amount={total} currency={data.net_worth_currency} /></DetailLine></dl>
