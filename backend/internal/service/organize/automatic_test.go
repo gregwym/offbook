@@ -329,6 +329,12 @@ func TestDifferentChoicesDoNotSpread(t *testing.T) {
 		t.Errorf("%d followed", out.Followed)
 	}
 	w.is("the rest", other, "groceries", service.MethodHistory)
+	// One entry alone is undone by editing it again, so it is not listed as a run.
+	var receipts int64
+	w.ok(w.db.Model(&model.ChangeReceipt{}).Where("user_id = ?", w.user).Count(&receipts).Error)
+	if receipts != 0 {
+		t.Errorf("%d receipts", receipts)
+	}
 }
 
 // The merchant of a payment app is the app, so one person's payments say

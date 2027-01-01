@@ -793,9 +793,15 @@ func (s *TransactionService) Edit(ctx context.Context, userID, id int64, in Upda
 		if out.Followed, err = ts.Follow(ctx, userID, []int64{id}); err != nil {
 			return err
 		}
-		_, err = repository.CloseReceipt(ctx, ts.db, &receipt)
+		if _, err := repository.CloseReceipt(ctx, ts.db, &receipt); err != nil {
+			return err
+		}
+		if out.Followed == 0 {
+			// An edit of one transaction alone is undone by editing it again.
+			return ts.db.Where("id = ?", receipt.ID).Delete(&model.ChangeReceipt{}).Error
+		}
 		out.ReceiptID = receipt.ID
-		return err
+		return nil
 	})
 	if err != nil {
 		return nil, err

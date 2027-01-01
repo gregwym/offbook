@@ -34,9 +34,10 @@ test('Organize counts what has no category and follows every change', async ({ p
 })
 
 // #708: the change that empties page 2 leaves the owner on a real page of the
-// 50 that still match, not on an empty one without a Prev button.
+// 50 that still match, not on an empty one without a Prev button. Each row is a
+// merchant of its own: one with only another number would be filed along.
 test('filing the only row on page 2 shows the remaining 50', async ({ page }, testInfo) => {
-  await seed(page, `last-page-${testInfo.project.name}`, Array.from({ length: 51 }, (_, i) => `Paged Row ${String(i + 1).padStart(2, '0')}`))
+  await seed(page, `last-page-${testInfo.project.name}`, Array.from({ length: 51 }, (_, i) => `Paged Row ${String.fromCharCode(65 + Math.floor(i / 26), 65 + i % 26)}`))
   await page.goto('/transactions')
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const filters = page.getByRole('dialog', { name: 'Filters' })
@@ -46,7 +47,7 @@ test('filing the only row on page 2 shows the remaining 50', async ({ page }, te
   const pager = page.getByRole('navigation', { name: 'Pagination' })
   await pager.getByRole('button', { name: 'Next' }).click()
   await expect(pager).toContainText('Page 2 / 2')
-  const pick = page.getByRole('checkbox', { name: /^Select Paged Row \d+$/ })
+  const pick = page.getByRole('checkbox', { name: /^Select Paged Row [A-Z]+$/ })
   await page.getByRole('button', { name: 'Select', exact: true }).click()
   await expect(pick).toHaveCount(1)
   await pick.check()
