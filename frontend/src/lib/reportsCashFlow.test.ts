@@ -217,7 +217,7 @@ describe('Cash Flow group colours and side lists', () => {
       ],
     })
     const spending = cashFlowSideGroups(report, 'spending', null)
-    expect(spending.map((row) => [row.name, row.amount, row.refund])).toEqual([
+    expect(spending.map((row) => [row.name, row.amount, row.negative])).toEqual([
       ['Groceries', '100', false], ['Shopping', '-370', true],
     ])
     expect(cashFlowSideGroups(report, 'income', null).map((row) => row.name)).toEqual(['Salary'])

@@ -49,7 +49,7 @@ export type BreakdownGroupRow = {
   color: string
   count?: number
   partial: boolean
-  refund: boolean
+  negative: boolean
   share: string | null
   selection: BreakdownSelection
   // List hierarchy: a parent heading can expand, children sit one level in.
@@ -111,7 +111,7 @@ function groupRow(group: ReportGroup, summary: ReportSummary, side: BreakdownSid
     color: reportGroupColor(group, summary.group_by, options),
     count: group.count,
     partial: !groupComplete,
-    refund: side === 'spending' && value < 0,
+    negative: value < 0,
     share: null,
     selection: {
       key: selectionKey,
@@ -229,7 +229,7 @@ function buildComponent(
     color,
     count: row.count,
     partial: !complete,
-    refund: side === 'spending' && value < 0,
+    negative: value < 0,
     share: null,
     selection,
     depth: 1,
@@ -245,7 +245,7 @@ function buildCategoryModels(
   catalog: CategoryCatalog,
   activeKeys: ReadonlySet<string>,
 ): BreakdownCategoryModel[] {
-  const groups = groupReportCategories(summary, catalog)
+  const groups = groupReportCategories(summary, catalog, side)
   return groups.map((group) => {
     const merged = isMerged(group)
     const amount = side === 'income' ? group.income : group.spending
@@ -285,7 +285,7 @@ function buildCategoryModels(
       color,
       count: merged ? undefined : group.direct?.count,
       partial: !complete,
-      refund: side === 'spending' && value < 0,
+      negative: value < 0,
       share: null,
       selection,
       depth: 0,
@@ -649,7 +649,7 @@ export function breakdownTrend(
   const activeKeys = new Set(groupTotals.keys())
   const models = buildCategoryModels(summary, side, options, catalog, activeKeys)
   const fromSummary = new Map<string, ReportCategoryRow>()
-  for (const group of groupReportCategories(summary, catalog)) {
+  for (const group of groupReportCategories(summary, catalog, side)) {
     if (group.direct) fromSummary.set(group.direct.key, group.direct)
     for (const child of group.children) fromSummary.set(child.key, child)
   }
@@ -688,7 +688,7 @@ export function breakdownTrend(
         magnitude: absDecimal(side === 'income' ? row.income : row.spending),
         value: num(side === 'income' ? row.income : row.spending),
         color: categoryRowColor(row, options, catalog), partial: false,
-        refund: false, share: null, selection, depth: 0,
+        negative: false, share: null, selection, depth: 0,
       },
     })
   }

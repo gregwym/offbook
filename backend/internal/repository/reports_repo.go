@@ -180,11 +180,11 @@ func (r *DashboardRepository) ReportDays(ctx context.Context, book Book, from, t
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
 		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
 		Select(`t.transaction_date AS day, ` + selectExpr + `,
-			COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS income,
-			COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.amount < 0 OR t.is_refund), 0) AS spending,
-			COALESCE(BOOL_AND(CASE WHEN t.amount > 0 AND NOT t.is_refund
+			COALESCE(SUM(t.reported_amount) FILTER (WHERE t.is_income), 0) AS income,
+			COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.is_spending), 0) AS spending,
+			COALESCE(BOOL_AND(CASE WHEN t.is_income
 				THEN (t.reported_amount IS NOT NULL OR t.amount = 0) ELSE TRUE END), TRUE) AS income_complete,
-			COALESCE(BOOL_AND(CASE WHEN t.amount < 0 OR t.is_refund
+			COALESCE(BOOL_AND(CASE WHEN t.is_spending
 				THEN (t.reported_amount IS NOT NULL OR t.amount = 0) ELSE TRUE END), TRUE) AS spending_complete,
 			COUNT(DISTINCT t.id) FILTER (WHERE t.reported_amount IS NOT NULL OR t.amount = 0) AS count`).
 		Group("t.transaction_date, " + groupExpr).
@@ -236,8 +236,8 @@ func (r *DashboardRepository) ReportMissing(ctx context.Context, book Book, from
 		Joins("JOIN transactions tx ON tx.id = t.id").
 		Joins("JOIN assets own ON own.id = tx.asset_id").
 		Select(`own.symbol AS currency,
-			COALESCE(SUM(t.amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS income,
-			COALESCE(SUM(-t.amount) FILTER (WHERE t.amount < 0 OR t.is_refund), 0) AS spending,
+			COALESCE(SUM(t.amount) FILTER (WHERE t.is_income), 0) AS income,
+			COALESCE(SUM(-t.amount) FILTER (WHERE t.is_spending), 0) AS spending,
 			COUNT(DISTINCT t.id) AS count`).
 		Group("own.symbol").Order("own.symbol").Scan(&rows).Error
 	return rows, err
@@ -282,7 +282,8 @@ func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book, with
 // reportTxnQuery builds the one predicate summary groups and detail pages
 // share for a direction, filter, group selection and priced lines. It returns
 // the query over the detail's per-line rows and the SQL amount expression of
-// the direction: Income keeps money in positive, Spending keeps money out
+// the direction: Income keeps money in positive
+// (a correction negative), Spending keeps money out
 // positive (a refund negative) and Net keeps the ledger sign.
 func (r *DashboardRepository) reportTxnQuery(db *gorm.DB, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (*gorm.DB, string, error) {
 	lines := reportRange(reportLines(db, book), from, to, filter)
@@ -304,10 +305,10 @@ func (r *DashboardRepository) reportTxnQuery(db *gorm.DB, book Book, from, to ti
 	var amountExpr string
 	switch direction {
 	case ReportIncome:
-		q = q.Where("(t.amount > 0 AND NOT t.is_refund)")
+		q = q.Where("t.is_income AND t.amount <> 0")
 		amountExpr = "t.reported_amount"
 	case ReportSpending:
-		q = q.Where("(t.amount < 0 OR t.is_refund)")
+		q = q.Where("t.is_spending")
 		amountExpr = "-t.reported_amount"
 	case ReportNet:
 		q = q.Where("t.amount <> 0")

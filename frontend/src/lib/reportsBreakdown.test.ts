@@ -36,8 +36,8 @@ describe('Spending and Income groups', () => {
     })
     const spending = breakdownGroups(report, 'spending', fx.reportOptions)
     expect(spending.rows.map((row) => row.name)).toEqual(['Groceries', 'Shopping'])
-    expect(spending.rows[0]).toMatchObject({ amount: '4774', share: '100%', refund: false, color: '#6c9cf3' })
-    expect(spending.rows[1]).toMatchObject({ amount: '-370', share: null, refund: true, color: '#df79a1' })
+    expect(spending.rows[0]).toMatchObject({ amount: '4774', share: '100%', negative: false, color: '#6c9cf3' })
+    expect(spending.rows[1]).toMatchObject({ amount: '-370', share: null, negative: true, color: '#df79a1' })
     expect(spending.rows[1].selection).toMatchObject({
       name: 'Shopping', amount: '-370', kind: 'group', count: 2, direction: 'spending', groupKey: 'category:3',
     })
@@ -111,7 +111,7 @@ describe('Spending and Income groups', () => {
     })
     const groups = breakdownGroups(report, 'spending', fx.reportOptions)
     expect(groups.rows).toHaveLength(1)
-    expect(groups.rows[0]).toMatchObject({ name: 'Shopping', amount: '-370', share: null, refund: true })
+    expect(groups.rows[0]).toMatchObject({ name: 'Shopping', amount: '-370', share: null, negative: true })
     expect(groups.totalValue).toBe(-370)
     expect(areaFallback(report, 'spending', 'donut')).toBe('nonpositive')
     expect(areaFallback(report, 'spending', 'treemap')).toBe('nonpositive')

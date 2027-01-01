@@ -60,13 +60,14 @@ export type CashFlowGroupRow = {
   groupKey: string
   identity?: string
   name: string
-  // Signed in its own direction: spending is negative for a net refund.
+  // Signed in its own direction: spending is negative for a net refund and income
+  // for a net correction.
   amount: string
   magnitude: string
   value: number
   color: string
   partial: boolean
-  refund: boolean
+  negative: boolean
   selection: CashFlowSelection
   depth?: 0 | 1
   expandable?: boolean
@@ -144,7 +145,7 @@ function sideRowFromGroup(
     value,
     color,
     partial: !complete,
-    refund: side === 'spending' && value < 0,
+    negative: value < 0,
     selection,
     depth: 0,
     expandable: merged,
@@ -187,7 +188,7 @@ function sideComponents(
       value,
       color: member.color,
       partial: !complete,
-      refund: side === 'spending' && value < 0,
+      negative: value < 0,
       selection,
       depth: 1,
       parentKey: parent.key,
@@ -211,7 +212,7 @@ export function cashFlowSideGroups(
 ): CashFlowGroupRow[] {
   if (summary.group_by !== 'category') return flatCashFlowSideGroups(summary, side, options)
   const activeKeys = activePartKeys(summary, side)
-  const groups = groupReportCategories(summary, catalog)
+  const groups = groupReportCategories(summary, catalog, side)
   type Model = { group: ReportCategoryGroup; merged: boolean; target: SpendTarget; color: string; value: number; active: boolean; rows: CashFlowGroupRow[] }
   const models: Model[] = groups.map((group) => {
     const merged = group.children.length > 0
@@ -253,7 +254,7 @@ function flatCashFlowSideGroups(summary: ReportSummary, side: ReportSide, option
       value: num(amount),
       color: reportGroupColor(group, summary.group_by, options),
       partial,
-      refund: side === 'spending' && num(amount) < 0,
+      negative: num(amount) < 0,
       selection: {
         key, name: group.name, amount, kind: 'group', partial,
         direction: side, groupKey: group.key,
@@ -300,7 +301,8 @@ export const reportPartial = (report: ReportSummary): boolean =>
   !report.complete || (report.missing?.length ?? 0) > 0
 
 // cashFlowSankey turns the summary groups into the two sides of the flow:
-// income and refunds on the left, spending on the right, plus Net left when
+// income and refunds on the left, spending and income categories that lost more
+// than they brought in on the right, plus Net left when
 // there is a surplus or Shortfall when spending was higher. A shortfall is
 // never added to income. Both sides always carry the same total.
 export function cashFlowSankey(
@@ -309,14 +311,15 @@ export function cashFlowSankey(
   catalog: CategoryCatalog = EMPTY_CATALOG,
   expanded: ReadonlySet<string> = EMPTY_EXPANDED,
 ): CashFlowSankey {
-  const income = cashFlowSideGroups(summary, 'income', options, catalog, expanded).filter((row) => !row.heading && row.value > 0)
+  const income = cashFlowSideGroups(summary, 'income', options, catalog, expanded).filter((row) => !row.heading)
+  const losses = income.filter((row) => row.value < 0)
   const spending = cashFlowSideGroups(summary, 'spending', options, catalog, expanded).filter((row) => !row.heading)
   const refunds = spending.filter((row) => row.value < 0)
   const purchases = spending.filter((row) => row.value > 0)
   const partial = reportPartial(summary)
 
   const left: SankeyNode[] = [
-    ...income.map((row) => ({
+    ...income.filter((row) => row.value > 0).map((row) => ({
       key: row.key,
       name: row.name,
       amount: row.amount,
@@ -346,15 +349,26 @@ export function cashFlowSankey(
       }
     }),
   ]
-  const right: SankeyNode[] = purchases.map((row) => ({
-    key: row.key,
-    name: row.name,
-    amount: row.amount,
-    value: row.value,
-    color: row.color,
-    selection: row.selection,
-    ...sankeyCategoryMeta(row),
-  }))
+  const right: SankeyNode[] = [
+    ...purchases.map((row) => ({
+      key: row.key,
+      name: row.name,
+      amount: row.amount,
+      value: row.value,
+      color: row.color,
+      selection: row.selection,
+      ...sankeyCategoryMeta(row),
+    })),
+    ...losses.map((row) => ({
+      key: row.key,
+      name: `${row.name} (negative)`,
+      amount: row.magnitude,
+      value: -row.value,
+      color: row.color,
+      selection: row.selection,
+      ...sankeyCategoryMeta(row),
+    })),
+  ]
 
   const net = num(summary.net)
   if (net > 0) {

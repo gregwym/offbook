@@ -55,7 +55,7 @@ export function BreakdownRankList({ rows, side, currency, selectedKey, onSelect,
                 <span className="hidden h-2 w-[19%] shrink-0 overflow-hidden rounded-full bg-muted sm:block sm:w-[23%]" aria-hidden="true">
                   <span
                     className="block h-full rounded-full"
-                    style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.min(1, Math.abs(row.value) / max)}%` }}
+                    style={{ background: row.negative ? 'var(--color-loss)' : row.color, width: `${100 * Math.min(1, Math.abs(row.value) / max)}%` }}
                   />
                 </span>
                 <span className="hidden w-10 shrink-0 text-right text-xs text-sub sm:block">{row.share ?? ''}</span>

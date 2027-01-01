@@ -537,8 +537,8 @@ func TestReportsSummary_FiltersUnionWithinAndIntersectAcross(t *testing.T) {
 }
 
 // TestReportsSummary_RefundsSignsAndExclusions covers the rules of the
-// shared spend_lines view: refunds net against spending, a negative salary is
-// spending, uncounted categories and non-flow rows are left out, card and
+// shared spend_lines view: refunds net against spending, a negative salary
+// lowers income, uncounted categories and non-flow rows are left out, card and
 // loan unfiled credits do not count as income, and hiding is reversible.
 func TestReportsSummary_RefundsSignsAndExclusions(t *testing.T) {
 	dash, userID, checkingID, g := newDashboardSvc(t)
@@ -597,11 +597,27 @@ func TestReportsSummary_RefundsSignsAndExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAmount(t, "income", sum.Income, "3700")
-	wantAmount(t, "spending", sum.Spending, "4604")
+	wantAmount(t, "income", sum.Income, "3500")
+	wantAmount(t, "spending", sum.Spending, "4404")
 	wantAmount(t, "net", sum.Net, "-904")
 	if !sum.Complete || sum.Count != 7 {
 		t.Errorf("complete = %v count = %d, want true and 7", sum.Complete, sum.Count)
+	}
+	// Insights reads the same lines by the same rule.
+	flow, err := dash.CashFlow(ctx, book, service.Span{From: from, To: to, Every: service.EveryMonth})
+	if err != nil || len(flow) != 1 {
+		t.Fatalf("cash flow = %+v, %v; want one month", flow, err)
+	}
+	wantAmount(t, "Insights income", flow[0].Inflow, sum.Income)
+	wantAmount(t, "Insights spending", flow[0].Outflow, sum.Spending)
+	spent, err := dash.SpendByCategory(ctx, book, from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range spent {
+		if item.CategoryID != nil && *item.CategoryID == salary.ID {
+			t.Errorf("Insights lists Salary as spending: %+v", item)
+		}
 	}
 	groups := reportGroups(sum)
 	if len(groups) != 4 {
@@ -614,8 +630,8 @@ func TestReportsSummary_RefundsSignsAndExclusions(t *testing.T) {
 		t.Errorf("Shopping count = %d, want 3", shoppingGroup.Count)
 	}
 	salaryGroup := groups[fmt.Sprintf("category:%d", salary.ID)]
-	wantAmount(t, "Salary income", salaryGroup.Income, "3400")
-	wantAmount(t, "Salary negative row counts as spending", salaryGroup.Spending, "200")
+	wantAmount(t, "Salary income", salaryGroup.Income, "3200")
+	wantAmount(t, "Salary correction is no spending", salaryGroup.Spending, "0")
 	if salaryGroup.Count != 2 {
 		t.Errorf("Salary count = %d, want 2", salaryGroup.Count)
 	}
@@ -644,7 +660,7 @@ func TestReportsSummary_RefundsSignsAndExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAmount(t, "unhidden spending", shown.Spending, "5603")
+	wantAmount(t, "unhidden spending", shown.Spending, "5403")
 	wantAmount(t, "unhidden Shopping", reportGroups(shown)[fmt.Sprintf("category:%d", shopping.ID)].Spending, "629")
 	if shown.Count != 8 {
 		t.Errorf("unhidden count = %d, want 8", shown.Count)
@@ -656,7 +672,7 @@ func TestReportsSummary_RefundsSignsAndExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAmount(t, "re-hidden spending", restored.Spending, "4604")
+	wantAmount(t, "re-hidden spending", restored.Spending, "4404")
 }
 
 // TestReportsSummary_MissingExchangeRate checks that a line without the rate

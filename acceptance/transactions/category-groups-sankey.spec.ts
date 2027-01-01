@@ -7,7 +7,7 @@ import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 // select and expand it, then collapse it from the selection bar. Synthetic
 // categories and amounts only. Desktop and 390px mobile.
 test.describe('Sankey category groups in cash flow', () => {
-  test('expands income and spending from the chart, collapses from the selection bar and keeps details exact', async ({ page }, testInfo) => {
+  test('lists income without its one parent, expands spending from the chart, collapses from the selection bar and keeps details exact', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const mobile = testInfo.project.name === 'mobile-chromium'
     if (mobile) await page.setViewportSize({ width: 390, height: 852 })
@@ -60,15 +60,16 @@ test.describe('Sankey category groups in cash flow', () => {
     const report = page.getByRole('region', { name: 'Cash flow report' })
     const totals = page.getByLabel('Report totals', { exact: true })
     const details = page.getByLabel('Selection details', { exact: true })
-    const incomeParentNode = report.getByRole('button', { name: `${incomeParent} $4,500.00, income`, exact: true })
+    const salaryNode = report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true })
     const spendingParentNode = report.getByRole('button', { name: `${spendingParent} $620.00, spending`, exact: true })
     await expect(report).toBeVisible()
     await expect(totals).toContainText('$4,500.00')
     await expect(totals).toContainText('$1,000.00')
     await expect(totals).toContainText('+$3,500.00')
-    await expect(incomeParentNode).toBeVisible()
+    await expect(salaryNode).toBeVisible()
+    await expect(report.getByRole('button', { name: `${freelance} $1,200.00, income`, exact: true })).toBeVisible()
+    await expect(report.getByRole('button', { name: `${incomeParent} $300.00, income`, exact: true })).toBeVisible()
     await expect(spendingParentNode).toBeVisible()
-    await expect(report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true })).toHaveCount(0)
     await expect(report.getByRole('button', { name: `${groceries} $380.00, spending`, exact: true })).toHaveCount(0)
     await expect(report.getByRole('button', { name: `${extras} $250.00, spending`, exact: true })).toBeVisible()
     await expect(report.getByRole('button', { name: `${bills} $130.00, spending`, exact: true })).toBeVisible()
@@ -77,21 +78,13 @@ test.describe('Sankey category groups in cash flow', () => {
       body: await page.screenshot(), contentType: 'image/png',
     })
 
-    // Keyboard Enter on the income parent selects it, opens the group and
+    // Keyboard Enter on the spending parent selects it, opens the group and
     // keeps focus usable on the selection bar's Collapse action.
-    await incomeParentNode.focus()
+    await spendingParentNode.focus()
     await page.keyboard.press('Enter')
-    await expect(details).toContainText(`${incomeParent} · $4,500.00`)
     const collapse = details.getByRole('button', { name: 'Collapse', exact: true })
     await expect(collapse).toBeFocused()
-    await expect(incomeParentNode).toHaveCount(0)
-    await expect(report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true })).toBeVisible()
-    await expect(report.getByRole('button', { name: `${freelance} $1,200.00, income`, exact: true })).toBeVisible()
-    await expect(report.getByRole('button', { name: `Directly in ${incomeParent} $300.00, income`, exact: true })).toBeVisible()
-    await expect(totals).toContainText('$4,500.00')
-
-    // Opening the spending parent from the chart leaves the income group open.
-    await spendingParentNode.click()
+    await expect(spendingParentNode).toHaveCount(0)
     await expect(details).toContainText(`${spendingParent} · $620.00`)
     await expect(report.getByRole('button', { name: `${groceries} $380.00, spending`, exact: true })).toBeVisible()
     await expect(report.getByRole('button', { name: `${restaurants} $210.00, spending`, exact: true })).toBeVisible()
@@ -103,7 +96,7 @@ test.describe('Sankey category groups in cash flow', () => {
     const spendingList = page.getByRole('region', { name: 'Spending by category' })
     const incomeList = page.getByRole('region', { name: 'Income by category' })
     await expect(spendingList.getByRole('button', { name: `Collapse ${spendingParent}` })).toHaveAttribute('aria-expanded', 'true')
-    await expect(incomeList.getByRole('button', { name: `Collapse ${incomeParent}` })).toHaveAttribute('aria-expanded', 'true')
+    await expect(incomeList.getByRole('button', { name: /^(Expand|Collapse)/ })).toHaveCount(0)
     await expectNoOverflow(page)
     if (mobile) await page.evaluate(() => window.scrollBy(0, 60))
     await testInfo.attach(`${testInfo.project.name}-sankey-expanded`, {
@@ -135,7 +128,7 @@ test.describe('Sankey category groups in cash flow', () => {
     }
 
     // Collapsing the spending selection keeps its parent selected and returns
-    // focus to the parent block in the chart; income stays open.
+    // focus to the parent block in the chart.
     await collapse.click()
     const spendingAgain = report.getByRole('button', { name: `${spendingParent} $620.00, spending`, exact: true })
     await expect(spendingAgain).toBeVisible()
@@ -146,8 +139,8 @@ test.describe('Sankey category groups in cash flow', () => {
     await expect(report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true })).toBeVisible()
     await expect(spendingList.getByRole('button', { name: `Expand ${spendingParent}` })).toHaveAttribute('aria-expanded', 'false')
 
-    // Drill into an income child from the chart, return from Transactions and
-    // collapse to the same-direction parent.
+    // Drill into an income child from the chart, and return from
+    // Transactions. It has no group to collapse to.
     await report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true }).click()
     await expect(details).toContainText(`${salary} · $3,000.00`)
     await details.getByRole('button', { name: 'Transactions', exact: true }).click()
@@ -156,25 +149,20 @@ test.describe('Sankey category groups in cash flow', () => {
     await expect(detail.getByRole('button', { name: new RegExp(`Monthly Salary ${token}`) })).toBeVisible()
     await detail.getByRole('button', { name: 'Back to report' }).click()
     await expect(details).toContainText(`${salary} · $3,000.00`)
-    await details.getByRole('button', { name: 'Collapse', exact: true }).click()
-    const incomeAgain = report.getByRole('button', { name: `${incomeParent} $4,500.00, income`, exact: true })
-    await expect(incomeAgain).toBeVisible()
-    await expect(incomeAgain).toBeFocused()
-    await expect(details).toContainText(`${incomeParent} · $4,500.00`)
-    await expect(report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true })).toHaveCount(0)
+    await expect(details.getByRole('button', { name: 'Collapse', exact: true })).toHaveCount(0)
 
     // Clearing selection only clears it; the open group stays open until the
     // selection bar collapses it.
-    await incomeAgain.click()
-    await expect(details).toContainText(`${incomeParent} · $4,500.00`)
+    await spendingAgain.click()
+    await expect(details).toContainText(`${spendingParent} · $620.00`)
     await details.getByRole('button', { name: 'Clear selection', exact: true }).click()
-    await expect(details).not.toContainText(incomeParent)
+    await expect(details).not.toContainText(spendingParent)
     await expect(details.getByRole('button', { name: 'Collapse', exact: true })).toHaveCount(0)
-    await expect(report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true })).toBeVisible()
-    await report.getByRole('button', { name: `${salary} $3,000.00, income`, exact: true }).click()
+    await expect(report.getByRole('button', { name: `${groceries} $380.00, spending`, exact: true })).toBeVisible()
+    await report.getByRole('button', { name: `${groceries} $380.00, spending`, exact: true }).click()
     await details.getByRole('button', { name: 'Collapse', exact: true }).click()
-    await expect(incomeAgain).toBeFocused()
-    await expect(incomeAgain).toHaveAttribute('aria-pressed', 'true')
+    await expect(spendingAgain).toBeFocused()
+    await expect(spendingAgain).toHaveAttribute('aria-pressed', 'true')
     await expect(totals).toContainText('$4,500.00')
     await expect(totals).toContainText('$1,000.00')
     await testInfo.attach(`${testInfo.project.name}-sankey-after`, {
