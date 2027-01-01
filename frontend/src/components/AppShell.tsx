@@ -20,7 +20,8 @@ import { useScopeStore } from '../store/scopeStore'
 import { keepScroll } from '../lib/keptScroll'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { bookForPath, isSettingsPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
-import { orderNavItems, PHONE_BAR_COUNT, useNavOrder, type NavItem } from '../lib/navigation'
+import { orderNavItems, PHONE_BAR_COUNT, type NavItem } from '../lib/navigation'
+import { useAccountViews, useNavOrder } from '../store/accountViewsStore'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
 export function AppShell() {
@@ -41,6 +42,7 @@ export function AppShell() {
   const effective: Scope = householdAllowed ? routeScope : SCOPE_PERSONAL
   const householdUnavailable = !inSettings && routeScope !== effective
   const navOrder = useNavOrder(user?.id, effective)
+  const accountViews = useAccountViews(user?.id, { refreshOnMount: 'all' })
 
   // Another page starts at the top. The way back leads to where it was left.
   const last = useRef<string>(null)
@@ -119,6 +121,35 @@ export function AppShell() {
 
   if (householdUnavailable) {
     return <Navigate to={personalPathForHouseholdPath(pathname)} replace />
+  }
+
+  // Wait for the account's tab order before showing any navigation, so the
+  // default order never flashes before the person's own order arrives.
+  if (!accountViews.ready) {
+    if (accountViews.status === 'error') {
+      return (
+        <div className="flex h-dvh w-screen items-center justify-center px-4">
+          <div role="alert" className="card max-w-sm p-6 text-center">
+            <p className="text-sm font-medium text-ink">Couldn't load your saved settings</p>
+            <p className="mt-1 text-xs text-sub">
+              We couldn't load your tab order or saved reports. Try again.
+            </p>
+            <button
+              type="button"
+              onClick={accountViews.retry}
+              className="btn btn-primary mt-4"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )
+    }
+    return (
+      <div className="flex h-dvh w-screen items-center justify-center text-soft">
+        Loading…
+      </div>
+    )
   }
 
   const pageReady = active === effective

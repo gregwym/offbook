@@ -106,6 +106,7 @@ var restReads = map[string]read{
 	"GET /me":                                  {fixed: []string{"/me"}},
 	"GET /me/scope":                            {fixed: []string{"/me/scope"}},
 	"GET /me/settings":                         {fixed: []string{"/me/settings"}},
+	"GET /me/saved-reports":                    {fixed: []string{"/me/saved-reports"}},
 	"GET /server/settings":                     {fixed: []string{"/server/settings"}},
 	"GET /ai/settings":                         {fixed: []string{"/ai/settings"}},
 	"GET /setup/status":                        {fixed: []string{"/setup/status"}},

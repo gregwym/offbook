@@ -12,6 +12,7 @@ import {
 import type { AuthUser, SetupStatus, SignupMode } from '../types/auth'
 import { errMsg } from '../lib/errors'
 import { useCategoriesStore } from './categoriesStore'
+import { useAccountViewsStore } from './accountViewsStore'
 
 // AuthState is the canonical "who am I, can I sign in here" client store.
 // AppShell consults it before rendering protected routes; the auth pages
@@ -124,6 +125,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
     // The next account must not see the previous session's cached categories.
     useCategoriesStore.getState().reset()
+    useAccountViewsStore.getState().reset()
     set({ user: null })
   },
 

@@ -2,6 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, configure, getConfig } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server } from './server'
+import { resetAccountBackend } from './accountBackend'
 
 // findBy* and waitFor resolve as soon as the DOM matches, which can be before
 // React runs the effects of that render. A store-backed component is not
@@ -24,5 +25,6 @@ afterEach(() => {
   server.resetHandlers()
   cleanup()
   window.localStorage.clear()
+  resetAccountBackend()
 })
 afterAll(() => server.close())
