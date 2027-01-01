@@ -109,7 +109,7 @@ func (s *session) reverse(receiptID int64) error {
 			return err
 		}
 	}
-	return service.SettleSplits(s.ctx, s.tx, s.userID)
+	return nil
 }
 
 // splitsAsLeft checks that the splits the receipt replaced or removed were not

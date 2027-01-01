@@ -60,10 +60,24 @@ type TradeService struct {
 	db       *gorm.DB
 	accounts repository.AccountRepository
 	assets   repository.AssetRepository
+	batched  bool
 }
 
 func NewTradeService(db *gorm.DB, accounts repository.AccountRepository, assets repository.AssetRepository) *TradeService {
 	return &TradeService{db: db, accounts: accounts, assets: assets}
+}
+
+// InBatch leaves SettleSplits to the caller, as in TransactionService.
+func (s *TradeService) InBatch() *TradeService {
+	s.batched = true
+	return s
+}
+
+func (s *TradeService) settle(ctx context.Context, tx *gorm.DB, userID int64) error {
+	if s.batched {
+		return nil
+	}
+	return SettleSplits(ctx, tx, userID)
 }
 
 // Record validates the input, writes the paired transaction rows in one
@@ -167,7 +181,7 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		}
 
 		// The trade can be what a split was waiting for.
-		if err := SettleSplits(ctx, tx, userID); err != nil {
+		if err := s.settle(ctx, tx, userID); err != nil {
 			return err
 		}
 		secPos, err := RefreshTraded(ctx, tx, userID, accountID, in.AssetID)
@@ -209,7 +223,7 @@ func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 		if err := deleteTrade(ctx, tx, leg); err != nil {
 			return err
 		}
-		return SettleSplits(ctx, tx, userID)
+		return s.settle(ctx, tx, userID)
 	})
 }
 

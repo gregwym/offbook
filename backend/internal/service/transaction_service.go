@@ -122,6 +122,7 @@ type TransactionService struct {
 	omitImportVersion bool
 	// summaryOnly skips preview parts the waiting-files summary does not read.
 	summaryOnly bool
+	batched     bool // see InBatch
 }
 
 func NewTransactionService(
@@ -319,6 +320,13 @@ func (s *TransactionService) renote(ctx context.Context, opening *model.Transact
 	return renoteBalance(ctx, s.db, opening.UserID, opening.AccountID, opening.AssetID)
 }
 
+// InBatch is for a caller that makes several changes in one transaction. The
+// caller runs SettleSplits once after the last one, on the ledger they all made.
+func (s *TransactionService) InBatch() *TransactionService {
+	s.batched = true
+	return s
+}
+
 // changeLedger is inTx for a write that changes what a person holds. Syncs take
 // the same lock first, and what the write says about a split counts at once.
 func (s *TransactionService) changeLedger(ctx context.Context, userID int64, fn func(ts *TransactionService) error) error {
@@ -329,7 +337,7 @@ func (s *TransactionService) changeLedger(ctx context.Context, userID int64, fn 
 		if err := repository.LockLedger(ctx, ts.db, userID); err != nil {
 			return err
 		}
-		if err := fn(ts); err != nil {
+		if err := fn(ts); err != nil || ts.batched {
 			return err
 		}
 		return SettleSplits(ctx, ts.db, userID)
