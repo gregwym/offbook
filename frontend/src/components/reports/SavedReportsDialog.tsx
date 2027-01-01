@@ -2,34 +2,33 @@ import { useRef, useState } from 'react'
 import { ChevronRight, X } from 'lucide-react'
 import { LoadFailed } from '../LoadFailed'
 import { ModalShell } from '../ModalShell'
+import { errMsg } from '../../lib/errors'
 import type { PeriodChoice } from '../../lib/period'
 import type { ReportViewState } from '../../lib/reports'
 import {
   defaultSavedViewName,
-  readSavedReports,
   reportQueryFromState,
   reportStateFromQuery,
   savedViewPermitted,
   savedViewSummary,
-  writeSavedReports,
-  type SavedReport,
 } from '../../lib/reportSavedViews'
+import { useAccountViews, useAccountViewsStore } from '../../store/accountViewsStore'
 import type { ReportOptions } from '../../types/reports'
 import { SCOPE_HOUSEHOLD, type Scope } from '../../types/scope'
 
 type Ask =
   | { kind: 'update'; name: string }
-  | { kind: 'rename'; index: number; value: string; error: string }
-  | { kind: 'remove'; index: number }
+  | { kind: 'rename'; id: number; value: string; error: string }
+  | { kind: 'remove'; id: number }
   | { kind: 'unavailable' }
 
-const SAVED_NOTE = 'Saved in this browser.'
-const SESSION_NOTE = 'Saved for this session only.'
-const INITIAL_NOTE = 'Settings only · Saved in this browser.'
+const SAVED_NOTE = 'Saved to your account.'
+const INITIAL_NOTE = 'Settings only · Saved to your account.'
 
-// SavedReportsDialog lists this browser's saved views for one user and book.
+// SavedReportsDialog lists the account's saved views for one user and book.
 // It saves, opens, renames, updates and removes settings only; every amount
-// is recomputed by the page after a view is opened.
+// is recomputed by the page after a view is opened. Each change touches one
+// row on the server, so two devices adding views both keep theirs.
 export function SavedReportsDialog({ userId, scope, options, optionsFailed = false, onRetryOptions, choice, view, onApply, onClose }: {
   userId: number
   scope: Scope
@@ -43,25 +42,49 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
   onApply: (choice: PeriodChoice, view: ReportViewState) => void
   onClose: () => void
 }) {
-  const [saved, setSaved] = useState<SavedReport[]>(() => readSavedReports(userId, scope))
+  const views = useAccountViews(userId)
+  const allSaved = useAccountViewsStore((s) => s.savedReports)
+  const saved = allSaved.filter((item) => item.scope === scope)
   const [note, setNote] = useState(INITIAL_NOTE)
   const [name, setName] = useState(() => defaultSavedViewName(choice, view))
   const [ask, setAsk] = useState<Ask | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const nameRef = useRef<HTMLInputElement>(null)
   const bookName = scope === SCOPE_HOUSEHOLD ? 'Household' : 'Personal'
+  const ready = views.ready && views.reportsStatus === 'ready'
+  const failed = views.status === 'error' || (views.ready && views.reportsStatus === 'error')
 
-  const store = (viewName: string, confirmed = false) => {
-    const latest = readSavedReports(userId, scope)
-    if (!confirmed && latest.some((item) => item.name === viewName)) {
-      setSaved(latest)
+  const mutate = async (action: () => Promise<void>): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true)
+    setError(null)
+    try {
+      await action()
+      return true
+    } catch (e) {
+      setError(errMsg(e))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const store = async (viewName: string, confirmed = false) => {
+    const existing = saved.find((item) => item.name === viewName)
+    if (!confirmed && existing) {
+      setError(null)
       setAsk({ kind: 'update', name: viewName })
       return
     }
-    const report: SavedReport = { name: viewName, query: reportQueryFromState(choice, view) }
-    const next = [report, ...latest.filter((item) => item.name !== viewName)]
-    const ok = writeSavedReports(userId, scope, next)
-    setSaved(next)
-    setNote(ok ? SAVED_NOTE : SESSION_NOTE)
+    const query = reportQueryFromState(choice, view)
+    const ok = await mutate(async () => {
+      const state = useAccountViewsStore.getState()
+      if (existing) await state.updateReport(userId, existing.id, { query })
+      else await state.createReport(userId, { scope, name: viewName, query })
+    })
+    if (!ok) return
+    setNote(SAVED_NOTE)
     setName(defaultSavedViewName(choice, view))
     setAsk(null)
   }
@@ -72,42 +95,45 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
       nameRef.current?.focus()
       return
     }
-    store(trimmed)
+    void store(trimmed)
   }
 
-  const confirmRename = () => {
+  const confirmRename = async () => {
     if (!ask || ask.kind !== 'rename') return
-    const target = saved[ask.index]
+    const target = saved.find((item) => item.id === ask.id)
     const trimmed = ask.value.trim()
-    const latest = readSavedReports(userId, scope)
-    if (
-      !target
-      || !trimmed
-      || latest.some((item) => item.name === trimmed && item.name !== target.name)
-    ) {
+    if (!target || !trimmed || saved.some((item) => item.id !== target.id && item.name === trimmed)) {
       setAsk({ ...ask, error: 'Choose a unique name.' })
       return
     }
-    const next = latest.map((item) => item.name === target.name ? { ...item, name: trimmed } : item)
-    const ok = writeSavedReports(userId, scope, next)
-    setSaved(next)
-    setNote(ok ? SAVED_NOTE : SESSION_NOTE)
+    const ok = await mutate(async () => {
+      await useAccountViewsStore.getState().updateReport(userId, target.id, { name: trimmed })
+    })
+    if (!ok) {
+      setAsk({ ...ask, value: trimmed, error: '' })
+      return
+    }
+    setNote(SAVED_NOTE)
     setAsk(null)
   }
 
-  const confirmRemove = () => {
+  const confirmRemove = async () => {
     if (!ask || ask.kind !== 'remove') return
-    const target = saved[ask.index]
-    if (!target) return
-    const next = readSavedReports(userId, scope).filter((item) => item.name !== target.name)
-    const ok = writeSavedReports(userId, scope, next)
-    setSaved(next)
-    setNote(ok ? SAVED_NOTE : SESSION_NOTE)
+    const target = saved.find((item) => item.id === ask.id)
+    if (!target) {
+      setAsk(null)
+      return
+    }
+    const ok = await mutate(async () => {
+      await useAccountViewsStore.getState().deleteReport(userId, target.id)
+    })
+    if (!ok) return
+    setNote(SAVED_NOTE)
     setAsk(null)
   }
 
-  const load = (index: number) => {
-    const report = saved[index]
+  const load = (id: number) => {
+    const report = saved.find((item) => item.id === id)
     if (!report) return
     const state = reportStateFromQuery(report.query)
     if (!options || !savedViewPermitted(state, options)) {
@@ -123,10 +149,11 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
         <div className="sheet-body space-y-2">
           <p className="font-semibold text-ink">{ask.name}</p>
           <p>Replace its settings with the current view?</p>
+          {error && <p role="alert" className="note note-error">{error}</p>}
         </div>
         <div className="sheet-foot">
-          <button type="button" className="btn" onClick={() => setAsk(null)}>Cancel</button>
-          <button type="button" className="btn btn-primary" onClick={() => store(ask.name, true)}>Update</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setAsk(null)}>Cancel</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void store(ask.name, true)}>Update</button>
         </div>
       </ModalShell>
     )
@@ -135,7 +162,7 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
   if (ask?.kind === 'rename') {
     return (
       <ModalShell look="dialog" title="Rename report" onClose={() => setAsk(null)} dismissable>
-        <form onSubmit={(event) => { event.preventDefault(); confirmRename() }}>
+        <form onSubmit={(event) => { event.preventDefault(); void confirmRename() }}>
           <div className="sheet-body space-y-2">
             <label className="block text-sm">
               Name
@@ -144,14 +171,15 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
                 aria-label="Name"
                 className="input mt-1 w-full"
                 value={ask.value}
-                onChange={(event) => setAsk({ ...ask, value: event.target.value, error: '' })}
+                onChange={(event) => { setError(null); setAsk({ ...ask, value: event.target.value, error: '' }) }}
               />
             </label>
             {ask.error && <p role="alert" className="text-xs text-loss">{ask.error}</p>}
+            {error && <p role="alert" className="note note-error">{error}</p>}
           </div>
           <div className="sheet-foot">
-            <button type="button" className="btn" onClick={() => setAsk(null)}>Cancel</button>
-            <button type="submit" className="btn btn-primary">Rename</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setAsk(null)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>Rename</button>
           </div>
         </form>
       </ModalShell>
@@ -163,10 +191,11 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
       <ModalShell look="dialog" title="Remove saved report?" onClose={() => setAsk(null)} dismissable>
         <div className="sheet-body">
           <p>Only these view settings will be removed.</p>
+          {error && <p role="alert" className="note note-error mt-3">{error}</p>}
         </div>
         <div className="sheet-foot">
-          <button type="button" className="btn" onClick={() => setAsk(null)}>Cancel</button>
-          <button type="button" className="btn btn-danger" onClick={confirmRemove}>Remove</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => setAsk(null)}>Cancel</button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void confirmRemove()}>Remove</button>
         </div>
       </ModalShell>
     )
@@ -182,26 +211,40 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
     )
   }
 
+  if (failed) {
+    return (
+      <ModalShell title="Saved reports" sub={`${bookName} · ${note}`} onClose={onClose} dismissable>
+        <div className="sheet-body space-y-4">
+          <LoadFailed what="saved reports" retry={views.retryReports} />
+        </div>
+      </ModalShell>
+    )
+  }
   return (
     <ModalShell title="Saved reports" sub={`${bookName} · ${note}`} onClose={onClose} dismissable>
       <div className="sheet-body space-y-4">
+        {!ready ? (
+          <p role="status" className="empty">Loading…</p>
+        ) : (
+          <>
+        {error && <p role="alert" className="note note-error">{error}</p>}
         {optionsFailed ? (
           <LoadFailed what="report filters" retry={onRetryOptions ?? (() => {})} />
         ) : options == null ? (
           <p role="status" className="empty">Loading…</p>
         ) : saved.length > 0 ? (
           <ul aria-label="Saved reports" className="divide-y divide-line">
-            {saved.map((report, index) => {
+            {saved.map((report) => {
               const state = reportStateFromQuery(report.query)
               const permitted = savedViewPermitted(state, options)
               return (
-                <li key={index} className="flex items-center gap-1 py-1">
+                <li key={report.id} className="flex items-center gap-1 py-1">
                   {permitted ? (
                     <>
                       <button
                         type="button"
                         className="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-2 text-left"
-                        onClick={() => load(index)}
+                        onClick={() => load(report.id)}
                       >
                         <span className="min-w-0 flex-1">
                           <b className="block text-sm font-semibold text-ink">{report.name}</b>
@@ -212,7 +255,7 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
                       <button
                         type="button"
                         className="link shrink-0 px-2 py-2 text-xs"
-                        onClick={() => setAsk({ kind: 'rename', index, value: report.name, error: '' })}
+                        onClick={() => { setError(null); setAsk({ kind: 'rename', id: report.id, value: report.name, error: '' }) }}
                       >
                         Rename
                       </button>
@@ -224,7 +267,7 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
                     type="button"
                     aria-label="Remove saved view"
                     className="icon-btn shrink-0"
-                    onClick={() => setAsk({ kind: 'remove', index })}
+                    onClick={() => { setError(null); setAsk({ kind: 'remove', id: report.id }) }}
                   >
                     <X size={16} aria-hidden="true" />
                   </button>
@@ -249,8 +292,10 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <button type="submit" className="btn btn-primary w-full">Save current report</button>
+          <button type="submit" className="btn btn-primary w-full" disabled={busy}>Save current report</button>
         </form>
+          </>
+        )}
       </div>
     </ModalShell>
   )

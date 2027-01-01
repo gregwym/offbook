@@ -30,10 +30,11 @@ describe('product name', () => {
     expect(titles[0][1].trim()).toBe('Offbook')
   })
 
-  it('names the product once, in the sidebar', () => {
+  it('names the product once, in the sidebar', async () => {
     renderPage(createElement(AppShell), '/insights')
+    const logo = await screen.findByRole('link', { name: 'Offbook' })
     expect(screen.getAllByText('Offbook')).toHaveLength(1)
-    expect(screen.getByRole('link', { name: 'Offbook' })).toHaveAttribute('href', '/insights')
+    expect(logo).toHaveAttribute('href', '/insights')
     expect(document.body).not.toHaveTextContent(/\bfrontend\b/i)
   })
 

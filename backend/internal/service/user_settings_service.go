@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -32,6 +33,30 @@ func (s *UserSettingsService) Get(ctx context.Context, userID int64) (*model.Use
 // ErrInvalidTaxRate rejects a rate outside 0–100 percent (#1261).
 var ErrInvalidTaxRate = inputError("tax rate must be between 0 and 100")
 
+// NavOrderChange tells an absent tab order apart from one cleared with null.
+// Set is true when the request named the field; Order is nil when it was null.
+type NavOrderChange struct {
+	Set   bool
+	Order []string
+}
+
+func (n *NavOrderChange) UnmarshalJSON(b []byte) error {
+	n.Set = true
+	if string(b) == "null" {
+		n.Order = nil
+		return nil
+	}
+	var order []string
+	if err := json.Unmarshal(b, &order); err != nil {
+		return err
+	}
+	if order == nil {
+		order = []string{}
+	}
+	n.Order = order
+	return nil
+}
+
 // UserSettingsChange names the preferences to change.
 type UserSettingsChange struct {
 	ClassificationPreferences *string          `json:"classification_preferences"`
@@ -39,10 +64,32 @@ type UserSettingsChange struct {
 	ShortTermTaxRate          *decimal.Decimal `json:"short_term_tax_rate"`
 	ClearLongTermTaxRate      bool             `json:"clear_long_term_tax_rate"`
 	ClearShortTermTaxRate     bool             `json:"clear_short_term_tax_rate"`
+	NavOrderPersonal          NavOrderChange   `json:"nav_order_personal"`
+	NavOrderHousehold         NavOrderChange   `json:"nav_order_household"`
+}
+
+// Empty says the request named no preference at all.
+func (c UserSettingsChange) Empty() bool {
+	return c.ClassificationPreferences == nil &&
+		c.LongTermTaxRate == nil && c.ShortTermTaxRate == nil &&
+		!c.ClearLongTermTaxRate && !c.ClearShortTermTaxRate &&
+		!c.NavOrderPersonal.Set && !c.NavOrderHousehold.Set
 }
 
 func validTaxRate(r decimal.Decimal) bool {
 	return !r.IsNegative() && !r.GreaterThan(decimal.NewFromInt(100))
+}
+
+func navOrderSet(order []string) any {
+	if order == nil {
+		return nil
+	}
+	raw, err := json.Marshal(order)
+	if err != nil {
+		// A string slice always marshals; keep the nil path explicit for callers.
+		return nil
+	}
+	return json.RawMessage(raw)
 }
 
 // Update saves the named preferences and leaves the others.
@@ -68,6 +115,12 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, change U
 			return nil, ErrInvalidTaxRate
 		}
 		set["short_term_tax_rate"] = *change.ShortTermTaxRate
+	}
+	if change.NavOrderPersonal.Set {
+		set["nav_order_personal"] = navOrderSet(change.NavOrderPersonal.Order)
+	}
+	if change.NavOrderHousehold.Set {
+		set["nav_order_household"] = navOrderSet(change.NavOrderHousehold.Order)
 	}
 	if len(set) > 0 {
 		if err := s.repo.Update(ctx, userID, set); err != nil {

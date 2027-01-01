@@ -7,7 +7,7 @@ import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
 import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
-import { readSavedReports } from '../lib/reportSavedViews'
+import { backendReportsFor, createBackendReport } from '../test/accountBackend'
 import type { ReportGroup, ReportGroupBy, ReportOptions, ReportSummary, ReportTrendBucket } from '../types/reports'
 import type { Category } from '../types/category'
 import type { Transaction, TransactionSplit } from '../types/transaction'
@@ -2544,22 +2544,25 @@ describe('ReportsPage saved views and restore', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
-    expect(dialog).toHaveTextContent('Personal · Settings only · Saved in this browser.')
+    expect(dialog).toHaveTextContent('Personal · Settings only · Saved to your account.')
     const nameInput = within(dialog).getByLabelText('Name this view')
     expect(nameInput).toHaveValue('Spending · 1Y')
     fireEvent.change(nameInput, { target: { value: 'Dining plan' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
     expect(await within(dialog).findByRole('button', { name: /Dining plan/ })).toBeVisible()
-    expect(dialog).toHaveTextContent('Personal · Saved in this browser.')
+    expect(dialog).toHaveTextContent('Personal · Saved to your account.')
     expect(dialog).toHaveTextContent('Spending · Rank · 1Y · Groceries · trip')
 
     // Only view settings and the name are stored, never amounts or results.
-    const stored = Object.keys(window.localStorage).map((key) => window.localStorage.getItem(key) ?? '').join('\n')
+    const rows = backendReportsFor(1)
+    expect(rows).toHaveLength(1)
+    const stored = JSON.stringify(rows)
     expect(stored).toContain('Dining plan')
     expect(stored).toContain('category_id=1')
     expect(stored).toContain('tag=trip')
     expect(stored).not.toMatch(/amount|income|spending=|transactions/i)
     expect(stored).not.toContain('$3,000')
+    expect(Object.keys(window.localStorage).filter((key) => key.startsWith('offbook.reports.saved'))).toEqual([])
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
@@ -2891,7 +2894,7 @@ describe('ReportsPage saved views and restore', () => {
     await waitFor(() => expect(queries.summary.at(-1)?.get('category_id')).toBe('1'))
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
-    expect(dialog).toHaveTextContent('Household · Settings only · Saved in this browser.')
+    expect(dialog).toHaveTextContent('Household · Settings only · Saved to your account.')
     expect(within(dialog).queryByRole('button', { name: /Personal mix/ })).toBeNull()
     fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Shared groceries' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
@@ -2976,7 +2979,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(screen.queryByText(/Merchant ·/)).toBeNull()
   })
 
-  it('still saves and opens views for this session when browser storage is blocked', async () => {
+  it('keeps saved views in the account even when browser storage is blocked', async () => {
     const blocked = () => { throw new DOMException('Storage is disabled', 'SecurityError') }
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
@@ -2989,7 +2992,7 @@ describe('ReportsPage saved views and restore', () => {
     fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Offline view' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
     expect(await within(dialog).findByRole('button', { name: /Offline view/ })).toBeVisible()
-    expect(dialog).toHaveTextContent('Personal · Saved for this session only.')
+    expect(dialog).toHaveTextContent('Personal · Saved to your account.')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await choosePeriod('This month')
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
@@ -3049,21 +3052,25 @@ describe('ReportsPage saved views and restore', () => {
     expect(queries.summary.at(-1)?.get('category_id')).toBeNull()
   })
 
-  it('asks before replacing a default name saved in another tab and keeps it on cancel', async () => {
+  it('asks before replacing a default name saved from another device and keeps it on cancel', async () => {
     reportServer()
+    const original = { scope: 'personal' as const, name: 'Spending · This month', query: 'tab=spending&category_id=1' }
+    createBackendReport(1, original)
     renderPage(<ReportsPage />, '/?tab=spending&category_id=2')
     await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
-    const original = { name: 'Spending · This month', query: 'tab=spending&category_id=1' }
     expect(within(dialog).getByLabelText('Name this view')).toHaveValue(original.name)
-    window.localStorage.setItem('offbook.reports.saved.1.personal', JSON.stringify([original]))
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
     const confirm = screen.getByRole('dialog', { name: 'Update saved report?' })
-    expect(readSavedReports(1, 'personal')).toEqual([original])
+    expect(backendReportsFor(1).map((row) => ({ name: row.name, query: row.query }))).toEqual([
+      { name: original.name, query: original.query },
+    ])
     fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
-    expect(readSavedReports(1, 'personal')).toEqual([original])
+    expect(backendReportsFor(1).map((row) => ({ name: row.name, query: row.query }))).toEqual([
+      { name: original.name, query: original.query },
+    ])
     const list = screen.getByRole('dialog', { name: 'Saved reports' })
     expect(await within(list).findByRole('button', { name: /Groceries/ })).toBeVisible()
   })
@@ -3095,45 +3102,57 @@ describe('ReportsPage saved views and restore', () => {
     expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
   })
 
-  it('keeps saved views written by another tab when saving, renaming and removing', async () => {
+  it('shows the existing error style and keeps the report unsaved when saving fails', async () => {
     reportServer()
-    const key = 'offbook.reports.saved.1.personal'
-    const names = () => readSavedReports(1, 'personal').map((report) => report.name).sort()
+    server.use(http.post('*/me/saved-reports', () =>
+      HttpResponse.json({ error: 'Could not save the report.', code: 'INTERNAL' }, { status: 500 })))
+    renderPage(<ReportsPage />, '/?tab=spending&category_id=1')
+    await screen.findByRole('region', { name: 'Spending report' })
+    fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    const input = within(dialog).getByLabelText('Name this view')
+    fireEvent.change(input, { target: { value: 'Will not save' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveClass('note', 'note-error')
+    expect(alert).toHaveTextContent('Could not save the report.')
+    expect(within(dialog).queryByRole('button', { name: /Will not save/ })).toBeNull()
+    expect(input).toHaveValue('Will not save')
+    expect(backendReportsFor(1)).toEqual([])
+  })
+
+  it('keeps views added on another device when saving, renaming and removing', async () => {
+    reportServer()
+    const names = () => backendReportsFor(1).map((report) => report.name).sort()
     renderPage(<ReportsPage />, '/?tab=spending')
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
 
-    // Another tab saves while this dialog is open with an empty list.
-    window.localStorage.setItem(key, JSON.stringify([{ name: 'From tab A', query: 'tab=income&period=1y' }]))
-    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'From tab B' } })
+    // Another device adds a view while this dialog is open with an empty list.
+    createBackendReport(1, { scope: 'personal', name: 'From device A', query: 'tab=income&period=1y' })
+    fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'From device B' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
-    expect(await within(dialog).findByRole('button', { name: /From tab B/ })).toBeVisible()
-    expect(names()).toEqual(['From tab A', 'From tab B'])
+    expect(await within(dialog).findByRole('button', { name: /From device B/ })).toBeVisible()
+    expect(names()).toEqual(['From device A', 'From device B'])
 
-    // Rename from this dialog after another tab adds a third view.
-    window.localStorage.setItem(key, JSON.stringify([
-      ...readSavedReports(1, 'personal'),
-      { name: 'From tab C', query: 'tab=cash-flow' },
-    ]))
-    fireEvent.click(within(within(dialog).getByRole('button', { name: /From tab B/ }).closest('li')!).getByRole('button', { name: 'Rename' }))
+    // Rename from this dialog after another device adds a third view.
+    createBackendReport(1, { scope: 'personal', name: 'From device C', query: 'tab=cash-flow' })
+    fireEvent.click(within(within(dialog).getByRole('button', { name: /From device B/ }).closest('li')!).getByRole('button', { name: 'Rename' }))
     const rename = await screen.findByRole('dialog', { name: 'Rename report' })
-    fireEvent.change(within(rename).getByLabelText('Name'), { target: { value: 'Renamed tab B' } })
+    fireEvent.change(within(rename).getByLabelText('Name'), { target: { value: 'Renamed device B' } })
     fireEvent.click(within(rename).getByRole('button', { name: 'Rename' }))
     const afterRename = await screen.findByRole('dialog', { name: 'Saved reports' })
-    expect(within(afterRename).getByRole('button', { name: /Renamed tab B/ })).toBeVisible()
-    expect(names()).toEqual(['From tab A', 'From tab C', 'Renamed tab B'])
+    expect(within(afterRename).getByRole('button', { name: /Renamed device B/ })).toBeVisible()
+    expect(names()).toEqual(['From device A', 'From device C', 'Renamed device B'])
 
-    // Remove from this dialog after another tab adds a fourth view.
-    window.localStorage.setItem(key, JSON.stringify([
-      ...readSavedReports(1, 'personal'),
-      { name: 'From tab D', query: 'tab=spending' },
-    ]))
-    fireEvent.click(within(within(afterRename).getByRole('button', { name: /Renamed tab B/ }).closest('li')!).getByRole('button', { name: 'Remove saved view' }))
+    // Remove from this dialog after another device adds a fourth view.
+    createBackendReport(1, { scope: 'personal', name: 'From device D', query: 'tab=spending' })
+    fireEvent.click(within(within(afterRename).getByRole('button', { name: /Renamed device B/ }).closest('li')!).getByRole('button', { name: 'Remove saved view' }))
     const remove = await screen.findByRole('dialog', { name: 'Remove saved report?' })
     fireEvent.click(within(remove).getByRole('button', { name: 'Remove' }))
     expect(await screen.findByRole('dialog', { name: 'Saved reports' })).toBeVisible()
-    expect(names()).toEqual(['From tab A', 'From tab C', 'From tab D'])
+    expect(names()).toEqual(['From device A', 'From device C', 'From device D'])
   })
 
   it('applies a control change to the restoring view before options finish loading', async () => {

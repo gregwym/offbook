@@ -1,7 +1,9 @@
-// Saved and recent Reports views live only in this browser, isolated by user
-// and book. They hold view settings, filters and the saved name: never
-// transactions, amounts or report results. When browser storage is blocked an
-// in-memory fallback keeps them usable for this session.
+// Saved Reports views follow the account; the browser keys below hold the
+// pre-upgrade copy so the first sign-in can bring it up and then clear it.
+// Recent views still live only in this browser. Both hold view settings,
+// filters and the saved name: never transactions, amounts or report results.
+// When browser storage is blocked an in-memory fallback keeps recent views
+// usable for this session.
 import { PERIODS, readChoice, writeChoice, type PeriodChoice } from './period'
 import {
   REPORT_TABS,
@@ -77,27 +79,39 @@ function writeRaw(key: string, value: string | null): boolean {
   }
 }
 
-export function readSavedReports(userId: number, scope: Scope): SavedReport[] {
-  const raw = readRaw(storageKey(SAVED_PREFIX, userId, scope))
-  if (!raw) return []
+// readLegacySavedReports returns the pre-upgrade list left on this device.
+// present is true whenever the key exists, even if its content is damaged, so
+// the caller can clear it once it has handled what could be read.
+export function readLegacySavedReports(userId: number, scope: Scope): { present: boolean; reports: SavedReport[] } {
+  const key = storageKey(SAVED_PREFIX, userId, scope)
+  const raw = readRaw(key)
+  if (raw === null) return { present: false, reports: [] }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
+    if (!Array.isArray(parsed)) return { present: true, reports: [] }
     const out: SavedReport[] = []
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue
       const value = item as { name?: unknown; query?: unknown }
       if (typeof value.name !== 'string' || value.name.trim() === '' || typeof value.query !== 'string') continue
-      out.push({ name: value.name, query: value.query })
+      out.push({ name: value.name.trim(), query: value.query })
     }
-    return out
+    return { present: true, reports: out }
   } catch {
-    return []
+    return { present: true, reports: [] }
   }
+}
+
+export function readSavedReports(userId: number, scope: Scope): SavedReport[] {
+  return readLegacySavedReports(userId, scope).reports
 }
 
 export function writeSavedReports(userId: number, scope: Scope, reports: SavedReport[]): boolean {
   return writeRaw(storageKey(SAVED_PREFIX, userId, scope), JSON.stringify(reports))
+}
+
+export function removeLegacySavedReports(userId: number, scope: Scope): void {
+  writeRaw(storageKey(SAVED_PREFIX, userId, scope), null)
 }
 
 export function readRecentReportQuery(userId: number, scope: Scope): string | null {
