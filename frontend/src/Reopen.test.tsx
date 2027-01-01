@@ -159,6 +159,29 @@ describe('opening Offbook again', () => {
     expect(await screen.findByRole('heading', { name: 'Can’t reach Offbook' })).toBeVisible()
   })
 
+  it('ends a session it left without a connection before it opens again', async () => {
+    let session = true
+    const answers = () => server.use(
+      http.get(`${API}/setup/status`, () => json({ bootstrapped: true, signup_mode: 'closed' })),
+      http.get(`${API}/me`, () => (session ? json({ id: 1, email: 'first@example.com', is_admin: false }) : HttpResponse.json({ error: 'unauthorized' }, { status: 401 }))),
+      http.post(`${API}/auth/signout`, () => { session = false; return new HttpResponse(null, { status: 204 }) }),
+    )
+    answers()
+    await visit('/insights')
+    await figure('$121.00')
+    offline()
+    fireEvent.click(within(document.querySelector('aside')!).getByRole('button', { name: 'Account menu' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }))
+    await screen.findByRole('button', { name: 'Sign in' })
+    expect(session).toBe(true)
+    answers()
+    await visit('/insights')
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible()
+    expect(session).toBe(false)
+    expect(screen.queryByText('$121.00')).toBeNull()
+    expect(window.localStorage.getItem('offbook.signingOut')).toBeNull()
+  })
+
   it('shows nothing once the session has ended', async () => {
     await visit('/insights')
     await figure('$121.00')

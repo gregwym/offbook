@@ -14,6 +14,7 @@ import type {
   CreateRuleInput,
   UpdateRuleInput,
 } from '../types/categorizationRule'
+import { useAuthStore } from './authStore'
 
 type State = {
   rules: CategorizationRule[]
@@ -34,20 +35,21 @@ type State = {
   clearError: () => void
 }
 
+const nothing = { rules: [], loaded: false, loading: false, error: null, code: null }
+
+const signedIn = () => useAuthStore.getState().user?.id
+
 export const useRulesStore = create<State>((set, get) => ({
-  rules: [],
-  loaded: false,
-  loading: false,
-  error: null,
-  code: null,
+  ...nothing,
 
   fetch: async () => {
+    const user = signedIn()
     set({ loading: true, error: null, code: null })
     try {
       const items = await listRules()
-      set({ rules: items, loaded: true, loading: false })
+      if (user === signedIn()) set({ rules: items, loaded: true, loading: false })
     } catch (err) {
-      set({ loading: false, ...errInfo(err) })
+      if (user === signedIn()) set({ loading: false, ...errInfo(err) })
     }
   },
 
@@ -120,6 +122,11 @@ export const useRulesStore = create<State>((set, get) => ({
 
   clearError: () => set({ error: null, code: null }),
 }))
+
+// The next user in this tab has rules of their own.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id !== before.user?.id) useRulesStore.setState(nothing)
+})
 
 function errInfo(err: unknown): { error: string; code: string | null } {
   if (err && typeof err === 'object' && 'response' in err) {
