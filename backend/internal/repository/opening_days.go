@@ -87,11 +87,12 @@ type openingPiece struct {
 	ID     int64
 	Day    time.Time
 	Amount decimal.Decimal
+	Split  bool // the units that a stock split added
 }
 
 // ledgerDays returns the join that puts `began` beside transaction `t`, with
 // every opening adjusted by the one rule: openingDaysSQL for dates, and the
-// split cash openings of rule A for dates and amounts.
+// split cash openings of rule A and openingSplitPieces for dates and amounts.
 func ledgerDays(ctx context.Context, db *gorm.DB, sets ...AccountSet) (string, error) {
 	if cache := ledgerDaysCacheFrom(ctx); cache != nil {
 		return cache.join(ctx, db, sets)

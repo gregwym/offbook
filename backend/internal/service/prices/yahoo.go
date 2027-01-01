@@ -62,7 +62,7 @@ func (y *Yahoo) fetchOne(ctx context.Context, symbol string) (Quote, bool, error
 
 // Closes returns prices as they were traded. Yahoo restates every past close
 // after a split, while the ledger keeps the shares held at the time.
-func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, []time.Time, error) {
+func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, []Split, error) {
 	select {
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
@@ -77,9 +77,11 @@ func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time
 	if len(closes) != len(c.Timestamp) {
 		return nil, nil, errors.New("yahoo: closes and days do not match")
 	}
-	var splits []time.Time
+	var splits []Split
 	for _, split := range c.Events.Splits {
-		splits = append(splits, time.Unix(split.Date, 0).UTC().Truncate(day))
+		if split.Numerator.IsPositive() && split.Denominator.IsPositive() {
+			splits = append(splits, Split{Day: time.Unix(split.Date, 0).UTC().Truncate(day), UnitsAfter: split.Numerator, UnitsBefore: split.Denominator})
+		}
 	}
 	out := make([]Close, 0, len(closes))
 	for i, at := range c.Timestamp {

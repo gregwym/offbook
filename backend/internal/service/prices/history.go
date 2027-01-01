@@ -37,15 +37,21 @@ type Close struct {
 	Source string // Empty means the name of the source that returned it.
 }
 
+// Split is a stock split: UnitsAfter units took the place of UnitsBefore.
+type Split struct {
+	Day                     time.Time
+	UnitsAfter, UnitsBefore decimal.Decimal
+}
+
 // History is a source of daily closes in USD, each as it was traded that day.
 type History interface {
 	Name() string
 	Supports(a model.Asset) bool
-	// Closes returns the closes in [from, until), oldest first, and the days
-	// since from on which a split changed the price. An asset the source does
+	// Closes returns the closes in [from, until), oldest first, and the splits
+	// since from that changed the price. An asset the source does
 	// not know has none. When the source fails partway, the closes already
 	// fetched come back with the error.
-	Closes(ctx context.Context, a model.Asset, from, until time.Time) (closes []Close, splits []time.Time, err error)
+	Closes(ctx context.Context, a model.Asset, from, until time.Time) (closes []Close, splits []Split, err error)
 }
 
 // Histories lists the sources of daily closes.
@@ -169,11 +175,12 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 	if err != nil {
 		return n, &savingError{fmt.Errorf("save closes: %w", err)}
 	}
-	splitDays := make([]model.StockSplit, 0, len(splits))
-	for _, on := range splits {
-		splitDays = append(splitDays, model.StockSplit{AssetID: a.ID, EffectiveOn: on})
+	splitRows := make([]model.StockSplit, 0, len(splits))
+	for _, split := range splits {
+		splitRows = append(splitRows, model.StockSplit{AssetID: a.ID, EffectiveOn: split.Day,
+			UnitsAfter: decimal.NewNullDecimal(split.UnitsAfter), UnitsBefore: decimal.NewNullDecimal(split.UnitsBefore)})
 	}
-	if err := s.prices.InsertSplits(ctx, splitDays); err != nil {
+	if err := s.prices.SaveSplits(ctx, splitRows); err != nil {
 		return n, &savingError{fmt.Errorf("save splits: %w", err)}
 	}
 	return n, fetchErr

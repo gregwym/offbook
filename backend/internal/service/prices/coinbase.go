@@ -30,7 +30,7 @@ func (c *Coinbase) Supports(a model.Asset) bool {
 		!strings.ContainsFunc(a.Symbol, func(r rune) bool { return !unicode.IsUpper(r) && !unicode.IsDigit(r) })
 }
 
-func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, []time.Time, error) {
+func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, []Split, error) {
 	var out []Close
 	if a.Symbol == "USDC" {
 		// A local estimate: USDC is redeemed at par, so nothing is asked.

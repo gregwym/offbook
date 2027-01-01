@@ -27,6 +27,10 @@ func (Price) TableName() string { return "prices" }
 type StockSplit struct {
 	AssetID     int64     `gorm:"primaryKey;autoIncrement:false"`
 	EffectiveOn time.Time `gorm:"primaryKey;type:date"`
+	// UnitsAfter units took the place of UnitsBefore: 8 and 1 in an 8-for-1
+	// split. Null while the source has not named them.
+	UnitsAfter  decimal.NullDecimal
+	UnitsBefore decimal.NullDecimal
 }
 
 func (StockSplit) TableName() string { return "stock_splits" }

@@ -8,8 +8,8 @@ import (
 
 // Scheduler keeps prices up to date in the background (#338 Phase 3, ADR-0014
 // §3). Unlike the manual endpoint, where the click is the consent, background
-// egress requires a stored opt-in, so it covers only users whose
-// auto_price_refresh setting is true.
+// egress requires a stored opt-in: it covers users whose auto_price_refresh
+// setting is true, and what counts in the reports of their households.
 type Scheduler struct {
 	svc     *Service
 	optedIn func(ctx context.Context) ([]int64, error)

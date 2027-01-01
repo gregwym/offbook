@@ -11,6 +11,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -21,12 +22,12 @@ type fakeMarket struct {
 	holidays []string
 	err      error
 	broken   map[int64]bool
-	splits   []time.Time
+	splits   []prices.Split
 }
 
 func (m *fakeMarket) Name() string                { return "market" }
 func (m *fakeMarket) Supports(a model.Asset) bool { return a.Kind == model.AssetKindEquity }
-func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, []time.Time, error) {
+func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, []prices.Split, error) {
 	m.asked = append(m.asked, from.Format(time.DateOnly)+" "+until.Format(time.DateOnly))
 	if m.err != nil {
 		return nil, nil, m.err
@@ -82,7 +83,7 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 	splits := func(want ...string) {
 		t.Helper()
 		var got []string
-		if err := g.Raw("SELECT effective_on::text FROM stock_splits WHERE asset_id = ? ORDER BY 1", stock).Scan(&got).Error; err != nil || !slices.Equal(got, want) {
+		if err := g.Raw("SELECT effective_on || ' ' || trim_scale(units_after) || ':' || trim_scale(units_before) FROM stock_splits WHERE asset_id = ? ORDER BY 1", stock).Scan(&got).Error; err != nil || !slices.Equal(got, want) {
 			t.Errorf("splits %v, want %v (%v)", got, want, err)
 		}
 	}
@@ -134,12 +135,20 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 	market.holidays = []string{"2026-12-09", "2026-12-25"} // The 8th was only published late.
 	// Assets that already have their closes get their splits too, also one of
 	// today, which has no close yet.
-	market.splits = []time.Time{time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)}
+	// A row from before the ratio was kept gets it now.
+	if err := g.Exec("INSERT INTO stock_splits (asset_id, effective_on) VALUES (?, '2026-12-08')", stock).Error; err != nil {
+		t.Fatal(err)
+	}
+	eight, one := decimal.NewFromInt(8), decimal.NewFromInt(1)
+	market.splits = []prices.Split{
+		{Day: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC), UnitsAfter: eight, UnitsBefore: one},
+		{Day: time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), UnitsAfter: one, UnitsBefore: eight},
+	}
 	run("2026-12-29 09:00", "2025-02-01 2026-12-29")
 	if got := worth("2026-12-08"); got != "2026-12-08 10" {
 		t.Errorf("late close: %s", got)
 	}
-	splits("2026-12-08", "2026-12-29")
+	splits("2026-12-08 8:1", "2026-12-29 1:8")
 	trade("2026-12-28", "-3")
 	run("2027-01-05 09:00", "2025-02-01 2027-01-01") // The whole month, not the day of the sale.
 	market.holidays = []string{"2026-12-25"}         // The 9th only after the sale.
@@ -148,7 +157,7 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 	if got := worth("2026-12-09"); got != "2026-12-09 10" {
 		t.Errorf("late close of a sold stock: %s", got)
 	}
-	splits("2026-12-08", "2026-12-29") // Read again, saved once.
+	splits("2026-12-08 8:1", "2026-12-29 1:8") // Read again, saved once.
 }
 
 // Assets a source always fails on cannot keep the others from their prices.
@@ -240,5 +249,63 @@ func TestRefreshForUser_HiddenAccount(t *testing.T) {
 	}
 	if want := []string{"2026-11-01 2026-12-18", "2026-05-01 2026-12-18", "2026-11-01 2026-12-18"}; !slices.Equal(market.asked, want) {
 		t.Errorf("asked for %v, want %v", market.asked, want)
+	}
+}
+
+// Reports of a household count what its members share, so the one whose prices
+// are refreshed also fills in the prices of a member whose prices are not. An
+// account that is not shared stays out.
+func TestRefreshForUser_PricesWhatTheHouseholdShares(t *testing.T) {
+	g := openTestDB(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	owner, member := seedUser(t, g), seedUser(t, g)
+	reports, private := seedAccount(t, g, member), seedAccount(t, g, member)
+	shared, unshared := seedEquityAsset(t, g, usd), seedEquityAsset(t, g, usd)
+	home := &model.Household{Name: "Home"}
+	if err := g.Create(home).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		g.Where("household_id = ?", home.ID).Delete(&model.AccountShare{})
+		g.Unscoped().Where("household_id = ?", home.ID).Delete(&model.HouseholdMember{})
+		g.Unscoped().Delete(home)
+		g.Unscoped().Where("user_id = ?", member).Delete(&model.Transaction{})
+		g.Where("asset_id IN ?", []int64{shared, unshared}).Delete(&model.Price{})
+	})
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	for _, row := range []any{
+		&model.HouseholdMember{HouseholdID: home.ID, UserID: owner, Role: model.RoleOwner, JoinedAt: now},
+		&model.HouseholdMember{HouseholdID: home.ID, UserID: member, Role: model.RoleContributor, JoinedAt: now},
+		&model.AccountShare{HouseholdID: home.ID, AccountID: reports.ID, Visibility: model.VisibilityReportsOnly},
+		&model.Transaction{UserID: member, AccountID: reports.ID, AssetID: shared, Amount: decimal.NewFromInt(1), TransactionDate: now.AddDate(0, 0, -5), Kind: model.KindFlow, Source: "manual"},
+		&model.Transaction{UserID: member, AccountID: private.ID, AssetID: unshared, Amount: decimal.NewFromInt(1), TransactionDate: now.AddDate(0, 0, -5), Kind: model.KindFlow, Source: "manual"},
+	} {
+		if err := g.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedPosition(t, g, member, reports.ID, shared, "1")
+	seedPosition(t, g, member, private.ID, unshared, "1")
+
+	market, quotes := &fakeMarket{}, &fakeProvider{price: decimal.NewFromInt(7), asOf: now}
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repository.NewPriceRepository(g), quotes).
+		WithHistory(market).WithHousehold(household.NewService(g, "").Book)
+	svc.SetClock(func() time.Time { return now })
+	got, err := svc.RefreshForUser(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Refreshed != 0 || got.Historical != 0 || len(got.Skipped) != 0 {
+		t.Errorf("the answer names what another member holds: %+v", got)
+	}
+	var priced []int64
+	if err := g.Raw("SELECT DISTINCT asset_id FROM prices WHERE asset_id IN ? AND as_of < ?", []int64{shared, unshared}, now.AddDate(0, 0, -1)).Scan(&priced).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(priced, []int64{shared}) {
+		t.Errorf("closes of %v, want only the shared %d", priced, shared)
+	}
+	if _, err := svc.RefreshForUser(t.Context(), seedUser(t, g)); err != nil {
+		t.Errorf("without a household: %v", err)
 	}
 }

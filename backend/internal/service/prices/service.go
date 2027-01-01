@@ -2,6 +2,7 @@ package prices
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/household"
 )
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
@@ -37,6 +40,7 @@ type Service struct {
 	prices    repository.PriceRepository
 	providers []Provider
 	histories []History
+	shared    func(ctx context.Context, userID int64) (repository.Book, error)
 	asked     asked
 	now       func() time.Time
 	logf      func(format string, args ...any)
@@ -68,7 +72,15 @@ func NewLiveService(db *gorm.DB, alphaVantageKey string) *Service {
 		repository.NewAssetRepository(db),
 		repository.NewPriceRepository(db),
 		Providers(alphaVantageKey)...,
-	).WithHistory(Histories()...)
+	).WithHistory(Histories()...).WithHousehold(household.NewService(db, "").Book)
+}
+
+// WithHousehold also prices what counts in the reports of a person's household.
+// The book is the one the household pages read, so a member whose own prices are
+// not refreshed leaves no gap in the reports of one whose prices are.
+func (s *Service) WithHousehold(book func(ctx context.Context, userID int64) (repository.Book, error)) *Service {
+	s.shared = book
+	return s
 }
 
 // SetClock overrides the time source (tests).
@@ -76,9 +88,9 @@ func (s *Service) SetClock(fn func() time.Time) { s.now = fn }
 
 // RefreshForUser fetches current prices for every asset the user holds
 // (positions ≠ 0), quoted in the user's primary currency, and appends the
-// observations to `prices`. It also saves the daily closes the ledger needs. The egress is public symbols and calendar windows, and only
-// for this user's holdings — never another tenant's (the position read is
-// user-scoped). Held assets no provider can quote are returned in Skipped.
+// observations to `prices`. It also saves the daily closes the ledger needs,
+// and does both for what counts in the reports of the user's household. The
+// egress is public symbols and calendar windows, never whose they are. Held assets no provider can quote are returned in Skipped.
 func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshResult, error) {
 	user, err := s.users.GetByID(ctx, userID)
 	if err != nil {
@@ -128,9 +140,20 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, use
 	var shown, all []repository.AccountSet
 	for _, id := range userIDs {
 		shown, all = append(shown, repository.ShownAccounts(id)), append(all, repository.AccountsWithHidden(id))
+		if s.shared == nil {
+			continue
+		}
+		book, err := s.shared(ctx, id)
+		if err != nil && !errors.Is(err, service.ErrNoHousehold) {
+			return nil, fmt.Errorf("prices: household: %w", err)
+		}
+		if err == nil && !book.Balances.Empty() {
+			all = append(all, book.Balances)
+		}
 	}
 	// Hidden accounts get their prices too, so that they are up to date when
-	// they are shown again. They come second and stay out of the answer.
+	// they are shown again, and so do those the household shares. They come
+	// second and stay out of the answer.
 	result, unseen := &RefreshResult{Skipped: []string{}, AsOf: s.now().UTC()}, &RefreshResult{}
 	round := newRound()
 	for _, pass := range []struct {
