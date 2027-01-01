@@ -327,11 +327,22 @@ func pairByName(descriptions []string, candidates [][]Candidate) []int64 {
 	return out
 }
 
-func referenceDigest(uid, aid int64, row ingestion.ParsedRow) *string {
-	if row.Reference == "" || row.Report() {
+// transactionID is the ID a row shares with no other entry. Only a column of
+// an export has one. What a statement prints next to a line can as well be the
+// number of a company, a card or a grant, which many entries share.
+func transactionID(source string, row ingestion.ParsedRow) string {
+	if source == "pdf" || source == "photo" || row.Report() {
+		return ""
+	}
+	return row.Reference
+}
+
+func referenceDigest(uid, aid int64, source string, row ingestion.ParsedRow) *string {
+	id := transactionID(source, row)
+	if id == "" {
 		return nil
 	}
-	return new(checksum(uid, aid, row.Reference))
+	return new(checksum(uid, aid, id))
 }
 
 func lockBook(db *gorm.DB, uid int64) error {
@@ -616,7 +627,7 @@ func (a ShareArrival) hold(input ingestion.ParsedRow, outcome, reason string, en
 		outcome, reason = model.SourceReview, model.SourcePending
 	}
 	rec.Current, rec.Outcome, rec.Reason = true, outcome, reason
-	rec.AssetID, rec.Amount, rec.ReferenceDigest = row.AssetID, row.Amount, referenceDigest(row.UserID, row.AccountID, input)
+	rec.AssetID, rec.Amount, rec.ReferenceDigest = row.AssetID, row.Amount, referenceDigest(row.UserID, row.AccountID, rec.Source, input)
 	if entry != nil {
 		rec.TransactionID = &entry.ID
 		if entry.Kind == model.KindTradeLeg {
