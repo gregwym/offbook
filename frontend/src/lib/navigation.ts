@@ -6,7 +6,6 @@ import {
   ReceiptText,
   Settings,
   Target,
-  UsersRound,
   Wallet,
 } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
@@ -20,7 +19,6 @@ export type NavKey =
   | 'transactions'
   | 'budgets'
   | 'goals'
-  | 'members'
   | 'settings'
 
 export type NavItem = { key: NavKey; to: string; label: string; icon: typeof LayoutDashboard }
@@ -49,8 +47,7 @@ export const HOUSEHOLD_NAV: NavItem[] = [
   { key: 'reports',     to: '/h/reports',     label: 'Reports',     icon: ChartColumnIncreasing },
   { key: 'budgets',     to: '/h/budgets',     label: 'Budgets',     icon: ChartPie },
   { key: 'goals',       to: '/h/goals',       label: 'Goals',       icon: Target },
-  { key: 'members',     to: '/h/members',     label: 'Members',     icon: UsersRound },
-  { key: 'settings',    to: '/h/settings',    label: 'Settings',    icon: Settings },
+  { key: 'settings',    to: '/settings',      label: 'Settings',    icon: Settings },
 ]
 
 // Settings is the way to reach the reorder control, so it stays last. On a

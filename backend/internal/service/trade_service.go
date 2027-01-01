@@ -60,10 +60,24 @@ type TradeService struct {
 	db       *gorm.DB
 	accounts repository.AccountRepository
 	assets   repository.AssetRepository
+	batched  bool
 }
 
 func NewTradeService(db *gorm.DB, accounts repository.AccountRepository, assets repository.AssetRepository) *TradeService {
 	return &TradeService{db: db, accounts: accounts, assets: assets}
+}
+
+// InBatch leaves SettleSplits to the caller, as in TransactionService.
+func (s *TradeService) InBatch() *TradeService {
+	s.batched = true
+	return s
+}
+
+func (s *TradeService) settle(ctx context.Context, tx *gorm.DB, userID int64) error {
+	if s.batched {
+		return nil
+	}
+	return SettleSplits(ctx, tx, userID)
 }
 
 // Record validates the input, writes the paired transaction rows in one
@@ -157,12 +171,19 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 
 	var record TradeRecord
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 
 		if err := txRepo.CreateTradePair(ctx, secLeg, cashLeg); err != nil {
 			return fmt.Errorf("create trade pair: %w", err)
 		}
 
+		// The trade can be what a split was waiting for.
+		if err := s.settle(ctx, tx, userID); err != nil {
+			return err
+		}
 		secPos, err := RefreshTraded(ctx, tx, userID, accountID, in.AssetID)
 		if err != nil {
 			return err
@@ -189,6 +210,9 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 // Delete removes both sides of the trade that contains the given entry.
 func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		leg, err := repository.NewTransactionRepository(tx).GetWithHidden(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) || err == nil && (leg.Kind != model.KindTradeLeg || leg.TransferPairID == nil) {
 			return ErrTradeNotFound
@@ -196,7 +220,10 @@ func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 		if err != nil {
 			return err
 		}
-		return deleteTrade(ctx, tx, leg)
+		if err := deleteTrade(ctx, tx, leg); err != nil {
+			return err
+		}
+		return s.settle(ctx, tx, userID)
 	})
 }
 

@@ -16,7 +16,7 @@ test('invite people with a link', async ({ page, browser, baseURL }, testInfo) =
     await post(cookie, '/household', { name: 'Invite Household' })
 
     await signIn(page, owner.email, owner.password)
-    await page.goto('/h/members')
+    await page.goto('/settings/members')
     await page.getByRole('button', { name: 'Invite member' }).click()
     await page.getByRole('button', { name: 'Create invite' }).click()
     const link = await page.getByLabel('Invite link').inputValue()

@@ -164,6 +164,10 @@ func (s *Service) run(ctx context.Context, userID int64, row model.ChangeReceipt
 		if err := work(ses); err != nil {
 			return err
 		}
+		// Once, on the ledger that all the edits made together.
+		if err := service.SettleSplits(ctx, tx, userID); err != nil {
+			return err
+		}
 		if out, err = describe(tx, userID, row); err != nil {
 			return err
 		}

@@ -122,6 +122,7 @@ type TransactionService struct {
 	omitImportVersion bool
 	// summaryOnly skips preview parts the waiting-files summary does not read.
 	summaryOnly bool
+	batched     bool // see InBatch
 }
 
 func NewTransactionService(
@@ -144,7 +145,7 @@ func (s *TransactionService) Create(ctx context.Context, userID int64, in Create
 	if err != nil {
 		return nil, err
 	}
-	err = s.inTx(ctx, func(ts *TransactionService) error {
+	err = s.changeLedger(ctx, userID, func(ts *TransactionService) error {
 		if err := ts.repo.Create(ctx, t); err != nil {
 			return fmt.Errorf("create transaction: %w", err)
 		}
@@ -317,6 +318,30 @@ func (s *TransactionService) renote(ctx context.Context, opening *model.Transact
 		return nil
 	}
 	return renoteBalance(ctx, s.db, opening.UserID, opening.AccountID, opening.AssetID)
+}
+
+// InBatch is for a caller that makes several changes in one transaction. The
+// caller runs SettleSplits once after the last one, on the ledger they all made.
+func (s *TransactionService) InBatch() *TransactionService {
+	s.batched = true
+	return s
+}
+
+// changeLedger is inTx for a write that changes what a person holds. Syncs take
+// the same lock first, and what the write says about a split counts at once.
+func (s *TransactionService) changeLedger(ctx context.Context, userID int64, fn func(ts *TransactionService) error) error {
+	return s.inTx(ctx, func(ts *TransactionService) error {
+		if ts.db == nil {
+			return fn(ts)
+		}
+		if err := repository.LockLedger(ctx, ts.db, userID); err != nil {
+			return err
+		}
+		if err := fn(ts); err != nil || ts.batched {
+			return err
+		}
+		return SettleSplits(ctx, ts.db, userID)
+	})
 }
 
 // inTx runs fn against a copy of the service whose repositories (and db) are
@@ -650,7 +675,7 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 	restated := t.Kind == model.KindOpeningBalance && (!t.Amount.Equal(previous.Amount) || !t.TransactionDate.Equal(previous.TransactionDate))
 
 	var result *model.Transaction
-	err = s.inTx(ctx, func(ts *TransactionService) error {
+	save := func(ts *TransactionService) error {
 		if err := ts.repo.Update(ctx, t); err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				return ErrTransactionNotFound
@@ -680,7 +705,12 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		var displayErr error
 		result, displayErr = ts.transactionForDisplay(ctx, t)
 		return displayErr
-	})
+	}
+	if recounted {
+		err = s.changeLedger(ctx, userID, save)
+	} else {
+		err = s.inTx(ctx, save)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -781,7 +811,7 @@ func (s *TransactionService) Edit(ctx context.Context, userID, id int64, in Upda
 		out.Transaction, err = s.Update(ctx, userID, id, in)
 		return out, err
 	}
-	err := s.inTx(ctx, func(ts *TransactionService) error {
+	err := s.changeLedger(ctx, userID, func(ts *TransactionService) error {
 		receipt := model.ChangeReceipt{UserID: userID, Origin: model.OriginBulkEdit}
 		if err := repository.OpenReceipt(ctx, ts.db, &receipt); err != nil {
 			return err
@@ -856,7 +886,7 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 		}
 	}
 	var out *BulkEditResult
-	err := s.inTx(ctx, func(ts *TransactionService) error {
+	err := s.changeLedger(ctx, userID, func(ts *TransactionService) error {
 		edit := repository.BulkEdit{CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden}
 		followed := 0
 		if in.CategoryID != nil {
@@ -899,7 +929,7 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 
 // SoftDelete removes an entry. The two sides of a trade go together.
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {
-	return s.inTx(ctx, func(ts *TransactionService) error {
+	return s.changeLedger(ctx, userID, func(ts *TransactionService) error {
 		t, err := ts.repo.GetWithHidden(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) {
 			return ErrTransactionNotFound

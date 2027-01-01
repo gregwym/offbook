@@ -144,14 +144,13 @@ function expectPersonalNav(activeHref: string, activeLabel: string) {
   const nav = sidebarNav()
   expect(within(nav).getByRole('link', { name: /Accounts/ })).toHaveAttribute('href', '/accounts')
   expect(within(nav).getByRole('link', { name: /Transactions/ })).toHaveAttribute('href', '/transactions')
-  expect(within(nav).queryByRole('link', { name: /Members/ })).toBeNull()
   expect(navLink(activeLabel)).toHaveAttribute('href', activeHref)
   expect(navLink(activeLabel)).toHaveAttribute('aria-current', 'page')
 }
 
 function expectHouseholdNav(activeHref: string, activeLabel: string) {
   const nav = sidebarNav()
-  expect(within(nav).getByRole('link', { name: /Members/ })).toHaveAttribute('href', '/h/members')
+  expect(within(nav).getByRole('link', { name: /Insights/ })).toHaveAttribute('href', '/h/insights')
   expect(within(nav).queryByRole('link', { name: /Accounts/ })).toBeNull()
   expect(within(nav).queryByRole('link', { name: /Transactions/ })).toBeNull()
   expect(navLink(activeLabel)).toHaveAttribute('href', activeHref)
@@ -186,7 +185,7 @@ beforeEach(() => {
 describe('book routes', () => {
   // The routes load their pages lazily; a cold import can outlast findBy.
   beforeAll(() => Promise.all([
-    import('./pages/AccountsPage'), import('./pages/BudgetsPage'), import('./pages/HouseholdMembersPage'), import('./pages/HouseholdSettingsPage'),
+    import('./pages/AccountsPage'), import('./pages/BudgetsPage'),
     import('./pages/InsightsPage'), import('./pages/ReportsPage'), import('./pages/RulesPage'), import('./pages/SavingsGoalsPage'), import('./pages/SettingsPage'),
   ]), 30_000)
 
@@ -347,7 +346,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
     expect(path()).toBe('/h/reports')
     const householdLabels = within(sidebarNav()).getAllByRole('link').map((link) => link.getAttribute('title'))
-    expect(householdLabels).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Members', 'Settings'])
+    expect(householdLabels).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings'])
     expect(navLink('Reports')).toHaveAttribute('href', '/h/reports')
     expect(navLink('Reports')).toHaveAttribute('aria-current', 'page')
     expect(requested('GET', '/reports/options?scope=household')).toBe(true)
@@ -444,7 +443,7 @@ describe('book routes', () => {
     expect(path()).toBe('/insights')
   })
 
-  it('PersonalDeepLinks: redirects both dashboard paths and shows both settings paths in their own books', async () => {
+  it('PersonalDeepLinks: redirects both dashboard paths and opens Settings with the last chosen book around it', async () => {
     installBookHandlers({ active: 'household' })
     const first = renderAt('/dashboard')
 
@@ -473,7 +472,7 @@ describe('book routes', () => {
     resetForRouteTest()
     const third = renderAt('/settings')
     expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument()
-    expectPersonalNav('/settings', 'Settings')
+    expectHouseholdNav('/settings', 'Settings')
     expect(path()).toBe('/settings')
     expect(requested('GET', '/household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
@@ -482,11 +481,10 @@ describe('book routes', () => {
     requests = []
     resetForRouteTest()
     renderAt('/h/settings')
-    expect(await screen.findByRole('heading', { name: 'Household settings' })).toBeInTheDocument()
-    expectHouseholdNav('/h/settings', 'Settings')
-    expect(path()).toBe('/h/settings')
+    expect(await screen.findByRole('region', { name: 'Profile' })).toBeInTheDocument()
+    expectHouseholdNav('/settings', 'Settings')
+    expect(path()).toBe('/settings/household')
     expect(requested('GET', '/household')).toBe(true)
-    expect(requested('GET', '/me/settings')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
   })
 
@@ -538,9 +536,9 @@ describe('book routes', () => {
     const settings = renderAt('/settings')
     expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument()
     clickScope('Household')
-    await waitFor(() => expect(path()).toBe('/h/settings'))
-    expect(await screen.findByRole('heading', { name: 'Household settings' })).toBeInTheDocument()
-    expectHouseholdNav('/h/settings', 'Settings')
+    await waitFor(() => expectHouseholdNav('/settings', 'Settings'))
+    expect(path()).toBe('/settings')
+    expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument()
     settings.unmount()
 
     requests = []
@@ -557,13 +555,12 @@ describe('book routes', () => {
     requests = []
     resetForRouteTest()
     renderAt('/h/members')
-    expect(await screen.findByRole('heading', { name: 'Members', level: 1 })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /Invite member/ })).toBeInTheDocument()
+    expect(path()).toBe('/settings/members')
     clickScope('Personal')
-    await waitFor(() => expect(path()).toBe('/insights'))
-    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
-    expectPersonalNav('/insights', 'Insights')
-    expect(await screen.findAllByText('$10,000.00')).not.toHaveLength(0)
+    await waitFor(() => expectPersonalNav('/settings', 'Settings'))
+    expect(path()).toBe('/settings/members')
+    expect(screen.getByRole('button', { name: /Invite member/ })).toBeInTheDocument()
   })
 
   it('SwitchAndBack: a failed switch stays on the original book and shows its error', async () => {

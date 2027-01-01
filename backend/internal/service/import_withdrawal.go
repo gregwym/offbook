@@ -20,7 +20,7 @@ import (
 // its creating import, and become removable only when its last source goes.
 func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, jobID int64) (*ImportHistoryEntry, error) {
 	var result ImportHistoryEntry
-	err := s.inTx(ctx, func(ts *TransactionService) error {
+	err := s.changeLedger(ctx, a.UserID, func(ts *TransactionService) error {
 		uid, aid := a.UserID, a.ID
 		b, err := readBook(ctx, ts.db, uid, aid, true)
 		if err != nil {

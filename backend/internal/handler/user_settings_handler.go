@@ -30,7 +30,6 @@ func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
 
 type userPreferencesView struct {
 	UserID                    int64            `json:"user_id"`
-	AutoPriceRefresh          bool             `json:"auto_price_refresh"`
 	ClassificationPreferences string           `json:"classification_preferences"`
 	LongTermTaxRate           *decimal.Decimal `json:"long_term_tax_rate,omitempty"`
 	ShortTermTaxRate          *decimal.Decimal `json:"short_term_tax_rate,omitempty"`
@@ -46,7 +45,7 @@ func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{
-		UserID: s.UserID, AutoPriceRefresh: s.AutoPriceRefresh, ClassificationPreferences: s.ClassificationPreferences,
+		UserID: s.UserID, ClassificationPreferences: s.ClassificationPreferences,
 		LongTermTaxRate: s.LongTermTaxRate, ShortTermTaxRate: s.ShortTermTaxRate,
 	}})
 }

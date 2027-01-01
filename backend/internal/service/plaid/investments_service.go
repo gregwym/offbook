@@ -162,6 +162,9 @@ func (s *Service) saveHoldings(ctx context.Context, item *model.PlaidItem, plan 
 			if err := result.recordReports(ctx, tx, userID); err != nil {
 				return err
 			}
+			if err := service.SettleSplits(ctx, tx, userID); err != nil {
+				return err
+			}
 		}
 		if errors.Is(reconcileErr, errInvestmentAssetConflict) {
 			return nil

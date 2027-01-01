@@ -66,8 +66,9 @@ For current quotes, what leaves the box is **the symbol list only** — never qu
 amounts, never account metadata, never PII. In Phase 1 the egress is
 strictly user-initiated: clicking "Refresh prices" *is* the consent, the
 same model as choosing a cloud AI provider (ADR-0019's "locality is the
-user's provider choice"). Phase 3's background refresh will require a
-persistent opt-in setting before it ships.
+user's provider choice"). Phase 3's background refresh needs a stored opt-in.
+Prices are shared by everyone on the server, so it is one server setting: an
+administrator turns it on, and it then covers what everyone holds.
 
 A symbol list is still a fingerprint of the user's portfolio composition.
 Providers requiring an API key (Polygon, etc.) tie that fingerprint to an

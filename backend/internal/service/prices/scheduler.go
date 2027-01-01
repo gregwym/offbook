@@ -8,30 +8,33 @@ import (
 
 // Scheduler keeps prices up to date in the background (#338 Phase 3, ADR-0014
 // §3). Unlike the manual endpoint, where the click is the consent, background
-// egress requires a stored opt-in: it covers users whose auto_price_refresh
-// setting is true, and what counts in the reports of their households.
+// egress requires a stored opt-in, which an administrator gives for the whole
+// server. It covers everyone's holdings and their households' reports.
 type Scheduler struct {
-	svc     *Service
-	optedIn func(ctx context.Context) ([]int64, error)
-	logf    func(format string, args ...any)
+	svc   *Service
+	users func(ctx context.Context) ([]int64, error)
+	logf  func(format string, args ...any)
 
 	refreshed time.Time // The open day of the last full refresh.
 }
 
-// NewScheduler wires a scheduler. optedIn supplies the user ids to refresh
-// (typically UserSettingsRepository.ListAutoRefreshUserIDs).
-func NewScheduler(svc *Service, optedIn func(ctx context.Context) ([]int64, error)) *Scheduler {
-	return &Scheduler{svc: svc, optedIn: optedIn, logf: log.Printf}
+// NewScheduler wires a scheduler. users supplies the user ids to refresh
+// (typically InstanceConfigRepository.ListPriceRefreshUserIDs).
+func NewScheduler(svc *Service, users func(ctx context.Context) ([]int64, error)) *Scheduler {
+	return &Scheduler{svc: svc, users: users, logf: log.Printf}
 }
 
 // RunOnce is meant to run every few minutes. Once a day, after the previous
 // day closed, it does what the Refresh button does. The other runs only read
 // the ledger, and fetch closes when it now reaches back further.
 func (s *Scheduler) RunOnce(ctx context.Context) {
-	userIDs, err := s.optedIn(ctx)
+	userIDs, err := s.users(ctx)
 	if err != nil {
-		s.logf("price scheduler: list opted-in users: %v", err)
+		s.logf("price scheduler: list users: %v", err)
 		return
+	}
+	if len(userIDs) == 0 {
+		return // Updates are off. Turning them on today still refreshes today.
 	}
 	today := openDay(s.svc.now())
 	results, err := s.svc.refreshAll(ctx, userIDs, !s.refreshed.Equal(today))

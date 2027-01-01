@@ -14,6 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
@@ -38,6 +39,7 @@ type Service struct {
 	providers []Provider
 	histories []History
 	shared    func(ctx context.Context, userIDs []int64) ([]int64, error)
+	settle    func(ctx context.Context) error
 	asked     asked
 	now       func() time.Time
 	logf      func(format string, args ...any)
@@ -69,7 +71,8 @@ func NewLiveService(db *gorm.DB, alphaVantageKey string) *Service {
 		repository.NewAssetRepository(db),
 		repository.NewPriceRepository(db),
 		Providers(alphaVantageKey)...,
-	).WithHistory(Histories()...).WithHousehold(repository.NewHouseholdRepository(db).SharedWith)
+	).WithHistory(Histories()...).WithHousehold(repository.NewHouseholdRepository(db).SharedWith).
+		WithSplits(func(ctx context.Context) error { return service.SettleAllSplits(ctx, db) })
 }
 
 // WithHousehold also prices what counts in the reports of a person's household,
@@ -77,6 +80,14 @@ func NewLiveService(db *gorm.DB, alphaVantageKey string) *Service {
 // of one whose prices are. shared lists those accounts for several people.
 func (s *Service) WithHousehold(shared func(ctx context.Context, userIDs []int64) ([]int64, error)) *Service {
 	s.shared = shared
+	return s
+}
+
+// WithSplits runs settle after a refresh that saved splits. A split is the same
+// for everyone who holds the stock, also for those whose prices are not
+// refreshed.
+func (s *Service) WithSplits(settle func(ctx context.Context) error) *Service {
+	s.settle = settle
 	return s
 }
 
@@ -167,22 +178,28 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, use
 			}
 		}
 	}
+	if round.splits && s.settle != nil {
+		if err := s.settle(ctx); err != nil {
+			return nil, fmt.Errorf("prices: splits: %w", err)
+		}
+	}
 	return result, nil
 }
 
 // round is what one refresh already asked for, whatever the answer.
 type round struct {
+	splits  bool // some were saved
 	current map[int64]bool
 	closes  map[int64]span
 	refused map[string]bool
 }
 
-func newRound() round {
-	return round{current: map[int64]bool{}, closes: map[int64]span{}, refused: map[string]bool{}}
+func newRound() *round {
+	return &round{current: map[int64]bool{}, closes: map[int64]span{}, refused: map[string]bool{}}
 }
 
 // refreshCurrent asks the providers for the present price of what is held.
-func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.Asset, quote model.Asset, accounts []repository.AccountSet, round round, result *RefreshResult) error {
+func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.Asset, quote model.Asset, accounts []repository.AccountSet, round *round, result *RefreshResult) error {
 	var held []model.Asset
 	for _, set := range accounts {
 		positions, err := s.positions.ListIn(ctx, set)

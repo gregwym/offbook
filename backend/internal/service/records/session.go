@@ -57,8 +57,8 @@ func newSession(ctx context.Context, tx *gorm.DB, receipt *model.ChangeReceipt) 
 		accounts: service.NewAccountService(tx, accounts, assets, current).
 			WithValuation(valuation.NewService(current, prices, assets, accounts)),
 		transactions: service.NewTransactionService(transactions, accounts, categories).
-			WithStatementPositions(tx, assets),
-		trades:     service.NewTradeService(tx, accounts, assets),
+			WithStatementPositions(tx, assets).InBatch(),
+		trades:     service.NewTradeService(tx, accounts, assets).InBatch(),
 		categories: service.NewCategoryService(tx),
 		rules:      service.NewCategorizationRuleService(rules, categories).WithBulkApply(transactions, tx).WithAccounts(accounts),
 		budgets:    service.NewBudgetService(repository.NewBudgetRepository(tx), categories),

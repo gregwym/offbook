@@ -4,9 +4,9 @@ import { listTransactions } from '../../api/transactions'
 import { updateUserSettings } from '../../api/userSettings'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { errMsg } from '../../lib/errors'
+import { TAX_RATE_ERROR, taxRateChange } from '../../lib/taxRates'
 import type { AfterTaxHolding, AfterTaxUnknown } from '../../types/dashboard'
 import type { Transaction } from '../../types/transaction'
-import type { UpdateUserSettingsInput } from '../../types/userSettings'
 import { AmountDisplay } from '../AmountDisplay'
 import { EditDetailsModal } from '../EditDetailsModal'
 import { PartialBadge } from '../PartialBadge'
@@ -29,8 +29,8 @@ function termLabel(term: string | undefined): string {
   }
 }
 
-// AfterTaxDetail explains the estimate on the Net worth card and is the only
-// place the two tax rates are edited (#1261).
+// AfterTaxDetail explains the estimate on the Net worth card. The two tax rates
+// can be changed here and in Settings (#1261).
 export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
   const at = data.after_tax
   const currency = at?.currency ?? data.net_worth_currency ?? 'USD'
@@ -44,32 +44,11 @@ export function AfterTaxDetail({ data, view, onClose, onSaved }: Props) {
 
   if (!at) return null
 
-  const parseRate = (text: string): string | null => {
-    const trimmed = text.trim()
-    if (trimmed === '') return ''
-    if (!/^\d+(\.\d+)?$/.test(trimmed)) return null
-    const n = Number(trimmed)
-    if (!(n >= 0 && n <= 100)) return null
-    return trimmed
-  }
-
   const saveRates = async () => {
-    const nextLong = parseRate(longRate)
-    const nextShort = parseRate(shortRate)
-    if (nextLong == null || nextShort == null) {
-      setError('Tax rates must be numbers between 0 and 100.')
+    const patch = taxRateChange({ long_term_tax_rate: at.long_term_rate, short_term_tax_rate: at.short_term_rate }, longRate, shortRate)
+    if (!patch) {
+      setError(TAX_RATE_ERROR)
       return
-    }
-    const patch: UpdateUserSettingsInput = {}
-    if (nextLong === '') {
-      if (at.long_term_rate != null) patch.clear_long_term_tax_rate = true
-    } else if (nextLong !== (at.long_term_rate ?? '')) {
-      patch.long_term_tax_rate = nextLong
-    }
-    if (nextShort === '') {
-      if (at.short_term_rate != null) patch.clear_short_term_tax_rate = true
-    } else if (nextShort !== (at.short_term_rate ?? '')) {
-      patch.short_term_tax_rate = nextShort
     }
     if (Object.keys(patch).length === 0) return
     setSaving(true)

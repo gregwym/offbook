@@ -1,14 +1,14 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { AppearanceSection } from './AppearanceSection'
+import { TabOrderSection } from './TabOrderSection'
 import { useScopeStore } from '../../store/scopeStore'
 import { renderPage, resetStores } from '../../test/testUtils'
 
-function openAppearance() {
+function openTabOrder() {
   return renderPage(
-    <Routes><Route path="/settings/appearance" element={<AppearanceSection />} /></Routes>,
-    '/settings/appearance',
+    <Routes><Route path="/settings/tabs" element={<TabOrderSection />} /></Routes>,
+    '/settings/tabs',
   )
 }
 
@@ -27,7 +27,7 @@ beforeEach(() => resetStores())
 
 describe('TabOrderSection', () => {
   it('lists the personal tabs in the default order and lets a person move one', () => {
-    openAppearance()
+    openTabOrder()
     expect(screen.getByRole('heading', { name: 'Tab order' })).toBeInTheDocument()
     expect(rowLabels()).toEqual(['Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings'])
 
@@ -61,20 +61,19 @@ describe('TabOrderSection', () => {
   })
 
   it('offers a Household list only when the person has a household, and remembers each book separately', () => {
-    const first = openAppearance()
+    const first = openTabOrder()
     expect(screen.queryByRole('group', { name: 'Book for tab order' })).toBeNull()
-    expect(rowLabels()).not.toContain('Members')
     first.unmount()
 
     useScopeStore.setState({ active: 'personal', available: ['personal', 'household'], householdId: 10 })
-    openAppearance()
+    openTabOrder()
     const books = screen.getByRole('group', { name: 'Book for tab order' })
     fireEvent.click(within(books).getByRole('button', { name: 'Household' }))
-    expect(rowLabels()).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Members', 'Settings'])
+    expect(rowLabels()).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Move Members up' }))
-    expect(rowLabels()).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Members', 'Goals', 'Settings'])
-    expect(getStoredOrder('1.household')).toEqual(['insights', 'investments', 'reports', 'budgets', 'members', 'goals', 'settings'])
+    fireEvent.click(screen.getByRole('button', { name: 'Move Goals up' }))
+    expect(rowLabels()).toEqual(['Insights', 'Investments', 'Reports', 'Goals', 'Budgets', 'Settings'])
+    expect(getStoredOrder('1.household')).toEqual(['insights', 'investments', 'reports', 'goals', 'budgets', 'settings'])
 
     // Personal kept its own default order.
     fireEvent.click(within(books).getByRole('button', { name: 'Personal' }))

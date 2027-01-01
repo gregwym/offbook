@@ -81,7 +81,7 @@ func (r *DashboardRepository) portfolioEntries(ctx context.Context, accounts Acc
 			       CASE WHEN began.split THEN '`+model.StockSplitsCategorySlug+`' ELSE COALESCE(c.slug, '') END AS slug, COALESCE(parent.slug, '') AS parent_slug,
 			       t.transfer_pair_id AS pair_id,
 			       t.total_cost IS NOT NULL AS has_total_cost,
-			       COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') AS label
+			       CASE WHEN began.split THEN 'Stock split' ELSE COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, '') END AS label
 			FROM transactions t `+join+`
 			LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 			LEFT JOIN categories c ON c.id = t.category_id

@@ -1,25 +1,24 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { DoorOpen, Trash2 } from 'lucide-react'
-import { CardHeader } from '../components/CardHeader'
-import { ConfirmDialog } from '../components/ConfirmDialog'
-import { Field } from '../components/Field'
-import { LoadFailed } from '../components/LoadFailed'
-import { NoHousehold } from '../components/NoHousehold'
-import { PageHeader } from '../components/PageHeader'
-import { VisibilityMenu } from '../components/VisibilityMenu'
-import { VISIBILITY_LABEL, VISIBILITY_OPTIONS } from '../lib/shareVisibility'
-import { listHouseholdAccountShares, setAccountShare, type AccountShareVisibility, type AccountVisibilityRow } from '../api/accountShares'
-import { describeError } from '../lib/errors'
-import { accountTypeLabel } from '../types/account'
-import { transferOwner } from '../api/households'
-import { useAuthStore } from '../store/authStore'
-import { useHouseholdStore } from '../store/householdStore'
-import { useScopeStore } from '../store/scopeStore'
+import { CardHeader } from '../CardHeader'
+import { ConfirmDialog } from '../ConfirmDialog'
+import { Field } from '../Field'
+import { LoadFailed } from '../LoadFailed'
+import { NoHousehold } from '../NoHousehold'
+import { VisibilityMenu } from '../VisibilityMenu'
+import { VISIBILITY_LABEL, VISIBILITY_OPTIONS } from '../../lib/shareVisibility'
+import { listHouseholdAccountShares, setAccountShare, type AccountShareVisibility, type AccountVisibilityRow } from '../../api/accountShares'
+import { describeError } from '../../lib/errors'
+import { accountTypeLabel } from '../../types/account'
+import { transferOwner } from '../../api/households'
+import { useAuthStore } from '../../store/authStore'
+import { useHouseholdStore } from '../../store/householdStore'
+import { useScopeStore } from '../../store/scopeStore'
 
 const ROLES = { owner: 'the owner', contributor: 'a contributor', view_only: 'view-only' }
 
-export function HouseholdSettingsPage() {
+export function HouseholdSection() {
   const { householdId } = useScopeStore()
   const hydrateScope = useScopeStore((s) => s.hydrate)
   const meID = useAuthStore((s) => s.user?.id ?? null)
@@ -68,8 +67,7 @@ export function HouseholdSettingsPage() {
 
   return (
     <div>
-      <PageHeader title="Household settings" sub={`${detail.household.name} · You are ${ROLES[detail.role]}`} />
-      <div className="max-w-3xl space-y-4">
+      <div className="space-y-4">
         {error && !asking && (
           <div role="alert" className="note note-error flex items-start justify-between gap-3">
             <span>{error}</span>
@@ -78,7 +76,8 @@ export function HouseholdSettingsPage() {
         )}
 
         <section aria-label="Profile" className="card card-pad">
-          <CardHeader title="Profile" />
+          <CardHeader title={detail.household.name} />
+          <p className="mt-1 text-[0.8125rem] text-sub">You are {ROLES[detail.role]}.{!isOwner && ' Only the owner can rename the household.'}</p>
           <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
             <Field label="Name" className="block min-w-48 flex-1">
               <input type="text" disabled={!isOwner} value={name} onChange={(e) => setNameEdit(e.target.value)} className="input w-full" />
@@ -93,7 +92,7 @@ export function HouseholdSettingsPage() {
           <section aria-label="Ownership" className="card card-pad">
             <CardHeader title="Ownership" />
             {others.length === 0 ? (
-              <p className="mt-1 text-sub">To hand the household over, invite someone from Members first.</p>
+              <p className="mt-1 text-sub">To hand the household over, invite someone from <Link to="/settings/members" className="link">Members</Link> first.</p>
             ) : (
               <>
                 <p className="mt-1 text-[0.8125rem] text-sub">The new owner invites and removes members and can rename the household. You stay as a contributor.</p>

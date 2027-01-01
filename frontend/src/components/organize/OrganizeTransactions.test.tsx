@@ -29,7 +29,7 @@ function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}, rest
       const change = await request.json() as { classification_preferences: string }
       sent.push(['preferences', change.classification_preferences])
       state.view = { ...state.view, preferences: change.classification_preferences }
-      return ok({ user_id: 1, auto_price_refresh: false, ...change })
+      return ok({ user_id: 1, ...change })
     }),
     http.post(`${API}/organize/estimate`, () => {
       sent.push(['estimate'])

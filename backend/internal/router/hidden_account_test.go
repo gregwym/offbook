@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
@@ -105,6 +106,7 @@ var restReads = map[string]read{
 	"GET /me":                                  {fixed: []string{"/me"}},
 	"GET /me/scope":                            {fixed: []string{"/me/scope"}},
 	"GET /me/settings":                         {fixed: []string{"/me/settings"}},
+	"GET /server/settings":                     {fixed: []string{"/server/settings"}},
 	"GET /ai/settings":                         {fixed: []string{"/ai/settings"}},
 	"GET /setup/status":                        {fixed: []string{"/setup/status"}},
 	"GET /plaid/items/:item_id/errors":         {except: "Settings shows the state of a connection, whose accounts may be hidden"},
@@ -239,6 +241,9 @@ func newShelfWithConfig(t *testing.T, cfg config.Config, rec ...*testutil.SQLRec
 	s.api = router.New(cfg, s.served)
 	s.server = httptest.NewServer(s.api)
 	t.Cleanup(s.server.Close)
+
+	// Setting up a server writes this row before anybody can sign in.
+	s.ok(s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.InstanceConfig{ID: 1, SignupMode: model.SignupModeInviteOnly}).Error)
 
 	usd := testutil.LookupUSDAssetID(t, s.db)
 	year := time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly)

@@ -158,10 +158,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64,
 	// instead of re-running the import and overwriting the audit row.
 	var res *ImportResult
 	claimed := false
-	err = svc.inTx(ctx, func(ts *TransactionService) error {
-		if err := lockBook(ts.db, userID); err != nil {
-			return err
-		}
+	err = svc.changeLedger(ctx, userID, func(ts *TransactionService) error {
 		ok, err := ts.jobRepo.TransitionStatus(ctx, userID, jobID, "extracted", "processing")
 		if err != nil {
 			return fmt.Errorf("claim import job: %w", err)
