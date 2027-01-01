@@ -17,7 +17,7 @@ Transactions are filed without a review, so nobody goes through them one by one 
 | Suggestion | Reason |
 |---|---|
 | File a merchant under one category | The owner chose that category for the merchant at least twice and no other, or at least four fifths of at least four entries are in it. Only entries of a kind the bank also reports there |
-| Add a rule | The owner made the same choice by hand at least 3 times, on 3 days, for more than one account or bank category. Offbook repeats a choice within one account by itself. The rule must reach no other merchant |
+| Add a rule | The owner made the same choice by hand at least 3 times, on 3 days, for more than one bank category. Offbook repeats a choice within one bank category by itself ([ADR 0043](0043-one-classification-flow.md)). The rule must reach no other merchant |
 | Merge or remove a category | Two have the same name, a category the owner made has at most 2 entries after 90 days, or the model finds two that mean the same |
 | Merge or remove a tag | Two spellings of one, or at most 2 entries and none for a year |
 

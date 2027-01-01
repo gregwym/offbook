@@ -11,16 +11,19 @@ import { CategoryPicker } from '../CategoryPicker'
 import { DateDisplay } from '../DateDisplay'
 import { DetailLine } from '../DetailLine'
 import { ModalShell } from '../ModalShell'
+import { EditNote, type EditNoteProps } from './EditNote'
 import { transactionView } from './transactionView'
 
 const SOURCES: Record<Transaction['source'], string> = { manual: 'Added by hand', plaid: 'Bank connection', csv: 'CSV file', pdf: 'PDF statement' }
 
 // TransactionDrawer is everything about one transaction, and what can be done
 // with it.
-export function TransactionDrawer({ tx, error, account, asset, categories, category, categoryByID, onCategoryChange, onNewCategory, onSplit, onEdit, onRecords, onCreateRule, onToggleHidden, onTagClick, onDelete, onClose }: {
+export function TransactionDrawer({ tx, error, note, account, asset, categories, category, categoryByID, onCategoryChange, onNewCategory, onSplit, onEdit, onRecords, onCreateRule, onToggleHidden, onTagClick, onDelete, onClose }: {
   tx: Transaction
   // Why the last change here was not saved.
   error: string | null
+  // What the last change here did to other transactions.
+  note?: EditNoteProps | null
   account?: Account
   asset?: Asset
   categories: Category[]
@@ -91,6 +94,7 @@ export function TransactionDrawer({ tx, error, account, asset, categories, categ
                 onChange={(value) => onCategoryChange(value === '' ? null : Number(value))}
                 onNew={onNewCategory}
               />
+              {note && <div className="mt-2"><EditNote {...note} /></div>}
             </>
           )}
         </div>

@@ -620,6 +620,31 @@ describe('TransactionsPage bulk edit (#567)', () => {
     await expectHealthySmoke()
   })
 
+  it('says which other rows a category reached, and undoes them together', async () => {
+    const { rows } = installBulkApi()
+    server.use(
+      http.patch(`${API}/transactions/:id`, async ({ request }) => {
+        const { category_id } = (await request.json()) as { category_id: number }
+        for (const t of rows) t.category_id = category_id
+        return HttpResponse.json({ data: rows[0], followed: 2, receipt_id: 9 })
+      }),
+      http.post(`${API}/changes/9/undo`, () => {
+        for (const t of rows) t.category_id = null
+        return HttpResponse.json({ data: { restored: 3, kept: 0, kept_categories: 0 } })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open SHOP 1' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction SHOP 1' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for SHOP 1' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Groceries' }))
+
+    expect(await within(drawer).findByText('2 transactions from the same merchant changed too.')).toBeInTheDocument()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Undo' }))
+    expect(await within(drawer).findByText('Undone: 3 transactions restored.')).toBeInTheDocument()
+    expect(rows.every((t) => t.category_id === null)).toBe(true)
+  })
+
   it('offers the undo again when it failed', async () => {
     const { rows } = installBulkApi()
     server.use(http.post(`${API}/changes/:id/undo`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 }), { once: true }))

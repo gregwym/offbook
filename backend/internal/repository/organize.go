@@ -35,11 +35,13 @@ func notIncomeCategory(column string) string {
 }
 
 // ManualChoices are the categories a person picked in the given accounts.
+// Trades file themselves, so a choice of Investments teaches nothing.
 func ManualChoices(ctx context.Context, db *gorm.DB, accounts AccountSet) ([]model.Transaction, error) {
 	where, arg := accounts.where("transactions.user_id", "transactions.account_id")
 	var rows []model.Transaction
 	err := wholeFlows(db.WithContext(ctx).Model(&model.Transaction{})).
-		Where(notUncountedCategory("transactions.category_id")).
+		Where("("+notUncountedCategory("transactions.category_id")+
+			" OR transactions.category_id IN (SELECT id FROM categories WHERE txn_in_transfer_category(id)))").
 		Select("transactions.id, transactions.source, transactions.transaction_date, transactions.account_id, transactions.asset_id, transactions.amount, transactions.merchant_name, transactions.description_clean, transactions.category_id, transactions.tags, transactions.auto_tags").
 		Joins("JOIN categories c ON c.id=transactions.category_id AND c.deleted_at IS NULL AND c.slug <> ?", model.ReconciliationCategorySlug).
 		Where(where, arg).Where("transactions.categorization_method = 'manual'").

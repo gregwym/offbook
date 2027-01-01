@@ -411,6 +411,7 @@ func (s *shelf) addAccounts() {
 	s.ids["xspend"] = spend.ID
 	s.ids["xrecord"] = testutil.SeedBankRecord(s, s.db, spend, "spend-"+s.ids["connection"].(string)).ID
 	s.flow(card, "Unknown stall", "-19", 0, "")
+	s.flow(card, "Unknown kiosk", "-18", 0, "")
 	s.flow(card, "Mystery shop", "-9", 0, "shopping") // which suggests a category for the one in Checking
 	s.flow(card, "Second vet", "-25", 0, "pets")
 	s.flow(card, "Card payment", "300", 1, "transfer") // the other side of the one in Checking

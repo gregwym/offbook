@@ -2,6 +2,7 @@ import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
   BulkEditAction,
   BulkEditResult,
+  CategoryEdit,
   CreateTransactionInput,
   ActivityEvidence,
   TagCount,
@@ -81,6 +82,13 @@ export async function createTransaction(input: CreateTransactionInput): Promise<
 export async function updateTransaction(id: number, input: UpdateTransactionInput): Promise<Transaction> {
   const res = await apiClient.patch<ApiItem<Transaction>>(`/transactions/${id}`, input)
   return res.data.data
+}
+
+// categorizeTransaction sets the category of a transaction, or leaves it
+// without one. The merchant's other transactions follow a category.
+export async function categorizeTransaction(id: number, categoryID: number | null): Promise<CategoryEdit> {
+  const res = await apiClient.patch<CategoryEdit>(`/transactions/${id}`, categoryID === null ? { clear_category: true } : { category_id: categoryID })
+  return { followed: res.data.followed, receipt_id: res.data.receipt_id }
 }
 
 // bulkEditTransactions sets the category of, or hides/unhides, the selected

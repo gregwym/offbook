@@ -26,7 +26,6 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	w.model.verdicts["SURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.9}
 	w.model.verdicts["UNSURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.3}
 	w.model.verdicts["CREATES"] = categorization.Verdict{NewName: "Hobbies", Confidence: 0.9}
-	// Leaving income and spending is for the owner to confirm.
 	w.model.verdicts["MOVED"] = categorization.Verdict{CategorySlug: "transfer", Confidence: 0.95}
 	w.pass()
 	if row := w.read(sure.ID); value(row.CategoryID) != w.category("shopping") || value(row.CategorizationMethod) != fromAI {
@@ -38,7 +37,9 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	if row := w.read(bank.ID); value(row.CategoryID) != w.category("groceries") || value(row.CategorizationMethod) != service.MethodBank {
 		t.Errorf("bank: %+v", row)
 	}
-	for _, txn := range []*model.Transaction{unsure, creates, moved, guess, old} {
+	w.is("moved", moved, "transfer", fromAI)
+	w.is("old", old, "shopping", fromAI)
+	for _, txn := range []*model.Transaction{unsure, creates, guess} {
 		if row := w.read(txn.ID); row.CategoryID != nil || !row.Unsettled() {
 			t.Errorf("%s was filed: %+v", *txn.MerchantName, row)
 		}

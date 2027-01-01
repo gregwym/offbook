@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	csvmerchant "github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -78,8 +76,6 @@ type row struct {
 	symbol string
 }
 
-func (r *row) investment() bool { return r.bank.Product == "investment" }
-
 // group is every transaction that asks the same question about the same current
 // category.
 type group struct {
@@ -120,19 +116,20 @@ type book struct {
 	cats categories
 	// catalog also has the reconciliation role, so that names are checked
 	// against every category.
-	catalog   service.CategoryCatalog
-	options   []categorization.CategoryOption
-	filer     *service.Filer
+	catalog service.CategoryCatalog
+	options []categorization.CategoryOption
+	filer   *service.Filer
+	// between are the halves of transfers between the owner's own accounts.
+	between   map[int64]bool
 	answers   map[string]model.ClassificationAnswer
 	groups    []*group
 	unsettled int
 }
 
-// load reads the ledger and groups it into questions. added narrows it to
-// the transactions an automatic run may settle since then; nil loads everything the owner can
-// decide.
-func (s *Service) load(ctx context.Context, uid int64, run *model.ClassificationRun, added *time.Time) (*book, error) {
-	b := &book{uid: uid, run: run, auto: added != nil}
+// load reads the ledger and groups it into questions: what an automatic run
+// may file, or everything the owner can decide.
+func (s *Service) load(ctx context.Context, uid int64, run *model.ClassificationRun, auto bool) (*book, error) {
+	b := &book{uid: uid, run: run, auto: auto}
 	var err error
 	if b.hidden, err = s.runs.HiddenAccounts(ctx); err != nil {
 		return nil, err
@@ -145,8 +142,8 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		since = run.Since
 	}
 	var rows []model.Transaction
-	if added != nil {
-		rows, err = s.runs.NewRows(ctx, uid, *added)
+	if auto {
+		rows, err = s.runs.RowsToFile(ctx, uid)
 	} else {
 		rows, err = s.runs.Rows(ctx, uid, since != nil)
 	}
@@ -165,6 +162,9 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	}
 	b.cats, b.catalog = newCategories(cats), service.NewCategoryCatalog(cats)
 	if b.filer, err = service.LoadFiler(ctx, s.db, uid, repository.ShownAccounts(uid)); err != nil {
+		return nil, err
+	}
+	if b.between, err = b.filer.OwnTransfers(ctx, s.db, uid); err != nil {
 		return nil, err
 	}
 	described, err := s.describe(ctx, uid, rows)
@@ -256,18 +256,7 @@ func (b *book) question(r *row, merchant string) string {
 		r.bank.Product, r.bank.Primary, r.bank.Detailed, r.bank.Kind, r.bank.Subtype)
 }
 
-// words normalizes a name for comparison and drops the parts with digits:
-// store numbers, order references, share counts and prices.
-func words(s string) string {
-	parts := strings.FieldsFunc(strings.ToUpper(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	kept := slices.DeleteFunc(slices.Clone(parts), func(w string) bool { return strings.ContainsFunc(w, unicode.IsDigit) })
-	if len(kept) == 0 {
-		kept = parts
-	}
-	return strings.Join(kept, " ")
-}
+func words(s string) string { return categorization.Words(s) }
 
 // title is the name the Transactions page leads with.
 func title(t *model.Transaction) string {

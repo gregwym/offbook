@@ -537,6 +537,9 @@ func updateTransaction(s *session, id int64, f transactionFields) error {
 	if _, err := s.transactions.Update(s.ctx, s.userID, id, in); err != nil {
 		return err
 	}
+	if in.CategoryID != nil {
+		s.filed = append(s.filed, id)
+	}
 	if len(f.Splits.Or(nil)) == 0 {
 		return nil
 	}

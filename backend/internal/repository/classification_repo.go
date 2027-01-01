@@ -156,31 +156,59 @@ func (r ClassificationRepository) ForgetUnusable(ctx context.Context, runID int6
 	return r.db.WithContext(ctx).Where("run_id = ? AND unusable", runID).Delete(&model.ClassificationAnswer{}).Error
 }
 
-// UsersWithNewRows lists users with unsettled transactions added since
-// a moment.
-func (r ClassificationRepository) UsersWithNewRows(ctx context.Context, since time.Time) ([]int64, error) {
+// UsersToFile lists the users who have transactions that automatic
+// classification may file.
+func (r ClassificationRepository) UsersToFile(ctx context.Context) ([]int64, error) {
 	var ids []int64
-	err := r.newRows(ctx, since).Distinct().Order("user_id").Pluck("user_id", &ids).Error
+	err := filable(r.db.WithContext(ctx)).Distinct().Order("user_id").Pluck("user_id", &ids).Error
 	return ids, err
 }
 
-// NewRows lists the rows automatic classification may settle: unsettled ones
-// added since a moment outside hidden accounts that the owner neither deleted before nor took back
-// from an earlier automatic run.
-func (r ClassificationRepository) NewRows(ctx context.Context, uid int64, since time.Time) ([]model.Transaction, error) {
+// RowsToFile lists the transactions automatic classification may file, however
+// old they are.
+func (r ClassificationRepository) RowsToFile(ctx context.Context, uid int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
-	err := r.newRows(ctx, since).Where("transactions.user_id = ?", uid).Order("transactions.id").Find(&rows).Error
+	err := filable(r.db.WithContext(ctx)).Where("transactions.user_id = ?", uid).Order("transactions.id").Find(&rows).Error
 	return rows, err
 }
 
-func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) *gorm.DB {
-	return unsettled(r.db.WithContext(ctx).Model(&model.Transaction{})).
-		Where(Shown("transactions.account_id")).
-		Where("transactions.restored_after_user_delete_at IS NULL").
-		Where("transactions.created_at >= ? AND transactions.transaction_date >= ?", since, since.UTC().Format(time.DateOnly)).
-		Where(`NOT EXISTS (SELECT 1 FROM record_changes c JOIN change_receipts r ON r.id = c.receipt_id
+// filable are the transactions outside hidden accounts that wait for a
+// category or have only the bank's. A loan files its own payments (ADR 0061).
+func filable(db *gorm.DB) *gorm.DB {
+	return notTakenBack(wholeFlows(db.Model(&model.Transaction{}))).Where(Shown("transactions.account_id")).
+		Where(unsettledCategory+" OR transactions.categorization_method = ? AND "+outsideLoans, model.CategorizationBank)
+}
+
+const outsideLoans = "transactions.account_id NOT IN (SELECT id FROM accounts WHERE account_type = 'loan')"
+
+// notTakenBack leaves out what stays with the owner: an entry they deleted that
+// the bank sent again, and one they took back from an automatic run.
+func notTakenBack(q *gorm.DB) *gorm.DB {
+	return q.Where("transactions.restored_after_user_delete_at IS NULL").
+		Where(`transactions.id NOT IN (SELECT c.row_id FROM record_changes c JOIN change_receipts r ON r.id = c.receipt_id
 			JOIN change_receipts u ON u.undo_of = r.id
-			WHERE c.table_name = 'transactions' AND c.row_id = transactions.id AND r.origin = ?)`, model.OriginAuto)
+			WHERE c.table_name = 'transactions' AND r.origin = ?)`, model.OriginAuto)
+}
+
+// RowsToFollow lists the transactions outside hidden accounts that take over
+// what the owner chooses for the same merchant: everything that neither the
+// owner, a rule nor a loan filed, in the given assets.
+func RowsToFollow(ctx context.Context, db *gorm.DB, uid int64, assets []int64) ([]model.Transaction, error) {
+	var rows []model.Transaction
+	err := notTakenBack(wholeFlows(db.WithContext(ctx).Model(&model.Transaction{}))).
+		Where(ShownAccounts(uid).where("transactions.user_id", "transactions.account_id")).
+		Where("transactions.asset_id IN ? AND ("+unsettledCategory+" OR transactions.categorization_method NOT IN ('manual', 'rule') AND "+outsideLoans+")", assets).
+		Order("transactions.id").Find(&rows).Error
+	return rows, err
+}
+
+// FileRows gives transactions a category that the owner did not pick.
+func FileRows(ctx context.Context, tx *gorm.DB, uid int64, ids []int64, category int64, method string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND id IN ?", uid, ids).
+		Updates(map[string]any{"category_id": category, "categorization_method": method, "categorization_rule_id": nil}).Error
 }
 
 // Rows lists the unsettled transactions outside hidden accounts. With everything also those that a

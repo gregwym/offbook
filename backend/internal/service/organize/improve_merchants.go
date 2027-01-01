@@ -176,15 +176,15 @@ func (m merchant) target() (id int64, chosen bool) {
 }
 
 // pattern is the text of a rule that would have saved the owner the fixed
-// ones, or "". It has to be a habit: entries of several days, in several
-// accounts or of several kinds, since Offbook repeats a choice for the same
-// account and kind by itself. The rule may reach nothing else.
+// ones, or "". It has to be a habit: entries of several days and of several
+// kinds, since Offbook repeats a choice for the same kind by itself. The rule
+// may reach nothing else.
 func (b *book) pattern(name string, target int64, move, fixed []row, settled []model.Transaction) string {
 	days, places := map[string]bool{}, map[string]bool{}
 	reached := map[int64]bool{}
 	for _, r := range fixed {
 		days[r.CreatedAt.UTC().Format("2006-01-02")] = true
-		places[digest(r.AccountID, r.AssetID, r.bank.Detailed)] = true
+		places[digest(r.AssetID, r.bank.Detailed)] = true
 		reached[r.ID] = true
 	}
 	if len(fixed) < minRepeats || len(days) < minRepeats || len(places) < 2 || len(name) < 4 {

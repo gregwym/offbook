@@ -71,8 +71,8 @@ func TestManualChoicesAtProductionScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqls := rec.snapshot()
-	if len(out) != 1980 || len(sqls) != 1 {
-		t.Fatalf("rows=%d statements=%d, want 1980 and 1", len(out), len(sqls))
+	if len(out) != 2376 || len(sqls) != 1 {
+		t.Fatalf("rows=%d statements=%d, want 2376 and 1", len(out), len(sqls))
 	}
 	if !strings.Contains(sqls[0], "txn_in_uncounted_category(id)") || strings.Contains(sqls[0], "txn_in_uncounted_category(transactions.category_id)") {
 		t.Errorf("ManualChoices SQL still checks the tree per row: %s", sqls[0])
@@ -86,7 +86,7 @@ func TestManualChoicesAtProductionScale(t *testing.T) {
 		t.Errorf("ManualChoices plan has no once-per-category subplan:\n%s", text)
 	}
 	for _, line := range plan {
-		if strings.Contains(line, "txn_in_uncounted_category") && strings.Contains(line, "loops=1980") {
+		if strings.Contains(line, "txn_in_uncounted_category") && strings.Contains(line, "loops=2376") {
 			t.Errorf("function still runs once per ledger row: %s", line)
 		}
 	}

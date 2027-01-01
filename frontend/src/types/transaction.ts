@@ -622,8 +622,14 @@ export type TagCount = { name: string; count: number }
 // Bulk edit (#567): exactly one action over the selected rows.
 export type BulkEditAction = { category_id: number } | { clear_category: true } | { hidden: boolean }
 
+// CategoryEdit says how many other transactions of the merchant took over a
+// category. The receipt undoes the edit with all of them.
+export type CategoryEdit = { followed?: number; receipt_id?: number }
+
 export type BulkEditResult = {
   updated: number
+  // Other transactions of the same merchants that took over the category.
+  followed?: number
   // Split parents are skipped by a category edit: their category lives on the lines.
   skipped_split: number
   // Undoes the edit. Absent when nothing changed.

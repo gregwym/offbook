@@ -147,6 +147,8 @@ function TransactionList({ scope }: { scope?: Scope }) {
   const setOpen = (next: { trade?: number; tx?: number }) => {
     if (next.trade !== open.trade) filters.selectTrade(next.trade)
     showTransaction(next.tx)
+    // What the last edit did is about the transaction it was made in.
+    if (next.tx !== undefined) actions.dismiss()
   }
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [newRule, setNewRule] = useState<string | null>(null)
@@ -220,13 +222,17 @@ function TransactionList({ scope }: { scope?: Scope }) {
   // Every row and drawer edits the category the same way. The store shows a
   // failure. A trade's other side from another page is not in the store, so
   // the list loads again to show its change.
+  const categorize = (t: Transaction, categoryID: number | null) => {
+    void setCategory(t.id, categoryID).then((edit) => {
+      actions.followed(edit)
+      if (!edit.followed && !transactions.some((other) => other.id === t.id)) reload()
+    }, () => {})
+  }
   const categoryEdits = (t: Transaction) => ({
     category: categoryByID.get(t.category_id ?? 0),
     categories,
-    onCategoryChange: (categoryID: number | null) => {
-      void setCategory(t.id, categoryID).then(() => { if (!transactions.some((other) => other.id === t.id)) reload() }, () => {})
-    },
-    onNewCategory: newCategory && ((name: string) => newCategory(name, (c) => { void setCategory(t.id, c.id) })),
+    onCategoryChange: (categoryID: number | null) => categorize(t, categoryID),
+    onNewCategory: newCategory && ((name: string) => newCategory(name, (c) => categorize(t, c.id))),
   })
   const filterByTag = (tag: string) => {
     filters.setTag(tag)
@@ -398,6 +404,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         <TransactionDrawer
           tx={shown}
           error={error}
+          note={actions.outcome && { message: actions.outcome.message, busy: actions.busy, onUndo: actions.outcome.undo && (() => void actions.outcome?.undo?.()) }}
           account={accountByID.get(shown.account_id)}
           asset={assetByID.get(shown.asset_id)}
           {...categoryEdits(shown)}
@@ -504,7 +511,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         />
       )}
 
-      {actions.outcome && (
+      {actions.outcome && !shown && (
         <Toast
           message={actions.outcome.message}
           busy={actions.busy}

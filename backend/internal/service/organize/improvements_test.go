@@ -173,7 +173,7 @@ func TestRepeatedChoiceBecomesARule(t *testing.T) {
 	groceries, shopping := w.category("groceries"), w.category("shopping")
 	card := w.newAccount("credit_card")
 	mine := w.bank(w.spend("Corner Kiosk", "-1", filed(groceries, "manual"), cameIn(1)), "bank", shop("KIOSK"))
-	w.bank(w.spend("Corner Kiosk", "-2", filed(groceries, "manual"), cameIn(8), inAccount(card)), "bank", shop("KIOSK"))
+	w.bank(w.spend("Corner Kiosk", "-2", filed(groceries, "manual"), cameIn(8), inAccount(card)), "bank", shop("SNACKS"))
 	stray := w.bank(w.spend("Corner Kiosk", "-3", filed(shopping, service.MethodBank), inAccount(w.newAccount("cash"))), "bank", shop("KIOSK"))
 	if v := w.only(w.look()); v.Kind != fileMerchant {
 		t.Fatalf("twice is no habit: %+v", v)

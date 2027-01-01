@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   bulkEditTransactions,
+  categorizeTransaction,
   createTransaction as apiCreate,
   deleteTransaction as apiDelete,
   listTransactions,
@@ -13,6 +14,7 @@ import type { Undone } from '../types/change'
 import type {
   BulkEditAction,
   BulkEditResult,
+  CategoryEdit,
   CreateTransactionInput,
   Transaction,
   UpdateTransactionInput,
@@ -44,8 +46,10 @@ type State = {
   setFilter: (f: TransactionListFilter) => void
   setPage: (p: number) => void
   create: (input: CreateTransactionInput) => Promise<Transaction>
-  // Optimistic update: applies locally, then PATCHes; reverts on failure.
-  setCategory: (id: number, categoryID: number | null) => Promise<void>
+  // Optimistic update: applies locally, then PATCHes; reverts on failure. When
+  // the merchant's other transactions took over the category, the list loads
+  // again.
+  setCategory: (id: number, categoryID: number | null) => Promise<CategoryEdit>
   update: (id: number, input: UpdateTransactionInput) => Promise<Transaction>
   remove: (id: number) => Promise<void>
   // How many answers Organize waits for, once the changes under way are saved:
@@ -197,16 +201,15 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
       // the row vanishes.
       .filter((t) => (filterMethod ? t.categorization_method === filterMethod : true))
     set({ transactions: next })
+    let edit: CategoryEdit
     try {
-      if (categoryID === null) {
-        await track(apiUpdate(id, { clear_category: true }))
-      } else {
-        await track(apiUpdate(id, { category_id: categoryID }))
-      }
+      edit = await track(categorizeTransaction(id, categoryID))
     } catch (err) {
       set({ transactions: restored(before, get().transactions, new Set([id])), error: errMsg(err) })
       throw err
     }
+    if (edit.followed) await get().fetch()
+    return edit
   },
 
   update: async (id, input) => {
