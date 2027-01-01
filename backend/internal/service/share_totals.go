@@ -195,7 +195,7 @@ func matchShareTotals(statements [][]shareMove, paired map[int64]bool, bank []sh
 func (b accountBook) shares(asset int64, bank bool, not map[int64]bool) []shareMove {
 	var out []shareMove
 	for _, t := range b.Rows {
-		if t.AssetID == asset && t.Kind == model.KindFlow && !t.Pending && (t.Source == model.SourcePlaid) == bank && !not[t.ID] {
+		if t.AssetID == asset && t.Kind == model.KindFlow && listable(&t) && !t.Pending && (t.Source == model.SourcePlaid) == bank && !not[t.ID] {
 			out = append(out, shareMove{t.ID, calendarDay(t.TransactionDate), t.Amount})
 		}
 	}

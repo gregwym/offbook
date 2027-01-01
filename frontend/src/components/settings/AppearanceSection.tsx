@@ -1,7 +1,6 @@
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { setThemePreference, type ThemePreference, useThemePreference } from '../../lib/theme'
 import { SettingsCard } from './SettingsCard'
-import { TabOrderSection } from './TabOrderSection'
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; icon: typeof Sun }> = [
   { value: 'system', label: 'System', icon: Monitor },
@@ -14,8 +13,7 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; icon: typeof
 export function AppearanceSection() {
   const theme = useThemePreference()
   return (
-    <div className="flex flex-col gap-4">
-      <SettingsCard title="Appearance" sub="Choose how Offbook looks on this device.">
+    <SettingsCard title="Appearance">
         <fieldset>
           <legend className="sr-only">Theme</legend>
           <div className="grid grid-cols-3 gap-2.5 md:gap-4">
@@ -37,9 +35,7 @@ export function AppearanceSection() {
             ))}
           </div>
         </fieldset>
-      </SettingsCard>
-      <TabOrderSection />
-    </div>
+    </SettingsCard>
   )
 }
 

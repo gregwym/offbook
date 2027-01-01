@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -404,6 +405,54 @@ func TestChange_Trades(t *testing.T) {
 	b.undo(bought)
 	b.holds(account, stock.ID, "0")
 	b.holds(account, usd, "1000")
+}
+
+// Many edits are one change of the ledger. A split is judged once, after the
+// last one, and goes back with them.
+func TestChange_SettlesASplitOnceAfterAllEdits(t *testing.T) {
+	b := newBook(t)
+	stock := model.Asset{Symbol: fmt.Sprint("RS", b.user), Kind: model.AssetKindEquity}
+	b.ok(b.db.Create(&stock).Error)
+	account := b.account("investment", "1000")
+	day := func(d int) time.Time { return time.Date(2026, 4, d, 0, 0, 0, 0, time.UTC) }
+	b.ok(b.db.Create(&model.Transaction{UserID: b.user, AccountID: account, AssetID: stock.ID, Amount: decimal.NewFromInt(21),
+		TransactionDate: day(10), Kind: model.KindOpeningBalance, Source: "system"}).Error)
+	b.ok(b.db.Create(&model.Position{UserID: b.user, AccountID: account, AssetID: stock.ID, Quantity: decimal.NewFromInt(21)}).Error)
+	for d, units := range map[int]int64{10: 21, 28: 158} {
+		b.ok(b.db.Create(&model.AccountBalanceObservation{UserID: b.user, AccountID: account, AssetID: stock.ID,
+			ObservedQuantity: decimal.NewFromInt(units), AsOf: day(d).Add(15 * time.Hour), Source: "plaid"}).Error)
+	}
+	b.ok(b.db.Exec("INSERT INTO stock_splits (asset_id, effective_on, units_after, units_before) VALUES (?, ?, 8, 1)", stock.ID, day(21)).Error)
+	t.Cleanup(func() { b.db.Exec("DELETE FROM stock_splits WHERE asset_id = ?", stock.ID) })
+
+	var reads atomic.Int64
+	name := fmt.Sprint("count-splits-", b.user)
+	b.ok(b.db.Callback().Row().After("gorm:row").Register(name, func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "JOIN stock_splits market") {
+			reads.Add(1)
+		}
+	}))
+	t.Cleanup(func() { _ = b.db.Callback().Row().Remove(name) })
+	trade := func(side, quantity, date string) records.Edit {
+		return edit("trades", "create", 0, fields{"account_id": account, "side": side, "asset_id": stock.ID, "quantity": quantity, "price": "10", "trade_date": date})
+	}
+	sale := trade("sell", "10", "2026-04-24")
+
+	// After the sale alone the report fits. With the purchase it does not.
+	both := b.change(sale, trade("buy", "1", "2026-04-15"))
+	b.holds(account, stock.ID, "12")
+	if n := reads.Load(); n != 1 {
+		t.Errorf("two edits looked for splits %d times, want 1", n)
+	}
+	b.undo(both)
+	b.holds(account, stock.ID, "21")
+
+	sold := b.change(sale)
+	b.holds(account, stock.ID, "158")
+	b.undo(sold)
+	b.holds(account, stock.ID, "21")
+	b.change(trade("sell", "4", "2026-04-24"), trade("sell", "6", "2026-04-25"))
+	b.holds(account, stock.ID, "158")
 }
 
 // Undoing an earlier trade leaves the cost of the later ones.

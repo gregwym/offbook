@@ -1,6 +1,5 @@
 export type UserSettingsView = {
   user_id: number
-  auto_price_refresh: boolean
   // The owner's own rules for categories, sent with every classification.
   classification_preferences: string
   long_term_tax_rate?: string | null

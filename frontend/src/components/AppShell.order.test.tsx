@@ -8,7 +8,7 @@ import { resetStores } from '../test/testUtils'
 const STORAGE_KEY = 'offbook.nav.order.1.personal'
 
 function openApp() {
-  return render(<MemoryRouter initialEntries={['/settings/appearance']}><App /></MemoryRouter>)
+  return render(<MemoryRouter initialEntries={['/settings/tabs']}><App /></MemoryRouter>)
 }
 
 async function sidebarTitles() {

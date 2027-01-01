@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, UserPlus, UserRound, X } from 'lucide-react'
-import { ConfirmDialog } from '../components/ConfirmDialog'
-import { DateDisplay } from '../components/DateDisplay'
-import { LoadFailed } from '../components/LoadFailed'
-import { ModalShell } from '../components/ModalShell'
-import { NoHousehold } from '../components/NoHousehold'
-import { PageHeader } from '../components/PageHeader'
-import { TimeAgo } from '../components/TimeAgo'
-import { createInvite, removeMember, updateMemberRole } from '../api/households'
-import { useFlash } from '../hooks/useFlash'
-import { useAuthStore } from '../store/authStore'
-import { useHouseholdStore } from '../store/householdStore'
-import { useScopeStore } from '../store/scopeStore'
-import type { CreateInviteResult, HouseholdMember, HouseholdRole } from '../types/household'
-import { copyField } from '../lib/copy'
-import { errMsg } from '../lib/errors'
-import { Field } from '../components/Field'
-import { inputClass } from '../components/fieldStyles'
+import { CardHeader } from '../CardHeader'
+import { ConfirmDialog } from '../ConfirmDialog'
+import { DateDisplay } from '../DateDisplay'
+import { LoadFailed } from '../LoadFailed'
+import { ModalShell } from '../ModalShell'
+import { NoHousehold } from '../NoHousehold'
+import { TimeAgo } from '../TimeAgo'
+import { createInvite, removeMember, updateMemberRole } from '../../api/households'
+import { useFlash } from '../../hooks/useFlash'
+import { useAuthStore } from '../../store/authStore'
+import { useHouseholdStore } from '../../store/householdStore'
+import { useScopeStore } from '../../store/scopeStore'
+import type { CreateInviteResult, HouseholdMember, HouseholdRole } from '../../types/household'
+import { copyField } from '../../lib/copy'
+import { errMsg } from '../../lib/errors'
+import { Field } from '../Field'
+import { inputClass } from '../fieldStyles'
 
 const ROLE_LABELS: Record<HouseholdRole, string> = {
   owner: 'Owner',
@@ -24,7 +24,9 @@ const ROLE_LABELS: Record<HouseholdRole, string> = {
   view_only: 'View only',
 }
 
-export function HouseholdMembersPage() {
+// MembersSection lists who is in the household. Its owner invites, removes and
+// changes roles.
+export function MembersSection() {
   const { householdId } = useScopeStore()
   const meID = useAuthStore((s) => s.user?.id ?? null)
   const { detail, error, load, refresh, clearError } = useHouseholdStore()
@@ -57,15 +59,7 @@ export function HouseholdMembersPage() {
   }
 
   return (
-    <div className="max-w-3xl">
-      <PageHeader title="Members" sub={detail.household.name}>
-        {isOwner && (
-          <button type="button" onClick={() => setInviting(true)} className="btn btn-primary">
-            <UserPlus size={16} /> Invite member
-          </button>
-        )}
-      </PageHeader>
-
+    <div>
       {(error || changeError) && (
         <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
           <span>{changeError || error}</span>
@@ -73,40 +67,49 @@ export function HouseholdMembersPage() {
         </div>
       )}
 
-      <ul aria-label="Members" className="card">
-        {detail.members.map((m) => (
-          <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line px-3.5 py-3 first:border-t-0 md:px-5">
-            <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-tint text-accent"><UserRound size={18} /></span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="truncate font-semibold text-ink">User #{m.user_id}</span>
-                {m.user_id === meID && <span className="badge">You</span>}
+      <section aria-label="Members" className="card card-pad">
+        <CardHeader title="Members">
+          {isOwner && (
+            <button type="button" onClick={() => setInviting(true)} className="btn btn-primary">
+              <UserPlus size={16} /> Invite member
+            </button>
+          )}
+        </CardHeader>
+        <ul aria-label="Members" className="mt-3">
+          {detail.members.map((m) => (
+            <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line py-3 first:border-t-0">
+              <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-tint text-accent"><UserRound size={18} /></span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate font-semibold text-ink">User #{m.user_id}</span>
+                  {m.user_id === meID && <span className="badge">You</span>}
+                </div>
+                <div className="text-xs text-sub">Joined <DateDisplay value={m.joined_at} /></div>
               </div>
-              <div className="text-xs text-sub">Joined <DateDisplay value={m.joined_at} /></div>
-            </div>
-            {/* The API refuses changes to one's own membership. */}
-            {isOwner && m.user_id !== meID ? (
-              <div className="flex items-center gap-1">
-                <select
-                  aria-label={`Role of User #${m.user_id}`}
-                  value={m.role}
-                  disabled={busyUserID === m.user_id}
-                  onChange={(e) => void changeRole(m, e.target.value as HouseholdRole)}
-                  className="input input-sm"
-                >
-                  <option value="contributor">{ROLE_LABELS.contributor}</option>
-                  <option value="view_only">{ROLE_LABELS.view_only}</option>
-                </select>
-                <button type="button" onClick={() => setRemoving(m)} disabled={busyUserID === m.user_id} aria-label={`Remove User #${m.user_id}`} title="Remove" className="icon-btn hover:text-loss!">
-                  <X size={17} />
-                </button>
-              </div>
-            ) : (
-              <span className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}>{ROLE_LABELS[m.role]}</span>
-            )}
-          </li>
-        ))}
-      </ul>
+              {/* The API refuses changes to one's own membership. */}
+              {isOwner && m.user_id !== meID ? (
+                <div className="flex items-center gap-1">
+                  <select
+                    aria-label={`Role of User #${m.user_id}`}
+                    value={m.role}
+                    disabled={busyUserID === m.user_id}
+                    onChange={(e) => void changeRole(m, e.target.value as HouseholdRole)}
+                    className="input input-sm"
+                  >
+                    <option value="contributor">{ROLE_LABELS.contributor}</option>
+                    <option value="view_only">{ROLE_LABELS.view_only}</option>
+                  </select>
+                  <button type="button" onClick={() => setRemoving(m)} disabled={busyUserID === m.user_id} aria-label={`Remove User #${m.user_id}`} title="Remove" className="icon-btn hover:text-loss!">
+                    <X size={17} />
+                  </button>
+                </div>
+              ) : (
+                <span className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}>{ROLE_LABELS[m.role]}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {removing && (
         <ConfirmDialog

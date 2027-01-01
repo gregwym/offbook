@@ -32,8 +32,8 @@ export async function cardStatement(accountId: number, input: {
 }
 
 export async function confirmDifference(accountId: number, cp: ReconciliationCheckpoint) {
-  const { observation_id, asset_id, difference, current } = cp
+  const { observation_id, asset_id, difference, current, split } = cp
   await apiClient.post(`/accounts/${accountId}/reconciliation/adjustment`, {
-    observation_id, asset_id, difference, current,
+    observation_id, asset_id, difference, current, split,
   })
 }

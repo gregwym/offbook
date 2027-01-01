@@ -129,10 +129,17 @@ func dayMatch(line, entry []string) int {
 	return 1
 }
 
+// listable reports whether a source can list a row as activity. A split that the
+// app added itself stands for nothing a source said; when one lists the split
+// after all, its own entry takes the place of that row (see SettleSplits).
+func listable(r *model.Transaction) bool {
+	return r.Source != "system" && (r.Kind == model.KindFlow || r.Kind == model.KindTradeLeg)
+}
+
 func (e ActivityEvidence) compatible(r model.Transaction) bool {
 	matches := r.Amount.Equal(e.Amount) ||
 		(r.LoanPaymentPart != nil && *r.LoanPaymentPart == model.LoanPartReceipt && r.LoanNet.Valid && r.LoanNet.Decimal.Equal(e.Amount))
-	return r.AssetID == e.AssetID && (r.Kind == model.KindFlow || r.Kind == model.KindTradeLeg) && matches &&
+	return r.AssetID == e.AssetID && listable(&r) && matches &&
 		dayMatch(e.days(), entryDayNames(r)) > 0
 }
 
@@ -149,7 +156,7 @@ func (e ActivityEvidence) candidatesWithKeys(rows []model.Transaction, keys []st
 	}
 	for i := range rows {
 		r := &rows[i]
-		if r.AssetID != e.AssetID || (r.Kind != model.KindFlow && r.Kind != model.KindTradeLeg) {
+		if r.AssetID != e.AssetID || !listable(r) {
 			continue
 		}
 		var matches bool
@@ -198,7 +205,7 @@ func (b accountBook) candidatesFor(e ActivityEvidence) []Candidate {
 	candidateDays := e.days()
 	for _, i := range indices {
 		r := &b.Rows[i]
-		if r.AssetID != e.AssetID || (r.Kind != model.KindFlow && r.Kind != model.KindTradeLeg) || (e.Source == "plaid" && r.Source == "plaid") {
+		if r.AssetID != e.AssetID || !listable(r) || (e.Source == "plaid" && r.Source == "plaid") {
 			continue
 		}
 		amountMatches := i < len(b.rowAmountKeys) && b.rowAmountKeys[i] == want
@@ -827,7 +834,7 @@ type EvidenceChoice struct {
 }
 
 func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64, in EvidenceChoice) error {
-	return s.inTx(ctx, func(ts *TransactionService) error {
+	return s.changeLedger(ctx, uid, func(ts *TransactionService) error {
 		a, err := ts.accountWithHidden(ctx, uid, aid)
 		if err != nil {
 			return err

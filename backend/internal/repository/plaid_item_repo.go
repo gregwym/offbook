@@ -61,7 +61,7 @@ type PlaidItemRepository interface {
 	// ListAllActive returns every non-deleted, status='active' plaid_item
 	// across all users, ordered by id. It exists for the scheduled background
 	// sync job (#363) — the one caller expected to iterate cross-user, the
-	// same pattern UserSettingsRepository.ListAutoRefreshUserIDs and
+	// same pattern InstanceConfigRepository.ListPriceRefreshUserIDs and
 	// household.RunPurge already use for their own periodic jobs. Every other
 	// read on this repository stays scoped to a single session's user_id.
 	ListAllActive(ctx context.Context) ([]model.PlaidItem, error)

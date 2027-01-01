@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -13,7 +14,7 @@ import (
 // A company that spins off a part has its old prices restated with a ratio such
 // as 1281 for 1000, and the units stay. A split is between small numbers on at
 // least one side: 8 for 1, 3 for 2, 1 for 50. The limit is our own choice.
-const maxSplitSide = 20
+const MaxSplitSide = 20
 
 type marketSplit struct {
 	Day           time.Time
@@ -59,15 +60,9 @@ func openingSplitPieces(ctx context.Context, db *gorm.DB, days []ledgerDayRow, s
 		  AND market.effective_on < (report.as_of AT TIME ZONE 'UTC')::date
 		  AND LEAST(market.units_after, market.units_before) <= ?
 		WHERE o.deleted_at IS NULL AND o.kind = ? AND o.source = 'system' AND o.acknowledged_at IS NULL AND `+users+`
-		  AND NOT EXISTS (
-		    SELECT 1 FROM transactions s
-		    JOIN categories c ON c.id = s.category_id
-		    LEFT JOIN categories parent ON parent.id = c.parent_id
-		    WHERE s.account_id = o.account_id AND s.asset_id = o.asset_id AND s.deleted_at IS NULL AND s.kind = 'flow'
-		      AND '`+model.StockSplitsCategorySlug+`' IN (c.slug, parent.slug)
-		      AND s.transaction_date BETWEEN market.effective_on - 14 AND market.effective_on + 14)
+		  AND NOT EXISTS (`+splitEntryNear("o", "market.effective_on")+` AND s.deleted_at IS NULL)
 		ORDER BY o.id, market.effective_on
-	`, append([]any{maxSplitSide, model.KindOpeningBalance}, args...)...).Scan(&found).Error
+	`, append([]any{MaxSplitSide, model.KindOpeningBalance}, args...)...).Scan(&found).Error
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
@@ -76,30 +71,15 @@ func openingSplitPieces(ctx context.Context, db *gorm.DB, days []ledgerDayRow, s
 	for _, f := range found {
 		holdings.Add(f.AccountID, f.AssetID)
 	}
-	where, whereArgs := holdings.where("t.account_id", "t.asset_id")
-	type move struct {
-		AccountID, AssetID int64
-		Day                time.Time
-		Amount             decimal.Decimal
-	}
-	var all []move
-	if err := db.WithContext(ctx).Raw(`
-		SELECT t.account_id, t.asset_id, t.transaction_date AS day, SUM(t.amount) AS amount
-		FROM transactions t WHERE t.deleted_at IS NULL AND t.kind <> ? AND `+where+`
-		GROUP BY 1, 2, 3 ORDER BY 3`, append([]any{model.KindOpeningBalance}, whereArgs...)...).Scan(&all).Error; err != nil {
+	moves, err := holdingMoves(ctx, db, holdings)
+	if err != nil {
 		return nil, err
-	}
-	type holding struct{ account, asset int64 }
-	moves := map[holding][]move{}
-	for _, m := range all {
-		key := holding{m.AccountID, m.AssetID}
-		moves[key] = append(moves[key], m)
 	}
 
 	var out []openingPiece
 	for i := 0; i < len(found); {
 		o := found[i]
-		rows := moves[holding{o.AccountID, o.AssetID}]
+		rows := slices.DeleteFunc(slices.Clone(moves[heldAsset{o.AccountID, o.AssetID}]), func(m holdingMove) bool { return m.Opening })
 		began, moved := countsFrom[o.ID]
 		if !moved {
 			began = o.TransactionDate

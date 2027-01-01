@@ -265,24 +265,27 @@ function Settle({ cp, asset, settling: { preview, posting, onPreview, onConfirm 
     <div className="mx-3.5 mt-3 space-y-3 text-[0.8125rem] md:mx-5">
       {!cp.can_confirm ? <p>Review the existing entry or wait for a new report before adjusting.</p> : preview === cp.observation_id ? (
         <div className="note note-warn space-y-3">
+          {cp.split && <p>It looks like a {splitName(cp)}. The price and the cash in the report agree with that.</p>}
           <p>
-            <b className="font-semibold"><Adjustment cp={cp} asset={asset} /> on <DateDisplay value={day} />.</b> Today’s ledger will change from <Today cp={cp} asset={asset} to=" to " />.
+            <b className="font-semibold"><Adjustment cp={cp} asset={asset} />{!cp.split && <> on <DateDisplay value={day} /></>}.</b> Today’s ledger will change from <Today cp={cp} asset={asset} to=" to " />.
           </p>
-          <p>Net worth changes from that date. Income and spending stay the same.</p>
+          <p>{cp.split ? 'The split counts from the day the bank first reported it. It is no deposit, income or gain.' : 'Net worth changes from that date. Income and spending stay the same.'}</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={posting} onClick={() => onConfirm([cp])} className="btn btn-primary">{posting ? 'Recording…' : 'Confirm adjustment'}</button>
+            <button type="button" disabled={posting} onClick={() => onConfirm([cp])} className="btn btn-primary">{posting ? 'Recording…' : cp.split ? 'Confirm split' : 'Confirm adjustment'}</button>
             <button type="button" disabled={posting} onClick={() => onPreview(null)} className="btn">Cancel</button>
           </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <p className="text-sub">Check for missing, pending or duplicate transactions first.</p>
-          <button type="button" disabled={posting} onClick={() => onPreview(cp.observation_id)} className="btn">Preview adjustment</button>
+          <p className="text-sub">{cp.split ? `Looks like a ${splitName(cp)}.` : 'Check for missing, pending or duplicate transactions first.'}</p>
+          <button type="button" disabled={posting} onClick={() => onPreview(cp.observation_id)} className="btn">{cp.split ? 'Preview split' : 'Preview adjustment'}</button>
         </div>
       )}
     </div>
   )
 }
+
+const splitName = ({ split }: ReconciliationCheckpoint) => `stock split, ${split!.after} for ${split!.before}`
 
 const money = (asset: QuantityAsset) => CURRENCY_SYMBOL[asset.symbol] != null
 

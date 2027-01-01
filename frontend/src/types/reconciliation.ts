@@ -21,6 +21,8 @@ export type ReconciliationCheckpoint = {
   after?: string
   latest?: boolean
   can_confirm?: boolean
+  // The stock split that the difference looks like. Confirming records it.
+  split?: { after: string; before: string }
   transaction_id?: number | null
   kind?: string
   acknowledged: boolean

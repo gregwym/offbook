@@ -42,12 +42,15 @@ export const useScopeStore = create<ScopeState>((set) => ({
     hydrateRequest = (async () => {
       try {
         const view = await getScope()
-        set({
+        set((s) => ({
+          // Settings has no book of its own, so opening it first shows the
+          // last chosen one. Every other page takes the book from its URL.
+          active: s.hydrated ? s.active : view.active,
           preferred: view.active,
           available: view.available,
           householdId: view.household_id ?? null,
           hydrated: true,
-        })
+        }))
       } catch (err) {
         set({
           error: err instanceof Error ? err.message : 'failed to load scope',

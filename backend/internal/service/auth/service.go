@@ -116,8 +116,8 @@ func (s *Service) SetClock(fn func() time.Time) { s.now = fn }
 // single step. Returns ErrInstanceConfigured if any user already exists —
 // this endpoint is single-shot by design.
 func (s *Service) SetupAdmin(ctx context.Context, in SetupAdminInput) (*SigninResult, error) {
-	if err := validateSignupMode(in.SignupMode); err != nil {
-		return nil, err
+	if !model.ValidSignupMode(in.SignupMode) {
+		return nil, ErrInvalidSignupMode
 	}
 	n, err := s.users.Count(ctx)
 	if err != nil {
@@ -340,15 +340,6 @@ func validateCredentials(email, password string) error {
 		return ErrPasswordTooShort
 	}
 	return nil
-}
-
-func validateSignupMode(mode string) error {
-	switch mode {
-	case model.SignupModeLocalMultiTenant, model.SignupModeInviteOnly:
-		return nil
-	default:
-		return ErrInvalidSignupMode
-	}
 }
 
 func normalizeEmail(s string) string {
