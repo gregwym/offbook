@@ -17,7 +17,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-func TestUserSettingsPriceRefresh(t *testing.T) {
+func TestUserSettingsKeepOtherPreferences(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	g := testutil.OpenTestDB(t).Begin()
 	t.Cleanup(func() { g.Rollback() })
@@ -45,11 +45,9 @@ func TestUserSettingsPriceRefresh(t *testing.T) {
 			t.Fatalf("%s %s: status=%d body=%s", method, body, w.Code, w.Body.String())
 		}
 	}
-	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":false`)
-	expect(http.MethodPatch, `{"preferred_model":"old"}`, http.StatusBadRequest, "INVALID_REQUEST")
-	expect(http.MethodPatch, `{"auto_price_refresh":true}`, http.StatusOK, `"auto_price_refresh":true`)
-	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":true`)
-	expect(http.MethodPatch, `{"classification_preferences":" Costco is Groceries. "}`, http.StatusOK, `"auto_price_refresh":true,"classification_preferences":"Costco is Groceries."`)
-	expect(http.MethodPatch, `{"auto_price_refresh":false}`, http.StatusOK, `"auto_price_refresh":false`)
-	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":false,"classification_preferences":"Costco is Groceries."`)
+	expect(http.MethodGet, "", http.StatusOK, `"classification_preferences":""`)
+	expect(http.MethodPatch, `{"auto_price_refresh":true}`, http.StatusBadRequest, "INVALID_REQUEST")
+	expect(http.MethodPatch, `{"classification_preferences":" Costco is Groceries. "}`, http.StatusOK, `"classification_preferences":"Costco is Groceries."`)
+	expect(http.MethodPatch, `{"long_term_tax_rate":"20"}`, http.StatusOK, `"classification_preferences":"Costco is Groceries.","long_term_tax_rate":"20"`)
+	expect(http.MethodGet, "", http.StatusOK, `"classification_preferences":"Costco is Groceries."`)
 }

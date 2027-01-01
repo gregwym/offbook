@@ -3,8 +3,8 @@ import { fireEvent, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { AccountsPage } from '../pages/AccountsPage'
 import { BudgetsPage } from '../pages/BudgetsPage'
-import { HouseholdMembersPage } from '../pages/HouseholdMembersPage'
-import { HouseholdSettingsPage } from '../pages/HouseholdSettingsPage'
+import { MembersSection } from './settings/MembersSection'
+import { HouseholdSection } from './settings/HouseholdSection'
 import { RulesPage } from '../pages/RulesPage'
 import { SavingsGoalsPage } from '../pages/SavingsGoalsPage'
 import { server } from '../test/server'
@@ -40,10 +40,10 @@ describe('a list that could not be read', () => {
 
   it.each([
     ['your categories', '*/api/v1/categories', <CategoriesSection />, () => screen.findByRole('list', { name: 'Categories' })],
-    ['your price settings', '*/api/v1/me/settings', <PriceSettingsSection />, () => screen.findByRole('checkbox')],
+    ['the price settings', '*/api/v1/server/settings', <PriceSettingsSection />, () => screen.findByRole('checkbox')],
     ['the AI settings', '*/api/v1/ai/settings', <GlobalAISettingsSection />, () => screen.findByText(/administrator manages|Connections/)],
-    ['your household', '*/api/v1/household', <HouseholdMembersPage />, () => screen.findByRole('list', { name: 'Members' })],
-    ['your household', '*/api/v1/household', <HouseholdSettingsPage />, () => screen.findByRole('region', { name: 'Profile' })],
+    ['your household', '*/api/v1/household', <MembersSection />, () => screen.findByRole('list', { name: 'Members' })],
+    ['your household', '*/api/v1/household', <HouseholdSection />, () => screen.findByRole('region', { name: 'Profile' })],
   ])('offers to read %s again', async (what, url, page, shown) => {
     setHouseholdScope(10)
     server.use(http.get(url, () => HttpResponse.json({ error: 'offline' }, { status: 502 }), { once: true }))

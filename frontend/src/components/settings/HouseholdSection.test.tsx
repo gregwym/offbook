@@ -1,18 +1,18 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { server } from '../test/server'
-import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
-import { HouseholdSettingsPage } from './HouseholdSettingsPage'
+import { server } from '../../test/server'
+import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../../test/testUtils'
+import { HouseholdSection } from './HouseholdSection'
 
-describe('HouseholdSettingsPage smoke', () => {
+describe('HouseholdSection smoke', () => {
   beforeEach(() => {
     resetStores()
     setHouseholdScope(10)
   })
 
   it('renders household settings without a stuck loading state or error banner', async () => {
-    renderPage(<HouseholdSettingsPage />)
+    renderPage(<HouseholdSection />)
     await expectHealthySmoke()
   })
 
@@ -22,7 +22,7 @@ describe('HouseholdSettingsPage smoke', () => {
       asked.push(new URL(request.url).search)
       return HttpResponse.json({ error: 'your household has changed; reload the page', code: 'HOUSEHOLD_CHANGED' }, { status: 409 })
     }))
-    renderPage(<HouseholdSettingsPage />)
+    renderPage(<HouseholdSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Delete household' }))
     expect(asked).toEqual([])
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete this household?' })).getByRole('button', { name: 'Delete household' }))
@@ -31,7 +31,7 @@ describe('HouseholdSettingsPage smoke', () => {
   })
 })
 
-describe('HouseholdSettingsPage account sharing table', () => {
+describe('HouseholdSection account sharing table', () => {
   type Row = { account_id: number; name: string; account_type: string; currency: string; visibility: string }
   const accounts: Row[] = [
     { account_id: 11, name: 'Everyday Checking', account_type: 'checking', currency: 'USD', visibility: 'private' },
@@ -64,7 +64,7 @@ describe('HouseholdSettingsPage account sharing table', () => {
 
   it('lists only my accounts with their names and levels, and lets me change one row', async () => {
     const puts = serveSaves()
-    renderPage(<HouseholdSettingsPage />)
+    renderPage(<HouseholdSection />)
     const table = await screen.findByRole('table', { name: 'Account sharing' })
     for (const row of rows) {
       const label = row.visibility === 'private' ? 'Not shared' : row.visibility === 'reports_only' ? 'In household reports' : 'Fully visible'
@@ -93,7 +93,7 @@ describe('HouseholdSettingsPage account sharing table', () => {
         error: 'invalid visibility; refresh the page and choose a sharing level again', code: 'INVALID_REQUEST',
       }, { status: 400 })),
     )
-    renderPage(<HouseholdSettingsPage />)
+    renderPage(<HouseholdSection />)
     const table = await screen.findByRole('table', { name: 'Account sharing' })
     fireEvent.click(within(table).getByRole('button', { name: 'Household visibility for Everyday Checking: Not shared' }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Fully visible' }))
@@ -103,7 +103,7 @@ describe('HouseholdSettingsPage account sharing table', () => {
 
   it('sets every account to one level in one go, reports each row, and keeps a failed row at its old level', async () => {
     const puts = serveSaves([13])
-    renderPage(<HouseholdSettingsPage />)
+    renderPage(<HouseholdSection />)
     const table = await screen.findByRole('table', { name: 'Account sharing' })
     fireEvent.change(screen.getByLabelText('Set all accounts to'), { target: { value: 'reports_only' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply to all accounts' }))
@@ -136,7 +136,7 @@ describe('HouseholdSettingsPage account sharing table', () => {
     server.use(http.get('/api/v1/household/account-shares', () => fail
       ? HttpResponse.json({ error: 'offline' }, { status: 502 })
       : HttpResponse.json({ data: [], total: 0 })))
-    renderPage(<HouseholdSettingsPage />)
+    renderPage(<HouseholdSection />)
     expect(await screen.findByText(/Couldn’t load your account sharing/)).toBeVisible()
     fail = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))

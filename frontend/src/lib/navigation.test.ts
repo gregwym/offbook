@@ -26,7 +26,7 @@ describe('navigation defaults', () => {
       'Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings',
     ])
     expect(HOUSEHOLD_NAV.map((item) => item.label)).toEqual([
-      'Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Members', 'Settings',
+      'Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings',
     ])
     expect(defaultNavOrder(SCOPE_PERSONAL)).toEqual(PERSONAL_NAV.map((item) => item.key))
     expect(defaultNavOrder(SCOPE_HOUSEHOLD)).toEqual(HOUSEHOLD_NAV.map((item) => item.key))
@@ -52,9 +52,9 @@ describe('normalizeNavOrder', () => {
     ])
   })
 
-  it('adds a tab that a book gains later before Settings', () => {
+  it('drops a tab that moved into Settings and adds one that a book gains later', () => {
     expect(normalizeNavOrder(['goals', 'budgets', 'members', 'insights'], SCOPE_HOUSEHOLD)).toEqual([
-      'goals', 'budgets', 'members', 'insights', 'investments', 'reports', 'settings',
+      'goals', 'budgets', 'insights', 'investments', 'reports', 'settings',
     ])
   })
 
@@ -91,9 +91,9 @@ describe('stored order', () => {
   })
 
   it('sends a moved order back to the defaults with Reset, removing the stored key', () => {
-    moveNavItem(1, SCOPE_HOUSEHOLD, 'members', -1)
+    moveNavItem(1, SCOPE_HOUSEHOLD, 'goals', -1)
     expect(getNavOrder(1, SCOPE_HOUSEHOLD)).toEqual([
-      'insights', 'investments', 'reports', 'budgets', 'members', 'goals', 'settings',
+      'insights', 'investments', 'reports', 'goals', 'budgets', 'settings',
     ])
     resetNavOrder(1, SCOPE_HOUSEHOLD)
     expect(window.localStorage.getItem(navOrderStorageKey(1, SCOPE_HOUSEHOLD) ?? '')).toBeNull()
@@ -137,7 +137,7 @@ describe('orderNavItems', () => {
   it('returns the items in the chosen order', () => {
     const order = normalizeNavOrder(['budgets', 'insights'], SCOPE_HOUSEHOLD)
     expect(orderNavItems(SCOPE_HOUSEHOLD, order).map((item) => item.label)).toEqual([
-      'Budgets', 'Insights', 'Investments', 'Reports', 'Goals', 'Members', 'Settings',
+      'Budgets', 'Insights', 'Investments', 'Reports', 'Goals', 'Settings',
     ])
   })
 })

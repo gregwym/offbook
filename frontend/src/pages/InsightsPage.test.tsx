@@ -2401,7 +2401,7 @@ describe('InsightsPage household account ledger', () => {
     server.use(http.get('*/dashboard/accounts', () => HttpResponse.json({ data: [], total: 0 })))
     renderPage(<InsightsPage />)
     const accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
-    expect(await within(accounts).findByRole('link', { name: 'Choose which accounts to share in Household settings' })).toHaveAttribute('href', '/h/settings')
+    expect(await within(accounts).findByRole('link', { name: 'Choose which accounts to share in Household settings' })).toHaveAttribute('href', '/settings/household')
   })
 
   it('prompts a member who joined a household that already shares accounts, until one of their own is shared', async () => {
@@ -2413,7 +2413,7 @@ describe('InsightsPage household account ledger', () => {
     let accounts = (await screen.findByRole('heading', { name: 'Accounts' })).closest('section') as HTMLElement
     expect(await within(accounts).findByText('Shared Checking')).toBeVisible()
     expect(within(accounts).getByText(/None of your accounts are shared yet/)).toBeVisible()
-    expect(within(accounts).getByRole('link', prompt)).toHaveAttribute('href', '/h/settings')
+    expect(within(accounts).getByRole('link', prompt)).toHaveAttribute('href', '/settings/household')
     unmount()
 
     shared = [sharedAccounts[0], { ...sharedAccounts[1], account_id: fx.account1.id, owner_user_id: 1, visibility: 'full_read' }]

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { server } from '../test/server'
-import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
-import { HouseholdMembersPage } from './HouseholdMembersPage'
+import { server } from '../../test/server'
+import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../../test/testUtils'
+import { MembersSection } from './MembersSection'
 
-describe('HouseholdMembersPage smoke', () => {
+describe('MembersSection', () => {
   beforeEach(() => {
     resetStores()
     setHouseholdScope(10)
@@ -13,7 +13,7 @@ describe('HouseholdMembersPage smoke', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('renders the member list without a stuck loading state or error banner', async () => {
-    renderPage(<HouseholdMembersPage />)
+    renderPage(<MembersSection />)
     await expectHealthySmoke()
   })
 
@@ -32,7 +32,7 @@ describe('HouseholdMembersPage smoke', () => {
     server.use(http.post('*/api/v1/household/invites', () => HttpResponse.json({
       data: { token: 'abc123', invite: { id: 1, household_id: 10, role: 'contributor', created_by: 1, expires_at: '2027-01-01T00:00:00Z', created_at: '2026-12-25T00:00:00Z' } },
     }, { status: 201 })))
-    renderPage(<HouseholdMembersPage />)
+    renderPage(<MembersSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Invite member' }))
     fireEvent.click(screen.getByRole('button', { name: 'Create invite' }))
     expect(await screen.findByLabelText('Invite link')).toHaveValue(wanted)

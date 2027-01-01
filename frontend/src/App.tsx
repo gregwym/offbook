@@ -31,8 +31,6 @@ const RulesPage = lazy(() => import('./pages/RulesPage').then((m) => ({ default:
 const BudgetsPage = lazy(() => import('./pages/BudgetsPage').then((m) => ({ default: m.BudgetsPage })))
 const SavingsGoalsPage = lazy(() => import('./pages/SavingsGoalsPage').then((m) => ({ default: m.SavingsGoalsPage })))
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
-const HouseholdMembersPage = lazy(() => import('./pages/HouseholdMembersPage').then((m) => ({ default: m.HouseholdMembersPage })))
-const HouseholdSettingsPage = lazy(() => import('./pages/HouseholdSettingsPage').then((m) => ({ default: m.HouseholdSettingsPage })))
 
 export default function App() {
   const { hydrated, hydrate, signout } = useAuthStore()
@@ -102,11 +100,10 @@ export default function App() {
           <Route path="/h/dashboard" element={<Navigate to="/h/insights" replace />} />
           <Route path="/h/budgets"   element={<LazyRoute><BudgetsPage /></LazyRoute>} />
           <Route path="/h/goals"     element={<LazyRoute><SavingsGoalsPage /></LazyRoute>} />
-          <Route path="/h/members"   element={<LazyRoute><HouseholdMembersPage /></LazyRoute>} />
-          {/* Household AI is deferred in v6, mirroring personal /ai. Redirect
-              bookmarks to household Settings rather than 404. */}
-          <Route path="/h/ai"        element={<Navigate to="/h/settings" replace />} />
-          <Route path="/h/settings"  element={<LazyRoute><HouseholdSettingsPage /></LazyRoute>} />
+          {/* Settings is one page for both books. Old addresses lead there. */}
+          <Route path="/h/members"   element={<Navigate to="/settings/members" replace />} />
+          <Route path="/h/ai"        element={<Navigate to="/settings/ai" replace />} />
+          <Route path="/h/settings"  element={<Navigate to="/settings/household" replace />} />
           {/* An address nothing answers to would be an empty page. */}
           <Route path="*" element={<Navigate to="/insights" replace />} />
         </Route>

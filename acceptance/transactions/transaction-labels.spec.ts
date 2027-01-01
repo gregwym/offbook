@@ -106,7 +106,7 @@ async function mockApp(page: Page) {
     if (pathname === '/setup/status') return json(route, { data: { bootstrapped: true, signup_mode: 'invite_only' } })
     if (pathname === '/me') return json(route, { data: { id: 1, user_id: 1, email: 'synthetic@example.test', is_admin: true } })
     if (pathname === '/me/scope') return json(route, { data: { active: 'personal', available: ['personal'], household_id: null } })
-    if (pathname === '/me/settings') return json(route, { data: { user_id: 1, auto_price_refresh: false } })
+    if (pathname === '/me/settings') return json(route, { data: { user_id: 1 } })
     if (pathname === '/ai/settings') return json(route, { data: { connections: [], use_cases: [] } })
     if (pathname === '/categories') return json(route, { data: categories, total: categories.length })
     if (pathname === '/assets') return json(route, { data: assets, total: assets.length })
