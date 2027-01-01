@@ -329,8 +329,10 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
           <div className="sheet-body space-y-3 text-sm text-body">
             <p><b className="font-semibold text-ink">Income</b> includes dividends, less anything taken back in an Income category, such as a payroll correction. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
             <p><b className="font-semibold text-ink">Spending</b> is purchases less refunds in the selected dates. A split contributes only its matching parts.</p>
-            <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
-            <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>
+            <p><b className="font-semibold text-ink">Net</b> is income minus spending, fixed assets and debt repayment. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
+            <p><b className="font-semibold text-ink">Fixed assets</b> is money into things you own, such as the principal you pay on a home or car loan. <b className="font-semibold text-ink">Debt repayment</b> is principal on loans with no asset behind them, such as student loans. You can switch a loan between the two in its account settings. Neither is spending, and filtering by category, merchant or tag leaves both out.</p>
+            <p><b className="font-semibold text-ink">Principal paid</b> is what loan payments took off the balance. It is not part of Spending.</p>
+            <p><b className="font-semibold text-ink">Savings rate</b> is income minus spending, divided by positive income. Fixed assets and debt repayment count as saved. Only available for unfiltered, complete Personal totals.</p>
             <p><b className="font-semibold text-ink">{currency}</b> uses the book’s exchange rate as of each transaction date. Missing rates are flagged.</p>
             <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts. Hidden transactions are excluded.'}</p>
           </div>

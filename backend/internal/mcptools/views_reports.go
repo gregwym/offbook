@@ -26,11 +26,12 @@ func (in monthsInput) count() int { return min(max(in.Months, 0), service.MaxDas
 
 // cashFlowMonth is one month of reports.cash_flow. Month is its first day.
 type cashFlowMonth struct {
-	Complete bool   `json:"complete"`
-	Month    string `json:"month"`
-	Inflow   string `json:"inflow"`
-	Outflow  string `json:"outflow"`
-	Net      string `json:"net"`
+	Complete      bool                   `json:"complete"`
+	Month         string                 `json:"month"`
+	Inflow        string                 `json:"inflow"`
+	Outflow       string                 `json:"outflow"`
+	OtherOutflows []service.OtherOutflow `json:"other_outflows"`
+	Net           string                 `json:"net"`
 }
 
 type scopedDays struct {
@@ -99,11 +100,11 @@ func (src Sources) reportViews() []View {
 		}) ([]service.NetWorthPoint, error) {
 			return src.Dashboard.NetWorth(ctx, book, src.Dashboard.LastMonths(time.Time{}, monthsInput{Months: in.Months}.count()))
 		}),
-		report(src, "reports.cash_flow", "Income and spending by month.", "totals", func(ctx context.Context, book repository.Book, in monthsInput) ([]cashFlowMonth, error) {
+		report(src, "reports.cash_flow", "Income, spending and other outflows by month. Other outflows are cash into fixed assets, such as mortgage principal, and debt repaid: not spending, but net subtracts them.", "totals", func(ctx context.Context, book repository.Book, in monthsInput) ([]cashFlowMonth, error) {
 			steps, err := src.Dashboard.CashFlow(ctx, book, src.Dashboard.LastMonths(day(in.To), in.count()))
 			months := make([]cashFlowMonth, 0, len(steps))
 			for _, s := range steps {
-				months = append(months, cashFlowMonth{Complete: s.Complete, Month: s.From, Inflow: s.Inflow, Outflow: s.Outflow, Net: s.Net})
+				months = append(months, cashFlowMonth{Complete: s.Complete, Month: s.From, Inflow: s.Inflow, Outflow: s.Outflow, OtherOutflows: s.OtherOutflows, Net: s.Net})
 			}
 			return months, err
 		}),

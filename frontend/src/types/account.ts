@@ -95,6 +95,9 @@ export type Account = {
   is_active: boolean
   // How after-tax net worth treats an investment account; nil/absent = taxable.
   tax_treatment?: 'taxable' | 'taxed_on_withdrawal' | 'tax_free' | null
+  // A loan with no asset behind it, such as a student loan. Its principal is
+  // debt repaid, not money into fixed assets.
+  unsecured?: boolean
   created_at: string
   updated_at: string
   last_sync_status: SyncStatus | null
@@ -192,6 +195,8 @@ export type CreateAccountInput = {
   last_four?: string | null
   is_active?: boolean
   tax_treatment?: 'taxable' | 'taxed_on_withdrawal' | 'tax_free' | null
+  // For a loan. Left out on create, the server goes by the name.
+  unsecured?: boolean
 }
 
 // UpdateAccountInput is a sparse patch; only provided fields are mutated.

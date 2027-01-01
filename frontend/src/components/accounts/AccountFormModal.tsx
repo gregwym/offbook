@@ -24,6 +24,7 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
   const [currency, setCurrency] = useState(account?.currency ?? 'USD')
   const [lastFour, setLastFour] = useState(account?.last_four ?? '')
   const [taxTreatment, setTaxTreatment] = useState(account?.tax_treatment ?? 'taxable')
+  const [unsecured, setUnsecured] = useState(account?.unsecured)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -51,6 +52,7 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         currency: currency.trim().toUpperCase(),
         last_four: lastFour.trim() === '' ? null : lastFour.trim(),
         ...(accountType === 'investment' || accountType === 'crypto' ? { tax_treatment: taxTreatment } : {}),
+        ...(accountType === 'loan' && unsecured != null ? { unsecured } : {}),
       })
     } catch (err) {
       setError(errMsg(err))
@@ -94,6 +96,18 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
               <option value="tax_free">Tax-free</option>
             </select>
             <p className="mt-1 text-xs text-sub">Taxed on withdrawal: 401(k), traditional IRA. Tax-free: Roth, HSA.</p>
+          </Field>
+        )}
+        {accountType === 'loan' && (
+          <Field
+            label="What the loan paid for"
+            after={<p className="mt-1 text-xs text-sub">In Cash Flow, principal you pay goes into fixed assets, or counts as debt repayment when there is no asset.</p>}
+          >
+            <select className={inputClass} value={unsecured == null ? '' : String(unsecured)} onChange={(e) => setUnsecured(e.target.value === 'true')}>
+              {unsecured == null && <option value="">Go by the name</option>}
+              <option value="false">A home, car or other asset</option>
+              <option value="true">No asset, such as a student loan</option>
+            </select>
           </Field>
         )}
         {mode === 'edit' && account && <AccountIdentityPanel accountID={account.id} />}

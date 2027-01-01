@@ -79,6 +79,10 @@ export type AfterTaxSummary = {
   unknown_cost: AfterTaxUnknown[]
 }
 
+// OtherOutflow is money out that is not spending: into fixed assets, or debt
+// repaid. Net subtracts it.
+export type OtherOutflow = { key: string; name: string; amount: string; complete: boolean }
+
 export type PrincipalPaidSummary = {
   principal_paid?: string
   complete: boolean
@@ -104,6 +108,7 @@ export type CashFlowStep = {
   to: string
   inflow: string
   outflow: string
+  other_outflows?: OtherOutflow[]
   net: string
 }
 

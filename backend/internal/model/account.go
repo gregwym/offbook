@@ -1,6 +1,8 @@
 package model
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -29,10 +31,14 @@ type Account struct {
 	IsActive            bool    `gorm:"not null;default:true" json:"is_active"`
 	// TaxTreatment is how the after-tax net worth estimate treats this
 	// account (#1261): taxable (nil/default), taxed_on_withdrawal or tax_free.
-	TaxTreatment *string        `gorm:"column:tax_treatment" json:"tax_treatment,omitempty"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	TaxTreatment *string `gorm:"column:tax_treatment" json:"tax_treatment,omitempty"`
+	// Unsecured marks a loan with no fixed asset behind it, such as a student
+	// loan. Principal paid on it is debt repaid; on any other loan it is money
+	// into a fixed asset (#1243).
+	Unsecured bool           `gorm:"not null" json:"unsecured"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // AccountTypes are the kinds of account, as in the CHECK constraint on the
@@ -56,6 +62,17 @@ func IsLiabilityAccountType(accountType string) bool {
 // of this type.
 func IsBankAccountType(accountType string) bool {
 	return accountType == "checking" || accountType == "savings" || IsLiabilityAccountType(accountType)
+}
+
+// UnsecuredLoan is the default of Unsecured for a new loan, from the words of
+// its name, lender and bank kind.
+func UnsecuredLoan(accountType string, words ...string) bool {
+	text := strings.ToLower(strings.Join(words, " "))
+	has := func(list ...string) bool {
+		return slices.ContainsFunc(list, func(w string) bool { return strings.Contains(text, w) })
+	}
+	return accountType == "loan" && has("student", "tuition", "education loan", "personal loan") &&
+		!has("mortgage", "home", "heloc", "housing", "real estate")
 }
 
 func (Account) TableName() string { return "accounts" }

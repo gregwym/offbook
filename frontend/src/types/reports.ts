@@ -3,6 +3,7 @@
 // the trend actually uses, which can be coarser than the requested interval,
 // or `total` when even quarterly steps exceed the server's point budget.
 import type { Interval } from '../lib/period'
+import type { OtherOutflow } from './dashboard'
 
 export type ReportGroupBy = 'category' | 'merchant' | 'account'
 export type ReportDirection = 'income' | 'spending' | 'net' | 'principal'
@@ -36,6 +37,8 @@ export type ReportTrendBucket = {
   net: string
   income_complete: boolean
   spending_complete: boolean
+  // This step's part of the summary's other_outflows.
+  other_outflows?: OtherOutflow[]
   parts: ReportTrendPart[]
 }
 
@@ -60,7 +63,11 @@ export type ReportSummary = {
   complete: boolean
   history_from: string | null
   flows_from: string | null
-  // Net of loan payment rows in the range; absent when there are none.
+  // Money out that is not spending; net subtracts it. Empty when the report is
+  // filtered by category, merchant or tag.
+  other_outflows?: OtherOutflow[]
+  // The principal of every loan payment in the range, shown beside spending.
+  // Part of other_outflows; absent when there is none.
   principal_paid?: string
   principal_paid_complete?: boolean
   count?: number
@@ -122,4 +129,6 @@ export type ReportDetails = {
   // The part of amount_total from other members' accounts shared for reports
   // only, whose rows are not listed. Absent when that part is zero or the book is personal.
   reports_only_amount?: string
+  // What a net selection subtracts on top of its rows.
+  other_outflows?: OtherOutflow[]
 }

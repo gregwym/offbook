@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -176,6 +177,50 @@ func TestLoanEntries_ExampleAndPrincipalPaidAcrossReports(t *testing.T) {
 	if _, ok := reportGroups(reports)["category:"+itoa(categorySlugID(t, e.g, "rent-mortgage"))]; ok {
 		t.Fatalf("zero Rent/Mortgage still in Reports groups: %+v", reports.Groups)
 	}
+	// Principal is not spending but it is cash paid out: every net subtracts
+	// it, in Reports, its trend, its transaction list and Insights alike.
+	if len(reports.Trend) != 1 || outflows(reports.Trend[0].OtherOutflows) != "fixed_assets 750" || outflows(reports.OtherOutflows) != "fixed_assets 750" || reports.Net != "-3350" || reports.Trend[0].Net != "-3350" {
+		t.Fatalf("Reports net = %s, trend = %+v, want -3350 with 750 principal", reports.Net, reports.Trend)
+	}
+	netRows, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{From: jan1, To: feb1, Direction: "net", GroupBy: service.ReportByCategory, Limit: 50})
+	if err != nil || netRows.AmountTotal != "-3350" || outflows(netRows.OtherOutflows) != "fixed_assets 750" {
+		t.Fatalf("net detail = %+v err=%v, want -3350 with 750 principal", netRows, err)
+	}
+	flow, err := dash.CashFlow(ctx, book, service.Span{From: jan1, To: feb1, Every: service.EveryWeek})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flowNet, flowPrincipal := decimal.Zero, decimal.Zero
+	for _, step := range flow {
+		flowNet = flowNet.Add(dec(step.Net))
+		for _, o := range step.OtherOutflows {
+			flowPrincipal = flowPrincipal.Add(dec(o.Amount))
+		}
+	}
+	if !flowNet.Equal(dec("-3350")) || !flowPrincipal.Equal(dec("750")) {
+		t.Fatalf("Insights cash flow net = %s principal = %s, want -3350 and 750", flowNet, flowPrincipal)
+	}
+	// Principal has no category, merchant or tag, so those filters leave it
+	// out; an account filter keeps the principal of that account.
+	for _, tc := range []struct {
+		name   string
+		filter service.ReportFilter
+		want   bool
+	}{
+		{"category", service.ReportFilter{CategoryIDs: []int64{categorySlugID(t, e.g, "escrow")}}, false},
+		{"merchant", service.ReportFilter{Merchants: []string{"Escrow payment"}}, false},
+		{"tag", service.ReportFilter{Tags: []string{"home"}}, false},
+		{"loan account", service.ReportFilter{AccountIDs: []int64{e.loan.ID}}, true},
+		{"other account", service.ReportFilter{AccountIDs: []int64{e.checking.ID}}, false},
+	} {
+		got, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: jan1, To: feb1, Every: service.EveryMonth, Filter: tc.filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (got.PrincipalPaid != nil) != tc.want || (len(got.Trend[0].OtherOutflows) > 0) != tc.want || (len(got.OtherOutflows) > 0) != tc.want {
+			t.Errorf("%s filter: principal = %v, want present %v", tc.name, got.PrincipalPaid, tc.want)
+		}
+	}
 	details, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{From: jan1, To: feb1, Direction: "principal", GroupBy: service.ReportByCategory, Limit: 50})
 	if err != nil {
 		t.Fatalf("principal detail: %v", err)
@@ -186,6 +231,31 @@ func TestLoanEntries_ExampleAndPrincipalPaidAcrossReports(t *testing.T) {
 	capped, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{From: jan1, To: feb1, Direction: "principal", GroupBy: service.ReportByCategory, Limit: 500})
 	if err != nil || capped.Limit != 200 {
 		t.Fatalf("principal detail cap = %+v err=%v, want limit 200", capped, err)
+	}
+	// The loan's own setting says whether an asset is behind it. Changing it
+	// moves the principal of past months too and leaves the rest alone.
+	accounts := service.NewAccountService(e.g, repository.NewAccountRepository(e.g), repository.NewAssetRepository(e.g), repository.NewPositionRepository(e.g))
+	for _, tc := range []struct {
+		unsecured bool
+		key, none string
+	}{{true, service.OutflowDebt, service.OutflowFixedAssets}, {false, service.OutflowFixedAssets, service.OutflowDebt}} {
+		if _, err := accounts.Update(ctx, e.uid, e.loan.ID, service.UpdateAccountInput{Unsecured: &tc.unsecured}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := dash.ReportsSummary(ctx, book, service.ReportQuery{From: jan1, To: feb1, Every: service.EveryMonth, GroupBy: service.ReportByCategory})
+		if err != nil || outflows(got.OtherOutflows) != tc.key+" 750" || outflows(got.Trend[0].OtherOutflows) != tc.key+" 750" || got.Net != "-3350" || got.Spending != "2600" {
+			t.Fatalf("unsecured=%v: %+v err=%v, want %s 750", tc.unsecured, got, err, tc.key)
+		}
+		for key, want := range map[string]string{tc.key: "750", tc.none: "0"} {
+			rows, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{From: jan1, To: feb1, Direction: "principal", GroupKey: key, GroupBy: service.ReportByCategory})
+			if err != nil || rows.AmountTotal != want {
+				t.Fatalf("unsecured=%v rows of %s = %+v err=%v, want %s", tc.unsecured, key, rows, err, want)
+			}
+		}
+	}
+	var bad *service.InputError
+	if _, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{From: jan1, To: feb1, Direction: "principal", GroupKey: "category:1", GroupBy: service.ReportByCategory}); !errors.As(err, &bad) {
+		t.Fatalf("unknown kind of outflow: err = %v, want an input error", err)
 	}
 	pp, err := dash.PrincipalPaid(ctx, book, jan1, feb1)
 	if err != nil || pp.PrincipalPaid == nil || *pp.PrincipalPaid != "750" || !pp.Complete {
@@ -784,6 +854,12 @@ func TestLoanEntries_ReportsOnlyHouseholdShareCountsTotalsAndPrivateHidesThem(t 
 	if rep.PrincipalPaid == nil || *rep.PrincipalPaid != "500" {
 		t.Fatalf("reports-only partner sees principal paid %v, want 500", rep.PrincipalPaid)
 	}
+	// The partner's net list adds up too: the loan rows stay unlisted and the
+	// principal is named on its own.
+	net, err := dash.ReportsTransactions(ctx, book, service.ReportDetailQuery{From: from, To: to, Direction: "net", GroupBy: service.ReportByCategory})
+	if err != nil || net.AmountTotal != rep.Net || outflows(net.OtherOutflows) != "fixed_assets 500" {
+		t.Fatalf("partner net detail = %+v err=%v, want %s with 500 principal", net, err, rep.Net)
+	}
 	sawBreakdown := false
 	for _, g := range rep.Groups {
 		sawBreakdown = sawBreakdown || g.Name == "Mortgage Interest" || g.Name == "Escrow"
@@ -812,7 +888,7 @@ func TestLoanEntries_ReportsOnlyHouseholdShareCountsTotalsAndPrivateHidesThem(t 
 
 func (e *loanEnv) repoPrincipalPaid(t *testing.T, book repository.Book, from, to time.Time) (repository.PrincipalPaid, error) {
 	t.Helper()
-	return repository.NewDashboardRepository(e.g).PrincipalPaid(context.Background(), book, from, to, nil)
+	return repository.NewDashboardRepository(e.g).PrincipalPaid(context.Background(), book, from, to, repository.LoanFilter{})
 }
 
 // Overlay 3: a bank payment on Nov 30 and the lender's payment on Dec 1 keep

@@ -6,6 +6,8 @@ Accepted for [#1242](https://github.com/gregwym/offbook/issues/1242). Extends th
 
 Updated by [#1247](https://github.com/gregwym/offbook/issues/1247): see [Payments on the ledger](#payments-on-the-ledger-1247). It replaces the single principal entry described below, its link from `loan_payments`, and the statement that a category total is the interest, escrow and fees. The rest stands.
 
+Partly replaced by [ADR 0068](0068-fixed-assets.md): principal paid is no longer only a figure beside spending. Cash Flow shows it as money into fixed assets or debt repaid, and Net subtracts it.
+
 ## Context
 
 A loan account held only a negative balance and principal entries. The statement printed the interest rate, monthly payment, escrow, maturity, and how each payment split into principal, interest, escrow, fees and unapplied money, but Offbook read none of it. The preview could not show the terms or the payment breakdown, and the account page could not say when the loan would be paid off or how much interest was left.

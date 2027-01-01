@@ -95,6 +95,45 @@ describe('Cash Flow Sankey', () => {
     expect(sankey.total).toBe(8600)
   })
 
+  const fixed = (amount: string) => ({ key: 'fixed_assets', name: 'Fixed assets', amount, complete: true })
+  const debt = (amount: string) => ({ key: 'debt', name: 'Debt repayment', amount, complete: true })
+
+  it('gives each other outflow its own branch and keeps the same total on both sides', () => {
+    const groups = [group('category:1', 'Salary', '5000', '0'), group('category:2', 'Housing', '0', '2600')]
+    const shape = (report: ReportSummary) => {
+      const { left, right } = cashFlowSankey(report, null)
+      expect(left.reduce((sum, n) => sum + n.value, 0)).toBe(right.reduce((sum, n) => sum + n.value, 0))
+      return [left, right].map((side) => side.map((n) => [n.name, n.amount]))
+    }
+    expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [fixed('700'), debt('50')], net: '1650', groups }))).toEqual([
+      [['Salary', '5000']], [['Housing', '2600'], ['Fixed assets', '700'], ['Debt repayment', '50'], ['Net left', '1650']],
+    ])
+    expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [fixed('9000')], net: '-6600', groups }))).toEqual([
+      [['Salary', '5000'], ['Shortfall', '6600']], [['Housing', '2600'], ['Fixed assets', '9000']],
+    ])
+    expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [fixed('0')], net: '2400', groups }))[1].map(([name]) => name)).toEqual(['Housing', 'Net left'])
+    // Interest added to a loan is spending that took no cash.
+    expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [fixed('-100')], net: '2500', groups }))).toEqual([
+      [['Salary', '5000'], ['Added to loans', '100']], [['Housing', '2600'], ['Net left', '2500']],
+    ])
+  })
+
+  it('counts other outflows as saved in Savings rate', () => {
+    expect(savingsRate(summary({ income: '5000', spending: '2600', other_outflows: [fixed('750')], net: '1650' }), true, false)).toBe('48.0%')
+  })
+
+  it('stacks other outflows on spending in the trend', () => {
+    const paid = { ...bucket('2026-01-01', '2026-02-01', '5000', '2600'), other_outflows: [fixed('700'), debt('50')], net: '1650' }
+    const parts = (trend: ReportTrendBucket[]) => cashFlowTrend(summary({ every: 'month', trend })).buckets[0].parts.map((p) => [p.name, p.plot, p.offset])
+    expect(parts([paid])).toEqual([['Income', 5000, 0], ['Spending', 2600, 0], ['Fixed assets', 700, 2600], ['Debt repayment', 50, 3300]])
+    const plain = Array.from({ length: 16 }, () => bucket('2026-02-01', '2026-03-01', '0', '0'))
+    expect(parts([paid, ...plain])).toEqual([['Income', 5000, 0], ['Spending', -2600, 0], ['Fixed assets', -700, -2600], ['Debt repayment', -50, -3300]])
+    const view = cashFlowTrend(summary({ every: 'month', trend: [paid, ...plain] }))
+    expect(view.out).toEqual(['Spending', 'fixed assets', 'debt repayment'])
+    expect(view.buckets[0].parts[2].selection).toMatchObject({ direction: 'principal', groupKey: 'fixed_assets', from: '2026-01-01', to: '2026-02-01' })
+    expect(cashFlowTrend(summary({ trend: plain })).out).toEqual(['Spending'])
+  })
+
   it('puts Shortfall on the left for an overspent month and never adds it to income', () => {
     const report = summary({
       income: '7788', spending: '9266', net: '-1478',
@@ -160,15 +199,15 @@ describe('Cash Flow Trend buckets', () => {
     expect(trend.buckets).toHaveLength(12)
     expect(trend.buckets.map((b) => b.tick)).toEqual(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'])
     expect(trend.buckets[0].label).toBe('January 2026')
-    expect(trend.buckets[0].parts.map((p) => [p.series, p.plot, p.offset])).toEqual([
-      ['income', 1000, 0], ['spending', 500, 0],
+    expect(trend.buckets[0].parts.map((p) => [p.name, p.plot, p.offset])).toEqual([
+      ['Income', 1000, 0], ['Spending', 500, 0],
     ])
     expect(trend.buckets[0].selection).toMatchObject({
       name: 'January 2026', amount: '500', showPlus: true, kind: 'bucket',
       direction: 'net', from: '2026-01-01', to: '2026-02-01',
     })
     expect(trend.buckets[0].parts[1].selection).toMatchObject({
-      name: 'Spending · January 2026', amount: '500', series: 'spending',
+      name: 'Spending · January 2026', amount: '500', series: 'Spending',
       direction: 'spending', from: '2026-01-01', to: '2026-02-01',
     })
     expect(trend.buckets[11].label).toBe('Dec 1 – Dec 27, 2026')
@@ -186,7 +225,7 @@ describe('Cash Flow Trend buckets', () => {
     })
     const trend = cashFlowTrend(summary({ from: '2026-03-01', to: '2026-03-21', every: 'day', trend: days }))
     expect(trend.dense).toBe(true)
-    expect(trend.buckets[0].parts.map((p) => [p.series, p.plot])).toEqual([['income', 100], ['spending', -40]])
+    expect(trend.buckets[0].parts.map((p) => [p.name, p.plot])).toEqual([['Income', 100], ['Spending', -40]])
     expect(trend.buckets[1].parts[1].plot).toBe(30)
     const partial = cashFlowTrend(summary({
       every: 'total', trend: [{ ...bucket('2026-01-01', '2026-12-28', '100', '50'), spending_complete: false }],

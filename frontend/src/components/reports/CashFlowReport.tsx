@@ -5,6 +5,7 @@ import { PrincipalPaid } from '../PrincipalPaid'
 import { CategoryExpandButton, CategoryExpandSpacer } from '../CategoryExpandButton'
 import { ModalShell } from '../ModalShell'
 import { useExpandedCategories } from '../../hooks/useCategoryGroups'
+import { outflowColor } from '../../lib/cashFlow'
 import { moneyText, num } from '../../lib/money'
 import {
   groupByLabel, intersectCategoryIDs, TAB_CHARTS, type ReportChart, type ReportDetailQuery, type ReportTab, type ReportViewFilters,
@@ -14,6 +15,7 @@ import {
   cashFlowSideGroups,
   cashFlowStats,
   cashFlowTrend,
+  outflowSelections,
   reportPartial,
   type CashFlowSelection,
   type SankeyNode,
@@ -57,7 +59,6 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
   const [detailKey, setDetailKey] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(false)
   const [methodOpen, setMethodOpen] = useState(false)
-  const [principalOpen, setPrincipalOpen] = useState(false)
 
   const whole: CashFlowSelection = {
     key: 'whole',
@@ -73,6 +74,8 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
   }
   const choices = new Map<string, CashFlowSelection>()
   choices.set(whole.key, whole)
+  const outflows = outflowSelections(report)
+  for (const item of outflows) choices.set(item.key, item)
   for (const node of [...sankey.left, ...sankey.right]) {
     for (const item of [node, ...(node.children ?? [])]) choices.set(item.key, item.selection)
   }
@@ -154,7 +157,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
       <section aria-label="Cash flow report" className="card mt-4">
         <dl
           aria-label="Report totals"
-          className={`grid divide-x divide-line border-b border-line px-4 py-4 md:px-6 md:py-5 ${
+          className={`grid gap-y-3 divide-x divide-line border-b border-line px-4 py-4 md:px-6 md:py-5 ${
             showSavings ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'
           }`}
         >
@@ -163,13 +166,18 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
           </Stat>
           <Stat label={stats.spendingLabel} color="var(--color-chart)">
             <AmountDisplay amount={stats.spending} currency={currency} />
-            <PrincipalPaid
-              amount={report.principal_paid}
-              complete={report.principal_paid_complete ?? true}
-              currency={currency}
-              onOpen={() => setPrincipalOpen(true)}
-              className="mt-1 font-normal"
-            />
+            {outflows.map((item) => (
+              <PrincipalPaid
+                key={item.key}
+                name={item.name}
+                amount={item.amount}
+                complete={!item.partial}
+                currency={currency}
+                color={outflowColor(item.groupKey!)}
+                onOpen={() => setDetailKey(item.key)}
+                className="mt-1 font-normal"
+              />
+            ))}
           </Stat>
           <Stat label={stats.netLabel} className={netClass}>
             <AmountDisplay amount={stats.net} currency={currency} showPlus />
@@ -206,7 +214,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
             })}
           </div>
           {chart === 'trend' ? (
-            <span className="text-xs text-sub">Income vs. spending</span>
+            <span className="text-xs text-sub">Income vs. {trend.out.join(', ').toLowerCase()}</span>
           ) : null}
         </div>
 
@@ -362,8 +370,9 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
           <div className="sheet-body space-y-3 text-sm text-body">
             <p><b className="font-semibold text-ink">Income</b> includes dividends, less anything taken back in an Income category, such as a payroll correction. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
             <p><b className="font-semibold text-ink">Spending</b> is purchases less refunds in the selected dates. A split contributes only its matching parts.</p>
-            <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
-            <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>
+            <p><b className="font-semibold text-ink">Net</b> is income minus spending, fixed assets and debt repayment. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
+            <p><b className="font-semibold text-ink">Fixed assets</b> is money into things you own, such as the principal you pay on a home or car loan. <b className="font-semibold text-ink">Debt repayment</b> is principal on loans with no asset behind them, such as student loans. You can switch a loan between the two in its account settings. Neither is spending, and filtering by category, merchant or tag leaves both out.</p>
+            <p><b className="font-semibold text-ink">Savings rate</b> is income minus spending, divided by positive income. Fixed assets and debt repayment count as saved. Only available for unfiltered, complete Personal totals.</p>
             <p><b className="font-semibold text-ink">{currency}</b> uses the book’s exchange rate as of each transaction date. Missing rates are flagged.</p>
             <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts. Hidden transactions are excluded.'}</p>
           </div>
@@ -379,19 +388,6 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
           name={detailSelection.name}
           amount={detailSelection.amount}
           onClose={() => setDetailKey(null)}
-          onChanged={onChanged}
-          onFilterTag={onFilterTag}
-        />
-      )}
-      {principalOpen && report.principal_paid != null && (
-        <ReportTransactions
-          scope={scope}
-          report={report}
-          query={{ from: report.from, to: report.to, direction: 'principal', groupBy: report.group_by, filter }}
-          version={version}
-          name="Principal paid"
-          amount={report.principal_paid}
-          onClose={() => setPrincipalOpen(false)}
           onChanged={onChanged}
           onFilterTag={onFilterTag}
         />
@@ -418,7 +414,7 @@ function selectionSubtitle(selection: CashFlowSelection, personal: boolean): str
   if (selection.partial) parts.push('Partial')
   if (selection.count != null) parts.push(`${selection.count} ${selection.count === 1 ? 'transaction' : 'transactions'}`)
   if (selection.kind === 'whole' && !selection.partial) parts.push('Tap to inspect')
-  if (selection.kind === 'part' && selection.series) parts.push(`${selection.series === 'income' ? 'Income' : 'Spending'} for this period`)
+  if (selection.kind === 'part' && selection.series) parts.push(`${selection.series} for this period`)
   if (selection.kind === 'bucket') parts.push('Net for this period')
   return parts.join(' · ') || (selection.kind === 'whole' ? 'Tap to inspect' : 'Summary')
 }

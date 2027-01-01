@@ -81,14 +81,16 @@ type ReportTrendPart struct {
 // ReportTrendBucket is one step of the trend. Net is Income minus Spending,
 // so it is negative for a shortfall. Parts splits the bucket by group.
 type ReportTrendBucket struct {
-	From             string            `json:"from"`
-	To               string            `json:"to"`
-	Income           string            `json:"income"`
-	Spending         string            `json:"spending"`
-	Net              string            `json:"net"`
-	IncomeComplete   bool              `json:"income_complete"`
-	SpendingComplete bool              `json:"spending_complete"`
-	Parts            []ReportTrendPart `json:"parts"`
+	From             string `json:"from"`
+	To               string `json:"to"`
+	Income           string `json:"income"`
+	Spending         string `json:"spending"`
+	Net              string `json:"net"`
+	IncomeComplete   bool   `json:"income_complete"`
+	SpendingComplete bool   `json:"spending_complete"`
+	// OtherOutflows is the bucket's part of ReportSummary.OtherOutflows.
+	OtherOutflows []OtherOutflow    `json:"other_outflows"`
+	Parts         []ReportTrendPart `json:"parts"`
 }
 
 // ReportMissing is money left out of converted totals because it had no
@@ -127,10 +129,14 @@ type ReportSummary struct {
 	// non-flow and zero rows do not start it.
 	HistoryFrom *string `json:"history_from"`
 	FlowsFrom   *string `json:"flows_from"`
-	// PrincipalPaid is the net of the rows of loan payment groups in the
-	// range: what is left of each payment after interest, escrow and fees,
-	// which is the principal paid. It is absent when the range has no loan
-	// payment row. It is not part of Spending.
+	// OtherOutflows is cash paid out that is not spending: money into fixed
+	// assets and debt repaid. Net is Income less Spending less these. It is
+	// empty when the report is filtered by category, merchant or tag, which
+	// they do not have.
+	OtherOutflows []OtherOutflow `json:"other_outflows"`
+	// PrincipalPaid is the principal of every loan payment in the range,
+	// shown beside Spending. It is part of OtherOutflows and absent when the
+	// range has no loan payment.
 	PrincipalPaid         *string             `json:"principal_paid,omitempty"`
 	PrincipalPaidComplete *bool               `json:"principal_paid_complete,omitempty"`
 	Count                 int64               `json:"count,omitempty"`
@@ -207,6 +213,7 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		bucket                     ReportTrendBucket
 		income, spending           decimal.Decimal
 		incomeComplete, spendingOk bool
+		other                      outflowAcc
 		parts                      map[string]*partAcc
 	}
 	buckets := make([]*bucketAcc, len(steps))
@@ -218,6 +225,15 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 			},
 			incomeComplete: true, spendingOk: true, parts: map[string]*partAcc{},
 		}
+	}
+
+	bucketOf := func(day time.Time) *bucketAcc {
+		day = day.UTC()
+		at := sort.Search(len(steps), func(i int) bool { return steps[i].to.After(day) })
+		if at >= len(buckets) || day.Before(steps[at].from) {
+			return nil
+		}
+		return buckets[at]
 	}
 
 	totalIncome, totalSpending := decimal.Zero, decimal.Zero
@@ -243,12 +259,10 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		totalIncomeOk = totalIncomeOk && row.IncomeComplete
 		totalSpendingOk = totalSpendingOk && row.SpendingComplete
 
-		day := row.Day.UTC()
-		at := sort.Search(len(steps), func(i int) bool { return steps[i].to.After(day) })
-		if at >= len(buckets) || day.Before(steps[at].from) {
+		b := bucketOf(row.Day)
+		if b == nil {
 			continue
 		}
-		b := buckets[at]
 		b.income = b.income.Add(row.Income)
 		b.spending = b.spending.Add(row.Spending)
 		b.incomeComplete = b.incomeComplete && row.IncomeComplete
@@ -280,15 +294,25 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		return nil, err
 	}
 	out.HistoryFrom, out.FlowsFrom = dateOrNil(history), dateOrNil(flows)
-	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, q.Filter.AccountIDs)
-	if err != nil {
-		return nil, err
+	var other outflowAcc
+	if outflowsFit(filter) {
+		days, err := s.repo.PrincipalPaidDays(ctx, book, from, to, repository.LoanFilter{AccountIDs: filter.AccountIDs})
+		if err != nil {
+			return nil, err
+		}
+		for _, day := range days {
+			other.add(day)
+			if b := bucketOf(day.Day); b != nil {
+				b.other.add(day)
+			}
+		}
+		if len(days) > 0 {
+			out.PrincipalPaid, out.PrincipalPaidComplete = new(other.total.String()), new(!other.partial)
+		}
 	}
-	if principal.Present {
-		amount := principal.Amount.String()
-		complete := principal.Complete
-		out.PrincipalPaid, out.PrincipalPaidComplete = &amount, &complete
-	}
+	out.OtherOutflows = other.list()
+	out.Net = totalIncome.Sub(totalSpending).Sub(other.total).String()
+	out.Complete = out.Complete && !other.partial
 	out.Count, err = s.repo.ReportCount(ctx, book, from, to, filter)
 	if err != nil {
 		return nil, err
@@ -319,8 +343,9 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 	for _, b := range buckets {
 		bucket := b.bucket
 		bucket.Income, bucket.Spending = b.income.String(), b.spending.String()
-		bucket.Net = b.income.Sub(b.spending).String()
+		bucket.Net = b.income.Sub(b.spending).Sub(b.other.total).String()
 		bucket.IncomeComplete, bucket.SpendingComplete = b.incomeComplete, b.spendingOk
+		bucket.OtherOutflows = b.other.list()
 		bucket.Parts = make([]ReportTrendPart, 0, len(b.parts))
 		keys := make([]string, 0, len(b.parts))
 		for key := range b.parts {
@@ -472,6 +497,10 @@ type ReportDetails struct {
 	// amount but are never listed. It is absent when that part is
 	// zero or the book is personal.
 	ReportsOnlyAmount *string `json:"reports_only_amount,omitempty"`
+	// OtherOutflows is what a net selection subtracts on top of its rows. The
+	// rows of a loan payment show its interest, escrow and fees, not the
+	// principal.
+	OtherOutflows []OtherOutflow `json:"other_outflows,omitempty"`
 }
 
 // ReportsTransactions returns a page of original transactions behind a report
@@ -518,12 +547,15 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	listed, rest := book, book
 	listed.Balances, rest.Balances = book.Listed, book.ReportsOnlyAccounts()
 	if direction == ReportPrincipal {
-		accountIDs := q.Filter.AccountIDs
+		loans, err := outflowLoans(q.GroupKey, q.Filter.AccountIDs)
+		if err != nil {
+			return nil, err
+		}
 		currency, err := s.repo.Currency(ctx, book)
 		if err != nil {
 			return nil, err
 		}
-		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, listed, from, to, accountIDs, limit, q.Offset)
+		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, listed, from, to, loans, limit, q.Offset)
 		if err != nil {
 			return nil, err
 		}
@@ -533,7 +565,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 			Limit: limit, Offset: q.Offset, AmountTotal: amount.String(),
 		}
 		if !rest.Balances.Empty() {
-			unlisted, err := s.repo.PrincipalPaid(ctx, rest, from, to, accountIDs)
+			unlisted, err := s.repo.PrincipalPaid(ctx, rest, from, to, loans)
 			if err != nil {
 				return nil, err
 			}
@@ -578,6 +610,15 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 			return nil, err
 		}
 		out.addUnlisted(amountTotal, unlisted)
+		amountTotal = amountTotal.Add(unlisted)
+	}
+	if direction == ReportNet && q.GroupKey == "" && outflowsFit(filter) {
+		other, err := s.otherOutflows(ctx, book, from, to, filter.AccountIDs)
+		if err != nil {
+			return nil, err
+		}
+		out.OtherOutflows = other.list()
+		out.AmountTotal = amountTotal.Sub(other.total).String()
 	}
 	for _, row := range rows {
 		categories := append([]string(nil), row.Categories...)

@@ -251,7 +251,7 @@ func TestCategoryFunctionQueriesMatchAndCheckTreeOnce(t *testing.T) {
 	}
 	rec.reset()
 	from, to := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	paid, total, sum, err := dash.PrincipalPaidTransactions(ctx, repository.PersonalBook(f.uid), from, to, nil, 50, 0)
+	paid, total, sum, err := dash.PrincipalPaidTransactions(ctx, repository.PersonalBook(f.uid), from, to, repository.LoanFilter{}, 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

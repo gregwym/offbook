@@ -51,6 +51,7 @@ type createAccountRequest struct {
 	LastFour        *string          `json:"last_four"`
 	IsActive        *bool            `json:"is_active"`
 	TaxTreatment    *string          `json:"tax_treatment"`
+	Unsecured       *bool            `json:"unsecured"`
 }
 
 func (h *AccountHandler) Create(c *gin.Context) {
@@ -67,6 +68,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 		LastFour:        req.LastFour,
 		IsActive:        req.IsActive,
 		TaxTreatment:    req.TaxTreatment,
+		Unsecured:       req.Unsecured,
 	}
 	if req.Balance != nil {
 		in.OpeningBalance = *req.Balance
@@ -159,6 +161,7 @@ type updateAccountRequest struct {
 	LastFour        *string `json:"last_four"`
 	IsActive        *bool   `json:"is_active"`
 	TaxTreatment    *string `json:"tax_treatment"`
+	Unsecured       *bool   `json:"unsecured"`
 }
 
 func (h *AccountHandler) Update(c *gin.Context) {
