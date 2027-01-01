@@ -155,7 +155,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
                 amount={report.principal_paid}
                 complete={report.principal_paid_complete ?? true}
                 currency={currency}
-                onOpen={personal ? () => setPrincipalOpen(true) : undefined}
+                onOpen={() => setPrincipalOpen(true)}
                 className="mt-1.5"
               />
             )}
@@ -332,7 +332,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
             <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
             <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>
             <p><b className="font-semibold text-ink">{currency}</b> uses the book’s exchange rate as of each transaction date. Missing rates are flagged.</p>
-            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts.'}</p>
+            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts. Hidden transactions are excluded.'}</p>
           </div>
         </ModalShell>
       )}
@@ -350,7 +350,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
           onFilterTag={onFilterTag}
         />
       )}
-      {personal && principalOpen && report.principal_paid != null && (
+      {principalOpen && report.principal_paid != null && (
         <ReportTransactions
           scope={scope}
           report={report}

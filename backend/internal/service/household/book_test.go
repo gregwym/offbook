@@ -31,9 +31,7 @@ func shared(path string) string {
 }
 
 // Every report of a household counts every shared account and no private
-// one. An account shared for reports only counts its numbers, while its
-// merchants, merchants' names, holdings and line detail stay with its owner;
-// only a fully readable account names them.
+// one, and names the merchants and holdings behind the numbers.
 func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	a, db := newApp(t), testutil.OpenTestDB(t)
 	owner, partner, stranger := seedUser(t, db, "owner"), seedUser(t, db, "partner"), seedUser(t, db, "stranger")
@@ -59,7 +57,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	a.share(t, outside, model.VisibilityFullRead)
 
 	// The balance-only account holds a stock without a price.
-	hold(t, db, balanceOnly, seedAsset(t, db, "SECRETSTOCK", model.AssetKindEquity, usd), "3")
+	hold(t, db, balanceOnly, seedAsset(t, db, "QUIETSTOCK", model.AssetKindEquity, usd), "3")
 
 	now := time.Now().UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -90,9 +88,9 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		for _, path := range reportPaths {
 			var ignored any
 			body := a.get(t, reader, shared(path), &ignored)
-			for _, forbidden := range []string{"SECRET", "Savings shop"} {
+			for _, forbidden := range []string{"SECRET"} {
 				if strings.Contains(body, forbidden) {
-					t.Errorf("%s names %q, which is not shared by name: %s", path, forbidden, body)
+					t.Errorf("%s names %q, which is not shared: %s", path, forbidden, body)
 				}
 			}
 			for _, amount := range []int64{222, 333, 7777, 8888} {
@@ -102,18 +100,14 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 			}
 		}
 		var merchants []service.MerchantSpendItem
-		body := a.get(t, reader, "/dashboard/top-merchants?scope=household", &merchants)
-		if len(merchants) != 3 || merchants[0].Merchant != "Joint market" || merchants[2].Merchant != service.ReportsOnlyMerchant ||
-			merchants[2].Amount != "111" || !merchants[2].ReportsOnly {
+		a.get(t, reader, "/dashboard/top-merchants?scope=household", &merchants)
+		if len(merchants) != 3 || merchants[0].Merchant != "Savings shop" || merchants[0].Amount != "111" || merchants[1].Merchant != "Joint market" {
 			t.Errorf("top merchants for %d = %+v", reader, merchants)
-		}
-		if strings.Contains(body, "Savings shop") {
-			t.Errorf("top merchants name a reports-only merchant: %s", body)
 		}
 		var summary service.DashboardSummary
 		a.get(t, reader, "/dashboard/summary?scope=household", &summary)
-		if summary.NetWorth != "1230" || summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 0 ||
-			summary.Spending != "126" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
+		if summary.NetWorth != "1230" || summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 1 || summary.NetWorthUnpriced[0].Symbol != "QUIETSTOCK" ||
+			summary.Spending != "126" || summary.AccountCount != 3 || summary.TransactionCount != 3 {
 			t.Errorf("summary for %d: %+v", reader, summary)
 		}
 		// A reports-only account counts in coverage too: its year-old row
@@ -125,7 +119,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		var accounts []service.AccountBalance
 		a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)
 		if len(accounts) != 3 || accounts[0].OwnerUserID != owner || accounts[0].Visibility != model.VisibilityFullRead ||
-			accounts[2].AccountID != balanceOnly.ID || accounts[2].Visibility != model.VisibilityReportsOnly || accounts[2].Balance != "30" || accounts[2].Complete {
+			accounts[2].AccountID != balanceOnly.ID || (accounts[2].Visibility == model.VisibilityFullRead) != (reader == partner) || accounts[2].Balance != "30" || accounts[2].Complete {
 			t.Errorf("accounts for %d: %+v", reader, accounts)
 		}
 		var budgets []service.BudgetSpend

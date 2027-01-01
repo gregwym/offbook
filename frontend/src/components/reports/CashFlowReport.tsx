@@ -169,7 +169,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
           <button type="button" className="link text-xs" onClick={onClearFilters}>Clear filters</button>
         </p>
       )}
-      {personal && unfiledIncome && (
+      {unfiledIncome && (
         <p className="note mt-3">
           Income includes <AmountDisplay amount={unfiledIncome} currency={currency} /> in uncategorized deposits. A transfer could overstate your savings.
         </p>
@@ -199,7 +199,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
               amount={report.principal_paid}
               complete={report.principal_paid_complete ?? true}
               currency={currency}
-              onOpen={personal ? () => setPrincipalOpen(true) : undefined}
+              onOpen={() => setPrincipalOpen(true)}
               className="mt-1 font-normal"
             />
           </Stat>
@@ -237,7 +237,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
               )
             })}
           </div>
-          {personal && chart === 'trend' ? (
+          {chart === 'trend' ? (
             <span className="text-xs text-sub">Income vs. spending</span>
           ) : null}
         </div>
@@ -410,7 +410,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
             <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
             <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>
             <p><b className="font-semibold text-ink">{currency}</b> uses the book’s exchange rate as of each transaction date. Missing rates are flagged.</p>
-            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts.'}</p>
+            <p>{personal ? 'Hidden accounts and transactions are excluded.' : 'Every account shared with the household counts. Hidden transactions are excluded.'}</p>
           </div>
         </ModalShell>
       )}
@@ -428,7 +428,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
           onFilterTag={onFilterTag}
         />
       )}
-      {personal && principalOpen && report.principal_paid != null && (
+      {principalOpen && report.principal_paid != null && (
         <ReportTransactions
           scope={scope}
           report={report}

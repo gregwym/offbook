@@ -165,7 +165,7 @@ func TestDashboard_NetWorth_ConnectingABrokerageIsNoChange(t *testing.T) {
 
 // An imported history starts with holdings whose prices start later, or never.
 // None of what they were worth is a gain, and a household sees whose it was
-// only where the transactions are shared.
+// whether or not the transactions are shared.
 func TestDashboard_NetWorth_JoinedWithoutAPriceAndShared(t *testing.T) {
 	svc, userID, _, g := newDashboardSvc(t)
 	usd := testutil.LookupUSDAssetID(t, g)
@@ -190,7 +190,7 @@ func TestDashboard_NetWorth_JoinedWithoutAPriceAndShared(t *testing.T) {
 		seedNetWorthTxn(t, g, userID, e.account, e.asset, e.kind, e.day, e.amount)
 	}
 
-	book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(own, partner), Flows: repository.Accounts(own)}
+	book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(own, partner), Listed: repository.Accounts(own)}
 	points, err := svc.NetWorth(t.Context(), book, service.Span{From: on(4, 1), To: on(5, 16), Every: "month"})
 	if err != nil {
 		t.Fatal(err)
@@ -203,8 +203,9 @@ func TestDashboard_NetWorth_JoinedWithoutAPriceAndShared(t *testing.T) {
 	}
 	slices.SortFunc(points[1].Joined, byKind)
 	if want := []service.JoinedValue{
-		{Value: "60"},
 		{AccountID: own, Name: "Own", Date: "2026-04-06", Kind: "fund", Value: "50"},
+		{AccountID: partner, Name: "Partner", Date: "2026-04-08", Kind: "fiat", Value: "40"},
+		{AccountID: partner, Name: "Partner", Date: "2026-04-07", Kind: "fund", Value: "20"},
 	}; !slices.Equal(points[1].Joined, want) {
 		t.Errorf("joined in April = %+v, want %+v", points[1].Joined, want)
 	}
@@ -223,7 +224,7 @@ func TestDashboard_NetWorth_FirstPriceDuringReport(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, own, asset, model.KindOpeningBalance, on(3, 1), "5")
 	insertNetWorthPrice(t, g, asset, usd, "10", on(4, 3))
 	insertNetWorthPrice(t, g, asset, usd, "12", on(4, 4))
-	book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(own), Flows: repository.Accounts(own)}
+	book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(own), Listed: repository.Accounts(own)}
 	points, err := svc.NetWorth(t.Context(), book, service.Span{From: on(4, 1), To: on(4, 5), Every: "day"})
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +257,7 @@ func TestDashboard_NetWorth_OnlyUnitsStillHeldAtFirstPriceJoin(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, kept, usd, model.KindTradeLeg, on(4, 4), "30")
 	read := func(ids ...int64) []service.NetWorthPoint {
 		t.Helper()
-		book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(ids...), Flows: repository.Accounts(ids...)}
+		book := repository.Book{CurrencyOf: userID, Balances: repository.Accounts(ids...), Listed: repository.Accounts(ids...)}
 		points, err := svc.NetWorth(t.Context(), book, service.Span{From: on(4, 1), To: on(5, 1), Every: "month"})
 		if err != nil || len(points) != 2 {
 			t.Fatalf("net worth: %v, %v", points, err)

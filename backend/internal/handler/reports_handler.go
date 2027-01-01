@@ -56,7 +56,7 @@ func (h *ReportsHandler) Summary(c *gin.Context) {
 }
 
 // Options handles GET /reports/options: the filter values the book's visible
-// lines offer. A household book offers its shared categories only.
+// lines offer.
 func (h *ReportsHandler) Options(c *gin.Context) {
 	book, ok := h.books.read(c)
 	if !ok {
@@ -73,8 +73,8 @@ func (h *ReportsHandler) Options(c *gin.Context) {
 // Transactions handles GET /reports/transactions with the summary's from, to,
 // group_by and filters plus direction (income, spending or net), an optional
 // group_key (a summary group or trend part key), and limit/offset pages.
-// In a household scope the rows and names come from fully readable accounts
-// only; amounts also carry the reports-only accounts as a separate total.
+// In a household scope the rows come from the reader's own and fully visible
+// accounts only; amounts also carry the reports-only accounts as a separate total.
 func (h *ReportsHandler) Transactions(c *gin.Context) {
 	book, ok := h.books.read(c)
 	if !ok {

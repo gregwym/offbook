@@ -60,12 +60,6 @@ func spendLines(db *gorm.DB, book Book) *gorm.DB {
 	return book.Balances.lines(pricedSpendLines(db, reportCurrency(db, book)))
 }
 
-// namedSpendLines are the priced flow lines whose names may be shown: only
-// accounts whose transactions are readable in full.
-func namedSpendLines(db *gorm.DB, book Book) *gorm.DB {
-	return book.Flows.lines(pricedSpendLines(db, reportCurrency(db, book)))
-}
-
 // Budget limits and opening carry are entered in USD. Reports translate them
 // using the rate on the report date. Without that rate, the entire budget
 // report uses USD so its limits and spending can still be compared.

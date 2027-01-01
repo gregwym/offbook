@@ -541,17 +541,17 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 	hh.refuses("reports.accounts", nil, "shared: true")
 	contains(t, hh.read("reports.accounts", obj{"shared": true}), "owner-brokerage", `"balance":"500"`)
 	contains(t, hh.read("household", nil), `"members"`)
-	// Household Accounts + Investments: the reports-only portfolio counts its
-	// value in the totals, but shows no holding, activity or holding name.
+	// Household Accounts + Investments: a reports-only portfolio gives its value
+	// and what it holds, and no entry.
 	hhInv, _, _ := w.limitedKey(h.member, memberCookie, []string{"household:accounts", "household:investments"})
 	contains(t, hhInv.read("reports.accounts", obj{"shared": true}), "owner-brokerage", `"balance":"500"`)
 	port := hhInv.read("reports.portfolio", obj{"shared": true})
-	contains(t, port, `"holdings":[]`, `"activity":[]`, `"end":"500"`, `"value":"500"`, `"visibility":"reports_only"`)
-	lacks(t, port, invStock.Symbol, `"quantity":"10"`)
+	contains(t, port, `"activity":[]`, `"end":"500"`, `"value":"500"`, `"visibility":"reports_only"`, invStock.Symbol, `"quantity":"10"`)
 	// Without Accounts the portfolio also hides which account it is.
 	hhInvNoAccounts, _, _ := w.limitedKey(h.member, memberCookie, []string{"household:investments"})
 	port = hhInvNoAccounts.read("reports.portfolio", obj{"shared": true})
-	lacks(t, port, "owner-brokerage", invStock.Symbol, `"accounts"`)
+	contains(t, port, invStock.Symbol)
+	lacks(t, port, "owner-brokerage", `"accounts"`)
 	// Leaving the household keeps household views refused; it never reads personal.
 	w.ok(w.db.Delete(h.membership).Error)
 	hhInv.refuses("reports.accounts", obj{"shared": true}, "not in a household")

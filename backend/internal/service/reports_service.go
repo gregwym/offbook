@@ -93,8 +93,7 @@ type ReportTrendBucket struct {
 
 // ReportMissing is money left out of converted totals because it had no
 // exchange rate on its trade day, summed in its own currency. Income is money
-// in and Spending is money out; Spending is negative for a net refund. It is
-// present for a personal book only.
+// in and Spending is money out; Spending is negative for a net refund.
 type ReportMissing struct {
 	Currency string `json:"currency"`
 	Income   string `json:"income"`
@@ -104,8 +103,7 @@ type ReportMissing struct {
 
 // ReportSummary is the read-only Reports aggregate of one book: totals,
 // groups and trend buckets of the same lines, plus what was left out for a
-// missing exchange rate. A household (shared) summary carries no transaction
-// count, missing-rate currency detail or non-category grouping. Every is the
+// missing exchange rate. Every is the
 // interval Trend actually used: day, week, month or quarter, or total when
 // even quarterly steps exceeded the bucket budget and Trend is one whole-range
 // bucket covering the full From..To.
@@ -124,8 +122,7 @@ type ReportSummary struct {
 	// HistoryFrom is the day of the first ledger entry of the book and
 	// FlowsFrom that of its first income or spending, both nil when there is
 	// none. Both cover every account whose numbers count in the book
-	// (Balances), including reports-only household shares; the dates carry no
-	// merchant or line detail. HistoryFrom leaves hidden rows out and
+	// (Balances). HistoryFrom leaves hidden rows out and
 	// FlowsFrom follows the summary's line rules: transfer-only, hidden,
 	// non-flow and zero rows do not start it.
 	HistoryFrom *string `json:"history_from"`
@@ -163,15 +160,6 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 	default:
 		return nil, NewInputError("interval must be day, week, month or quarter")
 	}
-	if book.Shared {
-		if groupBy != ReportByCategory {
-			return nil, NewInputError("household reports group by category only")
-		}
-		if len(q.Filter.AccountIDs) > 0 || len(q.Filter.Merchants) > 0 || len(q.Filter.Tags) > 0 {
-			return nil, NewInputError("household reports filter by category only")
-		}
-	}
-
 	if q.From.IsZero() || q.To.IsZero() {
 		return nil, NewInputError("from and to are required")
 	}
@@ -196,9 +184,6 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 	filter := repository.ReportLineFilter{
 		AccountIDs: q.Filter.AccountIDs, CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized,
 		Merchants: q.Filter.Merchants, Tags: q.Filter.Tags,
-	}
-	if book.Shared {
-		filter = repository.ReportLineFilter{CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized}
 	}
 	rows, err := s.repo.ReportDays(ctx, book, from, to, groupBy, filter)
 	if err != nil {
@@ -295,11 +280,7 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		return nil, err
 	}
 	out.HistoryFrom, out.FlowsFrom = dateOrNil(history), dateOrNil(flows)
-	var principalAccountIDs []int64
-	if !book.Shared {
-		principalAccountIDs = q.Filter.AccountIDs
-	}
-	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, principalAccountIDs)
+	principal, err := s.repo.PrincipalPaid(ctx, book, from, to, q.Filter.AccountIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -308,18 +289,16 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		complete := principal.Complete
 		out.PrincipalPaid, out.PrincipalPaidComplete = &amount, &complete
 	}
-	if !book.Shared {
-		out.Count, err = s.repo.ReportCount(ctx, book, from, to, filter)
-		if err != nil {
-			return nil, err
-		}
-		missing, err := s.repo.ReportMissing(ctx, book, from, to, filter)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range missing {
-			out.Missing = append(out.Missing, ReportMissing{Currency: m.Currency, Income: m.Income.String(), Spending: m.Spending.String(), Count: m.Count})
-		}
+	out.Count, err = s.repo.ReportCount(ctx, book, from, to, filter)
+	if err != nil {
+		return nil, err
+	}
+	missing, err := s.repo.ReportMissing(ctx, book, from, to, filter)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range missing {
+		out.Missing = append(out.Missing, ReportMissing{Currency: m.Currency, Income: m.Income.String(), Spending: m.Spending.String(), Count: m.Count})
 	}
 
 	sort.Strings(groupOrder)
@@ -333,10 +312,7 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 		row := ReportGroup{
 			Key: g.group.Key, ID: g.group.ID, Name: g.group.Name, Color: g.group.Color,
 			Income: g.income.String(), Spending: g.spending.String(),
-			IncomeComplete: g.incomeComplete, SpendingComplete: g.spendingOk,
-		}
-		if !book.Shared {
-			row.Count = g.count
+			IncomeComplete: g.incomeComplete, SpendingComplete: g.spendingOk, Count: g.count,
 		}
 		out.Groups = append(out.Groups, row)
 	}
@@ -405,7 +381,7 @@ func (s *DashboardService) ReportsOptions(ctx context.Context, book repository.B
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.repo.ReportOptions(ctx, book, !book.Shared)
+	rows, err := s.repo.ReportOptions(ctx, book)
 	if err != nil {
 		return nil, err
 	}
@@ -431,9 +407,6 @@ func (s *DashboardService) ReportsOptions(ctx context.Context, book repository.B
 			option.Uncategorized = true
 		}
 		out.Categories = append(out.Categories, option)
-	}
-	if book.Shared {
-		return out, nil
 	}
 	out.Accounts = make([]ReportAccountOption, 0, len(rows.Accounts))
 	for _, a := range rows.Accounts {
@@ -480,7 +453,7 @@ type ReportTransaction struct {
 	Split              bool     `json:"split"`
 }
 
-// ReportDetails is one page of matched personal transactions with the count
+// ReportDetails is one page of matched transactions with the count
 // and amount sum of every page of the same selection. AmountTotal equals the
 // selected summary value whenever the selection is a group or trend bucket.
 type ReportDetails struct {
@@ -496,7 +469,7 @@ type ReportDetails struct {
 	AmountTotal string              `json:"amount_total"`
 	// ReportsOnlyAmount is the part of AmountTotal that comes from household
 	// accounts shared for reports only: their lines count in the selected
-	// amount but are never listed or named. It is absent when that part is
+	// amount but are never listed. It is absent when that part is
 	// zero or the book is personal.
 	ReportsOnlyAmount *string `json:"reports_only_amount,omitempty"`
 }
@@ -504,11 +477,10 @@ type ReportDetails struct {
 // ReportsTransactions returns a page of original transactions behind a report
 // selection of a book. It applies the same date range, filter, direction and
 // group selection as ReportsSummary, so the amounts over all pages add up to
-// the selected summary value. In a household book Data, Total and every name
-// come only from fully readable accounts (Flows); AmountTotal also includes
-// the lines of accounts shared for reports only, reported separately as
-// ReportsOnlyAmount. Such a book filters by category only and groups by
-// category or merchant: a merchant selection names fully readable lines only.
+// the selected summary value. In a household book Data and Total cover only
+// the accounts whose transactions the reader may see (Listed); AmountTotal also
+// includes the lines of accounts shared for reports only, reported separately
+// as ReportsOnlyAmount.
 func (s *DashboardService) ReportsTransactions(ctx context.Context, book repository.Book, q ReportDetailQuery) (*ReportDetails, error) {
 	direction := strings.TrimSpace(q.Direction)
 	switch direction {
@@ -524,14 +496,6 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	case ReportByCategory, ReportByMerchant, ReportByAccount:
 	default:
 		return nil, NewInputError("group_by must be category, merchant or account")
-	}
-	if book.Shared {
-		if groupBy == ReportByAccount {
-			return nil, NewInputError("household reports group by category or merchant")
-		}
-		if len(q.Filter.AccountIDs) > 0 || len(q.Filter.Merchants) > 0 || len(q.Filter.Tags) > 0 {
-			return nil, NewInputError("household reports filter by category only")
-		}
 	}
 	if q.Offset < 0 {
 		return nil, NewInputError("offset must be non-negative")
@@ -550,22 +514,16 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	if limit > 200 {
 		limit = 200
 	}
-	// A household share for reports only counts in amounts, never in the
-	// named rows: the named page reads only the fully readable accounts.
-	named := book
-	if book.Shared {
-		named.Balances, named.Flows = book.Flows, book.Flows
-	}
+	// A household share for reports only counts in amounts, never in the rows.
+	listed, rest := book, book
+	listed.Balances, rest.Balances = book.Listed, book.ReportsOnlyAccounts()
 	if direction == ReportPrincipal {
-		var accountIDs []int64
-		if !book.Shared {
-			accountIDs = q.Filter.AccountIDs
-		}
+		accountIDs := q.Filter.AccountIDs
 		currency, err := s.repo.Currency(ctx, book)
 		if err != nil {
 			return nil, err
 		}
-		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, named, from, to, accountIDs, limit, q.Offset)
+		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, listed, from, to, accountIDs, limit, q.Offset)
 		if err != nil {
 			return nil, err
 		}
@@ -574,18 +532,12 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 			Currency: currency.Symbol, Data: make([]ReportTransaction, 0, len(rows)), Total: total,
 			Limit: limit, Offset: q.Offset, AmountTotal: amount.String(),
 		}
-		if book.Shared {
-			restBook := book
-			restBook.Balances = book.ReportsOnlyAccounts()
-			rest, err := s.repo.PrincipalPaid(ctx, restBook, from, to, nil)
+		if !rest.Balances.Empty() {
+			unlisted, err := s.repo.PrincipalPaid(ctx, rest, from, to, accountIDs)
 			if err != nil {
 				return nil, err
 			}
-			if !rest.Amount.IsZero() {
-				restText := rest.Amount.String()
-				out.ReportsOnlyAmount = &restText
-				out.AmountTotal = amount.Add(rest.Amount).String()
-			}
+			out.addUnlisted(amount, unlisted.Amount)
 		}
 		for _, row := range rows {
 			out.Data = append(out.Data, ReportTransaction{
@@ -611,10 +563,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		AccountIDs: q.Filter.AccountIDs, CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized,
 		Merchants: q.Filter.Merchants, Tags: q.Filter.Tags,
 	}
-	if book.Shared {
-		filter = repository.ReportLineFilter{CategoryIDs: q.Filter.CategoryIDs, Uncategorized: q.Filter.Uncategorized}
-	}
-	rows, total, amountTotal, err := s.repo.ReportTransactions(ctx, named, from, to, direction, filter, selection, limit, q.Offset)
+	rows, total, amountTotal, err := s.repo.ReportTransactions(ctx, listed, from, to, direction, filter, selection, limit, q.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -623,16 +572,12 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		Currency: currency.Symbol, Data: make([]ReportTransaction, 0, len(rows)),
 		Total: total, Limit: limit, Offset: q.Offset, AmountTotal: amountTotal.String(),
 	}
-	if book.Shared && groupBy == ReportByCategory {
-		rest, err := s.repo.ReportsOnlyAmount(ctx, book, book.ReportsOnlyAccounts(), from, to, direction, filter, selection)
+	if !rest.Balances.Empty() {
+		unlisted, err := s.repo.ReportAmount(ctx, rest, from, to, direction, filter, selection)
 		if err != nil {
 			return nil, err
 		}
-		if !rest.IsZero() {
-			amount := rest.String()
-			out.ReportsOnlyAmount = &amount
-			out.AmountTotal = amountTotal.Add(rest).String()
-		}
+		out.addUnlisted(amountTotal, unlisted)
 	}
 	for _, row := range rows {
 		categories := append([]string(nil), row.Categories...)
@@ -644,6 +589,16 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		})
 	}
 	return out, nil
+}
+
+// addUnlisted adds what the accounts shared for reports only bring to the sum
+// of the listed rows.
+func (d *ReportDetails) addUnlisted(listed, unlisted decimal.Decimal) {
+	if unlisted.IsZero() {
+		return
+	}
+	d.ReportsOnlyAmount = new(unlisted.String())
+	d.AmountTotal = listed.Add(unlisted).String()
 }
 
 // parseReportSelection reads the group key of a summary or trend part back

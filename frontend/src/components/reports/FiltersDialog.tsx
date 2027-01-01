@@ -121,7 +121,6 @@ export function FiltersDialog({ scope, options, filters, catalog, onApply, onClo
   onClose: () => void
 }) {
   const [draft, setDraft] = useState<ReportViewFilters>(() => cloneFilters(filters))
-  const personal = scope !== SCOPE_HOUSEHOLD
   const accounts = options.accounts ?? []
   const merchants = options.merchants ?? []
   const tags = options.tags ?? []
@@ -164,33 +163,31 @@ export function FiltersDialog({ scope, options, filters, catalog, onApply, onClo
   return (
     <ModalShell
       title="Filters"
-      sub={personal ? 'Personal · Filters apply across reports' : 'Household · Shared categories only'}
+      sub={`${scope === SCOPE_HOUSEHOLD ? 'Household' : 'Personal'} · Filters apply across reports`}
       onClose={onClose}
       dismissable
     >
       <form onSubmit={(event) => { event.preventDefault(); onApply(draft) }}>
         <div className="sheet-body space-y-4">
-          {personal && (
-            <fieldset>
-              <legend className="field-label mb-1">Account</legend>
-              {accounts.length === 0 ? (
-                <p className="text-xs text-sub">No accounts in these transactions.</p>
-              ) : (
-                <div className="divide-y divide-line">
-                  {accounts.map((account) => (
-                    <label key={account.id} className="flex min-h-10 items-center gap-2.5 text-sm text-body">
-                      <input
-                        type="checkbox"
-                        checked={draft.accounts.includes(account.id)}
-                        onChange={() => setDraft((now) => ({ ...now, accounts: toggleNumber(now.accounts, account.id) }))}
-                      />
-                      {account.name}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </fieldset>
-          )}
+          <fieldset>
+            <legend className="field-label mb-1">Account</legend>
+            {accounts.length === 0 ? (
+              <p className="text-xs text-sub">No accounts in these transactions.</p>
+            ) : (
+              <div className="divide-y divide-line">
+                {accounts.map((account) => (
+                  <label key={account.id} className="flex min-h-10 items-center gap-2.5 text-sm text-body">
+                    <input
+                      type="checkbox"
+                      checked={draft.accounts.includes(account.id)}
+                      onChange={() => setDraft((now) => ({ ...now, accounts: toggleNumber(now.accounts, account.id) }))}
+                    />
+                    {account.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
 
           <fieldset>
             <legend className="field-label mb-1">Category</legend>
@@ -252,32 +249,28 @@ export function FiltersDialog({ scope, options, filters, catalog, onApply, onClo
             )}
           </fieldset>
 
-          {personal && (
-            <>
-              <Field label="Merchant">
-                <select
-                  aria-label="Merchant"
-                  className="input w-full"
-                  value={draft.merchant}
-                  onChange={(event) => setDraft((now) => ({ ...now, merchant: event.target.value }))}
-                >
-                  <option value="">All</option>
-                  {merchantChoices.map((merchant) => <option key={merchant} value={merchant}>{merchant}</option>)}
-                </select>
-              </Field>
-              <Field label="Tag">
-                <select
-                  aria-label="Tag"
-                  className="input w-full"
-                  value={draft.tag}
-                  onChange={(event) => setDraft((now) => ({ ...now, tag: event.target.value }))}
-                >
-                  <option value="">All</option>
-                  {tagChoices.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-                </select>
-              </Field>
-            </>
-          )}
+          <Field label="Merchant">
+            <select
+              aria-label="Merchant"
+              className="input w-full"
+              value={draft.merchant}
+              onChange={(event) => setDraft((now) => ({ ...now, merchant: event.target.value }))}
+            >
+              <option value="">All</option>
+              {merchantChoices.map((merchant) => <option key={merchant} value={merchant}>{merchant}</option>)}
+            </select>
+          </Field>
+          <Field label="Tag">
+            <select
+              aria-label="Tag"
+              className="input w-full"
+              value={draft.tag}
+              onChange={(event) => setDraft((now) => ({ ...now, tag: event.target.value }))}
+            >
+              <option value="">All</option>
+              {tagChoices.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+            </select>
+          </Field>
 
           <p className="text-xs text-sub">Select none for all. Filters apply across reports.</p>
         </div>

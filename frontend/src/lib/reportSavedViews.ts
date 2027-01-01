@@ -4,7 +4,6 @@
 // in-memory fallback keeps them usable for this session.
 import { PERIODS, readChoice, writeChoice, type PeriodChoice } from './period'
 import {
-  EMPTY_REPORT_FILTERS,
   REPORT_TABS,
   TAB_CHARTS,
   filterChips,
@@ -18,7 +17,7 @@ import {
   type ReportViewFilters,
   type ReportViewState,
 } from './reports'
-import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
+import type { Scope } from '../types/scope'
 import type { ReportOptions } from '../types/reports'
 
 export type SavedReport = { name: string; query: string }
@@ -115,7 +114,7 @@ export function hasReportViewParams(params: URLSearchParams): boolean {
   return VIEW_PARAMS.some((name) => params.has(name))
 }
 
-export function reportViewParams(choice: PeriodChoice, view: ReportViewState, scope: Scope): URLSearchParams {
+export function reportViewParams(choice: PeriodChoice, view: ReportViewState): URLSearchParams {
   let params = writeChoice(new URLSearchParams(), choice)
   params = writeReportTab(params, view.tab)
   for (const tab of REPORT_TABS) {
@@ -123,22 +122,19 @@ export function reportViewParams(choice: PeriodChoice, view: ReportViewState, sc
     if (chart) params = writeReportChart(params, chart, tab.value)
   }
   params = writeReportBarLayout(params, view.style)
-  params = writeReportGroupBy(params, scope === SCOPE_HOUSEHOLD ? 'category' : view.groupBy)
+  params = writeReportGroupBy(params, view.groupBy)
   params = writeReportInterval(params, view.interval)
-  const filters = scope === SCOPE_HOUSEHOLD
-    ? { ...EMPTY_REPORT_FILTERS, categories: view.filters.categories }
-    : view.filters
-  params = writeReportFilters(params, filters, scope)
+  params = writeReportFilters(params, view.filters)
   return params
 }
 
-export function reportQueryFromState(choice: PeriodChoice, view: ReportViewState, scope: Scope): string {
-  return reportViewParams(choice, view, scope).toString()
+export function reportQueryFromState(choice: PeriodChoice, view: ReportViewState): string {
+  return reportViewParams(choice, view).toString()
 }
 
-export function reportStateFromQuery(query: string, scope: Scope): ReportViewSnapshot {
+export function reportStateFromQuery(query: string): ReportViewSnapshot {
   const params = new URLSearchParams(query.startsWith('?') ? query.slice(1) : query)
-  return { choice: readChoice(params), view: readReportView(params, scope) }
+  return { choice: readChoice(params), view: readReportView(params) }
 }
 
 export function filtersEqual(a: ReportViewFilters, b: ReportViewFilters): boolean {
@@ -150,12 +146,9 @@ export function filtersEqual(a: ReportViewFilters, b: ReportViewFilters): boolea
 // sanitizeFilters keeps only filter values the current options still offer.
 // A saved view with a missing value becomes Unavailable instead of silently
 // dropping part of its conditions.
-export function sanitizeFilters(filters: ReportViewFilters, scope: Scope, options: ReportOptions): ReportViewFilters {
+export function sanitizeFilters(filters: ReportViewFilters, options: ReportOptions): ReportViewFilters {
   const categoryKeys = new Set(options.categories.map((category) => category.key))
   const categories = filters.categories.filter((key) => categoryKeys.has(key))
-  if (scope === SCOPE_HOUSEHOLD) {
-    return { accounts: [], categories, merchant: '', tag: '' }
-  }
   const accountIDs = new Set((options.accounts ?? []).map((account) => account.id))
   const accounts = filters.accounts.filter((id) => accountIDs.has(id))
   const merchant = filters.merchant && !(options.merchants ?? []).includes(filters.merchant) ? '' : filters.merchant
@@ -163,12 +156,12 @@ export function sanitizeFilters(filters: ReportViewFilters, scope: Scope, option
   return { accounts, categories, merchant, tag }
 }
 
-export function filtersPermitted(filters: ReportViewFilters, scope: Scope, options: ReportOptions): boolean {
-  return filtersEqual(filters, sanitizeFilters(filters, scope, options))
+export function filtersPermitted(filters: ReportViewFilters, options: ReportOptions): boolean {
+  return filtersEqual(filters, sanitizeFilters(filters, options))
 }
 
-export function savedViewPermitted(snapshot: ReportViewSnapshot, scope: Scope, options: ReportOptions): boolean {
-  return filtersPermitted(snapshot.view.filters, scope, options)
+export function savedViewPermitted(snapshot: ReportViewSnapshot, options: ReportOptions): boolean {
+  return filtersPermitted(snapshot.view.filters, options)
 }
 
 export function defaultSavedViewName(choice: PeriodChoice, view: ReportViewState): string {
@@ -177,12 +170,12 @@ export function defaultSavedViewName(choice: PeriodChoice, view: ReportViewState
   return `${tab} · ${period}`
 }
 
-export function savedViewSummary(snapshot: ReportViewSnapshot, scope: Scope, options: ReportOptions | null): string {
+export function savedViewSummary(snapshot: ReportViewSnapshot, options: ReportOptions | null): string {
   const { choice, view } = snapshot
   const tab = REPORT_TABS.find((item) => item.value === view.tab)?.label ?? 'Cash Flow'
   const chart = TAB_CHARTS[view.tab].find((item) => item.value === view.chart)?.label ?? view.chart
   const period = PERIODS.find((item) => item.key === choice.key)?.label ?? choice.key
-  const filterValues = filterChips(view.filters, options, scope)
+  const filterValues = filterChips(view.filters, options)
     .map((chip) => chip.text.split(' · ').slice(1).join(' · '))
   return [tab, chart, period, ...filterValues].join(' · ')
 }

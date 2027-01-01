@@ -25,13 +25,13 @@ describe('reportsHref', () => {
     })).toBe('/reports?period=1y&tab=spending&group_by=category&spending_chart=trend')
   })
 
-  it('keeps Household links on the household route with categories only', () => {
+  it('keeps Household links on the household route', () => {
     expect(reportsHref({
       scope: 'household',
       choice: { key: '6m' },
       tab: 'spending',
       groupBy: 'merchant',
       chart: 'rank',
-    })).toBe('/h/reports?period=6m&tab=spending&group_by=category&spending_chart=rank&book=household')
+    })).toBe('/h/reports?period=6m&tab=spending&group_by=merchant&spending_chart=rank&book=household')
   })
 })

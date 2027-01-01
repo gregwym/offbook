@@ -2,8 +2,9 @@ package household_test
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,10 +60,9 @@ func seedSharedTxn(t *testing.T, db *gorm.DB, acct *model.Account, category *mod
 
 // TestHouseholdReports_OnlySharedCategoryTotals checks that a household
 // summary adds up every shared account, including one shared for reports
-// only, and has category names and amounts only: no counts, merchant, account,
-// tag, original-currency or private details, and a forged grouping or filter is
-// refused. Names of merchants come only from fully readable accounts. Changing
-// what is shared changes the next summary at once.
+// only, groups and filters them by category, merchant and account like a
+// personal one, and shows nothing of a private or outside account. Changing what
+// is shared changes the next summary at once.
 func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	a := newApp(t)
 	db := a.db
@@ -124,7 +124,7 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		wantDecimal(t, "shared spending", sum.Spending, "4776")
 		wantDecimal(t, "shared net", sum.Net, "6724")
 		if !sum.Complete || !sum.IncomeComplete || !sum.SpendingComplete || sum.Currency != "USD" ||
-			sum.From != "2026-12-01" || sum.To != "2027-01-01" || sum.Count != 0 || len(sum.Missing) != 0 {
+			sum.From != "2026-12-01" || sum.To != "2027-01-01" || sum.Count != 6 || len(sum.Missing) != 0 {
 			t.Errorf("reader %d summary header = %+v", reader, sum)
 		}
 		if sum.HistoryFrom == nil || *sum.HistoryFrom != "2026-12-01" || sum.FlowsFrom == nil || *sum.FlowsFrom != "2026-12-01" {
@@ -135,9 +135,6 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 			t.Errorf("reader %d groups = %+v, want 5 shared categories", reader, sum.Groups)
 		}
 		for _, g := range sum.Groups {
-			if g.Count != 0 {
-				t.Errorf("reader %d group %s carries count %d", reader, g.Name, g.Count)
-			}
 			if g.Key == fmt.Sprintf("category:%d", salary.ID) {
 				wantDecimal(t, "Salary income", g.Income, "11500")
 				wantDecimal(t, "Salary spending", g.Spending, "0")
@@ -157,26 +154,43 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
-		for _, forbidden := range []string{"SECRET", "Savings shop", "Town Market", `"count"`, `"missing"`, `"222"`, `"333"`} {
+		for _, forbidden := range []string{"SECRET", `"missing"`, `"222"`, `"333"`} {
 			if strings.Contains(text, forbidden) {
 				t.Errorf("reader %d JSON leaks %q: %s", reader, forbidden, text)
 			}
 		}
 	}
 
-	// A hand-built grouping or filter other than category is refused.
+	// Merchants and accounts group and filter every shared account.
 	book := householdBook(t, a, owner)
-	for _, bad := range []service.ReportQuery{
-		{From: from, To: to, Every: service.EveryMonth, GroupBy: service.ReportByMerchant},
-		{From: from, To: to, Every: service.EveryMonth, GroupBy: service.ReportByAccount},
-		{From: from, To: to, Every: service.EveryMonth, Filter: service.ReportFilter{AccountIDs: []int64{checking.ID}}},
-		{From: from, To: to, Every: service.EveryMonth, Filter: service.ReportFilter{Merchants: []string{"Town Market"}}},
-		{From: from, To: to, Every: service.EveryMonth, Filter: service.ReportFilter{Tags: []string{"home"}}},
-	} {
-		if _, err := a.reports.ReportsSummary(ctx, book, bad); err == nil {
-			t.Errorf("shared query %+v was allowed", bad)
-		} else if _, ok := errors.AsType[*service.InputError](err); !ok {
-			t.Errorf("shared query %+v: err = %v, want InputError", bad, err)
+	grouped := func(groupBy string, filter service.ReportFilter) map[string]string {
+		t.Helper()
+		sum, err := a.reports.ReportsSummary(ctx, book, service.ReportQuery{From: from, To: to, Every: service.EveryMonth, GroupBy: groupBy, Filter: filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, g := range sum.Groups {
+			out[g.Name] = g.Spending
+		}
+		return out
+	}
+	if got, want := grouped(service.ReportByMerchant, service.ReportFilter{}), map[string]string{
+		"Tide Design": "0", "Partner Studio": "0", "Town Market": "465", "Clover Club": "1120", "Partner travel": "3080", "Savings shop": "111",
+	}; !maps.Equal(got, want) {
+		t.Errorf("by merchant = %v, want %v", got, want)
+	}
+	if got, want := grouped(service.ReportByAccount, service.ReportFilter{}), map[string]string{
+		"Joint checking": "1585", "Partner card": "3080", "Reports-only savings": "111",
+	}; !maps.Equal(got, want) {
+		t.Errorf("by account = %v, want %v", got, want)
+	}
+	if got, want := grouped(service.ReportByMerchant, service.ReportFilter{AccountIDs: []int64{partnerSavings.ID}}), map[string]string{"Savings shop": "111"}; !maps.Equal(got, want) {
+		t.Errorf("reports-only account filter = %v, want %v", got, want)
+	}
+	for _, filter := range []service.ReportFilter{{AccountIDs: []int64{private.ID, outside.ID}}, {Merchants: []string{"SECRET private shop"}}} {
+		if got := grouped(service.ReportByMerchant, filter); len(got) != 0 {
+			t.Errorf("filter %+v reached a private account: %v", filter, got)
 		}
 	}
 
@@ -207,23 +221,23 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		wantDecimal(t, "filtered shared spending", empty.Spending, "0")
 	}
 
-	// Merchant names come only from fully readable accounts: the reports-only
-	// savings merchant is one total row and its name never appears.
-	namedMerchants := func(reader int64) []service.MerchantSpendItem {
+	// The merchant ranking names every shared merchant, whatever its level.
+	merchants := func(reader int64) map[string]string {
 		t.Helper()
 		rows, err := a.reports.TopMerchants(ctx, householdBook(t, a, reader), from, to, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return rows
+		out := map[string]string{}
+		for _, r := range rows {
+			out[r.Merchant] = r.Amount
+		}
+		return out
 	}
-	before := namedMerchants(partner)
-	if len(before) != 4 || before[3].Merchant != service.ReportsOnlyMerchant || before[3].Amount != "111" || !before[3].ReportsOnly {
-		t.Fatalf("merchant ranking = %+v, want three named merchants and the reports-only total row", before)
-	}
-	for _, row := range before {
-		if row.Merchant == "Savings shop" {
-			t.Errorf("merchant ranking names a reports-only merchant: %+v", before)
+	ranking := map[string]string{"Partner travel": "3080", "Clover Club": "1120", "Town Market": "465", "Savings shop": "111"}
+	for _, reader := range []int64{owner, partner} {
+		if got := merchants(reader); !maps.Equal(got, ranking) {
+			t.Errorf("merchant ranking for %d = %v, want %v", reader, got, ranking)
 		}
 	}
 
@@ -242,8 +256,8 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Lowering the partner's card to reports only keeps its numbers in every
-	// total but drops its merchants from the named ranking.
+	// Lowering the partner's card to reports only changes no number and no
+	// name of a summary.
 	if _, err := a.households.SetShare(ctx, partner, partnerCard.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 		t.Fatal(err)
 	}
@@ -257,14 +271,8 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	if len(lowered.Groups) != 5 {
 		t.Errorf("reports-only card groups = %d, want 5", len(lowered.Groups))
 	}
-	afterLower := namedMerchants(owner)
-	if len(afterLower) != 3 || afterLower[2].Merchant != service.ReportsOnlyMerchant || afterLower[2].Amount != "3191" || !afterLower[2].ReportsOnly {
-		t.Errorf("merchant ranking after lowering = %+v, want two named merchants and a 3191 reports-only row", afterLower)
-	}
-	for _, row := range afterLower {
-		if row.Merchant == "Partner travel" {
-			t.Errorf("merchant ranking still names a lowered merchant: %+v", afterLower)
-		}
+	if got := merchants(owner); !maps.Equal(got, ranking) {
+		t.Errorf("merchant ranking after lowering = %v, want %v", got, ranking)
 	}
 
 	// Making the card private removes it from every total.
@@ -282,8 +290,8 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 		t.Errorf("private card groups = %d, want 4", len(privateCard.Groups))
 	}
 
-	// With only reports-only accounts left, totals still cover them, no
-	// merchant is named, and coverage dates still follow those accounts.
+	// With only reports-only accounts left, totals, merchants and coverage
+	// dates still follow those accounts.
 	if _, err := a.households.SetShare(ctx, owner, checking.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 		t.Fatal(err)
 	}
@@ -299,19 +307,14 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	if len(reportsOnly.Groups) != 3 || reportsOnly.HistoryFrom == nil || *reportsOnly.HistoryFrom != "2026-12-01" || reportsOnly.FlowsFrom == nil || *reportsOnly.FlowsFrom != "2026-12-01" {
 		t.Errorf("reports-only-only book = %+v", reportsOnly)
 	}
-	onlyRest := namedMerchants(owner)
-	if len(onlyRest) != 1 || onlyRest[0].Merchant != service.ReportsOnlyMerchant || onlyRest[0].Amount != "1585" || !onlyRest[0].ReportsOnly {
-		t.Errorf("reports-only-only merchant ranking = %+v, want the single total row", onlyRest)
+	if got, want := merchants(partner), map[string]string{"Clover Club": "1120", "Town Market": "465"}; !maps.Equal(got, want) {
+		t.Errorf("merchant ranking with reports-only accounts = %v, want %v", got, want)
 	}
 	var options service.ReportOptions
-	a.get(t, owner, "/reports/options?scope=household", &options)
-	if len(options.Categories) != 3 || len(options.Merchants) != 0 || len(options.Accounts) != 0 {
-		t.Errorf("reports-only-only options = %+v, want three categories and no names", options)
-	}
-	var recurring []service.RecurringItem
-	recBody := a.get(t, owner, "/dashboard/recurring?scope=household", &recurring)
-	if len(recurring) != 0 || strings.Contains(recBody, "Savings shop") || strings.Contains(recBody, "Town Market") {
-		t.Errorf("reports-only-only recurring = %s", recBody)
+	a.get(t, partner, "/reports/options?scope=household", &options)
+	if len(options.Categories) != 3 || !slices.Equal(options.Merchants, []string{"Clover Club", "Tide Design", "Town Market"}) ||
+		len(options.Accounts) != 1 || options.Accounts[0].Name != "Joint checking" {
+		t.Errorf("options with reports-only accounts = %+v", options)
 	}
 
 	// Once every share is gone the book is empty, with no coverage.
@@ -327,16 +330,12 @@ func TestHouseholdReports_OnlySharedCategoryTotals(t *testing.T) {
 	}
 	wantDecimal(t, "empty income", empty.Income, "0")
 	wantDecimal(t, "empty spending", empty.Spending, "0")
-	raw, _ := json.Marshal(empty)
-	if strings.Contains(string(raw), `"count"`) || strings.Contains(string(raw), `"missing"`) {
-		t.Errorf("empty JSON = %s", raw)
-	}
 }
 
-// TestHouseholdReports_MissingRateIsPartialWithoutCurrencyDetail checks that
-// a shared book says its totals are partial when a rate is missing, without
-// naming the original currency, the transaction or how many.
-func TestHouseholdReports_MissingRateIsPartialWithoutCurrencyDetail(t *testing.T) {
+// TestHouseholdReports_MissingRateIsPartialAndNamed checks that
+// a shared book says its totals are partial when a rate is missing, and how
+// much is missing in which currency.
+func TestHouseholdReports_MissingRateIsPartialAndNamed(t *testing.T) {
 	a := newApp(t)
 	db := a.db
 	owner, partner := seedUser(t, db, "miss-owner"), seedUser(t, db, "miss-partner")
@@ -367,20 +366,14 @@ func TestHouseholdReports_MissingRateIsPartialWithoutCurrencyDetail(t *testing.T
 		t.Errorf("complete flags = %v/%v/%v, want income true and the rest false", sum.Complete, sum.IncomeComplete, sum.SpendingComplete)
 	}
 	wantDecimal(t, "unconverted shared spending", sum.Spending, "0")
-	if len(sum.Missing) != 0 || sum.Count != 0 {
-		t.Errorf("shared summary carried missing %+v or count %d", sum.Missing, sum.Count)
+	if len(sum.Missing) != 1 || sum.Missing[0].Currency != "EUR" || sum.Missing[0].Spending != "68" {
+		t.Errorf("shared summary missing = %+v, want 68 EUR", sum.Missing)
 	}
-	if len(sum.Groups) != 1 || sum.Groups[0].Name != "Shared dining" || sum.Groups[0].SpendingComplete || sum.Groups[0].Count != 0 {
+	if len(sum.Groups) != 1 || sum.Groups[0].Name != "Shared dining" || sum.Groups[0].SpendingComplete {
 		t.Errorf("shared groups = %+v, want one partial category without count", sum.Groups)
 	}
 	if len(sum.Trend) != 1 || sum.Trend[0].SpendingComplete || len(sum.Trend[0].Parts) != 1 || sum.Trend[0].Parts[0].SpendingComplete {
 		t.Errorf("shared trend = %+v, want partial spending without parts detail", sum.Trend)
-	}
-	raw, _ := json.Marshal(sum)
-	for _, forbidden := range []string{`"missing"`, `"count"`, "EUR", "68", "Le Jardin"} {
-		if strings.Contains(string(raw), forbidden) {
-			t.Errorf("shared missing-rate JSON leaks %q: %s", forbidden, raw)
-		}
 	}
 }
 

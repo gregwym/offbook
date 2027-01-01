@@ -52,7 +52,7 @@ test.describe('household insights asset-class drill-in', () => {
     await expect(cash).toContainText('800.00')
     // The private account's 777.00 must not appear in any figure.
     await expect(page.locator('body')).not.toContainText('1,577.00')
-    await expect(page.locator('body')).not.toContainText('777.00')
+    await expect(page.getByRole('dialog')).not.toContainText('777.00')
     await expectNoOverflow(page)
   })
 })

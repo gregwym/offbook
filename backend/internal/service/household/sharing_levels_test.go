@@ -3,6 +3,7 @@ package household_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -81,7 +82,7 @@ func TestHouseholdSharingLevels_DiningSimulation(t *testing.T) {
 	}
 	check("1000", 1)
 
-	// Fully readable: both cards' merchants are listed by name, adding up.
+	// Both cards' merchants count by name, whatever level they are shared at.
 	merchants := func() []service.MerchantSpendItem {
 		t.Helper()
 		var rows []service.MerchantSpendItem
@@ -89,7 +90,7 @@ func TestHouseholdSharingLevels_DiningSimulation(t *testing.T) {
 		return rows
 	}
 	named := merchants()
-	if len(named) != 2 || named[0].Merchant != "Cafe Read" || named[0].Amount != "600" || named[1].Merchant != service.ReportsOnlyMerchant || named[1].Amount != "400" || !named[1].ReportsOnly {
+	if len(named) != 2 || named[0].Merchant != "Cafe Read" || named[0].Amount != "600" || named[1].Merchant != "Cafe Quiet" || named[1].Amount != "400" {
 		t.Errorf("merchants before change = %+v", named)
 	}
 	if _, err := a.households.SetShare(ctx, partner, other.ID, home.ID, model.VisibilityFullRead); err != nil {
@@ -99,11 +100,6 @@ func TestHouseholdSharingLevels_DiningSimulation(t *testing.T) {
 	named = merchants()
 	if len(named) != 2 || named[0].Merchant != "Cafe Read" || named[0].Amount != "600" || named[1].Merchant != "Cafe Quiet" || named[1].Amount != "400" {
 		t.Errorf("merchants after full read = %+v", named)
-	}
-	for _, r := range named {
-		if r.ReportsOnly {
-			t.Errorf("a fully readable rank still carries a reports-only row: %+v", named)
-		}
 	}
 	// Unsharing the second card drops its 400 and every trace of its name.
 	if _, err := a.households.SetShare(ctx, partner, other.ID, home.ID, model.VisibilityPrivate); err != nil {
@@ -165,17 +161,18 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Unscoped().Delete(&budget) })
 
-	// Book itself: shared accounts count; only fully readable ones may be named.
+	// Book itself: shared accounts count; only fully readable ones and
+	// the reader's own list transactions.
 	book := householdBook(t, a, partner)
 	for _, tc := range []struct {
-		acct         *model.Account
-		counts, name bool
+		acct          *model.Account
+		counts, lists bool
 	}{
 		{ownerChecking, true, true}, {ownerCard, true, false}, {ownerPrivate, false, false},
-		{partnerChecking, true, true}, {partnerReports, true, false},
+		{partnerChecking, true, true}, {partnerReports, true, true},
 	} {
-		if book.Counts(tc.acct.ID) != tc.counts || book.Names(tc.acct.ID) != tc.name {
-			t.Errorf("book levels for %s: counts %t names %t, want %t %t", tc.acct.Name, book.Counts(tc.acct.ID), book.Names(tc.acct.ID), tc.counts, tc.name)
+		if book.Counts(tc.acct.ID) != tc.counts || book.Lists(tc.acct.ID) != tc.lists {
+			t.Errorf("book levels for %s: counts %t lists %t, want %t %t", tc.acct.Name, book.Counts(tc.acct.ID), book.Lists(tc.acct.ID), tc.counts, tc.lists)
 		}
 	}
 	// Accounts: names, balances and levels for every shared account; private gone.
@@ -192,10 +189,12 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 		if x := byID[ownerChecking.ID]; x.Balance != "1000" || x.Visibility != model.VisibilityFullRead || x.Name != "Owner Checking" {
 			t.Errorf("reader %d owner checking = %+v", reader, x)
 		}
-		if x := byID[ownerCard.ID]; x.Balance != "500" || x.Visibility != model.VisibilityReportsOnly || x.Name != "Owner Reports Card" {
+		// Each reader may open their own account, whatever its level.
+		level := map[bool]string{true: model.VisibilityFullRead, false: model.VisibilityReportsOnly}
+		if x := byID[ownerCard.ID]; x.Balance != "500" || x.Visibility != level[reader == owner] || x.Name != "Owner Reports Card" {
 			t.Errorf("reader %d reports card = %+v", reader, x)
 		}
-		if x := byID[partnerReports.ID]; x.Balance != "200" || x.Visibility != model.VisibilityReportsOnly {
+		if x := byID[partnerReports.ID]; x.Balance != "200" || x.Visibility != level[reader == partner] {
 			t.Errorf("reader %d partner reports = %+v", reader, x)
 		}
 
@@ -203,7 +202,7 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 		var summary service.DashboardSummary
 		summaryBody := a.get(t, reader, "/dashboard/summary?scope=household", &summary)
 		if summary.NetWorth != "2000" || summary.Income != "3000" || summary.Spending != "1200" ||
-			summary.AccountCount != 4 || summary.TransactionCount != 4 || !summary.NetWorthComplete {
+			summary.AccountCount != 4 || summary.TransactionCount != 6 || !summary.NetWorthComplete {
 			t.Errorf("reader %d household summary = %+v", reader, summary)
 		}
 		for _, forbidden := range []string{"Hidden Bistro", "Quiet Cafe", "SECRET", "Owner Private", "Owner Grocer"} {
@@ -226,29 +225,15 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 			t.Errorf("reader %d cash flow = %+v", reader, flow)
 		}
 
-		// Merchant ranking: only fully readable names, then the other total.
+		// Merchant ranking: every shared merchant, and nothing else.
 		var merchants []service.MerchantSpendItem
-		merchantBody := a.get(t, reader, fmt.Sprintf("/dashboard/top-merchants?scope=household&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &merchants)
-		sum := decimal.Zero
-		sawRest := false
+		a.get(t, reader, fmt.Sprintf("/dashboard/top-merchants?scope=household&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &merchants)
+		ranking := map[string]string{}
 		for _, m := range merchants {
-			sum = sum.Add(decimal.RequireFromString(m.Amount))
-			if m.ReportsOnly {
-				sawRest = true
-				if m.Merchant != service.ReportsOnlyMerchant || m.Count != 0 {
-					t.Errorf("reader %d reports-only row = %+v", reader, m)
-				}
-			} else if m.Merchant == "Hidden Bistro" || m.Merchant == "Quiet Cafe" {
-				t.Errorf("reader %d merchant ranking names reports-only merchant: %+v", reader, merchants)
-			}
+			ranking[m.Merchant] = m.Amount
 		}
-		if !sawRest || sum.String() != "1200" || len(merchants) != 3 {
-			t.Errorf("reader %d merchant ranking = %+v (sum %s), want two named rows plus rest and sum 1200", reader, merchants, sum)
-		}
-		for _, forbidden := range []string{"Hidden Bistro", "Quiet Cafe"} {
-			if strings.Contains(merchantBody, forbidden) {
-				t.Errorf("reader %d merchant ranking leaks %q: %s", reader, forbidden, merchantBody)
-			}
+		if want := map[string]string{"Quiet Cafe": "400", "Owner Grocer": "300", "Partner Bistro": "300", "Hidden Bistro": "200"}; !maps.Equal(ranking, want) {
+			t.Errorf("reader %d merchant ranking = %v, want %v", reader, ranking, want)
 		}
 
 		// Budgets count spending on every shared account.
@@ -262,7 +247,7 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 			t.Errorf("reader %d household budget spend = %+v, want 900", reader, budgetSpend)
 		}
 
-		// Reports: category totals over both levels, never a merchant name.
+		// Reports: category totals over both levels.
 		var rep service.ReportSummary
 		repBody := a.get(t, reader, fmt.Sprintf("/reports/summary?scope=household&interval=month&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &rep)
 		wantDecimal(t, "reports income", rep.Income, "3000")
@@ -273,81 +258,46 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 		if len(groups) != 3 || groups[fmt.Sprintf("category:%d", privateCat.ID)].Name != "" {
 			t.Errorf("reader %d reports groups = %+v", reader, rep.Groups)
 		}
-		for _, forbidden := range []string{"Hidden Bistro", "Quiet Cafe", "SECRET"} {
-			if strings.Contains(repBody, forbidden) {
-				t.Errorf("reader %d report leaks %q: %s", reader, forbidden, repBody)
-			}
+		if strings.Contains(repBody, "SECRET") {
+			t.Errorf("reader %d report leaks a private account: %s", reader, repBody)
 		}
 		var options service.ReportOptions
 		optionsBody := a.get(t, reader, "/reports/options?scope=household", &options)
-		if len(options.Categories) != 3 || len(options.Accounts) != 0 || len(options.Merchants) != 0 || len(options.Tags) != 0 {
+		if len(options.Categories) != 3 || len(options.Accounts) != 4 || len(options.Merchants) != 6 || len(options.Tags) != 0 {
 			t.Errorf("reader %d options = %+v", reader, options)
 		}
-		for _, forbidden := range []string{"Hidden Bistro", "Quiet Cafe", "SECRET", `"merchants"`, `"accounts"`} {
-			if strings.Contains(optionsBody, forbidden) {
-				t.Errorf("reader %d options leak %q: %s", reader, forbidden, optionsBody)
-			}
+		if strings.Contains(optionsBody, "SECRET") {
+			t.Errorf("reader %d options leak a private account: %s", reader, optionsBody)
 		}
 	}
 
-	// A forged filter for a reports-only merchant or account is refused with a
-	// generic message that never repeats the name.
-	for _, query := range []string{
-		"&merchant=Hidden+Bistro",
-		"&account_id=" + fmt.Sprint(ownerCard.ID),
-		"&group_by=merchant",
-		"&tag=x",
-	} {
-		res := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/summary?scope=household&interval=month&from=%s&to=%s%s", from.Format(time.DateOnly), to.Format(time.DateOnly), query), "")
-		if res.Code != http.StatusBadRequest || codeOfJSON(t, res.Body.Bytes()) != "INVALID_REQUEST" {
-			t.Errorf("forged summary %s: HTTP %d %s", query, res.Code, res.Body)
+	// The dining detail equals the summary dining total. The partner reads the
+	// rows of both of their own accounts, and the other member's reports-only
+	// card adds one unlisted amount.
+	detailPath := fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending", from.Format(time.DateOnly), to.Format(time.DateOnly))
+	read := func(query string) service.ReportDetails {
+		t.Helper()
+		var out service.ReportDetails
+		res := a.send(t, partner, http.MethodGet, detailPath+query, "")
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &out) != nil {
+			t.Fatalf("shared detail %s: HTTP %d %s", query, res.Code, res.Body)
 		}
-		if strings.Contains(res.Body.String(), "Hidden Bistro") || strings.Contains(res.Body.String(), "Quiet Cafe") {
-			t.Errorf("forged summary %s echoes a merchant: %s", query, res.Body)
-		}
+		return out
 	}
-	// A forged merchant or account filter is refused with a generic message
-	// that never repeats a name.
-	for _, query := range []string{
-		"&direction=spending&account_id=" + fmt.Sprint(ownerCard.ID),
-		"&direction=spending&merchant=Hidden+Bistro",
-	} {
-		res := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s%s", from.Format(time.DateOnly), to.Format(time.DateOnly), query), "")
-		if res.Code != http.StatusBadRequest || codeOfJSON(t, res.Body.Bytes()) != "INVALID_REQUEST" {
-			t.Errorf("forged shared detail %s: HTTP %d %s, want 400 INVALID_REQUEST", query, res.Code, res.Body)
-		}
-		body := res.Body.String()
-		for _, forbidden := range []string{"Hidden Bistro", "Quiet Cafe", `"data":[`, `"transaction_id"`, "Owner Reports Card"} {
-			if strings.Contains(body, forbidden) {
-				t.Errorf("shared detail %s leaks %q: %s", query, forbidden, body)
-			}
-		}
-	}
-	// The dining detail equals the summary dining total: the full card's
-	// rows are listed, the reports-only cards add one unnamed amount.
-	diningDetailPath := fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_key=category:%d", from.Format(time.DateOnly), to.Format(time.DateOnly), dining.ID)
-	var diningDetail service.ReportDetails
-	diningRes := a.send(t, partner, http.MethodGet, diningDetailPath, "")
-	if diningRes.Code != http.StatusOK || json.Unmarshal(diningRes.Body.Bytes(), &diningDetail) != nil {
-		t.Fatalf("shared dining detail: HTTP %d %s", diningRes.Code, diningRes.Body)
-	}
-	if diningDetail.Total != 1 || len(diningDetail.Data) != 1 || diningDetail.Data[0].Merchant != "Partner Bistro" ||
-		diningDetail.AmountTotal != "900" || diningDetail.ReportsOnlyAmount == nil || *diningDetail.ReportsOnlyAmount != "600" {
+	diningDetail := read(fmt.Sprintf("&group_key=category:%d", dining.ID))
+	if diningDetail.Total != 2 || len(diningDetail.Data) != 2 || diningDetail.AmountTotal != "900" ||
+		diningDetail.ReportsOnlyAmount == nil || *diningDetail.ReportsOnlyAmount != "200" {
 		t.Errorf("shared dining detail = %+v", diningDetail)
 	}
-	// A subscription to a hidden merchant reads exactly like a merchant that
-	// does not exist: no rows, no reports-only amount, no name.
-	for _, key := range []string{"merchant:Hidden+Bistro", "merchant:No+Such+Shop"} {
-		path := fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_by=merchant&group_key=%s", from.Format(time.DateOnly), to.Format(time.DateOnly), key)
-		res := a.send(t, partner, http.MethodGet, path, "")
-		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"data":[]`) || strings.Contains(res.Body.String(), "Hidden Bistro") {
-			t.Errorf("merchant subscription %s: HTTP %d %s", key, res.Code, res.Body)
+	for _, row := range diningDetail.Data {
+		if row.Merchant != "Partner Bistro" && row.Merchant != "Quiet Cafe" {
+			t.Errorf("shared dining detail lists another member's reports-only row: %+v", row)
 		}
 	}
-	hiddenMerchant := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_by=merchant&group_key=merchant:Hidden+Bistro", from.Format(time.DateOnly), to.Format(time.DateOnly)), "").Body.String()
-	missingMerchant := a.send(t, partner, http.MethodGet, fmt.Sprintf("/reports/transactions?scope=household&from=%s&to=%s&direction=spending&group_by=merchant&group_key=merchant:No+Such+Shop", from.Format(time.DateOnly), to.Format(time.DateOnly)), "").Body.String()
-	if hiddenMerchant != missingMerchant {
-		t.Errorf("a hidden merchant reads differently from a missing one:\n hidden: %s\nmissing: %s", hiddenMerchant, missingMerchant)
+	// The same merchant behind its ranking row: an amount, and no row.
+	bistro := read("&group_by=merchant&group_key=merchant:Hidden+Bistro")
+	if bistro.Total != 0 || len(bistro.Data) != 0 || bistro.AmountTotal != "200" || bistro.ReportsOnlyAmount == nil || *bistro.ReportsOnlyAmount != "200" {
+		t.Errorf("reports-only merchant detail = %+v, want 200 without rows", bistro)
 	}
 
 	// Data unchanged: no member write changed anything.
@@ -406,13 +356,13 @@ func TestHouseholdSharingLevels_OldValuesAndNextReadChanges(t *testing.T) {
 		t.Fatalf("merchants while full read = %+v", merchants)
 	}
 
-	// Lowering to reports only: the next read drops the name but keeps the total.
+	// Lowering to reports only keeps the merchant: only single entries go.
 	if _, err := a.households.SetShare(ctx, partner, card.ID, home.ID, model.VisibilityReportsOnly); err != nil {
 		t.Fatal(err)
 	}
-	body := a.get(t, owner, merchantPath, &merchants)
-	if len(merchants) != 1 || !merchants[0].ReportsOnly || merchants[0].Amount != "50" || strings.Contains(body, "Partner Cafe") {
-		t.Errorf("merchants after lowering = %+v (%s)", merchants, body)
+	a.get(t, owner, merchantPath, &merchants)
+	if len(merchants) != 1 || merchants[0].Merchant != "Partner Cafe" || merchants[0].Amount != "50" {
+		t.Errorf("merchants after lowering = %+v", merchants)
 	}
 	var summary service.DashboardSummary
 	a.get(t, owner, "/dashboard/summary?scope=household", &summary)
@@ -465,9 +415,8 @@ func TestHouseholdSharingLevels_OldValuesAndNextReadChanges(t *testing.T) {
 }
 
 // TestHouseholdSharingLevels_RecurringAndMerchantBoundary checks that recurring
-// charges and merchant ranks name only fully readable accounts, and that a
-// household with only reports-only spending gets one total merchant row and
-// no recurring charges.
+// charges and merchant ranks cover every shared account, whatever its level, and
+// drop an account that stops being shared.
 func TestHouseholdSharingLevels_RecurringAndMerchantBoundary(t *testing.T) {
 	a := newApp(t)
 	db := a.db
@@ -489,40 +438,25 @@ func TestHouseholdSharingLevels_RecurringAndMerchantBoundary(t *testing.T) {
 		seedSharedTxn(t, db, quiet, dining, "Hidden Sub", dayInMonth(month.AddDate(0, -back, 0), 9), "-30")
 	}
 	var items []service.RecurringItem
-	recBody := a.get(t, reader, "/dashboard/recurring?scope=household", &items)
-	if len(items) != 1 || items[0].Merchant != "Visible Gym" || items[0].Occurrences != 4 {
-		t.Errorf("recurring = %+v, want only Visible Gym", items)
-	}
-	if strings.Contains(recBody, "Hidden Sub") {
-		t.Errorf("recurring leaks Hidden Sub: %s", recBody)
+	a.get(t, reader, "/dashboard/recurring?scope=household", &items)
+	if len(items) != 2 || items[0].Occurrences != 4 || items[1].Occurrences != 4 {
+		t.Errorf("recurring = %+v, want Visible Gym and Hidden Sub", items)
 	}
 	var merchants []service.MerchantSpendItem
-	merchantBody := a.get(t, reader, fmt.Sprintf("/dashboard/top-merchants?scope=household&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &merchants)
-	if strings.Contains(merchantBody, "Hidden Sub") {
-		t.Errorf("merchant rank leaks Hidden Sub: %s", merchantBody)
-	}
 
-	// Same merchant on both levels: the named row counts only the fully
-	// readable card, and the reports-only part has its own total row.
+	// The same merchant on both levels is one row.
 	same := seedAccount(t, db, reader, "Reader card")
 	a.share(t, same, model.VisibilityReportsOnly)
 	seedSharedTxn(t, db, full, dining, "Corner Cafe", dayInMonth(from, 10), "-80")
 	seedSharedTxn(t, db, same, dining, "Corner Cafe", dayInMonth(from, 10), "-40")
 	a.get(t, reader, fmt.Sprintf("/dashboard/top-merchants?scope=household&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &merchants)
-	var total decimal.Decimal
-	var cafe, rest *service.MerchantSpendItem
-	for i := range merchants {
-		total = total.Add(decimal.RequireFromString(merchants[i].Amount))
-		if merchants[i].Merchant == "Corner Cafe" {
-			cafe = &merchants[i]
-		}
-		if merchants[i].ReportsOnly {
-			rest = &merchants[i]
-		}
+	total, rows := decimal.Zero, map[string]string{}
+	for _, m := range merchants {
+		total = total.Add(decimal.RequireFromString(m.Amount))
+		rows[m.Merchant] = m.Amount
 	}
-	if cafe == nil || cafe.Amount != "80" || rest == nil || rest.Amount != "70" {
-		// 70 = 30 reports-only Hidden Sub this month + 40 Corner Cafe on the reports-only card.
-		t.Errorf("same-merchant rows = %+v, want Corner Cafe 80 and rest 70", merchants)
+	if want := map[string]string{"Corner Cafe": "120", "Hidden Sub": "30", "Visible Gym": "20"}; !maps.Equal(rows, want) {
+		t.Errorf("merchant rows = %v, want %v", rows, want)
 	}
 	var summary service.DashboardSummary
 	a.get(t, reader, "/dashboard/summary?scope=household", &summary)
@@ -530,27 +464,28 @@ func TestHouseholdSharingLevels_RecurringAndMerchantBoundary(t *testing.T) {
 		t.Errorf("merchant rows sum to %s, spending is %s", total, summary.Spending)
 	}
 
-	// Only reports-only spending left: one total row, recurring empty, no names.
+	// Only reports-only spending left.
 	if _, err := a.households.SetShare(ctx, owner, full.ID, home.ID, model.VisibilityPrivate); err != nil {
 		t.Fatal(err)
 	}
 	a.get(t, reader, fmt.Sprintf("/dashboard/top-merchants?scope=household&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &merchants)
-	if len(merchants) != 1 || !merchants[0].ReportsOnly || merchants[0].Amount != "70" {
-		t.Errorf("reports-only-only merchant rank = %+v, want single total row 70", merchants)
+	if len(merchants) != 2 || merchants[0].Merchant != "Corner Cafe" || merchants[0].Amount != "40" || merchants[1].Merchant != "Hidden Sub" {
+		t.Errorf("reports-only merchant rank = %+v, want Corner Cafe 40 and Hidden Sub 30", merchants)
 	}
 	a.get(t, reader, "/dashboard/summary?scope=household", &summary)
 	if summary.Spending != "70" {
 		t.Errorf("reports-only-only spending = %s, want 70", summary.Spending)
 	}
-	recBody = a.get(t, reader, "/dashboard/recurring?scope=household", &items)
-	if len(items) != 0 || strings.Contains(recBody, "Hidden Sub") {
-		t.Errorf("reports-only-only recurring = %s, want empty without names", recBody)
+	a.get(t, reader, "/dashboard/recurring?scope=household", &items)
+	if len(items) != 1 || items[0].Merchant != "Hidden Sub" {
+		t.Errorf("reports-only recurring = %+v, want Hidden Sub", items)
 	}
 }
 
 // TestHouseholdInvestments_Levels checks that investment totals cover every
-// shared account while holdings, activity and per-account returns name only
-// fully readable ones, and that a missing price names no reports-only asset.
+// holdings and returns
+// cover every shared account, while activity lists only the reader's own accounts
+// and fully visible ones.
 func TestHouseholdInvestments_Levels(t *testing.T) {
 	a := newApp(t)
 	db := a.db
@@ -601,6 +536,15 @@ func TestHouseholdInvestments_Levels(t *testing.T) {
 	ledgerOpening(reportBroker, bbb, "5", day0)
 	hold(t, db, reportBroker, usd, "50")
 	hold(t, db, reportBroker, bbb, "5")
+	// Money that came and left the same day: entries without a change in value.
+	var transfer model.Category
+	if err := db.First(&transfer, "slug = 'transfer'").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, broker := range []*model.Account{fullBroker, reportBroker} {
+		seedSharedTxn(t, db, broker, &transfer, "Cash in", day1, "1")
+		seedSharedTxn(t, db, broker, &transfer, "Cash out", day1, "-1")
+	}
 
 	privateBroker := invest(owner, "SECRET Broker", "")
 	ledgerOpening(privateBroker, ccc, "7", day0)
@@ -623,10 +567,10 @@ func TestHouseholdInvestments_Levels(t *testing.T) {
 		for _, h := range p.Holdings {
 			hasSymbol[h.Symbol] = h
 		}
-		if len(p.Accounts) != 2 || hasSymbol["FULLAAA"].Symbol != "FULLAAA" || hasSymbol["REPORTBBB"].Symbol != "" || hasSymbol["SECRETCCC"].Symbol != "" {
+		if len(p.Accounts) != 2 || hasSymbol["FULLAAA"].Symbol != "FULLAAA" || hasSymbol["REPORTBBB"].Quantity.String() != "5" || hasSymbol["SECRETCCC"].Symbol != "" {
 			t.Errorf("reader %d accounts/holdings = %+v / %+v", reader, p.Accounts, p.Holdings)
 		}
-		for _, bad := range []string{"REPORTBBB", "SECRETCCC", "SECRET Broker"} {
+		for _, bad := range []string{"SECRETCCC", "SECRET Broker"} {
 			if strings.Contains(body, bad) {
 				t.Errorf("reader %d portfolio names %q: %s", reader, bad, body)
 			}
@@ -643,24 +587,29 @@ func TestHouseholdInvestments_Levels(t *testing.T) {
 		if fullRow == nil || !fullRow.Selected || fullRow.Visibility != model.VisibilityFullRead || fullRow.Value.String() != "220" || fullRow.End.String() != "220" || fullRow.RecordsFrom == nil {
 			t.Errorf("reader %d full broker row = %+v", reader, fullRow)
 		}
-		if reportRow == nil || reportRow.Selected || reportRow.Visibility != model.VisibilityReportsOnly || reportRow.Value.String() != "160" ||
-			!reportRow.End.IsZero() || !reportRow.Start.IsZero() || reportRow.RecordsFrom != nil || reportRow.StartsWith {
+		if reportRow == nil || !reportRow.Selected || reportRow.Visibility != map[bool]string{true: model.VisibilityFullRead, false: model.VisibilityReportsOnly}[reader == partner] ||
+			reportRow.Value.String() != "160" || reportRow.End.String() != "160" || reportRow.RecordsFrom == nil || !reportRow.StartsWith {
 			t.Errorf("reader %d reports-only broker row = %+v", reader, reportRow)
 		}
+		listed := map[int64]bool{}
 		for _, a := range p.Activity {
-			if a.AccountID != fullBroker.ID || a.Symbol == "REPORTBBB" {
-				t.Errorf("reader %d activity names a reports-only account: %+v", reader, a)
-			}
+			listed[a.AccountID] = true
 		}
-		// Asking for the reports-only account by id is refused with a generic message.
-		res := a.send(t, reader, http.MethodGet, fmt.Sprintf("/dashboard/portfolio?scope=household&account_id=%d&%s", reportBroker.ID, query), "")
-		if res.Code != http.StatusBadRequest || strings.Contains(res.Body.String(), "Report Broker") || strings.Contains(res.Body.String(), "REPORTBBB") {
-			t.Errorf("reader %d asked for reports-only account: HTTP %d %s", reader, res.Code, res.Body)
+		if !listed[fullBroker.ID] || listed[reportBroker.ID] != (reader == partner) {
+			t.Errorf("reader %d activity = %+v", reader, p.Activity)
+		}
+		// One reports-only account can be chosen like any other.
+		var one service.Portfolio
+		a.get(t, reader, fmt.Sprintf("/dashboard/portfolio?scope=household&account_id=%d&%s", reportBroker.ID, query), &one)
+		if one.End.String() != "160" || len(one.Holdings) != 2 || (one.Activities > 0) != (reader == partner) {
+			t.Errorf("reader %d, reports-only account alone: %+v", reader, one)
+		}
+		if res := a.send(t, reader, http.MethodGet, fmt.Sprintf("/dashboard/portfolio?scope=household&account_id=%d&%s", privateBroker.ID, query), ""); res.Code != http.StatusBadRequest {
+			t.Errorf("reader %d asked for a private account: HTTP %d %s", reader, res.Code, res.Body)
 		}
 	}
 
-	// Days that are over end with what the ledger held then, also when only some
-	// accounts may be named: 100 + 10*10 of 100+100 and 50+100.
+	// Days that are over end with what the ledger held then: 100 + 10*10 of 100+100 and 50+100.
 	var past service.Portfolio
 	a.get(t, owner, fmt.Sprintf("/dashboard/portfolio?scope=household&from=%s&to=%s&interval=day", day0.Format(time.DateOnly), day1.Format(time.DateOnly)), &past)
 	pastEnd, pastHeld := "", ""
@@ -678,58 +627,18 @@ func TestHouseholdInvestments_Levels(t *testing.T) {
 		t.Errorf("past days: current=%t end=%s, full broker end=%s holds %s, want false / 350 / 200 / 10", past.Current, past.End, pastEnd, pastHeld)
 	}
 
-	// Raising the reports-only broker to full read names its holding on the next read.
-	if _, err := a.households.SetShare(ctx, partner, reportBroker.ID, home.ID, model.VisibilityFullRead); err != nil {
-		t.Fatal(err)
-	}
-	p, body := read(owner)
-	foundB := false
-	for _, h := range p.Holdings {
-		foundB = foundB || h.Symbol == "REPORTBBB" && h.Quantity.String() == "5"
-	}
-	if p.End.String() != "380" || p.Gain.Total.String() != "30" || !foundB {
-		t.Errorf("after full read: end=%s gain=%s holdings=%+v", p.End, p.Gain.Total, p.Holdings)
-	}
-	if !strings.Contains(body, "REPORTBBB") {
-		t.Errorf("fully readable broker's holding is not named: %s", body)
-	}
-
-	// Missing price: a reports-only holding makes totals incomplete without
-	// naming the asset anywhere; the account row just says incomplete.
+	// A missing price makes the totals incomplete and is named.
 	if err := db.Where("asset_id = ? AND quote_asset_id = ?", bbb, usd).Delete(&model.Price{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.households.SetShare(ctx, partner, reportBroker.ID, home.ID, model.VisibilityReportsOnly); err != nil {
-		t.Fatal(err)
+	p, _ := read(owner)
+	if p.Complete || len(p.Unpriced) != 1 || p.Unpriced[0].Symbol != "REPORTBBB" {
+		t.Errorf("unpriced holding: complete=%t unpriced=%+v", p.Complete, p.Unpriced)
 	}
-	p, body = read(owner)
-	for _, h := range p.Holdings {
-		if h.Symbol == "REPORTBBB" {
-			t.Errorf("unpriced reports-only holding is listed: %+v", p.Holdings)
-		}
-	}
-	if p.Complete || len(p.Unpriced) != 0 {
-		t.Errorf("unpriced reports-only: complete=%t unpriced=%+v holdings=%+v", p.Complete, p.Unpriced, p.Holdings)
-	}
-	for _, bad := range []string{"REPORTBBB", "BBB"} {
-		if strings.Contains(body, bad) {
-			t.Errorf("unpriced portfolio names reports-only asset %q: %s", bad, body)
-		}
-	}
-	var reportRow service.PortfolioAccount
-	for _, row := range p.Accounts {
-		if row.AccountID == reportBroker.ID {
-			reportRow = row
-		}
-	}
-	if reportRow.Complete {
-		t.Errorf("reports-only broker with missing price should be incomplete: %+v", reportRow)
-	}
-	// Net worth marks incomplete without naming the stock.
 	var summary service.DashboardSummary
-	summaryBody := a.get(t, owner, "/dashboard/summary?scope=household", &summary)
-	if summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 0 || strings.Contains(summaryBody, "REPORTBBB") {
-		t.Errorf("unpriced summary = %+v (%s)", summary, summaryBody)
+	a.get(t, owner, "/dashboard/summary?scope=household", &summary)
+	if summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 1 || summary.NetWorthUnpriced[0].Symbol != "REPORTBBB" {
+		t.Errorf("unpriced summary = %+v", summary)
 	}
 
 	// Unsharing the reports-only broker removes its value and account at once.
@@ -783,8 +692,8 @@ func TestHouseholdSharingLevels_ReportsOnlyCoverageDates(t *testing.T) {
 	if options.HistoryFrom == nil || *options.HistoryFrom != "2026-02-27" || options.FlowsFrom == nil || *options.FlowsFrom != "2026-02-27" {
 		t.Errorf("reports-only options coverage = %v / %v, want 2026-02-27", options.HistoryFrom, options.FlowsFrom)
 	}
-	if strings.Contains(optionsBody, "Quiet") || strings.Contains(optionsBody, "SECRET") {
-		t.Errorf("reports-only options name a merchant: %s", optionsBody)
+	if !strings.Contains(optionsBody, "Quiet Market") || strings.Contains(optionsBody, "SECRET") {
+		t.Errorf("options = %s, want the merchants of the reports-only account and nothing private", optionsBody)
 	}
 
 	// All time starts at history_from; the February income and March–May

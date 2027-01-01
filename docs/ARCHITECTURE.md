@@ -78,7 +78,7 @@ A `Book` names the accounts whose balances count and those whose transactions ma
 
 The Investments page has one report. It replays the entries of the investment and crypto accounts and splits the change in value into net deposits and gain ([ADR 0055](ADR/0055-portfolio-report.md)).
 
-One instance has many users, and a user is in at most one household. Each account is private, shared as a balance, or shared with its transactions. Private is the default. Every row a user owns carries `user_id`.
+One instance has many users, and a user is in at most one household. Each account is private, shared for reports, or shared with its transactions. Private is the default. Every row a user owns carries `user_id`.
 
 ## An assistant
 
@@ -113,7 +113,7 @@ One backend image, one frontend image and PostgreSQL ([ADR 0041](ADR/0041-one-in
 
 | To add | Do this | You get |
 |---|---|---|
-| A report | Take a `repository.Book` and read only its `Balances` or `Flows` accounts. | Personal, household and assistant versions, with sharing respected |
+| A report | Take a `repository.Book` and summarize its `Balances` accounts; list single transactions only from `Listed`. | Personal, household and assistant versions, with sharing respected |
 | A reason for a category | Add a step to `Filer.Decide` in `service/filing.go`. | Bank sync, imports, automatic and manual runs |
 | A file format | Implement the extractor in `service/ingestion` and register it. | Preview, matching, receipt and undo |
 | An AI provider | Add a connection in Settings. A new protocol goes in `service/ai`. | Classification and statement reading |

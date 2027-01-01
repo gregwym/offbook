@@ -1,8 +1,6 @@
 package service_test
 
 import (
-	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -282,22 +280,13 @@ func TestOwnedCost_HouseholdSharedLedgerUsesSameRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	balanceOnly, err := p.svc.Portfolio(ctx, sharedBook, service.PortfolioQuery{Span: year()})
+	reportsOnly, err := p.svc.Portfolio(ctx, sharedBook, service.PortfolioQuery{Span: year()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(balanceOnly.Holdings) != 0 {
-		t.Errorf("reports-only shared holdings = %+v, want none", balanceOnly.Holdings)
-	}
-	if balanceOnly.End.String() != "480" {
-		t.Errorf("reports-only shared end = %s, want 480", balanceOnly.End)
-	}
-	raw, err := json.Marshal(balanceOnly)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), `"cost"`) {
-		t.Errorf("balance-only portfolio exposes cost: %s", raw)
+	wantCost(t, "reports-only shared ledger", holdingOf(t, reportsOnly, stock).Cost, "400")
+	if reportsOnly.End.String() != "480" || reportsOnly.Activities != 0 || len(reportsOnly.Activity) != 0 {
+		t.Errorf("reports-only end = %s, activity = %+v, want 480 and none", reportsOnly.End, reportsOnly.Activity)
 	}
 }
 

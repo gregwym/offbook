@@ -11,6 +11,8 @@ import (
 )
 
 // AccountBalance is one account of a book, valued in its own currency.
+// Visibility is full_read when the reader may open its transactions: it is
+// their own, or shared as fully visible.
 type AccountBalance struct {
 	AccountID        int64      `json:"account_id"`
 	Name             string     `json:"name"`
@@ -52,12 +54,12 @@ func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) (
 	}
 	out := make([]AccountBalance, 0, len(accounts))
 	for _, a := range accounts {
-		worth, err := s.valueWith(ctx, val, book, held[a.ID], now, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
+		worth, err := s.valueWith(ctx, val, held[a.ID], now, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
 		if err != nil {
 			return nil, err
 		}
 		visibility := model.VisibilityReportsOnly
-		if book.Names(a.ID) {
+		if book.Lists(a.ID) {
 			visibility = model.VisibilityFullRead
 		}
 		out = append(out, AccountBalance{
@@ -98,16 +100,15 @@ type AccountChange struct {
 
 // AccountChanges returns what each account gained or lost since the day before
 // `from` ended. It leaves out an account whose balance is not fully known on
-// both days, or whose history starts later: that change would be a guess. It
-// also leaves out an account that shares only its balance: how that got there
-// is what its transactions say. A linked credit card shows its posted balance,
-// so its change leaves out what is pending as well.
+// both days, or whose history starts later: that change would be a guess. A
+// linked credit card shows its posted balance, so its change leaves out what is
+// pending as well.
 func (s *DashboardService) AccountChanges(ctx context.Context, book repository.Book, from time.Time) ([]AccountChange, error) {
 	ctx = repository.WithLedgerDays(ctx)
 	if !from.Before(s.now()) {
 		return nil, NewInputError("from must be a day that has begun")
 	}
-	accounts, err := s.repo.Accounts(ctx, book.Flows)
+	accounts, err := s.repo.Accounts(ctx, book.Balances)
 	if err != nil {
 		return nil, err
 	}
@@ -120,15 +121,15 @@ func (s *DashboardService) AccountChanges(ctx context.Context, book repository.B
 		now[b.AccountID] = b
 	}
 	before := utcDay(from).Add(-time.Nanosecond)
-	pending, err := s.repo.CardPendingAfter(ctx, book.Flows, before)
+	pending, err := s.repo.CardPendingAfter(ctx, book.Balances, before)
 	if err != nil {
 		return nil, err
 	}
-	starts, err := s.repo.EarliestEntryDatesByAccount(ctx, book.Flows)
+	starts, err := s.repo.EarliestEntryDatesByAccount(ctx, book.Balances)
 	if err != nil {
 		return nil, err
 	}
-	heldByAccount, err := s.repo.HoldingsByAccountAt(ctx, book.Flows, before)
+	heldByAccount, err := s.repo.HoldingsByAccountAt(ctx, book.Balances, before)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +154,7 @@ func (s *DashboardService) AccountChanges(ctx context.Context, book repository.B
 		if !known || start.After(before) {
 			continue
 		}
-		was, err := s.valueWith(ctx, val, book, heldByAccount[a.ID], before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
+		was, err := s.valueWith(ctx, val, heldByAccount[a.ID], before, model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
 		if err != nil {
 			return nil, err
 		}

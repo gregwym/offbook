@@ -57,7 +57,7 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
       setAsk({ kind: 'update', name: viewName })
       return
     }
-    const report: SavedReport = { name: viewName, query: reportQueryFromState(choice, view, scope) }
+    const report: SavedReport = { name: viewName, query: reportQueryFromState(choice, view) }
     const next = [report, ...latest.filter((item) => item.name !== viewName)]
     const ok = writeSavedReports(userId, scope, next)
     setSaved(next)
@@ -109,8 +109,8 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
   const load = (index: number) => {
     const report = saved[index]
     if (!report) return
-    const state = reportStateFromQuery(report.query, scope)
-    if (!options || !savedViewPermitted(state, scope, options)) {
+    const state = reportStateFromQuery(report.query)
+    if (!options || !savedViewPermitted(state, options)) {
       setAsk({ kind: 'unavailable' })
       return
     }
@@ -192,8 +192,8 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
         ) : saved.length > 0 ? (
           <ul aria-label="Saved reports" className="divide-y divide-line">
             {saved.map((report, index) => {
-              const state = reportStateFromQuery(report.query, scope)
-              const permitted = savedViewPermitted(state, scope, options)
+              const state = reportStateFromQuery(report.query)
+              const permitted = savedViewPermitted(state, options)
               return (
                 <li key={index} className="flex items-center gap-1 py-1">
                   {permitted ? (
@@ -205,7 +205,7 @@ export function SavedReportsDialog({ userId, scope, options, optionsFailed = fal
                       >
                         <span className="min-w-0 flex-1">
                           <b className="block text-sm font-semibold text-ink">{report.name}</b>
-                          <small className="block text-xs text-sub">{savedViewSummary(state, scope, options)}</small>
+                          <small className="block text-xs text-sub">{savedViewSummary(state, options)}</small>
                         </span>
                         <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-soft" />
                       </button>

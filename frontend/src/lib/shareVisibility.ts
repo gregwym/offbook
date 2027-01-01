@@ -13,19 +13,19 @@ export const VISIBILITY_OPTIONS: Array<{
   {
     value: 'private',
     label: 'Not shared',
-    description: 'Hidden from the household. New accounts start here.',
+    description: 'Only you see it. New accounts start here.',
     icon: Lock,
   },
   {
     value: 'reports_only',
     label: 'In household reports',
-    description: 'Balance and totals count in household reports. Transactions, merchants and holdings stay private.',
+    description: 'Counts in every household figure: balance, categories, merchants, recurring charges and holdings. Only you can open its transactions.',
     icon: EyeOff,
   },
   {
     value: 'full_read',
     label: 'Fully visible',
-    description: 'Balance and totals count in household reports, and household members can see this account’s transactions, merchants, recurring charges and holdings. Read-only.',
+    description: 'Counts in every household figure, and household members can also open its transactions. Read-only.',
     icon: Eye,
   },
 ]

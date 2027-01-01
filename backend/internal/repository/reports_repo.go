@@ -137,7 +137,7 @@ type ReportMissingRow struct {
 }
 
 // reportLines are the priced lines whose numbers a report summary adds up:
-// every account that counts in the book, whether or not it may be named.
+// every account that counts in the book.
 func reportLines(db *gorm.DB, book Book) *gorm.DB {
 	return book.Balances.lines(pricedSpendLines(db, reportCurrency(db, book)))
 }
@@ -149,8 +149,7 @@ func reportRange(lines *gorm.DB, from, to time.Time, filter ReportLineFilter) *g
 
 // reportVisibleLines are the lines a book reports on, without pricing them.
 // Options use it so they offer only values that appear in a visible income,
-// spending or refund line of the book's counted accounts. A shared book asks
-// only for categories, whose totals it shows; personal lists use named lines.
+// spending or refund line of the book's counted accounts.
 func reportVisibleLines(db *gorm.DB, book Book) *gorm.DB {
 	return book.Balances.lines(db.Table("spend_lines AS l").
 		Joins("JOIN transactions tx ON tx.id = l.id").
@@ -243,9 +242,8 @@ func (r *DashboardRepository) ReportMissing(ctx context.Context, book Book, from
 	return rows, err
 }
 
-// ReportOptions lists the filter values the book's visible lines offer:
-// categories always, and withPersonal accounts, merchants and tags too.
-func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book, withPersonal bool) (*ReportOptionRows, error) {
+// ReportOptions lists the filter values the book's visible lines offer.
+func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book) (*ReportOptionRows, error) {
 	db := r.db.WithContext(ctx)
 	out := &ReportOptionRows{}
 	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
@@ -255,9 +253,6 @@ func (r *DashboardRepository) ReportOptions(ctx context.Context, book Book, with
 		Order("COALESCE(c.name, 'Uncategorized'), t.category_id NULLS LAST, t.category_id").
 		Scan(&out.Categories).Error; err != nil {
 		return nil, err
-	}
-	if !withPersonal {
-		return out, nil
 	}
 	if err := db.Table("(?) AS t", reportVisibleLines(db, book)).
 		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
@@ -364,24 +359,15 @@ func (r *DashboardRepository) ReportTransactions(ctx context.Context, book Book,
 	return rows, totals.Total, totals.Amount, nil
 }
 
-// ReportsOnlyAmount sums the directed amount of the lines an account set
-// reports on, without reading or returning any named row. It applies the same
-// date range, filter, selection and unpriced-line rule as ReportTransactions.
-// A merchant selection names lines the accounts shared for reports only may
-// not offer, so it contributes nothing.
-func (r *DashboardRepository) ReportsOnlyAmount(ctx context.Context, book Book, accounts AccountSet, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (decimal.Decimal, error) {
-	if selection.Merchant != nil || selection.AccountID != nil {
-		return decimal.Zero, nil
-	}
-	db := r.db.WithContext(ctx)
-	scoped := book
-	scoped.Balances, scoped.Flows = accounts, accounts
-	base, amountExpr, err := r.reportTxnQuery(db, scoped, from, to, direction, filter, selection)
+// ReportAmount sums what ReportTransactions lists over all pages, with the same
+// date range, filter, selection and unpriced-line rule, without reading a row.
+func (r *DashboardRepository) ReportAmount(ctx context.Context, book Book, from, to time.Time, direction string, filter ReportLineFilter, selection ReportSelection) (decimal.Decimal, error) {
+	base, amountExpr, err := r.reportTxnQuery(r.db.WithContext(ctx), book, from, to, direction, filter, selection)
 	if err != nil {
 		return decimal.Zero, err
 	}
 	var total decimal.Decimal
-	err = base.Session(&gorm.Session{}).Select("COALESCE(SUM(" + amountExpr + "), 0)").Scan(&total).Error
+	err = base.Select("COALESCE(SUM(" + amountExpr + "), 0)").Scan(&total).Error
 	return total, err
 }
 
@@ -402,8 +388,7 @@ func (r *DashboardRepository) ReportFlowsFrom(ctx context.Context, book Book) (*
 
 // ReportHistoryFrom is the first day of the book's ledger that Reports may
 // show, or nil when there is none. It follows the accounts whose numbers count
-// in the book (Balances), named or not: history_from carries only a date, and
-// leaving out reports-only accounts would hide their earlier months. An opening
+// in the book (Balances). An opening
 // can only move back to another visible entry, already in this minimum. Looking
 // up the whole connection would let accounts outside the book determine the
 // date.

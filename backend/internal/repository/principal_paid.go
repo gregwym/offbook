@@ -65,7 +65,7 @@ func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from
 // up to the converted total.
 func (r *DashboardRepository) PrincipalPaidTransactions(ctx context.Context, book Book, from, to time.Time, accountIDs []int64, limit, offset int) ([]ReportTxnRow, int64, decimal.Decimal, error) {
 	db := r.db.WithContext(ctx)
-	base := db.Table("(?) AS t", principalPaidLines(db, book, book.Flows, from, to, accountIDs)).
+	base := db.Table("(?) AS t", principalPaidLines(db, book, book.Listed, from, to, accountIDs)).
 		Joins("LEFT JOIN categories c ON c.id = t.category_id").
 		Joins("LEFT JOIN accounts a ON a.id = t.account_id").
 		Where("t.reported_amount IS NOT NULL OR t.amount = 0")

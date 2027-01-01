@@ -246,6 +246,11 @@ func TestHouseholdBatch2_AccountLedgerReadsAllKindsReadOnly(t *testing.T) {
 		t.Errorf("negative limit: HTTP %d %s, want 400", res.Code, res.Body)
 	}
 
+	// The owner opens their own reports-only account in the household too.
+	if own, _, code := get(owner, reportsOnly.ID, ""); code != http.StatusOK || own.Total != 1 {
+		t.Errorf("own reports-only ledger: HTTP %d %+v, want its one row", code, own)
+	}
+
 	// Lowering the level, unsharing, hiding and leaving take effect on the
 	// very next read. Raising it again brings the ledger back.
 	a.share(t, full, model.VisibilityReportsOnly)
@@ -287,7 +292,7 @@ func TestHouseholdBatch2_DetailTotalsMatchSummaryWithFXAndRefund(t *testing.T) {
 	insertPrice(t, db, jpy, usd, "0.07", day.Add(-time.Hour))
 
 	usdFull := seedAccount(t, db, owner, "Owner Full Dollars")
-	yenReports := seedAccount(t, db, partner, "Partner Reports Yen")
+	yenReports := seedAccount(t, db, owner, "Owner Reports Yen")
 	if err := db.Model(yenReports).Update("primary_quote_asset_id", jpy).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -346,16 +351,17 @@ func TestHouseholdBatch2_DetailTotalsMatchSummaryWithFXAndRefund(t *testing.T) {
 	}
 	readJSON(t, a, partner, "/dashboard/top-merchants?scope=household&limit=10&"+rangeQ, &merchantResp)
 	merchants := merchantResp.Data
-	var diningMerchant string
+	var diningMerchant, quietMerchant string
 	for _, m := range merchants {
 		if m.Merchant == "Dining Place" {
 			diningMerchant = m.Amount
 		}
 		if m.Merchant == "Quiet Yen Bistro" {
-			t.Errorf("top merchants named the reports-only merchant: %+v", merchants)
+			quietMerchant = m.Amount
 		}
 	}
 	wantDecimal(t, "top merchants dining", diningMerchant, "550")
+	wantDecimal(t, "top merchants reports-only", quietMerchant, "70")
 	var merchantDetail service.ReportDetails
 	readJSON(t, a, partner, "/reports/transactions?scope=household&direction=spending&group_by=merchant&group_key=merchant:Dining+Place&"+rangeQ, &merchantDetail)
 	if merchantDetail.AmountTotal != diningMerchant || merchantDetail.ReportsOnlyAmount != nil {

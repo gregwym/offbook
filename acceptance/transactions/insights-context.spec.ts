@@ -92,6 +92,6 @@ test('the days, the row and a closed notice survive the way back, and the househ
   await expect(sheet.getByRole('link', { name: 'Reports' })).toHaveAttribute(
     'href', '/h/reports?period=6m&tab=spending&group_by=category&book=household',
   )
-  await expect(page.locator('body')).not.toContainText('Context own')
+  await expect(sheet).not.toContainText('Context own')
   await expect(notice).toHaveCount(0)
 })

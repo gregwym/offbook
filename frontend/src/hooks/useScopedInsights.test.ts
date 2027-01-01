@@ -96,6 +96,7 @@ describe('useScopedInsights (personal scope)', () => {
         balance_complete: true,
         institution: 'Manual',
         needs_attention: false,
+        own: true,
       },
     ])
     expect(data.recurring).toEqual(fx.recurring)
@@ -156,7 +157,8 @@ describe('useScopedInsights (household scope)', () => {
     useScopeStore.setState({ active: 'household', available: ['personal', 'household'], householdId: 10 })
   })
 
-  it('asks every report for the shared book and lists the shared accounts', async () => {
+  it('asks every report for the shared book and lists the shared accounts and the reader’s own that are not shared', async () => {
+    server.use(http.get(`${API}/accounts`, () => HttpResponse.json({ data: [fx.account1, { ...fx.account1, id: 9, name: 'Private Cash' }], total: 2 })))
     const asked: string[] = []
     const record = ({ request }: { request: Request }) => {
       const url = new URL(request.url)
@@ -168,13 +170,12 @@ describe('useScopedInsights (household scope)', () => {
     server.events.removeListener('request:start', record)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.accounts).toEqual([
-      expect.objectContaining({ id: 1, name: 'Checking', balance_checked_on: '2026-07-01', institution: null }),
+      expect.objectContaining({ id: 1, name: 'Checking', balance_checked_on: '2026-07-01', institution: 'Manual', own: true }),
     ])
+    expect(result.current.data.unshared.map((a) => a.name)).toEqual(['Private Cash'])
     const books = asked.filter((r) => /^\/(dashboard|savings-goals)/.test(r))
     expect(books).toHaveLength(6)
     expect(books.filter((r) => !r.endsWith(' household'))).toEqual([])
-    // A member's own account list never feeds the shared page.
-    expect(asked.some((r) => r.startsWith('/accounts '))).toBe(false)
   })
 
   it('has nothing to load without a household', () => {

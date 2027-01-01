@@ -23,9 +23,9 @@ it('offers the two household levels and not shared with their explanations', asy
   server.use(http.get(url, shared))
   render(<AccountVisibilityChip accountID={1} householdID={10} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Household visibility: In household reports' }))
-  expect(await screen.findByRole('menuitemradio', { name: 'Not shared' })).toHaveTextContent('Hidden from the household. New accounts start here.')
-  expect(screen.getByRole('menuitemradio', { name: 'In household reports' })).toHaveTextContent('Balance and totals count in household reports. Transactions, merchants and holdings stay private.')
-  expect(screen.getByRole('menuitemradio', { name: 'Fully visible' })).toHaveTextContent('household members can see this account’s transactions, merchants, recurring charges and holdings. Read-only.')
+  expect(await screen.findByRole('menuitemradio', { name: 'Not shared' })).toHaveTextContent('Only you see it. New accounts start here.')
+  expect(screen.getByRole('menuitemradio', { name: 'In household reports' })).toHaveTextContent('Counts in every household figure: balance, categories, merchants, recurring charges and holdings. Only you can open its transactions.')
+  expect(screen.getByRole('menuitemradio', { name: 'Fully visible' })).toHaveTextContent('household members can also open its transactions. Read-only.')
   expect(screen.queryByRole('menuitemradio', { name: /Balance/i })).toBeNull()
 })
 

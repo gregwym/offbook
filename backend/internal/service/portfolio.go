@@ -76,16 +76,12 @@ type PortfolioAccount struct {
 	Value    decimal.Decimal `json:"value"`
 	Complete bool            `json:"complete"`
 	// RecordsFrom is the first day in its ledger, and StartsWith is true when it
-	// held something before that nobody recorded. Only a fully readable account
-	// shows them: a reports-only account gives its value but no per-account
-	// return.
+	// held something before that nobody recorded.
 	RecordsFrom *string `json:"records_from"`
 	StartsWith  bool    `json:"starts_with_balance"`
-	// Start and End are its part of the totals, for a fully readable account.
+	// Start and End are its part of the totals.
 	Start decimal.Decimal `json:"start"`
 	End   decimal.Decimal `json:"end"`
-	// counted marks an account whose records the report totals cover.
-	counted bool
 }
 
 // PortfolioPoint is a close. All but the value count from the start.
@@ -193,21 +189,19 @@ const (
 	trendPrices      = 24
 )
 
-// portfolioRun is a replay with what the report says around it. result covers
-// every account whose numbers count; named, when set, is the replay of the
-// fully readable ones only, which supplies holdings, activity and per-account
-// returns.
+// portfolioRun is a replay with what the report says around it. activity is the
+// part of its events the reader may see.
 type portfolioRun struct {
 	report    *Portfolio
 	replay    *replay
 	result    replayed
 	positions []repository.PortfolioPosition
-	named     *portfolioRun
+	activity  []PortfolioActivity
 }
 
-// Portfolio reports on the investment accounts of a book. Totals cover every
-// account whose numbers count; holdings, activity and per-account returns
-// cover only accounts whose transactions may be named.
+// Portfolio reports on the investment accounts of a book. Activity covers
+// only accounts whose transactions may be listed, everything else all that
+// count.
 func (s *DashboardService) Portfolio(ctx context.Context, book repository.Book, q PortfolioQuery) (*Portfolio, error) {
 	run, err := s.portfolio(ctx, book, q)
 	if err != nil {
@@ -245,11 +239,7 @@ func (s *DashboardService) PortfolioActivity(ctx context.Context, book repositor
 	if err != nil {
 		return nil, 0, err
 	}
-	activity := run.result.activity
-	if run.named != nil {
-		activity = run.named.result.activity
-	}
-	all := slices.DeleteFunc(activity, func(a PortfolioActivity) bool { return !matches(a) })
+	all := slices.DeleteFunc(run.activity, func(a PortfolioActivity) bool { return !matches(a) })
 	slices.Reverse(all)
 	remaining := all[min(max(q.Offset, 0), len(all)):]
 	page := remaining[:min(max(q.Limit, 0), len(remaining))]
@@ -285,9 +275,7 @@ func activityFilter(q PortfolioActivityQuery) (func(PortfolioActivity) bool, err
 }
 
 // portfolio finds the accounts and the days their records cover, and replays
-// them. The result is empty when there are none. Totals cover every account
-// whose numbers count; holdings, activity and per-account returns cover only
-// the fully readable ones.
+// them. The result is empty when there are none.
 func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, q PortfolioQuery) (*portfolioRun, error) {
 	ctx = repository.WithLedgerDays(ctx)
 	report := &Portfolio{
@@ -321,7 +309,7 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 		return nil, err
 	}
 	report.Currency = currency.Symbol
-	counted, namedIDs, err := s.portfolioAccounts(ctx, book, q, report, currency)
+	counted, err := s.portfolioAccounts(ctx, book, q, report, currency)
 	if err != nil {
 		return nil, err
 	}
@@ -403,50 +391,10 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 	}
 	s.portfolioSteps(run, steps)
 	report.Gain = portfolioGainTotal(run.result)
-	activity := run.result.activity
-	named := run
-	if len(namedIDs) != len(counted) {
-		named = &portfolioRun{report: report}
-		if len(namedIDs) > 0 {
-			namedSet := map[int64]bool{}
-			for _, id := range namedIDs {
-				namedSet[id] = true
-			}
-			namedPositions := slices.Clone(run.positions)
-			namedPositions = slices.DeleteFunc(namedPositions, func(p repository.PortfolioPosition) bool { return !namedSet[p.AccountID] })
-			named.positions = namedPositions
-			named.replay = &replay{
-				since: since, last: last, entries: slicePortfolioEntries(entries, namedSet), assets: run.replay.assets, currency: currency,
-				price: run.replay.price, vesting: run.replay.vesting,
-			}
-			// Past days end with what the ledger says, not with what is held now.
-			if report.Current {
-				named.replay.now, named.replay.mapped = map[holdingKey]decimal.Decimal{}, map[holdingKey]bool{}
-				for _, p := range named.positions {
-					key := holdingKey{p.AccountID, p.AssetID}
-					named.replay.now[key] = named.replay.now[key].Add(p.Quantity)
-					named.replay.mapped[key] = p.Mapped
-				}
-			}
-			named.result = named.replay.run()
-		}
-		run.named = named
-		activity = named.result.activity
-	}
-	s.portfolioHoldings(named, prices)
-	setPortfolioActivity(report, activity)
+	run.activity = slices.DeleteFunc(slices.Clone(run.result.activity), func(a PortfolioActivity) bool { return !book.Lists(a.AccountID) })
+	s.portfolioHoldings(run, prices)
+	setPortfolioActivity(report, run.activity)
 	return run, nil
-}
-
-// slicePortfolioEntries keeps the entries of the named accounts.
-func slicePortfolioEntries(entries []repository.PortfolioEntry, named map[int64]bool) []repository.PortfolioEntry {
-	var out []repository.PortfolioEntry
-	for _, e := range entries {
-		if named[e.AccountID] {
-			out = append(out, e)
-		}
-	}
-	return out
 }
 
 // portfolioGainTotal is the gain of every holding the totals cover.
@@ -468,17 +416,16 @@ func setPortfolioActivity(out *Portfolio, activity []PortfolioActivity) {
 
 // portfolioAccounts lists the investment accounts with their present value and
 // marks the chosen ones. It returns the accounts whose numbers the totals
-// cover (every shared account on the all-accounts view, else the chosen one)
-// and those among them whose transactions may be read in full.
-func (s *DashboardService) portfolioAccounts(ctx context.Context, book repository.Book, q PortfolioQuery, report *Portfolio, currency model.Asset) (counted, detailed []int64, err error) {
+// cover: all of them, or else the chosen one.
+func (s *DashboardService) portfolioAccounts(ctx context.Context, book repository.Book, q PortfolioQuery, report *Portfolio, currency model.Asset) (counted []int64, err error) {
 	accounts, err := s.repo.Accounts(ctx, book.Balances)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	accounts = slices.DeleteFunc(accounts, func(a repository.AccountInfo) bool { return !model.IsPortfolioAccountType(a.AccountType) })
 	holdings, err := s.repo.Holdings(ctx, book.Balances)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	held := map[int64][]repository.Holding{}
 	for _, h := range holdings {
@@ -491,29 +438,25 @@ func (s *DashboardService) portfolioAccounts(ctx context.Context, book repositor
 	}
 	val, _, err := preloadValuation(ctx, s.repo.DB(), s.val, assetIDs, map[int64]bool{currency.ID: true}, now.UTC(), now.UTC())
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	found := q.AccountID == 0
 	for _, a := range accounts {
-		worth, err := s.valueWith(ctx, val, book, held[a.ID], now, currency)
+		worth, err := s.valueWith(ctx, val, held[a.ID], now, currency)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		row := PortfolioAccount{
 			AccountID: a.ID, Name: a.Name, AccountType: a.AccountType, OwnerUserID: a.OwnerUserID,
+			Selected:   q.AccountID == 0 || q.AccountID == a.ID,
 			Visibility: model.VisibilityReportsOnly, Value: worth.total, Complete: worth.complete && !a.HoldingsPending,
 		}
-		if book.Names(a.ID) {
+		if book.Lists(a.ID) {
 			row.Visibility = model.VisibilityFullRead
-			row.Selected = q.AccountID == 0 || q.AccountID == a.ID
-			found = found || row.Selected
 		}
-		if q.AccountID == 0 || row.Selected {
-			row.counted = true
+		if row.Selected {
+			found = true
 			counted = append(counted, a.ID)
-			if book.Names(a.ID) {
-				detailed = append(detailed, a.ID)
-			}
 			if !row.Complete {
 				report.Complete = false
 			}
@@ -521,9 +464,9 @@ func (s *DashboardService) portfolioAccounts(ctx context.Context, book repositor
 		report.Accounts = append(report.Accounts, row)
 	}
 	if !found {
-		return nil, nil, NewInputError("account_id is not an investment account whose transactions you can see")
+		return nil, NewInputError("account_id is not an investment account you can see")
 	}
-	return counted, detailed, nil
+	return counted, nil
 }
 
 // recordsOf notes where the records of each account start, and returns the
@@ -547,7 +490,7 @@ func recordsOf(report *Portfolio, entries []repository.PortfolioEntry, from, las
 			continue
 		}
 		a.RecordsFrom, a.StartsWith = new(start.Format(time.DateOnly)), opens[a.AccountID]
-		if a.counted && (first.IsZero() || start.Before(first)) {
+		if a.Selected && (first.IsZero() || start.Before(first)) {
 			first = start
 		}
 	}
@@ -556,7 +499,7 @@ func recordsOf(report *Portfolio, entries []repository.PortfolioEntry, from, las
 		since = from
 	}
 	for _, a := range report.Accounts {
-		if start := starts[a.AccountID]; a.counted && a.StartsWith && start.After(since) && !start.After(last) {
+		if start := starts[a.AccountID]; a.Selected && a.StartsWith && start.After(since) && !start.After(last) {
 			report.Joined = append(report.Joined, PortfolioJoined{AccountID: a.AccountID, From: *a.RecordsFrom})
 		}
 	}

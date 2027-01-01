@@ -68,39 +68,20 @@ it('lists RSUs apart from the stocks that the portfolio counts', async () => {
   expect(within(dialog).getByText('Broker').closest('li')).toHaveTextContent('40 shares')
 })
 
-it('counts a reports-only account in totals and notes that its holdings and activity are not listed', async () => {
-  const quiet = { ...account, account_id: 2, name: 'Quiet broker', visibility: 'reports_only' as const, selected: false,
-    records_from: null, starts_with_balance: false, start: '0', end: '0', value: '50', complete: false }
+it('shows the holdings of an account shared for reports only and says its activity is not listed', async () => {
+  const quiet = { ...account, account_id: 2, name: 'Quiet broker', visibility: 'reports_only' as const, end: '50' }
   server.use(http.get('*/dashboard/portfolio', ({ request }) => {
     expect(new URL(request.url).searchParams.get('scope')).toBe('household')
-    return HttpResponse.json({ data: { ...sample, complete: false, end: '220', gain: { ...gain, total: '70' },
-      accounts: [account, quiet] } })
+    return HttpResponse.json({ data: { ...sample, accounts: [account, quiet],
+      holdings: [...sample.holdings, { ...sample.holdings[0], asset_id: 77, symbol: 'QUIET', account_id: 2 }] } })
   }))
   renderPage(<InvestmentsPage />, '/h/investments')
   const holdings = within(await screen.findByRole('region', { name: 'Holdings' }))
-  expect(holdings.getByText(/Accounts shared for reports only count in totals; their holdings aren’t listed/)).toBeVisible()
-  expect(holdings.queryByText('QUIET')).toBeNull()
+  expect(holdings.getByText('QUIET')).toBeVisible()
   const activity = within(screen.getByRole('region', { name: 'Activity' }))
-  expect(activity.getByText(/Accounts shared for reports only count in totals; their activity isn’t listed/)).toBeVisible()
-  expect(screen.getByText(/Partial\. Some holdings or prices are missing/)).toBeVisible()
-  // The account dropdown lists fully visible accounts only.
+  expect(activity.getByText('Activity of accounts that other members share for reports only isn’t listed.')).toBeVisible()
   const picker = screen.getByRole('combobox', { name: 'Investment account' })
-  expect(within(picker).getByRole('option', { name: 'Broker' })).toBeInTheDocument()
-  expect(within(picker).queryByRole('option', { name: 'Quiet broker' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: /See coverage/ }))
-  const dialog = within(await screen.findByRole('dialog'))
-  expect(dialog.getByText('Quiet broker').closest('li')).toHaveTextContent('Shared for reports only')
-  expect(dialog.getByText('Quiet broker').closest('li')).toHaveTextContent('Incomplete')
-})
-
-it('shows the totals of a household whose only investment account is shared for reports only', async () => {
-  const quiet = { ...account, name: 'Quiet broker', visibility: 'reports_only' as const, selected: false,
-    records_from: null, starts_with_balance: false, start: '0', end: '0', value: '170' }
-  server.use(http.get('*/dashboard/portfolio', () => HttpResponse.json({ data: { ...sample, accounts: [quiet] } })))
-  renderPage(<InvestmentsPage />, '/h/investments')
-  expect(await screen.findByRole('region', { name: 'Portfolio value' })).toBeVisible()
-  expect(screen.queryByRole('combobox', { name: 'Investment account' })).toBeNull()
-  expect(within(screen.getByRole('region', { name: 'Holdings' })).getByText(/Accounts shared for reports only count in totals/)).toBeVisible()
+  expect(within(picker).getByRole('option', { name: 'Quiet broker' })).toBeInTheDocument()
 })
 
 it('shows coverage and missing prices, and accepts a holding search', async () => {

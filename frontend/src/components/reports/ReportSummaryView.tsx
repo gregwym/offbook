@@ -14,7 +14,7 @@ const TAB_EMPTY: Record<ReportTab, string> = { 'cash-flow': 'transactions', spen
 
 // ReportSummaryView shows the figures of one report write: totals, partial
 // status, coverage, the distinct empty states, the current tab's chart and
-// its personal drill-down.
+// its drill-down.
 export function ReportSummaryView({ scope, report, tab, options, catalog, viewKey, chart, hasFilters, onClearFilters, onChartChange, onExploreTab, layout, onLayoutChange, filter, version, onChanged, onFilterTag }: {
   scope: Scope
   report: ReportSummary
@@ -34,7 +34,6 @@ export function ReportSummaryView({ scope, report, tab, options, catalog, viewKe
   onChanged: () => void
   onFilterTag: (tag: string) => void
 }) {
-  const personal = scope !== SCOPE_HOUSEHOLD
   const missing = report.missing ?? []
   const relevantMissing = tab === 'cash-flow' ? missing : missing.filter((item) => num(item[tab]) !== 0)
   const partial = !report.complete || missing.length > 0
@@ -48,7 +47,7 @@ export function ReportSummaryView({ scope, report, tab, options, catalog, viewKe
   const noRows = (tab === 'cash-flow'
     ? report.groups.length === 0
     : breakdownGroups(report, tab, options, catalog).rows.length === 0) && !hasPrincipal
-  const noPriced = personal && noRows && relevantMissing.length > 0
+  const noPriced = noRows && relevantMissing.length > 0
   const noMatching = noRows && relevantMissing.length === 0 && !sharedEmpty && !sharedNoFlows
 
   return (
@@ -58,12 +57,12 @@ export function ReportSummaryView({ scope, report, tab, options, catalog, viewKe
           <div className="flex flex-wrap items-center gap-2">
             <PartialBadge label="Partial" title="Partial totals. Some transactions had no exchange rate on their date." />
             <span>
-              {personal && missing.length > 0
+              {missing.length > 0
                 ? `No exchange rate for ${missing.reduce((count, item) => count + (item.count ?? 1), 0)} transaction${missing.reduce((count, item) => count + (item.count ?? 1), 0) === 1 ? '' : 's'}.`
                 : 'Totals leave out transactions without an exchange rate on their date.'}
             </span>
           </div>
-          {personal && missing.length > 0 && (
+          {missing.length > 0 && (
             <ul aria-label="Excluded original amounts" className="mt-2 space-y-1">
               {missing.map((item) => (
                 <li key={item.currency} className="flex flex-wrap items-center gap-x-2 text-xs">

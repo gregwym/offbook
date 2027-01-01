@@ -39,9 +39,9 @@ import type { TagCount, Transaction } from '../../types/transaction'
 type Dialog =
   | { kind: 'split' | 'details' | 'delete' | 'records' | 'rule'; tx: Transaction }
 
-// ReportTransactions is the personal drill-down behind one report selection.
+// ReportTransactions is the drill-down behind one report selection.
 // The list and its footer total come from /reports/transactions with the same
-// filters and grouping as the summary. A row opens the existing
+// filters and grouping as the summary. One of the reader's own rows opens the existing
 // TransactionDrawer and its dialogs; every saved change reloads both the
 // summary and this list so the selected figures stay in step with the ledger.
 export function ReportTransactions({ scope, report, query, version, name, amount, onClose, onChanged, onFilterTag }: {
@@ -50,16 +50,14 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   query: ReportDetailQuery
   version: number
   name: string
-  amount: string
+  amount: string | null
   onClose: () => void
   onChanged: () => void
   onFilterTag: (tag: string) => void
 }) {
   const { details, rows, total, amountTotal, loading, loadingMore, moreError, error, hasMore, retry, loadMore } =
     useReportTransactions(scope, query, version)
-  // A household member reads the shared detail as it is: every row comes from
-  // a fully visible account, and nothing opens an editor or the source records.
-  const readOnly = scope === SCOPE_HOUSEHOLD
+  const household = scope === SCOPE_HOUSEHOLD
   const accounts = useAccountsStore((state) => state.accounts)
   const fetchAccounts = useAccountsStore((state) => state.fetch)
   const categories = useCategoriesStore((state) => state.categories)
@@ -105,25 +103,24 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   }, [rows, details])
 
   useEffect(() => {
-    if (readOnly) return
     void fetchAccounts()
     void fetchCategories()
     void fetchAssets()
     void fetchRules()
-  }, [readOnly, fetchAccounts, fetchCategories, fetchAssets, fetchRules])
+  }, [fetchAccounts, fetchCategories, fetchAssets, fetchRules])
 
   useEffect(() => {
-    if (readOnly || openId == null) return
+    if (openId == null) return
     let cancelled = false
     listTransactionTags().then(
       (list) => { if (!cancelled) setTags(list) },
       () => { /* tags are optional suggestions for Edit details */ },
     )
     return () => { cancelled = true }
-  }, [readOnly, openId])
+  }, [openId])
 
   useEffect(() => {
-    if (readOnly || openId == null) return
+    if (openId == null) return
     let cancelled = false
     // setState only runs in the promise callbacks, never synchronously in the effect body.
     listTransactions({ transaction_id: openId, limit: 1 }).then(
@@ -136,10 +133,9 @@ export function ReportTransactions({ scope, report, query, version, name, amount
       (err) => { if (!cancelled) setLoadError(errMsg(err)) },
     )
     return () => { cancelled = true }
-  }, [readOnly, openId, reloadTx])
+  }, [openId, reloadTx])
 
   const openDrawer = (id: number) => {
-    if (readOnly) return
     setTx(null)
     setLoadError(null)
     setActionError(null)
@@ -153,6 +149,9 @@ export function ReportTransactions({ scope, report, query, version, name, amount
     setActionError(null)
   }
 
+  // The store holds the reader's own accounts, whatever they share. In a
+  // household the rows of other members stay as they are: nothing opens an
+  // editor or the source records.
   const accountByID = useMemo(() => mapByID(accounts), [accounts])
   const categoryByID = useMemo(() => mapByID(categories), [categories])
   const assetByID = useMemo(() => mapByID(assets), [assets])
@@ -168,8 +167,8 @@ export function ReportTransactions({ scope, report, query, version, name, amount
         ? 'Loan payment rows · Received (+) less interest, escrow and fees (−)'
         : 'Money in (+) and out (−)'
   const range = rangeLabel(query.from, query.to)
-  const listed = details && (!readOnly || total > 0) ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''
-  const sub = `${readOnly ? 'Household' : 'Personal'} · ${range}${listed}`
+  const listed = details && (!household || total > 0) ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''
+  const sub = `${household ? 'Household' : 'Personal'} · ${range}${listed}`
   const reportsOnly = details?.reports_only_amount
   const showReportsOnly = reportsOnly != null && num(reportsOnly) !== 0
 
@@ -207,13 +206,12 @@ export function ReportTransactions({ scope, report, query, version, name, amount
             <div className="empty" role="status">Loading…</div>
           ) : rows.length === 0 && !showReportsOnly ? (
             <div className="empty">
-              {readOnly
-                ? 'No matching transactions. Try another date range.'
-                : 'No matching transactions. Try another date range or clear your filters.'}
+              No matching transactions. Try another date range or clear your filters.
             </div>
           ) : (
             <ul aria-label={`${name} transactions`} className="divide-y divide-line">
               {rows.map((row) => {
+                const readOnly = household && !accountByID.has(row.account_id)
                 const content = (
                   <>
                     <span className="min-w-0 flex-1">
