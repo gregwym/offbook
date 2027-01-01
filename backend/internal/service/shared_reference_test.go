@@ -86,7 +86,7 @@ func TestImportBatch_CompanyIDSharedByMonthsIsNoTransactionID(t *testing.T) {
 // A broker prints one number on every entry of a grant or a program.
 func TestStatementImport_NumberSharedByInvestmentEntries(t *testing.T) {
 	b := newStatementBook(t)
-	b.ok(b.db.Exec("UPDATE accounts SET account_type = 'brokerage' WHERE id = ?", b.aid).Error)
+	b.ok(b.db.Exec("UPDATE accounts SET account_type = 'investment' WHERE id = ?", b.aid).Error)
 	quarter := func(day, amount string) *ingestion.Extraction {
 		row := ingestion.NewRow(1, day, amount, "Interest on cash program 77", 1)
 		row.Reference = "77"
