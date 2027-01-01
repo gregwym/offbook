@@ -347,6 +347,20 @@ func applyInvestmentHistory(
 	var shares, trades []service.ShareArrival
 	var later, traded []arrival
 	repeated := map[sources.Key]bool{}
+	type trade struct{ account, security, day, units string }
+	likeness := func(row PlaidInvestmentTransaction) trade {
+		security := ""
+		if row.PlaidSecurityID != nil {
+			security = *row.PlaidSecurityID
+		}
+		return trade{row.PlaidAccountID, security, row.Date, row.Quantity.String()}
+	}
+	alike := map[trade]int{} // new trades of one day with the same units
+	for _, row := range fetched.Transactions {
+		if _, known := existing[sources.Key{AccountID: accounts[row.PlaidAccountID].ID, ID: row.PlaidTransactionID}]; !known {
+			alike[likeness(row)]++
+		}
+	}
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok || strings.EqualFold(row.Type, "cancel") {
@@ -450,7 +464,7 @@ func applyInvestmentHistory(
 			later = append(later, arrival{row, plan})
 			continue
 		}
-		if held, err := service.ReviewProviderActivity(ctx, tx, &row.source.row, primary, cashLeg, nil); err != nil {
+		if held, err := service.ReviewProviderActivity(ctx, tx, &row.source.row, primary, cashLeg, nil, alike[likeness(row)] > 1); err != nil {
 			return result, err
 		} else if held != nil {
 			if err := row.source.hold(ctx, tx, held); err != nil {

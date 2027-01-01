@@ -445,7 +445,7 @@ func ReviewShareArrivals(ctx context.Context, tx *gorm.DB, arrivals []ShareArriv
 			if held[i] {
 				continue
 			}
-			input, err := ReviewProviderActivity(ctx, tx, arrivals[i].Record, arrivals[i].Entry, nil, nil)
+			input, err := ReviewProviderActivity(ctx, tx, arrivals[i].Record, arrivals[i].Entry, nil, nil, false)
 			if err != nil {
 				return nil, err
 			}

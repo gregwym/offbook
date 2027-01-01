@@ -43,6 +43,23 @@ func (b accountBook) booked(symbol string) bool {
 	return slices.ContainsFunc(b.Rows, func(t model.Transaction) bool { return b.Symbols[t.AssetID] == symbol })
 }
 
+// labelledMoney is the asset that a connection booked a coin under as if it were
+// a currency, or 0. The account keeps one asset for it, so the lines of a file
+// belong there too. The account's own currency is money and no coin.
+func (b accountBook) labelledMoney(symbol string, currency int64) int64 {
+	var found int64
+	for id, s := range b.Symbols {
+		if s != symbol {
+			continue
+		}
+		if !b.Money[id] || id == currency {
+			return 0
+		}
+		found = id
+	}
+	return found
+}
+
 // merge says which of two symbols takes the lines of the other: the one of
 // today, unless only the other has entries already. Two symbols that both have
 // some stay apart, because an import moves no entry to another asset.
@@ -89,6 +106,10 @@ func (b accountBook) renames(ext *ingestion.Extraction, choices map[string]strin
 	return out, to
 }
 
+// crumb is what adding up rounded units can leave of a holding that was sold: a
+// millionth of a unit. It is our own choice.
+var crumb = decimal.New(-1, -6)
+
 // oversold lists the securities of a file that end below zero, with those that
 // hold enough to be the same one under another symbol.
 func (b accountBook) oversold(moved []AssetMove, lines []importLine, choices map[string]string) []Oversold {
@@ -114,7 +135,7 @@ func (b accountBook) oversold(moved []AssetMove, lines []importLine, choices map
 		}
 	}
 	for _, m := range moved {
-		if !securities[m.Symbol] || !m.After.IsNegative() || m.Before.IsNegative() {
+		if !securities[m.Symbol] || m.After.GreaterThan(crumb) || m.Before.IsNegative() {
 			continue
 		}
 		o := Oversold{Symbol: m.Symbol, After: m.After, Settled: strings.EqualFold(choices[m.Symbol], m.Symbol)}
