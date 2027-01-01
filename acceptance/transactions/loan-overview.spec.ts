@@ -159,7 +159,10 @@ test('loan account opens on a compact Overview, keeps its ledger on the Transact
     await expect.poll(async () => summary.innerText()).not.toBe(nextBefore)
 
     await paymentsCard.getByRole('button', { name: 'Add payment' }).click()
-    const addDate = `${y}-${String(new Date().getUTCMonth() + 1).padStart(2, '0')}-${String(new Date().getUTCDate()).padStart(2, '0')}`
+    // On the 1st the seeded payment already sits on today, so use yesterday (the last day of the previous month).
+    const addDay = new Date()
+    if (addDay.getUTCDate() === 1) addDay.setUTCDate(0)
+    const addDate = `${addDay.getUTCFullYear()}-${String(addDay.getUTCMonth() + 1).padStart(2, '0')}-${String(addDay.getUTCDate()).padStart(2, '0')}`
     await page.getByLabel('Payment date').fill(addDate)
     await page.getByLabel('Principal').fill('100')
     await page.getByLabel('Interest').fill('50')

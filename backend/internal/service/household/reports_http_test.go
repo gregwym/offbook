@@ -330,7 +330,7 @@ func TestReportsHTTP_HouseholdSummaryOptionsAndNoDetail(t *testing.T) {
 			t.Errorf("reports-only summary groups = %+v, want every shared category", sum.Groups)
 		}
 		var merchants []service.MerchantSpendItem
-		merchantBody := a.get(t, owner, "/dashboard/top-merchants?scope=household", &merchants)
+		merchantBody := a.get(t, owner, "/dashboard/top-merchants?scope=household&from=2026-12-01&to=2027-01-01", &merchants)
 		if len(merchants) == 0 || merchants[len(merchants)-1].Merchant != service.ReportsOnlyMerchant || merchants[len(merchants)-1].Amount != "3191" {
 			t.Errorf("reports-only merchant ranking = %+v, want a 3191 total row", merchants)
 		}

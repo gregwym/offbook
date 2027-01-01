@@ -17,7 +17,8 @@ func TestReportsSummary_PrincipalPaidAndLoanCategories(t *testing.T) {
 	u := w.user("loan-summary")
 	checking := w.account(u, "Checking", "checking")
 	loan := w.account(u, "Home loan", "loan")
-	day := time.Date(today().Year(), today().Month(), 15, 0, 0, 0, 0, time.UTC)
+	// The 15th, or today on the first half of a month, so rows never sit after today.
+	day := time.Date(today().Year(), today().Month(), min(15, today().Day()), 0, 0, 0, 0, time.UTC)
 	cat := func(slug string) int64 {
 		var id int64
 		w.ok(w.db.Raw(`SELECT id FROM categories WHERE slug = ? AND deleted_at IS NULL`, slug).Scan(&id).Error)

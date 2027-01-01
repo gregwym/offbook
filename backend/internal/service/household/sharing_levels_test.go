@@ -21,6 +21,13 @@ func currentMonth() (time.Time, time.Time) {
 	return from, from.AddDate(0, 1, 0)
 }
 
+// dayInMonth returns the given day of the month, capped at today so seeded
+// rows never land after today on the first days of a month.
+func dayInMonth(month time.Time, day int) time.Time {
+	first := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return first.AddDate(0, 0, min(day, time.Now().UTC().Day())-1)
+}
+
 func incomeCategory(t *testing.T, a *app) *model.Category {
 	t.Helper()
 	var c model.Category
@@ -42,7 +49,7 @@ func TestHouseholdSharingLevels_DiningSimulation(t *testing.T) {
 	home := a.family(t, owner, partner)
 	dining := seedCategory(t, db, "Dining")
 	from, to := currentMonth()
-	day := from.AddDate(0, 0, 4)
+	day := dayInMonth(from, 5)
 
 	read := seedAccount(t, db, owner, "Full card")
 	other := seedAccount(t, db, partner, "Reports card")
@@ -128,7 +135,7 @@ func TestHouseholdSharingLevels_TotalsAndBoundaries(t *testing.T) {
 	groceries := seedCategory(t, db, "Groceries")
 	privateCat := seedCategory(t, db, "SECRET category")
 	from, to := currentMonth()
-	day := from.AddDate(0, 0, 4)
+	day := dayInMonth(from, 5)
 
 	acct := func(user int64, name, balance, visibility string) *model.Account {
 		x := seedAccount(t, db, user, name)
@@ -362,7 +369,7 @@ func TestHouseholdSharingLevels_OldValuesAndNextReadChanges(t *testing.T) {
 	home := a.family(t, owner, partner)
 	dining := seedCategory(t, db, "Dining")
 	from, to := currentMonth()
-	day := from.AddDate(0, 0, 4)
+	day := dayInMonth(from, 5)
 
 	card := seedAccount(t, db, partner, "Partner Card")
 	a.share(t, card, model.VisibilityFullRead)
@@ -478,8 +485,8 @@ func TestHouseholdSharingLevels_RecurringAndMerchantBoundary(t *testing.T) {
 	a.share(t, full, model.VisibilityFullRead)
 	a.share(t, quiet, model.VisibilityReportsOnly)
 	for back := range 4 {
-		seedSharedTxn(t, db, full, dining, "Visible Gym", month.AddDate(0, -back, 0).AddDate(0, 0, 4), "-20")
-		seedSharedTxn(t, db, quiet, dining, "Hidden Sub", month.AddDate(0, -back, 0).AddDate(0, 0, 8), "-30")
+		seedSharedTxn(t, db, full, dining, "Visible Gym", dayInMonth(month.AddDate(0, -back, 0), 5), "-20")
+		seedSharedTxn(t, db, quiet, dining, "Hidden Sub", dayInMonth(month.AddDate(0, -back, 0), 9), "-30")
 	}
 	var items []service.RecurringItem
 	recBody := a.get(t, reader, "/dashboard/recurring?scope=household", &items)
@@ -499,8 +506,8 @@ func TestHouseholdSharingLevels_RecurringAndMerchantBoundary(t *testing.T) {
 	// readable card, and the reports-only part has its own total row.
 	same := seedAccount(t, db, reader, "Reader card")
 	a.share(t, same, model.VisibilityReportsOnly)
-	seedSharedTxn(t, db, full, dining, "Corner Cafe", from.AddDate(0, 0, 9), "-80")
-	seedSharedTxn(t, db, same, dining, "Corner Cafe", from.AddDate(0, 0, 9), "-40")
+	seedSharedTxn(t, db, full, dining, "Corner Cafe", dayInMonth(from, 10), "-80")
+	seedSharedTxn(t, db, same, dining, "Corner Cafe", dayInMonth(from, 10), "-40")
 	a.get(t, reader, fmt.Sprintf("/dashboard/top-merchants?scope=household&from=%s&to=%s", from.Format(time.DateOnly), to.Format(time.DateOnly)), &merchants)
 	var total decimal.Decimal
 	var cafe, rest *service.MerchantSpendItem

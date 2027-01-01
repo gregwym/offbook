@@ -372,8 +372,10 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 
 	// Totals only: summary gives net worth and spending, no category breakdown,
 	// no unpriced asset names; accounts is refused.
+	// last_30d keeps the two cash rows in the period on any day; the default
+	// current_month drops the ones from the previous month on its first days.
 	totals, _, _ := w.limitedKey(user, cookie, []string{"personal:totals"})
-	summary := totals.readMap("reports.summary", nil)
+	summary := totals.readMap("reports.summary", obj{"period": "last_30d"})
 	if summary["net_worth"] != "1500" || summary["spending"] != "200" {
 		t.Errorf("summary net worth/spending: %v / %v", summary["net_worth"], summary["spending"])
 	}
@@ -512,7 +514,7 @@ func TestLimitedKeyDataIsolation(t *testing.T) {
 			}
 		}
 	}
-	summary = withInv.readMap("reports.summary", nil)
+	summary = withInv.readMap("reports.summary", obj{"period": "last_30d"})
 	if summary["transaction_count"] != float64(4) {
 		t.Errorf("summary with Investments transaction_count %v, want 4", summary["transaction_count"])
 	}
