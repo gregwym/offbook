@@ -108,8 +108,9 @@ export function AppShell() {
   // Wait for /me/scope before committing to a book or rendering any page so
   // a delayed scope response cannot flash or query the wrong book. A failed
   // first lookup stays on this gate with a manual Retry; nothing loads until
-  // the requested book can be verified.
-  if (!hydrated) {
+  // the requested book can be verified. What was known on an earlier visit does
+  // not turn anyone away from a household they may have joined since.
+  if (!hydrated || (earlier && householdUnavailable && !error)) {
     if (error && !loading) {
       return (
         <div className="flex h-dvh w-screen items-center justify-center px-4">

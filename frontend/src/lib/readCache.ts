@@ -37,6 +37,11 @@ const NOTHING: Answer<never> = { data: undefined, at: null, loading: false, erro
 // are not taken for the new ones.
 export const outdated = ({ data, loading, current }: Answer<unknown>) => data !== undefined && loading && !current
 
+// unchanged is an answer that may stand for the new one until that is in: of
+// this visit and from after the last change, or of an earlier visit, which the
+// page labels, as long as nothing was changed since Offbook opened.
+export const unchanged = ({ data, current, earlier }: Answer<unknown>) => data !== undefined && (current || (earlier && written === 0))
+
 type Slot = {
   key: string
   answer: Answer<unknown>

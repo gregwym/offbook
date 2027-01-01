@@ -98,6 +98,52 @@ describe('opening Offbook again', () => {
     expect(await screen.findByText(/It shows what was here/)).toBeVisible()
   })
 
+  it('shows the lists without a connection also after a change made elsewhere', async () => {
+    await visit('/accounts')
+    await screen.findByText(fx.accounts[0].name)
+    await tab('Transactions')
+    await screen.findAllByText(fx.transactions[0].merchant_name!)
+    await tab('Insights')
+    await figure('$121.00')
+    const { updateTransaction } = await import('./api/transactions')
+    server.use(http.patch(`${API}/transactions/:id`, () => json(fx.transactions[0])))
+    await updateTransaction(fx.transactions[0].id, { notes: 'tea' })
+    await leave()
+    offline()
+    await visit('/accounts')
+    expect(await screen.findByText(fx.accounts[0].name)).toBeVisible()
+    expect(await screen.findByText(/It shows what was here/)).toBeVisible()
+    await tab('Transactions')
+    expect(await screen.findAllByText(fx.transactions[0].merchant_name!)).not.toHaveLength(0)
+    expect(await screen.findByText(/It shows what was here/)).toBeVisible()
+  })
+
+  it('shows the lists also when the connection goes after a change in this visit', async () => {
+    await visit('/transactions')
+    await screen.findAllByText(fx.transactions[0].merchant_name!)
+    await tab('Insights')
+    await figure('$121.00')
+    const { updateTransaction } = await import('./api/transactions')
+    server.use(http.patch(`${API}/transactions/:id`, () => json(fx.transactions[0])))
+    await updateTransaction(fx.transactions[0].id, { notes: 'tea' })
+    offline()
+    await tab('Transactions')
+    expect(await screen.findByText(/It shows what was here/)).toBeVisible()
+    expect(screen.queryAllByText(fx.transactions[0].merchant_name!)).not.toHaveLength(0)
+  })
+
+  it('opens the household for a reader who joined it since', async () => {
+    const books = (available: string[], id: number | null) =>
+      server.use(http.get(`${API}/me/scope`, () => json({ active: 'personal', available, household_id: id })))
+    books(['personal'], null)
+    await visit('/insights')
+    await figure('$121.00')
+    await leave()
+    books(['personal', 'household'], 10)
+    await visit('/h/insights')
+    expect(await screen.findByText('Holiday Savings')).toBeVisible()
+  })
+
   it('keeps nothing after a sign-out, also when the server does not answer it', async () => {
     await visit('/insights')
     await figure('$121.00')
