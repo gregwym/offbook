@@ -15,6 +15,9 @@ import { useReconnectStore } from '../store/reconnectStore'
 import { useRulesStore } from '../store/rulesStore'
 import { useScopeStore } from '../store/scopeStore'
 import { useTransactionsStore, visitedLists } from '../store/transactionsStore'
+import { forgetPlaces } from '../lib/keptScroll'
+import { forgetViews, keepView, type KeptPage } from '../lib/keptViews'
+import { emptyReadCache } from '../lib/readCache'
 import { resetReportViewMemory } from '../lib/reportSavedViews'
 import { resetCategoryGroupsMemory } from '../store/categoryGroupsStore'
 import { SCOPE_PERSONAL } from '../types/scope'
@@ -33,10 +36,26 @@ export function chooseAccountAction(account: string, action: string) {
   fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: action }))
 }
 
+// pickDays chooses the days of the transaction list by hand.
+export function pickDays(from: string, to: string) {
+  fireEvent.click(screen.getByRole('button', { name: /^Transaction period/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
+  const custom = within(screen.getByRole('dialog', { name: 'Custom period' }))
+  fireEvent.change(custom.getByLabelText('From'), { target: { value: from } })
+  fireEvent.change(custom.getByLabelText('To'), { target: { value: to } })
+  fireEvent.click(custom.getByRole('button', { name: 'Apply' }))
+}
+
+// leftAt says how the user, number 1, last left a page of their own book.
+export const leftAt = (page: KeptPage, view: string) => keepView(1, SCOPE_PERSONAL, page, new URLSearchParams(view))
+
 // resetStores restores every zustand store's data fields to its initial
 // shape. Only data fields are touched (partial `set`, not replace) so the
 // store's action functions stay intact.
 export function resetStores() {
+  emptyReadCache()
+  forgetViews()
+  forgetPlaces()
   // Most page tests exercise administrator-capable authoring flows; tests for
   // ordinary members override is_admin to false explicitly.
   useAuthStore.setState({ setup: null, user: { id: 1, is_admin: true }, hydrated: true, error: null })

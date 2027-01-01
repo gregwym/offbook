@@ -32,6 +32,6 @@ describe('reportsHref', () => {
       tab: 'spending',
       groupBy: 'merchant',
       chart: 'rank',
-    })).toBe('/h/reports?period=6m&tab=spending&group_by=merchant&spending_chart=rank&book=household')
+    })).toBe('/h/reports?period=6m&tab=spending&group_by=merchant&spending_chart=rank')
   })
 })

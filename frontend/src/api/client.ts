@@ -22,8 +22,23 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
+// onWritten is called after the server accepted a change, before the caller
+// hears of it, so whatever was read earlier can be read again (readCache.ts).
+let onWritten: (() => void) | null = null
+export function setWrittenHandler(fn: () => void) {
+  onWritten = fn
+}
+
+// Who is signed in and which book opens next change no figure, and neither do
+// these trial calculations.
+const NO_FIGURES = ['/auth/', '/setup/', '/me/scope', '/me/saved-reports', '/loan/projection', '/categorization-rules/preview']
+
 apiClient.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    const { method, url = '' } = res.config
+    if (method !== 'get' && !NO_FIGURES.some((path) => url.includes(path))) onWritten?.()
+    return res
+  },
   (err) => {
     const url: string = err?.config?.url ?? ''
     const status: number | undefined = err?.response?.status

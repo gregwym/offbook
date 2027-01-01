@@ -4,8 +4,6 @@ import type { ReportViewFilters, ReportViewState } from './reports'
 import {
   defaultSavedViewName,
   filtersPermitted,
-  hasReportViewParams,
-  readRecentReportQuery,
   readSavedReports,
   reportQueryFromState,
   reportStateFromQuery,
@@ -13,7 +11,6 @@ import {
   resetReportViewMemory,
   sanitizeFilters,
   savedViewSummary,
-  writeRecentReportQuery,
   writeSavedReports,
 } from './reportSavedViews'
 
@@ -67,11 +64,8 @@ describe('report view queries', () => {
     expect(reportStateFromQuery(custom).choice).toEqual({ key: 'custom', from: '2026-10-05', to: '2026-10-15' })
   })
 
-  it('recognises report address parameters beside the book marker', () => {
+  it('puts the chosen period in the address', () => {
     expect(reportViewParams({ key: '1y' }, view()).get('period')).toBe('1y')
-    expect(hasReportViewParams(new URLSearchParams('book=household'))).toBe(false)
-    expect(hasReportViewParams(new URLSearchParams('book=household&tab=spending'))).toBe(true)
-    expect(hasReportViewParams(new URLSearchParams('merchant=Nori+House'))).toBe(true)
   })
 
   it('keeps only filter values the current options offer', () => {
@@ -83,8 +77,8 @@ describe('report view queries', () => {
   })
 })
 
-describe('saved and recent view storage', () => {
-  it('isolates saved and recent views by user and book and ignores malformed entries', () => {
+describe('saved view storage', () => {
+  it('isolates saved views by user and book and ignores malformed entries', () => {
     expect(writeSavedReports(1, 'personal', [{ name: 'Personal one', query: 'tab=spending' }])).toBe(true)
     expect(writeSavedReports(2, 'personal', [{ name: 'Other user', query: 'tab=income' }])).toBe(true)
     expect(writeSavedReports(1, 'household', [{ name: 'Shared one', query: 'category_id=1' }])).toBe(true)
@@ -103,14 +97,6 @@ describe('saved and recent view storage', () => {
     expect(readSavedReports(1, 'personal')).toEqual([{ name: 'Good', query: 'period=1y' }])
     window.localStorage.setItem('offbook.reports.saved.1.personal', '{oops')
     expect(readSavedReports(1, 'personal')).toEqual([])
-
-    writeRecentReportQuery(1, 'personal', 'tab=spending&tag=trip')
-    writeRecentReportQuery(2, 'personal', 'tab=income')
-    expect(readRecentReportQuery(1, 'personal')).toBe('tab=spending&tag=trip')
-    expect(readRecentReportQuery(2, 'personal')).toBe('tab=income')
-    expect(readRecentReportQuery(1, 'household')).toBeNull()
-    writeRecentReportQuery(1, 'personal', '')
-    expect(readRecentReportQuery(1, 'personal')).toBeNull()
   })
 
   it('keeps saved views usable for the session when browser storage is blocked', () => {
@@ -121,11 +107,8 @@ describe('saved and recent view storage', () => {
     const report = { name: 'Session only', query: 'period=1y&tab=spending' }
     expect(writeSavedReports(1, 'personal', [report])).toBe(false)
     expect(readSavedReports(1, 'personal')).toEqual([report])
-    expect(writeRecentReportQuery(1, 'personal', 'period=1y')).toBe(false)
-    expect(readRecentReportQuery(1, 'personal')).toBe('period=1y')
     // The fallback is keyed like storage, so another user still sees nothing.
     expect(readSavedReports(2, 'personal')).toEqual([])
-    expect(readRecentReportQuery(2, 'personal')).toBeNull()
     resetReportViewMemory()
     expect(readSavedReports(1, 'personal')).toEqual([])
   })

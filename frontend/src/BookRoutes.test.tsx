@@ -396,14 +396,10 @@ describe('book routes', () => {
     second.unmount()
   })
 
-  it('Reports entries: Insights Cash flow and Spending details open Reports with the same book, dates, grouping and view', async () => {
+  it('Reports entries: the Insights cards open Reports with the same book, dates, grouping and view, and the way back leads to them', async () => {
     installBookHandlers({ active: 'personal' })
-    const first = renderAt('/insights?period=1y&detail=spending&spending=merchants')
-    const detail = await screen.findByRole('dialog', { name: 'Spending' })
-    expect(within(detail).getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href', '/reports?period=1y&tab=spending&group_by=merchant&spending_chart=rank',
-    )
-    fireEvent.click(within(detail).getByRole('link', { name: 'Reports' }))
+    const first = renderAt('/insights?period=1y&spending=merchants')
+    fireEvent.click(await screen.findByRole('link', { name: 'Spending report' }))
     await waitFor(() => expect(path()).toBe('/reports'))
     expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
@@ -413,18 +409,15 @@ describe('book routes', () => {
     expect(within(screen.getByRole('group', { name: 'Spending chart' })).getByRole('button', { name: 'Rank' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'History back' }))
     await waitFor(() => expect(path()).toBe('/insights'))
-    expect(await screen.findByRole('dialog', { name: 'Spending' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Merchants' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Analysis period: 1Y' })).toBeVisible()
     first.unmount()
 
     requests = []
     resetForRouteTest()
     installBookHandlers({ active: 'personal' })
-    const second = renderAt('/h/insights?period=6m&detail=cash-flow')
-    const householdDetail = await screen.findByRole('dialog', { name: 'Cash flow' })
-    expect(within(householdDetail).getByRole('link', { name: 'Reports' })).toHaveAttribute(
-      'href', '/h/reports?period=6m&tab=cash-flow&group_by=category&book=household',
-    )
-    fireEvent.click(within(householdDetail).getByRole('link', { name: 'Reports' }))
+    const second = renderAt('/h/insights?period=6m')
+    fireEvent.click(await screen.findByRole('link', { name: 'Cash flow report' }))
     await waitFor(() => expect(path()).toBe('/h/reports'))
     expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
     expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()

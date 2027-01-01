@@ -1,9 +1,7 @@
 // Saved Reports views follow the account; the browser keys below hold the
 // pre-upgrade copy so the first sign-in can bring it up and then clear it.
-// Recent views still live only in this browser. Both hold view settings,
-// filters and the saved name: never transactions, amounts or report results.
-// When browser storage is blocked an in-memory fallback keeps recent views
-// usable for this session.
+// They hold view settings, filters and the saved name: never transactions,
+// amounts or report results. How Reports was last left is in keptViews.ts.
 import { PERIODS, readChoice, writeChoice, type PeriodChoice } from './period'
 import {
   REPORT_TABS,
@@ -26,12 +24,6 @@ export type SavedReport = { name: string; query: string }
 export type ReportViewSnapshot = { choice: PeriodChoice; view: ReportViewState }
 
 const SAVED_PREFIX = 'offbook.reports.saved'
-const RECENT_PREFIX = 'offbook.reports.recent'
-
-const VIEW_PARAMS = [
-  'period', 'from', 'to', 'tab', 'chart', 'cashflow_chart', 'spending_chart', 'income_chart',
-  'style', 'group_by', 'interval', 'account_id', 'category_id', 'uncategorized', 'merchant', 'tag',
-] as const
 
 // Used only when browser storage refuses a write. Clearing it in test resets
 // keeps the session fallback from leaking between isolated runs.
@@ -112,20 +104,6 @@ export function writeSavedReports(userId: number, scope: Scope, reports: SavedRe
 
 export function removeLegacySavedReports(userId: number, scope: Scope): void {
   writeRaw(storageKey(SAVED_PREFIX, userId, scope), null)
-}
-
-export function readRecentReportQuery(userId: number, scope: Scope): string | null {
-  const raw = readRaw(storageKey(RECENT_PREFIX, userId, scope))
-  return raw && raw.trim() !== '' ? raw : null
-}
-
-export function writeRecentReportQuery(userId: number, scope: Scope, query: string): boolean {
-  if (query.trim() === '') return writeRaw(storageKey(RECENT_PREFIX, userId, scope), null)
-  return writeRaw(storageKey(RECENT_PREFIX, userId, scope), query)
-}
-
-export function hasReportViewParams(params: URLSearchParams): boolean {
-  return VIEW_PARAMS.some((name) => params.has(name))
 }
 
 export function reportViewParams(choice: PeriodChoice, view: ReportViewState): URLSearchParams {

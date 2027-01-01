@@ -7,7 +7,7 @@ import { SettingsCard } from './SettingsCard'
 // person on this server. It is a different consent from the AI services: it
 // contacts price providers (ADR-0014 §3).
 export function PriceSettingsSection() {
-  const { settings, failed, saving, error, saved, load, save } = useSavedSettings(getServerSettings, updateServerSettings)
+  const { settings, failed, saving, error, saved, load, save } = useSavedSettings('settings/server', getServerSettings, updateServerSettings)
 
   return (
     <SettingsCard title="Market prices" saved={saved}>

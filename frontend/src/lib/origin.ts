@@ -6,6 +6,7 @@ export type Origin = { path: string; label: string; steps: number }
 
 const PAGES: [RegExp, string][] = [
   [/^\/(h\/)?insights$/, 'Insights'],
+  [/^\/(h\/)?reports$/, 'Reports'],
   [/^\/(h\/)?budgets$/, 'Budgets'],
   [/^\/(h\/)?investments$/, 'Investments'],
   [/^\/transactions$/, 'Transactions'],

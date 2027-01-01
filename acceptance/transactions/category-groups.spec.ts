@@ -54,7 +54,7 @@ test.describe('category groups in Insights and Reports', () => {
     const parentRow = band.getByRole('listitem').filter({ hasText: parentName }).first()
     await expect(parentRow).toContainText('620.00')
     await expect(band.getByRole('listitem').filter({ hasText: marketName })).toHaveCount(0)
-    await expect(band.getByRole('button', { name: 'Spending details' })).toBeVisible()
+    await expect(band.getByRole('link', { name: 'Spending report' })).toBeVisible()
     await band.scrollIntoViewIfNeeded()
     await testInfo.attach(`${testInfo.project.name}-insights-before`, {
       body: await page.screenshot(), contentType: 'image/png',
@@ -70,11 +70,7 @@ test.describe('category groups in Insights and Reports', () => {
     await testInfo.attach(`${testInfo.project.name}-insights-after`, {
       body: await page.screenshot(), contentType: 'image/png',
     })
-    await band.getByRole('button', { name: 'Spending details' }).click()
-    const spendingDetail = page.getByRole('dialog', { name: 'Spending' })
-    await expect(spendingDetail).toContainText('Total spent$1,000.00')
-    await expect(spendingDetail.getByRole('listitem').filter({ hasText: marketName }).first()).toContainText('380.00')
-    await spendingDetail.getByRole('button', { name: 'Close' }).click()
+    await expect(band).toContainText('$1,000.00')
 
     // Reports → Spending: the parent slice is replaced in the chart, kept as
     // the list heading, and the child opens its own transactions.

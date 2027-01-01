@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, CircleCheck, Plus, Upload, X } from 'lucide-react'
 import { getAccountChanges } from '../api/dashboard'
-import { listItems } from '../api/plaid'
+import { LINKED_KEY, listItems } from '../api/plaid'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { AccountIcon } from '../components/accounts/AccountIcon'
@@ -15,6 +15,7 @@ import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
+import { useAnswer, useOnReturn } from '../hooks/useAnswer'
 import { accountHoldingsHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { groupAccounts, institutionLabel, summarizeAccounts } from '../lib/accountGroups'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
@@ -36,7 +37,7 @@ const ROW = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-3.
 // Today and the 29 days before it.
 const CHANGE_DAYS = 30
 
-type Changes = Map<number, string> | 'loading' | 'failed'
+type Changes = Map<number, string> | undefined
 
 // AccountsPage lists every account by kind, with what each is worth and how far
 // that moved lately. A connection shows only when something is wrong with it;
@@ -56,32 +57,29 @@ export function AccountsPage() {
   }, [created, location.pathname, navigate])
   const createdAccount = justCreated && accounts.find((a) => a.id === justCreated.id)
 
-  useEffect(() => { void fetch(); void fetchHidden() }, [fetch, fetchHidden])
+  const load = useCallback(() => { void fetch(); void fetchHidden() }, [fetch, fetchHidden])
+  useEffect(load, [load])
+  useOnReturn(load)
 
   // Linked accounts name their institution through the Plaid item (#655).
   const hasLinked = accounts.some((a) => a.plaid_item_id)
   const namesInstitutions = hasLinked || !!hidden?.some((a) => a.plaid_item_id)
-  const [plaidNames, setPlaidNames] = useState<Map<string, string>>(() => new Map())
-  useEffect(() => {
-    if (!namesInstitutions) return
-    listItems()
-      .then(({ items }) => setPlaidNames(new Map(items.flatMap((it) => it.institution_name ? [[it.plaid_item_id, it.institution_name]] : []))))
-      .catch(() => { /* the label falls back to "Linked bank" */ })
-  }, [namesInstitutions])
+  // Until it is read, the label is "Linked bank".
+  const { data: linked } = useAnswer(namesInstitutions ? LINKED_KEY : null, listItems)
+  const plaidNames = useMemo(
+    () => new Map(linked?.items.flatMap((it) => it.institution_name ? [[it.plaid_item_id, it.institution_name]] : [])),
+    [linked],
+  )
 
   const groups = useMemo(() => groupAccounts(accounts), [accounts])
   const summary = useMemo(() => summarizeAccounts(accounts), [accounts])
 
-  const [changes, setChanges] = useState<Changes>('loading')
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    if (accounts.length === 0) return
-    let active = true
-    getAccountChanges(SCOPE_PERSONAL, addDays(todayISO(), 1 - CHANGE_DAYS))
-      .then((rows) => { if (active) setChanges(new Map(rows.map((r) => [r.account_id, r.change]))) })
-      .catch(() => { if (active) setChanges('failed') })
-    return () => { active = false }
-  }, [accounts, attempt])
+  const since = addDays(todayISO(), 1 - CHANGE_DAYS)
+  const moves = useAnswer(
+    accounts.length > 0 ? `${SCOPE_PERSONAL}/accounts/changes/${since}` : null,
+    () => getAccountChanges(SCOPE_PERSONAL, since),
+  )
+  const changes: Changes = useMemo(() => moves.data && new Map(moves.data.map((r) => [r.account_id, r.change])), [moves.data])
 
   return (
     <div>
@@ -147,7 +145,7 @@ export function AccountsPage() {
                 </div>
                 {hasLinked && <DetailLink to={RECONNECT_PATH} className="link inline-flex min-h-10 items-center gap-1.5 text-[0.8125rem]">Linked Institutions <ArrowRight size={15} aria-hidden="true" /></DetailLink>}
               </div>
-              {changes === 'failed' && <div className="px-3.5 pb-3 md:px-5"><LoadFailed what="the recent changes" retry={() => { setChanges('loading'); setAttempt((n) => n + 1) }} /></div>}
+              {moves.error != null && <div className="px-3.5 pb-3 md:px-5"><LoadFailed what="the recent changes" retry={() => void moves.reload()} /></div>}
               <div role="table" aria-label="Accounts" className={`@3xl:grid ${TABLE}`}>
                 <div role="row" className={`table-head min-h-9 @max-3xl:hidden ${ROW}`}>
                   <span role="columnheader">Account</span>
@@ -208,8 +206,8 @@ function AccountRow({ account: a, institution, changes, onSelect, onHide }: {
   onSelect: (action: AccountAction) => void
   onHide: () => void
 }) {
-  const known = typeof changes === 'object'
-  const change = known && a.balance_complete ? changes.get(a.id) : undefined
+  const known = changes !== undefined
+  const change = changes && a.balance_complete ? changes.get(a.id) : undefined
   const moved = change !== undefined
     ? <AmountDisplay amount={change} currency={a.currency} signed={Number(change) !== 0} showPlus />
     : known && <span className="text-sub" title="Not known for all of these days">—</span>

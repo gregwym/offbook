@@ -29,7 +29,7 @@ const ROLE_LABELS: Record<HouseholdRole, string> = {
 export function MembersSection() {
   const { householdId } = useScopeStore()
   const meID = useAuthStore((s) => s.user?.id ?? null)
-  const { detail, error, load, refresh, clearError } = useHouseholdStore()
+  const { detail, error, load, clearError } = useHouseholdStore()
   const [changeError, setChangeError] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
   const [removing, setRemoving] = useState<HouseholdMember | null>(null)
@@ -50,7 +50,7 @@ export function MembersSection() {
     setChangeError(null)
     try {
       await updateMemberRole(member.user_id, role)
-      await refresh()
+      await load()
     } catch (e) {
       setChangeError(errMsg(e))
     } finally {
@@ -118,7 +118,7 @@ export function MembersSection() {
           action="Remove"
           onConfirm={async () => {
             await removeMember(removing.user_id)
-            await refresh()
+            await load()
           }}
           onClose={() => setRemoving(null)}
         >

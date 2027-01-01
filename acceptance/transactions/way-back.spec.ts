@@ -1,14 +1,13 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { choosePeriod } from '../fixtures/insights.mjs'
 import { signIn } from '../fixtures/session.mjs'
 import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 import { navigateMain } from '../fixtures/nav.mjs'
 
 // The user opens what is behind a figure and comes back: the days, the open
-// detail and the place on the page are as they were (#1098). Any other way to
-// the same page starts at its top. Throwaway users; desktop and mobile.
+// view and the place on the page are as they were (#1098). So does a tab, and a
+// second tap on it leads to the top (#1336). Throwaway users; desktop and mobile.
 
-const top = (box: Locator) => box.evaluate((el) => el.scrollTop)
 const pageTop = (page: Page) => page.evaluate(() => Math.round(window.scrollY))
 const near = (a: number) => ({ asymmetricMatch: (b: number) => Math.abs(a - b) <= 2 })
 
@@ -21,9 +20,8 @@ test('going back finds the page as it was left', async ({ page }) => {
   const cats = ((await call(cookie, 'GET', '/categories')).data as { id: number; slug: string; name: string; is_system: boolean; parent_id?: number }[])
     .filter((c) => c.is_system && !c.parent_id && !['income', 'transfer', 'investments', 'reconciliation'].includes(c.slug))
   const groceries = cats.find((c) => c.slug === 'groceries')!
-  // Enough of them that the list in the detail has to scroll.
+  // Enough of them that the page has to scroll.
   const kinds = cats.slice(0, 18)
-  const least = kinds.at(-1)!
   const now = new Date()
   const lastMonth = (day: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, day)).toISOString().slice(0, 10)
   const accounts: number[] = []
@@ -49,24 +47,26 @@ test('going back finds the page as it was left', async ({ page }) => {
     main.getByRole('searchbox').fill(words),
   ])
 
-  await test.step('from a detail on Insights', async () => {
+  await test.step('from a card on Insights to the same view in Reports', async () => {
     await page.goto('/insights')
     await choosePeriod(page, 'Last month')
-    await page.getByRole('region', { name: 'Spending', exact: true }).getByRole('button', { name: 'Spending details' }).click()
-    const sheet = page.getByRole('dialog', { name: 'Spending' })
-    const link = sheet.getByRole('link', { name: `${least.name} transactions`, exact: true })
-    await link.scrollIntoViewIfNeeded()
-    const left = await top(sheet)
+    const card = page.getByRole('region', { name: 'Spending', exact: true })
+    await card.getByRole('button', { name: 'Merchants', exact: true }).click()
+    await expect(page.locator('[data-filling]')).toHaveCount(0)
+    const link = card.getByRole('link', { name: 'Spending report' })
+    await page.evaluate(() => window.scrollTo(0, 250))
+    const left = await pageTop(page)
     expect(left).toBeGreaterThan(100)
-    await link.click()
-    await expect(banner.getByTestId('spend-total')).toContainText(`${101 - kinds.length}.00`)
+    await link.evaluate((el) => (el as HTMLElement).click())
+    await expect(page.getByRole('button', { name: 'Report period: Last month' })).toBeVisible()
+    await expect(page.getByLabel('Group by')).toHaveValue('merchant')
+    await expect(main).toContainText('Shop')
     expect(await pageTop(page)).toBe(0)
     await main.getByRole('link', { name: 'Back to Insights' }).click()
-    await expect(link).toBeInViewport()
-    await expect(sheet.getByRole('button', { name: 'Categories', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(card.getByRole('button', { name: 'Merchants', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByRole('button', { name: 'Analysis period: Last month' }).first()).toBeVisible()
-    await expect.poll(() => top(sheet)).toEqual(near(left))
-    await sheet.getByRole('button', { name: 'Close' }).click()
+    await expect.poll(() => pageTop(page)).toEqual(near(left))
+    await card.getByRole('button', { name: 'Categories', exact: true }).click()
   })
 
   await test.step('from a row on Insights, past the tabs of an account', async () => {
@@ -110,9 +110,16 @@ test('going back finds the page as it was left', async ({ page }) => {
     await expect(banner.getByTestId('spend-total')).toContainText('100.00')
     const drill = page.url()
     await search('Shop 0')
+    // The tab of the open page only leads to its top. Coming from another page
+    // it opens the user's own list, without the conditions of this link.
+    await nav('Transactions')
+    await expect(banner).toBeVisible()
+    await nav('Budgets')
+    await expect(main.getByRole('heading', { name: 'Budgets', level: 1 })).toBeVisible()
     await nav('Transactions')
     await expect(banner).toBeHidden()
     await expect(main.getByRole('searchbox')).toHaveValue('')
+    await page.goBack()
     await page.goBack()
     await expect(banner.getByTestId('spend-total')).toContainText('100.00')
     await expect(banner).toContainText(kinds[0].name)
@@ -135,7 +142,7 @@ test('going back finds the page as it was left', async ({ page }) => {
     await drawer.getByRole('button', { name: 'Close' }).click()
   })
 
-  await test.step('from the accounts list, and a fresh visit starts at the top', async () => {
+  await test.step('from the accounts list, and by a tab, whose second tap leads to the top', async () => {
     await nav('Accounts')
     const link = main.getByRole('link', { name: 'Way 01', exact: true })
     await link.scrollIntoViewIfNeeded()
@@ -147,7 +154,11 @@ test('going back finds the page as it was left', async ({ page }) => {
     await expect.poll(() => pageTop(page)).toEqual(near(left))
     await nav('Insights')
     await expect(main.getByRole('heading', { name: 'Insights' })).toBeVisible()
-    expect(await pageTop(page)).toBe(0)
+    await expect(page.getByRole('button', { name: 'Analysis period: Last month' }).first()).toBeVisible()
+    await nav('Accounts')
+    await expect.poll(() => pageTop(page)).toEqual(near(left))
+    await nav('Accounts')
+    await expect.poll(() => pageTop(page)).toBe(0)
   })
 })
 

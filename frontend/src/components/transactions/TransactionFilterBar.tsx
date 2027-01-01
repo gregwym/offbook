@@ -9,10 +9,12 @@ import type { TagCount } from '../../types/transaction'
 import { CategoryPicker } from '../CategoryPicker'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
+import { PeriodPicker } from '../insights/PeriodPicker'
 import { ModalShell } from '../ModalShell'
 
 // TransactionFilterBar narrows the list: the search and one chip for each
-// filter in use. The other fields open on request. `scoped` is a list of one
+// filter in use. The period has a button of its own; the other fields open on
+// request. `scoped` is a list of one
 // account or asset.
 export function TransactionFilterBar({ filters, scoped, total, accounts, categories, tags, canSelect, selecting, onToggleSelecting }: {
   filters: TransactionFilters
@@ -43,6 +45,7 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
           />
         </div>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          <PeriodPicker name="Transaction period" choice={filters.choice} period={filters.period} onChange={filters.setPeriod} />
           <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Filters${chips.length > 0 ? ` · ${chips.length}` : ''}`} className={`btn min-h-10.75 ${chips.length > 0 ? 'btn-tint' : ''}`}>
             <SlidersHorizontal size={16} /><span className="max-sm:hidden">Filters</span>{chips.length > 0 && <span className="badge badge-accent">{chips.length}</span>}
           </button>
@@ -98,14 +101,6 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
                 onChange={filters.setCategoryID}
               />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="From" className="block min-w-0">
-                <input type="date" className={inputClass} value={filters.from} onChange={(e) => filters.setFrom(e.target.value)} />
-              </Field>
-              <Field label="To" className="block min-w-0">
-                <input type="date" className={inputClass} value={filters.to} onChange={(e) => filters.setTo(e.target.value)} />
-              </Field>
-            </div>
             <Field label="Tag">
               <select className={inputClass} value={tag} onChange={(e) => filters.setTag(e.target.value)}>
                 <option value="">All</option>

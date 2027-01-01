@@ -12,7 +12,7 @@ const MODES: Array<{ value: SignupMode; label: string; about: string }> = [
 // SignupSection decides who can create an account on this server. Accounts
 // that exist already keep working either way.
 export function SignupSection() {
-  const { settings, failed, saving, error, saved, load, save } = useSavedSettings(getServerSettings, updateServerSettings)
+  const { settings, failed, saving, error, saved, load, save } = useSavedSettings('settings/server', getServerSettings, updateServerSettings)
   const current = MODES.find((mode) => mode.value === settings?.signup_mode)
 
   return (

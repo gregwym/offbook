@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
 import { Bookmark, SlidersHorizontal, X } from 'lucide-react'
 import { useBook } from '../hooks/useBook'
 import { useCategoryViewKey } from '../hooks/useCategoryGroups'
+import { useKeptView } from '../hooks/useKeptView'
 import { useReportOptions, useReportSummary } from '../hooks/useReportsData'
+import { BackLink } from '../components/BackLink'
 import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { StaleNote } from '../components/StaleNote'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { FiltersDialog } from '../components/reports/FiltersDialog'
 import { ReportSummaryView } from '../components/reports/ReportSummaryView'
@@ -26,28 +28,21 @@ import {
   REPORT_TABS,
   REQUESTED_INTERVALS,
   requestedInterval,
-  scopedReportParams,
-  withReportScope,
   writeReportBarLayout,
   writeReportChart,
   writeReportFilters,
   writeReportGroupBy,
   writeReportInterval,
   writeReportTab,
-  type ReportViewState,
 } from '../lib/reports'
 import {
   filtersEqual,
-  filtersPermitted,
-  hasReportViewParams,
-  readRecentReportQuery,
-  reportQueryFromState,
-  reportStateFromQuery,
   reportViewParams,
   sanitizeFilters,
-  writeRecentReportQuery,
 } from '../lib/reportSavedViews'
 import { categoryCatalog } from '../lib/categoryTree'
+import { useOrigin } from '../lib/origin'
+import { outdated } from '../lib/readCache'
 import { todayISO } from '../lib/today'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
@@ -55,13 +50,11 @@ import type { ReportGroupBy } from '../types/reports'
 import type { CategoryCatalog } from '../lib/categoryTree'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 
-type SetParams = ReturnType<typeof useSearchParams>[1]
-
 // ReportsPage is the Reports surface of the active book. The date choice,
 // tab, grouping, interval preference and shared filters live in the address
-// so a reload or a trip to a detail and back restores them. Saved and recent
-// views stay in this browser for one user and book, and are checked against
-// the current options before they are shown or applied.
+// so a reload or a trip to a detail and back restores them, and are remembered
+// for the next visit (lib/keptViews.ts). Filters are checked against the
+// current options before they are shown or applied.
 export function ReportsPage() {
   const { scope, ready, householdMissing } = useBook()
   const userId = useAuthStore((state) => state.user?.id ?? null)
@@ -69,7 +62,6 @@ export function ReportsPage() {
   const fetchCategories = useCategoriesStore((state) => state.fetch)
   const categoryViewKey = useCategoryViewKey(scope)
   useAccountViews(userId)
-  const [params, setParams] = useSearchParams()
   const catalog = useMemo(() => categoryCatalog(categories), [categories])
   useEffect(() => {
     if (ready && !householdMissing) void fetchCategories()
@@ -77,152 +69,76 @@ export function ReportsPage() {
   if (householdMissing) return <NoHousehold />
   if (!ready) return <div className="card empty" role="status">Loading…</div>
   // Keyed by user and book: switching either remounts the view with that
-  // book's own saved and recent state, never the previous user's.
+  // book's own saved reports and state, never the previous user's.
   return (
     <ReportsView
       key={`${scope}:${userId ?? 'anonymous'}`}
       scope={scope}
       userId={userId}
-      params={params}
-      setParams={setParams}
       catalog={catalog}
       categoryViewKey={categoryViewKey}
     />
   )
 }
 
-function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKey }: {
+function ReportsView({ scope, userId, catalog, categoryViewKey }: {
   scope: Scope
   userId: number | null
-  params: URLSearchParams
-  setParams: SetParams
   catalog: CategoryCatalog
   categoryViewKey: string
 }) {
+  const [params, update] = useKeptView(scope, 'reports')
+  const origin = useOrigin()
   const optionsResult = useReportOptions(scope)
-  const options = optionsResult.state === 'ready' ? optionsResult.data : null
-  const location = useLocation()
-  const locationState = location.state && typeof location.state === 'object'
-    ? location.state as Record<string, unknown>
-    : null
-  const viewKey = `${scope}:${userId ?? 'anonymous'}`
-  // A marked history entry already resolved its view, even when its address
-  // is bare (the default This month view). Only a fresh navigation to a bare
-  // address restores the recent view.
-  const hasResolved = locationState?.reportsViewKey === viewKey
-  const resolvedState = useMemo(
-    () => ({ ...(locationState ?? {}), reportsViewKey: viewKey }),
-    [locationState, viewKey],
-  )
+  const options = optionsResult.data ?? null
+  const optionsCurrent = optionsResult.current
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
-  // Bumped after a transaction is edited in a drill-down so the summary and
-  // the open detail list reload with the ledger's new figures.
+  // Bumped after a transaction is edited in a drill-down so the open detail
+  // list reloads with the ledger's new figures, as the summary does.
   const [version, setVersion] = useState(0)
-  // Refresh id started after an edit. Edited values (a newly used category or
-  // tag) are checked against options once that refresh answers, not by an
-  // earlier refresh that may have been in flight while the edit saved.
-  const [optionsRefresh, setOptionsRefresh] = useState<number | null>(null)
   // Bumped when a saved view is opened so chart selections start fresh.
   const [viewEpoch, setViewEpoch] = useState(0)
 
-  const scoped = scopedReportParams(params, scope)
-  const addressParams = scoped.stale ? new URLSearchParams() : scoped.params
-  const hasAddressView = !scoped.stale && hasReportViewParams(scoped.params)
-  const recentRaw = !hasAddressView && !hasResolved && userId != null
-    ? readRecentReportQuery(userId, scope)
-    : null
-  const recent = recentRaw ? reportStateFromQuery(recentRaw) : null
-  const recentHasFilters = recent ? filterCount(recent.view.filters) > 0 : false
-  const recentPending = recent != null && recentHasFilters && options == null
-  const recentAllowed = recent != null
-    && (!recentHasFilters || (options != null && filtersPermitted(recent.view.filters, options)))
-
-  let choice: PeriodChoice
-  let baseView: ReportViewState
-  if (recent) {
-    if (recentPending || recentAllowed) {
-      choice = recent.choice
-      baseView = recent.view
-    } else {
-      const empty = new URLSearchParams()
-      choice = readChoice(empty)
-      baseView = readReportView(empty)
-    }
-  } else {
-    choice = readChoice(addressParams)
-    baseView = readReportView(addressParams)
-  }
-  const addressHasFilters = !recent && hasAddressView && filterCount(baseView.filters) > 0
-  const pendingOptions = recentPending || (addressHasFilters && options == null)
-  const resolved = !pendingOptions
-  const awaitingEditedOptions = optionsRefresh != null && optionsResult.completedRefresh < optionsRefresh
-  const view = options && !awaitingEditedOptions
-    ? { ...baseView, filters: sanitizeFilters(baseView.filters, options) }
-    : baseView
+  const choice = readChoice(params)
+  const asked = useMemo(() => readReportView(params), [params])
   // While filters wait for the options that can permit them, never show old
   // names, chips or counts. Once options arrive only permitted filters remain.
+  // Options from before an edit may lack a value it just introduced.
+  const pendingOptions = options == null && filterCount(asked.filters) > 0
+  const view = useMemo(
+    () => (options && optionsCurrent ? { ...asked, filters: sanitizeFilters(asked.filters, options) } : asked),
+    [asked, options, optionsCurrent],
+  )
   const displayFilters = pendingOptions ? EMPTY_REPORT_FILTERS : view.filters
   const start = options?.history_from ?? null
   const period = choice.key === 'all' && !options ? null : periodOf(choice, todayISO(), start)
-  const query = period && resolved ? buildReportQuery(period, view) : null
-  const summary = useReportSummary(scope, query, version)
-
-  // Write the address and this user's recent view together. In particular,
-  // going back to the default (a bare address) must not let the previous
-  // filtered recent view come back on the next render.
-  const commitParams = (next: URLSearchParams) => {
-    if (userId != null) {
-      const parsed = scopedReportParams(next, scope).params
-      writeRecentReportQuery(
-        userId,
-        scope,
-        reportQueryFromState(readChoice(parsed), readReportView(parsed)),
-      )
-    }
-    setParams(next, { replace: true, state: resolvedState })
+  const query = period && !pendingOptions ? buildReportQuery(period, view) : null
+  const summary = useReportSummary(scope, query)
+  const report = summary.data
+  const summaryFailed = summary.error != null && !report
+  const reload = () => {
+    optionsResult.reload()
+    summary.reload()
   }
-  // Controls edit the view that is currently on screen, including a recent
-  // view still waiting for its options before it is written to the address.
-  const currentParams = reportViewParams(choice, view)
-  const update = (change: (now: URLSearchParams) => URLSearchParams) =>
-    commitParams(withReportScope(change(currentParams), scope))
 
-  const canonicalQuery = reportQueryFromState(choice, view)
-  const filtersChanged = hasAddressView && options != null && !filtersEqual(view.filters, baseView.filters)
-  const shouldSyncUrl = resolved && (scoped.stale || (!hasAddressView && recent != null) || filtersChanged)
-  const shouldMarkResolved = resolved && !hasResolved
-  const desiredUrl = withReportScope(new URLSearchParams(canonicalQuery), scope).toString()
-  const currentUrl = params.toString()
-
-  // A restored recent view replaces a bare address so a reload or Back keeps
-  // it. A stale address from the other book is replaced with this book's view.
-  // Filters refused by the current options are removed from the address. Every
-  // resolved entry is marked so Back can return to a default view later.
+  // Filters refused by the current options leave the address too.
+  const refused = !filtersEqual(view.filters, asked.filters)
   useEffect(() => {
-    if (!resolved) return
-    if (!shouldSyncUrl && !shouldMarkResolved) return
-    const nextUrl = shouldSyncUrl ? desiredUrl : currentUrl
-    setParams(new URLSearchParams(nextUrl), { replace: true, state: resolvedState })
-  }, [resolved, shouldSyncUrl, shouldMarkResolved, currentUrl, desiredUrl, setParams, resolvedState])
-
-  // Remember the last valid view of this user and book for returning from
-  // navigation. An invalid recent view clears itself instead of coming back.
-  useEffect(() => {
-    if (!resolved || userId == null) return
-    writeRecentReportQuery(userId, scope, canonicalQuery)
-  }, [resolved, userId, scope, canonicalQuery])
+    if (refused) update((now) => writeReportFilters(now, view.filters))
+  }, [refused, update, view.filters])
 
   const pickPeriod = (next: PeriodChoice) => update((now) => writeChoice(now, next))
   const chips = filterChips(displayFilters, options)
   const count = filterCount(displayFilters)
-  const notice = period && summary.report ? intervalNotice(requestedInterval(period, view), summary.report.every) : null
+  const notice = period && report ? intervalNotice(requestedInterval(period, view), report.every) : null
   const days = period?.label.replace(/(?<!–) /g, '\u00a0')
-  const waitingForOptions = pendingOptions && optionsResult.state === 'loading'
+  const optionsFailed = optionsResult.error != null && !options
 
   return (
     <div>
-      <PageHeader title="Reports" pinned sub={period ? <span>{days}</span> : undefined}>
+      {origin && <BackLink to={origin.path} label={origin.label} />}
+      <PageHeader title="Reports" pinned sub={period ? <span>{days}{outdated(summary) && ' · Updating…'}</span> : undefined}>
         {period && (
           <PeriodPicker
             name="Report period"
@@ -239,7 +155,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
             className="btn"
             aria-label="Saved reports"
             onClick={() => {
-              optionsResult.refresh()
+              optionsResult.reload()
               setSavedOpen(true)
             }}
           >
@@ -296,10 +212,8 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
         <p className="mt-3 text-xs text-sub">Shared accounts only · Every shared account counts. Other members’ transactions are listed only from fully visible accounts.</p>
       )}
 
-      {optionsResult.state === 'error' && <LoadFailed what="report filters" retry={optionsResult.retry} />}
-      {awaitingEditedOptions && optionsResult.refreshFailed && (
-        <LoadFailed what="report filters" retry={() => setOptionsRefresh(optionsResult.refresh())} />
-      )}
+      {optionsFailed && <LoadFailed what="report filters" retry={optionsResult.reload} />}
+      <div className="mt-3 empty:hidden"><StaleNote answers={[optionsResult, summary]} retry={reload} /></div>
 
       {period && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
@@ -336,16 +250,16 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
         </div>
       )}
 
-      {!summary.report && !summary.error && (summary.loading || waitingForOptions || (!period && optionsResult.state === 'loading')) && (
+      {!report && !summaryFailed && !optionsFailed && (
         <div className="card empty mt-4" role="status">Loading…</div>
       )}
       {notice && <p role="status" className="note note-info mt-3">{notice}</p>}
-      {summary.error && <LoadFailed what={period ? `reports for ${period.label}` : 'reports'} retry={summary.retry} />}
-      {summary.report && (
+      {summaryFailed && <LoadFailed what={period ? `reports for ${period.label}` : 'reports'} retry={summary.reload} />}
+      {report && (
         <ReportSummaryView
           key={`${scope}:${viewEpoch}`}
           scope={scope}
-          report={summary.report}
+          report={report}
           catalog={catalog}
           viewKey={categoryViewKey}
           tab={view.tab}
@@ -361,7 +275,7 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
           version={version}
           onChanged={() => {
             setVersion((n) => n + 1)
-            setOptionsRefresh(optionsResult.refresh())
+            reload()
           }}
           onFilterTag={(tag) => update((now) => writeReportFilters(now, { ...view.filters, tag }))}
         />
@@ -386,18 +300,15 @@ function ReportsView({ scope, userId, params, setParams, catalog, categoryViewKe
           userId={userId}
           scope={scope}
           options={
-            optionsResult.state === 'ready' && !optionsResult.refreshing && !optionsResult.refreshFailed
-              ? optionsResult.data
-              : null
+            optionsResult.loading || optionsResult.error != null ? null : options
           }
-          optionsFailed={optionsResult.refreshFailed}
-          onRetryOptions={optionsResult.refresh}
+          optionsFailed={!optionsResult.loading && optionsResult.error != null}
+          onRetryOptions={optionsResult.reload}
           choice={choice}
           view={view}
           onApply={(nextChoice, nextView) => {
             setSavedOpen(false)
-            commitParams(withReportScope(reportViewParams(nextChoice, nextView), scope))
-            setVersion((n) => n + 1)
+            update(() => reportViewParams(nextChoice, nextView))
             setViewEpoch((n) => n + 1)
           }}
           onClose={() => setSavedOpen(false)}

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { emptyReadCache } from '../../lib/readCache'
 import { account1 } from '../../test/fixtures'
 import { server } from '../../test/server'
 import type { LoanExtraSummary, LoanView } from '../../types/loan'
@@ -69,7 +70,7 @@ function renderPanel(data: { current: LoanView } = { current: view }, version = 
 }
 
 // The expected dates keep the year only when it is not 2026, so every test runs on Dec 31, 2026.
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 31, 12) }) })
+beforeEach(() => { emptyReadCache(); vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 31, 12) }) })
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()

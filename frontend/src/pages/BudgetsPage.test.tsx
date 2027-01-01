@@ -37,7 +37,7 @@ describe('BudgetsPage smoke', () => {
       })),
     )
     renderPage(<BudgetsPage />)
-    expect(await screen.findAllByText('¥2,800')).toHaveLength(2)
+    await waitFor(() => expect(screen.getAllByText('¥2,800')).toHaveLength(2))
     expect(screen.getAllByText('¥7,200')).toHaveLength(2)
     expect(screen.getAllByText('¥10,000')).toHaveLength(2)
     // The month and the only budget in it agree.

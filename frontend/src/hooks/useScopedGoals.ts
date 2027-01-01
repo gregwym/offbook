@@ -1,9 +1,10 @@
 // useScopedGoals loads and edits the goals of the active book (see README.md).
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback } from 'react'
 import { contributeToGoal, createGoal, deleteGoal, listGoalContributions, listGoals, updateGoal } from '../api/savingsGoals'
-import { errMsg } from '../lib/errors'
+import type { Answer } from '../lib/readCache'
 import type { GoalContribution, SavingsGoal } from '../types/savingsGoal'
 import type { Scope } from '../types/scope'
+import { useAnswer } from './useAnswer'
 import { useBook } from './useBook'
 
 // GoalInput is what the goal form produces. A null date or account means the
@@ -20,7 +21,9 @@ export type UseScopedGoals = {
   rows: SavingsGoal[]
   // The list was read at least once, so an empty one means no goals.
   loaded: boolean
-  error: string | null
+  // It could not be read and none is known from before.
+  failed: boolean
+  answers: Answer<unknown>[]
   canMutate: boolean
   householdMissing: boolean
   create: (input: GoalInput) => Promise<void>
@@ -29,56 +32,29 @@ export type UseScopedGoals = {
   contribute: (id: number, amount: string) => Promise<void>
   // history lists a goal's recorded contributions, newest first (#682).
   history: (id: number) => Promise<GoalContribution[]>
-  reload: () => Promise<void>
-  clearError: () => void
+  reload: () => void
 }
 
 const NONE: SavingsGoal[] = []
 
 export function useScopedGoals(): UseScopedGoals {
   const { scope, ready, householdMissing, canMutate } = useBook()
-  const [rows, setRows] = useState<SavingsGoal[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!ready) return
-    let cancelled = false
-    listGoals(scope)
-      .then((goals) => {
-        if (cancelled) return
-        setRows(goals)
-        setError(null)
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(errMsg(e))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [ready, scope])
-
-  const reload = useCallback(async () => {
-    setError(null)
-    try {
-      setRows(await listGoals(scope))
-    } catch (e) {
-      setError(errMsg(e))
-    }
-  }, [scope])
-
+  const goals = useAnswer(ready ? `${scope}/goals` : null, () => listGoals(scope))
+  const { reload } = goals
   const saved = useCallback(
     async (write: Promise<unknown>) => {
       await write
-      await reload()
+      reload()
     },
     [reload],
   )
 
   return {
     scope,
-    rows: rows ?? NONE,
-    loaded: rows != null,
-    error,
+    rows: goals.data ?? NONE,
+    loaded: goals.data !== undefined,
+    failed: goals.error != null && goals.data === undefined,
+    answers: [goals],
     canMutate,
     householdMissing,
     reload,
@@ -97,6 +73,5 @@ export function useScopedGoals(): UseScopedGoals {
     remove: useCallback((id) => saved(deleteGoal(scope, id)), [saved, scope]),
     contribute: useCallback((id, amount) => saved(contributeToGoal(scope, id, { amount })), [saved, scope]),
     history: useCallback((id) => listGoalContributions(scope, id), [scope]),
-    clearError: () => setError(null),
   }
 }

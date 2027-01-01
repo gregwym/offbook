@@ -1,7 +1,7 @@
 import type { PeriodReport } from '../../hooks/usePeriodReport'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import type { SpendTarget } from '../../lib/categoryGroups'
-import type { DateSpan, Period } from '../../lib/period'
+import type { DateSpan, Period, PeriodChoice } from '../../lib/period'
 import { EMPTY_REPORT_FILTERS, type ReportDetailQuery } from '../../lib/reports'
 import { spendingHref } from '../../lib/spendingLink'
 
@@ -10,6 +10,8 @@ import { spendingHref } from '../../lib/spendingLink'
 export type PeriodView = {
   // The days on screen. They change together with the report.
   period: Period
+  // What the user picked, as a link to another page carries it.
+  choice: PeriodChoice
   // Null until the first report arrives.
   report: PeriodReport | null
   // Other days are on their way.
@@ -40,16 +42,11 @@ export function categoryPeriodHref(
   return present ? spendingHref({ start: days.from, end: days.to, ...target, currency: data.net_worth_currency }) : undefined
 }
 
-// rangeDetailQuery is the shared report detail behind everything one direction
-// adds up in these days.
-export const rangeDetailQuery = ({ from, to }: DateSpan, direction: 'spending' | 'principal'): ReportDetailQuery =>
-  ({ from, to, direction, groupBy: 'category', filter: EMPTY_REPORT_FILTERS })
-
 // categoryDetailQuery is the shared report detail behind a household
 // spending figure: the days and categories the figure sums, as the Reports
 // drawer reads them.
 export function categoryDetailQuery(days: DateSpan, target: SpendTarget): ReportDetailQuery {
-  const base = rangeDetailQuery(days, 'spending')
+  const base: ReportDetailQuery = { from: days.from, to: days.to, direction: 'spending', groupBy: 'category', filter: EMPTY_REPORT_FILTERS }
   if (target.categoryID == null) return { ...base, groupKey: 'category:none' }
   const ids = [target.categoryID, ...(target.subcategoryIDs ?? []).filter((id) => id !== target.categoryID)]
   return { ...base, categoryIDs: ids }

@@ -4,8 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
-import { renderPage, resetStores } from '../test/testUtils'
-import { useTransactionsStore } from '../store/transactionsStore'
+import { leftAt, pickDays, renderPage, resetStores } from '../test/testUtils'
+import { visitedLists } from '../store/transactionsStore'
 import type { Transaction } from '../types/transaction'
 import { AccountActivityPage } from './AccountActivityPage'
 import { TransactionsPage } from './TransactionsPage'
@@ -213,7 +213,7 @@ describe('TransactionsPage search match reasons', () => {
       }),
     ]
     installApi(rows)
-    useTransactionsStore.setState({ filter: { search: 'award settlement' } })
+    leftAt('transactions', 'search=award settlement')
     renderPage(<TransactionsPage />)
 
     const sell = (await screen.findByRole('button', { name: 'Open Sell DEMO' })).closest<HTMLElement>('[role="row"]')!
@@ -252,7 +252,7 @@ describe('TransactionsPage search match reasons', () => {
     installApi([
       flow(831, 'unrelated groceries', { merchant_name: 'Monthly subscription renewal' }),
     ])
-    useTransactionsStore.setState({ filter: { search: 'renewal' } })
+    leftAt('transactions', 'search=renewal')
     renderPage(<TransactionsPage />)
 
     const row = await screen.findByRole('row', { name: /Monthly subscription renewal/ })
@@ -309,7 +309,7 @@ describe('TransactionsPage search match reasons', () => {
         if (search === 'broken') return { status: 500 }
       },
     })
-    useTransactionsStore.setState({ filter: { search: 'award settlement' } })
+    leftAt('transactions', 'search=award settlement')
     renderPage(<TransactionsPage />)
 
     const oldRow = await screen.findByRole('row', { name: /Quarterly hidden original award settlement/ })
@@ -358,7 +358,7 @@ describe('TransactionsPage search selection scope', () => {
       ...Array.from({ length: 30 }, (_, i) => flow(801 + i, `DEMO award release ${String(i + 1).padStart(2, '0')}`)),
     ]
     const api = installApi(rows)
-    useTransactionsStore.setState({ filter: { search: 'award release' } })
+    leftAt('transactions', 'search=award release')
     renderPage(<TransactionsPage />)
 
     await screen.findByText('DEMO award release 01')
@@ -418,7 +418,7 @@ describe('TransactionsPage search selection scope', () => {
       flow(1099, 'HIDDEN ORIGINAL target phrase', { kind: 'adjustment', merchant_name: 'Renamed row' }),
     ]
     const api = installApi(rows)
-    useTransactionsStore.setState({ filter: { search: 'scope' } })
+    leftAt('transactions', 'search=scope')
     renderPage(<TransactionsPage />)
 
     await screen.findByText('Scope row 01')
@@ -513,9 +513,7 @@ describe('TransactionsPage search in reused account and holdings lists', () => {
     }
 
     // Adding a date filter leaves only the paired trades: snippets stay, bulk entry goes.
-    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
-    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-02' } })
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: /^Show/ }))
+    pickDays('2026-11-02', '2026-11-30')
     await waitFor(() => expect(screen.queryByText('DEMO award release savings')).toBeNull())
     expect(screen.getByRole('heading', { name: /Transactions 2/ })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'Open Sell DEMO' })).toHaveLength(2)
@@ -523,6 +521,8 @@ describe('TransactionsPage search in reused account and holdings lists', () => {
     expect(screen.queryByRole('button', { name: 'Select' })).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     accountView.unmount()
+    // Both are the first entry of a history of their own.
+    visitedLists.clear()
 
     render(
       <MemoryRouter initialEntries={['/accounts/2/holdings/2']}>
@@ -576,7 +576,7 @@ describe('TransactionsPage search in reused account and holdings lists', () => {
     const [security, cash] = sellPair(951, 'Sale of DEMO shares with only security keyword')
     const rows = [security, { ...cash, description: 'Cash posting without the term' }, flow(961, 'Ordinary groceries')]
     installApi(rows)
-    useTransactionsStore.setState({ filter: { search: 'only security keyword' } })
+    leftAt('transactions', 'search=only security keyword')
     renderPage(<TransactionsPage />)
 
     const single = await screen.findByRole('button', { name: 'Open Sale of DEMO shares with only security keyword' })

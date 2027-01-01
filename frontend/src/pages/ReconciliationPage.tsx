@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Upload } from 'lucide-react'
 import { acknowledgeAdjustment, confirmDifference, getReconciliation } from '../api/reconciliation'
 import { ActivityEvidence } from '../components/ActivityEvidence'
@@ -6,6 +6,8 @@ import { CardStatement } from '../components/CardStatement'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { BalanceHistory } from '../components/reconciliation/BalanceHistory'
 import { countDifferences, openDifferences } from '../components/reconciliation/holdings'
+import { StaleNote } from '../components/StaleNote'
+import { useAnswer } from '../hooks/useAnswer'
 import { CashReports, HoldingReports, SettleAll, type Settling } from '../components/reconciliation/LedgerReports'
 import type { QuantityAsset } from '../components/reconciliation/Quantity'
 import { StatementDifferenceLine } from '../components/import/BalancePlan'
@@ -27,34 +29,18 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   const [posting, setPosting] = useState(false)
   const [notice, setNotice] = useState('')
   const [imports, setImports] = useState(0)
-  const [report, setReport] = useState<ReconciliationReport | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  // setState only fires inside the then/catch/finally callbacks — the effect
-  // body itself stays sync-pure, satisfying react-hooks/set-state-in-effect
-  // (see SettingsPage's `refresh` for the same pattern).
-  const load = useCallback(() => {
-    return getReconciliation(accountId)
-      .then((rep) => {
-        setReport(rep)
-        setError(null)
-      })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : 'Failed to load reconciliation data.')
-      })
-      .finally(() => setLoading(false))
-  }, [accountId])
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const answer = useAnswer<ReconciliationReport>(`personal/account/${accountId}/reconciliation`, () => getReconciliation(accountId))
+  const { data: report, loading, reload: load } = answer
+  const [refused, setRefused] = useState<string | null>(null)
+  const error = refused ?? (answer.error == null || report ? null
+    : answer.error instanceof Error ? answer.error.message : 'Failed to load reconciliation data.')
 
   const acknowledge = async (transactionId: number, note: string | undefined) => {
+    setRefused(null)
     try {
       await acknowledgeAdjustment(transactionId, note)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to acknowledge adjustment.')
+      setRefused(err instanceof Error ? err.message : 'Failed to acknowledge adjustment.')
       throw err
     }
     await load()
@@ -77,7 +63,6 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         : `${done} of ${cps.length} adjustments recorded. Check the updated report before confirming the rest.`)
     } finally {
       setPreview(null)
-      setReport(null)
       await load()
       refreshAccount()
       setPosting(false)
@@ -101,6 +86,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
   return (
     <div className="space-y-4">
+      <StaleNote answers={[answer]} retry={() => void load()} />
       <section className="card overflow-clip" aria-labelledby="reconciliation-title">
         <div className="flex items-center justify-between gap-2 px-3.5 py-3 md:px-5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -113,7 +99,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         {report && (brokerage
           ? <HoldingReports report={report} asset={asset} settling={settling} />
           : <CashReports report={report} asset={asset} primary={account.primary_quote_asset_id} settling={settling} />)}
-        {loading && <p role="status" className="empty border-t border-line">Loading…</p>}
+        {loading && !report && <p role="status" className="empty border-t border-line">Loading…</p>}
         {report?.ledger_as_of && (
           <p className="border-t border-line px-3.5 py-3 text-xs text-sub md:px-5">
             Checked {formatReportedAt(report.ledger_as_of)}
@@ -143,14 +129,14 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
       )}
 
       {unverified && (
-        <CardStatement key={account.id} account={account} checkpoints={report.checkpoints} onSaved={() => {
+        <CardStatement account={account} checkpoints={report.checkpoints} onSaved={() => {
           setNotice('Statement confirmed.')
           void load()
           refreshAccount()
         }} />
       )}
 
-      <ActivityEvidence key={accountId} accountId={accountId} imports={imports} currency={account.currency} unit={symbol} changed={refresh} />
+      <ActivityEvidence accountId={accountId} imports={imports} currency={account.currency} unit={symbol} changed={refresh} />
 
       {report && report.checkpoints.length > 0 && (
         <BalanceHistory checkpoints={report.checkpoints} asset={asset} unverified={unverified} onAcknowledge={acknowledge} />

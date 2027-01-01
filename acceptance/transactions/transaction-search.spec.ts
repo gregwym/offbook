@@ -218,14 +218,16 @@ test.describe('transaction search reasons and selection scope', () => {
       const baselineTrade = await tradeRows(page).first().evaluate((el) => el.getBoundingClientRect().height)
       await snapshot(page, testInfo, `${where}-list-before`)
 
-      // Open filters, narrow to the seven trades only, then clear the filter.
-      await page.getByRole('button', { name: /^Filters/ }).click()
-      const filters = page.getByRole('dialog', { name: 'Filters' })
-      await expect(filters).toBeVisible()
+      // Pick the days, narrow to the seven trades only, then clear the filter.
+      await page.getByRole('button', { name: 'Transaction period: All time' }).click()
+      await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'Custom', exact: true }).click()
+      const days = page.getByRole('dialog', { name: 'Custom period' })
+      await expect(days).toBeVisible()
       await expectNoOverflow(page)
-      await filters.getByLabel('From').fill('2026-11-15')
-      await filters.getByRole('button', { name: /^Show 7 transactions/ }).click()
-      await expect(filters).toBeHidden()
+      await days.getByLabel('From').fill('2026-11-15')
+      await days.getByLabel('To').fill('2026-11-30')
+      await days.getByRole('button', { name: 'Apply', exact: true }).click()
+      await expect(days).toBeHidden()
       await expect(page.getByText('DEMO award release 01')).toHaveCount(0)
       await expect(tradeRows(page)).toHaveCount(7)
       await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveCount(0)

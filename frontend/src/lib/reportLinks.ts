@@ -1,6 +1,5 @@
 import type { PeriodChoice } from './period'
 import {
-  withReportScope,
   writeReportChart,
   type ReportChart,
   type ReportTab,
@@ -10,10 +9,10 @@ import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 
 export type InsightsReportTab = Extract<ReportTab, 'cash-flow' | 'spending'>
 
-// reportsHref links an Insights detail to its Reports tab in the same book.
-// The period is always explicit, including This month, so a fresh link opens
-// these dates rather than the recent view. Grouping and the selected chart
-// follow the Insights detail that was open.
+// reportsHref links an Insights card to its Reports tab in the same book. The
+// period is always explicit, including This month, so the link opens these
+// days rather than the view Reports was left with. Grouping and chart follow
+// what the card shows.
 export function reportsHref({ scope, choice, tab, groupBy = 'category', chart }: {
   scope: Scope
   choice: PeriodChoice
@@ -30,6 +29,5 @@ export function reportsHref({ scope, choice, tab, groupBy = 'category', chart }:
   params.set('tab', tab)
   params.set('group_by', groupBy)
   const withChart = chart ? writeReportChart(params, chart, tab) : params
-  const scoped = withReportScope(withChart, scope)
-  return `${scope === SCOPE_HOUSEHOLD ? '/h/reports' : '/reports'}?${scoped.toString()}`
+  return `${scope === SCOPE_HOUSEHOLD ? '/h/reports' : '/reports'}?${withChart.toString()}`
 }

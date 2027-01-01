@@ -2,19 +2,21 @@ import { create } from 'zustand'
 import { deleteHousehold, getHousehold, leaveHousehold, renameHousehold } from '../api/households'
 import { errMsg } from '../lib/errors'
 import type { HouseholdDetail } from '../types/household'
+import { useAuthStore } from './authStore'
 
 type State = {
   detail: HouseholdDetail | null
   error: string | null
 
+  // load keeps the detail on screen while it reads a newer one.
   load: () => Promise<void>
-  // refresh keeps the shown detail while it loads, for use after a change.
-  refresh: () => Promise<void>
   rename: (name: string) => Promise<void>
   leave: (id: number) => Promise<void>
   remove: (id: number) => Promise<void>
   clearError: () => void
 }
+
+const signedIn = () => useAuthStore.getState().user?.id
 
 export const useHouseholdStore = create<State>((set, get) => {
   // write runs one change and shows why it failed; the caller still sees the
@@ -34,21 +36,18 @@ export const useHouseholdStore = create<State>((set, get) => {
     error: null,
 
     load: async () => {
-      set({ error: null, detail: null })
-      await get().refresh()
-    },
-
-    refresh: async () => {
+      const user = signedIn()
       try {
-        set({ detail: await getHousehold() })
+        const detail = await getHousehold()
+        if (user === signedIn()) set({ detail, error: null })
       } catch (err) {
-        set({ error: errMsg(err) })
+        if (user === signedIn()) set({ error: errMsg(err) })
       }
     },
 
     rename: async (name) => {
       await write(renameHousehold(name))
-      await get().refresh()
+      await get().load()
     },
 
     leave: async (id) => {
@@ -63,4 +62,9 @@ export const useHouseholdStore = create<State>((set, get) => {
 
     clearError: () => set({ error: null }),
   }
+})
+
+// The next user in this tab may belong to another household, or none.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id !== before.user?.id) useHouseholdStore.setState({ detail: null, error: null })
 })

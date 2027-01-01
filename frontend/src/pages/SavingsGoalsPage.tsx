@@ -10,6 +10,7 @@ import { GoalFormModal } from '../components/goals/GoalFormModal'
 import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { StaleNote } from '../components/StaleNote'
 import { useScopedGoals } from '../hooks/useScopedGoals'
 import { useAccountsStore } from '../store/accountsStore'
 import type { SavingsGoal } from '../types/savingsGoal'
@@ -19,7 +20,8 @@ export function SavingsGoalsPage() {
     scope,
     rows,
     loaded,
-    error,
+    failed,
+    answers,
     canMutate,
     householdMissing,
     create,
@@ -28,7 +30,6 @@ export function SavingsGoalsPage() {
     contribute,
     history,
     reload,
-    clearError,
   } = useScopedGoals()
   const { accounts, hidden, fetch: fetchAccounts, fetchHidden } = useAccountsStore()
   const isHidden = (id?: number | null) => !!hidden?.some((a) => a.id === id)
@@ -59,15 +60,10 @@ export function SavingsGoalsPage() {
         )}
       </PageHeader>
 
-      {error && loaded && (
-        <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
-          <span>{error}</span>
-          <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
-        </div>
-      )}
+      <StaleNote answers={answers} retry={reload} />
 
-      {error && !loaded ? (
-        <LoadFailed what="your goals" retry={() => void reload()} />
+      {failed ? (
+        <LoadFailed what="your goals" retry={reload} />
       ) : rows.length === 0 ? (
         <div className="card empty">
           {!loaded ? 'Loading…' : (

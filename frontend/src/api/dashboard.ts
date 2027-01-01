@@ -9,7 +9,6 @@ import type {
   DashboardSummary,
   MerchantSpendItem,
   NetWorthPoint,
-  PrincipalPaidSummary,
   RecurringItem,
   SpendByCategoryItem,
 } from '../types/dashboard'
@@ -40,9 +39,6 @@ export const getAccountChanges = (scope: Scope, from: string) =>
 
 export const getSpendByCategory = (scope: Scope, span: DateSpan) =>
   unwrap(apiClient.get<ApiItem<SpendByCategoryItem[]>>('/dashboard/spend-by-category', inScope(scope, days(span))))
-
-export const getPrincipalPaid = (scope: Scope, span: DateSpan) =>
-  unwrap(apiClient.get<ApiItem<PrincipalPaidSummary>>('/dashboard/principal-paid', inScope(scope, days(span))))
 
 export const getCashFlow = (scope: Scope, span: OverTime) =>
   unwrap(apiClient.get<ApiItem<CashFlowStep[]>>('/dashboard/cash-flow', inScope(scope, overTime(span))))

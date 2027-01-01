@@ -8,7 +8,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { HouseholdCreateModal } from './HouseholdCreateModal'
 import { Menu, type MenuItem } from './Menu'
@@ -17,7 +17,8 @@ import { UpdateAvailableToast } from './UpdateAvailableToast'
 import { useAuthStore } from '../store/authStore'
 import { useReconnectStore } from '../store/reconnectStore'
 import { useScopeStore } from '../store/scopeStore'
-import { keepScroll } from '../lib/keptScroll'
+import { BACK_TO_TAB, forgetPlaces, isBackToTab, keepScroll, visitPlace } from '../lib/keptScroll'
+import { checkShared } from '../lib/readCache'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { bookForPath, isSettingsPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
 import { orderNavItems, PHONE_BAR_COUNT, type NavItem } from '../lib/navigation'
@@ -29,8 +30,8 @@ export function AppShell() {
   const user = useAuthStore((s) => s.user)
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
-  const { pathname, key } = useLocation()
-  const returning = useNavigationType() === 'POP'
+  const { pathname, key, state } = useLocation()
+  const navigated = useNavigationType()
 
   // The URL names the book this page belongs to. A household URL is usable
   // only when /me/scope lists the household book AND gives its id; everyone
@@ -44,13 +45,22 @@ export function AppShell() {
   const navOrder = useNavOrder(user?.id, effective)
   const accountViews = useAccountViews(user?.id, { refreshOnMount: 'all' })
 
-  // Another page starts at the top. The way back leads to where it was left.
-  const last = useRef<string>(null)
+  // Another page starts at the top. The way back, or a tab, leads to where the
+  // page was left.
+  const last = useRef<{ pathname: string; key: string; place: string; stayed: boolean }>(null)
   useLayoutEffect(() => {
-    if (last.current !== pathname && !returning && !window.location.hash) window.scrollTo(0, 0)
-    last.current = pathname
-    return keepScroll(key, document.scrollingElement ?? document.documentElement, window)
-  }, [pathname, key, returning])
+    const before = last.current?.pathname === pathname ? last.current : null
+    const back = isBackToTab(state)
+    const replaced = navigated === 'REPLACE' && before?.key !== key ? before?.key : undefined
+    const place = visitPlace(key, pathname, { back, replaced })
+    last.current = { pathname, key, place, stayed: replaced != null }
+    if (!before && navigated !== 'POP' && !window.location.hash) window.scrollTo(0, 0)
+  }, [pathname, key, state, navigated])
+  useLayoutEffect(() => {
+    const { place, stayed } = last.current!
+    return keepScroll(place, document.scrollingElement ?? document.documentElement, window, stayed)
+  }, [pathname, key])
+  useEffect(() => forgetPlaces, [user?.id])
   useEffect(() => { window.history.scrollRestoration = 'manual' }, [])
 
   useEffect(() => {
@@ -73,6 +83,12 @@ export function AppShell() {
     if (active !== effective) syncActive(effective)
   }, [hydrated, householdUnavailable, active, effective, syncActive])
 
+  // Every household page adds up what the members share, which one of them may
+  // have changed. This starts before the page reads anything.
+  useLayoutEffect(() => {
+    if (hydrated && effective === SCOPE_HOUSEHOLD && !householdUnavailable) checkShared()
+  }, [hydrated, effective, householdUnavailable, pathname])
+
   const [createOpen, setCreateOpen] = useState(false)
 
   const handleSignout = async () => {
@@ -85,7 +101,7 @@ export function AppShell() {
     const view = await setScope(next)
     if (!view || view.active === effective) return
     if (inSettings) syncActive(view.active)
-    else navigate(pathForBookSwitch(view.active, pathname))
+    else navigate(pathForBookSwitch(view.active, pathname), { state: BACK_TO_TAB })
   }
 
   // Wait for /me/scope before committing to a book or rendering any page so
@@ -204,10 +220,24 @@ export function AppShell() {
   const place = pathname === '/rules' ? '/transactions' : pathname
   const here = (to: string) => (place === to || place.startsWith(`${to}/`) ? 'page' : undefined)
 
+  // A tab leads back to its page as it was left. The one that is open already
+  // leads to its top.
+  const toTop = (to: string) => {
+    if (pathname !== to) return false
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return true
+  }
+  const onTab = (to: string) => (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    if (toTop(to)) e.preventDefault()
+  }
+
   const railLink = ({ to, label, icon: Icon }: NavItem) => (
     <Link
       key={to}
       to={to}
+      state={BACK_TO_TAB}
+      onClick={onTab(to)}
       aria-current={here(to)}
       title={label}
       className="group flex min-h-11 items-center gap-4 rounded-md px-3 font-medium text-rail-ink transition-colors hover:bg-rail-active/60 hover:text-white aria-[current=page]:bg-rail-active aria-[current=page]:text-white max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
@@ -221,7 +251,7 @@ export function AppShell() {
     <div className="flex min-h-dvh">
       {/* Computer: icons with names. Tablet: icons only. Phone: the bar below. */}
       <aside className="sticky top-0 hidden h-dvh w-[4.75rem] shrink-0 flex-col self-start bg-rail px-3 pb-4 pt-7 md:flex lg:w-[13.875rem] lg:px-4">
-        <Link to={items[0].to} aria-label="Offbook" className="mb-7 flex items-center gap-3 self-center text-[1.4375rem] font-semibold tracking-[-0.05em] text-white lg:mb-9 lg:self-start lg:px-3">
+        <Link to={items[0].to} state={BACK_TO_TAB} onClick={onTab(items[0].to)} aria-label="Offbook" className="mb-7 flex items-center gap-3 self-center text-[1.4375rem] font-semibold tracking-[-0.05em] text-white lg:mb-9 lg:self-start lg:px-3">
           <OffbookMark size={34} bare />
           <span className="max-lg:hidden">Offbook</span>
         </Link>
@@ -299,7 +329,7 @@ export function AppShell() {
         className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface/95 px-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-lg md:hidden"
       >
         {docked.map(({ to, label, icon: Icon }) => (
-          <Link key={to} to={to} aria-current={here(to)} className={`${DOCK} font-medium text-sub aria-[current=page]:font-semibold aria-[current=page]:text-accent`}>
+          <Link key={to} to={to} state={BACK_TO_TAB} onClick={onTab(to)} aria-current={here(to)} className={`${DOCK} font-medium text-sub aria-[current=page]:font-semibold aria-[current=page]:text-accent`}>
             <Icon size={21} aria-hidden="true" />
             {label}
           </Link>
@@ -313,7 +343,7 @@ export function AppShell() {
             items={more.map(({ to, label, icon: Icon }) => ({
               key: to,
               label: <><Icon size={18} aria-hidden="true" />{label}</>,
-              onSelect: () => navigate(to),
+              onSelect: () => { if (!toTop(to)) navigate(to, { state: BACK_TO_TAB }) },
             }))}
           />
         )}

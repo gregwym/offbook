@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { Link, Outlet, RouterProvider, createMemoryRouter, useNavigate } from 'react-router-dom'
+import { Link, Outlet, RouterProvider, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { bookForPath } from '../lib/bookRoutes'
+import { keepView } from '../lib/keptViews'
+import { emptyReadCache } from '../lib/readCache'
 import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
 import { backendReportsFor, createBackendReport } from '../test/accountBackend'
@@ -54,6 +57,24 @@ function reportServer(respond?: (query: URLSearchParams) => ReportSummary | unde
     }),
   )
   return queries
+}
+
+// renderBooks opens Reports in Personal and returns the way to either book, as
+// the book switch leads there.
+function renderBooks(search: string) {
+  // The page opens only once its address and the book agree, as in AppShell.
+  function Page() {
+    const active = useScopeStore((s) => s.active)
+    return bookForPath(useLocation().pathname) === active ? <ReportsPage key={active} /> : null
+  }
+  const router = createMemoryRouter([{ path: '*', element: <Page /> }], { initialEntries: [`/reports${search}`] })
+  const view = render(<RouterProvider router={router} />)
+  const switchTo = (book: 'personal' | 'household') => act(async () => {
+    if (book === 'household') setHouseholdScope(1)
+    else useScopeStore.setState({ active: 'personal', preferred: 'personal' })
+    await router.navigate(book === 'household' ? '/h/reports' : '/reports')
+  })
+  return { ...view, switchTo }
 }
 
 async function choosePeriod(label: string) {
@@ -379,14 +400,14 @@ describe('ReportsPage book switch', () => {
         groups: [{ key: 'merchant:Personal Unique', name: 'Personal Unique', income: '0', spending: '1500', income_complete: true, spending_complete: true, count: 2 }],
       })
     })
-    renderPage(<ReportsPage />, '/?period=1y&tab=spending&group_by=merchant&interval=day&category_id=1&merchant=Nori+House&account_id=1&tag=trip')
+    const { switchTo } = renderBooks('?period=1y&tab=spending&group_by=merchant&interval=day&category_id=1&merchant=Nori+House&account_id=1&tag=trip')
     const personalReport = await screen.findByRole('region', { name: 'Spending report' })
     expect(within(personalReport).getByRole('button', { name: 'Personal Unique $1,500.00 in spending' })).toBeVisible()
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(queries.summary[0].get('account_id')).toBe('1')
     expect(queries.summary[0].get('merchant')).toBe('Nori House')
 
-    act(() => setHouseholdScope(1))
+    await switchTo('household')
 
     // The old book's conditions and figures disappear immediately.
     expect(screen.queryByText('Personal Unique')).toBeNull()
@@ -430,7 +451,7 @@ describe('ReportsPage book switch', () => {
       from: query.get('from')!, to: query.get('to')!, every: 'day', group_by: 'category',
       count: undefined, missing: undefined, history_from: '2026-12-01', flows_from: '2026-12-01',
     }))
-    renderPage(<ReportsPage />, '/?book=household&tab=spending&category_id=1')
+    renderPage(<ReportsPage />, '/?tab=spending&category_id=1')
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     const query = queries.summary[0]
     expect(query.get('scope')).toBe('household')
@@ -602,6 +623,7 @@ describe('ReportsPage empty and partial states', () => {
     expect(summaryCalls).toBe(2)
     expect(screen.queryByRole('alert')).toBeNull()
     first.unmount()
+    emptyReadCache()
 
     let optionCalls = 0
     reportServer()
@@ -1431,7 +1453,7 @@ describe('ReportsPage Spending and Income charts', () => {
         reportGroup('category:2', 'Groceries', '0', '465', '#6c9cf3'),
       ],
     }))
-    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    renderPage(<ReportsPage />, '/?tab=spending')
     const spendingReport = await screen.findByRole('region', { name: 'Spending report' })
     expect(within(spendingReport).getByText('Spending · Shared accounts only')).toBeVisible()
     expect(spendingReport).toHaveTextContent('$4,665.00')
@@ -1981,7 +2003,7 @@ describe('ReportsPage transactions and corrections', () => {
     await saveNewTag(drawer)
     await waitFor(() => expect(h.patchCalls).toHaveLength(1))
     expect(h.patchCalls[0].body).toEqual({ tags: ['newtag'] })
-    expect(await screen.findByText('Couldn’t load report filters.')).toBeVisible()
+    expect(await screen.findByText(/Couldn’t update this page/)).toBeVisible()
     expect(screen.getByText('Account · Checking')).toBeVisible()
     expect(h.queries.summary.at(-1)?.get('account_id')).toBe('1')
     expect(h.queries.summary.at(-1)?.get('tag')).toBeNull()
@@ -1998,7 +2020,7 @@ describe('ReportsPage transactions and corrections', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(optionCalls).toBe(3))
-    await waitFor(() => expect(screen.queryByText('Couldn’t load report filters.')).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/Couldn’t update this page/)).toBeNull())
     expect(screen.getByText('Tag · newtag')).toBeVisible()
     expect(screen.getByText('Account · Checking')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
@@ -2452,14 +2474,14 @@ describe('ReportsPage transactions and corrections', () => {
       detailQueries.push(query)
       return HttpResponse.json(detail(query, { total: 1, amount_total: '960', data: [row(101, 'Fresh Farm', '2026-12-21', '400')] }))
     }))
-    renderPage(<ReportsPage />, '/?tab=spending')
+    const { switchTo } = renderBooks('?tab=spending')
     const report = await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
     fireEvent.click(within(within(report).getByLabelText('Selection details')).getByRole('button', { name: 'Transactions' }))
     const dialog = await screen.findByRole('dialog', { name: 'Groceries' })
     expect(await within(dialog).findByRole('button', { name: /Fresh Farm.*\$400\.00/ })).toBeVisible()
 
-    act(() => setHouseholdScope(1))
+    await switchTo('household')
     expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Fresh Farm/ })).toBeNull()
     expect(await screen.findByRole('region', { name: 'Income by category' })).toBeInTheDocument()
@@ -2843,14 +2865,11 @@ describe('ReportsPage saved views and restore', () => {
     act(() => {
       useAuthStore.setState({ user: { id: 1, is_admin: true } })
     })
+    // How the page was left went with the sign-out; the saved views did not.
     const userOneAgain = reportServer()
     renderPage(<ReportsPage />, '/')
-    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
-    await waitFor(() => expect(userOneAgain.summary.at(-1)?.get('category_id')).toBe('1'))
-    expect(userOneAgain.summary.at(-1)?.get('tag')).toBe('trip')
-    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText('Category · Groceries')).toBeVisible()
-    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()
+    expect(userOneAgain.summary.at(-1)?.get('category_id')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
     expect(within(dialog).getByRole('button', { name: /User one view/ })).toBeVisible()
@@ -2868,7 +2887,7 @@ describe('ReportsPage saved views and restore', () => {
       }
       return undefined
     })
-    const view = renderPage(<ReportsPage />, '/?tab=spending&account_id=1&category_id=1&merchant=Nori+House&tag=trip')
+    const view = renderBooks('?tab=spending&account_id=1&category_id=1&merchant=Nori+House&tag=trip')
     await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     let dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
@@ -2877,7 +2896,7 @@ describe('ReportsPage saved views and restore', () => {
     await within(dialog).findByRole('button', { name: /Personal mix/ })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
 
-    act(() => setHouseholdScope(1))
+    await view.switchTo('household')
     expect(await screen.findByRole('region', { name: 'Spending by category' })).toBeInTheDocument()
     expect(screen.queryByText('Merchant · Nori House')).toBeNull()
     expect(screen.queryByText('Tag · trip')).toBeNull()
@@ -2906,9 +2925,7 @@ describe('ReportsPage saved views and restore', () => {
     for (const name of ['account_id', 'merchant', 'tag']) expect(queries.summary.at(-1)?.get(name)).toBeNull()
 
     // Back in Personal, its own view and list return without Household's name.
-    act(() => {
-      useScopeStore.setState({ active: 'personal', preferred: 'personal' })
-    })
+    await view.switchTo('personal')
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     expect(queries.summary.at(-1)?.get('scope')).toBeNull()
     expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
@@ -2940,11 +2957,10 @@ describe('ReportsPage saved views and restore', () => {
     revoked = true
     const beforeRecent = queries.summary.length
     const second = renderPage(<ReportsPage />, '/')
-    expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()
-    await waitFor(() => expect(queries.summary.length).toBe(beforeRecent + 1))
-    const recentQuery = queries.summary.at(-1)!
-    expect(recentQuery.get('merchant')).toBeNull()
-    expect(recentQuery.get('category_id')).toBeNull()
+    await waitFor(() => expect(queries.summary.length).toBeGreaterThan(beforeRecent))
+    await waitFor(() => expect(queries.summary.at(-1)!.get('merchant')).toBeNull())
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(queries.summary.at(-1)!.get('category_id')).toBe('1')
     expect(screen.queryByText(/Nori House/)).toBeNull()
     expect(screen.queryByText('Merchant · Nori House')).toBeNull()
     expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
@@ -3024,7 +3040,7 @@ describe('ReportsPage saved views and restore', () => {
       return item(fx.reportOptions)
     }))
     setHouseholdScope(1)
-    renderPage(<ReportsPage />, '/reports?book=household&tab=spending&category_id=1')
+    renderPage(<ReportsPage />, '/reports?tab=spending&category_id=1')
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     expect(householdOptionCalls).toBe(1)
 
@@ -3075,30 +3091,29 @@ describe('ReportsPage saved views and restore', () => {
     expect(await within(list).findByRole('button', { name: /Groceries/ })).toBeVisible()
   })
 
-  it('lets the page retry when a failed saved reports refresh supersedes the first options request', async () => {
+  it('shares the first options request with saved reports and lets either one try a failed one again', async () => {
     const queries = reportServer()
     let release!: () => void
     const pending = new Promise<void>((resolve) => { release = resolve })
     let calls = 0
     server.use(http.get('*/reports/options', async () => {
-      const call = ++calls
-      if (call === 1) await pending
-      if (call === 2) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
-      return item(fx.reportOptions)
+      if (++calls > 1) return item(fx.reportOptions)
+      await pending
+      return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
     }))
     renderPage(<ReportsPage />, '/?tab=spending&category_id=1')
     await waitFor(() => expect(calls).toBe(1))
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     const dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
+    release()
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Couldn’t load report filters.')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
-    release()
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load report filters.')
     expect(screen.queryByText('Loading…')).toBeNull()
     expect(queries.summary).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeVisible()
-    expect(calls).toBe(3)
+    expect(calls).toBe(2)
     expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
   })
 
@@ -3167,7 +3182,7 @@ describe('ReportsPage saved views and restore', () => {
       await optionsGate
       return item(fx.reportOptions)
     }))
-    window.localStorage.setItem('offbook.reports.recent.1.personal', 'tab=spending&period=1y&category_id=1')
+    keepView(1, 'personal', 'reports', new URLSearchParams('tab=spending&period=1y&category_id=1'))
     const router = createMemoryRouter([
       {
         element: <ReportsLayout />,
@@ -3203,7 +3218,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(router.state.location.search).toContain('period=3m')
   })
 
-  it('returns to a default view from history instead of restoring a newer recent view', async () => {
+  it('returns to an earlier view from history, at the time picked since', async () => {
     const queries = reportServer()
     const router = createMemoryRouter([
       {
@@ -3227,18 +3242,19 @@ describe('ReportsPage saved views and restore', () => {
     expect(await screen.findByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
 
     // Back to Other, then Back to the first Reports entry, which was the
-    // default view and must stay This month rather than picking up 1Y.
+    // default view. It keeps the view; the time is the one picked since, which
+    // Insights and Reports share.
     act(() => { router.navigate(-1) })
     expect(await screen.findByRole('heading', { name: 'Other page' })).toBeVisible()
     const beforeBack = queries.summary.length
     act(() => { router.navigate(-1) })
     expect(await screen.findByRole('region', { name: 'Cash flow report' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
     expect(screen.getByRole('tab', { name: 'Cash Flow' })).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(queries.summary.length).toBe(beforeBack + 1))
-    expect(queries.summary.at(-1)?.get('from')).toBe('2026-12-01')
+    expect(queries.summary.at(-1)?.get('from')).toBe('2026-01-01')
     expect(queries.summary.at(-1)?.get('to')).toBe('2026-12-28')
-    expect(router.state.location.search).toBe('')
+    expect(router.state.location.search).toBe('?period=1y')
   })
 })
 
@@ -3277,7 +3293,7 @@ describe('ReportsPage household transaction drawer', () => {
         ],
       }))
     }))
-    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    renderPage(<ReportsPage />, '/?tab=spending')
     const report = await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
     fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
@@ -3325,7 +3341,7 @@ describe('ReportsPage household transaction drawer', () => {
         ],
       }))),
     )
-    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    renderPage(<ReportsPage />, '/?tab=spending')
     const report = await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
     fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
@@ -3342,7 +3358,7 @@ describe('ReportsPage household transaction drawer', () => {
       const query = new URL(request.url).searchParams
       return HttpResponse.json(detail(query, { total: 0, amount_total: '3705', reports_only_amount: '3705', data: [] }))
     }))
-    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    renderPage(<ReportsPage />, '/?tab=spending')
     const report = await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(within(report).getByRole('button', { name: 'Dining $3,705.00 in spending' }))
     fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
@@ -3363,7 +3379,7 @@ describe('ReportsPage household transaction drawer', () => {
         total: 1, amount_total: '960', data: [row(201, 'Green Market', '2026-12-21', '960')],
       }))
     }))
-    renderPage(<ReportsPage />, '/?book=household&tab=spending')
+    renderPage(<ReportsPage />, '/?tab=spending')
     const report = await screen.findByRole('region', { name: 'Spending report' })
     fireEvent.click(within(report).getByRole('button', { name: 'Groceries $960.00 in spending' }))
     fireEvent.click(within(report).getByRole('button', { name: 'Transactions' }))
