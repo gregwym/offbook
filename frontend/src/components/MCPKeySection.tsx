@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import {
-  createMCPKey, listMCPKeys, mcpEndpoint, MCP_CATEGORIES, orderedScopes, revokeMCPKey, scopeKey, scopeSummary,
+  createMCPKey, DEBUG_SCOPE, listMCPKeys, mcpEndpoint, MCP_CATEGORIES, orderedScopes, revokeMCPKey, scopeKey, scopeSummary,
   updateMCPKey, type MCPBook, type MCPKey, type MCPKeyAccess,
 } from '../api/mcpKey'
+import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
 import { SettingsCard } from './settings/SettingsCard'
 
@@ -30,16 +31,20 @@ function Times({ created_at, last_used_at }: MCPKey) {
   return <p className="text-xs text-sub">{created_at ? `Created ${at(created_at)}` : 'Created: unknown'} · {used}</p>
 }
 
-type Draft = { full: boolean; scopes: Set<string> }
+type Level = 'limited' | 'full' | 'debug'
+type Draft = { level: Level; scopes: Set<string> }
 
-const defaultDraft = (): Draft => ({ full: false, scopes: new Set([scopeKey('personal', 'totals')]) })
+const defaultDraft = (): Draft => ({ level: 'limited', scopes: new Set([scopeKey('personal', 'totals')]) })
 const draftFromKey = (key: MCPKey): Draft => {
   const scopes = key.scopes ?? []
-  return scopes.length === 0 ? { full: true, scopes: new Set() } : { full: false, scopes: new Set(scopes) }
+  if (scopes.length === 0) return { level: 'full', scopes: new Set() }
+  return scopes.includes(DEBUG_SCOPE) ? { level: 'debug', scopes: new Set() } : { level: 'limited', scopes: new Set(scopes) }
 }
-const accessFromDraft = (draft: Draft): MCPKeyAccess =>
-  draft.full ? { full_access: true } : { full_access: false, scopes: orderedScopes(draft.scopes) }
-const draftValid = (draft: Draft) => draft.full || draft.scopes.size > 0
+const accessFromDraft = (draft: Draft): MCPKeyAccess => {
+  if (draft.level === 'full') return { full_access: true }
+  return { full_access: false, scopes: draft.level === 'debug' ? [DEBUG_SCOPE] : orderedScopes(draft.scopes) }
+}
+const draftValid = (draft: Draft) => draft.level !== 'limited' || draft.scopes.size > 0
 
 function ScopeTable({ inHousehold, scopes, onToggle, idPrefix }: {
   inHousehold: boolean
@@ -104,10 +109,17 @@ function AccessFields({ draft, setDraft, inHousehold, namePrefix }: {
   inHousehold: boolean
   namePrefix: string
 }) {
-  const chooseLimited = () => setDraft((d) => d.full
-    ? { full: false, scopes: d.scopes.size > 0 ? d.scopes : new Set([scopeKey('personal', 'totals')]) }
-    : d)
-  const chooseFull = () => setDraft((d) => ({ ...d, full: true }))
+  const isAdmin = useAuthStore((s) => s.user?.is_admin === true)
+  const levels: Array<{ key: Level; label: string; about: string }> = [
+    { key: 'limited', label: 'Limited', about: 'Read-only, limited to the books and data types you check below.' },
+    { key: 'full', label: 'Full access', about: 'Can read and change all your records, undo changes and refresh data.' },
+    ...(isAdmin || draft.level === 'debug'
+      ? [{ key: 'debug' as const, label: 'Debug', about: 'Can read and change everything on this Offbook, including other people’s accounts and data they have not shared. Direct database changes cannot be undone.' }]
+      : []),
+  ]
+  const choose = (level: Level) => setDraft((d) => ({
+    level, scopes: level === 'limited' && d.scopes.size === 0 ? new Set([scopeKey('personal', 'totals')]) : d.scopes,
+  }))
   const toggle = (key: string, checked: boolean) => setDraft((d) => {
     const scopes = new Set(d.scopes)
     if (checked) scopes.add(key)
@@ -119,20 +131,17 @@ function AccessFields({ draft, setDraft, inHousehold, namePrefix }: {
       <fieldset>
         <legend className="text-[0.8125rem] font-medium text-ink">Access</legend>
         <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1.5 text-[0.8125rem]">
-          <label className="flex items-center gap-2">
-            <input type="radio" name={namePrefix} checked={!draft.full} onChange={chooseLimited} /> Limited
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" name={namePrefix} checked={draft.full} onChange={chooseFull} /> Full access
-          </label>
+          {levels.map((level) => (
+            <label key={level.key} className="flex items-center gap-2">
+              <input type="radio" name={namePrefix} checked={draft.level === level.key} onChange={() => choose(level.key)} /> {level.label}
+            </label>
+          ))}
         </div>
         <p className="mt-1 text-xs text-sub">
-          {draft.full
-            ? 'Can read and change all your records, undo changes and refresh data.'
-            : 'Read-only, limited to the books and data types you check below.'}
+          {levels.find((level) => level.key === draft.level)?.about}
         </p>
       </fieldset>
-      {!draft.full && (
+      {draft.level === 'limited' && (
         <div className="overflow-hidden rounded-lg border border-line">
           <ScopeTable inHousehold={inHousehold} scopes={draft.scopes} onToggle={toggle} idPrefix={namePrefix} />
         </div>

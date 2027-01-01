@@ -3,7 +3,7 @@ import { apiClient, unwrap, type ApiItem, type ApiList } from './client'
 export type MCPKey = {
   id: number
   name: string
-  // Empty or null means full access.
+  // Empty or null means full access; [DEBUG_SCOPE] reaches every user's data.
   scopes: string[] | null
   // Empty for a key from before keys had names: it was never recorded.
   created_at: string | null
@@ -11,6 +11,8 @@ export type MCPKey = {
 }
 
 export type MCPBook = 'personal' | 'household'
+
+export const DEBUG_SCOPE = 'debug'
 
 export type MCPCategory = {
   key: string
@@ -46,6 +48,7 @@ export function orderedScopes(scopes: Iterable<string>): string[] {
 
 export function scopeSummary(scopes: string[] | null | undefined): string {
   if (!scopes || scopes.length === 0) return 'Full access'
+  if (scopes.includes(DEBUG_SCOPE)) return 'Debug'
   const parts: string[] = []
   for (const [book, label] of [['personal', 'Mine'], ['household', 'Household']] as const) {
     const names = MCP_CATEGORIES.filter((c) => scopes.includes(scopeKey(book, c.key))).map((c) => c.label)

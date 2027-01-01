@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, it } from 'vitest'
+import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
 import { server } from '../test/server'
 import { renderPage, resetStores } from '../test/testUtils'
@@ -228,4 +229,27 @@ it('checks again after a create that could not be confirmed', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the change')
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
   expect(await screen.findByText('No keys yet.')).toBeInTheDocument()
+})
+
+it('lets only an administrator turn a key into a Debug key', async () => {
+  resetStores()
+  const api = serveKeys([{ id: 1, name: 'Kazari', scopes: null, created_at: null, last_used_at: null }])
+  const admin = renderPage(<MCPKeySection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Kazari' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Debug' }))
+  expect(screen.getByText(/including other people’s accounts/)).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox', { name: 'Totals Mine' })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByRole('button', { name: 'Edit Kazari' })
+  expect(row(0).getByText('Debug')).toBeInTheDocument()
+  expect(api.updated).toEqual([{ id: 1, full_access: false, scopes: ['debug'] }])
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Kazari' }))
+  expect(screen.getByRole('radio', { name: 'Debug' })).toBeChecked()
+  admin.unmount()
+
+  serveKeys([])
+  useAuthStore.setState({ user: { id: 2, is_admin: false } })
+  renderPage(<MCPKeySection />)
+  await screen.findByText('No keys yet.')
+  expect(screen.queryByRole('radio', { name: 'Debug' })).not.toBeInTheDocument()
 })
