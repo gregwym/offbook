@@ -473,10 +473,14 @@ func parseTableWithChoices(t *statementTable, requested ColumnMapping, autoDetec
 				units = ""
 			}
 			directed := true
-			if symbol != "" && (worth || !csvRowHasCash(rec, idx)) {
+			money := isMoney(symbol, row.Currency, units, cash)
+			if kind := NormalizeActivityChoice(activity); money && number(cash).IsNegative() && kind != "buy" && kind != "sell" {
+				units = cash // only the money can have a sign
+			}
+			if symbol != "" && (worth || money || !csvRowHasCash(rec, idx)) {
 				units, directed = signs.moved(activity, row.Stated, units)
 			}
-			if money := isMoney(symbol, row.Currency, units, cash); money && directed {
+			if money && directed {
 				// The asset of the line is money, so its units are the money.
 				row.Amount, symbol, units, cash = number(units), "", "", units
 			}

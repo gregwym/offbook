@@ -40,6 +40,17 @@ func TestParseCSV_ExchangeHistory(t *testing.T) {
 		test("more decimals than the ledger keeps", line("Staking", "AAC", "0.09198666337542703125", "10.00", "$0.92"), "reward", "reward AAC 0.091986663375427031 USD"),
 		test("money that is not the value of the units", line("Receive", "AAC", "0.5", "10.00", "$90.00"), "deposit", "refused: Check signed trade units and cash"),
 	})
+	// Money as the asset goes the way that the line says, with a price or without.
+	runCSVCases(t, []csvCase{
+		{name: "the money has the sign", csv: "Date,Activity,Asset,Quantity,Currency,Amount,Description\n2026-03-01,Withdrawal,USD,100,USD,-100.00,\n2026-03-02,Deposit,USD,80,USD,80.00,\n",
+			want: []string{"2 2026-03-01 withdrawal -100 USD", "3 2026-03-02 deposit 80 USD"}},
+		{name: "the units have the sign", csv: "Date,Activity,Asset,Quantity,Currency,Amount,Description\n2026-03-01,Withdrawal,USD,-100,USD,100.00,\n",
+			want: []string{"2 2026-03-01 withdrawal -100 USD"}},
+		{name: "only the word says it", csv: "Date,Activity,Asset,Quantity,Currency,Amount,Description\n2026-03-01,Withdrawal,USD,100,USD,100.00,\n2026-03-02,Deposit,USD,80,USD,80.00,\n",
+			want: []string{"2 2026-03-01 withdrawal -100 USD", "3 2026-03-02 deposit 80 USD"}},
+		{name: "the units and the money have the sign, with a price", csv: exchangeHead + "a1,2026-03-01,Withdrawal,USD,-100,USD,$1.00,-$100.00,-$100.00,$0.00,\n",
+			want: []string{"2 2026-03-01 withdrawal -100 USD"}},
+	})
 	// Money against the units is a purchase, whatever somebody calls it.
 	runCSVCases(t, []csvCase{
 		{name: "signed money is no value", csv: exchangeHead + sale + "a2,2026-03-02,Buy,AAC,4,USD,$10.00,-$40.00,-$40.00,$0.00,\na3,2026-03-03,Payout,AAC,1,USD,$10.00,-$10.00,-$10.00,$0.00,\n",
