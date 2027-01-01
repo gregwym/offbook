@@ -19,7 +19,7 @@ Classification had grown two engines: a queue for new transactions and a job for
 
 **The owner's choice comes before the bank's transfer.** Banks file payments to people, redeemed points and cash as transfers. While that came first, choosing a category for such a merchant taught nothing, and the next payment left spending again.
 
-**The same merchant** is the same name without references and numbers, in one direction, currency and bank category. What a payment app reports as the merchant is the app, so for a transfer the rest of the name counts too. A choice in the same account comes first. An account that is new to the merchant uses what the owner chose elsewhere, if they always chose the same. Two different choices settle nothing.
+**The same merchant** is the same name without references and numbers, except the end of an account number, in one direction, currency and bank category. What a payment app reports as the merchant is the app, so for a transfer the rest of the name counts too. A choice in the same account comes first. An account that is new to the merchant uses what the owner chose elsewhere, if they always chose the same. Two different choices settle nothing.
 
 **A choice reaches the whole merchant.** `service.FollowChoices` files the merchant's other transactions in the database transaction and receipt of the choice itself, so one undo takes back both. Transactions, a bulk edit, Organize and an assistant all end there. It leaves what the owner or a rule filed, and what the owner took back from an automatic run.
 

@@ -293,7 +293,9 @@ func TestAChoiceReachesTheWholeMerchant(t *testing.T) {
 			ruled, none, back := zelle("-36", filed(w.category("travel"), "rule")), zelle("-37", filed(0, "manual")), zelle("37")
 			someone := w.synced("ZELLE TO SAM", "-38", "TRANSFER_OUT", "TRANSFER_OUT_ACCOUNT_TRANSFER")
 			w.ok(w.db.Model(none).UpdateColumn("category_id", nil).Error)
+			lent := zelle("-39", inAccount(w.newAccount("loan")), filed(w.category("transfer"), service.MethodBank))
 			receipt := choose(w, chosen)
+			w.is("a loan's own", lent, "transfer", service.MethodBank)
 			w.is("chosen", chosen, "food-and-dining", "manual")
 			for what, txn := range map[string]*model.Transaction{"old": old, "guessed": guessed, "predicted": predicted, "another account": other} {
 				w.is(what, txn, "food-and-dining", service.MethodHistory)

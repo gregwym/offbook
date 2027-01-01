@@ -176,9 +176,10 @@ func (r ClassificationRepository) RowsToFile(ctx context.Context, uid int64) ([]
 // category or have only the bank's. A loan files its own payments (ADR 0061).
 func filable(db *gorm.DB) *gorm.DB {
 	return notTakenBack(wholeFlows(db.Model(&model.Transaction{}))).Where(Shown("transactions.account_id")).
-		Where(unsettledCategory+` OR transactions.categorization_method = ?
-			AND transactions.account_id NOT IN (SELECT id FROM accounts WHERE account_type = 'loan')`, model.CategorizationBank)
+		Where(unsettledCategory+" OR transactions.categorization_method = ? AND "+outsideLoans, model.CategorizationBank)
 }
+
+const outsideLoans = "transactions.account_id NOT IN (SELECT id FROM accounts WHERE account_type = 'loan')"
 
 // notTakenBack leaves out what stays with the owner: an entry they deleted that
 // the bank sent again, and one they took back from an automatic run.
@@ -191,12 +192,12 @@ func notTakenBack(q *gorm.DB) *gorm.DB {
 
 // RowsToFollow lists the transactions outside hidden accounts that take over
 // what the owner chooses for the same merchant: everything that neither the
-// owner nor a rule filed, in the given assets.
+// owner, a rule nor a loan filed, in the given assets.
 func RowsToFollow(ctx context.Context, db *gorm.DB, uid int64, assets []int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	err := notTakenBack(wholeFlows(db.WithContext(ctx).Model(&model.Transaction{}))).
 		Where(ShownAccounts(uid).where("transactions.user_id", "transactions.account_id")).
-		Where("transactions.asset_id IN ? AND ("+unsettledCategory+" OR transactions.categorization_method NOT IN ('manual', 'rule'))", assets).
+		Where("transactions.asset_id IN ? AND ("+unsettledCategory+" OR transactions.categorization_method NOT IN ('manual', 'rule') AND "+outsideLoans+")", assets).
 		Order("transactions.id").Find(&rows).Error
 	return rows, err
 }
