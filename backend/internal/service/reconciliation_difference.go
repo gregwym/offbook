@@ -173,7 +173,7 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 		if err != nil {
 			return err
 		}
-		if (likely == nil) != (in.Split == nil) || likely != nil && !(likely.After.Equal(in.Split.After) && likely.Before.Equal(in.Split.Before)) {
+		if (likely == nil) != (in.Split == nil) || likely != nil && (!likely.After.Equal(in.Split.After) || !likely.Before.Equal(in.Split.Before)) {
 			return ErrDifferenceChanged
 		}
 		if likely != nil {
