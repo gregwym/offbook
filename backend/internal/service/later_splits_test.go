@@ -445,3 +445,29 @@ func TestConfirmDifference_LooksLikeASplit(t *testing.T) {
 		})
 	}
 }
+
+// An older purchase that arrives late comes out of the opening. What the split
+// added stays.
+func TestSettleSplits_OlderTradeArrivesLater(t *testing.T) {
+	h := newHeld(t, "PSPLITLATE", "21")
+	h.split(on(4, 21), "8", "1")
+	h.report(h.stock, on(4, 28), "168")
+	h.synced()
+	if err := h.g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", h.account, model.KindOpeningBalance).Update("amount", 16).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.entry(h.account, h.stock, on(4, 5), "5", model.KindTradeLeg)
+	h.refresh(h.user, h.account)
+	h.synced()
+	h.wantSplits("purchase arrived", "04-21 147")
+	h.wantUnits("purchase arrived", "168")
+	want(t, "difference", h.checkpoint().Difference, "0")
+
+	// A total that no longer fits shows, and the entry stays as it is.
+	h.entry(h.account, h.stock, on(4, 6), "2", model.KindTradeLeg)
+	h.refresh(h.user, h.account)
+	h.synced()
+	h.priced()
+	h.wantSplits("does not fit", "04-21 147")
+	want(t, "difference", h.checkpoint().Difference, "-2")
+}
