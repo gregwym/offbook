@@ -15,6 +15,8 @@ export type PeriodView = {
   // Other days are on their way.
   loading: boolean
   retry: () => void
+  // Reads the whole page again in place, after an edit.
+  reload: () => void
 }
 
 // comparable is the report for the days before, if the book already had

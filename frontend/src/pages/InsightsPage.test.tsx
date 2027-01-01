@@ -2131,6 +2131,55 @@ describe('InsightsPage household sharing levels', () => {
     expect(queries[0].get('scope')).toBe('household')
     expect(queries[0].get('group_key')).toBe('merchant:Quiet Gym')
   })
+
+  it.each([
+    ['Recurring charges', 'Quiet Gym'],
+    ['Spending', 'Groceries'],
+  ])('brings the recurring charges up to date after an edit behind %s, without closing anything', async (heading, name) => {
+    setHouseholdScope(1)
+    let moved = false
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const own = { ...fx.transactions[0], id: 601, account_id: fx.accounts[0].id, merchant_name: 'Quiet Gym', description: 'Quiet Gym', description_clean: 'Quiet Gym', amount: '-25', category_id: 1 }
+    server.use(
+      http.get('*/dashboard/recurring', async () => {
+        if (moved) await gate
+        return HttpResponse.json({ data: moved ? [] : [{
+          merchant: 'Quiet Gym', cadence: 'monthly', last_amount: '25', monthly_equivalent: '25', reported_monthly: '25', currency: 'USD',
+          last_date: '2026-10-05', next_expected_date: '2026-11-05', status: 'active',
+        }] })
+      }),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        return HttpResponse.json({
+          from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: query.get('group_by'), currency: 'USD',
+          data: [{ transaction_id: 601, date: '2026-10-05', merchant: 'Quiet Gym', account_id: own.account_id, account_name: 'Checking', amount: '25', categories: ['Groceries'], refund: false, split: false }],
+          total: 1, limit: 25, offset: 0, amount_total: '25', reports_only_amount: '0',
+        })
+      }),
+      http.get('*/transactions', () => HttpResponse.json({ data: [own], total: 1 })),
+      http.patch('*/transactions/601', () => {
+        moved = true
+        return json({ ...own, category_id: 2 })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const recurring = await card('Recurring charges')
+    fireEvent.click(await within(await card(heading)).findByRole('button', { name: `${name} transactions` }))
+    const list = await screen.findByRole('dialog', { name })
+    fireEvent.click(await within(list).findByRole('button', { name: /Quiet Gym/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Transaction Quiet Gym' })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Category for Quiet Gym' }))
+    fireEvent.click(within(drawer).getAllByRole('option').find((option) => option.getAttribute('aria-selected') !== 'true')!)
+    await waitFor(() => expect(moved).toBe(true))
+    expect(list).toBeInTheDocument()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(list).getByRole('button', { name: 'Back to report' }))
+    expect(recurring).toHaveTextContent('Quiet Gym')
+    release()
+    await waitFor(() => expect(recurring).toHaveTextContent('No recurring charges detected yet.'))
+    expect(recurring).toBeInTheDocument()
+  })
 })
 
 // #1287: the slow summary and net-worth chart each wait in their own card

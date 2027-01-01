@@ -85,6 +85,7 @@ export function useScopedInsights(): Result & { reload: () => void; version: num
   const { scope, ready, householdMissing } = useBook()
   const [result, setResult] = useState<Result>({ state: 'loading' })
   const summaryRef = useRef<{ scope: Scope; data: Awaited<ReturnType<typeof getDashboardSummary>> } | null>(null)
+  const recurringRef = useRef<{ scope: Scope; items: RecurringItem[] } | null>(null)
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((n) => n + 1), [])
 
@@ -92,12 +93,13 @@ export function useScopedInsights(): Result & { reload: () => void; version: num
     if (!ready) return
     let cancelled = false
     let base: BaseData | null = null
-    // A reload after a refresh keeps the last summary on screen until its
-    // replacement arrives, so net-worth-driven controls do not unmount.
+    // A reload keeps the last summary and recurring charges on screen until
+    // their replacements arrive, so nothing that is open unmounts.
     let summary: Awaited<ReturnType<typeof getDashboardSummary>> | null =
       summaryRef.current?.scope === scope ? summaryRef.current.data : null
     let failed: unknown = null
-    let recurring: { items: RecurringItem[] | null; failed: boolean } = { items: null, failed: false }
+    let recurring: { items: RecurringItem[] | null; failed: boolean } =
+      { items: recurringRef.current?.scope === scope ? recurringRef.current.items : null, failed: false }
     const publish = () => {
       if (cancelled || !base) return
       if (failed != null) {
@@ -109,7 +111,7 @@ export function useScopedInsights(): Result & { reload: () => void; version: num
     // Every read starts now; the page shows each block as soon as it arrives,
     // so a slow summary or chart never holds the other cards.
     getRecurring(scope).then(
-      (items) => { if (!cancelled) { recurring = { items, failed: false }; publish() } },
+      (items) => { if (!cancelled) { recurringRef.current = { scope, items }; recurring = { items, failed: false }; publish() } },
       () => { if (!cancelled) { recurring = { items: [], failed: true }; publish() } },
     )
     getDashboardSummary(scope, 'current_month').then(

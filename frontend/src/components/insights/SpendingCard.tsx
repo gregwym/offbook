@@ -109,7 +109,7 @@ export function SpendingDetail({ onClose, picker, choice, viewKey, ...props }: P
         )}
         <Body {...props} viewKey={viewKey} />
       </div>
-      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.retry} />}
+      {drill && <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.reload} />}
     </DetailSheet>
   )
 }
@@ -148,7 +148,7 @@ function Body({ data, view, tab, viewKey, onMore }: Props & { viewKey: string; o
         <Categories data={data} view={view} viewKey={viewKey} onOpenCategory={openCategory} />
       )}
       {drill && (
-        <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.retry} />
+        <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.reload} />
       )}
     </>
   )
