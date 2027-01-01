@@ -18,10 +18,13 @@ test.describe('update manual account balance', () => {
       name: 'Balance Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
-    const now = new Date()
-    const day1 = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
+    // Yesterday, never the day the report is made: same-day rows are listed as
+    // related transactions, and on the 1st day 1 of the month is today.
+    const before = new Date()
+    before.setUTCDate(before.getUTCDate() - 1)
+    const txDate = `${before.getUTCFullYear()}-${String(before.getUTCMonth() + 1).padStart(2, '0')}-${String(before.getUTCDate()).padStart(2, '0')}`
     const tx = (amount: string, description: string) =>
-      post(cookie, '/transactions', { account_id: accountID, amount, description, transaction_date: day1, source: 'csv' })
+      post(cookie, '/transactions', { account_id: accountID, amount, description, transaction_date: txDate, source: 'csv' })
     await tx('1200.00', 'QA Payroll')
     await tx('-100.00', 'QA Grocer')
 
@@ -90,7 +93,7 @@ test.describe('update manual account balance', () => {
     await testInfo.attach('accounts-needs-attention', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // Adjustments and opening balances are not spending.
-    const summary = await get(cookie, '/dashboard/summary')
+    const summary = await get(cookie, '/dashboard/summary?period=last_30d')
     expect(Number(summary.data.spending)).toBe(100)
     expect(Number(summary.data.income)).toBe(1200)
 
@@ -119,7 +122,7 @@ test.describe('update manual account balance', () => {
     const history = mobile ? page.getByRole('list', { name: 'Recorded balances' }) : page.getByRole('table')
     await expect(history).toContainText('Opening balance')
     await expect(history).toContainText('Reviewed')
-    const after = await get(cookie, '/dashboard/summary')
+    const after = await get(cookie, '/dashboard/summary?period=last_30d')
     expect(Number(after.data.spending)).toBe(100)
     expect(Number(after.data.income)).toBe(1200)
     await testInfo.attach('reconciliation-reviewed', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })

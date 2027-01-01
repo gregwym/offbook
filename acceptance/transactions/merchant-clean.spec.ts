@@ -23,8 +23,9 @@ test.describe('cleaned merchant names', () => {
       name: 'Clean Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const now = new Date()
+    // Stay within the current month and not after today, so the journey holds on the first days of a month.
     const day = (n: number) =>
-      `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`
+      `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(n, now.getUTCDate())).padStart(2, '0')}`
     const csv = [
       'Date,Description,Amount',
       `${day(1)},SQ *BLUE BTL 0412,-6.50`,
