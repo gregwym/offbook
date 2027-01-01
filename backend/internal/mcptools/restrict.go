@@ -154,7 +154,7 @@ func restrictViewData(ctx context.Context, book, name string, data any) any {
 		out := asJSON(data)
 		if m, ok := out.(map[string]any); ok {
 			delete(m, "accounts")
-			delete(m, "limited_by")
+			delete(m, "joined")
 			if holdings, ok := m["holdings"].([]any); ok {
 				for _, h := range holdings {
 					if hm, ok := h.(map[string]any); ok {

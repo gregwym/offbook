@@ -6,16 +6,17 @@ import type { Vesting } from '../lib/vesting'
 export type Portfolio = {
   currency: string
   // The first and the last day, both included. `from` is later than asked when
-  // the records of an account start later (limited_by).
+  // no account has records before it.
   from: string
   to: string
   interval: Interval
-  limited_by: number[]
+  // Accounts that come in after `from` with what they already held.
+  joined: { account_id: number; from: string }[]
   // The report ends with what is held now.
   current: boolean
   accounts: PortfolioAccount[]
   // The first point is the close before `from`. There are none when the
-  // accounts have no day in common.
+  // accounts have no records by `to`.
   points: PortfolioPoint[]
   start: string
   end: string

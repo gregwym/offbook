@@ -33,7 +33,7 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
   // the chart starts with the next one.
   const accounts = selected(report)
   const measured = accounts.some(a => a.records_from != null && a.records_from < report.from)
-    && !accounts.some(a => a.starts_with_balance && a.records_from != null && a.records_from >= report.from)
+    && !accounts.some(a => a.starts_with_balance && a.records_from === report.from)
   const points = report.points.filter((p, i) => (measured || i > 0) && (!byReturn || p.return != null))
   const pinned = points.findIndex(p => p.date === asked)
   const reading = useReading(pinned < 0 ? null : pinned)
@@ -62,7 +62,7 @@ export function PortfolioCard({ view, metric, onMetric }: { view: PortfolioView;
       {/* The day a link asked for stays named, so the latest value is not taken for it. */}
       {isDay(asked) && pinned < 0 && !picked && (
         <p role="status" className="note mt-3">
-          No comparable {byReturn ? 'return' : 'value'} for {closingLabel(asked, report.interval)}.{asked < report.from && <> These accounts compare from <DateDisplay value={report.from} />.</>} Showing the latest instead.
+          No comparable {byReturn ? 'return' : 'value'} for {closingLabel(asked, report.interval)}.{asked < report.from && <> Records start <DateDisplay value={report.from} />.</>} Showing the latest instead.
         </p>
       )}
       <div className="mt-4 flex flex-1 flex-col justify-end">

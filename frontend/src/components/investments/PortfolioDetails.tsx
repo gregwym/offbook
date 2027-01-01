@@ -77,7 +77,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
     case 'coverage': {
       const reportsOnly = reportsOnlyAccounts(r)
       return <>
-        <p>Only the dates with overlapping records are compared. Holdings already in an account when its history starts are not gains. Accounts shared for reports only count in totals; their holdings are not listed.</p>
+        <p>An account counts from the day its records start. What it already held then is a change in coverage, not a gain. Accounts shared for reports only count in totals; their holdings are not listed.</p>
         <ul>{accounts.map(a => <PanelRow key={a.account_id} title={a.name} sub={a.records_from ? 'Records from ' + a.records_from : 'No history'} value={a.complete ? undefined : 'Partial'} />)}
           {reportsOnly.map(a => <PanelRow key={a.account_id} title={a.name} sub="Shared for reports only" value={a.complete ? undefined : 'Incomplete'} />)}
           {r.unpriced.map(u => <PanelRow key={u.asset_id} title={u.symbol} sub={u.priced_from ? 'First price on ' + u.priced_from : 'No price available'} />)}
@@ -119,7 +119,7 @@ function Content({ view, by, target }: Props & { target: PanelTarget }) {
     }
     case 'holding':
       if (!h) return <>
-        <p>No holding for this period.{r.limited_by.length > 0 && ` Accounts are compared from ${r.from}, when records overlap for ${r.limited_by.map(id => accountName(r, id)).join(', ')}.`}</p>
+        <p>No holding for this period.</p>
         <button className="link" onClick={go('coverage')}>See coverage</button>
       </>
       return <>

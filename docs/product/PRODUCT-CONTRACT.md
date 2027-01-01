@@ -85,7 +85,7 @@ See [ADR 0059](../ADR/0059-hidden-accounts.md), `TestHiddenAccount_ReadsAsIfItNe
 
 ## Investments
 
-- Investments opens on a year across the book’s brokerages and crypto accounts. Choose an account or a shorter or longer period to compare the days they have in common. Accounts remains the place to manage or reconcile an account.
+- Investments opens on a year across the book’s brokerages and crypto accounts. Choose an account or a shorter or longer period. An account whose records start later counts from that day, the page says so, and what it already held is no gain. Accounts remains the place to manage or reconcile an account.
 - The starting value, net deposits and investment gain add up to the closing value. When a new price, an opening or an adjustment changes what can be counted, Net additions separates that change from money actually transferred. Returns link the daily changes after flows, without annualizing.
 - Holdings combine the same asset across accounts. The gain for the selected period is separate from the gain since purchase. When the cost is unknown, the latter stays unavailable. Partial totals identify missing prices. Income follows the asset paid, so a cash dividend can appear under cash.
 - In a household the shared totals include every shared account. Holdings, activity and per-account returns name only fully visible accounts; reports-only accounts show their value and whether it is incomplete, never their assets. A short note beside the lists says so.

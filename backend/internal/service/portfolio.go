@@ -27,18 +27,20 @@ type PortfolioQuery struct {
 type Portfolio struct {
 	Currency string `json:"currency"`
 	// From and To are the first and the last day, both included. From is later
-	// than asked when the records of an account start later (LimitedBy).
-	From      string  `json:"from"`
-	To        string  `json:"to"`
-	Interval  string  `json:"interval"`
-	LimitedBy []int64 `json:"limited_by"`
+	// than asked when no account has records before it.
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Interval string `json:"interval"`
+	// Joined are the accounts that come in after From with what they already
+	// held. That is a change in coverage and no gain.
+	Joined []PortfolioJoined `json:"joined"`
 	// Current is true when the report ends with what is held now.
 	Current bool `json:"current"`
 	// Accounts are all investment accounts to choose from. Those with a value at
 	// the start are part of the report.
 	Accounts []PortfolioAccount `json:"accounts"`
 	// Points are the closes, the first of them the day before From. There are
-	// none when the accounts have no day in common.
+	// none when no account has records by To.
 	Points      []PortfolioPoint   `json:"points"`
 	Start       decimal.Decimal    `json:"start"`
 	End         decimal.Decimal    `json:"end"`
@@ -54,6 +56,12 @@ type Portfolio struct {
 	OldestPrice *time.Time          `json:"oldest_price"`
 	Activity    []PortfolioActivity `json:"activity"` // the latest few
 	Activities  int                 `json:"activity_count"`
+}
+
+// PortfolioJoined is an account that counts only from a later day.
+type PortfolioJoined struct {
+	AccountID int64  `json:"account_id"`
+	From      string `json:"from"`
 }
 
 // PortfolioAccount is one investment account, in the report's currency.
@@ -276,14 +284,14 @@ func activityFilter(q PortfolioActivityQuery) (func(PortfolioActivity) bool, err
 	}, nil
 }
 
-// portfolio finds the accounts and the days they have in common, and replays
+// portfolio finds the accounts and the days their records cover, and replays
 // them. The result is empty when there are none. Totals cover every account
 // whose numbers count; holdings, activity and per-account returns cover only
 // the fully readable ones.
 func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, q PortfolioQuery) (*portfolioRun, error) {
 	ctx = repository.WithLedgerDays(ctx)
 	report := &Portfolio{
-		LimitedBy: []int64{}, Accounts: []PortfolioAccount{}, Points: []PortfolioPoint{},
+		Joined: []PortfolioJoined{}, Accounts: []PortfolioAccount{}, Points: []PortfolioPoint{},
 		Holdings: []PortfolioHolding{}, Income: []PortfolioIncome{}, Unpriced: []PortfolioUnpriced{}, Activity: []PortfolioActivity{}, Complete: true,
 	}
 	run := &portfolioRun{report: report}
@@ -322,7 +330,7 @@ func (s *DashboardService) portfolio(ctx context.Context, book repository.Book, 
 	if err != nil {
 		return nil, err
 	}
-	since := recordsOf(report, entries, from)
+	since := recordsOf(report, entries, from, last)
 	for i := range report.Accounts {
 		if !report.Accounts[i].Selected {
 			report.Accounts[i].RecordsFrom, report.Accounts[i].StartsWith = nil, false
@@ -519,10 +527,10 @@ func (s *DashboardService) portfolioAccounts(ctx context.Context, book repositor
 }
 
 // recordsOf notes where the records of each account start, and returns the
-// first day the report can cover: `from`, or later when an account held
-// something before its records start. Nothing is known before the first entry
-// of any of them.
-func recordsOf(report *Portfolio, entries []repository.PortfolioEntry, from time.Time) time.Time {
+// first day the report can cover: `from`, or the first entry of any account.
+// One account that starts later does not shorten the period of the others. It
+// joins on the day its records start.
+func recordsOf(report *Portfolio, entries []repository.PortfolioEntry, from, last time.Time) time.Time {
 	starts := map[int64]time.Time{}
 	opens := map[int64]bool{}
 	for _, e := range entries {
@@ -531,7 +539,7 @@ func recordsOf(report *Portfolio, entries []repository.PortfolioEntry, from time
 		}
 		opens[e.AccountID] = opens[e.AccountID] || e.Kind == model.KindOpeningBalance && e.Day.Equal(starts[e.AccountID])
 	}
-	var first, common time.Time
+	var first time.Time
 	for i := range report.Accounts {
 		a := &report.Accounts[i]
 		start, ok := starts[a.AccountID]
@@ -539,20 +547,17 @@ func recordsOf(report *Portfolio, entries []repository.PortfolioEntry, from time
 			continue
 		}
 		a.RecordsFrom, a.StartsWith = new(start.Format(time.DateOnly)), opens[a.AccountID]
-		if !a.counted {
-			continue
-		}
-		if first.IsZero() || start.Before(first) {
+		if a.counted && (first.IsZero() || start.Before(first)) {
 			first = start
 		}
-		if a.StartsWith && start.After(common) {
-			common = start
-		}
 	}
-	since := slices.MaxFunc([]time.Time{from, first, common}, time.Time.Compare)
+	since := first
+	if from.After(since) {
+		since = from
+	}
 	for _, a := range report.Accounts {
-		if a.counted && a.StartsWith && since.After(from) && *a.RecordsFrom == since.Format(time.DateOnly) {
-			report.LimitedBy = append(report.LimitedBy, a.AccountID)
+		if start := starts[a.AccountID]; a.counted && a.StartsWith && start.After(since) && !start.After(last) {
+			report.Joined = append(report.Joined, PortfolioJoined{AccountID: a.AccountID, From: *a.RecordsFrom})
 		}
 	}
 	return since
