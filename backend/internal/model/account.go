@@ -35,16 +35,19 @@ type Account struct {
 	// Unsecured marks a loan with no fixed asset behind it, such as a student
 	// loan. Principal paid on it is debt repaid; on any other loan it is money
 	// into a fixed asset (#1243).
-	Unsecured bool           `gorm:"not null" json:"unsecured"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+	Unsecured bool `gorm:"not null" json:"unsecured"`
+	// FixedAssetAccountID points a loan at the fixed asset it paid for (#1243).
+	// Only loans may set it, and only to the same owner's fixed_asset account.
+	FixedAssetAccountID *int64         `gorm:"column:fixed_asset_account_id" json:"fixed_asset_account_id,omitempty"`
+	CreatedAt           time.Time      `json:"created_at"`
+	UpdatedAt           time.Time      `json:"updated_at"`
+	DeletedAt           gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // AccountTypes are the kinds of account, as in the CHECK constraint on the
 // table. Every account is a bag of positions (ADR-0013); the type picks the
 // screens and what IsPortfolioAccountType allows.
-var AccountTypes = []string{"checking", "savings", "credit_card", "loan", "investment", "crypto", "cash", "other"}
+var AccountTypes = []string{"checking", "savings", "credit_card", "loan", "investment", "crypto", "cash", "other", "fixed_asset"}
 
 // IsPortfolioAccountType reports whether an account holds securities and
 // takes trades next to its cash.

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyReadCache } from '../../lib/readCache'
@@ -66,7 +67,7 @@ function mockLoan(data: { current: LoanView }) {
 
 function renderPanel(data: { current: LoanView } = { current: view }, version = 0) {
   mockLoan(data)
-  return render(<LoanPanel account={loanAccount} version={version} />)
+  return render(<MemoryRouter><LoanPanel account={loanAccount} version={version} /></MemoryRouter>)
 }
 
 // The expected dates keep the year only when it is not 2026, so every test runs on Dec 31, 2026.
@@ -569,5 +570,27 @@ describe('loan overview states', () => {
     down = false
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByLabelText('Loan summary')).toBeInTheDocument()
+  })
+})
+
+describe('loan paid-for asset link (#1243)', () => {
+  it('links back to the fixed asset it paid for', async () => {
+    renderPanel({ current: { ...view, fixed_asset: { id: 8, name: 'Home', hidden: false } } })
+    const card = await screen.findByRole('region', { name: 'Asset this loan paid for' })
+    expect(within(card).getByText('Paid for')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/accounts/8')
+  })
+
+  it('shows a hidden asset by name with a badge and no link', async () => {
+    renderPanel({ current: { ...view, fixed_asset: { id: 8, name: 'Home', hidden: true } } })
+    const card = await screen.findByRole('region', { name: 'Asset this loan paid for' })
+    expect(card).toHaveTextContent('Home Hidden')
+    expect(within(card).queryByRole('link')).toBeNull()
+  })
+
+  it('shows no paid-for card when the loan points to no asset', async () => {
+    renderPanel({ current: { ...view, fixed_asset: null } })
+    await screen.findByLabelText('Loan summary')
+    expect(screen.queryByRole('region', { name: 'Asset this loan paid for' })).toBeNull()
   })
 })

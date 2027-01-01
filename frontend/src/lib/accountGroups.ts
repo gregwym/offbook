@@ -4,7 +4,7 @@
 import { addDecimal } from './decimal'
 import { isLiabilityType, type Account, type AccountType } from '../types/account'
 
-type AccountGroupKey = 'cash' | 'credit' | 'loans' | 'investments' | 'other'
+type AccountGroupKey = 'cash' | 'credit' | 'loans' | 'fixed_assets' | 'investments' | 'other'
 
 // CurrencyTotal is one currency's sum. complete=false when any balance in it
 // is a partial valuation, so the total must carry the partial badge too.
@@ -22,6 +22,7 @@ export type AccountGroup = {
 const GROUPS: { key: AccountGroupKey; label: string; types: AccountType[] }[] = [
   { key: 'cash', label: 'Cash', types: ['checking', 'savings', 'cash'] },
   { key: 'credit', label: 'Credit cards', types: ['credit_card'] },
+  { key: 'fixed_assets', label: 'Fixed assets', types: ['fixed_asset'] },
   { key: 'loans', label: 'Loans', types: ['loan'] },
   { key: 'investments', label: 'Investments', types: ['investment', 'crypto'] },
   { key: 'other', label: 'Other', types: ['other'] },

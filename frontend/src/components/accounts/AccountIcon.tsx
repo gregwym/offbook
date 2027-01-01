@@ -1,4 +1,4 @@
-import { Banknote, Bitcoin, ChartLine, CreditCard, HandCoins, Landmark, PiggyBank, Wallet, type LucideIcon } from 'lucide-react'
+import { Banknote, Bitcoin, ChartLine, CreditCard, HandCoins, House, Landmark, PiggyBank, Wallet, type LucideIcon } from 'lucide-react'
 import type { AccountType } from '../../types/account'
 
 const ICONS: Record<AccountType, LucideIcon> = {
@@ -10,6 +10,7 @@ const ICONS: Record<AccountType, LucideIcon> = {
   crypto: Bitcoin,
   cash: Banknote,
   other: Wallet,
+  fixed_asset: House,
 }
 
 // Each kind has its own color; the rest use the accent.

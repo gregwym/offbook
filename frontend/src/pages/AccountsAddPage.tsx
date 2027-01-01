@@ -13,12 +13,14 @@ import {
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { ledgerFromEntry } from '../lib/liabilityEntry'
+import { todayISO } from '../lib/today'
 import { BackLink } from '../components/BackLink'
 import { PageHeader } from '../components/PageHeader'
 import { LiabilityReading } from '../components/LiabilityReading'
 import {
   ACCOUNT_TYPES,
   accountTypeLabel,
+  isFixedAssetType,
   isLiabilityType,
   type AccountType,
   type CreateAccountInput,
@@ -288,8 +290,10 @@ function ManualAccountForm({
   const [accountType, setAccountType] = useState<AccountType>('checking')
   const [currency, setCurrency] = useState('USD')
   const [balance, setBalance] = useState('0')
+  const [asOf, setAsOf] = useState(todayISO())
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const fixedAsset = isFixedAssetType(accountType)
 
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault()
@@ -297,7 +301,7 @@ function ManualAccountForm({
       setError('Name is required.')
       return
     }
-    if (!institution.trim()) {
+    if (!fixedAsset && !institution.trim()) {
       setError('Institution is required — the bank or provider, e.g. Ally Bank.')
       return
     }
@@ -307,8 +311,18 @@ function ManualAccountForm({
     }
     const opening = balance.replace(/[,\s$]/g, '') || '0'
     if (!/^-?\d+(\.\d+)?$/.test(opening)) {
-      setError('Enter the balance as a number, e.g. 1234.56.')
+      setError(fixedAsset ? 'Enter the value as a number, e.g. 500000.' : 'Enter the balance as a number, e.g. 1234.56.')
       return
+    }
+    if (fixedAsset) {
+      if (!asOf) {
+        setError('Pick the date the value is from.')
+        return
+      }
+      if (asOf > todayISO()) {
+        setError('The date can’t be in the future.')
+        return
+      }
     }
     setError(null)
     setSubmitting(true)
@@ -320,6 +334,7 @@ function ManualAccountForm({
         currency: currency.trim().toUpperCase(),
         // #667: a liability's entry is the amount owed; the API stores it negative.
         balance: ledgerFromEntry(accountType, opening),
+        ...(fixedAsset ? { balance_as_of: asOf } : {}),
       })
     } catch (e) {
       setError(errMsg(e))
@@ -355,16 +370,16 @@ function ManualAccountForm({
             className={inputClass}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Ally HYSA"
+            placeholder={fixedAsset ? 'e.g. Home' : 'e.g. Ally HYSA'}
             autoFocus
           />
         </Field>
-        <Field label="Institution">
+        <Field label={fixedAsset ? 'Institution (optional)' : 'Institution'}>
           <input
             className={inputClass}
             value={institution}
             onChange={(e) => setInstitution(e.target.value)}
-            placeholder="e.g. Ally Bank"
+            placeholder={fixedAsset ? 'Optional' : 'e.g. Ally Bank'}
           />
         </Field>
         <div className="grid grid-cols-2 gap-3">
@@ -390,20 +405,35 @@ function ManualAccountForm({
             />
           </Field>
         </div>
-        <Field label={isLiabilityType(accountType) ? 'Amount owed (optional)' : 'Current balance (optional)'}>
+        <Field label={isLiabilityType(accountType) ? 'Amount owed (optional)' : fixedAsset ? 'Current value (optional)' : 'Current balance (optional)'}>
           <input
             className={inputClass}
             value={balance}
             onChange={(e) => setBalance(e.target.value)}
             inputMode="decimal"
-            aria-describedby="manual-balance-hint"
+            aria-describedby={fixedAsset ? 'manual-value-date-hint' : 'manual-balance-hint'}
           />
         </Field>
+        {fixedAsset && (
+          <Field label="As of">
+            <input
+              type="date"
+              className={inputClass}
+              value={asOf}
+              max={todayISO()}
+              onChange={(e) => setAsOf(e.target.value)}
+              aria-describedby="manual-value-date-hint"
+            />
+            <p id="manual-value-date-hint" className="mt-1 text-xs text-sub">
+              What it is worth on this date. You can update it later.
+            </p>
+          </Field>
+        )}
         {isLiabilityType(accountType) ? (
           <div className="-mt-2">
             <LiabilityReading id="manual-balance-hint" entered={balance} currency={currency.trim().toUpperCase() || 'USD'} />
           </div>
-        ) : (
+        ) : !fixedAsset && (
           <p id="manual-balance-hint" className="-mt-2 text-xs text-sub">
             What the bank shows today. You can update it later.
           </p>

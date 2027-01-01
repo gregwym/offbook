@@ -5,7 +5,7 @@ import { useParts } from './useParts'
 
 // ShareBar shows parts of a whole as one divided bar over their list. The
 // headline is the total, or the part being read.
-export function ShareBar({ slices, total, totalLabel, currency }: { slices: Slice[]; total: string; totalLabel: string; currency?: string }) {
+export function ShareBar({ slices, total, totalLabel, currency, rowLabel }: { slices: Slice[]; total: string; totalLabel: string; currency?: string; rowLabel?: (part: { key: string; name: string; amount: string; value: number }, sum: number) => string }) {
   const { parts, sum, on, pick, area } = useParts(slices)
   return (
     <div {...area} className="mt-3">
@@ -24,7 +24,7 @@ export function ShareBar({ slices, total, totalLabel, currency }: { slices: Slic
           />
         ))}
       </div>
-      <SliceRows parts={parts} sum={sum} on={on} currency={currency} pick={pick} />
+      <SliceRows parts={parts} sum={sum} on={on} currency={currency} pick={pick} rowLabel={rowLabel} />
     </div>
   )
 }

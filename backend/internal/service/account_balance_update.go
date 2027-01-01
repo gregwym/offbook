@@ -72,8 +72,14 @@ func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID in
 	var recorded *RecordedBalanceTxn
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txRepo := repository.NewTransactionRepository(tx)
-		rec, err := ReconcilePosition(ctx, txRepo, repository.NewBalanceObservationRepository(tx),
-			userID, a.ID, a.PrimaryQuoteAssetID, in.Balance, asOf, "manual")
+		var rec *model.Transaction
+		var err error
+		if a.AccountType == "fixed_asset" {
+			rec, err = updateFixedAssetValue(ctx, tx, txRepo, userID, a, in.Balance, asOf)
+		} else {
+			rec, err = ReconcilePosition(ctx, txRepo, repository.NewBalanceObservationRepository(tx),
+				userID, a.ID, a.PrimaryQuoteAssetID, in.Balance, asOf, "manual")
+		}
 		if err != nil {
 			return err
 		}
@@ -90,4 +96,109 @@ func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID in
 		return nil, err
 	}
 	return &UpdateBalanceResult{Account: resp, Recorded: recorded}, nil
+}
+
+// updateFixedAssetValue records a reported value and moves the account's
+// value to it at once (#1243). The adjustment is dated on the report's day,
+// so the net-worth curve shows the new value from that day on; non-zero
+// adjustments never touch flows because opening and adjustment rows are not
+// flow entries.
+func updateFixedAssetValue(ctx context.Context, tx *gorm.DB, txRepo repository.TransactionRepository, userID int64, a *model.Account, reported decimal.Decimal, asOf time.Time) (*model.Transaction, error) {
+	obs := &model.AccountBalanceObservation{
+		UserID:           userID,
+		AccountID:        a.ID,
+		AssetID:          a.PrimaryQuoteAssetID,
+		ObservedQuantity: reported,
+		AsOf:             asOf,
+		Source:           "manual",
+	}
+	if err := repository.NewBalanceObservationRepository(tx).Insert(ctx, obs); err != nil {
+		return nil, fmt.Errorf("reconcile: record observation: %w", err)
+	}
+	day := func(t time.Time) time.Time {
+		u := t.UTC()
+		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+	}
+	var rows []model.Transaction
+	if err := tx.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND deleted_at IS NULL", userID, a.ID, a.PrimaryQuoteAssetID).
+		Order("transaction_date ASC, id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	type anchor struct {
+		row    *model.Transaction
+		oldCum decimal.Decimal
+		day    time.Time
+	}
+	asOfDay := day(asOf)
+	anchors := make([]anchor, 0, len(rows))
+	before, oldAtD, cumulative := decimal.Zero, decimal.Zero, decimal.Zero
+	var sameDay *model.Transaction
+	for i := range rows {
+		r := &rows[i]
+		d := day(r.TransactionDate)
+		cumulative = cumulative.Add(r.Amount)
+		if d.Before(asOfDay) {
+			before = cumulative
+		}
+		if !d.After(asOfDay) {
+			oldAtD = cumulative
+		}
+		if d.Equal(asOfDay) {
+			sameDay = r
+		}
+		anchors = append(anchors, anchor{row: r, oldCum: cumulative, day: d})
+	}
+	if reported.Equal(oldAtD) {
+		return nil, nil
+	}
+	delta := reported.Sub(before)
+	var rec *model.Transaction
+	if sameDay != nil {
+		if !sameDay.Amount.Equal(delta) {
+			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("id = ? AND user_id = ?", sameDay.ID, userID).
+				Update("amount", delta).Error; err != nil {
+				return nil, fmt.Errorf("reconcile: value update: %w", err)
+			}
+			sameDay.Amount = delta
+		}
+		rec = sameDay
+	} else {
+		kind, desc := model.KindAdjustment, "Value update"
+		if len(rows) == 0 {
+			kind, desc = model.KindOpeningBalance, "Opening balance"
+		}
+		rec = &model.Transaction{
+			UserID:                userID,
+			AccountID:             a.ID,
+			AssetID:               a.PrimaryQuoteAssetID,
+			Kind:                  kind,
+			Amount:                delta,
+			Description:           &desc,
+			TransactionDate:       asOf,
+			Source:                "system",
+			CausedByObservationID: &obs.ID,
+		}
+		if err := txRepo.Create(ctx, rec); err != nil {
+			return nil, fmt.Errorf("reconcile: value update: %w", err)
+		}
+	}
+	// A value reported for a day before later reports only changes the curve
+	// between the two: each later report still says what the value was on its
+	// own day, so its step from the day before is recomputed.
+	newCum := reported
+	for _, an := range anchors {
+		if !an.day.After(asOfDay) {
+			continue
+		}
+		want := an.oldCum.Sub(newCum)
+		if !an.row.Amount.Equal(want) {
+			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("id = ? AND user_id = ?", an.row.ID, userID).
+				Update("amount", want).Error; err != nil {
+				return nil, fmt.Errorf("reconcile: value update: %w", err)
+			}
+		}
+		newCum = an.oldCum
+	}
+	return rec, nil
 }

@@ -792,6 +792,30 @@ describe('InsightsPage allocation labels', () => {
     expect(band).toHaveTextContent('60%')
     expect(band).not.toHaveTextContent(/fiat|equity/i)
   })
+
+  it('shows Fixed assets as its own class and names each row by name, amount and share', async () => {
+    server.use(
+      http.get('*/dashboard/allocation', () =>
+        HttpResponse.json({
+          data: [
+            { kind: 'fixed_assets', value: '200000', complete: true },
+            { kind: 'fiat', value: '10000', complete: true },
+          ],
+          total: 2,
+        }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
+    const fixed = await within(band).findByRole('button', { name: 'Fixed assets $200,000.00 95%' })
+    const cash = within(band).getByRole('button', { name: 'Cash $10,000.00 5%' })
+    expect(within(band).getByText('Fixed assets')).toBeTruthy()
+    expect(fixed).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(fixed)
+    expect(fixed).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(cash)
+    expect(cash).toHaveAttribute('aria-pressed', 'true')
+  })
 })
 
 // #659: "Accounts feeding this" describes an account in the same words as

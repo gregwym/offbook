@@ -98,6 +98,10 @@ export type Account = {
   // A loan with no asset behind it, such as a student loan. Its principal is
   // debt repaid, not money into fixed assets.
   unsecured?: boolean
+  // The fixed asset account a loan paid for (#1243). Present when linked.
+  fixed_asset_account_id?: number | null
+  // Detail for a fixed asset account's own page (#1243).
+  fixed_asset?: FixedAssetSummary
   created_at: string
   updated_at: string
   last_sync_status: SyncStatus | null
@@ -138,6 +142,35 @@ export type HiddenAccount = Pick<Account, 'id' | 'name' | 'institution_slug' | '
   syncing: boolean
 }
 
+// FixedAssetLoan is one loan attached to a fixed asset, in the asset's
+// currency and with what it owes (#1243).
+export type FixedAssetLoan = {
+  id: number
+  name: string
+  balance: string
+  balance_complete: boolean
+  currency: string
+}
+
+// AssetValuePoint is the asset's value at the end of a day.
+export type AssetValuePoint = {
+  date: string
+  value: string
+}
+
+// FixedAssetSummary is what a fixed asset account page shows beyond its value.
+// owed_percent is a percentage (60 means 60%), null when it cannot be worked
+// out (no loans, incomplete valuation, or value not above zero).
+export type FixedAssetSummary = {
+  loans: FixedAssetLoan[]
+  owed: string
+  equity: string
+  owed_percent: string | null
+  complete: boolean
+  as_of: string
+  value_history: AssetValuePoint[]
+}
+
 // The vesting fields split quantity. They are absent on ordinary holdings.
 export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & Vesting & {
   kind: AssetKind
@@ -168,6 +201,7 @@ export const ACCOUNT_TYPES = [
   'crypto',
   'cash',
   'other',
+  'fixed_asset',
 ] as const
 export type AccountType = (typeof ACCOUNT_TYPES)[number]
 
@@ -184,6 +218,10 @@ export function isLiabilityType(t: string): boolean {
   return t === 'credit_card' || t === 'loan'
 }
 
+export function isFixedAssetType(t: string): boolean {
+  return t === 'fixed_asset'
+}
+
 // CreateAccountRequest mirrors backend handler.createAccountRequest. Balance
 // is a decimal string when sent over the wire.
 export type CreateAccountInput = {
@@ -192,11 +230,15 @@ export type CreateAccountInput = {
   account_type: AccountType
   currency: string
   balance?: string
+  // The calendar day a fixed asset's opening value is dated (YYYY-MM-DD).
+  balance_as_of?: string
   last_four?: string | null
   is_active?: boolean
   tax_treatment?: 'taxable' | 'taxed_on_withdrawal' | 'tax_free' | null
   // For a loan. Left out on create, the server goes by the name.
   unsecured?: boolean
+  // For a loan: the fixed asset it paid for, or null for "no asset" (#1243).
+  fixed_asset_account_id?: number | null
 }
 
 // UpdateAccountInput is a sparse patch; only provided fields are mutated.

@@ -79,6 +79,9 @@ export type LoanView = {
   payments: LoanPaymentData[]
   projection: LoanProjection
   balance_history: LoanBalancePoint[]
+  // The fixed asset this loan paid for (#1243). Hidden still names it so
+  // the loan page and settings can show what it points to.
+  fixed_asset?: { id: number; name: string; hidden: boolean } | null
 }
 
 export type LoanTermInput = {

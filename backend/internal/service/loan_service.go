@@ -143,6 +143,15 @@ type LoanBalancePoint struct {
 	Principal decimal.Decimal `json:"principal"`
 }
 
+// LoanFixedAsset is the fixed asset a loan points at (#1243). Hidden marks
+// an asset the owner has hidden; it is still named here so the loan settings
+// can show what it points to.
+type LoanFixedAsset struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Hidden bool   `json:"hidden"`
+}
+
 // LoanView is everything the loan page shows.
 type LoanView struct {
 	AccountID      int64              `json:"account_id"`
@@ -157,6 +166,7 @@ type LoanView struct {
 	Payments       []LoanPaymentData  `json:"payments"`
 	Projection     LoanProjection     `json:"projection"`
 	BalanceHistory []LoanBalancePoint `json:"balance_history"`
+	FixedAsset     *LoanFixedAsset    `json:"fixed_asset,omitempty"`
 }
 
 func (s *LoanService) loanAccount(ctx context.Context, userID, accountID int64) (*model.Account, string, error) {
@@ -311,6 +321,14 @@ func (s *LoanService) View(ctx context.Context, userID, accountID int64) (*LoanV
 	// A loan that had debt and now owes nothing stays paid off.
 	if owed || principal.IsPositive() {
 		view.Projection = ProjectLoan(ProjectionParams{Balance: principal, Today: day, Terms: terms})
+	}
+	if a.FixedAssetAccountID != nil {
+		asset, err := s.accounts.GetWithHidden(ctx, userID, *a.FixedAssetAccountID)
+		if err == nil && asset.AccountType == "fixed_asset" {
+			view.FixedAsset = &LoanFixedAsset{ID: asset.ID, Name: asset.Name, Hidden: !asset.IsActive}
+		} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return nil, err
+		}
 	}
 	return view, nil
 }

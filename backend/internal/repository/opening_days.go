@@ -460,6 +460,7 @@ func loadUnmatchedTransfers(ctx context.Context, db *gorm.DB, userID, assetID in
 		SELECT t.id, t.account_id, t.amount::text AS amount, t.transaction_date AS day
 		FROM transactions t
 		JOIN accounts ta ON ta.id=t.account_id AND ta.user_id=? AND ta.is_active AND ta.deleted_at IS NULL
+		  AND ta.account_type <> 'fixed_asset'
 		WHERE t.asset_id = ? AND t.deleted_at IS NULL AND t.hidden_at IS NULL
 		  AND t.transfer_pair_id IS NULL AND t.amount < 0 AND t.category_id IN (SELECT id FROM categories WHERE txn_in_transfer_category(id))
 		ORDER BY t.transaction_date, t.id
@@ -480,6 +481,7 @@ func loadUnmatchedTransfers(ctx context.Context, db *gorm.DB, userID, assetID in
 		FROM transactions
 		WHERE user_id = ? AND asset_id = ? AND amount > 0
 		  AND transfer_pair_id IS NULL AND deleted_at IS NULL AND `+Shown("account_id")+`
+		  AND `+fixedAssetAccountExcludes("account_id")+`
 	`, userID, assetID).Scan(&positives).Error
 	if err != nil {
 		return nil, err
@@ -534,6 +536,7 @@ type Opening struct {
 	Symbol      string
 	Quantity    decimal.Decimal
 	Day         time.Time
+	FixedAsset  bool
 }
 
 // Openings lists the openings whose first day is not after
@@ -548,10 +551,11 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 	condition, value := accounts.where("t.user_id", "t.account_id")
 	var rows []Opening
 	err = r.db.WithContext(ctx).Raw(`
-		SELECT account_id, account_name, asset_id, kind, symbol, SUM(qty) AS quantity, MIN(row_day) AS day
+		SELECT account_id, account_name, asset_id, kind, symbol, SUM(qty) AS quantity, MIN(row_day) AS day, fixed_asset
 		FROM (
 			SELECT a.id AS account_id, a.name AS account_name, held.id AS asset_id, held.kind AS kind, held.symbol AS symbol,
 			       t.asset_id AS raw_asset,
+			       (a.account_type = 'fixed_asset' OR (a.account_type = 'loan' AND a.fixed_asset_account_id IS NOT NULL)) AS fixed_asset,
 			       `+ledgerDaySQL+` AS row_day,
 			       CASE
 			         WHEN t.kind = '`+model.KindOpeningBalance+`' AND began.amount IS NULL THEN t.amount
@@ -563,7 +567,7 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 			JOIN assets held ON held.id = COALESCE(m.chosen_asset_id, t.asset_id)
 			WHERE t.deleted_at IS NULL AND `+condition+`
 		) opening_rows
-		GROUP BY account_id, account_name, asset_id, kind, symbol, raw_asset
+		GROUP BY account_id, account_name, asset_id, kind, symbol, raw_asset, fixed_asset
 		HAVING SUM(qty) <> 0 AND MIN(row_day) <= ?::date
 		ORDER BY day, account_id, symbol, asset_id
 	`, value, through.Format(time.DateOnly)).Scan(&rows).Error

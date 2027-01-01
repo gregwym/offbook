@@ -122,6 +122,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
   const unverified = report?.statement_status === 'unverified'
   const brokerage = isBrokerage(account)
+  const fixedAsset = account.account_type === 'fixed_asset'
   const different = report && brokerage ? countDifferences(report, asset) : 0
   const settling: Settling = { accountId, preview: shownPreview, posting, blocked: !usable, onPreview: openPreview, onConfirm: (cps) => void confirm(cps) }
 
@@ -134,7 +135,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
             <h2 id="reconciliation-title" className="card-title">Ledger and reports</h2>
             {different > 0 && <span className="badge badge-warn">{different === 1 ? '1 difference' : `${different} differences`}</span>}
           </div>
-          <button type="button" className="btn btn-sm shrink-0" onClick={() => setImporting(true)}><Upload size={15} /> Import statement</button>
+          {!fixedAsset && <button type="button" className="btn btn-sm shrink-0" onClick={() => setImporting(true)}><Upload size={15} /> Import statement</button>}
         </div>
         {confirmable.length > 1 && <SettleAll checkpoints={confirmable} asset={asset} settling={settling} />}
         {report && (brokerage
@@ -157,7 +158,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           </ul>
         </section>
       )}
-      {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={imported} onUndone={imported} />}
+      {importing && !fixedAsset && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={imported} onUndone={imported} />}
 
       {error && <p role="alert" className="note note-error">{error}</p>}
       {notice && <p role="status" className="note">{notice}</p>}

@@ -168,7 +168,7 @@ func (r *categoryRepo) Usage(ctx context.Context, userID, id int64, onlyCash ...
 	var u CategoryUsage
 	cash := ""
 	if len(onlyCash) > 0 && onlyCash[0] {
-		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = @u AND account_type NOT IN ('investment', 'crypto'))
+		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = @u AND account_type NOT IN ('investment', 'crypto', 'fixed_asset'))
 			AND t.asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')`
 	}
 	err := r.db.WithContext(ctx).Raw(`

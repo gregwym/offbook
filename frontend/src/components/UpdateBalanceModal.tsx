@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { updateAccountBalance } from '../api/accounts'
 import { AccountBalance } from './AccountBalance'
 import { AmountDisplay } from './AmountDisplay'
-import { isLiabilityType, type Account, type UpdateBalanceResult } from '../types/account'
+import { isFixedAssetType, isLiabilityType, type Account, type UpdateBalanceResult } from '../types/account'
 import { absDecimal } from '../lib/decimal'
 import { entryFromLedger, ledgerFromEntry } from '../lib/liabilityEntry'
 import { LiabilityReading } from './LiabilityReading'
@@ -34,16 +34,17 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
   // confirmation shows both, since later transactions still apply.
   const [saved, setSaved] = useState<{ balance: string; asOf: string } | null>(null)
   const liability = isLiabilityType(account.account_type)
+  const fixedAsset = isFixedAssetType(account.account_type)
 
   const submit = async () => {
     setError(null)
     const entered = balance.replace(/[,\s$]/g, '')
     if (!DECIMAL.test(entered)) {
-      setError('Enter the balance as a number, e.g. 1234.56.')
+      setError(fixedAsset ? 'Enter the value as a number, e.g. 500000.' : 'Enter the balance as a number, e.g. 1234.56.')
       return
     }
     if (!asOf) {
-      setError('Pick the date the balance is from.')
+      setError(fixedAsset ? 'Pick the date the value is from.' : 'Pick the date the balance is from.')
       return
     }
     if (asOf > todayISO()) {
@@ -67,7 +68,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
   }
 
   return (
-    <ModalShell title={`Update balance: ${account.name}`} onClose={onClose} closeDisabled={submitting}>
+    <ModalShell title={`${fixedAsset ? 'Update value' : 'Update balance'}: ${account.name}`} onClose={onClose} closeDisabled={submitting}>
       {result ? (
         <>
           <div className="sheet-body space-y-2 text-sm text-body" role="status">
@@ -77,12 +78,12 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
                 <span className="font-semibold">
                   <AccountBalance balance={saved.balance} currency={account.currency} liability={liability} />
                 </span>{' '}
-                as your balance on {formatDay(saved.asOf)}. Transactions after that date
-                still count.
+                as your {fixedAsset ? 'value' : 'balance'} on {formatDay(saved.asOf)}.{' '}
+                {fixedAsset ? 'Later value reports keep their own day.' : 'Transactions after that date still count.'}
               </p>
             )}
             <p>
-              {saved ? 'Balance today is ' : 'Balance is now '}
+              {saved ? (fixedAsset ? 'Value today is ' : 'Balance today is ') : (fixedAsset ? 'Value is now ' : 'Balance is now ')}
               <span className="font-semibold">
                 <AccountBalance balance={result.account.balance} currency={account.currency} liability={liability} />
               </span>
@@ -94,22 +95,27 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
                   amount={result.recorded.amount}
                   currency={account.currency}
                   liability={liability}
+                  fixedAsset={fixedAsset}
                   day={saved ? formatDay(saved.asOf) : null}
                 />{' '}
-                The difference is recorded as this account’s opening balance, so it doesn’t count as spending or income.
+                {fixedAsset
+                  ? 'The change is recorded as this account’s value update, so it doesn’t count as spending or income.'
+                  : 'The difference is recorded as this account’s opening balance, so it doesn’t count as spending or income.'}
               </p>
             ) : (
               <p>
-                Report saved. Review any difference in Reconciliation.
+                {fixedAsset ? 'Value saved.' : 'Report saved. Review any difference in Reconciliation.'}
               </p>
             )}
-            <Link
-              to={`/accounts/${account.id}/reconciliation`}
-              onClick={onClose}
-              className="link inline-block"
-            >
-              View reconciliation
-            </Link>
+            {!fixedAsset && (
+              <Link
+                to={`/accounts/${account.id}/reconciliation`}
+                onClick={onClose}
+                className="link inline-block"
+              >
+                View reconciliation
+              </Link>
+            )}
           </div>
           <div className="sheet-foot">
             <button
@@ -125,14 +131,17 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
         <>
           <div className="sheet-body space-y-4">
             <p className="text-xs text-sub">
-              {liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'} The first report can set an opening balance.
+              {fixedAsset
+                ? 'Enter what the asset is worth. A past date records what it was worth on that day.'
+                : liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'}{' '}
+              {fixedAsset ? '' : 'The first report can set an opening balance.'}
             </p>
             {error && (
               <div role="alert" className="note note-error">
                 {error}
               </div>
             )}
-            <Field label={`${liability ? 'Amount owed' : 'Balance'} (${account.currency})`}>
+            <Field label={`${liability ? 'Amount owed' : fixedAsset ? 'Value' : 'Balance'} (${account.currency})`}>
               <input
                 className={inputClass}
                 value={balance}
@@ -164,8 +173,9 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
             </Field>
             {asOf && asOf < todayISO() && (
               <p id="update-balance-past" className="-mt-2 text-xs text-sub">
-                Offbook checks this against your transactions up to {formatDay(asOf)}. Transactions after that date
-                stay as they are.
+                {fixedAsset
+                  ? `The value from ${formatDay(asOf)} on changes on the curve. Income, spending and cash flow stay the same.`
+                  : `Offbook checks this against your transactions up to ${formatDay(asOf)}. Transactions after that date stay as they are.`}
               </p>
             )}
           </div>
@@ -179,7 +189,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
               disabled={submitting}
               className="btn btn-primary"
             >
-              {submitting ? 'Saving…' : 'Save balance'}
+              {submitting ? 'Saving…' : fixedAsset ? 'Save value' : 'Save balance'}
             </button>
           </div>
         </>
@@ -192,15 +202,19 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
 // as a plain sentence (#673): "Offbook added 100.00 on Aug 30 so your
 // transactions add up to it." For a card or loan the stored sign is the
 // opposite of what's owed, so it speaks in amount owed.
-function RecordedDifference({ amount, currency, liability, day }: {
+function RecordedDifference({ amount, currency, liability, fixedAsset, day }: {
   amount: string
   currency: string
   liability: boolean
+  fixedAsset?: boolean
   day: string | null
 }) {
   const up = !amount.trim().startsWith('-')
   const value = <AmountDisplay amount={absDecimal(amount)} currency={currency} className="font-semibold" />
   const on = day ? ` on ${day}` : ''
+  if (fixedAsset) {
+    return <>{up ? 'Offbook raised' : 'Offbook lowered'} the value by {value}{on} to match what you entered.</>
+  }
   if (liability) {
     return up ? (
       <>Offbook took {value} off what you owe{on} so your transactions add up to it.</>

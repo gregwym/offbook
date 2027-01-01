@@ -98,15 +98,21 @@ export function AccountsPage() {
           <CircleCheck size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <div className="font-semibold">{justCreated.name} added.</div>
-            <div className="mt-0.5">Next, bring in its transactions: import a statement from your bank (CSV, PDF or photo).</div>
-            <button
-              type="button"
-              onClick={() => createdAccount && setDialog({ action: 'import', account: createdAccount })}
-              disabled={!createdAccount}
-              className="btn btn-primary mt-3"
-            >
-              <Upload size={16} /> Import transactions
-            </button>
+            {createdAccount?.account_type === 'fixed_asset' ? (
+              <div className="mt-0.5">You can update its value or attach a loan to it any time.</div>
+            ) : (
+              <>
+                <div className="mt-0.5">Next, bring in its transactions: import a statement from your bank (CSV, PDF or photo).</div>
+                <button
+                  type="button"
+                  onClick={() => createdAccount && setDialog({ action: 'import', account: createdAccount })}
+                  disabled={!createdAccount}
+                  className="btn btn-primary mt-3"
+                >
+                  <Upload size={16} /> Import transactions
+                </button>
+              </>
+            )}
           </div>
           <button type="button" onClick={() => setJustCreated(null)} aria-label="Dismiss" className="icon-btn"><X size={16} /></button>
         </div>

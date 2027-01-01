@@ -173,11 +173,12 @@ func (r *transactionRepo) FoldQuantityThrough(ctx context.Context, userID, accou
 	}
 	var s string
 	if err := r.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(SUM(amount), 0)::text
-		FROM transactions
-		WHERE deleted_at IS NULL
-		  AND user_id = ? AND account_id = ? AND asset_id = ?
-		  AND (kind = ? OR transaction_date <= ?::date)
+		SELECT COALESCE(SUM(t.amount), 0)::text
+		FROM transactions t
+		JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+		WHERE t.deleted_at IS NULL
+		  AND t.user_id = ? AND t.account_id = ? AND t.asset_id = ?
+		  AND ((t.kind = ? AND a.account_type <> 'fixed_asset') OR t.transaction_date <= ?::date)
 	`, userID, accountID, assetID, model.KindOpeningBalance, through.UTC().Format("2006-01-02")).Scan(&s).Error; err != nil {
 		return decimal.Zero, err
 	}

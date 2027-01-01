@@ -1545,3 +1545,25 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     expect(commit.review).toBeUndefined()
   })
 })
+
+describe('Import account picker with fixed assets (#1243)', () => {
+  it('leaves fixed asset accounts out of the account picker', async () => {
+    const home = { ...fx.account1, id: 8, name: 'Home', account_type: 'fixed_asset' as const }
+    render(
+      <ImportTransactionsModal accounts={[fx.account1, home]} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    const select = await screen.findByLabelText('Account')
+    const options = Array.from(select.querySelectorAll('option')).map((o) => o.textContent)
+    expect(options).toEqual(['(choose an account first)', 'Checking'])
+  })
+
+  it('starts unset when opened for a fixed asset account directly', async () => {
+    const home = { ...fx.account1, id: 8, name: 'Home', account_type: 'fixed_asset' as const }
+    render(
+      <ImportTransactionsModal accounts={[fx.account1, home]} initialAccountID={home.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    expect(await screen.findByLabelText(/^Account/)).toHaveValue('')
+    expect(screen.queryByText('Home')).toBeNull()
+    expect(screen.getByText(/Choose the destination account before selecting a file/)).toBeVisible()
+  })
+})

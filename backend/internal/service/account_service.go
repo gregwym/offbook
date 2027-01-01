@@ -26,6 +26,11 @@ var (
 	ErrInvalidTaxTreatment = inputError("tax_treatment must be taxable, taxed_on_withdrawal or tax_free")
 	ErrEmptyName           = inputError("name must not be empty")
 	ErrEmptyInstitution    = inputError("institution_slug must not be empty")
+	// ErrInvalidFixedAssetLink: a loan can only point at the same owner's
+	// fixed_asset account (#1243).
+	ErrInvalidFixedAssetLink = inputError("fixed_asset_account_id must be one of your fixed asset accounts")
+	ErrOnlyLoanFixedAsset    = inputError("only a loan can point to a fixed asset")
+	ErrUnsecuredWithAsset    = inputError("a loan with no asset cannot point to a fixed asset")
 )
 
 // CreateAccountInput is the validated, decoded request payload for account
@@ -41,6 +46,10 @@ type CreateAccountInput struct {
 	IsActive        *bool
 	TaxTreatment    *string
 	Unsecured       *bool
+	// FixedAssetAccountID links a loan to the fixed asset it paid for.
+	FixedAssetAccountID *int64
+	// BalanceAsOf is the calendar day the opening value is dated. Nil means now.
+	BalanceAsOf *time.Time
 }
 
 // UpdateAccountInput is a sparse patch. Pointer fields distinguish "not provided"
@@ -56,6 +65,11 @@ type UpdateAccountInput struct {
 	IsActive        *bool
 	TaxTreatment    *string
 	Unsecured       *bool
+	// FixedAssetAccountID sets the link; ClearFixedAssetAccountID clears it
+	// without changing Unsecured. Omitting both leaves the link alone so an
+	// older settings page saving a loan does not clear its asset (#1243).
+	FixedAssetAccountID      *int64
+	ClearFixedAssetAccountID bool
 }
 
 // AccountService owns business rules for accounts.
@@ -145,6 +159,23 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 	if a.Unsecured = model.UnsecuredLoan(a.AccountType, a.Name, a.InstitutionSlug); in.Unsecured != nil {
 		a.Unsecured = *in.Unsecured
 	}
+	if in.FixedAssetAccountID != nil {
+		if in.Unsecured != nil && *in.Unsecured {
+			return nil, ErrUnsecuredWithAsset
+		}
+		if a.AccountType != "loan" {
+			return nil, ErrOnlyLoanFixedAsset
+		}
+		if err := s.validateFixedAssetLink(ctx, userID, *in.FixedAssetAccountID); err != nil {
+			return nil, err
+		}
+		id := *in.FixedAssetAccountID
+		a.FixedAssetAccountID = &id
+		a.Unsecured = false
+	}
+	if a.Unsecured {
+		a.FixedAssetAccountID = nil
+	}
 	if err := validate(a); err != nil {
 		return nil, err
 	}
@@ -156,6 +187,17 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 		return nil, fmt.Errorf("resolve currency asset: %w", err)
 	}
 	a.PrimaryQuoteAssetID = asset.ID
+
+	openingAt := time.Now().UTC()
+	if in.BalanceAsOf != nil {
+		now := time.Now().UTC()
+		today := now.Truncate(24 * time.Hour)
+		day := time.Date(in.BalanceAsOf.Year(), in.BalanceAsOf.Month(), in.BalanceAsOf.Day(), 0, 0, 0, 0, time.UTC)
+		if day.After(today.AddDate(0, 0, 1)) {
+			return nil, ErrBalanceAsOfInFuture
+		}
+		openingAt = day
+	}
 
 	// Create the account row and (when there's an opening balance) seed an
 	// initial cash-position in the same DB transaction so a mid-flight
@@ -176,7 +218,7 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 			// toward net worth.
 			txRepo := repository.NewTransactionRepository(tx)
 			if _, err := ReconcilePosition(ctx, txRepo, repository.NewBalanceObservationRepository(tx),
-				userID, a.ID, asset.ID, in.OpeningBalance, time.Now().UTC(), "manual"); err != nil {
+				userID, a.ID, asset.ID, in.OpeningBalance, openingAt, "manual"); err != nil {
 				return fmt.Errorf("seed opening balance: %w", err)
 			}
 			posRepo := repository.NewPositionRepository(tx)
@@ -317,8 +359,41 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 		}
 	}
 
+	explicitLink := in.FixedAssetAccountID != nil
+	linkTouched := explicitLink || in.ClearFixedAssetAccountID
+	if in.ClearFixedAssetAccountID {
+		a.FixedAssetAccountID = nil
+	}
+	if in.FixedAssetAccountID != nil {
+		id := *in.FixedAssetAccountID
+		a.FixedAssetAccountID = &id
+	}
+	if explicitLink && in.Unsecured != nil && *in.Unsecured {
+		return nil, ErrUnsecuredWithAsset
+	}
 	if in.Unsecured != nil {
 		a.Unsecured = *in.Unsecured
+	}
+	if explicitLink {
+		a.Unsecured = false
+	}
+	// An older settings page sends only unsecured and does not know about
+	// the asset link. When the link field is left out, an existing link
+	// stays and wins over a stale unsecured flag (#1243). Choosing "No
+	// asset" sends fixed_asset_account_id: null, which clears the link.
+	if !linkTouched && a.FixedAssetAccountID != nil {
+		a.Unsecured = false
+	}
+	if a.Unsecured && a.FixedAssetAccountID != nil {
+		return nil, ErrUnsecuredWithAsset
+	}
+	if a.FixedAssetAccountID != nil {
+		if a.AccountType != "loan" {
+			return nil, ErrOnlyLoanFixedAsset
+		}
+		if err := s.validateFixedAssetLink(ctx, userID, *a.FixedAssetAccountID); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := validate(a); err != nil {
@@ -361,6 +436,9 @@ func (s *AccountService) GetResponse(ctx context.Context, userID, id int64) (*Ac
 		return nil, err
 	}
 	if err := s.fillReconciliation(ctx, userID, []*AccountResponse{&resp}); err != nil {
+		return nil, err
+	}
+	if err := s.fillFixedAssetSummary(ctx, userID, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -853,11 +931,52 @@ func (s *AccountService) buildResponse(a *model.Account, items map[string]*model
 }
 
 func (s *AccountService) SoftDelete(ctx context.Context, userID, id int64) error {
-	if err := s.repo.SoftDelete(ctx, userID, id); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return ErrAccountNotFound
+	run := func(tx *gorm.DB) error {
+		acctRepo := repository.NewAccountRepository(tx)
+		a, err := acctRepo.GetWithHidden(ctx, userID, id)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrAccountNotFound
+			}
+			return err
+		}
+		// Deleting an asset returns its loans to "asset not added here"
+		// without changing whether they count as secured. Both changes share
+		// one receipt so undo restores the link (#1243).
+		if a.AccountType == "fixed_asset" {
+			if err := tx.WithContext(ctx).Model(&model.Account{}).
+				Where("user_id = ? AND fixed_asset_account_id = ? AND deleted_at IS NULL", userID, id).
+				Update("fixed_asset_account_id", nil).Error; err != nil {
+				return err
+			}
+		}
+		if err := acctRepo.SoftDelete(ctx, userID, id); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrAccountNotFound
+			}
+			return err
+		}
+		return nil
+	}
+	if err := s.db.WithContext(ctx).Transaction(run); err != nil {
+		if errors.Is(err, ErrAccountNotFound) || errors.Is(err, ErrInvalidAccount) {
+			return err
 		}
 		return fmt.Errorf("soft delete account: %w", err)
+	}
+	return nil
+}
+
+func (s *AccountService) validateFixedAssetLink(ctx context.Context, userID, targetID int64) error {
+	t, err := s.repo.GetWithHidden(ctx, userID, targetID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrInvalidFixedAssetLink
+		}
+		return err
+	}
+	if t.AccountType != "fixed_asset" {
+		return ErrInvalidFixedAssetLink
 	}
 	return nil
 }
@@ -866,7 +985,7 @@ func validate(a *model.Account) error {
 	if strings.TrimSpace(a.Name) == "" {
 		return ErrEmptyName
 	}
-	if strings.TrimSpace(a.InstitutionSlug) == "" {
+	if a.AccountType != "fixed_asset" && strings.TrimSpace(a.InstitutionSlug) == "" {
 		return ErrEmptyInstitution
 	}
 	if !slices.Contains(model.AccountTypes, a.AccountType) {

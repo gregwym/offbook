@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { type Account, accountTypeLabel } from '../../types/account'
 import { PartialBadge } from '../PartialBadge'
 import { LedgerBalance } from '../AccountBalance'
-import { canUpdateBalance } from '../../lib/accountActions'
+import { canUpdateBalance, isFixedAsset } from '../../lib/accountActions'
 
 // AccountHeader sits over a list filtered to one account (#657): the
 // account's balance as Accounts shows it, and the way into its
@@ -42,7 +42,7 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
               onClick={onUpdateBalance}
               className="link inline-flex min-h-10 items-center"
             >
-              Update balance
+              {isFixedAsset(account) ? 'Update value' : 'Update balance'}
             </button>
           )}
           <button
