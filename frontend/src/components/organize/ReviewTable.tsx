@@ -179,7 +179,7 @@ function Choice({ row, options, proposals, draft, busy, onChange, onNew, compact
   return <div className="min-w-0 space-y-0.5">
     {target && target.kind !== 'keep' && <p className={'text-xs wrap-anywhere ' + (group.from_mixed ? 'text-warn' : 'text-sub line-through')}>{from}</p>}
     <CategoryPicker label={'Category for ' + group.merchant} disabled={busy} value={choice} placeholder="Choose a category…" extras={extras}
-      categories={options.filter(o => group.from_mixed || o.id !== group.from_id)} pathSeparator=" › " showFullPath compact={compact}
+      categories={options} excludeID={group.from_mixed ? null : group.from_id} pathSeparator=" › " showFullPath compact={compact}
       onChange={value => onChange(choose(draft, row, value))} onNew={onNew && (name => onNew(row.key, name))} />
   </div>
 }

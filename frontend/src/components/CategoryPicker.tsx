@@ -15,13 +15,16 @@ type Item = { value: string, label: string, depth: number, category?: PickerCate
 // The list floats under the button.
 // `onNew` adds a "+ New category" entry at the end; the caller decides
 // whether that creates the category now or stages it.
-export function CategoryPicker({ label, value, placeholder, categories, extras = [], disabled, onChange, onNew, pathSeparator = ' / ', showFullPath = false, compact = false, look = 'field' }: {
+export function CategoryPicker({ label, value, placeholder, categories, extras = [], excludeID, disabled, onChange, onNew, pathSeparator = ' / ', showFullPath = false, compact = false, look = 'field' }: {
   label: string
   value: string
   // Shown when `value` matches nothing in the list.
   placeholder: string
   categories: PickerCategory[]
   extras?: PickerExtra[]
+  // Leaves this category out of the list after the tree is built, so its
+  // children keep their parent path and nesting.
+  excludeID?: number | null
   disabled?: boolean
   onChange: (value: string) => void
   // Gets the search text, so the new category can start with that name.
@@ -41,6 +44,7 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   const search = useRef<HTMLInputElement>(null)
   const id = useId()
   const nodes = flattenCategoryTree(buildCategoryTree(categories, pathSeparator))
+    .filter(n => excludeID == null || n.category.id !== excludeID)
   const q = query.trim().toLowerCase()
   const items: Item[] = [
     ...extras.filter(e => !q || e.label.toLowerCase().includes(q)).map(e => ({ ...e, depth: 0 })),
@@ -97,7 +101,7 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
           : 'flex w-full rounded-md border border-stroke bg-surface text-ink hover:border-accent/45 disabled:bg-muted ' + (compact ? 'min-h-9 px-2.5 py-1 text-[0.8125rem]' : 'min-h-10.75 px-3 text-base md:text-sm'))}>
       {row ? <span className="min-w-0 truncate">{current?.category.name ?? shown}</span>
         : <>
-          {!compact && current && <CategoryIcon category={current.category} size={24} />}
+          {current && <CategoryIcon category={current.category} size={compact ? 18 : 24} />}
           <span className="min-w-0 flex-1 truncate">{shown}</span>
         </>}
       <ChevronDown size={15} aria-hidden="true" className={'shrink-0 text-soft ' + (row ? 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100' : '')} />
@@ -112,7 +116,7 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
           onMouseDown={e => e.preventDefault()} onClick={() => choose(i)} onMouseMove={() => setActive(i)}
           className={'flex min-w-0 cursor-pointer items-center gap-2.5 wrap-anywhere px-3 text-sm ' + (compact ? 'min-h-9 ' : 'min-h-10 ') + (item.depth ? 'pl-8 ' : '') +
             (i === active ? 'bg-tint ' : '') + (item.value === value ? 'font-semibold text-accent' : 'text-ink')}>
-          {item.category && !compact && <CategoryIcon category={item.category} size={26} />}
+          {item.category && <CategoryIcon category={item.category} size={compact ? 20 : 26} />}
           {item.label}
         </li>)}
         {!items.length && <li className="px-3 py-2 text-sub">No matching categories</li>}

@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Layers } from 'lucide-react'
+import { categoryCatalog } from '../../lib/categoryTree'
 import { chooseNew, draftProblem, number, proposals, rowsFor, transactions } from '../../lib/organize'
 import { useAuthStore } from '../../store/authStore'
+import { useCategoriesStore } from '../../store/categoriesStore'
 import type { OrganizeTransaction } from '../../types/organize'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { ModalShell } from '../ModalShell'
@@ -36,6 +38,9 @@ export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
   const user = useAuthStore(s => s.user)
   const isAdmin = user?.is_admin === true
   const o = useOrganize(user?.id ?? 0, onChange)
+  const categories = useCategoriesStore(s => s.categories)
+  const fetchCategories = useCategoriesStore(s => s.fetch)
+  useEffect(() => { void fetchCategories() }, [fetchCategories])
   const [step, setStep] = useState(0)
   // The row a new category is being added for.
   const [adding, setAdding] = useState<{ key: string, name: string }>()
@@ -44,6 +49,13 @@ export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
   const [discarding, setDiscarding] = useState(false)
   const { view, run, draft, busy, saved, improved } = o
 
+  const catalog = useMemo(() => categoryCatalog(categories), [categories])
+  // Organize's options keep their roles; pickers also show the shared
+  // catalog's current icon and color for each category.
+  const options = useMemo(() => (view?.options ?? []).map((option) => {
+    const look = catalog.get(option.id)
+    return look ? { ...option, icon: look.icon ?? null, color: look.color ?? null } : option
+  }), [view, catalog])
   const suggested = view && isAdmin ? proposals(view, draft) : []
   const improvements = view?.suggestions ?? []
   const rows = view ? rowsFor(view, draft, isAdmin) : []
@@ -119,9 +131,9 @@ export function OrganizeTransactions({ waiting = 0, onChange, accountName }: {
         {working && !rows.length && !improvements.length && <p role="status">Nothing to organize.</p>}
         {reviewing && <>
           {(current > 0 || suggested.length > 0) && <h3 className="text-xl font-semibold text-ink">{steps[current].title}</h3>}
-          {current === 0 && suggested.map(p => <NewCategoryEditor key={p.key} proposal={p} options={view.options}
+          {current === 0 && suggested.map(p => <NewCategoryEditor key={p.key} proposal={p} options={options}
             onChange={next => o.change({ ...draft, created: { ...draft.created, [p.key]: next } })} />)}
-          {current === 1 && <ReviewTable rows={rows} options={view.options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName} onRecords={setRecords}
+          {current === 1 && <ReviewTable rows={rows} options={options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName} onRecords={setRecords}
             onChange={o.change} onNew={isAdmin ? (key, name) => setAdding({ key, name }) : undefined} />}
           {current === 2 && <Impact rows={selected} options={view.options} unsettled={view.unsettled} />}
         </>}

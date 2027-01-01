@@ -1,12 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
 import { server } from '../test/server'
+import { resetStores } from '../test/testUtils'
 import * as fx from '../test/fixtures'
 import { ImportTransactionsModal } from './ImportTransactionsModal'
 import { AccountImports } from './accounts/AccountImports'
 import type { ImportJob, ImportSummary } from '../types/transaction'
+
+beforeEach(() => { resetStores() })
 
 const API = '/api/v1'
 

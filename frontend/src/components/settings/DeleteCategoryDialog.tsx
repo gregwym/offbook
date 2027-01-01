@@ -3,16 +3,16 @@ import { errMsg } from '../../lib/errors'
 import { getCategoryUsage } from '../../api/categories'
 import { categoryErr } from '../../lib/categoryErr'
 import type { Category, CategoryUsage } from '../../types/category'
-import { inputClass } from '../fieldStyles'
+import { CategoryPicker } from '../CategoryPicker'
+import { Field } from '../Field'
 import { ModalShell } from '../ModalShell'
 import { usageSentence } from './categoryText'
 
 // DeleteCategoryDialog confirms deleting a category (#575). It shows what
 // uses the category and requires somewhere to move it: another category
 // (which merges the two) or Uncategorized.
-export function DeleteCategoryDialog({ category, paths, replacements, onClose, onDelete }: {
+export function DeleteCategoryDialog({ category, replacements, onClose, onDelete }: {
   category: Category
-  paths: Map<number, string>
   replacements: Category[]
   onClose: () => void
   onDelete: (replaceWith: number | 'none') => Promise<void>
@@ -83,20 +83,19 @@ export function DeleteCategoryDialog({ category, paths, replacements, onClose, o
             </p>
           )}
           {usage && (
-            <label className="block">
-              <span className="mb-1 block field-label">Move everything to</span>
-              <select
+            <Field label="Move everything to" plain>
+              <CategoryPicker
+                label="Move everything to"
                 value={target}
-                autoFocus
-                onChange={(e) => { setTarget(e.target.value); if (error) setError(null) }}
-                aria-invalid={error ? true : undefined}
-                className={inputClass}
-              >
-                <option value="">Choose a category…</option>
-                <option value="none">Uncategorized</option>
-                {replacements.map((c) => <option key={c.id} value={c.id}>{paths.get(c.id) ?? c.name}</option>)}
-              </select>
-            </label>
+                placeholder="Choose a category…"
+                categories={replacements}
+                extras={[
+                  { value: '', label: 'Choose a category…' },
+                  { value: 'none', label: 'Uncategorized' },
+                ]}
+                onChange={(value) => { setTarget(value); if (error) setError(null) }}
+              />
+            </Field>
           )}
           {usage && used && into && (
             <p className="text-sub">

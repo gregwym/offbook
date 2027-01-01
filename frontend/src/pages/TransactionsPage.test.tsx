@@ -94,7 +94,11 @@ describe('TransactionsPage choices that could not be read', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     const filters = within(screen.getByRole('dialog', { name: 'Filters' }))
     expect(filters.getByRole('option', { name: 'vacation (2)' })).toBeInTheDocument()
-    expect(filters.getByRole('option', { name: fx.categoryGroceries.name })).toBeInTheDocument()
+    fireEvent.click(filters.getByRole('button', { name: 'Category' }))
+    const categories = within(screen.getByRole('listbox', { name: 'Category' }))
+    expect(categories.getByRole('option', { name: 'All' })).toBeInTheDocument()
+    expect(categories.getByRole('option', { name: 'Uncategorized' })).toBeInTheDocument()
+    expect(categories.getByRole('option', { name: fx.categoryGroceries.name })).toBeInTheDocument()
   })
 })
 

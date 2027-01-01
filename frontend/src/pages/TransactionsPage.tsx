@@ -282,7 +282,6 @@ function TransactionList({ scope }: { scope?: Scope }) {
               waiting={waiting}
               accountName={(id) => accountByID.get(id)?.name}
               onChange={() => {
-                useCategoriesStore.setState({ loaded: false })
                 void fetchCategories()
                 actions.select([])
                 actions.dismiss()

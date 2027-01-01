@@ -1,13 +1,16 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
 import { csvImports, type Step } from '../test/csvImports'
 import { server } from '../test/server'
+import { resetStores } from '../test/testUtils'
 import * as fx from '../test/fixtures'
 import { ImportTransactionsModal } from './ImportTransactionsModal'
 import type { ImportJob } from '../types/transaction'
 import { hashFileHex } from './import/importFile'
+
+beforeEach(() => { resetStores() })
 
 const API = '/api/v1'
 
@@ -1361,6 +1364,39 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     await waitFor(() => expect(screen.queryByText('Couldn’t load your categories.')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 3)' }))
     expect(await screen.findByRole('option', { name: 'Shopping' })).toBeVisible()
+  })
+
+  it('keeps full category hierarchy, icons and colors in the preview picker', async () => {
+    const styled = [
+      { ...cardCategories[0], icon: 'shopping-cart', color: '#10B981' },
+      { ...cardCategories[2], id: 5, name: 'Dining', slug: 'dining', icon: 'utensils', color: '#F59E0B' },
+      { ...cardCategories[2], id: 6, name: 'Cafe', slug: 'dining-cafe', parent_id: 5, icon: 'landmark', color: '#3B82F6' },
+      { ...cardCategories[2], id: 10, name: 'Shopping', slug: 'shopping', icon: 'gift', color: '#EC4899' },
+    ]
+    server.use(http.get(`${API}/categories`, () => HttpResponse.json({ data: styled, total: styled.length })))
+    csvImports(() => previewResponse([coffeePurchase, refundNeeds]))
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const picker = await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' })
+    expect(picker).toHaveTextContent('Choose a category…')
+    fireEvent.click(picker)
+    const list = screen.getByRole('listbox', { name: 'Category for Shop refund (line 3)' })
+    const options = within(list).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Groceries', 'Dining', 'Cafe', 'Shopping'])
+    expect(options[0].querySelector('.lucide-shopping-cart')).not.toBeNull()
+    expect(options[1].querySelector('.lucide-utensils')).not.toBeNull()
+    expect(options[2]).toHaveClass('pl-8')
+    expect(options[2].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[2].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+    expect(options[3].querySelector('.lucide-gift')).not.toBeNull()
+    expect(options[3].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#EC4899')
+
+    fireEvent.click(options[2])
+    expect(picker).toHaveTextContent('Dining / Cafe')
+    expect(picker.querySelector('.lucide-landmark')).not.toBeNull()
   })
 
   it('imports money in without a category when none is chosen', async () => {

@@ -22,7 +22,6 @@ function mount(category: Category = COFFEE, onUpdate = vi.fn().mockResolvedValue
     <CategoryDrawer
       category={category}
       groups={[category]}
-      paths={new Map([[category.id, category.name]])}
       replacements={[]}
       onUpdate={onUpdate}
       onDelete={vi.fn()}

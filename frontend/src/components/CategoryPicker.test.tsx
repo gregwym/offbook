@@ -95,6 +95,76 @@ describe('CategoryPicker', () => {
     expect(screen.getByRole('button', { name: 'Pick a category' })).toHaveFocus()
   })
 
+  it('excludes a parent id without flattening its children, and keeps full paths in search', () => {
+    const styled: PickerCategory[] = [
+      { id: 10, name: 'Food', parent_id: null, icon: 'utensils', color: '#F59E0B' },
+      { id: 11, name: 'Coffee', parent_id: 10, icon: 'landmark', color: '#3B82F6' },
+      { id: 20, name: 'Drinks', parent_id: null, icon: 'car', color: '#10B981' },
+      { id: 21, name: 'Coffee', parent_id: 20, icon: 'gift', color: '#EC4899' },
+    ]
+    const onChange = vi.fn()
+    render(<CategoryPicker label="Pick a category" value="11" placeholder="Choose a category…" categories={styled}
+      excludeID={10} pathSeparator=" › " showFullPath onChange={onChange} />)
+    const trigger = screen.getByRole('button', { name: 'Pick a category' })
+    // The child still knows its parent path even though the parent is excluded.
+    expect(trigger).toHaveTextContent('Food › Coffee')
+    fireEvent.click(trigger)
+    const options = within(screen.getByRole('listbox', { name: 'Pick a category' })).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Food › Coffee', 'Drinks', 'Drinks › Coffee'])
+    expect(options[0].querySelector('.lucide-landmark')).not.toBeNull()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: 'coffee' } })
+    const found = within(screen.getByRole('listbox', { name: 'Pick a category' })).getAllByRole('option')
+    expect(found.map((o) => o.textContent)).toEqual(['Food › Coffee', 'Drinks › Coffee'])
+    fireEvent.click(found[0])
+    expect(onChange).toHaveBeenCalledWith('11')
+  })
+
+  it('keeps child indentation when a parent is excluded, and drops only the excluded child', () => {
+    const catsWithIcons: PickerCategory[] = [
+      { id: 10, name: 'Food', parent_id: null, icon: 'utensils', color: '#F59E0B' },
+      { id: 11, name: 'Coffee', parent_id: 10, icon: 'landmark', color: '#3B82F6' },
+      { id: 12, name: 'Tea', parent_id: 10, icon: 'gift', color: '#EC4899' },
+    ]
+    const { rerender } = render(<CategoryPicker label="Pick a category" value="11" placeholder="Choose a category…" categories={catsWithIcons}
+      excludeID={10} onChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pick a category' }))
+    let options = within(screen.getByRole('listbox', { name: 'Pick a category' })).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Coffee', 'Tea'])
+    expect(options[0]).toHaveClass('pl-8')
+    expect(options[1]).toHaveClass('pl-8')
+    expect(screen.getByRole('button', { name: 'Pick a category' })).toHaveTextContent('Food / Coffee')
+
+    rerender(<CategoryPicker label="Pick a category" value="11" placeholder="Choose a category…" categories={catsWithIcons}
+      excludeID={12} onChange={vi.fn()} />)
+    options = within(screen.getByRole('listbox', { name: 'Pick a category' })).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Food', 'Coffee'])
+    expect(options[1]).toHaveClass('pl-8')
+  })
+
+  it('keeps compact icons and colors in the trigger and options at compact size', () => {
+    const styled: PickerCategory[] = [
+      { id: 10, name: 'Food', parent_id: null, icon: 'utensils', color: '#F59E0B' },
+      { id: 11, name: 'Coffee', parent_id: 10, icon: 'landmark', color: '#3B82F6' },
+    ]
+    render(<CategoryPicker label="Pick a category" value="11" placeholder="Choose a category…" categories={styled} compact onChange={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: 'Pick a category' })
+    expect(trigger).toHaveClass('min-h-9')
+    expect(trigger.textContent).toContain('Food / Coffee')
+    expect(trigger.querySelector('.lucide-landmark')).not.toBeNull()
+    expect(trigger.querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+    expect(trigger.querySelector('svg.lucide-landmark')).toHaveAttribute('width', '9')
+
+    fireEvent.click(trigger)
+    const list = screen.getByRole('listbox', { name: 'Pick a category' })
+    const options = within(list).getAllByRole('option')
+    expect(options[0]).toHaveClass('min-h-9')
+    expect(options[0].querySelector('.lucide-utensils')).not.toBeNull()
+    expect(options[0].querySelector('svg')).toHaveAttribute('width', '10')
+    expect(options[0].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#F59E0B')
+    expect(options[1].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[1].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+  })
+
   it('does not open or dispatch when disabled', () => {
     const onChange = vi.fn()
     const onNew = vi.fn()

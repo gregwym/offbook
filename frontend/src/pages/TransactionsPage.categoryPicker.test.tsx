@@ -70,6 +70,180 @@ describe('TransactionsPage nested category picker (#959)', () => {
     resetStores()
   })
 
+  it('refreshes the row and filter pickers when the page returns to the foreground', async () => {
+    let current = [FOOD, FOOD_COFFEE, DRINKS, DRINKS_COFFEE, TRAVEL]
+    installRow()
+    server.use(http.get(`${API}/categories`, () => HttpResponse.json({ data: current, total: current.length })))
+    renderPage(<TransactionsPage />)
+    await screen.findByText('VET CLINIC 22')
+    const trigger = screen.getAllByRole('button', { name: 'Category for VET CLINIC 22' })[0]
+    fireEvent.click(trigger)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: 'drinks / coffee' } })
+    pickOption('Category for VET CLINIC 22', 'Drinks / Coffee')
+    await waitFor(() => expect(trigger).toHaveAttribute('title', 'Drinks / Coffee'))
+
+    // Another session renames Drinks, restyles its child, and adds a child
+    // under it; the page stays open and just comes back to the foreground.
+    current = [
+      { ...DRINKS, name: 'Beverages', icon: 'car', color: '#10B981' },
+      { ...DRINKS_COFFEE, name: 'Latte', icon: 'landmark', color: '#3B82F6' },
+      { ...TRAVEL, parent_id: DRINKS.id, icon: 'plane', color: '#8B5CF6' },
+    ]
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(trigger).toHaveAttribute('title', 'Beverages / Latte'))
+    expect(trigger).toHaveTextContent('Latte')
+
+    fireEvent.click(trigger)
+    let options = optionsFor('Category for VET CLINIC 22')
+    expect(options.map((o) => o.textContent)).toEqual(['Uncategorized', 'Beverages', 'Latte', 'Travel', '+ New category'])
+    expect(options[2]).toHaveClass('pl-8')
+    expect(options[2].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[2].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+    expect(options[3]).toHaveClass('pl-8')
+    expect(options[3].querySelector('.lucide-plane')).not.toBeNull()
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search categories' }), { key: 'Escape' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const dialog = screen.getByRole('dialog', { name: 'Filters' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Category' }))
+    options = optionsFor('Category')
+    expect(options.map((o) => o.textContent)).toEqual(['All', 'Uncategorized', 'Beverages', 'Latte', 'Travel'])
+    expect(options[3]).toHaveClass('pl-8')
+    expect(options[3].querySelector('.lucide-landmark')).not.toBeNull()
+  })
+
+  it('shows compact category icons in the bulk actions picker', async () => {
+    const styled = [
+      { ...FOOD, icon: 'utensils', color: '#F59E0B' },
+      { ...FOOD_COFFEE, icon: 'landmark', color: '#3B82F6' },
+      { ...DRINKS, icon: 'car', color: '#10B981' },
+      TRAVEL,
+    ]
+    installRow()
+    server.use(categoryList(styled))
+    renderPage(<TransactionsPage />)
+    await screen.findByText('VET CLINIC 22')
+    startSelecting()
+    fireEvent.click(screen.getByLabelText(/select all \d+ selectable transactions on this page/i))
+    const bar = screen.getByRole('region', { name: 'Bulk actions' })
+    const trigger = within(bar).getByRole('button', { name: 'Set category for selected' })
+    expect(trigger).toHaveClass('min-h-9')
+    fireEvent.click(trigger)
+    const options = optionsFor('Set category for selected')
+    expect(options.map((o) => o.textContent)).toEqual(['Uncategorized', 'Food', 'Coffee', 'Drinks', 'Travel', '+ New category'])
+    expect(options[2]).toHaveClass('pl-8')
+    expect(options[2].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[2].querySelector('svg')).toHaveAttribute('width', '10')
+    expect(options[2].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+  })
+
+  it('filters by a nested, searchable picker with All and Uncategorized and real category icons', async () => {
+    const styled = [
+      { ...FOOD, icon: 'utensils', color: '#F59E0B' },
+      { ...FOOD_COFFEE, icon: 'landmark', color: '#3B82F6' },
+      { ...DRINKS, icon: 'car', color: '#10B981' },
+      { ...DRINKS_COFFEE, icon: 'gift', color: '#EC4899' },
+      TRAVEL,
+    ]
+    installRow()
+    server.use(categoryList(styled))
+    renderPage(<TransactionsPage />)
+    await screen.findByText('VET CLINIC 22')
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const dialog = screen.getByRole('dialog', { name: 'Filters' })
+    const trigger = within(dialog).getByRole('button', { name: 'Category' })
+    expect(trigger).toHaveTextContent('All')
+    fireEvent.click(trigger)
+    let options = optionsFor('Category')
+    expect(options.map((o) => o.textContent)).toEqual(['All', 'Uncategorized', 'Food', 'Coffee', 'Drinks', 'Coffee', 'Travel'])
+    expect(options[3]).toHaveClass('pl-8')
+    expect(options[2].querySelector('.lucide-utensils')).not.toBeNull()
+    expect(options[3].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[3].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: 'coffee' } })
+    options = optionsFor('Category')
+    expect(options.map((o) => o.textContent)).toEqual(['Food / Coffee', 'Drinks / Coffee'])
+    fireEvent.click(options[0])
+    expect(trigger).toHaveTextContent('Food / Coffee')
+    expect(trigger.querySelector('.lucide-landmark')).not.toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Show/ }))
+    expect(screen.getByRole('list', { name: 'Active filters' })).toHaveTextContent('Category: Coffee')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters · 1' }))
+    const reopened = screen.getByRole('dialog', { name: 'Filters' })
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Category' }))
+    pickOption('Category', 'Uncategorized')
+    expect(within(reopened).getByRole('button', { name: 'Category' })).toHaveTextContent('Uncategorized')
+    fireEvent.click(within(reopened).getByRole('button', { name: /^Show/ }))
+    expect(screen.getByRole('list', { name: 'Active filters' })).toHaveTextContent('Category: Uncategorized')
+  })
+
+  it('adds a transaction through the nested category picker with icons and saves the chosen id', async () => {
+    const styled = [
+      { ...FOOD, icon: 'utensils', color: '#F59E0B' },
+      { ...FOOD_COFFEE, icon: 'landmark', color: '#3B82F6' },
+      { ...DRINKS, icon: 'car', color: '#10B981' },
+      { ...DRINKS_COFFEE, icon: 'gift', color: '#EC4899' },
+      TRAVEL,
+    ]
+    const created: unknown[] = []
+    installRow()
+    server.use(
+      categoryList(styled),
+      http.post(`${API}/transactions`, async ({ request }) => {
+        created.push(await request.json())
+        return HttpResponse.json({ data: fx.transaction1 }, { status: 201 })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    await screen.findByText('VET CLINIC 22')
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add transaction' })
+    const trigger = within(dialog).getByRole('button', { name: 'Category' })
+    expect(trigger).toHaveTextContent('Uncategorized')
+    fireEvent.click(trigger)
+    let options = within(screen.getByRole('listbox', { name: 'Category' })).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Uncategorized', 'Food', 'Coffee', 'Drinks', 'Coffee', 'Travel'])
+    expect(options[2]).toHaveClass('pl-8')
+    expect(options[2].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[2].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: 'coffee' } })
+    options = within(screen.getByRole('listbox', { name: 'Category' })).getAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['Food / Coffee', 'Drinks / Coffee'])
+    fireEvent.click(options[1])
+    expect(trigger).toHaveTextContent('Drinks / Coffee')
+    expect(trigger.querySelector('.lucide-gift')).not.toBeNull()
+    fireEvent.change(within(dialog).getByLabelText('Amount (negative = spending)'), { target: { value: '-12.50' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({ category_id: DRINKS_COFFEE.id, amount: '-12.50' })
+  })
+
+  it('keeps Uncategorized in the add-transaction picker without choosing a category', async () => {
+    const created: unknown[] = []
+    installRow()
+    server.use(
+      categoryList(),
+      http.post(`${API}/transactions`, async ({ request }) => {
+        created.push(await request.json())
+        return HttpResponse.json({ data: fx.transaction1 }, { status: 201 })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    await screen.findByText('VET CLINIC 22')
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add transaction' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Category' }))
+    pickOption('Category', 'Travel')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Category' }))
+    pickOption('Category', 'Uncategorized')
+    expect(within(dialog).getByRole('button', { name: 'Category' })).toHaveTextContent('Uncategorized')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({ category_id: null })
+  })
+
   it('nests the row list, searches same-name paths, selects by id and restores focus (#959)', async () => {
     const { patched } = installRow()
     renderPage(<TransactionsPage />)

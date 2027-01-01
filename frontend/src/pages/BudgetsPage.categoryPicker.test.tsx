@@ -160,6 +160,45 @@ describe('Budgets page nested category picker (#959)', () => {
     expect(screen.getByRole('dialog', { name: 'New shared budget' })).toBeInTheDocument()
   })
 
+  it('shows categories changed in another session as soon as the page returns to the foreground', async () => {
+    let current = [
+      { ...DRINKS, icon: 'car', color: '#10B981' },
+      { ...DRINKS_COFFEE, icon: 'gift', color: '#EC4899' },
+      TRAVEL,
+    ]
+    server.use(
+      http.get(`${API}/categories`, () => HttpResponse.json({ data: current, total: current.length })),
+      http.get(`${API}/budgets`, () => HttpResponse.json({ data: [], total: 0 })),
+    )
+    renderPage(<BudgetsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New budget' }))
+    const dlg = screen.getByRole('dialog', { name: 'New budget' })
+    const trigger = within(dlg).getByRole('button', { name: 'Category' })
+    fireEvent.click(trigger)
+    expect(optionsFor('Category').map((o) => o.textContent)).toEqual(['— pick one —', 'Drinks', 'Coffee', 'Travel', '+ New category'])
+
+    // Another session renames Drinks, renames and restyles its child, and
+    // moves Travel under it; no reload or revisit happens here.
+    current = [
+      { ...DRINKS, name: 'Beverages', icon: 'car', color: '#10B981' },
+      { ...DRINKS_COFFEE, name: 'Latte', icon: 'landmark', color: '#3B82F6' },
+      { ...TRAVEL, parent_id: DRINKS.id, icon: 'plane', color: '#8B5CF6' },
+    ]
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(optionsFor('Category').map((o) => o.textContent)).toEqual([
+      '— pick one —', 'Beverages', 'Latte', 'Travel', '+ New category',
+    ]))
+    const options = optionsFor('Category')
+    expect(options[2]).toHaveClass('pl-8')
+    expect(options[2].querySelector('.lucide-landmark')).not.toBeNull()
+    expect(options[2].querySelector<HTMLElement>('span[style]')?.getAttribute('style')).toContain('#3B82F6')
+    expect(options[3]).toHaveClass('pl-8')
+    expect(options[3].querySelector('.lucide-plane')).not.toBeNull()
+    fireEvent.click(options[2])
+    expect(trigger).toHaveTextContent('Beverages / Latte')
+    expect(trigger.querySelector('.lucide-landmark')).not.toBeNull()
+  })
+
   it('shows the shared custom category but no create option to an ordinary member', async () => {
     setHouseholdScope(10)
     useAuthStore.setState({ user: { id: 2, is_admin: false } })

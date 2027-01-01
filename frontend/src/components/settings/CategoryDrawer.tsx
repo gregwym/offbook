@@ -22,10 +22,9 @@ type CategoryPatch = { name?: string; parent_id?: number | null; icon?: string |
 const iconLabel = (id: string) => CATEGORY_ICON_OPTIONS.find((option) => option.id === id)?.label ?? 'Tag'
 
 // CategoryDrawer renames, moves and restyles a category, and leads to deleting it.
-export function CategoryDrawer({ category, groups, paths, replacements, onUpdate, onDelete, onClose }: {
+export function CategoryDrawer({ category, groups, replacements, onUpdate, onDelete, onClose }: {
   category: Category
   groups: Category[]
-  paths: Map<number, string>
   replacements: Category[]
   onUpdate: (patch: CategoryPatch) => Promise<void>
   onDelete: (replaceWith: number | 'none') => Promise<void>
@@ -199,7 +198,6 @@ export function CategoryDrawer({ category, groups, paths, replacements, onUpdate
       {deleting && (
         <DeleteCategoryDialog
           category={category}
-          paths={paths}
           replacements={replacements}
           onDelete={async (replaceWith) => { await onDelete(replaceWith); onClose() }}
           onClose={() => setDeleting(false)}

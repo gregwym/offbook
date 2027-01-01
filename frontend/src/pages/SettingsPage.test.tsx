@@ -423,6 +423,10 @@ describe('SettingsPage categories', () => {
     const coffee = mk(98, 'Coffee')
     const cafes = mk(99, 'Cafes')
     const usage = { transactions: 3, splits: 1, rules: 1, budgets: 1, subcategories: 0 }
+    const pickMoveTarget = async (name: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Move everything to' }))
+      fireEvent.click(within(screen.getByRole('listbox', { name: 'Move everything to' })).getByRole('option', { name }))
+    }
 
     it('requires a destination, then merges into the chosen category', async () => {
       let deleted: string | null = null
@@ -445,7 +449,7 @@ describe('SettingsPage categories', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('Choose where to move what uses this category.')
       expect(deleted).toBeNull()
 
-      fireEvent.change(screen.getByLabelText('Move everything to'), { target: { value: '99' } })
+      await pickMoveTarget('Cafes')
       expect(screen.getByText(/moves to “Cafes”, which merges the two/)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Merge into “Cafes”' }))
 
@@ -471,7 +475,7 @@ describe('SettingsPage categories', () => {
 
       fireEvent.click(await screen.findByRole('button', { name: 'Edit Coffee' }))
       fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Coffee' }))
-      fireEvent.change(await screen.findByLabelText('Move everything to'), { target: { value: 'none' } })
+      await pickMoveTarget('Uncategorized')
       expect(screen.getByText(/become uncategorized/)).toHaveTextContent('Budgets for “Coffee” are removed.')
       fireEvent.click(screen.getByRole('button', { name: 'Delete “Coffee”' }))
 
@@ -490,7 +494,7 @@ describe('SettingsPage categories', () => {
 
       fireEvent.click(await screen.findByRole('button', { name: 'Edit Coffee' }))
       fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Coffee' }))
-      fireEvent.change(await screen.findByLabelText('Move everything to'), { target: { value: '99' } })
+      await pickMoveTarget('Cafes')
       fireEvent.click(screen.getByRole('button', { name: 'Merge into “Cafes”' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('That category is no longer available. Pick another one.')
       expect(screen.getByRole('button', { name: 'Merge into “Cafes”' })).toBeEnabled()
@@ -743,7 +747,8 @@ describe('SettingsPage grouped category list', () => {
     fireEvent.click(within(row(12)!).getByRole('button', { name: 'Edit Flat white' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Flat white' }))
     expect(await screen.findByText('Used by 2 transactions.')).toBeVisible()
-    fireEvent.change(screen.getByLabelText('Move everything to'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Move everything to' }))
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Move everything to' })).getByRole('option', { name: 'Other' }))
     fireEvent.click(screen.getByRole('button', { name: 'Merge into “Other”' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Merged “Flat white” into “Other”'))
     expect(deleted).toBe('5')

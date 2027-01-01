@@ -1,5 +1,5 @@
 import {
-  ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Building, Car, Coins, DollarSign, Film, Fuel, Gift, GraduationCap, HeartPulse, House, Percent, Plane, Receipt,
+  ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Building, Car, Coins, DollarSign, Film, Fuel, Gift, GraduationCap, HeartPulse, House, Landmark, Percent, Plane, Receipt,
   Repeat, Scale, Shield, Shirt, ShoppingBag, ShoppingCart, Sparkles, Split, Tag, TrendingUp, Utensils, Zap, type LucideIcon,
 } from 'lucide-react'
 
@@ -12,6 +12,7 @@ export const CATEGORY_ICON_OPTIONS: { id: string; label: string; Icon: LucideIco
   { id: 'fuel', label: 'Fuel', Icon: Fuel },
   { id: 'home', label: 'Home', Icon: House },
   { id: 'building', label: 'Building', Icon: Building },
+  { id: 'landmark', label: 'Landmark', Icon: Landmark },
   { id: 'zap', label: 'Utilities', Icon: Zap },
   { id: 'heart-pulse', label: 'Health', Icon: HeartPulse },
   { id: 'shield', label: 'Insurance', Icon: Shield },
