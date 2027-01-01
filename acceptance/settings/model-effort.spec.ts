@@ -43,7 +43,7 @@ async function mockAPI(page: Page) {
     if (path === '/setup/status') return json(route, { data: { bootstrapped: true, signup_mode: 'invite_only' } })
     if (path === '/me') return json(route, { data: { id: 1, user_id: 1, email: 'synthetic@example.test' } })
     if (path === '/me/scope') return json(route, { data: { active: 'personal', available: ['personal'], household_id: null } })
-    if (path === '/me/settings') return json(route, { data: { user_id: 1, auto_price_refresh: false } })
+    if (path === '/me/settings') return json(route, { data: { user_id: 1 } })
     if (path === '/me/mcp-keys') return json(route, { data: [], total: 0 })
     if (path === '/ai/settings' && method === 'GET') return json(route, { data: settings })
     if (path === '/ai/connections/1/models' && method === 'GET') {

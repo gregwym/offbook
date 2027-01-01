@@ -771,7 +771,7 @@ describe('SettingsPage global AI settings', () => {
       }),
     )
     renderSettings('ai')
-    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
+    expect(await screen.findByText('Changes this Offbook for everyone.')).toBeVisible()
     expect(screen.getByText(/API key|Key configured/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Edit Categorization' }))
     fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: '1' } })

@@ -18,7 +18,7 @@ export function AccountsCard({ data }: { data: InsightsData }) {
   // A member who just joined sees the others' accounts here, but none of
   // their own count until they choose which ones to share.
   const noneMine = !personal && !data.accounts.some((a) => a.own)
-  const chooseShared = <DetailLink to="/h/settings" className="link">Choose which accounts to share in Household settings</DetailLink>
+  const chooseShared = <DetailLink to="/settings/household" className="link">Choose which accounts to share in Household settings</DetailLink>
   const [ledger, setLedger] = useState<Row | null>(null)
   return (
     <section aria-label="Accounts" className="card card-pad min-w-0">

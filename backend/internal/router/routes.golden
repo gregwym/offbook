@@ -68,6 +68,7 @@ GET /api/v1/reports/summary
 GET /api/v1/reports/transactions
 GET /api/v1/savings-goals
 GET /api/v1/savings-goals/:id/contributions
+GET /api/v1/server/settings
 GET /api/v1/setup/status
 GET /api/v1/transactions
 GET /api/v1/transactions/tags
@@ -86,6 +87,7 @@ PATCH /api/v1/me/scope
 PATCH /api/v1/me/settings
 PATCH /api/v1/plaid/items/:item_id/preferences
 PATCH /api/v1/savings-goals/:id
+PATCH /api/v1/server/settings
 PATCH /api/v1/transactions/:id
 PATCH /api/v1/transactions/:id/acknowledge
 POST /api/v1/accounts

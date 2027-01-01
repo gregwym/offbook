@@ -1,8 +1,14 @@
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
+// Settings is one page for every book: what it shows never depends on the
+// chosen book.
+export function isSettingsPath(pathname: string): boolean {
+  return pathname === '/settings' || pathname.startsWith('/settings/')
+}
+
 // The URL is the source of truth for which book a page belongs to. Only the
 // /h/* surfaces belong to the household book; every other authenticated route
-// belongs to the personal book.
+// except Settings belongs to the personal book.
 export function bookForPath(pathname: string): Scope {
   return pathname === '/h' || pathname.startsWith('/h/') ? SCOPE_HOUSEHOLD : SCOPE_PERSONAL
 }
@@ -17,7 +23,7 @@ const HOUSEHOLD_TO_PERSONAL: Record<string, string> = {
   '/h/budgets': '/budgets',
   '/h/goals': '/savings-goals',
   '/h/reports': '/reports',
-  '/h/members': '/insights',
+  '/h/members': '/settings',
   '/h/settings': '/settings',
   '/h/ai': '/settings',
 }
@@ -35,13 +41,11 @@ const PERSONAL_TO_HOUSEHOLD: Record<string, string> = {
   '/budgets': '/h/budgets',
   '/savings-goals': '/h/goals',
   '/reports': '/h/reports',
-  '/settings': '/h/settings',
 }
 
 export function pathForBookSwitch(target: Scope, pathname: string): string {
-  if (target === SCOPE_HOUSEHOLD) {
-    return PERSONAL_TO_HOUSEHOLD[pathname.startsWith('/settings/') ? '/settings' : pathname] ?? '/h/insights'
-  }
+  if (isSettingsPath(pathname)) return pathname
+  if (target === SCOPE_HOUSEHOLD) return PERSONAL_TO_HOUSEHOLD[pathname] ?? '/h/insights'
   if (bookForPath(pathname) === SCOPE_HOUSEHOLD) {
     return personalPathForHouseholdPath(pathname)
   }

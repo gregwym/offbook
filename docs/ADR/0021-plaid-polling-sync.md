@@ -99,7 +99,7 @@ sign-in requirement still triggers its own reconnect alert.
   `prices.Scheduler`'s shape: `RunOnce`, `WithJitter`, `WithPause`) and
   `PlaidItemRepository.ListAllActive` / `.TryStartSync` — the same
   "one repo method exists for the periodic job to iterate cross-user"
-  pattern `UserSettingsRepository.ListAutoRefreshUserIDs` and
+  pattern `InstanceConfigRepository.ListPriceRefreshUserIDs` and
   `household.RunPurge` already use. No other read path on
   `PlaidItemRepository` crosses `user_id`.
 - `cmd/server/main.go` builds its own `plaid.Service` instance for the job —

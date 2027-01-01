@@ -14,6 +14,12 @@ Linked Institutions has Pause auto-sync, Resume and the number of days on each c
 
 Disconnecting a bank ends its connection at Plaid first, then in Offbook. Accounts stop updating unless a newer connection has taken over. In either case, Offbook keeps all existing accounts, transactions, balances and holdings. If Plaid does not confirm, Offbook keeps the connection so the owner can try again. See [Disconnecting an institution](../ops/plaid-production.md#disconnecting-an-institution).
 
+## Settings
+
+Settings is one page with one address for each section. It is the same in every book, and its groups say who a change reaches: this device, just you, your household, everyone on this server. Household members and sharing are part of it; the household group shows only to people in a household. Old household addresses lead to the matching section.
+
+Daily price updates, who can create an account, the AI connections and models, and the category list belong to the server. Everyone sees them and only an administrator changes them; the server refuses anyone else. Daily price updates cover what everyone holds, and while they are off nothing is asked in the background. See `TestServerSettings`, `TestScheduler_RunOnce_FollowsServerSetting`, `TestMigration000113_KeepsAdministratorsChoice` and `acceptance/settings/settings-levels.spec.ts`.
+
 ## Managing categories
 
 The instance has one shared, two-level category list. Everyone sees and uses the same list, and joining or leaving a household changes nothing about it. An administrator adds, renames, moves, restyles (icon and color), merges and deletes categories in **Settings → Categories**. Every category has a color: a new or still uncolored category uses a stable color from its ID, and a saved choice wins. Income, Interest, Dividends, Rewards, Transfer, Reconciliation, Investments, Investment Buys, Investment Sells and Stock Splits keep their accounting role: they can be renamed and restyled, not deleted or moved. Merging or deleting a used category asks for a replacement and moves everything that refers to it, without changing an amount.

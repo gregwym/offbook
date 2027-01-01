@@ -30,7 +30,7 @@ export function GlobalAISettingsSection() {
   }
 
   return (
-    <SettingsCard title="AI settings" sub="Applies to everyone on this Offbook instance." saved={notice}>
+    <SettingsCard title="AI settings" saved={notice}>
       {error && settings && <div role="alert" className="note note-error mb-4">{error}</div>}
       {!settings ? (
         error ? <LoadFailed what="the AI settings" retry={() => void refresh()} /> : <p className="text-soft">Loading AI settings…</p>
@@ -42,7 +42,6 @@ export function GlobalAISettingsSection() {
         </div>
       ) : (
         <>
-          <p className="text-sub">An instance administrator manages these AI services.</p>
           {settings.use_cases.length === 0 && <p className="mt-2">AI features are off. CSV imports and your ledger work without them.</p>}
           <ul className="mt-2">
             {settings.use_cases.map((uc) => (

@@ -72,7 +72,7 @@ describe('After tax (#1261)', () => {
       http.patch('*/me/settings', async ({ request }) => {
         bodies.push(await request.json())
         saved = true
-        return HttpResponse.json({ data: { user_id: 1, auto_price_refresh: false, classification_preferences: '', long_term_tax_rate: '20', short_term_tax_rate: '35' } })
+        return HttpResponse.json({ data: { user_id: 1, classification_preferences: '', long_term_tax_rate: '20', short_term_tax_rate: '35' } })
       }),
     )
     renderPage(<InsightsPage />)
@@ -100,7 +100,7 @@ describe('After tax (#1261)', () => {
       http.patch('*/me/settings', async ({ request }) => {
         bodies.push(await request.json())
         cleared = true
-        return HttpResponse.json({ data: { user_id: 1, auto_price_refresh: false, classification_preferences: '' } })
+        return HttpResponse.json({ data: { user_id: 1, classification_preferences: '' } })
       }),
     )
     renderPage(<InsightsPage />)
