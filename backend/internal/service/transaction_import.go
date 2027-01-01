@@ -593,17 +593,22 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 		if id, known := b.reference(uid, aid, row.Reference); known || refs[row.Reference] > 1 {
 			match := slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == id && !c.Pending })
-			if !match || used[id] || refs[row.Reference] > 1 || !sameTrade(b, b.row(id), row.Cash) {
+			if match && !used[id] && refs[row.Reference] <= 1 && sameTrade(b, b.row(id), row.Cash) {
+				// This exact ID and both sides of the posting agree.
+				rr.Candidates = nil
+				rr.Status, rr.Match = ImportDuplicate, id
+				e.TransactionID = &rr.Match
+				used[id] = true
+				continue
+			}
+			// What a bank statement prints next to a payment can be the number of
+			// the company or card, which all its payments share. There the day,
+			// the amount and the balances tell entries apart.
+			if !settled || source == "csv" {
 				rr.Candidates = nil
 				rr.Status, rr.Conflict, rr.Error = ImportReviewRow, true, "Conflicting transaction ID. Check the original and revised details."
 				continue
 			}
-			// This exact ID and both sides of the posting agree.
-			rr.Candidates = nil
-			rr.Status, rr.Match = ImportDuplicate, id
-			e.TransactionID = &rr.Match
-			used[id] = true
-			continue
 		}
 		if choice > 0 {
 			t := b.row(choice)
