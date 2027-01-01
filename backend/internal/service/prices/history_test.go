@@ -11,6 +11,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -157,6 +158,57 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 		t.Errorf("late close of a sold stock: %s", got)
 	}
 	splits("2026-12-08 8:1", "2026-12-29 1:8") // Read again, saved once.
+}
+
+// The refresh that saves a split also adds it to the ledgers whose bank already
+// counted it, without waiting for their next sync.
+func TestRefreshForUser_AddsTheSplitThatTheBankReported(t *testing.T) {
+	g := openTestDB(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	user := seedUser(t, g)
+	account, stock := seedAccount(t, g, user), seedEquityAsset(t, g, usd)
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", user).Delete(&model.Transaction{})
+		g.Where("user_id = ?", user).Delete(&model.AccountBalanceObservation{})
+		g.Where("asset_id = ?", stock).Delete(&model.Price{})
+	})
+	if err := g.Create(&model.Transaction{UserID: user, AccountID: account.ID, AssetID: stock, Amount: decimal.NewFromInt(21),
+		TransactionDate: day(7), Kind: model.KindOpeningBalance, Source: "system"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for d, units := range map[int]int64{7: 21, 16: 168} {
+		if err := g.Create(&model.AccountBalanceObservation{UserID: user, AccountID: account.ID, AssetID: stock,
+			ObservedQuantity: decimal.NewFromInt(units), AsOf: day(d).Add(15 * time.Hour), Source: "plaid"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedPosition(t, g, user, account.ID, stock, "21")
+
+	market := &fakeMarket{}
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repository.NewPriceRepository(g)).
+		WithHistory(market).WithSplits(func(ctx context.Context) error { return service.SettleAllSplits(ctx, g) })
+	held := func(now int) string {
+		t.Helper()
+		svc.SetClock(func() time.Time { return day(now).Add(12 * time.Hour) })
+		if _, err := svc.RefreshForUser(t.Context(), user); err != nil {
+			t.Fatal(err)
+		}
+		var p model.Position
+		if err := g.Where("account_id = ? AND asset_id = ?", account.ID, stock).First(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+		return p.Quantity.String()
+	}
+	if got := held(17); got != "21" {
+		t.Errorf("before the market names it: %s units, want 21", got)
+	}
+	market.splits = []prices.Split{{Day: day(15), UnitsAfter: decimal.NewFromInt(8), UnitsBefore: decimal.NewFromInt(1)}}
+	for _, now := range []int{18, 19} {
+		if got := held(now); got != "168" {
+			t.Errorf("after the refresh on day %d: %s units, want 168", now, got)
+		}
+	}
 }
 
 // Assets a source always fails on cannot keep the others from their prices.

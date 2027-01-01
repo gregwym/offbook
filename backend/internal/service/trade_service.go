@@ -157,12 +157,19 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 
 	var record TradeRecord
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 
 		if err := txRepo.CreateTradePair(ctx, secLeg, cashLeg); err != nil {
 			return fmt.Errorf("create trade pair: %w", err)
 		}
 
+		// The trade can be what a split was waiting for.
+		if err := SettleSplits(ctx, tx, userID); err != nil {
+			return err
+		}
 		secPos, err := RefreshTraded(ctx, tx, userID, accountID, in.AssetID)
 		if err != nil {
 			return err
@@ -189,6 +196,9 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 // Delete removes both sides of the trade that contains the given entry.
 func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		leg, err := repository.NewTransactionRepository(tx).GetWithHidden(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) || err == nil && (leg.Kind != model.KindTradeLeg || leg.TransferPairID == nil) {
 			return ErrTradeNotFound
@@ -196,7 +206,10 @@ func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 		if err != nil {
 			return err
 		}
-		return deleteTrade(ctx, tx, leg)
+		if err := deleteTrade(ctx, tx, leg); err != nil {
+			return err
+		}
+		return SettleSplits(ctx, tx, userID)
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -187,6 +188,37 @@ func PricesAt(ctx context.Context, db *gorm.DB, queries []PriceAtQuery, newestTi
 		) p
 	`, pq.Array(assets), pq.Array(quotes), pq.Array(asOfs)).Scan(&rows).Error
 	return rows, err
+}
+
+// BankPricesAt reads the newest price that a bank gave for each query, no older
+// than within. A query without one is absent.
+func BankPricesAt(ctx context.Context, db *gorm.DB, queries []PriceAtQuery, within time.Duration) (map[PriceAtQuery]decimal.Decimal, error) {
+	out := make(map[PriceAtQuery]decimal.Decimal, len(queries))
+	if len(queries) == 0 {
+		return out, nil
+	}
+	assets, quotes := make([]int64, len(queries)), make([]int64, len(queries))
+	from, until := make([]time.Time, len(queries)), make([]time.Time, len(queries))
+	for i, q := range queries {
+		assets[i], quotes[i], from[i], until[i] = q.AssetID, q.QuoteAssetID, q.AsOf.Add(-within), q.AsOf
+	}
+	var rows []struct {
+		N     int
+		Price decimal.Decimal
+	}
+	if err := db.WithContext(ctx).Raw(`
+		SELECT q.n, p.price FROM unnest(?::bigint[], ?::bigint[], ?::timestamptz[], ?::timestamptz[]) WITH ORDINALITY AS q(asset_id, quote_asset_id, since, until, n)
+		CROSS JOIN LATERAL (
+			SELECT price FROM prices p
+			WHERE p.asset_id = q.asset_id AND p.quote_asset_id = q.quote_asset_id AND p.source = 'plaid' AND p.as_of BETWEEN q.since AND q.until
+			ORDER BY p.as_of DESC LIMIT 1
+		) p`, pq.Array(assets), pq.Array(quotes), pq.Array(from), pq.Array(until)).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[queries[row.N-1]] = row.Price
+	}
+	return out, nil
 }
 
 func (r *priceRepo) Insert(ctx context.Context, p *model.Price) error {

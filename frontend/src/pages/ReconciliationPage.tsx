@@ -70,7 +70,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         await confirmDifference(accountId, cp)
         done++
       }
-      setNotice(done === 1 ? 'Adjustment recorded. The ledger has been updated.' : `${done} adjustments recorded. The ledger has been updated.`)
+      setNotice(done === 1 ? `${cps[0].split ? 'Stock split' : 'Adjustment'} recorded. The ledger has been updated.` : `${done} adjustments recorded. The ledger has been updated.`)
     } catch {
       setNotice(done === 0
         ? 'Could not confirm this difference. Check the updated report before trying again.'
