@@ -124,7 +124,7 @@ test('going back finds the page as it was left', async ({ page }) => {
     await expect(banner.getByTestId('spend-total')).toContainText('100.00')
     await expect(banner).toContainText(kinds[0].name)
     await expect(main.getByRole('searchbox')).toHaveValue('Shop 0')
-    expect(page.url()).toBe(drill)
+    expect(page.url()).toBe(`${drill}&search=Shop+0`)
     await main.getByRole('link', { name: 'Back to Insights' }).click()
     await expect(page).toHaveURL(/\/insights\?.*period=last-month/)
   })

@@ -27,8 +27,9 @@ test('one portfolio combines two accounts and separates money paid in from gain'
   const coverage = page.getByRole('dialog')
   await expect(coverage.getByText('Records from ' + ago(80))).toHaveCount(2)
   await expectNoClipping(page, 'coverage before the first record')
-  await page.goto('/insights')
-  await page.getByRole('link', { name: 'Investments', exact: true }).click()
+  // Investments remembers the days it was left at (#1336); a link that names
+  // its own goes first.
+  await page.goto('/investments?period=1y')
   const card = page.getByRole('region', { name: 'Portfolio value' })
   await expect(card).toContainText('$43,200')
   await expect(card).toContainText('$36,000')
