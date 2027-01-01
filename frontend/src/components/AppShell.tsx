@@ -13,6 +13,7 @@ import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } f
 import { HouseholdCreateModal } from './HouseholdCreateModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
+import { UpdateAvailableToast } from './UpdateAvailableToast'
 import { useAuthStore } from '../store/authStore'
 import { useReconnectStore } from '../store/reconnectStore'
 import { useScopeStore } from '../store/scopeStore'
@@ -283,6 +284,7 @@ export function AppShell() {
         )}
       </nav>
       {createOpen && <HouseholdCreateModal onClose={() => setCreateOpen(false)} />}
+      <UpdateAvailableToast />
     </div>
   )
 }

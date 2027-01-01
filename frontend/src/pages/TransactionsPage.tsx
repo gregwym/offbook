@@ -506,7 +506,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         <Toast
           message={actions.outcome.message}
           busy={actions.busy}
-          onUndo={actions.outcome.undo && (() => void actions.outcome?.undo?.())}
+          onAction={actions.outcome.undo && (() => void actions.outcome?.undo?.())}
           onDismiss={actions.dismiss}
         />
       )}

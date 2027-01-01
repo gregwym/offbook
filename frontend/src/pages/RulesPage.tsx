@@ -224,7 +224,7 @@ export function RulesPage() {
         <Toast
           message={outcome.message}
           busy={busy}
-          onUndo={outcome.receipt === undefined ? undefined : () => void undo(outcome.receipt!)}
+          onAction={outcome.receipt === undefined ? undefined : () => void undo(outcome.receipt!)}
           onDismiss={() => setOutcome(null)}
         />
       )}
