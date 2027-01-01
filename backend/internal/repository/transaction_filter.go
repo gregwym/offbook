@@ -73,7 +73,7 @@ func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
 func spendLineFilter(line, merchant string, userID int64, f TransactionFilter) (string, []any) {
 	own, value := ShownAccounts(userID).where(line+".user_id", line+".account_id")
 	cond := own + ` AND ` + line + `.deleted_at IS NULL AND ` + line + `.is_transfer = FALSE
-		AND ` + line + `.kind = 'flow' AND (` + line + `.amount < 0 OR ` + line + `.is_refund)`
+		AND ` + line + `.kind = 'flow' AND ` + spendingLine(line)
 	args := []any{value}
 	if f.AccountID != nil {
 		cond += " AND " + line + ".account_id = ?"

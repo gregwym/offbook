@@ -358,12 +358,12 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
                               active ? 'bg-tint' : ''
                             }`}
                           >
-                            <span className="dot shrink-0" style={{ background: row.refund ? 'var(--color-loss)' : row.color }} aria-hidden="true" />
+                            <span className="dot shrink-0" style={{ background: row.negative ? 'var(--color-loss)' : row.color }} aria-hidden="true" />
                             <span className="min-w-0 flex-1 break-words text-body">{row.name}</span>
                             <span className="hidden h-2 w-[23%] shrink-0 overflow-hidden rounded-full bg-muted sm:block" aria-hidden="true">
                               <span
                                 className="block h-full rounded-full"
-                                style={{ background: row.refund ? 'var(--color-loss)' : row.color, width: `${100 * Math.min(1, Math.abs(row.value) / max)}%` }}
+                                style={{ background: row.negative ? 'var(--color-loss)' : row.color, width: `${100 * Math.min(1, Math.abs(row.value) / max)}%` }}
                               />
                             </span>
                             <AmountDisplay amount={row.amount} currency={currency} className="min-w-16 text-right font-medium text-ink" />
@@ -405,7 +405,7 @@ export function CashFlowReport({ scope, report, options, catalog, viewKey, chart
       {methodOpen && (
         <ModalShell look="dialog" title="How it adds up" onClose={() => setMethodOpen(false)} dismissable>
           <div className="sheet-body space-y-3 text-sm text-body">
-            <p><b className="font-semibold text-ink">Income</b> includes dividends. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
+            <p><b className="font-semibold text-ink">Income</b> includes dividends, less anything taken back in an Income category, such as a payroll correction. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
             <p><b className="font-semibold text-ink">Spending</b> is purchases less refunds in the selected dates. A split contributes only its matching parts.</p>
             <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
             <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>

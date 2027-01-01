@@ -46,7 +46,7 @@ export function CashFlowSankeyChart({ sankey, selectedKey, onSelect, currency, f
     onFocusHandled?.()
   }, [focusKey, left, right, onFocusHandled])
   if (empty) {
-    return <p className="note note-info mt-3">Purchases and refunds cancel out. See the amounts below.</p>
+    return <p className="note note-info mt-3">Money in and out cancel out. See the amounts below.</p>
   }
   const rows = Math.max(left.length, right.length)
   const H = Math.max(narrow ? 255 : 302, rows * (narrow ? 39 : 46))

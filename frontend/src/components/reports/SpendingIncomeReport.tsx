@@ -119,12 +119,12 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
     ? `${title} · Personal`
     : `${title} · Shared accounts only`
   const refundNotice = !fallback && (plotChart === 'donut' || plotChart === 'treemap') && groups.hasNegative
-    ? `Positive groups ${moneyText(groups.positiveTotal, currency)} · Net refunds ${moneyText(groups.negativeTotal, currency)}. Shares use positive groups only.`
+    ? `Positive groups ${moneyText(groups.positiveTotal, currency)} · ${side === 'income' ? 'Negative groups' : 'Net refunds'} ${moneyText(groups.negativeTotal, currency)}. Shares use positive groups only.`
     : null
   const fallbackText = fallback === 'missing'
     ? 'Shares need all exchange rates. Showing signed amounts instead.'
     : fallback === 'nonpositive'
-      ? 'Refunds leave zero or negative amounts. Showing signed amounts instead.'
+      ? `${side === 'income' ? 'Corrections' : 'Refunds'} leave zero or negative amounts. Showing signed amounts instead.`
       : null
   const subtitle = breakdownSubtitle(shown, personal, title)
 
@@ -327,7 +327,7 @@ export function SpendingIncomeReport({ scope, report, tab, options, catalog, vie
       {methodOpen && (
         <ModalShell look="dialog" title="How it adds up" onClose={() => setMethodOpen(false)} dismissable>
           <div className="sheet-body space-y-3 text-sm text-body">
-            <p><b className="font-semibold text-ink">Income</b> includes dividends. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
+            <p><b className="font-semibold text-ink">Income</b> includes dividends, less anything taken back in an Income category, such as a payroll correction. Transfers, investment buys and sells, opening balances and adjustments are left out.</p>
             <p><b className="font-semibold text-ink">Spending</b> is purchases less refunds in the selected dates. A split contributes only its matching parts.</p>
             <p><b className="font-semibold text-ink">Net</b> is income minus spending. A shortfall is the gap, not additional income. Net left is not a deposit.</p>
             <p><b className="font-semibold text-ink">Savings rate</b> is net divided by positive income. Only available for unfiltered, complete Personal totals.</p>

@@ -18,11 +18,24 @@ const reportRateSQL = `CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
 
 const chosenAssetJoin = `LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id = tx.account_id AND m.asset_id = tx.asset_id`
 
+// A line filed under Income is income whatever its sign: a payroll correction
+// or a taken-back reward lowers income and is no spending. Elsewhere money in
+// with a category is a refund and lowers spending, and money in without one is
+// income.
+func incomeLine(line string) string {
+	return "(txn_in_income_category(" + line + ".category_id) OR " + line + ".amount > 0 AND NOT " + line + ".is_refund)"
+}
+
+func spendingLine(line string) string {
+	return "(" + line + ".amount <> 0 AND NOT " + incomeLine(line) + ")"
+}
+
 // Keep the original split/refund amount for classification. A missing historical
 // rate leaves reported_amount NULL so each aggregate can report its completeness.
 func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
-		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+		Select(`l.*, `+incomeLine("l")+` AS is_income, `+spendingLine("l")+` AS is_spending,
+            COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
             l.amount * `+reportRateSQL+` AS reported_amount, tx.tags AS tags, a.account_type AS account_type`).
 		Joins("JOIN transactions tx ON tx.id = l.id").
 		Joins("JOIN accounts a ON a.id = tx.account_id").
@@ -88,8 +101,8 @@ func budgetSpendLines(db *gorm.DB, book Book, quoteID int64) *gorm.DB {
 	return book.Balances.lines(pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quoteID)))
 }
 
-const cashFlowTotals = `COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS inflow,
-            COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.amount < 0 OR t.is_refund), 0) AS outflow,
+const cashFlowTotals = `COALESCE(SUM(t.reported_amount) FILTER (WHERE t.is_income), 0) AS inflow,
+            COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.is_spending), 0) AS outflow,
             COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`
 
 func reportPeriod(db, lines *gorm.DB, from, to time.Time) (CashFlow, error) {
@@ -120,9 +133,8 @@ const budgetActual = `COALESCE(SUM(-t.reported_amount), 0) AS amount,
     COUNT(*) FILTER (WHERE t.reported_amount IS NULL) > 0 AS missing_rate`
 
 func reportedExpenses(db, lines *gorm.DB, from, to time.Time) *gorm.DB {
-	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", from, to).
-		Where("l.amount < 0 OR l.is_refund")
-	return db.Table("(?) AS t", lines)
+	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", from, to)
+	return db.Table("(?) AS t", lines).Where("t.is_spending")
 }
 
 func budgetSpendByPeriod(db, lines *gorm.DB, unit string, from, to time.Time) (map[time.Time]BudgetActual, error) {

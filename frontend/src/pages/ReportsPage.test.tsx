@@ -803,7 +803,7 @@ describe('ReportsPage Cash Flow', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Checking' })
     expect(dialog).toHaveTextContent('Personal · Dec 1 – Dec 27, 2026 · 2 transactions')
     expect(dialog).toHaveTextContent('$8,000.00')
-    expect(within(dialog).getByText('Income amounts · Money in')).toBeVisible()
+    expect(within(dialog).getByText('Income amounts · Corrections subtract')).toBeVisible()
     const detailQuery = detailQueries.at(-1)!
     expect(detailQuery.get('direction')).toBe('income')
     expect(detailQuery.get('group_by')).toBe('account')

@@ -136,8 +136,8 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAmount(t, "summary income", sum.Income, "4250")
-	wantAmount(t, "summary spending", sum.Spending, "750")
+	wantAmount(t, "summary income", sum.Income, "4050")
+	wantAmount(t, "summary spending", sum.Spending, "550")
 	wantAmount(t, "summary net", sum.Net, "3500")
 	groceriesKey, diningKey := "category:"+decimal.NewFromInt(groceries.ID).String(), "category:"+decimal.NewFromInt(dining.ID).String()
 	shoppingKey, salaryKey := "category:"+decimal.NewFromInt(shopping.ID).String(), "category:"+decimal.NewFromInt(salary.ID).String()
@@ -148,8 +148,8 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 		if first.Direction != service.ReportSpending || first.GroupBy != service.ReportByCategory || first.Currency != "USD" || first.From != "2026-05-01" || first.To != "2026-06-01" {
 			t.Errorf("detail header = %+v", first)
 		}
-		if first.Total != 8 {
-			t.Errorf("spending detail total = %d, want 8 (split original once, hidden and transfer excluded)", first.Total)
+		if first.Total != 7 {
+			t.Errorf("spending detail total = %d, want 7 (split original once, hidden and transfer excluded)", first.Total)
 		}
 		wantAmount(t, "spending pages sum", total.String(), sum.Spending)
 		wantAmount(t, "spending amount_total", first.AmountTotal, sum.Spending)
@@ -178,8 +178,10 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 			t.Errorf("newest spending row = %q, want Shop Refund on May 20", rows[0].Merchant)
 		}
 		wantAmount(t, "Shop A spending amount", byMerchant["Shop A"].Amount, "80")
-		wantAmount(t, "Payroll correction counts as spending", byMerchant["Payroll correction"].Amount, "200")
-		if byMerchant["Payroll correction"].Refund || byMerchant["Shop A"].Refund {
+		if _, ok := byMerchant["Payroll correction"]; ok {
+			t.Errorf("negative Salary row appeared in spending detail")
+		}
+		if byMerchant["Shop A"].Refund {
 			t.Errorf("outflows marked refund")
 		}
 		if _, ok := byMerchant["Payroll"]; ok {
@@ -189,8 +191,8 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 
 	t.Run("whole income over page size one", func(t *testing.T) {
 		rows, first, total := collectReportTransactions(t, dash, book, service.ReportDetailQuery{From: from, To: to, Direction: service.ReportIncome}, 1)
-		if first.Total != 2 {
-			t.Errorf("income detail total = %d, want 2", first.Total)
+		if first.Total != 3 {
+			t.Errorf("income detail total = %d, want 3", first.Total)
 		}
 		wantAmount(t, "income pages sum", total.String(), sum.Income)
 		wantAmount(t, "income amount_total", first.AmountTotal, sum.Income)
@@ -200,9 +202,7 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 		if byMerchant["Bank credit"].Categories[0] != "Uncategorized" {
 			t.Errorf("Bank credit categories = %v, want Uncategorized", byMerchant["Bank credit"].Categories)
 		}
-		if _, ok := byMerchant["Payroll correction"]; ok {
-			t.Errorf("negative Salary row appeared in income detail")
-		}
+		wantAmount(t, "Payroll correction lowers income", byMerchant["Payroll correction"].Amount, "-200")
 	})
 
 	t.Run("whole net over pages of four", func(t *testing.T) {
@@ -333,7 +333,7 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 		incomeRows, incomeFirst, incomeTotal := collectReportTransactions(t, dash, book, service.ReportDetailQuery{
 			From: from, To: to, Direction: service.ReportIncome, GroupKey: salaryKey,
 		}, 10)
-		if len(incomeRows) != 1 || incomeFirst.Total != 1 || incomeRows[0].Merchant != "Payroll" {
+		if len(incomeRows) != 2 || incomeFirst.Total != 2 || incomeRows[0].Merchant != "Payroll correction" || incomeRows[1].Merchant != "Payroll" {
 			t.Errorf("Salary income rows = %+v", incomeRows)
 		}
 		wantAmount(t, "Salary income sum", incomeTotal.String(), salaryGroup.Income)
@@ -342,7 +342,7 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 		spendRows, spendFirst, spendTotal := collectReportTransactions(t, dash, book, service.ReportDetailQuery{
 			From: from, To: to, Direction: service.ReportSpending, GroupKey: salaryKey,
 		}, 10)
-		if len(spendRows) != 1 || spendFirst.Total != 1 || spendRows[0].Merchant != "Payroll correction" {
+		if len(spendRows) != 0 || spendFirst.Total != 0 {
 			t.Errorf("Salary spending rows = %+v", spendRows)
 		}
 		wantAmount(t, "Salary spending sum", spendTotal.String(), salaryGroup.Spending)
@@ -433,7 +433,7 @@ func TestReportsTransactions_MatchesSummarySelectionAcrossPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if page.Total != 8 || page.AmountTotal != "750" || len(page.Data) != 0 || page.Offset != 100 || page.Limit != 2 {
+		if page.Total != 7 || page.AmountTotal != "550" || len(page.Data) != 0 || page.Offset != 100 || page.Limit != 2 {
 			t.Errorf("page past end = %+v", page)
 		}
 	})

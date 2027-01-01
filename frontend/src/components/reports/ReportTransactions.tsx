@@ -163,7 +163,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const help = query.direction === 'spending'
     ? 'Spending amounts · Refunds subtract'
     : query.direction === 'income'
-      ? 'Income amounts · Money in'
+      ? 'Income amounts · Corrections subtract'
       : query.direction === 'principal'
         ? 'Loan payment rows · Received (+) less interest, escrow and fees (−)'
         : 'Money in (+) and out (−)'

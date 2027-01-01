@@ -176,6 +176,8 @@ export function groupCategoryChanges(
 // key so both entries group by the same identity.
 export type ReportCategoryRow = ReportGroup & { category_id: number | null }
 
+const NO_PARENTS: CategoryCatalog = new Map()
+
 export type ReportCategoryGroup = {
   key: string
   categoryID: number | null
@@ -193,10 +195,13 @@ export type ReportCategoryGroup = {
 
 // groupReportCategories folds a category-grouped Reports summary under its
 // catalog parents. Callers keep the old flat path for merchant/account
-// groupings, so this never transforms anything but category rows.
+// groupings, so this never transforms anything but category rows. Everything
+// on the income side is below the one Income category, so a parent there says
+// nothing: its rows stand on their own.
 export function groupReportCategories(
   summary: Pick<ReportSummary, 'groups'>,
   catalog: CategoryCatalog,
+  side: 'income' | 'spending',
 ): ReportCategoryGroup[] {
   const rows: ReportCategoryRow[] = []
   for (const group of summary.groups) {
@@ -204,7 +209,8 @@ export function groupReportCategories(
     if (id === undefined) continue
     rows.push({ ...group, category_id: id })
   }
-  return groupCategoryRows(catalog, rows).map((group): ReportCategoryGroup => {
+  const groups = side === 'income' ? rows.flatMap((row) => groupCategoryRows(NO_PARENTS, [row])) : groupCategoryRows(catalog, rows)
+  return groups.map((group): ReportCategoryGroup => {
     const members = [...(group.direct ? [group.direct] : []), ...group.children]
     return {
       ...group,
