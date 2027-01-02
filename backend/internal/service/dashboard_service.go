@@ -47,6 +47,10 @@ type DashboardSummary struct {
 	NetWorthPricesFrom *time.Time `json:"net_worth_prices_from,omitempty"`
 	Income             string     `json:"income"`
 	Spending           string     `json:"spending"`
+	// OtherOutflows is cash that left without being spending: money into
+	// fixed assets and debt repaid. Net subtracts it (#1243).
+	OtherOutflows []OtherOutflow `json:"other_outflows,omitempty"`
+	Net           string         `json:"net"`
 	// HistoryFrom is the day of the first entry in the ledger, and FlowsFrom that
 	// of the first income or spending. Both cover every account whose numbers
 	// count in the book (Balances); a date carries no merchant or line detail.
@@ -221,6 +225,10 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 	if err != nil {
 		return nil, err
 	}
+	other, err := s.otherOutflows(ctx, book, from, to, nil)
+	if err != nil {
+		return nil, err
+	}
 	var principalPaid *string
 	var principalComplete *bool
 	if principal.Present {
@@ -238,6 +246,8 @@ func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, 
 		NetWorthPricesFrom:    worth.oldestPrice,
 		Income:                agg.Income.String(),
 		Spending:              agg.Spending.String(),
+		OtherOutflows:         other.list(),
+		Net:                   agg.Income.Sub(agg.Spending).Sub(other.total).String(),
 		HistoryFrom:           dateOrNil(history),
 		FlowsFrom:             dateOrNil(flows),
 		AccountCount:          agg.AccountCount,
@@ -406,7 +416,7 @@ func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, s
 	if err != nil {
 		return nil, err
 	}
-	loans, err := s.repo.PrincipalPaidDays(ctx, book, steps[0].from, steps[len(steps)-1].to, repository.LoanFilter{})
+	loans, err := s.repo.OutflowDays(ctx, book, steps[0].from, steps[len(steps)-1].to, repository.OutflowFilter{})
 	if err != nil {
 		return nil, err
 	}

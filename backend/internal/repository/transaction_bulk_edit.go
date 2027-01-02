@@ -53,6 +53,8 @@ func (r *transactionRepo) BulkEdit(ctx context.Context, userID int64, ids []int6
 			rows = rows.Where("NOT "+split).
 				Where("(category_id IS DISTINCT FROM ? OR categorization_method IS DISTINCT FROM 'manual')", edit.CategoryID)
 			set["category_id"], set["categorization_method"], set["categorization_rule_id"] = edit.CategoryID, "manual", nil
+			// A bulk category change starts with no asset picked (#1243).
+			set["fixed_asset_account_id"] = nil
 		}
 		if err := rows.Updates(set).Error; err != nil {
 			return err

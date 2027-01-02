@@ -70,10 +70,16 @@ func (r *DashboardRepository) PrincipalPaid(ctx context.Context, book Book, from
 	return PrincipalPaid{Present: row.Count > 0, Amount: row.Amount, Complete: row.Complete}, nil
 }
 
-// PrincipalPaidDay is the principal paid on one day on the loans of one kind.
+// PrincipalPaidDay is the principal paid on one day on the loans of one kind,
+// or a direct payment into fixed assets. Loan tells a loan ledger row from a
+// direct payment, and AssetID names the fixed asset share (nil is Other fixed
+// assets) when the asset is visible to the book.
 type PrincipalPaidDay struct {
 	Day       time.Time
 	Unsecured bool
+	Loan      bool
+	AssetID   *int64
+	AssetName string
 	Amount    decimal.Decimal
 	Complete  bool
 }

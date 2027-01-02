@@ -87,6 +87,16 @@ func (all CategoryCatalog) CheckRemoval(id int64, replaceWith *int64) error {
 	return nil
 }
 
+// isFixedAssetsTree reports whether c is Fixed assets or one of its direct
+// children, the categories whose payments may point at an asset (#1243).
+func (all CategoryCatalog) isFixedAssetsTree(c model.Category) bool {
+	if c.Slug == model.FixedAssetsCategorySlug {
+		return true
+	}
+	p, ok := all[value(c.ParentID)]
+	return ok && p.Slug == model.FixedAssetsCategorySlug
+}
+
 // Path is the category's display name with its parent.
 func (all CategoryCatalog) Path(c model.Category) string {
 	if p, ok := all[value(c.ParentID)]; ok {

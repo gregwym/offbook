@@ -62,7 +62,7 @@ export function tradeTitle({ security }: Trade, asset: Asset | undefined): strin
   return `${security.amount.trim().startsWith('-') ? 'Sell' : 'Buy'} ${asset.symbol}`
 }
 
-const uncountedSlugs = new Set(['transfer', 'investments', 'investment-buys', 'investment-sells', 'stock-splits'])
+const uncountedSlugs = new Set(['transfer', 'investments', 'fixed-assets', 'investment-buys', 'investment-sells', 'stock-splits'])
 
 // uncounted: an unsplit row filed as a transfer or a trade (#461) is already
 // left out of spending, income and budgets.

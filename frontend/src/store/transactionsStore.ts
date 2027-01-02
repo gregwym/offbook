@@ -20,9 +20,11 @@ import type {
   UpdateTransactionInput,
 } from '../types/transaction'
 import { errMsg } from '../lib/errors'
+import { isFixedAssetsCategory } from '../lib/fixedAssets'
 import { answerTo, refresh, unchanged } from '../lib/readCache'
 import { SCOPE_PERSONAL } from '../types/scope'
 import { useAuthStore } from './authStore'
+import { useCategoriesStore } from './categoriesStore'
 
 type State = {
   transactions: Transaction[]
@@ -192,10 +194,16 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
     const filterMethod = get().filter.categorization_method
     // Picking or clearing a category is the owner's choice: the server sets
     // categorization_method to 'manual'. Mirror that without a full reload.
+    const keepsFixedAsset = isFixedAssetsCategory(useCategoriesStore.getState().categories, categoryID)
     const next = before
       .map((t) =>
         t.id === id
-          ? { ...t, category_id: categoryID, categorization_method: 'manual' }
+          ? {
+              ...t,
+              category_id: categoryID,
+              categorization_method: 'manual',
+              ...(keepsFixedAsset ? {} : { fixed_asset_account_id: null }),
+            }
           : t,
       )
       // If the active filter restricts to a different method (e.g.

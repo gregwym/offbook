@@ -4,6 +4,8 @@ import type { Account } from '../../types/account'
 import type { Asset } from '../../types/asset'
 import type { Category } from '../../types/category'
 import type { Transaction } from '../../types/transaction'
+import { isFixedAssetsCategory } from '../../lib/fixedAssets'
+import { useFixedAssetAccounts } from '../../hooks/useFixedAssetAccounts'
 import { ActionRow } from '../ActionRow'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryIcon } from '../CategoryIcon'
@@ -12,13 +14,14 @@ import { DateDisplay } from '../DateDisplay'
 import { DetailLine } from '../DetailLine'
 import { ModalShell } from '../ModalShell'
 import { EditNote, type EditNoteProps } from './EditNote'
+import { FixedAssetSelect } from './FixedAssetSelect'
 import { transactionView } from './transactionView'
 
 const SOURCES: Record<Transaction['source'], string> = { manual: 'Added by hand', plaid: 'Bank connection', csv: 'CSV file', pdf: 'PDF statement' }
 
 // TransactionDrawer is everything about one transaction, and what can be done
 // with it.
-export function TransactionDrawer({ tx, error, note, account, asset, categories, category, categoryByID, onCategoryChange, onNewCategory, onSplit, onEdit, onRecords, onCreateRule, onToggleHidden, onTagClick, onDelete, onClose }: {
+export function TransactionDrawer({ tx, error, note, account, asset, categories, category, categoryByID, onCategoryChange, onNewCategory, onFixedAssetChange, onSplit, onEdit, onRecords, onCreateRule, onToggleHidden, onTagClick, onDelete, onClose }: {
   tx: Transaction
   // Why the last change here was not saved.
   error: string | null
@@ -31,6 +34,7 @@ export function TransactionDrawer({ tx, error, note, account, asset, categories,
   categoryByID: Map<number, Category>
   onCategoryChange: (catID: number | null) => void
   onNewCategory?: (name: string) => void
+  onFixedAssetChange: (assetID: number | null) => void
   onSplit: () => void
   onEdit: () => void
   onRecords: () => void
@@ -42,6 +46,8 @@ export function TransactionDrawer({ tx, error, note, account, asset, categories,
 }) {
   const view = transactionView({ tx, account, asset, category })
   const { label } = view
+  const fixedAssets = useFixedAssetAccounts()
+  const fixedAssetCategory = !view.splits && view.flow && isFixedAssetsCategory(categories, tx.category_id)
   const tags = tx.tags ?? []
   const notes = tx.notes?.trim()
   return (
@@ -94,6 +100,17 @@ export function TransactionDrawer({ tx, error, note, account, asset, categories,
                 onChange={(value) => onCategoryChange(value === '' ? null : Number(value))}
                 onNew={onNewCategory}
               />
+              {fixedAssetCategory && (
+                <div className="mt-3">
+                  <div className="field-label mb-1.5">Fixed asset</div>
+                  <FixedAssetSelect
+                    label={`Fixed asset for ${label}`}
+                    value={tx.fixed_asset_account_id ?? null}
+                    accounts={fixedAssets}
+                    onChange={onFixedAssetChange}
+                  />
+                </div>
+              )}
               {note && <div className="mt-2"><EditNote {...note} /></div>}
             </>
           )}

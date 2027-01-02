@@ -16,7 +16,10 @@ type TransactionSplit struct {
 	CategoryID    *int64          `json:"category_id,omitempty"`
 	Amount        decimal.Decimal `gorm:"type:numeric(30,18);not null" json:"amount"`
 	Note          *string         `json:"note,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
+	// FixedAssetAccountID is the asset this split line bought when its
+	// category is Fixed assets (#1243). Nil is "not added here".
+	FixedAssetAccountID *int64    `json:"fixed_asset_account_id,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 func (TransactionSplit) TableName() string { return "transaction_splits" }

@@ -420,6 +420,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
           asset={assetByID.get(shown.asset_id)}
           {...categoryEdits(shown)}
           categoryByID={categoryByID}
+          onFixedAssetChange={(assetID) => { void update(shown.id, { fixed_asset_account_id: assetID }).catch(() => { /* the drawer says why */ }) }}
           onSplit={() => setDialog({ kind: 'split', tx: shown })}
           onEdit={() => setDialog({ kind: 'details', tx: shown })}
           onRecords={() => setDialog({ kind: 'records', tx: shown })}

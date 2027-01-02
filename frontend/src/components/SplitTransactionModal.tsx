@@ -12,12 +12,15 @@ import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import type { Transaction } from '../types/transaction'
 import { absDecimal, addDecimal, subDecimal } from '../lib/decimal'
+import { isFixedAssetsCategory } from '../lib/fixedAssets'
+import { useFixedAssetAccounts } from '../hooks/useFixedAssetAccounts'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryPicker } from './CategoryPicker'
+import { FixedAssetSelect } from './transactions/FixedAssetSelect'
 import { ModalShell } from './ModalShell'
 import { NewCategoryDialog } from './NewCategoryDialog'
 
-type Line = { category: string; amount: string }
+type Line = { category: string; amount: string; fixedAsset: string }
 
 // asInput pads a computed decimal to at least two places so prefilled parts
 // read like typed money ("30.00", not "30"); longer fractions stay exact.
@@ -39,8 +42,19 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   const negative = tx.amount.trim().startsWith('-')
   const [lines, setLines] = useState<Line[]>(() =>
     tx.splits && tx.splits.length >= 2
-      ? tx.splits.map((s) => ({ category: s.category_id ? String(s.category_id) : '', amount: absDecimal(s.amount) }))
-      : [{ category: tx.category_id ? String(tx.category_id) : '', amount: asInput(total) }, { category: '', amount: '' }],
+      ? tx.splits.map((s) => ({
+          category: s.category_id ? String(s.category_id) : '',
+          amount: absDecimal(s.amount),
+          fixedAsset: s.fixed_asset_account_id != null ? String(s.fixed_asset_account_id) : '',
+        }))
+      : [
+          {
+            category: tx.category_id ? String(tx.category_id) : '',
+            amount: asInput(total),
+            fixedAsset: tx.fixed_asset_account_id != null ? String(tx.fixed_asset_account_id) : '',
+          },
+          { category: '', amount: '', fixedAsset: '' },
+        ],
   )
   // Auto-fill the last part only for a fresh split; stops once the user edits
   // the last amount or changes the number of parts.
@@ -50,6 +64,7 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   const [adding, setAdding] = useState<{ index: number, name: string } | null>(null)
   const storeCategories = useCategoriesStore((s) => s.categories)
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
+  const fixedAssets = useFixedAssetAccounts()
   const known = new Set(categories.map((c) => c.id))
   const extraCategories = storeCategories.filter((c) => !known.has(c.id))
   const pickerCategories = extraCategories.length ? [...categories, ...extraCategories] : categories
@@ -65,7 +80,14 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
     const last = lines.length - 1
     if (i === last && patch.amount !== undefined) setAutoLast(false)
     setLines((ls) => {
-      const next = ls.map((l, j) => (j === i ? { ...l, ...patch } : l))
+      const next = ls.map((l, j) => {
+        if (j !== i) return l
+        const line = { ...l, ...patch }
+        if (patch.category !== undefined && !(patch.category !== '' && isFixedAssetsCategory(pickerCategories, Number(patch.category)))) {
+          line.fixedAsset = ''
+        }
+        return line
+      })
       if (!autoLast || i === last || patch.amount === undefined) return next
       const others = next.slice(0, last).reduce((acc, l) => addDecimal(acc, l.amount.trim() || '0'), '0')
       const rest = subDecimal(total, others)
@@ -81,10 +103,16 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
         tx.id,
         clear
           ? []
-          : lines.map((l) => ({
-              category_id: l.category ? Number(l.category) : null,
-              amount: (negative ? '-' : '') + absDecimal(l.amount),
-            })),
+          : lines.map((l) => {
+              const categoryID = l.category ? Number(l.category) : null
+              return {
+                category_id: categoryID,
+                amount: (negative ? '-' : '') + absDecimal(l.amount),
+                ...(isFixedAssetsCategory(pickerCategories, categoryID)
+                  ? { fixed_asset_account_id: l.fixedAsset === '' ? null : Number(l.fixedAsset) }
+                  : {}),
+              }
+            }),
       )
       onSaved()
       onClose()
@@ -112,41 +140,56 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
           </p>
         )}
         {lines.map((l, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <CategoryPicker
-                label={`Category for part ${i + 1}`}
-                value={l.category}
-                placeholder="Uncategorized"
-                categories={pickerCategories}
-                extras={[{ value: '', label: 'Uncategorized' }]}
-                disabled={saving}
-                onChange={(value) => update(i, { category: value })}
-                onNew={canManageCategories ? (name) => setAdding({ index: i, name }) : undefined}
+          <div key={i} className="space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <CategoryPicker
+                  label={`Category for part ${i + 1}`}
+                  value={l.category}
+                  placeholder="Uncategorized"
+                  categories={pickerCategories}
+                  extras={[{ value: '', label: 'Uncategorized' }]}
+                  disabled={saving}
+                  onChange={(value) => update(i, { category: value })}
+                  onNew={canManageCategories ? (name) => setAdding({ index: i, name }) : undefined}
+                />
+              </div>
+              <input
+                aria-label={`Amount for part ${i + 1}`}
+                inputMode="decimal"
+                value={l.amount}
+                onChange={(e) => update(i, { amount: e.target.value })}
+                className="input w-28 text-right"
+                placeholder="0.00"
               />
+              <button
+                type="button"
+                aria-label={`Remove part ${i + 1}`}
+                disabled={lines.length <= 2}
+                onClick={() => { setAutoLast(false); setLines((ls) => ls.filter((_, j) => j !== i)) }}
+                className="icon-btn"
+              >
+                <X size={16} />
+              </button>
             </div>
-            <input
-              aria-label={`Amount for part ${i + 1}`}
-              inputMode="decimal"
-              value={l.amount}
-              onChange={(e) => update(i, { amount: e.target.value })}
-              className="input w-28 text-right"
-              placeholder="0.00"
-            />
-            <button
-              type="button"
-              aria-label={`Remove part ${i + 1}`}
-              disabled={lines.length <= 2}
-              onClick={() => { setAutoLast(false); setLines((ls) => ls.filter((_, j) => j !== i)) }}
-              className="icon-btn"
-            >
-              <X size={16} />
-            </button>
+            {l.category !== '' && isFixedAssetsCategory(pickerCategories, Number(l.category)) && (
+              <div className="flex items-center gap-2 pl-1">
+                <span className="field-label shrink-0">Fixed asset</span>
+                <FixedAssetSelect
+                  label={`Fixed asset for part ${i + 1}`}
+                  value={l.fixedAsset === '' ? null : Number(l.fixedAsset)}
+                  accounts={fixedAssets}
+                  disabled={saving}
+                  onChange={(id) => update(i, { fixedAsset: id == null ? '' : String(id) })}
+                  className="min-w-0 flex-1"
+                />
+              </div>
+            )}
           </div>
         ))}
         <button
           type="button"
-          onClick={() => { setAutoLast(false); setLines((ls) => [...ls, { category: '', amount: remaining.startsWith('-') ? '' : remaining === '0' ? '' : asInput(remaining) }]) }}
+          onClick={() => { setAutoLast(false); setLines((ls) => [...ls, { category: '', amount: remaining.startsWith('-') ? '' : remaining === '0' ? '' : asInput(remaining), fixedAsset: '' }]) }}
           className="link min-h-9 text-sm"
         >
           + Add part

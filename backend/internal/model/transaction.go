@@ -106,6 +106,9 @@ type Transaction struct {
 	// interest or fees) may carry a part without a payment.
 	LoanPaymentID   *int64  `json:"loan_payment_id,omitempty"`
 	LoanPaymentPart *string `json:"loan_payment_part,omitempty"`
+	// FixedAssetAccountID points a payment in the Fixed assets category at the
+	// asset it bought (#1243). Nil is "not added here" (Other fixed assets).
+	FixedAssetAccountID *int64 `json:"fixed_asset_account_id,omitempty"`
 	// LoanNet is the net amount of the payment's whole group, set on the
 	// receipt row when a loan account is read so import matching sees the
 	// principal the group represents. Never stored.

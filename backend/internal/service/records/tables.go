@@ -129,7 +129,7 @@ var tables = []Table{
 				AccountID: f.AccountID.Or(0), AssetID: f.AssetID.Value, Kind: f.Kind.Or(""), ObservationID: f.ObservationID.Value,
 				CategoryID: f.CategoryID.Value, Amount: f.Amount.Or(Amount{}).Decimal, Description: f.Description.Value,
 				MerchantName: f.Merchant.Value, TransactionDate: f.Date.Or(Date{}).Time, PostedDate: day(f.Posted), Notes: f.Notes.Value,
-				TotalCost: totalCost,
+				TotalCost: totalCost, FixedAssetAccountID: f.FixedAssetAccountID.Value,
 			})
 			if err != nil {
 				return err
@@ -423,28 +423,57 @@ type accountFields struct {
 }
 
 type transactionFields struct {
-	AccountID     Field[int64]    `json:"account_id" use:"create update required"`
-	Amount        Field[Amount]   `json:"amount" use:"create update required" about:"Money or units in are positive, out are negative."`
-	Date          Field[Date]     `json:"transaction_date" use:"create update required"`
-	Posted        Field[Date]     `json:"posted_date" use:"create update null"`
-	Kind          Field[string]   `json:"kind" about:"flow (the default), adjustment or opening_balance."`
-	AssetID       Field[int64]    `json:"asset_id" about:"Defaults to the account's currency."`
-	Merchant      Field[string]   `json:"merchant_name" use:"create update null" about:"Null returns to the bank's name."`
-	Description   Field[string]   `json:"description"`
-	Notes         Field[string]   `json:"notes" use:"create update null"`
-	TotalCost     Field[Amount]   `json:"total_cost" use:"create update null" about:"What this single-sided inflow of units cost in total, in your primary currency."`
-	Tags          Field[[]string] `json:"tags" about:"Replaces all tags."`
-	CategoryID    Field[int64]    `json:"category_id" use:"create update null"`
-	Splits        Field[[]Split]  `json:"splits" about:"Replaces all splits; they add up to the amount. An empty list removes them."`
-	Hidden        Field[bool]     `json:"hidden" about:"Leaves the entry out of spending and income."`
-	ObservationID Field[int64]    `json:"observation_id" use:"create update null" about:"The balance report this opening or adjustment explains."`
+	AccountID           Field[int64]    `json:"account_id" use:"create update required"`
+	Amount              Field[Amount]   `json:"amount" use:"create update required" about:"Money or units in are positive, out are negative."`
+	Date                Field[Date]     `json:"transaction_date" use:"create update required"`
+	Posted              Field[Date]     `json:"posted_date" use:"create update null"`
+	Kind                Field[string]   `json:"kind" about:"flow (the default), adjustment or opening_balance."`
+	AssetID             Field[int64]    `json:"asset_id" about:"Defaults to the account's currency."`
+	Merchant            Field[string]   `json:"merchant_name" use:"create update null" about:"Null returns to the bank's name."`
+	Description         Field[string]   `json:"description"`
+	Notes               Field[string]   `json:"notes" use:"create update null"`
+	TotalCost           Field[Amount]   `json:"total_cost" use:"create update null" about:"What this single-sided inflow of units cost in total, in your primary currency."`
+	Tags                Field[[]string] `json:"tags" about:"Replaces all tags."`
+	CategoryID          Field[int64]    `json:"category_id" use:"create update null"`
+	FixedAssetAccountID Field[int64]    `json:"fixed_asset_account_id" use:"create update null" about:"The fixed asset account this payment bought when its category is Fixed assets; null clears it and leaving it out keeps it. Without one it counts as Other fixed assets."`
+	Splits              Field[[]Split]  `json:"splits" about:"Replaces all splits; they add up to the amount. An empty list removes them."`
+	Hidden              Field[bool]     `json:"hidden" about:"Leaves the entry out of spending and income."`
+	ObservationID       Field[int64]    `json:"observation_id" use:"create update null" about:"The balance report this opening or adjustment explains."`
 }
 
 // Split gives part of an entry its own category.
 type Split struct {
-	CategoryID *int64  `json:"category_id"`
-	Amount     Amount  `json:"amount"`
-	Note       *string `json:"note"`
+	CategoryID          *int64  `json:"category_id"`
+	Amount              Amount  `json:"amount"`
+	Note                *string `json:"note"`
+	FixedAssetAccountID *int64  `json:"fixed_asset_account_id"`
+	fixedAssetSet       bool    `json:"-"`
+}
+
+// UnmarshalJSON remembers whether fixed_asset_account_id was sent, because
+// leaving it out keeps a saved link while null clears it.
+func (s *Split) UnmarshalJSON(raw []byte) error {
+	var wire struct {
+		CategoryID          *int64          `json:"category_id"`
+		Amount              Amount          `json:"amount"`
+		Note                *string         `json:"note"`
+		FixedAssetAccountID json.RawMessage `json:"fixed_asset_account_id"`
+	}
+	if err := strict(raw, &wire); err != nil {
+		return err
+	}
+	s.CategoryID, s.Amount, s.Note = wire.CategoryID, wire.Amount, wire.Note
+	if wire.FixedAssetAccountID != nil {
+		s.fixedAssetSet = true
+		if string(wire.FixedAssetAccountID) != "null" {
+			var id int64
+			if err := json.Unmarshal(wire.FixedAssetAccountID, &id); err != nil {
+				return err
+			}
+			s.FixedAssetAccountID = &id
+		}
+	}
+	return nil
 }
 
 type tradeFields struct {
@@ -506,7 +535,11 @@ type goalFields struct {
 // updateTransaction removes the old splits first, because they have to match
 // the old amount, and writes the new ones last.
 func updateTransaction(s *session, id int64, f transactionFields) error {
+	var oldSplits []model.TransactionSplit
 	if f.Splits.Set {
+		if current, err := s.transactions.Get(s.ctx, s.userID, id); err == nil {
+			oldSplits = current.Splits
+		}
 		if _, err := s.transactions.ReplaceSplits(s.ctx, s.userID, id, nil); err != nil {
 			return err
 		}
@@ -523,6 +556,14 @@ func updateTransaction(s *session, id int64, f transactionFields) error {
 		} else {
 			cost := f.TotalCost.Value.Decimal
 			in.TotalCost = &cost
+		}
+	}
+	if f.FixedAssetAccountID.Set {
+		if f.FixedAssetAccountID.Cleared() {
+			in.ClearFixedAssetAccountID = true
+		} else {
+			asset := *f.FixedAssetAccountID.Value
+			in.FixedAssetAccountID = &asset
 		}
 	}
 	// The service spells "clear" as an empty value.
@@ -548,11 +589,54 @@ func updateTransaction(s *session, id int64, f transactionFields) error {
 		return nil
 	}
 	lines := make([]service.SplitInput, 0, len(*f.Splits.Value))
-	for _, line := range *f.Splits.Value {
-		lines = append(lines, service.SplitInput{CategoryID: line.CategoryID, Amount: line.Amount.Decimal, Note: line.Note})
+	usedOld := make([]bool, len(oldSplits))
+	for i, line := range *f.Splits.Value {
+		in := service.SplitInput{CategoryID: line.CategoryID, Amount: line.Amount.Decimal, Note: line.Note}
+		if line.fixedAssetSet {
+			if line.FixedAssetAccountID == nil {
+				in.ClearFixedAssetAccountID = true
+			} else {
+				asset := *line.FixedAssetAccountID
+				in.FixedAssetAccountID = &asset
+			}
+		} else {
+			// An older client leaves the field out, which keeps the link on
+			// the saved line it is replacing.
+			if j := matchSavedSplit(oldSplits, usedOld, i, line); j >= 0 {
+				usedOld[j] = true
+				if oldSplits[j].FixedAssetAccountID != nil {
+					asset := *oldSplits[j].FixedAssetAccountID
+					in.FixedAssetAccountID = &asset
+				}
+			}
+		}
+		lines = append(lines, in)
 	}
 	_, err := s.transactions.ReplaceSplits(s.ctx, s.userID, id, lines)
 	return err
+}
+
+func matchSavedSplit(old []model.TransactionSplit, used []bool, at int, line Split) int {
+	same := func(a, b *int64) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return *a == *b
+	}
+	for j := range old {
+		if !used[j] && same(old[j].CategoryID, line.CategoryID) && old[j].Amount.Equal(line.Amount.Decimal) {
+			return j
+		}
+	}
+	if at < len(old) && !used[at] && same(old[at].CategoryID, line.CategoryID) {
+		return at
+	}
+	for j := range old {
+		if !used[j] && same(old[j].CategoryID, line.CategoryID) {
+			return j
+		}
+	}
+	return -1
 }
 
 func day(f Field[Date]) *time.Time {

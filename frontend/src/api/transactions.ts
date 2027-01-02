@@ -98,7 +98,14 @@ export async function bulkEditTransactions(ids: number[], action: BulkEditAction
   return res.data.data
 }
 
-export type SplitLineInput = { category_id: number | null; amount: string; note?: string }
+export type SplitLineInput = {
+  category_id: number | null
+  amount: string
+  note?: string
+  // The fixed asset a Fixed assets line bought (#1243). Omitted keeps the
+  // saved line's asset; null clears it.
+  fixed_asset_account_id?: number | null
+}
 
 // replaceTransactionSplits sets (or, with [], clears) a transaction's category
 // splits (#438). Amounts carry the parent's sign and must sum to its amount.

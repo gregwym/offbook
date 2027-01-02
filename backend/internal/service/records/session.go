@@ -175,7 +175,7 @@ func (s *Service) Row(ctx context.Context, userID int64, table string, id int64)
 		return row, err
 	}
 	var splits []byte
-	if err := s.db.WithContext(ctx).Raw(`SELECT jsonb_agg(jsonb_build_object('category_id', category_id, 'amount', trim_scale(amount)::text, 'note', note) ORDER BY id)
+	if err := s.db.WithContext(ctx).Raw(`SELECT jsonb_agg(jsonb_build_object('category_id', category_id, 'amount', trim_scale(amount)::text, 'note', note, 'fixed_asset_account_id', fixed_asset_account_id) ORDER BY id)
 		FROM transaction_splits WHERE transaction_id = ?`, id).Row().Scan(&splits); err != nil {
 		return nil, err
 	}

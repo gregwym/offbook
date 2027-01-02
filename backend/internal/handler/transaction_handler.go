@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -252,16 +253,17 @@ func (h *TransactionHandler) ListTags(c *gin.Context) {
 // a plain date ("2026-05-16"). We decode as string and parse explicitly so
 // we can reject ambiguous input early.
 type createTransactionRequest struct {
-	AccountID       int64            `json:"account_id"`
-	CategoryID      *int64           `json:"category_id"`
-	Amount          *decimal.Decimal `json:"amount"`
-	Description     *string          `json:"description"`
-	MerchantName    *string          `json:"merchant_name"`
-	TransactionDate string           `json:"transaction_date"`
-	PostedDate      *string          `json:"posted_date"`
-	Source          string           `json:"source"`
-	Notes           *string          `json:"notes"`
-	TotalCost       *decimal.Decimal `json:"total_cost"`
+	AccountID           int64            `json:"account_id"`
+	CategoryID          *int64           `json:"category_id"`
+	Amount              *decimal.Decimal `json:"amount"`
+	Description         *string          `json:"description"`
+	MerchantName        *string          `json:"merchant_name"`
+	TransactionDate     string           `json:"transaction_date"`
+	PostedDate          *string          `json:"posted_date"`
+	Source              string           `json:"source"`
+	Notes               *string          `json:"notes"`
+	TotalCost           *decimal.Decimal `json:"total_cost"`
+	FixedAssetAccountID json.RawMessage  `json:"fixed_asset_account_id"`
 }
 
 func (h *TransactionHandler) Create(c *gin.Context) {
@@ -289,6 +291,14 @@ func (h *TransactionHandler) Create(c *gin.Context) {
 		Notes:           req.Notes,
 		TotalCost:       req.TotalCost,
 	}
+	if len(req.FixedAssetAccountID) > 0 && string(req.FixedAssetAccountID) != "null" {
+		var link int64
+		if err := json.Unmarshal(req.FixedAssetAccountID, &link); err != nil || link <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "fixed_asset_account_id must be a fixed asset account id", "code": "INVALID_TRANSACTION"})
+			return
+		}
+		in.FixedAssetAccountID = &link
+	}
 	if req.PostedDate != nil {
 		pd, ok := parseFlexibleDate(c, *req.PostedDate, "posted_date")
 		if !ok {
@@ -310,18 +320,19 @@ func (h *TransactionHandler) Create(c *gin.Context) {
 // asset_id is intentionally absent — per ADR-0013, the asset on an existing
 // transaction is not user-mutable.
 type updateTransactionRequest struct {
-	CategoryID      *int64           `json:"category_id"`
-	ClearCategory   bool             `json:"clear_category"`
-	Amount          *decimal.Decimal `json:"amount"`
-	Description     *string          `json:"description"`
-	MerchantName    *string          `json:"merchant_name"`
-	TransactionDate *string          `json:"transaction_date"`
-	PostedDate      *string          `json:"posted_date"`
-	Notes           *string          `json:"notes"`
-	Hidden          *bool            `json:"hidden"`
-	Tags            *[]string        `json:"tags"`
-	TotalCost       *decimal.Decimal `json:"total_cost"`
-	ClearTotalCost  bool             `json:"clear_total_cost"`
+	CategoryID          *int64           `json:"category_id"`
+	ClearCategory       bool             `json:"clear_category"`
+	Amount              *decimal.Decimal `json:"amount"`
+	Description         *string          `json:"description"`
+	MerchantName        *string          `json:"merchant_name"`
+	TransactionDate     *string          `json:"transaction_date"`
+	PostedDate          *string          `json:"posted_date"`
+	Notes               *string          `json:"notes"`
+	Hidden              *bool            `json:"hidden"`
+	Tags                *[]string        `json:"tags"`
+	TotalCost           *decimal.Decimal `json:"total_cost"`
+	ClearTotalCost      bool             `json:"clear_total_cost"`
+	FixedAssetAccountID json.RawMessage  `json:"fixed_asset_account_id"`
 }
 
 func (h *TransactionHandler) Update(c *gin.Context) {
@@ -345,6 +356,18 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 		Tags:           req.Tags,
 		TotalCost:      req.TotalCost,
 		ClearTotalCost: req.ClearTotalCost,
+	}
+	if req.FixedAssetAccountID != nil {
+		if string(req.FixedAssetAccountID) == "null" {
+			in.ClearFixedAssetAccountID = true
+		} else {
+			var link int64
+			if err := json.Unmarshal(req.FixedAssetAccountID, &link); err != nil || link <= 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "fixed_asset_account_id must be a fixed asset account id", "code": "INVALID_TRANSACTION"})
+				return
+			}
+			in.FixedAssetAccountID = &link
+		}
 	}
 	if req.TransactionDate != nil {
 		td, ok := parseFlexibleDate(c, *req.TransactionDate, "transaction_date")
@@ -373,9 +396,10 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 }
 
 type splitLineRequest struct {
-	CategoryID *int64          `json:"category_id"`
-	Amount     decimal.Decimal `json:"amount"`
-	Note       *string         `json:"note"`
+	CategoryID          *int64          `json:"category_id"`
+	Amount              decimal.Decimal `json:"amount"`
+	Note                *string         `json:"note"`
+	FixedAssetAccountID json.RawMessage `json:"fixed_asset_account_id"`
 }
 
 // ReplaceSplits handles PUT /transactions/:id/splits (#438).
@@ -394,7 +418,20 @@ func (h *TransactionHandler) ReplaceSplits(c *gin.Context) {
 	}
 	in := make([]service.SplitInput, len(req.Splits))
 	for i, l := range req.Splits {
-		in[i] = service.SplitInput{CategoryID: l.CategoryID, Amount: l.Amount, Note: l.Note}
+		line := service.SplitInput{CategoryID: l.CategoryID, Amount: l.Amount, Note: l.Note}
+		if l.FixedAssetAccountID != nil {
+			if string(l.FixedAssetAccountID) == "null" {
+				line.ClearFixedAssetAccountID = true
+			} else {
+				var link int64
+				if err := json.Unmarshal(l.FixedAssetAccountID, &link); err != nil || link <= 0 {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "fixed_asset_account_id must be a fixed asset account id", "code": "INVALID_SPLITS"})
+					return
+				}
+				line.FixedAssetAccountID = &link
+			}
+		}
+		in[i] = line
 	}
 	t, err := h.svc.ReplaceSplits(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
 	if err != nil {
@@ -424,16 +461,17 @@ func (h *TransactionHandler) writeServiceError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "ACCOUNT_NOT_FOUND"})
 	case errors.Is(err, service.ErrInvalidCategory):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_CATEGORY"})
+	case errors.Is(err, service.ErrInvalidSplits), errors.Is(err, service.ErrSplitAmountLocked):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_SPLITS"})
 	case errors.Is(err, service.ErrInvalidAmount),
 		errors.Is(err, service.ErrInvalidSource),
 		errors.Is(err, service.ErrMissingDate),
 		errors.Is(err, service.ErrInvalidTotalCost),
-		errors.Is(err, service.ErrInvalidCurrency):
+		errors.Is(err, service.ErrInvalidCurrency),
+		errors.Is(err, service.ErrInvalidFixedAssetLink):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_TRANSACTION"})
 	case errors.Is(err, service.ErrInvalidTags):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_TAGS"})
-	case errors.Is(err, service.ErrInvalidSplits), errors.Is(err, service.ErrSplitAmountLocked):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_SPLITS"})
 	default:
 		apierror.Internal(c, err)
 	}

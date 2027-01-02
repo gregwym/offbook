@@ -8,6 +8,8 @@ export type TransactionSplit = {
   id: number
   transaction_id: number
   category_id?: number | null
+  // The fixed asset this line bought, or null for "not added here" (#1243).
+  fixed_asset_account_id?: number | null
   amount: string
   note?: string | null
 }
@@ -18,6 +20,9 @@ export type Transaction = {
   account_id: number
   asset_id: number
   category_id?: number | null
+  // The fixed asset this payment bought when its category is Fixed assets
+  // (#1243). Null or absent is "not added here" (Other fixed assets).
+  fixed_asset_account_id?: number | null
   // kind classifies the row (ADR-0017). 'flow' is ordinary cash movement;
   // 'opening_balance'/'adjustment' are reconciliation rows (#370) — quantity
   // facts excluded from spending/budget analytics. 'trade_leg' is one side
@@ -86,6 +91,9 @@ export type TransactionKind = 'flow' | 'trade_leg' | 'opening_balance' | 'adjust
 export type CreateTransactionInput = {
   account_id: number
   category_id?: number | null
+  // The fixed asset a Fixed assets payment bought (#1243). Null or absent is
+  // "not added here".
+  fixed_asset_account_id?: number | null
   amount: string
   description?: string | null
   merchant_name?: string | null
@@ -601,6 +609,9 @@ export type ImportHistoryEntry = {
 export type UpdateTransactionInput = {
   category_id?: number | null
   clear_category?: boolean
+  // The fixed asset a Fixed assets payment bought (#1243). Omitted keeps it,
+  // null clears it, and a value picks that asset.
+  fixed_asset_account_id?: number | null
   amount?: string
   description?: string | null
   merchant_name?: string | null

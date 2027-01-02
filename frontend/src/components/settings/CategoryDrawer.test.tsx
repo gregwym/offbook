@@ -170,4 +170,14 @@ describe('CategoryDrawer appearance editor (#1164)', () => {
     const labels = within(footer).getAllByRole('button').map((b) => b.textContent)
     expect(labels).toEqual(['Cancel', 'Save'])
   })
+
+  it('protects the Fixed assets role category from move and delete', () => {
+    const fixedAssets: Category = {
+      ...COFFEE, id: 31, name: 'Fixed assets', slug: 'fixed-assets', icon: 'home', color: '#64748B', is_system: true,
+    }
+    const { dialog } = mount(fixedAssets)
+    expect(within(dialog).getByText(/Reports depend on this category/)).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Group under')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Delete or merge Fixed assets' })).toBeNull()
+  })
 })

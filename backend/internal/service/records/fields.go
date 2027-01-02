@@ -96,10 +96,14 @@ func kindOf(t reflect.Type) string {
 		parts := make([]string, 0, t.NumField())
 		for i := range t.NumField() {
 			f := t.Field(i)
+			tag := strings.Split(f.Tag.Get("json"), ",")[0]
+			if tag == "-" {
+				continue
+			}
 			if f.Type.Kind() == reflect.Pointer {
 				f.Type = f.Type.Elem()
 			}
-			parts = append(parts, strings.Split(f.Tag.Get("json"), ",")[0]+" ("+kindOf(f.Type)+")")
+			parts = append(parts, tag+" ("+kindOf(f.Type)+")")
 		}
 		return "an object with " + strings.Join(parts, ", ")
 	}
