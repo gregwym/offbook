@@ -40,7 +40,7 @@ Commercial APIs split read from write and grant data categories separately. The 
 - Without Spending: `reports.summary` omits `by_category`.
 - Without Budgets: `category_usage` omits the budget count and `improvements` omits budget moves and the merged-category budget count.
 - Without Investments, `reports.summary.after_tax` keeps only `currency`, `net_worth`, `estimated_tax`, `after_tax`, `needs_rates` and `complete`; `settings.preferences` omits both tax rates; accounts omit `tax_treatment`. With Investments these fields and the after-tax holdings/unknown-cost lists, gains, rates and taxed amounts are returned in full.
-- Household reads still follow [ADR 0044](0044-one-book.md) and [ADR 0065](0065-household-sharing-levels.md): a reports-only share counts in every shared total and shows in `reports.accounts`, never its holdings, trades, merchants or transactions; a fully readable share may name them.
+- Household reads still follow [ADR 0044](0044-one-book.md) and [ADR 0065](0065-household-sharing-levels.md): a reports-only share counts in every shared total and shows in `reports.accounts`, never its holdings, trades, merchants or transactions; a fully readable share may name them. The web Accounts and Transactions household views (#1360) read `Book.Balances` and `Book.Listed` through the ordinary `scope=household` web endpoints; this does not widen MCP keys. Household transactions remain outside MCP, and `household:transactions` is still refused.
 
 Fields are removed from the MCP result by mapping its JSON in `internal/mcptools`; the web API structs are unchanged.
 

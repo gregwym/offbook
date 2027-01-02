@@ -372,14 +372,20 @@ func (s *TransactionService) inTx(ctx context.Context, fn func(ts *TransactionSe
 }
 
 func (s *TransactionService) List(ctx context.Context, userID int64, f repository.TransactionFilter) ([]model.Transaction, int64, error) {
-	rows, total, err := s.repo.List(ctx, userID, f)
+	return s.ListBook(ctx, repository.PersonalBook(userID), f)
+}
+
+// ListBook lists the transactions of the accounts the book may show, personal
+// or household.
+func (s *TransactionService) ListBook(ctx context.Context, book repository.Book, f repository.TransactionFilter) ([]model.Transaction, int64, error) {
+	rows, total, err := s.repo.ListBook(ctx, book, f)
 	if err != nil {
 		return nil, 0, err
 	}
 	if err := s.applyReconciliationCategory(ctx, rows); err != nil {
 		return nil, 0, err
 	}
-	if err := s.markTotalCostFillable(ctx, userID, rows); err != nil {
+	if err := s.markTotalCostFillable(ctx, book.CurrencyOf, rows); err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil
@@ -453,7 +459,7 @@ func (s *TransactionService) markTotalCostFillable(ctx context.Context, userID i
 		PrimaryQuoteAssetID int64
 	}
 	if err := s.db.WithContext(ctx).Table("accounts").Select("id, primary_quote_asset_id").
-		Where("user_id = ? AND id IN ?", userID, accountIDs).Scan(&accounts).Error; err != nil {
+		Where("id IN ?", accountIDs).Scan(&accounts).Error; err != nil {
 		return fmt.Errorf("load accounts: %w", err)
 	}
 	cashAsset := make(map[int64]int64, len(accounts))
@@ -521,10 +527,10 @@ func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model
 		return nil, err
 	}
 	if s.db != nil {
-		if err := repository.AttachCSVDisplayNames(ctx, s.db, t.UserID, rows); err != nil {
+		if err := repository.AttachCSVDisplayNames(ctx, s.db, rows); err != nil {
 			return nil, err
 		}
-		if err := repository.AttachPaymentPlatforms(ctx, s.db, t.UserID, rows); err != nil {
+		if err := repository.AttachPaymentPlatforms(ctx, s.db, rows); err != nil {
 			return nil, err
 		}
 	}
@@ -537,7 +543,11 @@ func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model
 // SpendTotal is the converted spending figure behind a spending-lens List
 // (#571, #1187).
 func (s *TransactionService) SpendTotal(ctx context.Context, userID int64, f repository.TransactionFilter) (repository.SpendingTotal, error) {
-	return s.repo.SpendTotal(ctx, userID, f)
+	return s.SpendTotalBook(ctx, repository.PersonalBook(userID), f)
+}
+
+func (s *TransactionService) SpendTotalBook(ctx context.Context, book repository.Book, f repository.TransactionFilter) (repository.SpendingTotal, error) {
+	return s.repo.SpendTotalBook(ctx, book, f)
 }
 
 func (s *TransactionService) Get(ctx context.Context, userID, id int64) (*model.Transaction, error) {

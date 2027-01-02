@@ -59,6 +59,9 @@ func newApp(t *testing.T) *app {
 	handler.NewBudgetHandler(a.budgets, books).Register(a.api)
 	handler.NewSavingsGoalHandler(a.goals, books).Register(a.api)
 	handler.NewHouseholdHandler(a.households).Register(a.api)
+	txSvc := service.NewTransactionService(repository.NewTransactionRepository(db), accounts, repository.NewCategoryRepository(db)).
+		WithStatementPositions(db, repository.NewAssetRepository(db))
+	handler.NewTransactionHandler(txSvc).WithBooks(books).Register(a.api)
 	return a
 }
 

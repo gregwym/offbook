@@ -116,6 +116,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 
 	// Reports and plans serve a person or a household. Books picks which.
 	books := handler.NewBooks(householdSvc.Book)
+	transactionHandler.WithBooks(books)
 	budgetHandler := handler.NewBudgetHandler(budgetSvc, books)
 	savingsGoalHandler := handler.NewSavingsGoalHandler(savingsGoalSvc, books)
 	dashboardHandler := handler.NewDashboardHandler(dashboardSvc, books)
