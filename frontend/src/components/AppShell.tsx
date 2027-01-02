@@ -19,6 +19,7 @@ import { BACK_TO_TAB, forgetPlaces, isBackToTab, keepScroll, visitPlace } from '
 import { checkShared } from '../lib/readCache'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { bookForPath, isScopedPath, isSettingsPath, personalPathForHouseholdPath, searchAfterBookSwitch } from '../lib/bookRoutes'
+import { forgetAccountFilters } from '../lib/keptViews'
 import { orderNavItems, PHONE_BAR_COUNT, type NavItem } from '../lib/navigation'
 import { useAccountViews, useNavOrder } from '../store/accountViewsStore'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
@@ -139,6 +140,9 @@ export function AppShell() {
   }
 
   if (householdUnavailable) {
+    // A household link that can no longer open falls back to the personal
+    // book; the other book's remembered account filters must not follow it.
+    forgetAccountFilters(user?.id)
     return <Navigate to={`${personalPathForHouseholdPath(pathname)}${searchAfterBookSwitch(pathname, location.search)}`} replace />
   }
 
@@ -170,6 +174,11 @@ export function AppShell() {
       </div>
     )
   }
+
+  // A route can name another book than the store last showed (direct link,
+  // history back, or landing on personal after removal). Forget the other
+  // book's remembered account filters before the page below reads its view.
+  if (hydrated && scopedPath && active !== effective) forgetAccountFilters(user?.id)
 
   const items = orderNavItems(navScope, navOrder)
   // The dock holds five. When the book has more pages, the first four follow

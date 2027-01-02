@@ -7,10 +7,12 @@ import { canUpdateBalance, isFixedAsset } from '../../lib/accountActions'
 // AccountHeader sits over a list filtered to one account (#657): the
 // account's balance as Accounts shows it, and the way into its
 // reconciliation and (manual cash accounts) a fresh balance.
-export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
+export function AccountHeader({ account, onUpdateBalance, onShowAll, readOnly = false }: {
   account: Account
   onUpdateBalance: () => void
   onShowAll: () => void
+  // The household view opens no owner-only reconciliation or balance edit.
+  readOnly?: boolean
 }) {
   return (
     <section
@@ -30,13 +32,15 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
           </div>
         </div>
         <nav aria-label={`${account.name} actions`} className="flex flex-wrap items-center gap-x-3 text-sm">
-          <Link
-            to={`/accounts/${account.id}/reconciliation`}
-            className="link inline-flex min-h-10 items-center"
-          >
-            Reconciliation
-          </Link>
-          {canUpdateBalance(account) && (
+          {!readOnly && (
+            <Link
+              to={`/accounts/${account.id}/reconciliation`}
+              className="link inline-flex min-h-10 items-center"
+            >
+              Reconciliation
+            </Link>
+          )}
+          {!readOnly && canUpdateBalance(account) && (
             <button
               type="button"
               onClick={onUpdateBalance}

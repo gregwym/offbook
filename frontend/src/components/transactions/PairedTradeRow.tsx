@@ -13,7 +13,7 @@ import { TradeLegAmount } from './TradeLegAmount'
 import { PLACE, ROW } from './rowLayout'
 
 // PairedTradeRow is a trade on one line. Its drawer holds the two sides.
-export function PairedTradeRow({ trade, account, showAccount, selecting, search, searchLegs, assetByID, categoryByID, onOpen }: {
+export function PairedTradeRow({ trade, account, showAccount, selecting, search, searchLegs, assetByID, categoryByID, onOpen, owner }: {
   trade: Trade
   account?: Account
   showAccount: boolean
@@ -26,6 +26,7 @@ export function PairedTradeRow({ trade, account, showAccount, selecting, search,
   assetByID: Map<number, Asset>
   categoryByID: Map<number, Category>
   onOpen: () => void
+  owner?: string
 }) {
   const { security, cash } = trade
   const asset = assetByID.get(security.asset_id)
@@ -49,6 +50,7 @@ export function PairedTradeRow({ trade, account, showAccount, selecting, search,
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-sub">
             <DateDisplay value={security.transaction_date} />
             {showAccount && <span className="inline min-w-0 wrap-anywhere @4xl:hidden" title={accountName}>· {accountName}</span>}
+            {owner && <span className="inline min-w-0 wrap-anywhere">· {owner}</span>}
           </div>
         </div>
       </div>

@@ -201,7 +201,7 @@ func (r *HouseholdRepository) AccountLedger(ctx context.Context, accountID int64
 	rows := []model.Transaction{}
 	err := q.Select(`id, user_id, account_id, asset_id, category_id, kind, amount, description,
 			description_clean, merchant_name, transaction_date, posted_date, source, transfer_pair_id,
-			notes, hidden_at, pending, tags, total_cost, created_at, updated_at`).
+			notes, hidden_at, pending, tags, total_cost, fixed_asset_account_id, created_at, updated_at`).
 		Order("transaction_date DESC, id DESC").Limit(limit).Offset(offset).Find(&rows).Error
 	if err != nil {
 		return nil, 0, err

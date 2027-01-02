@@ -41,5 +41,6 @@ func (s *Service) Book(ctx context.Context, userID int64) (repository.Book, erro
 		Listed:     repository.Accounts(listed...),
 		ReadOnly:   me.Role == model.RoleViewOnly,
 		Shared:     true,
+		ReaderID:   userID,
 	}, nil
 }

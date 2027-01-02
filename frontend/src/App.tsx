@@ -71,7 +71,6 @@ export default function App() {
               local state in place. */}
           {/* Legacy dashboard path: keep redirecting so bookmarks survive. */}
           <Route path="/dashboard" element={<Navigate to="/insights" replace />} />
-          <Route path="/accounts" element={<LazyRoute><AccountsPage /></LazyRoute>} />
           <Route path="/accounts/add" element={<LazyRoute><AccountsAddPage /></LazyRoute>} />
           <Route path="/accounts/:id" element={<LazyRoute><AccountActivityPage view="overview" /></LazyRoute>} />
           <Route path="/accounts/:id/transactions" element={<LazyRoute><AccountActivityPage view="transactions" /></LazyRoute>} />
@@ -87,7 +86,6 @@ export default function App() {
               somewhere useful — they'll be dropped entirely in a later cleanup. */}
           <Route path="/connect" element={<Navigate to="/accounts/add" replace />} />
           <Route path="/import" element={<Navigate to="/accounts/add" replace />} />
-          <Route path="/transactions" element={<LazyRoute><TransactionsPage /></LazyRoute>} />
           <Route path="/rules" element={<LazyRoute><RulesPage /></LazyRoute>} />
           {/* /ai is deferred in v6 — AI provider config lives in Settings.
               Redirect bookmarks to Settings rather than 404. */}
@@ -128,8 +126,10 @@ function BookPage() {
 
 const BOOK_PAGES: Record<string, React.ComponentType> = {
   '/insights': InsightsPage,
+  '/accounts': AccountsPage,
   '/reports': ReportsPage,
   '/investments': InvestmentsPage,
+  '/transactions': TransactionsPage,
   '/budgets': BudgetsPage,
   '/savings-goals': SavingsGoalsPage,
 }

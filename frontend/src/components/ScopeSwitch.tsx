@@ -1,8 +1,6 @@
 import { useLocation, useNavigate } from 'react-router-dom'
 import { pathForBookSwitch, searchAfterBookSwitch } from '../lib/bookRoutes'
-import { forgetAccountFilters } from '../lib/keptViews'
 import { BACK_TO_TAB } from '../lib/keptScroll'
-import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 import { Segmented } from './Segmented'
@@ -21,16 +19,12 @@ export function ScopeSwitch() {
   const available = useScopeStore((s) => s.available)
   const householdId = useScopeStore((s) => s.householdId)
   const setScope = useScopeStore((s) => s.setScope)
-  const userId = useAuthStore((s) => s.user?.id)
   const location = useLocation()
   const navigate = useNavigate()
   if (!available.includes(SCOPE_HOUSEHOLD) || householdId == null) return null
 
   const switchTo = (next: Scope) => {
     if (next === active) return
-    // An account filter from the book being left stays out of its remembered
-    // view as well as the address.
-    forgetAccountFilters(userId)
     // Show the chosen book now. The save is remembered in the background.
     void setScope(next)
     const to = pathForBookSwitch(next, location.pathname)

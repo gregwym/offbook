@@ -15,6 +15,7 @@ import { PageHeader } from '../components/PageHeader'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { Pagination } from '../components/Pagination'
 import { RuleFormModal } from '../components/RuleFormModal'
+import { ScopeSwitch } from '../components/ScopeSwitch'
 import { SplitTransactionModal } from '../components/SplitTransactionModal'
 import { AccountHeader } from '../components/transactions/AccountHeader'
 import { AddTransactionModal } from '../components/transactions/AddTransactionModal'
@@ -34,11 +35,13 @@ import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
 import { StaleNote } from '../components/StaleNote'
 import { useLastAnswer, useOnReturn } from '../hooks/useAnswer'
 import { answerTo, refresh } from '../lib/readCache'
+import { useHouseholdAccounts } from '../hooks/useHouseholdAccounts'
 import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
 import { isBrokerage } from '../lib/accountActions'
 import { isBackToTab } from '../lib/keptScroll'
+import { useBook } from '../hooks/useBook'
 import { useOrigin } from '../lib/origin'
 import { mapByID, tradePartners, tradeSides, transactionCount, uncounted } from '../lib/transactionRows'
 import { txDisplayName } from '../lib/txName'
@@ -46,8 +49,8 @@ import { useAccountsStore } from '../store/accountsStore'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
-import { SCOPE_PERSONAL } from '../types/scope'
-import { createTransactionsStore, request, useTransactionsStore, visitedLists } from '../store/transactionsStore'
+import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL } from '../types/scope'
+import { createTransactionsStore, request, useHouseholdTransactionsStore, useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import type { Account } from '../types/account'
 import type { CreateRuleInput } from '../types/categorizationRule'
 import type { Category } from '../types/category'
@@ -55,9 +58,6 @@ import type { TagCount, Transaction } from '../types/transaction'
 
 // `version` goes up when the account page changed something in the list.
 type Scope = { account: Account; assetId?: number; version: number; refreshAccount: () => void }
-
-// The place of the user's tags in the read cache.
-const TAGS = `${SCOPE_PERSONAL}/tags`
 
 // One dialog is open at a time.
 type Dialog =
@@ -72,6 +72,8 @@ type Dialog =
 export function TransactionsPage({ scope }: { scope?: Scope }) {
   const { key, search } = useLocation()
   const type = useNavigationType()
+  const { scope: routeScope } = useBook()
+  const household = scope === undefined && routeScope === SCOPE_HOUSEHOLD
   const spending = isSpending(search)
   const [at, setAt] = useState({ key, spending, list: 0 })
   let { list } = at
@@ -79,73 +81,90 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     if (type !== 'REPLACE' && (spending || at.spending)) list++
     setAt({ key, spending, list })
   }
-  return <TransactionList key={list} scope={scope} />
+  // Switching books starts the other book's list fresh: its store, selection
+  // and open drawer belong to the book being left.
+  return <TransactionList key={`${list}:${household ? 'household' : 'personal'}`} scope={scope} household={household} />
 }
 
 const isSpending = (search: string) => new URLSearchParams(search).get('spending') === '1'
 
-function TransactionList({ scope }: { scope?: Scope }) {
+function TransactionList({ scope, household }: { scope?: Scope; household: boolean }) {
   const { key, search, state } = useLocation()
+  const bookScope = household ? SCOPE_HOUSEHOLD : SCOPE_PERSONAL
   // A list opened from a spending figure has its own store, so the user's own
   // filters and page are still there afterwards. So has one account's list.
   const [store] = useState(() => visitedLists.get(key) ?? (scope
-    ? createTransactionsStore({
+    ? createTransactionsStore(SCOPE_PERSONAL, {
         account_id: scope.account.id,
         asset_id: scope.assetId,
         group_trades: scope.assetId === undefined && isBrokerage(scope.account),
       })
-    : isSpending(search) ? createTransactionsStore({}) : useTransactionsStore))
-  useEffect(() => { if (store !== useTransactionsStore) visitedLists.set(key, store) }, [key, store])
+    : !household && isSpending(search) ? createTransactionsStore(SCOPE_PERSONAL, {}) : null))
+  useEffect(() => { if (store != null) visitedLists.set(key, store) }, [key, store])
+  const activeStore = store ?? (household ? useHouseholdTransactionsStore : useTransactionsStore)
   // The way back leads to the page of the list that was left. Any other visit
   // starts at the first one, except by a tab.
   const returning = useNavigationType() === 'POP' || isBackToTab(state)
   const [startOver] = useState(!returning)
-  useLayoutEffect(() => { if (startOver) store.setState({ page: 0 }) }, [store, startOver])
+  useLayoutEffect(() => { if (startOver) activeStore.setState({ page: 0 }) }, [activeStore, startOver])
   const origin = useOrigin()
   const {
-    transactions, total, spendTotal, spendCurrency, spendComplete, loading, error, appliedSearch, page, pageSize,
+    transactions, total, spendTotal, spendCurrency, spendComplete, reportsOnlyAccounts, loading, error, appliedSearch, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
-  } = useStore(store)
+  } = useStore(activeStore)
   // The list on screen, also when it could not be read again.
-  const filter = useStore(store, (s) => s.filter)
-  const answer = useLastAnswer(request({ filter, page, pageSize }).key)
+  const filter = useStore(activeStore, (s) => s.filter)
+  const answer = useLastAnswer(request({ filter, page, pageSize, scope: bookScope }).key)
   const stale = answer?.error != null && answer.data !== undefined
   const { accounts: allAccounts, loaded: accountsLoaded, fetch: fetchAccounts, error: accountsError } = useAccountsStore()
   const scopedAccount = scope?.account
-  const accounts = useMemo(() => scopedAccount ? [scopedAccount] : allAccounts, [allAccounts, scopedAccount])
+  const householdAccounts = useHouseholdAccounts(household)
+  const userID = useAuthStore((s) => s.user?.id)
+  const accounts = useMemo(
+    () => scopedAccount ? [scopedAccount] : household ? householdAccounts.visible : allAccounts,
+    [allAccounts, household, householdAccounts.visible, scopedAccount],
+  )
   const { categories, fetch: fetchCategories, error: categoriesError } = useCategoriesStore()
   const { rules, fetch: fetchRules, create: createRule } = useRulesStore()
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
-  const [tags, setTags] = useState(() => answerTo<TagCount[]>(TAGS).data ?? [])
+  const tagsKey = `${bookScope}/tags`
+  const [tags, setTags] = useState(() => answerTo<TagCount[]>(tagsKey).data ?? [])
   const [tagsFailed, setTagsFailed] = useState(false)
-  const [accountsRead, setAccountsRead] = useState(false)
   const refreshTags = useCallback(() => {
-    void refresh(TAGS, listTransactionTags)
+    void refresh(tagsKey, () => listTransactionTags(bookScope))
       .then((read) => { setTags(read); setTagsFailed(false) })
-      .catch(() => setTagsFailed(answerTo(TAGS).data === undefined))
-  }, [])
+      .catch(() => setTagsFailed(answerTo(tagsKey).data === undefined))
+  }, [bookScope, tagsKey])
+  const reloadHouseholdAccounts = householdAccounts.answer.reload
   const loadChoices = useCallback(() => {
     refreshTags()
-    if (!scopedAccount) void fetchAccounts().then(() => setAccountsRead(useAccountsStore.getState().error === null))
+    if (!scopedAccount && household) void reloadHouseholdAccounts()
+    if (!scopedAccount && !household) void fetchAccounts()
     void fetchCategories()
-    void fetchRules()
-  }, [fetchAccounts, fetchCategories, fetchRules, refreshTags, scopedAccount])
+    if (!household) void fetchRules()
+  }, [fetchAccounts, fetchCategories, fetchRules, household, refreshTags, reloadHouseholdAccounts, scopedAccount])
   useEffect(loadChoices, [loadChoices])
+  // A change to what the household shares reloads the shared account list;
+  // the tag choices belong to that same list, so read them again too.
+  const sharedAccountRows = householdAccounts.answer.data
+  useEffect(() => { if (household && sharedAccountRows !== undefined) refreshTags() }, [household, sharedAccountRows, refreshTags])
+  const accountsReady = household ? householdAccounts.answer.data !== undefined : accountsLoaded
+  const accountsFailure = household ? householdAccounts.answer.error != null && householdAccounts.answer.data === undefined : accountsError != null && !accountsLoaded
   const missing = [
-    !scopedAccount && accountsError && !accountsLoaded && 'your accounts',
+    !scopedAccount && accountsFailure && (household ? 'your shared accounts' : 'your accounts'),
     categoriesError && 'your categories',
     tagsFailed && 'your tags',
   ].filter((name) => typeof name === 'string')
 
   const [selecting, setSelecting] = useState(false)
-  const actions = useTransactionActions(store, () => setSelecting(false))
+  const actions = useTransactionActions(activeStore, () => setSelecting(false))
   const { selected, select } = actions
   const onFilterChange = useCallback((next: Parameters<typeof setFilter>[0]) => {
     setSelecting(false)
     select([])
     setFilter(next)
   }, [select, setFilter])
-  const filters = useTransactionFilters({ scoped: scope !== undefined, spending: !scope && isSpending(search), accounts, accountsRead, categories, apply: onFilterChange })
+  const filters = useTransactionFilters({ scoped: scope !== undefined, spending: !scope && isSpending(search), accounts, accountsRead: accountsReady, categories, apply: onFilterChange })
   const { focusID } = filters
   useOnReturn(fetch)
   const version = scope?.version ?? 0
@@ -167,13 +186,13 @@ function TransactionList({ scope }: { scope?: Scope }) {
   // Every change on this page changes or reloads the list, so the count
   // follows the list.
   const [waiting, setWaiting] = useState(0)
-  const organizes = scope === undefined
+  const organizes = scope === undefined && !household
   useEffect(() => {
     if (!organizes || loading) return
     let live = true
-    store.getState().countWaiting().then((n) => { if (live) setWaiting(n) }, () => { /* the count stays as it was */ })
+    activeStore.getState().countWaiting().then((n) => { if (live) setWaiting(n) }, () => { /* the count stays as it was */ })
     return () => { live = false }
-  }, [store, organizes, loading, transactions])
+  }, [activeStore, organizes, loading, transactions])
 
   useEffect(() => {
     if (focusID == null || loading || !transactions.some((t) => t.id === focusID)) return
@@ -188,8 +207,10 @@ function TransactionList({ scope }: { scope?: Scope }) {
   // or one whose request is still in flight or failed.
   const searchTerm = appliedSearch
   const resultIDs = useMemo(() => new Set(transactions.map((t) => t.id)), [transactions])
-  // Only rows on screen can be selected.
-  const selectable = transactions.filter((t) => t.kind === 'flow' || t.kind === undefined)
+  // Only rows on screen can be selected, and in the household only the
+  // reader's own: another member's rows are read-only.
+  const selectable = transactions.filter((t) => (t.kind === 'flow' || t.kind === undefined) && (!household || t.user_id === userID))
+  const editableRow = (t: Transaction) => !household || t.user_id === userID
   const selectedRows = selectable.filter((t) => actions.selected.has(t.id))
   const allSelected = selectable.length > 0 && selectedRows.length === selectable.length
 
@@ -204,7 +225,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
     ? (name: string, apply: (category: Category) => void) => setDialog({ kind: 'category', name, apply })
     : undefined
   const pages = Math.max(1, Math.ceil(total / pageSize))
-  const showAccount = !scope && !filters.accountID
+  const showAccount = !scope && (household || !filters.accountID)
   const canSelect = selectable.length > 0
   const showSelecting = selecting && canSelect
   // A row that left the screen cannot stay selected for a bulk edit.
@@ -253,6 +274,8 @@ function TransactionList({ scope }: { scope?: Scope }) {
   const renderRow = (t: Transaction) => {
     const account = accountByID.get(t.account_id)
     const trade = tradeOf(t)
+    const own = editableRow(t)
+    const owner = household ? (own ? 'You' : 'Household member') : undefined
     if (trade) {
       const partner = partners.get(t.id)!
       // The pair is shown once, where its newer side is.
@@ -270,6 +293,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
           searchLegs={[trade.security, trade.cash].filter((leg) => resultIDs.has(leg.id))}
           assetByID={assetByID}
           categoryByID={categoryByID}
+          owner={owner}
           onOpen={() => setOpen({ trade: t.id })}
         />
       )
@@ -286,6 +310,8 @@ function TransactionList({ scope }: { scope?: Scope }) {
         selected={actions.selected.has(t.id)}
         search={searchTerm}
         focused={focusID === t.id}
+        owner={owner}
+        locked={!own}
         onSelect={() => actions.toggle(t.id)}
         onTagClick={filterByTag}
         onSplit={() => setDialog({ kind: 'split', tx: t })}
@@ -295,7 +321,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
   }
   const shownTrade = tradeOf(find(open.trade))
   const shown = find(open.tx)
-  const pageActions = (
+  const pageActions = household ? null : (
         <>
           {organizes && (
             <OrganizeTransactions
@@ -333,14 +359,23 @@ function TransactionList({ scope }: { scope?: Scope }) {
           title="Transactions"
           sub={transactionCount(total)}
           time={<PeriodPicker name="Transaction period" choice={filters.choice} period={filters.period} onChange={filters.setPeriod} />}
+          scope={<ScopeSwitch />}
         >
           {pageActions}
         </PageHeader>
       )}
 
+      {household && reportsOnlyAccounts > 0 && (
+        <p role="status" className="note mb-4">
+          {reportsOnlyAccounts === 1
+            ? '1 shared account is shared for reports only, so its transactions are not listed here.'
+            : `${reportsOnlyAccounts} shared accounts are shared for reports only, so their transactions are not listed here.`}
+        </p>
+      )}
       {filters.account && (
         <AccountHeader
           account={filters.account}
+          readOnly={household}
           onUpdateBalance={() => { if (filters.account) setDialog({ kind: 'balance', account: filters.account }) }}
           onShowAll={() => filters.setAccountID('')}
         />
@@ -364,6 +399,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
         <TransactionFilterBar
           filters={filters}
           scoped={scope !== undefined}
+          showRules={!household}
           total={total}
           accounts={accounts}
           categories={categories}
@@ -402,6 +438,7 @@ function TransactionList({ scope }: { scope?: Scope }) {
               total={total}
               scope={scope && (scope.assetId === undefined ? 'account' : 'asset')}
               hasAccounts={accounts.length > 0}
+              household={household}
               onShowPage={() => changePage(Math.min(page, pages - 1))}
             />
           </div>
@@ -428,6 +465,9 @@ function TransactionList({ scope }: { scope?: Scope }) {
           note={actions.outcome && { message: actions.outcome.message, busy: actions.busy, onUndo: actions.outcome.undo && (() => void actions.outcome?.undo?.()) }}
           account={accountByID.get(shown.account_id)}
           asset={assetByID.get(shown.asset_id)}
+          readOnly={household && shown.user_id !== userID}
+          readOnlyFixedAssets={household ? householdAccounts.visible.filter((a) => a.account_type === 'fixed_asset') : []}
+          canCreateRule={!household}
           {...categoryEdits(shown)}
           categoryByID={categoryByID}
           onFixedAssetChange={(assetID) => { void update(shown.id, { fixed_asset_account_id: assetID }).catch(() => { /* the drawer says why */ }) }}

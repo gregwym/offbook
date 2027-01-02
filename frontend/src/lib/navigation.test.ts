@@ -106,7 +106,7 @@ describe('orderNavItems', () => {
       'Budgets', 'Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Goals', 'Settings',
     ])
     expect(orderNavItems(SCOPE_HOUSEHOLD, order).map((item) => item.to)).toEqual([
-      '/h/budgets', '/h/insights', '/accounts', '/h/investments', '/h/reports', '/transactions', '/h/goals', '/settings',
+      '/h/budgets', '/h/insights', '/h/accounts', '/h/investments', '/h/reports', '/h/transactions', '/h/goals', '/settings',
     ])
   })
 })

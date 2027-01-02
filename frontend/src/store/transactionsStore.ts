@@ -21,12 +21,14 @@ import type {
 } from '../types/transaction'
 import { errMsg } from '../lib/errors'
 import { isFixedAssetsCategory } from '../lib/fixedAssets'
-import { answerTo, refresh, unchanged } from '../lib/readCache'
-import { SCOPE_PERSONAL } from '../types/scope'
+import { answerTo, refresh, sharedAccounts, unchanged } from '../lib/readCache'
+import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 import { useAuthStore } from './authStore'
 import { useCategoriesStore } from './categoriesStore'
 
 type State = {
+  // Which book this list reads.
+  scope: Scope
   transactions: Transaction[]
   total: number
   // The spending figure behind a spending-lens list (#571); null otherwise.
@@ -34,6 +36,8 @@ type State = {
   // Its currency and whether every matched line had a rate on its day (#1187).
   spendCurrency: string | null
   spendComplete: boolean
+  // Shared accounts the book counts but does not list row by row.
+  reportsOnlyAccounts: number
   loading: boolean
   error: string | null
   filter: TransactionListFilter
@@ -76,14 +80,14 @@ function restored(before: Transaction[], now: Transaction[], failed: Set<number>
 type List = Awaited<ReturnType<typeof listTransactions>>
 
 // request is what a list asks the server for, and its place in the read cache.
-export function request({ filter, page, pageSize }: Pick<State, 'filter' | 'page' | 'pageSize'>) {
+export function request({ filter, page, pageSize, scope = SCOPE_PERSONAL }: Pick<State, 'filter' | 'page' | 'pageSize'> & { scope?: Scope }) {
   const query = { ...filter, limit: pageSize, offset: page * pageSize }
-  return { query, key: `${SCOPE_PERSONAL}/transactions/${JSON.stringify(query)}` }
+  return { query, key: `${scope}/transactions/${JSON.stringify(query)}` }
 }
 
 type TransactionScope = { account_id?: number; asset_id?: number; group_trades?: boolean }
 
-export const createTransactionsStore = (scope?: TransactionScope) => {
+export const createTransactionsStore = (book: Scope = SCOPE_PERSONAL, scope?: TransactionScope) => {
   // A list the server read before a change to a row was saved must not replace
   // what is on screen. So a load waits for the changes under way, and starts
   // again if another one began in the meantime.
@@ -98,11 +102,13 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
   }
 
   return create<State>((set, get) => ({
+  scope: book,
   transactions: [],
   total: 0,
   spendTotal: null,
   spendCurrency: null,
   spendComplete: true,
+  reportsOnlyAccounts: 0,
   loading: scope !== undefined,
   error: null,
   filter: scope ?? {},
@@ -122,12 +128,17 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
         spendTotal: answer.spend_total ?? null,
         spendCurrency: answer.spend_currency ?? null,
         spendComplete: answer.spend_complete !== false,
+        reportsOnlyAccounts: answer.reports_only_accounts ?? 0,
         appliedSearch: filter.search ?? '',
       })
     }
     return async () => {
       const seq = ++fetchSeq
       set({ loading: true, error: null })
+      // The household list checks what is shared first: a change to a share
+      // makes earlier cached household answers unusable for this read.
+      if (book === SCOPE_HOUSEHOLD) await sharedAccounts().catch(() => { /* the list read says why */ })
+      if (seq !== fetchSeq) return
       // A list that was open before shows while it is read again. One from
       // before a change would bring the old values back.
       const asked = request(get())
@@ -139,7 +150,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
       const { key, query } = request(get())
       const seen = writes
       try {
-        const answer = await refresh(key, () => listTransactions(query))
+        const answer = await refresh(key, () => listTransactions(query, book))
         if (seq !== fetchSeq) return
         if (seen !== writes) return get().fetch()
         // A write elsewhere (bulk edit, delete) can shrink the list
@@ -284,6 +295,8 @@ export type TransactionsStore = ReturnType<typeof createTransactionsStore>
 
 // The user's own list of every transaction.
 export let useTransactionsStore = createTransactionsStore()
+// The household's merged list of transactions the user may read one by one.
+export let useHouseholdTransactionsStore = createTransactionsStore(SCOPE_HOUSEHOLD)
 
 // The other lists by history entry, such as one opened from a spending figure.
 // The way back finds them with their filters and page.
@@ -294,6 +307,7 @@ export const visitedLists = new Map<string, TransactionsStore>()
 useAuthStore.subscribe((now, before) => {
   if (now.user?.id === before.user?.id) return
   useTransactionsStore = createTransactionsStore()
+  useHouseholdTransactionsStore = createTransactionsStore(SCOPE_HOUSEHOLD)
   visitedLists.clear()
 })
 

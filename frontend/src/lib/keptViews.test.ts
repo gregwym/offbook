@@ -53,15 +53,22 @@ it('keeps the page’s own conditions while sharing one time between pages', () 
 it('forgets remembered account filters on a book switch and keeps each page’s other conditions', () => {
   leave('investments', 'account=5&by=account&metric=return')
   leave('reports', 'account_id=4&tab=spending&category_id=2')
+  leave('transactions', 'account_id=7&search=tea&tag=trip&category_id=4')
   forgetAccountFilters(USER)
   expect(params('investments').toString()).toBe('by=account&metric=return')
   const reports = params('reports')
   expect(reports.get('account_id')).toBeNull()
   expect(reports.get('tab')).toBe('spending')
   expect(reports.get('category_id')).toBe('2')
+  const tx = params('transactions')
+  expect(tx.get('account_id')).toBeNull()
+  expect(tx.get('search')).toBe('tea')
+  expect(tx.get('tag')).toBe('trip')
+  expect(tx.get('category_id')).toBe('4')
   const stored = JSON.parse(window.localStorage.getItem('offbook.views.1') ?? '{}') as Record<string, string>
   expect(stored.investments).toBe('by=account&metric=return')
   expect(stored.reports).toBe('tab=spending&category_id=2')
+  expect(stored.transactions).toBe('category_id=4&tag=trip&search=tea')
 })
 
 it('moves This month on with the calendar', () => {

@@ -403,6 +403,7 @@ func (s *TransactionService) ListBook(ctx context.Context, book repository.Book,
 	if err != nil {
 		return nil, 0, err
 	}
+	book.HideUnlistedFixedAssets(rows)
 	if err := s.applyReconciliationCategory(ctx, rows); err != nil {
 		return nil, 0, err
 	}

@@ -15,9 +15,11 @@ import { ModalShell } from '../ModalShell'
 // filter in use. The period has a button of its own; the other fields open on
 // request. `scoped` is a list of one
 // account or asset.
-export function TransactionFilterBar({ filters, scoped, total, accounts, categories, tags, canSelect, selecting, onToggleSelecting }: {
+export function TransactionFilterBar({ filters, scoped, showRules = true, total, accounts, categories, tags, canSelect, selecting, onToggleSelecting }: {
   filters: TransactionFilters
   scoped: boolean
+  // Rules belong to the personal book only.
+  showRules?: boolean
   total: number
   accounts: Account[]
   categories: Category[]
@@ -47,7 +49,7 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
           <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Filters${chips.length > 0 ? ` · ${chips.length}` : ''}`} className={`btn min-h-10.75 ${chips.length > 0 ? 'btn-tint' : ''}`}>
             <SlidersHorizontal size={16} /><span className="max-sm:hidden">Filters</span>{chips.length > 0 && <span className="badge badge-accent">{chips.length}</span>}
           </button>
-          {!scoped && (
+          {!scoped && showRules && (
             <Link to="/rules" className="btn min-h-10.75" aria-label="Rules"><ListChecks size={16} /><span className="max-md:hidden">Rules</span></Link>
           )}
           {canSelect && (

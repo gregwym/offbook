@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw'
 import App from './App'
 import { server } from './test/server'
 import * as fx from './test/fixtures'
-import { resetStores } from './test/testUtils'
+import { leftAt, resetStores } from './test/testUtils'
 import { useHouseholdStore } from './store/householdStore'
 import { useScopeStore } from './store/scopeStore'
 import type { Scope } from './types/scope'
@@ -166,8 +166,8 @@ function expectHouseholdNav(activeHref: string, activeLabel: string) {
     'Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings',
   ])
   expect(within(nav).getByRole('link', { name: /Insights/ })).toHaveAttribute('href', '/h/insights')
-  expect(within(nav).getByRole('link', { name: /Accounts/ })).toHaveAttribute('href', '/accounts')
-  expect(within(nav).getByRole('link', { name: /Transactions/ })).toHaveAttribute('href', '/transactions')
+  expect(within(nav).getByRole('link', { name: /Accounts/ })).toHaveAttribute('href', '/h/accounts')
+  expect(within(nav).getByRole('link', { name: /Transactions/ })).toHaveAttribute('href', '/h/transactions')
   expect(navLink(activeLabel)).toHaveAttribute('href', activeHref)
   expect(navLink(activeLabel)).toHaveAttribute('aria-current', 'page')
 }
@@ -285,8 +285,8 @@ describe('book routes', () => {
     const first = renderAt('/accounts')
 
     expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
-    // Accounts passes through without changing the chosen book.
-    expectHouseholdNav('/accounts', 'Accounts')
+    // Personal /accounts opens the personal book and its header switch.
+    expectPersonalNav('/accounts', 'Accounts')
     expect(path()).toBe('/accounts')
     expect(requested('GET', '/dashboard/summary?scope=household')).toBe(false)
     expect(requested('GET', '/budgets?scope=household')).toBe(false)
@@ -549,13 +549,12 @@ describe('book routes', () => {
     installBookHandlers({ active: 'personal' })
     const household = renderAt('/h/insights')
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
-    // Passing through Accounts shows personal accounts without changing the
-    // chosen book, and Accounts has no switch of its own.
+    // Accounts has a household view of its own, with the shared switch.
     fireEvent.click(navLink('Accounts'))
-    await waitFor(() => expect(path()).toBe('/accounts'))
+    await waitFor(() => expect(path()).toBe('/h/accounts'))
     expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
-    expect(screen.queryByRole('group', { name: 'Book' })).toBeNull()
-    expectHouseholdNav('/accounts', 'Accounts')
+    expect(scopeSwitch()).toBeVisible()
+    expectHouseholdNav('/h/accounts', 'Accounts')
     fireEvent.click(navLink('Insights'))
     await waitFor(() => expect(path()).toBe('/h/insights'))
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
@@ -1052,7 +1051,7 @@ describe('book routes', () => {
     const accounts = renderAt('/accounts')
     expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'Reconnect' })).toBeVisible()
-    expectHouseholdNav('/accounts', 'Accounts')
+    expectPersonalNav('/accounts', 'Accounts')
     accounts.unmount()
 
     requests = []
@@ -1062,6 +1061,190 @@ describe('book routes', () => {
     renderAt('/transactions')
     expect(await screen.findByRole('heading', { name: 'Transactions', level: 1 })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'Reconnect' })).toBeVisible()
+  })
+
+  it('HouseholdPagesSwitch: Accounts and Transactions switch books in their own header and keep search and time', async () => {
+    installBookHandlers({ active: 'personal' })
+    const accounts = renderAt('/accounts')
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    expect(scopeSwitch()).toBeVisible()
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/accounts'))
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    expect(scopeSwitch()).toBeVisible()
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/accounts'))
+    accounts.unmount()
+
+    requests = []
+    resetForRouteTest()
+    installBookHandlers({ active: 'personal' })
+    renderAt('/transactions?search=tea&period=1y')
+    expect(await screen.findByRole('heading', { name: 'Transactions', level: 1 })).toBeInTheDocument()
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/transactions'))
+    expect(await screen.findByRole('heading', { name: 'Transactions', level: 1 })).toBeInTheDocument()
+    expect(scopeSwitch()).toBeVisible()
+    expect(search()).toContain('period=1y')
+    expect(search()).toContain('search=tea')
+    expect(requests).toContain(`GET ${API}/transactions?scope=household`)
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/transactions'))
+    expect(await screen.findByRole('heading', { name: 'Transactions', level: 1 })).toBeInTheDocument()
+    expect(search()).toContain('period=1y')
+    expect(search()).toContain('search=tea')
+  })
+
+  it('ScopeAccountFilters: remembered account filters stay when the book does not change', async () => {
+    const queries: URLSearchParams[] = []
+    const investment = (account_id: number, name: string) => ({
+      account_id, name, account_type: 'investment', owner_user_id: 1, visibility: 'full_read', selected: true,
+      value: '100', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '100',
+    })
+    installBookHandlers({ active: 'personal' })
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item({ ...emptyPortfolio, accounts: [investment(7, 'Personal Broker')] })
+    }))
+    leftAt('investments', 'account=7&by=account')
+    renderAt('/investments')
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    await waitFor(() => expect(queries.some((q) => q.get('account_id') === '7')).toBe(true))
+    expect(screen.getByLabelText('Investment account')).toHaveValue('7')
+    expect(search()).toContain('account=7')
+  })
+
+  it('ScopeAccountFilters: opening a household link clears remembered account filters on all pages once', async () => {
+    installBookHandlers({ active: 'personal' })
+    const queries: URLSearchParams[] = []
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item(emptyPortfolio)
+    }))
+    leftAt('investments', 'account=7&by=account&metric=return')
+    leftAt('reports', 'account_id=1&tab=spending&category_id=2')
+    leftAt('transactions', 'account_id=3&search=tea&tag=trip&category_id=4')
+    renderAt('/h/reports')
+    expect(await screen.findByRole('heading', { name: 'Reports', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account_id=')
+
+    fireEvent.click(navLink('Investments'))
+    await waitFor(() => expect(path()).toBe('/h/investments'))
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account=')
+    expect(search()).toContain('by=account')
+    expect(search()).toContain('metric=return')
+    await waitFor(() => expect(queries.some((q) => q.get('scope') === 'household')).toBe(true))
+    expect(queries.filter((q) => q.get('scope') === 'household').every((q) => !q.has('account_id'))).toBe(true)
+
+    fireEvent.click(navLink('Transactions'))
+    await waitFor(() => expect(path()).toBe('/h/transactions'))
+    expect(await screen.findByRole('heading', { name: 'Transactions', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account_id=')
+    expect(search()).toContain('search=tea')
+    expect(search()).toContain('tag=trip')
+    expect(search()).toContain('category_id=4')
+  })
+
+  it('ScopeAccountFilters: a link with its own account still works for that visit', async () => {
+    const queries: URLSearchParams[] = []
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item({
+        ...emptyPortfolio,
+        accounts: [{
+          account_id: 7, name: 'Personal Broker', account_type: 'investment', owner_user_id: 1, visibility: 'full_read', selected: true,
+          value: '100', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '100',
+        }],
+      })
+    }))
+    installBookHandlers({ active: 'personal' })
+    renderAt('/investments?account=7')
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    await waitFor(() => expect(queries.some((q) => q.get('account_id') === '7')).toBe(true))
+    expect(search()).toContain('account=7')
+    fireEvent.click(navLink('Insights'))
+    await waitFor(() => expect(path()).toBe('/insights'))
+    fireEvent.click(navLink('Investments'))
+    await waitFor(() => expect(path()).toBe('/investments'))
+    expect(search()).toContain('account=7')
+  })
+
+  it('ScopeAccountFilters: a link into the other book that names an account still applies that account for the visit', async () => {
+    const queries: URLSearchParams[] = []
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item({
+        ...emptyPortfolio,
+        accounts: [{
+          account_id: 9, name: 'Shared Broker', account_type: 'investment', owner_user_id: 2, visibility: 'full_read', selected: true,
+          value: '100', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '100',
+        }],
+      })
+    }))
+    installBookHandlers({ active: 'personal' })
+    leftAt('investments', 'account=7&by=account')
+    renderAt('/h/investments?account=9&by=account')
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).toContain('account=9')
+    await waitFor(() => expect(queries.some((q) => q.get('scope') === 'household' && q.get('account_id') === '9')).toBe(true))
+    expect(queries.some((q) => q.get('account_id') === '7')).toBe(false)
+  })
+
+  it('ScopeAccountFilters: history back into the personal book drops the household account filter', async () => {
+    const queries: URLSearchParams[] = []
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item(emptyPortfolio)
+    }))
+    installBookHandlers({ active: 'household' })
+    useScopeStore.setState({
+      active: 'household', preferred: 'household', available: ['personal', 'household'], householdId: 10,
+      hydrated: true, earlier: true, loading: false, error: null,
+    })
+    leftAt('investments', 'account=9&by=account')
+    render(
+      <MemoryRouter initialEntries={['/investments', '/h/investments']} initialIndex={1}>
+        <App />
+        <Probe />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }))
+    await waitFor(() => expect(path()).toBe('/investments'))
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account=')
+    expect(search()).toContain('by=account')
+    await waitFor(() => expect(queries.some((q) => q.get('scope') !== 'household')).toBe(true))
+    expect(queries.filter((q) => q.get('scope') !== 'household').every((q) => !q.has('account_id'))).toBe(true)
+  })
+
+  it('ScopeAccountFilters: being removed from a household lands on personal without the remembered account filter', async () => {
+    const queries: URLSearchParams[] = []
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item(emptyPortfolio)
+    }))
+    installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
+    useScopeStore.setState({
+      active: 'household', preferred: 'household', available: ['personal', 'household'], householdId: 10,
+      hydrated: true, earlier: true, loading: false, error: null,
+    })
+    leftAt('investments', 'account=9&by=account')
+    renderAt('/h/investments')
+    await waitFor(() => expect(path()).toBe('/investments'))
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account=')
+    expect(search()).toContain('by=account')
+    await waitFor(() => expect(queries.some((q) => q.get('scope') !== 'household')).toBe(true))
+    expect(queries.filter((q) => q.get('scope') !== 'household').every((q) => !q.has('account_id'))).toBe(true)
+    expect(requested('GET', '/dashboard/portfolio?scope=household')).toBe(false)
   })
 
   it('RemovedFromHousehold: next open lands on the same page personal and the switch is gone', async () => {
