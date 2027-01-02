@@ -481,6 +481,22 @@ func TestAssetPayments_StaleSplitsKeepLinks(t *testing.T) {
 	if got.Splits[0].FixedAssetAccountID != nil || got.Splits[1].FixedAssetAccountID == nil || *got.Splits[1].FixedAssetAccountID != home.ID {
 		t.Errorf("explicit split values = %+v", got.Splits)
 	}
+	// A hidden fixed asset is still one of the owner's assets.
+	hidden := &model.Account{UserID: e.uid, Name: "Hidden home", AccountType: "fixed_asset",
+		PrimaryQuoteAssetID: e.usd, IsActive: false}
+	if err := e.g.Create(hidden).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err = svc.ReplaceSplits(ctx, e.uid, pay.ID, []service.SplitInput{
+		{CategoryID: &feesCat, Amount: fdec("-6000")},
+		{CategoryID: &fixedCat, Amount: fdec("-4000"), FixedAssetAccountID: ptr(hidden.ID)},
+	})
+	if err != nil {
+		t.Fatalf("hidden asset split: %v", err)
+	}
+	if got.Splits[1].FixedAssetAccountID == nil || *got.Splits[1].FixedAssetAccountID != hidden.ID {
+		t.Errorf("hidden split asset = %+v", got.Splits[1].FixedAssetAccountID)
+	}
 	// A non-fixed-asset or someone else's account is refused.
 	other := seedTestUser(t, e.g)
 	their := &model.Account{UserID: other, Name: "Theirs", AccountType: "fixed_asset", PrimaryQuoteAssetID: e.usd, IsActive: true}
@@ -887,5 +903,94 @@ func TestAssetPayments_NoFixedAssetFlowsUnchanged(t *testing.T) {
 	}
 	if d.AmountTotal != "800" || len(d.OtherOutflows) != 0 {
 		t.Errorf("no fixed assets net detail = %+v", d)
+	}
+}
+
+// Moving a category out of Fixed assets, or merging/deleting it into a
+// non-fixed category, clears old asset pointers. Merging inside Fixed assets
+// keeps them.
+func TestAssetPayments_CategoryChangesClearStaleAssetLinks(t *testing.T) {
+	e := newFAEnv(t)
+	ctx := context.Background()
+	svc := e.txnService()
+	cats := service.NewCategoryService(e.g)
+	fixedRoot, groceries := e.cat("fixed-assets"), e.cat("groceries")
+	day := e.today.Add(12 * time.Hour)
+	checking := e.checking("Checking", "USD", "10000", e.today.AddDate(0, 0, -1))
+	home := e.asset("Home", "USD", "100000", e.today.AddDate(0, 0, -1))
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	mkSub := func(name string) *model.Category {
+		t.Helper()
+		c, err := cats.Create(ctx, e.uid, service.CreateCategoryInput{Name: name + suffix, ParentID: &fixedRoot})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		return c
+	}
+	// A direct payment and a split line in the merged category both lose the
+	// pointer when the category merges outside Fixed assets.
+	merged := mkSub("Merged fixed")
+	direct, err := svc.Create(ctx, e.uid, service.CreateTransactionInput{AccountID: checking.ID, CategoryID: &merged.ID,
+		Amount: fdec("-100"), TransactionDate: day, FixedAssetAccountID: ptr(home.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	split, err := svc.Create(ctx, e.uid, service.CreateTransactionInput{AccountID: checking.ID, CategoryID: &fixedRoot,
+		Amount: fdec("-100"), TransactionDate: day})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReplaceSplits(ctx, e.uid, split.ID, []service.SplitInput{
+		{CategoryID: &merged.ID, Amount: fdec("-60"), FixedAssetAccountID: ptr(home.ID)},
+		{CategoryID: &groceries, Amount: fdec("-40")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cats.Delete(ctx, e.uid, merged.ID, &groceries); err != nil {
+		t.Fatalf("merge fixed category: %v", err)
+	}
+	var row model.Transaction
+	e.g.First(&row, direct.ID)
+	if row.FixedAssetAccountID != nil {
+		t.Errorf("merged direct payment kept asset %v", *row.FixedAssetAccountID)
+	}
+	var sp model.TransactionSplit
+	if err := e.g.Where("transaction_id = ? AND category_id = ?", split.ID, groceries).First(&sp).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sp.FixedAssetAccountID != nil {
+		t.Errorf("merged split line kept asset %v", *sp.FixedAssetAccountID)
+	}
+
+	// Moving a Fixed assets subcategory to a non-fixed parent also clears.
+	movedCat := mkSub("Moved fixed")
+	movedPay, err := svc.Create(ctx, e.uid, service.CreateTransactionInput{AccountID: checking.ID, CategoryID: &movedCat.ID,
+		Amount: fdec("-50"), TransactionDate: day, FixedAssetAccountID: ptr(home.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cats.Update(ctx, e.uid, movedCat.ID, service.UpdateCategoryInput{SetParent: true, ParentID: &groceries}); err != nil {
+		t.Fatalf("move fixed category: %v", err)
+	}
+	row = model.Transaction{}
+	e.g.First(&row, movedPay.ID)
+	if row.FixedAssetAccountID != nil {
+		t.Errorf("moved category payment kept asset %v", *row.FixedAssetAccountID)
+	}
+
+	// Merging into the Fixed assets root stays inside the tree and keeps links.
+	keptCat := mkSub("Kept fixed")
+	keptPay, err := svc.Create(ctx, e.uid, service.CreateTransactionInput{AccountID: checking.ID, CategoryID: &keptCat.ID,
+		Amount: fdec("-25"), TransactionDate: day, FixedAssetAccountID: ptr(home.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cats.Delete(ctx, e.uid, keptCat.ID, &fixedRoot); err != nil {
+		t.Fatalf("merge within fixed assets: %v", err)
+	}
+	row = model.Transaction{}
+	e.g.First(&row, keptPay.ID)
+	if row.FixedAssetAccountID == nil || *row.FixedAssetAccountID != home.ID {
+		t.Errorf("within fixed assets merge lost asset %v", row.FixedAssetAccountID)
 	}
 }

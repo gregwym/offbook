@@ -30,6 +30,9 @@ type AccountRepository interface {
 	GetByID(ctx context.Context, userID, id int64) (*model.Account, error)
 	GetWithHidden(ctx context.Context, userID, id int64) (*model.Account, error)
 	List(ctx context.Context, userID int64, f AccountFilter) ([]model.Account, int64, error)
+	// FixedAssetIDs returns every live fixed_asset account id the user owns,
+	// hidden ones included. One read serves a whole write.
+	FixedAssetIDs(ctx context.Context, userID int64) (map[int64]bool, error)
 	Update(ctx context.Context, a *model.Account) error
 	SoftDelete(ctx context.Context, userID, id int64) error
 	// FindByPlaidAccountID looks up a non-deleted account by its Plaid
@@ -67,6 +70,20 @@ func (r *accountRepo) GetByID(ctx context.Context, userID, id int64) (*model.Acc
 
 func (r *accountRepo) GetWithHidden(ctx context.Context, userID, id int64) (*model.Account, error) {
 	return r.get(r.db.WithContext(ctx), userID, id)
+}
+
+func (r *accountRepo) FixedAssetIDs(ctx context.Context, userID int64) (map[int64]bool, error) {
+	var ids []int64
+	if err := r.db.WithContext(ctx).Model(&model.Account{}).
+		Where("user_id = ? AND account_type = ?", userID, "fixed_asset").
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }
 
 func (r *accountRepo) get(q *gorm.DB, userID, id int64) (*model.Account, error) {

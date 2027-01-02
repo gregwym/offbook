@@ -173,6 +173,7 @@ func (s *CategoryService) Update(ctx context.Context, actorID, id int64, in Upda
 		if c.Name, err = all.CheckUpdate(id, c.Name, c.ParentID); err != nil {
 			return err
 		}
+		wasFixedAssets := all.isFixedAssetsTree(all[id])
 		change := repository.CategoryUpdate{Name: c.Name, ParentID: c.ParentID}
 		if in.SetIcon {
 			raw := ""
@@ -204,6 +205,11 @@ func (s *CategoryService) Update(ctx context.Context, actorID, id int64, in Upda
 		}
 		if err := repo.Update(ctx, id, change); err != nil {
 			return err
+		}
+		if wasFixedAssets && !all.isFixedAssetsTree(c) {
+			if err := repo.ClearFixedAssetLinks(ctx, id); err != nil {
+				return err
+			}
 		}
 		model.FillCategoryDisplayColor(&c)
 		return nil
@@ -263,7 +269,8 @@ func (s *CategoryService) Delete(ctx context.Context, actorID, id int64, replace
 		if replaceWith != nil {
 			to = new(all[*replaceWith])
 		}
-		moved, err = repo.Reassign(ctx, &from, to)
+		keepFixedAssets := to != nil && all.isFixedAssetsTree(*to)
+		moved, err = repo.Reassign(ctx, &from, to, !keepFixedAssets)
 		return err
 	})
 	if err != nil {

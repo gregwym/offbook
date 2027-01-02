@@ -37,8 +37,12 @@ type CategoryRepository interface {
 	IsAdmin(ctx context.Context, userID int64) (bool, error)
 	// Reassign moves every reference to from onto to (nil = Uncategorized),
 	// across all owners and households, then soft-deletes from. Callers run it
-	// inside a db.Transaction; see CategoryService.Delete.
-	Reassign(ctx context.Context, from, to *model.Category) (CategoryUsage, error)
+	// inside a db.Transaction; see CategoryService.Delete. When the target is
+	// outside Fixed assets, moved payments lose their asset links (#1243).
+	Reassign(ctx context.Context, from, to *model.Category, clearFixedAssetLinks bool) (CategoryUsage, error)
+	// ClearFixedAssetLinks removes asset links from every payment and split
+	// line in a category that left the Fixed assets tree (#1243).
+	ClearFixedAssetLinks(ctx context.Context, categoryID int64) error
 }
 
 // CategoryUpdate is the persisted part of one category change. SetIcon and
@@ -205,7 +209,7 @@ func (r *categoryRepo) GlobalUsage(ctx context.Context, id int64) (CategoryUsage
 	return u, err
 }
 
-func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (CategoryUsage, error) {
+func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category, clearFixedAssetLinks bool) (CategoryUsage, error) {
 	db := r.db.WithContext(ctx)
 	usage, err := r.GlobalUsage(ctx, from.ID)
 	if err != nil {
@@ -215,7 +219,7 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 	if to != nil {
 		toID = &to.ID
 	}
-	args := map[string]any{"from": from.ID, "to": toID}
+	args := map[string]any{"from": from.ID, "to": toID, "clear_fixed_asset": clearFixedAssetLinks}
 	steps := []string{
 		// Transactions, soft-deleted ones included so a restore can't point
 		// at a deleted category. Moving to another category keeps each row's
@@ -223,9 +227,12 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		// Moving to Uncategorized clears the provenance with the category.
 		`UPDATE transactions SET category_id = @to, updated_at = now(),
 		   categorization_method = CASE WHEN CAST(@to AS bigint) IS NULL THEN NULL ELSE categorization_method END,
-		   categorization_rule_id = CASE WHEN CAST(@to AS bigint) IS NULL THEN NULL ELSE categorization_rule_id END
+		   categorization_rule_id = CASE WHEN CAST(@to AS bigint) IS NULL THEN NULL ELSE categorization_rule_id END,
+		   fixed_asset_account_id = CASE WHEN @clear_fixed_asset THEN NULL ELSE fixed_asset_account_id END
 		 WHERE category_id = @from`,
-		`UPDATE transaction_splits SET category_id = @to WHERE category_id = @from`,
+		`UPDATE transaction_splits SET category_id = @to,
+		   fixed_asset_account_id = CASE WHEN @clear_fixed_asset THEN NULL ELSE fixed_asset_account_id END
+		 WHERE category_id = @from`,
 		// A rule whose only action was this category has nothing left to do
 		// once it goes to Uncategorized: turn it off rather than delete it.
 		`UPDATE categorization_rules SET category_id = @to, updated_at = now(),
@@ -289,6 +296,16 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		}
 	}
 	return usage, nil
+}
+
+func (r *categoryRepo) ClearFixedAssetLinks(ctx context.Context, categoryID int64) error {
+	db := r.db.WithContext(ctx)
+	if err := db.Exec(`UPDATE transactions SET fixed_asset_account_id = NULL, updated_at = now()
+		WHERE category_id = ? AND fixed_asset_account_id IS NOT NULL`, categoryID).Error; err != nil {
+		return err
+	}
+	return db.Exec(`UPDATE transaction_splits SET fixed_asset_account_id = NULL
+		WHERE category_id = ? AND fixed_asset_account_id IS NOT NULL`, categoryID).Error
 }
 
 // CategoryUse counts one user's references to every category outside hidden

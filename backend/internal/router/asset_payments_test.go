@@ -246,3 +246,58 @@ func TestAssetPayments_QueryCountDoesNotGrow(t *testing.T) {
 		}
 	}
 }
+
+// Saving splits issues the same number of SQL statements with 2 lines and 20
+// lines, even when every line names a category and an asset (#1243).
+func TestAssetPayments_SplitSaveQueriesDoNotGrowWithLines(t *testing.T) {
+	rec := testutil.NewSQLRecorder()
+	s := newShelf(t, rec)
+	var fixedCat int64
+	s.ok(s.db.Raw(`SELECT id FROM categories WHERE slug = 'fixed-assets' AND deleted_at IS NULL`).Scan(&fixedCat).Error)
+	home := s.account("splitHome", "Home", "fixed_asset", false)
+	car := s.account("splitCar", "Car", "fixed_asset", false)
+	day := monthsAgo(0)
+	desc := "split query guard"
+	newSplit := func() int64 {
+		t.Helper()
+		row := put(s, "", model.Transaction{UserID: s.owner.ID, AccountID: s.id("checking"), AssetID: s.id("usd"),
+			CategoryID: &fixedCat, Kind: model.KindFlow, Source: "manual", Amount: decimal.RequireFromString("-100"),
+			TransactionDate: day, Description: &desc})
+		return row.ID
+	}
+	body := func(lines int) string {
+		t.Helper()
+		amount := decimal.RequireFromString("-100").Div(decimal.NewFromInt(int64(lines)))
+		var b strings.Builder
+		b.WriteString(`{"splits":[`)
+		for i := 0; i < lines; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			asset := home.ID
+			if i%2 == 1 {
+				asset = car.ID
+			}
+			fmt.Fprintf(&b, `{"category_id":%d,"amount":%q,"fixed_asset_account_id":%d}`, fixedCat, amount.String(), asset)
+		}
+		b.WriteString(`]}`)
+		return b.String()
+	}
+	save := func(id int64, lines int) int {
+		t.Helper()
+		rec.Reset()
+		res := s.do(s.owner, http.MethodPut, fmt.Sprintf("/transactions/%d/splits", id), body(lines))
+		if res.Code != http.StatusOK {
+			t.Fatalf("save %d splits: %d %s", lines, res.Code, res.Body)
+		}
+		return rec.Count()
+	}
+	one := save(newSplit(), 2)
+	many := save(newSplit(), 20)
+	if many != one {
+		t.Errorf("split save: %d statements with 2 lines, %d with 20 lines", one, many)
+		for _, q := range rec.Statements() {
+			t.Logf("  %s", strings.Split(strings.TrimSpace(q), "\n")[0])
+		}
+	}
+}

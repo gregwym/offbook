@@ -796,9 +796,18 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 		if len(in) < 2 {
 			return nil, fmt.Errorf("%w: need at least 2 lines", ErrInvalidSplits)
 		}
-		fixedCategories, err := s.fixedAssetsCategories(ctx, userID)
+		cats, err := s.categoryRepo.List(ctx, userID)
 		if err != nil {
 			return nil, err
+		}
+		validCategories := make(map[int64]bool, len(cats))
+		for i := range cats {
+			validCategories[cats[i].ID] = true
+		}
+		fixedCategories := fixedAssetsCategoryIDs(cats)
+		fixedAssetIDs, err := s.accountRepo.FixedAssetIDs(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidSplits, err)
 		}
 		old := append([]model.TransactionSplit(nil), t.Splits...)
 		usedOld := make([]bool, len(old))
@@ -807,16 +816,12 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 			if l.Amount.IsZero() || l.Amount.Sign() != t.Amount.Sign() {
 				return nil, fmt.Errorf("%w: each line must be non-zero with the same sign as the transaction", ErrInvalidSplits)
 			}
-			if l.CategoryID != nil {
-				if err := s.assertCategoryExists(ctx, userID, *l.CategoryID); err != nil {
-					return nil, err
-				}
+			if l.CategoryID != nil && !validCategories[*l.CategoryID] {
+				return nil, ErrInvalidCategory
 			}
 			var link *int64
-			if l.FixedAssetAccountID != nil {
-				if err := s.validateTransactionFixedAsset(ctx, userID, *l.FixedAssetAccountID); err != nil {
-					return nil, fmt.Errorf("%w: %w", ErrInvalidSplits, err)
-				}
+			if l.FixedAssetAccountID != nil && !fixedAssetIDs[*l.FixedAssetAccountID] {
+				return nil, fmt.Errorf("%w: %w", ErrInvalidSplits, ErrInvalidFixedAssetLink)
 			}
 			categoryIsFixed := l.CategoryID != nil && fixedCategories[*l.CategoryID]
 			switch {
@@ -1113,6 +1118,10 @@ func (s *TransactionService) fixedAssetsCategories(ctx context.Context, userID i
 	if err != nil {
 		return nil, err
 	}
+	return fixedAssetsCategoryIDs(cats), nil
+}
+
+func fixedAssetsCategoryIDs(cats []model.Category) map[int64]bool {
 	roots := map[int64]bool{}
 	for i := range cats {
 		if cats[i].Slug == model.FixedAssetsCategorySlug {
@@ -1126,7 +1135,7 @@ func (s *TransactionService) fixedAssetsCategories(ctx context.Context, userID i
 			out[c.ID] = true
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (s *TransactionService) categoryIsFixedAssets(ctx context.Context, userID, categoryID int64) (bool, error) {
