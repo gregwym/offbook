@@ -21,7 +21,7 @@ test('the days, the row and a closed notice survive the way back, and the househ
   const user = await createThrowawayUser({ suite: `context-${testInfo.project.name}`, householdID, role: 'owner' })
   const cookie = await signin(user.email, user.password)
   const kinds = ((await call(cookie, 'GET', '/categories')).data as { id: number; slug: string; name: string; is_system: boolean; parent_id?: number }[])
-    .filter((c) => c.is_system && !c.parent_id && !['income', 'transfer', 'investments', 'reconciliation'].includes(c.slug))
+    .filter((c) => c.is_system && !c.parent_id && !['income', 'transfer', 'investments', 'fixed-assets', 'reconciliation'].includes(c.slug))
     .slice(0, 18)
   const account = async (name: string) => (await call(cookie, 'POST', '/accounts', {
     name, institution_slug: 'manual', account_type: 'checking', currency: 'USD',

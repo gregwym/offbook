@@ -18,7 +18,7 @@ test('going back finds the page as it was left', async ({ page }) => {
   // Only the built-in ones that count as spending: the instance also holds
   // what other tests created.
   const cats = ((await call(cookie, 'GET', '/categories')).data as { id: number; slug: string; name: string; is_system: boolean; parent_id?: number }[])
-    .filter((c) => c.is_system && !c.parent_id && !['income', 'transfer', 'investments', 'reconciliation'].includes(c.slug))
+    .filter((c) => c.is_system && !c.parent_id && !['income', 'transfer', 'investments', 'fixed-assets', 'reconciliation'].includes(c.slug))
   const groceries = cats.find((c) => c.slug === 'groceries')!
   // Enough of them that the page has to scroll.
   const kinds = cats.slice(0, 18)

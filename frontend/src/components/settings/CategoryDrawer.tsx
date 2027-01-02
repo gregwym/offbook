@@ -14,7 +14,7 @@ import { DeleteCategoryDialog } from './DeleteCategoryDialog'
 // Reports read these, so they keep their place in the list.
 const roleSlugs = new Set([
   'income', 'transfer', 'reconciliation', 'investments', 'investment-buys', 'investment-sells', 'stock-splits',
-  'interest', 'dividends', 'rewards',
+  'fixed-assets', 'interest', 'dividends', 'rewards',
 ])
 
 type CategoryPatch = { name?: string; parent_id?: number | null; icon?: string | null; color?: string | null }
