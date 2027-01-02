@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
 import { useCategoryViewKey } from '../hooks/useCategoryGroups'
@@ -18,7 +18,6 @@ import { AfterTaxDetail } from '../components/insights/AfterTaxDetail'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { BudgetsCard, GoalsCard } from '../components/insights/PlanCards'
 import { RecurringCard, RecurringDetail, UpcomingDetail } from '../components/insights/RecurringCard'
-import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
 import { SpendingCard } from '../components/insights/SpendingCard'
 import { CompareDetail, Summary } from '../components/insights/Summary'
 import { type PeriodView, SPENDING_VIEWS, whileLoading } from '../components/insights/view'
@@ -34,7 +33,6 @@ export function InsightsPage() {
   const known = result.ready && loaded != null
   const period = usePeriodReport(result.scope, known ? chosen : null)
   const { report, loading, complete: periodComplete } = period
-  const [historyIncomplete, setHistoryIncomplete] = useState(false)
   const viewKey = useCategoryViewKey(result.scope)
   // What stands out needs the fixed charges, this and the compared period's
   // spending and budgets. Wait for those fast parts before the first cards
@@ -52,11 +50,6 @@ export function InsightsPage() {
       </div>
     )
   }
-
-  const needsPrices = result.state === 'ready' && result.data.summaryReady && hasPriceableAssets(result.data)
-  // The trend can be complete while the refresh still reports missing days.
-  const needsHistory = result.state === 'ready' && result.data.summaryReady && result.data.scope === 'personal' &&
-    !isFreshSignup(result.data) && (historyIncomplete || (report?.net_worth ?? []).some((p) => !p.complete))
 
   const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={(next) => setParams((now) => writeChoice(now, next))} />
   const reload = () => {
@@ -78,12 +71,6 @@ export function InsightsPage() {
       <div>
         <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>
           {started && picker}
-          {(needsPrices || needsHistory) && (
-            <RefreshPricesButton onRefreshed={(incomplete) => {
-              setHistoryIncomplete(incomplete)
-              reload()
-            }} />
-          )}
         </PageHeader>
         {!loading && <StaleNote answers={[...result.answers, ...period.answers]} retry={reload} />}
         {(result.state === 'loading' || (started && !showCards)) && <div className="card empty">Loading…</div>}
@@ -182,18 +169,6 @@ function Details({ data, view, picker, reload }: { data: InsightsData; view: Per
     case 'upcoming': return <UpcomingDetail data={data} reload={reload} onClose={close} />
     case 'recurring': return <RecurringDetail data={data} reload={reload} onClose={close} />
   }
-}
-
-// hasPriceableAssets is true when the scope holds something a price or an
-// exchange rate values: a non-cash asset class, an account in another
-// currency than the headline, or a headline already flagged partial.
-function hasPriceableAssets(data: InsightsData): boolean {
-  if (isFreshSignup(data)) return false
-  if (!data.net_worth_complete) return true
-  if (data.allocation.some((r) => r.kind !== 'fiat')) return true
-  const currencies = new Set(data.accounts.map((a) => a.currency.toUpperCase()))
-  const base = data.net_worth_currency?.toUpperCase()
-  return base ? [...currencies].some((c) => c !== base) : currencies.size > 1
 }
 
 function isFreshSignup(data: InsightsData): boolean {
