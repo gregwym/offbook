@@ -41,7 +41,7 @@ export function PageHeader({ title, sub, focus = false, pinned = false, time, sc
         {(hasControls || children != null) && (
           <div className="max-md:contents md:flex md:min-w-0 md:flex-row-reverse md:flex-wrap md:items-center md:justify-start md:gap-x-3 md:gap-y-2">
             {hasControls && (
-              <div className={`-mx-4 flex min-w-0 items-center gap-2 border-b border-line bg-canvas px-4 py-1.5 max-md:sticky max-md:top-[env(safe-area-inset-top)] max-md:z-30 max-md:mb-2 md:static md:z-auto md:mx-0 md:shrink-0 md:justify-end md:border-0 md:bg-transparent md:px-0 md:py-0 ${time != null ? 'justify-between' : 'justify-end'}`}>
+              <div className={`-mx-4 flex min-w-0 items-center gap-2 border-b border-line bg-canvas px-4 py-1.5 max-md:sticky max-md:top-[env(safe-area-inset-top)] max-md:z-40 max-md:mb-2 md:static md:z-auto md:mx-0 md:shrink-0 md:justify-end md:border-0 md:bg-transparent md:px-0 md:py-0 ${time != null ? 'justify-between' : 'justify-end'}`}>
                 {time != null && <div className="min-w-0 flex-1 md:flex-none">{time}</div>}
                 {scope != null && <div className="shrink-0">{scope}</div>}
               </div>

@@ -54,7 +54,7 @@ test('pages keep their last view and figures, and catch up with every change', a
   const spending = main.getByRole('region', { name: 'Spending', exact: true })
   const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}.png`) })
 
-  await test.step('Insights and Reports share one time; the other pages keep theirs', async () => {
+  await test.step('Insights, Reports, Investments and Transactions share one time', async () => {
     await page.goto('/insights')
     await choosePeriod(page, 'Last month')
     await expect(spending).toContainText('$85.00')
@@ -64,8 +64,9 @@ test('pages keep their last view and figures, and catch up with every change', a
     await shot('reports')
     await nav('Investments')
     await expect(main.getByRole('heading', { name: 'Investments', level: 1 })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Investment period: Last month' })).toBeVisible()
     await nav('Transactions')
-    await expect(page.getByRole('button', { name: 'Transaction period: All time' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Transaction period: Last month' })).toBeVisible()
     await expect(main.getByText('View Market').filter({ visible: true }).first()).toBeVisible()
     await shot('transactions')
   })
@@ -108,8 +109,7 @@ test('pages keep their last view and figures, and catch up with every change', a
   })
 
   await test.step('nothing of an account stays once its owner stops sharing it', async () => {
-    await page.getByRole('button', { name: 'Switch book · Personal' }).filter({ visible: true }).click()
-    await page.getByRole('menuitemradio', { name: 'Household' }).click()
+    await page.getByRole('group', { name: 'Book' }).getByRole('button', { name: 'Household', exact: true }).click()
     await expect(page).toHaveURL(/\/h\/reports/)
     await nav('Insights')
     await choosePeriod(page, 'Last month')

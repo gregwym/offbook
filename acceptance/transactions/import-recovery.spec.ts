@@ -79,7 +79,7 @@ test.describe('import recovery', () => {
     const descs = (txns.data as { description: string }[]).map((t) => t.description).filter((d) => d.startsWith('Recov '))
     expect(descs).toHaveLength(20)
     expect(new Set(descs).size).toBe(20)
-    await page.goto('/transactions')
+    await page.goto('/transactions?period=all')
     await expect(page.getByText('Recov Broken Date').first()).toBeVisible()
   })
 })

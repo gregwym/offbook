@@ -70,7 +70,7 @@ it('uses three phone rows with only the time and switch row sticky', () => {
   const sticky = Array.from(header.querySelectorAll<HTMLElement>('*')).filter((el) => el.className.includes('max-md:sticky'))
   expect(sticky).toHaveLength(1)
   expect(sticky[0].className).toContain('max-md:top-')
-  expect(sticky[0].className).toContain('max-md:z-30')
+  expect(sticky[0].className).toContain('max-md:z-40')
   // Only one layer sticks: no sticky parent or child inside it.
   expect([...header.querySelectorAll<HTMLElement>('*')].filter((el) => el !== sticky[0] && /(^|\s)sticky(\s|$)/.test(el.className))).toEqual([])
   expect(sticky[0]).toContainElement(screen.getByTestId('time'))

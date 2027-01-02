@@ -31,6 +31,8 @@ test.describe('undo statement import', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
+    await page.getByRole('button', { name: /^Transaction period: / }).click()
+    await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
     for (const d of ['Undo Coffee', 'Undo Grocer', 'Undo Payroll']) await expect(page.getByText(d)).toBeVisible()
 
     await page.goto('/accounts')

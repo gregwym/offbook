@@ -144,7 +144,7 @@ test.describe('CSV money with an unknown activity word', () => {
       expect(filed).toEqual({ '5.25': 'interest', '-300': 'transfer', '400': 'transfer', '100': 'rewards', '-12': '' })
       expect(entries.find((entry) => entry.amount === '5.25')?.csv_display_name).toBe('Interest from Example Bank')
 
-      await page.goto('/transactions')
+      await page.goto('/transactions?period=all')
       await expect(txRow(page, 'Transfer from Example Bank').getByText('Interest from Example Bank', { exact: true })).toBeVisible()
       await expectNoOverflow(page)
       await page.screenshot({ path: testInfo.outputPath('money-list.png') })

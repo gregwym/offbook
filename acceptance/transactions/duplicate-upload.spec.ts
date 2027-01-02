@@ -59,7 +59,7 @@ test.describe('duplicate statement upload', () => {
     await page.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 
-    await page.goto('/transactions')
+    await page.goto('/transactions?period=all')
     for (const d of ['Dup Coffee', 'Dup Grocer', 'Dup Payroll']) await expect(page.getByText(d)).toHaveCount(1)
   })
 })

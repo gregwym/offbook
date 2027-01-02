@@ -76,8 +76,7 @@ test('the days, the row and a closed notice survive the way back, and the househ
   await loaded(page)
   await expect(notice).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Switch book · Personal' }).filter({ visible: true }).click()
-  await page.getByRole('menuitemradio', { name: 'Household' }).click()
+  await page.getByRole('group', { name: 'Book' }).getByRole('button', { name: 'Household', exact: true }).click()
   await expect(page).toHaveURL(/\/h\/insights/)
   await choosePeriod(page, '6M')
   await loaded(page)

@@ -30,7 +30,7 @@ test.describe('transaction bulk edit', () => {
     const groceries = categories.data.find((c: { slug: string }) => c.slug === 'groceries')
 
     await signIn(page, user.email, user.password)
-    await page.goto('/transactions')
+    await page.goto('/transactions?period=all')
     await page.getByLabel('Search').fill('Corner Shop')
     // Rows first: before the list loads, no row is there either.
     for (const d of shop) await expect(txRow(page, d)).toBeVisible()
@@ -97,7 +97,7 @@ test.describe('transaction bulk edit', () => {
     const groceries = categories.data.find((c: { slug: string }) => c.slug === 'groceries')
 
     await signIn(page, user.email, user.password)
-    await page.goto('/transactions')
+    await page.goto('/transactions?period=all')
     const drawer = await openTx(page, 'Corner Shop 1')
     await chooseCategory(drawer, 'Category for Corner Shop 1', 'Groceries')
     const note = drawer.getByRole('status')

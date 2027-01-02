@@ -55,6 +55,8 @@ test('account and transaction rows share document scroll and fit on a phone', as
   await expect(accountDialog).toHaveCount(0)
 
   await navigate('Transactions')
+  await page.getByRole('button', { name: /^Transaction period: / }).click()
+  await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
   const firstRow = txRow(page, 'Scroll fixture 50')
   const next = main.getByRole('button', { name: 'Next', exact: true })
   await expect(firstRow).toBeVisible()
