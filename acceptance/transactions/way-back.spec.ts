@@ -131,7 +131,7 @@ test('going back finds the page as it was left', async ({ page }) => {
 
   await test.step('from the budget of an earlier month', async () => {
     await main.getByRole('link', { name: 'All budgets' }).click()
-    await expect(page).toHaveURL(/\/budgets\?month=\d{4}-\d{2}$/)
+    await expect(page).toHaveURL(/\/budgets\?month=\d{4}-\d{2}(&|$)/)
     await main.getByRole('button', { name: new RegExp(groceries.name) }).first().click()
     const drawer = page.getByRole('dialog', { name: `${groceries.name} budget` })
     await drawer.getByRole('button', { name: /budget transactions/ }).click()

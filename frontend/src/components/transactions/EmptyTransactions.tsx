@@ -21,23 +21,26 @@ export function EmptyTransactions({ filters, total, scope, hasAccounts, onShowPa
       </>
     )
   }
-  if (!scope && filters.choice.key !== 'all') {
-    const others = filters.chips.some((chip) => chip.key !== 'period') || filters.searchInput !== ''
+  const timeEmpty = !scope && filters.choice.key !== 'all'
+  if (filters.active) {
+    return (
+      <>
+        <div className="text-body">No transactions match these filters.</div>
+        {timeEmpty && <div className="mt-1 text-sm text-sub">No transactions in {filters.period.label}.</div>}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {timeEmpty && <button type="button" onClick={() => filters.setPeriod({ key: 'all' })} className="btn">Show all time</button>}
+          <button type="button" onClick={filters.clear} className="btn">Clear filters</button>
+        </div>
+      </>
+    )
+  }
+  if (timeEmpty) {
     return (
       <>
         <div className="text-body">No transactions in {filters.period.label}.</div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => filters.setPeriod({ key: 'all' })} className="btn">Show all time</button>
-          {others && <button type="button" onClick={filters.clear} className="btn">Clear filters</button>}
         </div>
-      </>
-    )
-  }
-  if (filters.active) {
-    return (
-      <>
-        <div className="text-body">No transactions match these filters.</div>
-        <button type="button" onClick={filters.clear} className={button}>Clear filters</button>
       </>
     )
   }

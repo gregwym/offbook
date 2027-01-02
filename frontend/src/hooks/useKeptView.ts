@@ -26,13 +26,18 @@ export function useKeptView(page: KeptPage | null): [URLSearchParams, (change: C
   const { state } = useLocation()
   // A history entry that was opened before says so, for its view may be the
   // usual one and leave nothing in the address. A link with a time of its own
-  // keeps that time for this visit only, not on a return to the entry.
+  // keeps that time for this visit only, not on a return to the entry. The
+  // entry remembers that it was such a link so the way back from a detail it
+  // opened still has those days; changing the time by hand ends that.
   const visit = visitToken(user)
-  const visited = (state as { visit?: string } | null)?.visit === visit
-  const [linkVisit] = useState(() => {
-    if (!page || user == null || visited) return false
+  const entry = state as { visit?: string; linkTime?: boolean } | null
+  const visited = entry?.visit === visit
+  const [linkVisit, setLinkVisit] = useState(() => {
+    if (!page || user == null) return false
+    if (visited) return entry?.linkTime === true
     return hasTimeLink(page, address)
   })
+  const link = useRef(linkVisit)
   const params = useMemo(
     () => (page && user != null ? viewFor(user, page, address, { visited, link: linkVisit }) : address),
     [user, page, address, visited, linkVisit],
@@ -45,7 +50,10 @@ export function useKeptView(page: KeptPage | null): [URLSearchParams, (change: C
   const write = useCallback((next: URLSearchParams) => {
     latest.current = next
     if (page && user != null) keepView(user, page, next)
-    setAddress(next, { replace: true, state: { ...(state as object | null), visit } })
+    const kept = { ...(state as object | null) } as { linkTime?: boolean } & Record<string, unknown>
+    delete kept.linkTime
+    if (link.current) kept.linkTime = true
+    setAddress(next, { replace: true, state: { ...kept, visit } })
   }, [page, user, setAddress, state, visit])
 
   const moved = params.toString() !== address.toString() || !visited
@@ -63,7 +71,11 @@ export function useKeptView(page: KeptPage | null): [URLSearchParams, (change: C
     if (page && user != null && usesSharedTime(page)) {
       const was = readChoice(before)
       const now = readChoice(next)
-      if (!sameChoice(was, now)) keepSharedTime(user, now)
+      if (!sameChoice(was, now)) {
+        keepSharedTime(user, now)
+        link.current = false
+        setLinkVisit(false)
+      }
     }
     write(next)
   }, [page, user, write])]

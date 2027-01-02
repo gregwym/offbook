@@ -66,7 +66,10 @@ export const useScopeStore = create<ScopeState>((set) => ({
               loading: false,
             }
           }
-          const active = s.hydrated && !s.earlier ? s.active : view.active
+          // A refresh keeps the book this device was showing (for example
+          // through Accounts on the way back from a personal link), even when
+          // the server's saved preference is the other one.
+          const active = s.hydrated ? s.active : view.active
           return {
             active,
             preferred: view.active,
@@ -127,5 +130,5 @@ useAuthStore.subscribe((now, before) => {
   }
 })
 
-keepStore('scope', useScopeStore, ({ hydrated, preferred, available, householdId }) =>
-  (hydrated ? { hydrated, preferred, active: preferred, available, householdId, earlier: true } : null))
+keepStore('scope', useScopeStore, ({ hydrated, preferred, active, available, householdId }) =>
+  (hydrated ? { hydrated, preferred, active, available, householdId, earlier: true } : null))

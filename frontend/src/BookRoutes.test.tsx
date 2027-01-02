@@ -428,7 +428,7 @@ describe('book routes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'History back' }))
     await waitFor(() => expect(path()).toBe('/insights'))
     expect(screen.getByRole('button', { name: 'Merchants' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('button', { name: 'Analysis period: This month' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Analysis period: 1Y' })).toBeVisible()
     first.unmount()
 
     requests = []

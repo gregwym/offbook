@@ -2815,7 +2815,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(screen.getByText('Tag · trip')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('link', { name: 'Other page link' }))
     expect(await screen.findByRole('heading', { name: 'Other page' })).toBeVisible()
