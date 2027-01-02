@@ -104,12 +104,17 @@
     {
       "complete": false,
       "kind": "fiat",
-      "value": "-1428721.609"
+      "value": "-1425007.879"
     },
     {
       "complete": false,
       "kind": "fund",
       "value": "9420"
+    },
+    {
+      "complete": true,
+      "kind": "debt",
+      "value": "-3713.73"
     }
   ],
   "allocation.personal": [
@@ -121,12 +126,17 @@
     {
       "complete": false,
       "kind": "fiat",
-      "value": "-1428611.369"
+      "value": "-1424897.639"
     },
     {
       "complete": false,
       "kind": "fund",
       "value": "9420"
+    },
+    {
+      "complete": true,
+      "kind": "debt",
+      "value": "-3713.73"
     }
   ],
   "net-worth.household.monthly": [
@@ -135,7 +145,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "112150"
+          "value": "112400"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-250"
         }
       ],
       "complete": true,
@@ -147,7 +162,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-71196.628"
+          "value": "-70755.168"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-441.46"
         }
       ],
       "complete": true,
@@ -164,7 +184,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-154520.776"
+          "value": "-153860.856"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-659.92"
         }
       ],
       "complete": false,
@@ -197,12 +222,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-257467.844"
+          "value": "-256562.464"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "2502.5"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-905.38"
         }
       ],
       "complete": false,
@@ -228,12 +258,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-364930.122"
+          "value": "-363833.282"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "5400"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1096.84"
         }
       ],
       "complete": false,
@@ -250,12 +285,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-464510.7"
+          "value": "-463195.4"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8700"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1315.3"
         }
       ],
       "complete": false,
@@ -272,12 +312,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-552606.878"
+          "value": "-551046.118"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8760"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1560.76"
         }
       ],
       "complete": false,
@@ -294,12 +339,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-643215.966"
+          "value": "-641463.746"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8820"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1752.22"
         }
       ],
       "complete": false,
@@ -316,12 +366,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-734007.464"
+          "value": "-732036.784"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8880"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1970.68"
         }
       ],
       "complete": false,
@@ -338,12 +393,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-821973.642"
+          "value": "-819757.502"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8940"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2216.14"
         }
       ],
       "complete": false,
@@ -360,12 +420,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-912978.65"
+          "value": "-910571.05"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9000"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2407.6"
         }
       ],
       "complete": false,
@@ -382,12 +447,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1001097.728"
+          "value": "-998471.668"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9060"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2626.06"
         }
       ],
       "complete": false,
@@ -404,12 +474,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1092337.246"
+          "value": "-1089465.726"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9120"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2871.52"
         }
       ],
       "complete": false,
@@ -426,12 +501,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1183613.174"
+          "value": "-1180550.194"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9180"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3062.98"
         }
       ],
       "complete": false,
@@ -448,12 +528,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1265993.762"
+          "value": "-1262712.322"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9240"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3281.44"
         }
       ],
       "complete": false,
@@ -470,12 +555,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1357099.58"
+          "value": "-1353572.68"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9300"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3526.9"
         }
       ],
       "complete": false,
@@ -492,12 +582,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1429808.858"
+          "value": "-1426090.498"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3718.36"
         }
       ],
       "complete": false,
@@ -516,12 +611,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1356989.34"
+          "value": "-1353462.44"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9300"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3526.9"
         }
       ],
       "complete": false,
@@ -538,12 +638,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1359137.39"
+          "value": "-1355810.49"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3326.9"
         }
       ],
       "complete": false,
@@ -560,12 +665,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1362366.231"
+          "value": "-1359028.261"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3337.97"
         }
       ],
       "complete": false,
@@ -582,12 +692,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1365607.363"
+          "value": "-1362257.253"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3350.11"
         }
       ],
       "complete": false,
@@ -604,12 +719,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1367937.444"
+          "value": "-1364574.124"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3363.32"
         }
       ],
       "complete": false,
@@ -626,12 +746,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1371203.158"
+          "value": "-1367825.558"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3377.6"
         }
       ],
       "complete": false,
@@ -648,12 +773,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1374481.163"
+          "value": "-1371088.213"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3392.95"
         }
       ],
       "complete": false,
@@ -670,12 +800,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1376783.275"
+          "value": "-1373373.905"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3409.37"
         }
       ],
       "complete": false,
@@ -692,12 +827,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1380085.862"
+          "value": "-1376659.002"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3426.86"
         }
       ],
       "complete": false,
@@ -714,12 +854,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1383400.74"
+          "value": "-1379955.32"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3445.42"
         }
       ],
       "complete": false,
@@ -736,12 +881,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1385665.883"
+          "value": "-1382209.833"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3456.05"
         }
       ],
       "complete": false,
@@ -758,12 +908,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1388986.243"
+          "value": "-1385518.493"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3467.75"
         }
       ],
       "complete": false,
@@ -780,12 +935,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1392318.894"
+          "value": "-1388838.374"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3480.52"
         }
       ],
       "complete": false,
@@ -802,12 +962,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1394556.068"
+          "value": "-1391061.708"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3494.36"
         }
       ],
       "complete": false,
@@ -824,12 +989,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1397913.301"
+          "value": "-1394404.031"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3509.27"
         }
       ],
       "complete": false,
@@ -846,12 +1016,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1401282.825"
+          "value": "-1397757.575"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3525.25"
         }
       ],
       "complete": false,
@@ -868,12 +1043,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1403491.03"
+          "value": "-1399949.73"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3541.3"
         }
       ],
       "complete": false,
@@ -890,12 +1070,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1406884.136"
+          "value": "-1403325.716"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3558.42"
         }
       ],
       "complete": false,
@@ -912,12 +1097,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1410289.533"
+          "value": "-1406712.923"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3576.61"
         }
       ],
       "complete": false,
@@ -934,12 +1124,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1412460.769"
+          "value": "-1408873.899"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3586.87"
         }
       ],
       "complete": false,
@@ -956,12 +1151,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1415871.648"
+          "value": "-1412273.448"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3598.2"
         }
       ],
       "complete": false,
@@ -978,12 +1178,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1419294.818"
+          "value": "-1415684.218"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3610.6"
         }
       ],
       "complete": false,
@@ -1000,12 +1205,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1421438.085"
+          "value": "-1417814.015"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3624.07"
         }
       ],
       "complete": false,
@@ -1022,12 +1232,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1424885.837"
+          "value": "-1421247.227"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3638.61"
         }
       ],
       "complete": false,
@@ -1044,12 +1259,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1428345.88"
+          "value": "-1424691.66"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3654.22"
         }
       ],
       "complete": false,
@@ -1066,12 +1286,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1430461.178"
+          "value": "-1426790.278"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3670.9"
         }
       ],
       "complete": false,
@@ -1088,12 +1313,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1430537.003"
+          "value": "-1426848.353"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3688.65"
         }
       ],
       "complete": false,
@@ -1110,12 +1340,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1430625.109"
+          "value": "-1426917.639"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3707.47"
         }
       ],
       "complete": false,
@@ -1132,12 +1367,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1429698.618"
+          "value": "-1425980.258"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3718.36"
         }
       ],
       "complete": false,
@@ -1154,12 +1394,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1429698.618"
+          "value": "-1425980.258"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3718.36"
         }
       ],
       "complete": false,
@@ -1176,12 +1421,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1429698.618"
+          "value": "-1425980.258"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3718.36"
         }
       ],
       "complete": false,
@@ -1195,7 +1445,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "113050"
+          "value": "113300"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-250"
         }
       ],
       "complete": true,
@@ -1207,7 +1462,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-70358.328"
+          "value": "-69916.868"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-441.46"
         }
       ],
       "complete": true,
@@ -1224,7 +1484,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-153731.836"
+          "value": "-153071.916"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-659.92"
         }
       ],
       "complete": false,
@@ -1257,12 +1522,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-256728.264"
+          "value": "-255822.884"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "2502.5"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-905.38"
         }
       ],
       "complete": false,
@@ -1288,12 +1558,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-364239.902"
+          "value": "-363143.062"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "5400"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1096.84"
         }
       ],
       "complete": false,
@@ -1310,12 +1585,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-463882.18"
+          "value": "-462566.88"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8700"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1315.3"
         }
       ],
       "complete": false,
@@ -1332,12 +1612,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-552027.718"
+          "value": "-550466.958"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8760"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1560.76"
         }
       ],
       "complete": false,
@@ -1354,12 +1639,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-642698.506"
+          "value": "-640946.286"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8820"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1752.22"
         }
       ],
       "complete": false,
@@ -1376,12 +1666,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-733539.364"
+          "value": "-731568.684"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8880"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1970.68"
         }
       ],
       "complete": false,
@@ -1398,12 +1693,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-821554.902"
+          "value": "-819338.762"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8940"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2216.14"
         }
       ],
       "complete": false,
@@ -1420,12 +1720,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-912621.61"
+          "value": "-910214.01"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9000"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2407.6"
         }
       ],
       "complete": false,
@@ -1442,12 +1747,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1000790.048"
+          "value": "-998163.988"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9060"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2626.06"
         }
       ],
       "complete": false,
@@ -1464,12 +1774,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1092078.926"
+          "value": "-1089207.406"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9120"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2871.52"
         }
       ],
       "complete": false,
@@ -1486,12 +1801,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1183416.554"
+          "value": "-1180353.574"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9180"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3062.98"
         }
       ],
       "complete": false,
@@ -1508,12 +1828,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1265846.502"
+          "value": "-1262565.062"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9240"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3281.44"
         }
       ],
       "complete": false,
@@ -1530,12 +1855,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1356989.34"
+          "value": "-1353462.44"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9300"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3526.9"
         }
       ],
       "complete": false,
@@ -1552,12 +1882,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1429698.618"
+          "value": "-1425980.258"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3718.36"
         }
       ],
       "complete": false,
@@ -1571,7 +1906,12 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "113050"
+          "value": "113300"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-250"
         }
       ],
       "complete": true,
@@ -1588,12 +1928,17 @@
         {
           "complete": true,
           "kind": "fiat",
-          "value": "-256728.264"
+          "value": "-255822.884"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "2502.5"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-905.38"
         }
       ],
       "complete": false,
@@ -1633,12 +1978,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-552027.718"
+          "value": "-550466.958"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8760"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-1560.76"
         }
       ],
       "complete": false,
@@ -1655,12 +2005,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-821554.902"
+          "value": "-819338.762"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "8940"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2216.14"
         }
       ],
       "complete": false,
@@ -1677,12 +2032,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1092078.926"
+          "value": "-1089207.406"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9120"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-2871.52"
         }
       ],
       "complete": false,
@@ -1699,12 +2059,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1356989.34"
+          "value": "-1353462.44"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9300"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3526.9"
         }
       ],
       "complete": false,
@@ -1721,12 +2086,17 @@
         {
           "complete": false,
           "kind": "fiat",
-          "value": "-1429698.618"
+          "value": "-1425980.258"
         },
         {
           "complete": false,
           "kind": "fund",
           "value": "9360"
+        },
+        {
+          "complete": true,
+          "kind": "debt",
+          "value": "-3718.36"
         }
       ],
       "complete": false,

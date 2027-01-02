@@ -133,7 +133,8 @@ type Holding struct {
 	AccountType    string
 	TaxTreatment   string
 	// FixedAsset is true for a fixed asset account and for the loans that
-	// point at one (#1243).
+	// point at one in the same book (#1243). A loan whose asset is not in the
+	// book stays a liability and counts as Debt (#1357).
 	FixedAsset bool
 }
 
@@ -279,9 +280,22 @@ func (r *DashboardRepository) HasPendingHoldings(ctx context.Context, accounts A
 	return pending, err
 }
 
+// fixedAssetCondition is the SQL condition marking an account as part of
+// Fixed assets (#1243, #1357). A loan belongs only when the fixed asset it
+// points at is in the same book: a shared loan whose asset stays private must
+// go to Debt, not reduce an asset the reader cannot see. The returned value
+// is the argument for the condition's placeholders.
+func fixedAssetCondition(accounts AccountSet, alias string) (string, any) {
+	linked, value := accounts.where("fa.user_id", "fa.id")
+	return "(" + alias + ".account_type = 'fixed_asset' OR (" + alias + ".account_type = 'loan' AND EXISTS (" +
+		"SELECT 1 FROM accounts fa WHERE fa.id = " + alias + ".fixed_asset_account_id AND fa.deleted_at IS NULL AND " + linked +
+		")))", value
+}
+
 // Holdings returns what the accounts hold now, without zero quantities.
 func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet) ([]Holding, error) {
 	condition, value := accounts.where("p.user_id", "p.account_id")
+	fixedCondition, fixedValue := fixedAssetCondition(accounts, "a")
 	var rows []Holding
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT p.account_id, p.asset_id, p.quantity, p.mapped, held.kind, held.symbol,
@@ -289,14 +303,14 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 		       a.primary_quote_asset_id AS account_currency_id, currency.symbol AS account_currency,
 		       p.cost_basis, p.units_differ, a.user_id AS account_owner_id, a.name AS account_name,
 		       a.account_type, COALESCE(a.tax_treatment, 'taxable') AS tax_treatment,
-		       (a.account_type = 'fixed_asset' OR (a.account_type = 'loan' AND a.fixed_asset_account_id IS NOT NULL)) AS fixed_asset
+		       `+fixedCondition+` AS fixed_asset
 		FROM `+currentPositionsSQL+`
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
 		JOIN assets held ON held.id = p.asset_id
 		LEFT JOIN assets currency ON currency.id = a.primary_quote_asset_id AND currency.kind = 'fiat'
 		WHERE p.quantity <> 0 AND `+condition+`
 		ORDER BY held.kind, held.symbol, p.asset_id, p.account_id
-	`, value).Scan(&rows).Error
+	`, fixedValue, value).Scan(&rows).Error
 	if err != nil {
 		return rows, err
 	}
@@ -434,7 +448,8 @@ func (r *DashboardRepository) readDayHoldings(ctx context.Context, accounts Acco
 		return nil, err
 	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
-	args := []any{days, model.KindOpeningBalance, value}
+	fixedCondition, fixedValue := fixedAssetCondition(accounts, "a")
+	args := []any{days, model.KindOpeningBalance, value, fixedValue}
 	positions := trendPositions(open, days, accounts, &args)
 	// Keep accounts separate until vesting is applied: one account's unvested
 	// units must never be deducted from another account's holding.
@@ -460,7 +475,8 @@ func (r *DashboardRepository) readDayHoldings(ctx context.Context, accounts Acco
 		)
 		SELECT p.day, p.account_id, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
 		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed, BOOL_OR(p.mapped) AS mapped,
-		       BOOL_OR(a.account_type = 'fixed_asset' OR (a.account_type = 'loan' AND a.fixed_asset_account_id IS NOT NULL)) AS fixed_asset
+		       MAX(a.account_type) AS account_type,
+		       BOOL_OR(`+fixedCondition+`) AS fixed_asset
 		FROM (`+positions+`) p
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
 		JOIN assets held ON held.id = p.asset_id
@@ -509,13 +525,14 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 	type dayAsset struct {
 		day, asset int64
 		fixed      bool
+		debt       bool
 	}
 	byKey := map[dayAsset]*dayHolding{}
 	reasons := map[dayAsset][]string{}
 	var order []dayAsset
 	for i := range rows {
 		row := &rows[i]
-		k := dayAsset{row.Day.Unix(), row.AssetID, row.FixedAsset}
+		k := dayAsset{row.Day.Unix(), row.AssetID, row.FixedAsset, model.IsLiabilityAccountType(row.AccountType)}
 		if row.VestingReason != "" {
 			reasons[k] = append(reasons[k], row.VestingReason)
 		}
@@ -572,6 +589,11 @@ func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet,
 			return 1
 		case a.FixedAsset != b.FixedAsset:
 			if !a.FixedAsset {
+				return -1
+			}
+			return 1
+		case model.IsLiabilityAccountType(a.AccountType) != model.IsLiabilityAccountType(b.AccountType):
+			if !model.IsLiabilityAccountType(a.AccountType) {
 				return -1
 			}
 			return 1

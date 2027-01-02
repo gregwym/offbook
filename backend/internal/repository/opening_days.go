@@ -536,6 +536,7 @@ type Opening struct {
 	Symbol      string
 	Quantity    decimal.Decimal
 	Day         time.Time
+	AccountType string
 	FixedAsset  bool
 }
 
@@ -549,13 +550,14 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 		return nil, err
 	}
 	condition, value := accounts.where("t.user_id", "t.account_id")
+	fixedCondition, fixedValue := fixedAssetCondition(accounts, "a")
 	var rows []Opening
 	err = r.db.WithContext(ctx).Raw(`
-		SELECT account_id, account_name, asset_id, kind, symbol, SUM(qty) AS quantity, MIN(row_day) AS day, fixed_asset
+		SELECT account_id, account_name, asset_id, kind, symbol, account_type, SUM(qty) AS quantity, MIN(row_day) AS day, fixed_asset
 		FROM (
 			SELECT a.id AS account_id, a.name AS account_name, held.id AS asset_id, held.kind AS kind, held.symbol AS symbol,
-			       t.asset_id AS raw_asset,
-			       (a.account_type = 'fixed_asset' OR (a.account_type = 'loan' AND a.fixed_asset_account_id IS NOT NULL)) AS fixed_asset,
+			       t.asset_id AS raw_asset, a.account_type AS account_type,
+			       `+fixedCondition+` AS fixed_asset,
 			       `+ledgerDaySQL+` AS row_day,
 			       CASE
 			         WHEN a.account_type = 'fixed_asset' THEN
@@ -569,10 +571,10 @@ func (r *DashboardRepository) Openings(ctx context.Context, accounts AccountSet,
 			JOIN assets held ON held.id = COALESCE(m.chosen_asset_id, t.asset_id)
 			WHERE t.deleted_at IS NULL AND `+condition+`
 		) opening_rows
-		GROUP BY account_id, account_name, asset_id, kind, symbol, raw_asset, fixed_asset
+		GROUP BY account_id, account_name, asset_id, kind, symbol, raw_asset, account_type, fixed_asset
 		HAVING SUM(qty) <> 0 AND MIN(row_day) <= ?::date
 		ORDER BY day, account_id, symbol, asset_id
-	`, value, through.Format(time.DateOnly)).Scan(&rows).Error
+	`, fixedValue, value, through.Format(time.DateOnly)).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

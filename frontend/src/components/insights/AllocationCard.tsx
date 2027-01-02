@@ -22,14 +22,19 @@ export function AllocationCard({ data, onOpen }: { data: InsightsData; onOpen: (
 }
 
 function Allocation({ data }: { data: InsightsData }) {
-  const rows = [...data.allocation].sort((a, b) => num(b.value) - num(a.value))
+  const rows = [...data.allocation].sort((a, b) => {
+    const debt = Number(a.kind === 'debt') - Number(b.kind === 'debt')
+    return debt !== 0 ? debt : num(b.value) - num(a.value)
+  })
   if (rows.length === 0) return <p className="empty">No investments yet — add a brokerage or crypto account to see allocation.</p>
-  // One asset class is a 100% ring that says nothing (#629).
+  // One asset class is a 100% ring that says nothing (#629). Debt has no share.
   if (rows.length === 1) {
+    const only = rows[0]
     return (
       <p className="mt-3 text-sm text-body">
-        {assetKindLabel(rows[0].kind)} · <AmountDisplay amount={rows[0].value} currency={data.net_worth_currency} /> · 100%
-        {!rows[0].complete && <PartialBadge />}
+        {assetKindLabel(only.kind)} · <AmountDisplay amount={only.value} currency={data.net_worth_currency} />
+        {only.kind !== 'debt' && ` · ${share(Math.max(num(only.value), 0), Math.max(num(only.value), 0))}`}
+        {!only.complete && <PartialBadge />}
       </p>
     )
   }
@@ -39,8 +44,8 @@ function Allocation({ data }: { data: InsightsData }) {
         totalLabel="Total"
         total={rows.reduce((sum, r) => addDecimal(sum, r.value), '0')}
         currency={data.net_worth_currency}
-        slices={rows.map((r) => ({ key: r.kind, name: assetKindLabel(r.kind), amount: r.value, note: !r.complete && <PartialBadge /> }))}
-        rowLabel={(p, sum) => `${p.name} ${moneyText(p.amount, data.net_worth_currency)} ${share(p.value, sum)}`}
+        slices={rows.map((r) => ({ key: r.kind, name: assetKindLabel(r.kind), amount: r.value, note: !r.complete && <PartialBadge />, unshared: r.kind === 'debt' }))}
+        rowLabel={(p, sum) => `${p.name} ${moneyText(p.amount, data.net_worth_currency)}${p.unshared ? '' : ` ${share(p.value, sum)}`}`}
       />
       {rows.some((r) => !r.complete) && (
         <p className="mt-3 text-xs text-warn">Classes marked “partial” hold assets without prices. The bar and shares count the priced part only.</p>

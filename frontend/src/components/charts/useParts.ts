@@ -22,6 +22,7 @@ export function useParts(slices: Slice[]) {
     return () => document.removeEventListener('pointerover', arrived)
   }, [])
   const parts: Part[] = slices.map((s, i) => ({ ...s, value: Math.max(num(s.amount), 0), color: s.color ?? SERIES[i % SERIES.length] }))
+  const counted = parts.filter((p) => !p.unshared)
   const pick: Pick = {
     pinned,
     hover: (key) => setOver(mouse.current ? key : null),
@@ -29,7 +30,7 @@ export function useParts(slices: Slice[]) {
   }
   return {
     parts,
-    sum: parts.reduce((all, p) => all + p.value, 0),
+    sum: counted.reduce((all, p) => all + p.value, 0),
     on: parts.find((p) => p.key === (over ?? pinned)),
     pick,
     area: {

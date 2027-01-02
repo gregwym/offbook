@@ -303,10 +303,7 @@ func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service
 	partial := map[string]bool{}
 	named := map[int64]bool{}
 	for _, h := range holdings {
-		kind := model.AllocationKind(h.Kind, h.Symbol)
-		if h.FixedAsset {
-			kind = model.AllocationKindFixedAssets
-		}
+		kind := allocationKind(h.Kind, h.Symbol, h.AccountType, h.FixedAsset)
 		v, err := val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, at.UTC(), currency.ID)
 		if err != nil && !errors.Is(err, valuation.ErrNoPrice) {
 			return worth{}, fmt.Errorf("value asset %d: %w", h.AssetID, err)
@@ -326,11 +323,31 @@ func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service
 		out.total = out.total.Add(v.Value)
 		out.oldestPrice = valuation.Older(out.oldestPrice, v.AsOf)
 	}
-	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
+	keys := slices.Sorted(maps.Keys(kinds))
+	if slices.Contains(keys, model.AllocationKindDebt) {
+		keys = slices.DeleteFunc(keys, func(k string) bool { return k == model.AllocationKindDebt })
+		keys = append(keys, model.AllocationKindDebt)
+	}
+	for _, kind := range keys {
 		out.byKind = append(out.byKind, KindValue{Kind: kind, Value: kinds[kind].String(), Complete: !partial[kind]})
 	}
 	slices.SortStableFunc(out.unpriced, func(a, b UnpricedAsset) int { return strings.Compare(a.Symbol, b.Symbol) })
 	return out, nil
+}
+
+// allocationKind is the one place a holding gets its asset class (#1243, #1357).
+// Fixed asset accounts and loans linked to one stay in Fixed assets. Every
+// other liability account is Debt, even when its balance is positive from an
+// overpayment. Everything else follows its asset kind, where stablecoins count
+// as cash.
+func allocationKind(kind, symbol, accountType string, fixedAsset bool) string {
+	if fixedAsset {
+		return model.AllocationKindFixedAssets
+	}
+	if model.IsLiabilityAccountType(accountType) {
+		return model.AllocationKindDebt
+	}
+	return model.AllocationKind(kind, symbol)
 }
 
 // missingPrice names what keeps a total from being complete. When only
@@ -607,10 +624,7 @@ func joinedValues(joins []join) []JoinedValue {
 	var out []JoinedValue
 	sums := map[JoinedValue]decimal.Decimal{}
 	for _, j := range joins {
-		kind := model.AllocationKind(j.Kind, j.Symbol)
-		if j.FixedAsset {
-			kind = model.AllocationKindFixedAssets
-		}
+		kind := allocationKind(j.Kind, j.Symbol, j.AccountType, j.FixedAsset)
 		row := JoinedValue{
 			AccountID: j.AccountID, Name: j.AccountName, Date: j.Day.Format(time.DateOnly),
 			Kind: kind,

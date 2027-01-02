@@ -16,8 +16,8 @@ export type AssetKind = (typeof ASSET_KINDS)[number]
 
 // Plain-language names for asset classes (#524). The backend codes ('fiat',
 // 'equity', …) are storage values, not copy.
-// fixed_assets is an allocation class (#1243), not a holding kind.
-type AssetLabelKind = AssetKind | 'fixed_assets'
+// fixed_assets and debt are allocation classes (#1243, #1357), not holding kinds.
+type AssetLabelKind = AssetKind | 'fixed_assets' | 'debt'
 
 const ASSET_KIND_LABELS: Record<AssetLabelKind, string> = {
   fiat: 'Cash',
@@ -28,6 +28,7 @@ const ASSET_KIND_LABELS: Record<AssetLabelKind, string> = {
   commodity: 'Commodities',
   other: 'Other',
   fixed_assets: 'Fixed assets',
+  debt: 'Debt',
 }
 
 export function assetKindLabel(kind: string): string {
