@@ -78,7 +78,12 @@ func canonicalizeTags(ctx context.Context, repo repository.TransactionRepository
 
 // ListTags returns the user's tags with row counts (#544).
 func (s *TransactionService) ListTags(ctx context.Context, userID int64) ([]repository.TagCount, error) {
-	return s.repo.ListTags(ctx, userID)
+	return s.ListTagsBook(ctx, repository.PersonalBook(userID))
+}
+
+// ListTagsBook returns the tags of the accounts the book may show.
+func (s *TransactionService) ListTagsBook(ctx context.Context, book repository.Book) ([]repository.TagCount, error) {
+	return s.repo.ListTagsBook(ctx, book)
 }
 
 // ListTagsCash returns tag counts over cash accounts and fiat rows only.

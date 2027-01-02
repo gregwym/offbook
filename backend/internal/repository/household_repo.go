@@ -230,11 +230,10 @@ func (r *HouseholdRepository) AccountLedger(ctx context.Context, accountID int64
 		}
 		rows[i].SplitsNeedAttention = !sum.Equal(rows[i].Amount)
 	}
-	ownerID := rows[0].UserID
-	if err := AttachCSVDisplayNames(ctx, db, ownerID, rows); err != nil {
+	if err := AttachCSVDisplayNames(ctx, db, rows); err != nil {
 		return nil, 0, err
 	}
-	if err := AttachPaymentPlatforms(ctx, db, ownerID, rows); err != nil {
+	if err := AttachPaymentPlatforms(ctx, db, rows); err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil

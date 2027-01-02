@@ -19,14 +19,19 @@ type TransactionRepository interface {
 	// for what changes the ledger.
 	GetByID(ctx context.Context, userID, id int64) (*model.Transaction, error)
 	GetWithHidden(ctx context.Context, userID, id int64) (*model.Transaction, error)
-	// List, ListTags and SpendTotal leave out hidden accounts.
+	// List, ListTags and SpendTotal leave out hidden accounts and cover the
+	// user's personal book. The *Book variants run the same query over the
+	// accounts a book may list.
 	List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error)
+	ListBook(ctx context.Context, book Book, f TransactionFilter) ([]model.Transaction, int64, error)
 	// ListTags returns the user's distinct tags on live rows with how many
 	// rows carry each, alphabetical (case-insensitive) (#544).
 	ListTags(ctx context.Context, userID int64, onlyCash ...bool) ([]TagCount, error)
+	ListTagsBook(ctx context.Context, book Book, onlyCash ...bool) ([]TagCount, error)
 	// SpendTotal converts the spending-lens allocations of List(f)'s rows with
 	// the report's historical rates and currency (#571, #1187).
 	SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (SpendingTotal, error)
+	SpendTotalBook(ctx context.Context, book Book, f TransactionFilter) (SpendingTotal, error)
 	Update(ctx context.Context, t *model.Transaction) error
 	SoftDelete(ctx context.Context, userID, id int64) error
 	// CreateTradePair inserts two paired transaction rows in one DB
@@ -168,14 +173,14 @@ func (r *transactionRepo) Create(ctx context.Context, t *model.Transaction) erro
 }
 
 func (r *transactionRepo) GetByID(ctx context.Context, userID, id int64) (*model.Transaction, error) {
-	return r.get(ctx, ShownAccounts(userID), userID, id)
+	return r.get(ctx, ShownAccounts(userID), id)
 }
 
 func (r *transactionRepo) GetWithHidden(ctx context.Context, userID, id int64) (*model.Transaction, error) {
-	return r.get(ctx, AccountsWithHidden(userID), userID, id)
+	return r.get(ctx, AccountsWithHidden(userID), id)
 }
 
-func (r *transactionRepo) get(ctx context.Context, accounts AccountSet, userID, id int64) (*model.Transaction, error) {
+func (r *transactionRepo) get(ctx context.Context, accounts AccountSet, id int64) (*model.Transaction, error) {
 	var t model.Transaction
 	if err := r.db.WithContext(ctx).
 		Where(accounts.where("user_id", "account_id")).
@@ -189,7 +194,7 @@ func (r *transactionRepo) get(ctx context.Context, accounts AccountSet, userID, 
 	if err := r.attachSplits(ctx, rows); err != nil {
 		return nil, err
 	}
-	if err := AttachCSVDisplayNames(ctx, r.db, userID, rows); err != nil {
+	if err := AttachCSVDisplayNames(ctx, r.db, rows); err != nil {
 		return nil, err
 	}
 	return &rows[0], nil

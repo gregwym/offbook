@@ -53,6 +53,21 @@ func (b Book) ReportsOnlyAccounts() AccountSet {
 	return AccountSet{ids: ids}
 }
 
+// ReportsOnlyCount is how many shared accounts are not listed. It is zero for
+// a personal book.
+func (b Book) ReportsOnlyCount() int {
+	if b.Balances.owner != 0 {
+		return 0
+	}
+	n := 0
+	for _, id := range b.Balances.ids {
+		if !slices.Contains(b.Listed.ids, id) {
+			n++
+		}
+	}
+	return n
+}
+
 // AccountSet names accounts a query may read. The zero value names none.
 //
 // An owner can hide an account (ADR 0059). It then keeps syncing, but whatever

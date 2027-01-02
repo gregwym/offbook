@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -64,7 +65,7 @@ func (g CSVDisplayGroup) Direction() string {
 // the same resolved name that search matches: the model answer once one is
 // saved, or the trustworthy local short name until then. A row whose cache
 // entry has not been materialized yet computes the same local name on read.
-func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []model.Transaction) error {
+func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, rows []model.Transaction) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -87,7 +88,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 	var stored []cacheRow
 	if err := db.WithContext(ctx).Raw(`SELECT t.id AS transaction_id, d.display_name, `+csvEarned+` AS earned
 		FROM transactions t LEFT JOIN csv_display_names d ON d.user_id = t.user_id AND d.transaction_id = t.id
-		WHERE t.user_id = ? AND t.id IN ?`, uid, ids).Scan(&stored).Error; err != nil {
+		WHERE t.id IN ?`, ids).Scan(&stored).Error; err != nil {
 		return err
 	}
 	byTx := make(map[int64]cacheRow, len(stored))
@@ -95,6 +96,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 		byTx[c.TransactionID] = c
 	}
 	keys := make([]string, 0, len(eligible))
+	users := make([]int64, 0, len(eligible))
 	texts := make(map[int]string, len(eligible))
 	rowKeys := make(map[int]string, len(eligible))
 	for _, i := range eligible {
@@ -103,21 +105,27 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 		texts[i] = merchant.CSVNameText(*t.Description, byTx[t.ID].Earned, debit)
 		rowKeys[i] = merchant.CSVDisplayKey(texts[i], debit)
 		keys = append(keys, rowKeys[i])
+		users = append(users, t.UserID)
+	}
+	type template struct {
+		user int64
+		key  string
 	}
 	type named struct {
+		UserID      int64
 		InputKey    string
 		DisplayName string
 	}
 	var names []named
-	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (input_key) input_key, display_name
+	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT ON (user_id, input_key) user_id, input_key, display_name
 		FROM csv_display_names
-		WHERE user_id = ? AND input_key IN ? AND btrim(display_name) <> ''
-		ORDER BY input_key, (ai_name IS NOT NULL) DESC, id`, uid, keys).Scan(&names).Error; err != nil {
+		WHERE (user_id, input_key) IN (SELECT * FROM unnest(?::bigint[], ?::text[])) AND btrim(display_name) <> ''
+		ORDER BY user_id, input_key, (ai_name IS NOT NULL) DESC, id`, pq.Array(users), pq.Array(keys)).Scan(&names).Error; err != nil {
 		return err
 	}
-	byKey := make(map[string]string, len(names))
+	byKey := make(map[template]string, len(names))
 	for _, n := range names {
-		byKey[n.InputKey] = n.DisplayName
+		byKey[template{n.UserID, n.InputKey}] = n.DisplayName
 	}
 	for _, i := range eligible {
 		t := &rows[i]
@@ -129,7 +137,7 @@ func AttachCSVDisplayNames(ctx context.Context, db *gorm.DB, uid int64, rows []m
 			name = strings.TrimSpace(c.DisplayName)
 		}
 		if name == "" {
-			name = strings.TrimSpace(byKey[key])
+			name = strings.TrimSpace(byKey[template{t.UserID, key}])
 		}
 		if name == "" {
 			name = merchant.LocalCSVDisplayName(texts[i])

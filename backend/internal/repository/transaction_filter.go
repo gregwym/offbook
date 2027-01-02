@@ -59,15 +59,15 @@ type TransactionFilter struct {
 // bounds that filtered() applies to the outer rows: spend_lines works out
 // is_transfer for every line it reads, so leaving the bounds outside made a
 // one-month drill-down pay for the whole history (#795).
-func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
-	return spendLineFilter("s", reportPayee("m"), userID, f)
+func spendLineCond(accounts AccountSet, f TransactionFilter) (string, []any) {
+	return spendLineFilter("s", reportPayee("m"), accounts, f)
 }
 
 // spendLineFilter is spendLineCond over one spend_lines alias and its
 // transaction's merchant label expression. SpendTotal applies it to priced
 // lines so each matched split line is converted on its own.
-func spendLineFilter(line, merchant string, userID int64, f TransactionFilter) (string, []any) {
-	own, value := ShownAccounts(userID).where(line+".user_id", line+".account_id")
+func spendLineFilter(line, merchant string, accounts AccountSet, f TransactionFilter) (string, []any) {
+	own, value := accounts.where(line+".user_id", line+".account_id")
 	cond := own + ` AND ` + line + `.deleted_at IS NULL AND ` + line + `.is_transfer = FALSE
 		AND ` + line + `.kind = 'flow' AND ` + spendingLine(line)
 	args := []any{value}
@@ -104,13 +104,14 @@ func spendLineFilter(line, merchant string, userID int64, f TransactionFilter) (
 // merchant filter first store the names that are still missing, so a visible
 // name (model answer or local fallback) is always found through the same
 // display_name column the list reads.
-func (r *transactionRepo) filtered(ctx context.Context, userID int64, f TransactionFilter) (*gorm.DB, error) {
+func (r *transactionRepo) filtered(ctx context.Context, book Book, f TransactionFilter) (*gorm.DB, error) {
+	accounts := book.Listed
 	if f.Search != "" || f.Merchant != "" {
-		if err := storeNames(ctx, r.db, ShownAccounts(userID)); err != nil {
+		if err := storeNames(ctx, r.db, accounts); err != nil {
 			return nil, err
 		}
 	}
-	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where(ShownAccounts(userID).where("user_id", "account_id"))
+	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where(accounts.where("user_id", "account_id"))
 
 	if f.AccountID != nil {
 		q = q.Where("account_id = ?", *f.AccountID)
@@ -125,7 +126,7 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	reconciliationKinds := []string{model.KindOpeningBalance, model.KindAdjustment}
 	switch {
 	case f.Spending:
-		cond, args := spendLineCond(userID, f)
+		cond, args := spendLineCond(accounts, f)
 		q = q.Where("id IN (SELECT s.id FROM spend_lines s JOIN transactions m ON m.id = s.id"+payeeNameJoin("m")+"WHERE "+cond+")", args...)
 	case f.UncategorizedOnly:
 		q = q.Where("category_id IS NULL AND (NOT ("+reconciliationRow+") OR NOT EXISTS (?))",
@@ -150,21 +151,29 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 		pattern := "%" + s + "%"
 		q = q.Where(`description ILIKE ? OR merchant_name ILIKE ? OR EXISTS (
 			SELECT 1 FROM csv_display_names d
-			WHERE d.user_id = ? AND d.transaction_id = transactions.id AND d.display_name ILIKE ?)`,
-			pattern, pattern, userID, pattern)
+			WHERE d.user_id = transactions.user_id AND d.transaction_id = transactions.id AND d.display_name ILIKE ?)`,
+			pattern, pattern, pattern)
 	}
 	if f.Tag != "" {
 		q = q.Where("tags @> ARRAY[?]::text[]", f.Tag)
 	}
 	if f.OnlyCash {
-		q = q.Where("account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto', 'fixed_asset'))", userID)
+		cash, value := accounts.where("a.user_id", "a.id")
+		q = q.Where("account_id IN (SELECT a.id FROM accounts a WHERE "+cash+" AND a.account_type NOT IN ('investment', 'crypto', 'fixed_asset'))", value)
 		q = q.Where("asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')")
 	}
 	return q, nil
 }
 
 func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error) {
-	q, err := r.filtered(ctx, userID, f)
+	return r.ListBook(ctx, PersonalBook(userID), f)
+}
+
+// ListBook lists the transactions of the accounts this book may show. The
+// account boundary is part of the SQL, so counts, pages and names never see
+// another account.
+func (r *transactionRepo) ListBook(ctx context.Context, book Book, f TransactionFilter) ([]model.Transaction, int64, error) {
+	q, err := r.filtered(ctx, book, f)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -192,7 +201,7 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 
 	var out []model.Transaction
 	if f.AssetID != nil && f.AccountID != nil {
-		q = q.Preload("TransferPair", "user_id = ? AND account_id = ? AND kind = ?", userID, *f.AccountID, model.KindTradeLeg)
+		q = q.Preload("TransferPair", "account_id = ? AND kind = ?", *f.AccountID, model.KindTradeLeg)
 	}
 	if err := q.Find(&out).Error; err != nil {
 		return nil, 0, err
@@ -207,10 +216,10 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	if err := r.attachSplits(ctx, out); err != nil {
 		return nil, 0, err
 	}
-	if err := AttachCSVDisplayNames(ctx, r.db, userID, out); err != nil {
+	if err := AttachCSVDisplayNames(ctx, r.db, out); err != nil {
 		return nil, 0, err
 	}
-	if err := AttachPaymentPlatforms(ctx, r.db, userID, out); err != nil {
+	if err := AttachPaymentPlatforms(ctx, r.db, out); err != nil {
 		return nil, 0, err
 	}
 	return out, total, nil
@@ -255,6 +264,10 @@ type SpendingTotal struct {
 // (#571, #1187). A stock spend counts its shares times the rate on its day,
 // not its share quantity as dollars. Only meaningful with f.Spending.
 func (r *transactionRepo) SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (SpendingTotal, error) {
+	return r.SpendTotalBook(ctx, PersonalBook(userID), f)
+}
+
+func (r *transactionRepo) SpendTotalBook(ctx context.Context, book Book, f TransactionFilter) (SpendingTotal, error) {
 	db := r.db.WithContext(ctx)
 	var quote struct {
 		ID     int64
@@ -267,19 +280,19 @@ func (r *transactionRepo) SpendTotal(ctx context.Context, userID int64, f Transa
 		}
 	}
 	if quote.ID == 0 {
-		if err := reportCurrency(db, PersonalBook(userID)).Scan(&quote).Error; err != nil {
+		if err := reportCurrency(db, book).Scan(&quote).Error; err != nil {
 			return SpendingTotal{}, err
 		}
 		if quote.ID == 0 {
 			return SpendingTotal{}, ErrNotFound
 		}
 	}
-	q, err := r.filtered(ctx, userID, f)
+	q, err := r.filtered(ctx, book, f)
 	if err != nil {
 		return SpendingTotal{}, err
 	}
 	ids := q.Select("id")
-	cond, args := spendLineFilter("t", "t.merchant", userID, f)
+	cond, args := spendLineFilter("t", "t.merchant", book.Listed, f)
 	lines := pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quote.ID))
 	var row struct {
 		Amount   string
@@ -308,14 +321,19 @@ type TagCount struct {
 }
 
 func (r *transactionRepo) ListTags(ctx context.Context, userID int64, onlyCash ...bool) ([]TagCount, error) {
+	return r.ListTagsBook(ctx, PersonalBook(userID), onlyCash...)
+}
+
+func (r *transactionRepo) ListTagsBook(ctx context.Context, book Book, onlyCash ...bool) ([]TagCount, error) {
 	out := []TagCount{}
-	own, value := ShownAccounts(userID).where("t.user_id", "t.account_id")
+	own, value := book.Listed.where("t.user_id", "t.account_id")
 	args := []any{value}
 	cash := ""
 	if len(onlyCash) > 0 && onlyCash[0] {
-		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto', 'fixed_asset'))
+		cond, cashValue := book.Listed.where("a.user_id", "a.id")
+		cash = ` AND t.account_id IN (SELECT a.id FROM accounts a WHERE ` + cond + ` AND a.account_type NOT IN ('investment', 'crypto', 'fixed_asset'))
 			AND t.asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')`
-		args = append(args, userID)
+		args = append(args, cashValue)
 	}
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT tag AS name, COUNT(*) AS count

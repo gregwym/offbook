@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 
+	"github.com/lib/pq"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -34,13 +35,15 @@ func AlignBankMerchants(ctx context.Context, db *gorm.DB, uid int64) (int64, err
 // AttachPaymentPlatforms fills PaidThrough: the app, marketplace or terminal
 // that the bank says took the payment for the merchant. A guess of the bank and
 // a platform that is itself the merchant are left out.
-func AttachPaymentPlatforms(ctx context.Context, db *gorm.DB, uid int64, rows []model.Transaction) error {
+func AttachPaymentPlatforms(ctx context.Context, db *gorm.DB, rows []model.Transaction) error {
 	at := map[int64]int{}
 	ids := make([]int64, 0, len(rows))
+	users := make([]int64, 0, len(rows))
 	for i, t := range rows {
 		if t.Source == model.SourcePlaid && t.Kind == model.KindFlow {
 			at[t.ID] = i
 			ids = append(ids, t.ID)
+			users = append(users, t.UserID)
 		}
 	}
 	if len(ids) == 0 {
@@ -55,7 +58,8 @@ func AttachPaymentPlatforms(ctx context.Context, db *gorm.DB, uid int64, rows []
  FROM (
    SELECT DISTINCT ON (transaction_id) transaction_id, payload::jsonb AS record
    FROM source_records
-   WHERE user_id=? AND transaction_id IN ? AND source='plaid' AND product='bank' AND outcome='booked' AND event<>'removed' AND payload<>''
+   WHERE (user_id, transaction_id) IN (SELECT * FROM unnest(?::bigint[], ?::bigint[]))
+     AND source='plaid' AND product='bank' AND outcome='booked' AND event<>'removed' AND payload<>''
    ORDER BY transaction_id, COALESCE(replay_seen_at, first_seen_at) DESC, id DESC) latest
  CROSS JOIN LATERAL (
    SELECT c->>'name' AS name
@@ -63,7 +67,7 @@ func AttachPaymentPlatforms(ctx context.Context, db *gorm.DB, uid int64, rows []
    WHERE c->>'type' IN ('marketplace', 'payment_app', 'payment_terminal') AND c->>'name'<>''
      AND c->>'confidence_level' IN ('VERY_HIGH', 'HIGH')
      AND LOWER(c->>'name') IS DISTINCT FROM LOWER(record->>'merchant_name')
-   LIMIT 1) platform`, uid, ids).Scan(&found).Error; err != nil {
+   LIMIT 1) platform`, pq.Array(users), pq.Array(ids)).Scan(&found).Error; err != nil {
 		return err
 	}
 	for _, f := range found {

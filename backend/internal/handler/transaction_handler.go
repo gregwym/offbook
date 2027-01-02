@@ -18,6 +18,7 @@ import (
 
 type TransactionHandler struct {
 	svc      *service.TransactionService
+	books    Books
 	globalAI *service.GlobalAISettingsService
 	// beforeDispatchRecheck is a test-only seam used to change configuration
 	// deterministically between local preparation and the pre-send recheck.
@@ -32,6 +33,12 @@ func (h *TransactionHandler) WithGlobalAI(s *service.GlobalAISettingsService) *T
 
 func NewTransactionHandler(s *service.TransactionService) *TransactionHandler {
 	return &TransactionHandler{svc: s}
+}
+
+// WithBooks wires which book a scoped read covers.
+func (h *TransactionHandler) WithBooks(b Books) *TransactionHandler {
+	h.books = b
+	return h
 }
 
 func (h *TransactionHandler) Register(g *gin.RouterGroup) {
@@ -76,6 +83,10 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 // With spending=true the response also carries spend_currency and
 // spend_complete; spend_complete is false when a matched line had no rate.
 func (h *TransactionHandler) List(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	f := repository.TransactionFilter{}
 
 	if v := c.Query("account_id"); v != "" {
@@ -193,7 +204,7 @@ func (h *TransactionHandler) List(c *gin.Context) {
 		f.Offset = n
 	}
 
-	transactions, total, err := h.svc.List(c.Request.Context(), auth.MustUserID(c.Request.Context()), f)
+	transactions, total, err := h.svc.ListBook(c.Request.Context(), book, f)
 	if err != nil {
 		apierror.Internal(c, err)
 		return
@@ -204,8 +215,11 @@ func (h *TransactionHandler) List(c *gin.Context) {
 		"limit":  resolvedLimit(f.Limit),
 		"offset": f.Offset,
 	}
+	if book.Shared {
+		resp["reports_only_accounts"] = book.ReportsOnlyCount()
+	}
 	if f.Spending {
-		spent, err := h.svc.SpendTotal(c.Request.Context(), auth.MustUserID(c.Request.Context()), f)
+		spent, err := h.svc.SpendTotalBook(c.Request.Context(), book, f)
 		if err != nil {
 			apierror.Internal(c, err)
 			return
@@ -219,7 +233,11 @@ func (h *TransactionHandler) List(c *gin.Context) {
 
 // ListTags handles GET /transactions/tags (#544).
 func (h *TransactionHandler) ListTags(c *gin.Context) {
-	tags, err := h.svc.ListTags(c.Request.Context(), auth.MustUserID(c.Request.Context()))
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	tags, err := h.svc.ListTagsBook(c.Request.Context(), book)
 	if err != nil {
 		apierror.Internal(c, err)
 		return

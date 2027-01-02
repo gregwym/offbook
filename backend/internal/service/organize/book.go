@@ -206,7 +206,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 // describe attaches what the bank says, the readable name of imported rows and
 // the currency.
 func (s *Service) describe(ctx context.Context, uid int64, rows []model.Transaction) ([]row, error) {
-	if err := repository.AttachCSVDisplayNames(ctx, s.db, uid, rows); err != nil {
+	if err := repository.AttachCSVDisplayNames(ctx, s.db, rows); err != nil {
 		return nil, err
 	}
 	ids := make([]int64, 0, len(rows))
