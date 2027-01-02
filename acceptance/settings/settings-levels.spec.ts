@@ -18,6 +18,7 @@ async function mockAPI(page: Page, { admin = true } = {}) {
     '/me/scope': scope,
     '/me/settings': () => ({ user_id: 1, classification_preferences: 'Costco is always Groceries.', long_term_tax_rate: '20', short_term_tax_rate: '35' }),
     '/server/settings': () => server,
+    '/prices/refresh': () => ({ refreshed: 2, historical: 15, history_incomplete: false, skipped: ['ONE'], as_of: at }),
     '/household': () => ({
       household: { id: 10, name: 'Maple House', created_at: at, updated_at: at }, role: 'owner',
       members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: at }, { id: 2, household_id: 10, user_id: 2, role: 'contributor', joined_at: at }],
@@ -69,10 +70,17 @@ test('the book switch changes the menu and leaves Settings as it is', async ({ p
   }
 })
 
-test('people who are not administrators see server settings without controls', async ({ page }) => {
+test('people who are not administrators see server settings without controls, but can refresh prices', async ({ page }) => {
   await mockAPI(page, { admin: false })
   await page.goto('/settings/prices')
   await expect(page.getByText('Daily price updates are on.')).toBeVisible()
   await expect(page.getByText('Only an administrator can change this.')).toBeVisible()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Refresh prices now' }).click()
+  const result = page.getByRole('status').filter({ hasText: '2 prices refreshed' })
+  await expect(result).toBeVisible()
+  await expect(result).toContainText('not updated: ONE')
+  await expect(result).toContainText('15 historical prices added')
+  await result.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(result).toHaveCount(0)
 })

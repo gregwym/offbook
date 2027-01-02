@@ -1,13 +1,19 @@
+import { useSyncExternalStore } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { getServerSettings, updateServerSettings } from '../../api/serverSettings'
 import { useSavedSettings } from '../../hooks/useSavedSettings'
 import { LoadFailed } from '../LoadFailed'
+import { Toast } from '../transactions/Toast'
 import { SettingsCard } from './SettingsCard'
+import { currentRefresh, dismissRefresh, refreshPricesNow, subscribeRefresh } from './priceRefresh'
 
 // PriceSettingsSection turns the daily price update on or off for every
 // person on this server. It is a different consent from the AI services: it
-// contacts price providers (ADR-0014 §3).
+// contacts price providers (ADR-0014 §3). Anyone can also refresh prices for
+// what they hold right now; clicking is the egress consent.
 export function PriceSettingsSection() {
   const { settings, failed, saving, error, saved, load, save } = useSavedSettings('settings/server', getServerSettings, updateServerSettings)
+  const refresh = useSyncExternalStore(subscribeRefresh, currentRefresh)
 
   return (
     <SettingsCard title="Market prices" saved={saved}>
@@ -40,6 +46,21 @@ export function PriceSettingsSection() {
           </div>
         </>
       )}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => void refreshPricesNow()}
+          disabled={refresh.busy}
+          title="Gets current prices and any missing daily closes since you first bought each holding. Only symbols and dates are sent."
+          className="btn btn-sm"
+        >
+          <RefreshCw size={14} className={refresh.busy ? 'animate-spin' : undefined} aria-hidden="true" />
+          Refresh prices now
+        </button>
+        {refresh.busy && <p role="status" className="text-xs text-sub">Refreshing prices…</p>}
+      </div>
+      {refresh.note && <Toast message={refresh.note} busy={false} onDismiss={dismissRefresh} />}
+      {refresh.error && <p role="alert" className="note note-error mt-3">{refresh.error}</p>}
     </SettingsCard>
   )
 }

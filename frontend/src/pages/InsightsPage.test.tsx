@@ -384,10 +384,6 @@ describe('InsightsPage net-worth change', () => {
       read('net-worth', (q) => (q.get('from') === '2026-07-30' ? earlier : refreshed ? backfilled : before)),
       http.get('*/dashboard/summary', () => json({ ...fx.dashboardSummary, net_worth: '1100' })),
       http.get('*/dashboard/allocation', () => json([{ kind: 'fiat', value: '850', complete: true }, { kind: 'equity', value: '250', complete: true }])),
-      http.post('*/prices/refresh', () => {
-        refreshed = true
-        return HttpResponse.json({ data: { refreshed: 0, historical: 1, history_incomplete: false, skipped: [] } })
-      }),
     )
     renderPage(<InsightsPage />, '/?period=last-month')
     const net = await card('Net worth')
@@ -395,11 +391,14 @@ describe('InsightsPage net-worth change', () => {
     expect(net).toHaveTextContent('+$100.00')
     expect(net).toHaveTextContent('+10.0%')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
-    await waitFor(() => expect(net).toHaveTextContent('−$200.00'))
-    expect(within(net).queryByText(/History is incomplete/)).toBeNull()
-    expect(net).toHaveTextContent('$1,100.00')
-    expect(net).toHaveTextContent('−15.4%')
+    cleanup()
+    refreshed = true
+    renderPage(<InsightsPage />, '/?period=last-month')
+    const netAfter = await card('Net worth')
+    await waitFor(() => expect(netAfter).toHaveTextContent('−$200.00'))
+    expect(within(netAfter).queryByText(/History is incomplete/)).toBeNull()
+    expect(netAfter).toHaveTextContent('$1,100.00')
+    expect(netAfter).toHaveTextContent('−15.4%')
     const after = await open('Net worth details')
     const byClassAfter = within(after).getByRole('table', { name: 'By asset class' })
     expect(within(byClassAfter).getByRole('row', { name: /^Cash/ })).toHaveTextContent('−$200.00')
@@ -408,9 +407,9 @@ describe('InsightsPage net-worth change', () => {
     fireEvent.click(within(after).getByRole('button', { name: 'Close' }))
 
     pick('3M')
-    expect(await within(net).findByText(/History is incomplete/)).toBeInTheDocument()
-    expect(net).toHaveTextContent('−$100.00')
-    expect(net).toHaveTextContent('−8.3%')
+    expect(await within(netAfter).findByText(/History is incomplete/)).toBeInTheDocument()
+    expect(netAfter).toHaveTextContent('−$100.00')
+    expect(netAfter).toHaveTextContent('−8.3%')
     const details = await open('Net worth details')
     const joined = within(details).getByRole('table', { name: /history starts in these days/i })
     expect(within(joined).getByRole('row', { name: /^Savings/ })).toHaveTextContent('SavingsAug 10$50.00')
@@ -1423,144 +1422,62 @@ describe('InsightsPage budget rows', () => {
   })
 })
 
-// #629: a cash-only book in its own currency has nothing to price, so the
-// Refresh button and the 100% donut give way to the spending band.
-describe('InsightsPage cash-only hierarchy', () => {
+// #1358: the manual price refresh lives in Settings; Insights keeps the
+// partial markers that explain missing prices.
+describe('InsightsPage prices', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  const refreshButton = () => screen.queryByRole('button', { name: 'Refresh prices' })
+  const header = () => screen.getByRole('heading', { name: 'Insights' }).closest('header') as HTMLElement
 
-  it('hides Refresh prices for a cash-only book', async () => {
+  it('has no refresh button, tooltip or progress text in the personal header', async () => {
+    server.use(
+      http.get('*/dashboard/summary', () =>
+        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
+      ),
+    )
     renderPage(<InsightsPage />)
-    await screen.findByRole('heading', { name: /asset allocation/i })
-    expect(refreshButton()).toBeNull()
+    expect(await screen.findByText('balances unconfirmed')).toBeVisible()
+    const top = header()
+    expect(within(top).queryByRole('button', { name: /refresh prices/i })).toBeNull()
+    expect(top.querySelector('[title*="Refresh prices"]')).toBeNull()
+    expect(top).not.toHaveTextContent(/refreshing prices|historical prices added|refresh again to retry/i)
+    expect(screen.queryByText('Refreshing prices…')).toBeNull()
   })
 
-  it.each([false, true])('refreshes sold holdings in 3Y history (missing daily price after first refresh: %s)', async (gap) => {
-    let refreshes = 0
-    let reads = 0
+  it('has no refresh button, tooltip or progress text in the household header', async () => {
+    setHouseholdScope(1)
+    renderPage(<InsightsPage />)
+    await screen.findByRole('heading', { name: /asset allocation/i })
+    const top = header()
+    expect(within(top).queryByRole('button', { name: /refresh prices/i })).toBeNull()
+    expect(top.querySelector('[title*="Refresh prices"]')).toBeNull()
+    expect(top).not.toHaveTextContent(/refreshing prices|historical prices added|refresh again to retry/i)
+    expect(screen.queryByText('Refreshing prices…')).toBeNull()
+  })
+
+  it('keeps the partial hint when the headline is partial', async () => {
     server.use(
-      read('net-worth', () => {
-        reads++
-        return [{ ...twoPoints[0], complete: refreshes > 0 }, twoPoints[1]]
-      }),
-      http.post('*/prices/refresh', () => {
-        refreshes++
-        return HttpResponse.json({
-          data: { refreshed: 0, historical: 1, history_incomplete: gap && refreshes === 1, skipped: [] },
-        })
-      }),
+      http.get('*/dashboard/summary', () =>
+        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    expect(await screen.findByText('balances unconfirmed')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /refresh prices/i })).toBeNull()
+  })
+
+  it('keeps marking missing history days as partial', async () => {
+    server.use(
+      read('net-worth', () => [
+        { ...twoPoints[0], complete: false },
+        twoPoints[1],
+      ]),
     )
     renderPage(<InsightsPage />, '/?period=3y')
-    await screen.findByText(/those totals are partial/)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
-    await waitFor(() => expect(screen.queryByText(/those totals are partial/)).toBeNull())
-    expect(reads).toBe(2)
-    if (gap) {
-      expect(screen.getByText(/Refresh again to retry/)).toBeVisible()
-      fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
-      await waitFor(() => expect(reads).toBe(3))
-    }
-    expect(screen.queryByText(/Refresh again to retry/)).toBeNull()
-    expect(refreshButton()).toBeNull()
-  })
-
-  it('shows Refresh prices when the book holds a brokerage asset', async () => {
-    server.use(
-      http.get('*/dashboard/allocation', () =>
-        HttpResponse.json({
-          data: [
-            { kind: 'fiat', value: '600', complete: true },
-            { kind: 'equity', value: '400', complete: true },
-          ],
-          total: 2,
-        }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
-  })
-
-  it('shows Refresh prices for an account in a currency other than the headline', async () => {
-    server.use(
-      http.get('*/dashboard/summary', () =>
-        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_currency: 'USD' } }),
-      ),
-      http.get('/api/v1/accounts', () =>
-        HttpResponse.json({ data: [{ ...fx.account1, currency: 'EUR' }], total: 1 }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
-  })
-
-  it('reports current and historical prices separately after a partial refresh', async () => {
-    server.use(
-      http.get('*/dashboard/summary', () =>
-        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
-      ),
-      http.post('*/prices/refresh', () =>
-        HttpResponse.json({ data: { refreshed: 2, historical: 15, history_incomplete: true, skipped: ['GRT'] } }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
-    const note = await screen.findByText(/15 historical prices added/)
-    expect(note).toHaveTextContent('2 prices refreshed')
-    expect(note).toHaveTextContent('not updated: GRT')
-    expect(note).toHaveTextContent('Refresh again to retry')
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(screen.queryByText(/historical prices added/)).toBeNull()
-  })
-
-  it('keeps the refresh result dismissible while the reloaded summary is still on its way', async () => {
-    let calls = 0
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => (release = resolve))
-    server.use(
-      http.get('*/dashboard/summary', async () => {
-        calls++
-        if (calls > 1) await gate
-        return HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } })
-      }),
-      http.post('*/prices/refresh', () =>
-        HttpResponse.json({ data: { refreshed: 2, historical: 15, history_incomplete: true, skipped: ['GRT'] } }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
-    const note = await screen.findByText(/15 historical prices added/)
-    // The first reload starts while its new summary is still gated.
-    await waitFor(() => expect(calls).toBeGreaterThan(1))
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(note).not.toBeInTheDocument()
-    release()
-    expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
-  })
-
-  it('shows Refresh prices when the headline is partial', async () => {
-    server.use(
-      http.get('*/dashboard/summary', () =>
-        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
-    expect(screen.getByText('balances unconfirmed')).toBeVisible()
-  })
-
-  it('hides Refresh prices for a cash-only household', async () => {
-    setHouseholdScope(1)
-    server.use(
-      http.get('*/dashboard/allocation', () =>
-        HttpResponse.json({ data: [{ kind: 'fiat', value: '765.60', complete: true }], total: 1 }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    await screen.findByRole('heading', { name: /asset allocation/i })
-    expect(refreshButton()).toBeNull()
+    expect(await screen.findByText(/those totals are partial/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /refresh prices/i })).toBeNull()
   })
 
   it('collapses a single asset class to one line instead of a chart', async () => {

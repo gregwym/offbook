@@ -50,8 +50,8 @@ Phases (tracked in #338):
 
 1. **Phase 1 — seam + CoinGecko + manual refresh.** `POST /prices/refresh`
    refreshes prices for the assets the *requesting user currently holds*
-   (positions ≠ 0), in the user's primary currency. A "Refresh prices"
-   button on Insights drives it. Crypto only (CoinGecko's free, keyless
+   (positions ≠ 0), in the user's primary currency. A "Refresh prices now"
+   button in Settings → Market prices drives it. Crypto only (CoinGecko's free, keyless
    `/simple/price` endpoint).
 2. **Phase 2 — FX.** Daily fiat reference rates (ECB or equivalent) so
    non-primary-currency cash prices into the user's primary currency.
@@ -64,7 +64,7 @@ The [history addendum](#addendum-2026-12-12-historical-usd-crypto-prices-807) co
 
 For current quotes, what leaves the box is **the symbol list only** — never quantities, never
 amounts, never account metadata, never PII. In Phase 1 the egress is
-strictly user-initiated: clicking "Refresh prices" *is* the consent, the
+strictly user-initiated: clicking "Refresh prices now" *is* the consent, the
 same model as choosing a cloud AI provider (ADR-0019's "locality is the
 user's provider choice"). Phase 3's background refresh needs a stored opt-in.
 Prices are shared by everyone on the server, so it is one server setting: an
@@ -152,9 +152,10 @@ month ends, so storing only the final close of each month would leave gaps.
 
 For USD books, manual refresh and the opted-in daily job use the requesting
 user's ledger to find assets held or traded within the 36 calendar months
-of the Net Worth chart, including assets since sold. Personal Insights
-offers **Refresh prices** when the selected trend is incomplete even if
-only cash remains. Reading the chart makes no provider request.
+of the Net Worth chart, including assets since sold. **Settings → Market
+prices** offers **Refresh prices now** for the reader's holdings, also when
+only cash remains; Insights no longer shows it. Reading the chart makes no
+provider request.
 
 The [history client](../../backend/internal/service/prices/coinbase.go)
 requests missing completed UTC days from Coinbase Exchange via
@@ -220,8 +221,8 @@ a second public source.
 Yahoo's own site. It is not a published API: it can limit requests or change, and
 Yahoo's terms do not allow automated collection without permission. The owner
 was shown both and chose it for this one household. It takes the place of the old
-source in the refreshes that already exist: the daily one, the **Refresh prices**
-button and the assistant's refresh. When Yahoo refuses, the
+source in the refreshes that already exist: the daily one, the **Refresh prices now**
+button in Settings and the assistant's refresh. When Yahoo refuses, the
 refresh keeps the quotes it has and offers the rest to Alpha Vantage, if its key
 is set. What neither returns keeps its last known price. The answer names its
 currency, and anything but USD is ignored. See `yahoo_test.go`.
@@ -244,7 +245,7 @@ only coins, only 36 months, and skipped each day that already had another quote.
   UTC, it does the full refresh, and the previous day then counts as closed: US
   funds have published and the UTC day of coins is over. Every other run only
   reads the ledger and asks a source when a holding now reaches back further.
-  The Refresh button does both at once.
+  **Refresh prices now** in Settings does both at once.
 - **Sources.** `prices.History` is a second small interface beside `Provider`:
   Yahoo for US stocks, ETFs and funds, Coinbase for coins, in USD. One Yahoo
   request returns the whole range of a symbol. A source gets the symbol and
