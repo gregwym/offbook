@@ -1,5 +1,6 @@
 import { refreshPrices, type PriceRefreshResult } from '../../api/prices'
 import { errMsg } from '../../lib/errors'
+import { useAuthStore } from '../../store/authStore'
 
 type RefreshView = { busy: boolean; note: string | null; error: string | null }
 
@@ -9,6 +10,7 @@ const IDLE: RefreshView = { busy: false, note: null, error: null }
 // runs and coming back finds the same run instead of starting another one.
 let view = IDLE
 let inFlight: Promise<void> | null = null
+let generation = 0
 const watchers = new Set<() => void>()
 
 export const currentRefresh = () => view
@@ -23,10 +25,22 @@ export function subscribeRefresh(watcher: () => void) {
   return () => { watchers.delete(watcher) }
 }
 
+function clearRefresh() {
+  generation++
+  inFlight = null
+  if (view !== IDLE) publish(IDLE)
+}
+
+// A result belongs to the person who asked for it. Signing out or handing the
+// tab to someone else drops it, and a late answer from the old request is
+// ignored instead of publishing it to the next person.
+useAuthStore.subscribe((now, before) => {
+  if (now.user?.id !== before.user?.id) clearRefresh()
+})
+
 // resetPriceRefresh clears the remembered result between tests.
 export function resetPriceRefresh() {
-  view = IDLE
-  inFlight = null
+  clearRefresh()
 }
 
 export function dismissRefresh() {
@@ -47,11 +61,16 @@ function refreshSummary(r: PriceRefreshResult): string {
 // runs, or coming back to the section, joins the run already on its way.
 export function refreshPricesNow(): Promise<void> {
   if (inFlight) return inFlight
+  const run = generation
   publish({ busy: true, note: null, error: null })
   const done = refreshPrices().then(
-    (result) => { publish({ busy: false, note: refreshSummary(result), error: null }) },
-    (err: unknown) => { publish({ busy: false, note: null, error: errMsg(err) }) },
-  ).finally(() => { inFlight = null })
+    (result) => {
+      if (run === generation) publish({ busy: false, note: refreshSummary(result), error: null })
+    },
+    (err: unknown) => {
+      if (run === generation) publish({ busy: false, note: null, error: errMsg(err) })
+    },
+  ).finally(() => { if (run === generation) inFlight = null })
   inFlight = done
   return done
 }

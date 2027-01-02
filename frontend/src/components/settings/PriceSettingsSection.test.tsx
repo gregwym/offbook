@@ -1,10 +1,10 @@
 import { beforeEach, expect, it } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { server } from '../../test/server'
 import * as fx from '../../test/fixtures'
-import { renderPage, resetStores } from '../../test/testUtils'
+import { renderPage, resetStores, signInAs } from '../../test/testUtils'
 import { AccountsPage } from '../../pages/AccountsPage'
 import { InsightsPage } from '../../pages/InsightsPage'
 import { InvestmentsPage } from '../../pages/InvestmentsPage'
@@ -128,6 +128,68 @@ it('keeps a running refresh going across leaving and returning, without a second
   expect(await screen.findByText(/2 prices refreshed/)).toBeVisible()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(calls).toBe(1)
+})
+
+it('clears a shown result or error when another user signs in', async () => {
+  let calls = 0
+  server.use(
+    http.get('*/server/settings', () => serverSettings(true, true)),
+    http.post('*/prices/refresh', () => {
+      calls++
+      if (calls === 2) return HttpResponse.json({ error: 'Not for the next person' }, { status: 502 })
+      return item({ refreshed: 1, historical: 0, history_incomplete: false, skipped: ['ONLY-A'], as_of: '2027-01-01' })
+    }),
+  )
+  renderPage(<PriceSettingsSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices now' }))
+  expect(await screen.findByText(/not updated: ONLY-A/)).toBeVisible()
+
+  signInAs(2)
+  await waitFor(() => expect(screen.queryByText(/ONLY-A/)).toBeNull())
+  expect(screen.queryByRole('status')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh prices now' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Not for the next person')
+  signInAs(3)
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})
+
+it('drops an in-flight refresh when another user signs in, so their click starts their own', async () => {
+  const first = deferred<{ refreshed: number; historical: number; history_incomplete: boolean; skipped: string[] }>()
+  const second = deferred<{ refreshed: number; historical: number; history_incomplete: boolean; skipped: string[] }>()
+  let calls = 0
+  server.use(
+    http.get('*/server/settings', () => serverSettings(true, true)),
+    http.post('*/prices/refresh', async () => {
+      calls++
+      return item({ ...(await (calls === 1 ? first.promise : second.promise)), as_of: '2027-01-01' })
+    }),
+  )
+  renderPage(<PriceSettingsSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices now' }))
+  expect(await screen.findByText('Refreshing prices…')).toBeVisible()
+  expect(calls).toBe(1)
+
+  signInAs(2)
+  await waitFor(() => expect(screen.queryByText('Refreshing prices…')).toBeNull())
+  expect(screen.getByRole('button', { name: 'Refresh prices now' })).toBeEnabled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh prices now' }))
+  expect(await screen.findByText('Refreshing prices…')).toBeVisible()
+  expect(calls).toBe(2)
+
+  await act(async () => {
+    first.resolve({ refreshed: 1, historical: 0, history_incomplete: false, skipped: ['ONLY-A'] })
+    await first.promise
+  })
+  expect(screen.queryByText(/ONLY-A/)).toBeNull()
+  expect(screen.getByText('Refreshing prices…')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Refresh prices now' })).toBeDisabled()
+
+  second.resolve({ refreshed: 1, historical: 0, history_incomplete: false, skipped: ['ONLY-B'] })
+  expect(await screen.findByText(/not updated: ONLY-B/)).toBeVisible()
+  expect(screen.queryByText(/ONLY-A/)).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 it('shows the new prices on Insights, Investments and Accounts after a refresh without a reload', async () => {
