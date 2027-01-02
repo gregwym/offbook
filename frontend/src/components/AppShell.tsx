@@ -75,8 +75,8 @@ export function AppShell() {
   // banks belong to the personal book only (AGENTS.md).
   const loadReconnect = useReconnectStore((s) => s.load)
   useEffect(() => {
-    if (hydrated && effective === SCOPE_PERSONAL && pathname !== RECONNECT_PATH) void loadReconnect()
-  }, [hydrated, effective, pathname, loadReconnect])
+    if (hydrated && bookForPath(pathname) === SCOPE_PERSONAL && pathname !== RECONNECT_PATH) void loadReconnect()
+  }, [hydrated, pathname, loadReconnect])
 
   // Page hooks read scopeStore.active. Flip it only after the availability
   // check above, before mounting the page, and never write /me/scope here.

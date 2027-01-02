@@ -1,11 +1,11 @@
 import { Unplug, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { bookForPath } from '../lib/bookRoutes'
 import { consentOf } from '../lib/plaidConsent'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { localDay } from '../lib/today'
 import { expiringKey, stoppedKey, useReconnectStore } from '../store/reconnectStore'
-import { useScopeStore } from '../store/scopeStore'
 import type { PlaidItem } from '../types/plaid'
 import { SCOPE_PERSONAL } from '../types/scope'
 import { DateDisplay } from './DateDisplay'
@@ -17,7 +17,9 @@ import { DateDisplay } from './DateDisplay'
 // have the button for it, so it stays out of there.
 export function ReconnectBanner() {
   const { pathname } = useLocation()
-  const personal = useScopeStore((s) => s.active === SCOPE_PERSONAL)
+  // Personal pages keep showing the notice while Household is the chosen book
+  // around Accounts, Transactions and Settings.
+  const personal = bookForPath(pathname) === SCOPE_PERSONAL
   const { waiting, expiring, closed, close } = useReconnectStore()
   if (!personal || pathname === RECONNECT_PATH) return null
 

@@ -207,6 +207,24 @@ export function keepView(user: number, page: KeptPage, view: URLSearchParams) {
   writeObject(user, kept)
 }
 
+// forgetAccountFilters drops the account filters of Investments and Reports
+// when the book changes. They belong to the book being left and must not be
+// restored on the other side; the rest of each page's view stays.
+export function forgetAccountFilters(user: number | null | undefined) {
+  if (user == null) return
+  const kept = viewsOf(user)
+  const before = JSON.stringify(kept)
+  for (const [page, name] of [['investments', 'account'], ['reports', 'account_id']] as const) {
+    const view = kept[page]
+    if (view == null) continue
+    const next = new URLSearchParams(view)
+    if (!next.has(name)) continue
+    next.delete(name)
+    kept[page] = next.toString()
+  }
+  if (JSON.stringify(kept) !== before) writeObject(user, kept)
+}
+
 // keepSharedTime remembers the one time every page reads.
 export function keepSharedTime(user: number, choice: PeriodChoice) {
   const kept = viewsOf(user)

@@ -6,6 +6,8 @@ import { setUnauthorizedHandler } from './api/client'
 import { bookForPath, personalPathForHouseholdPath } from './lib/bookRoutes'
 import { page } from './lib/offline'
 import { useAuthStore } from './store/authStore'
+import { useScopeStore } from './store/scopeStore'
+import { SCOPE_HOUSEHOLD } from './types/scope'
 // Auth-flow pages are eager — they're the front door before sign-in and
 // shouldn't incur a Suspense flash on the very first paint.
 import { InvitePage } from './pages/InvitePage'
@@ -63,7 +65,7 @@ export default function App() {
       {/* Authenticated routes — RequireAuth wraps the AppShell. */}
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
-          <Route index element={<Navigate to="/insights" replace />} />
+          <Route index element={<HomePage />} />
           {/* Paired personal and household surfaces share one route element so
               switching books keeps the page mounted, with its header and
               local state in place. */}
@@ -104,6 +106,14 @@ export default function App() {
   )
 }
 
+
+// HomePage opens the book last chosen, so reopening the app at / returns a
+// household user to the household instead of sending them to Personal.
+function HomePage() {
+  const { preferred, available, householdId } = useScopeStore()
+  const household = preferred === SCOPE_HOUSEHOLD && available.includes(SCOPE_HOUSEHOLD) && householdId != null
+  return <Navigate to={household ? '/h/insights' : '/insights'} replace />
+}
 
 // BookPage shows one of the five paired surfaces and keeps the same page
 // component mounted while the address moves between its personal and

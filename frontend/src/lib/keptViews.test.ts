@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../store/authStore'
 import { resetStores } from '../test/testUtils'
-import { type KeptPage, keepSharedTime, keepView, sharedChoice, viewFor } from './keptViews'
+import { type KeptPage, forgetAccountFilters, keepSharedTime, keepView, sharedChoice, viewFor } from './keptViews'
 import { periodOf, readChoice } from './period'
 
 beforeEach(() => {
@@ -48,6 +48,20 @@ it('keeps the page’s own conditions while sharing one time between pages', () 
   keepSharedTime(USER, { key: 'custom', from: '2026-10-05', to: '2026-10-15' })
   same(params('insights'), { spending: 'merchants', period: 'custom', from: '2026-10-05', to: '2026-10-15' })
   expect(params('insights', 'period=last-month&spending=merchants', true).toString()).toContain('period=custom')
+})
+
+it('forgets remembered account filters on a book switch and keeps each page’s other conditions', () => {
+  leave('investments', 'account=5&by=account&metric=return')
+  leave('reports', 'account_id=4&tab=spending&category_id=2')
+  forgetAccountFilters(USER)
+  expect(params('investments').toString()).toBe('by=account&metric=return')
+  const reports = params('reports')
+  expect(reports.get('account_id')).toBeNull()
+  expect(reports.get('tab')).toBe('spending')
+  expect(reports.get('category_id')).toBe('2')
+  const stored = JSON.parse(window.localStorage.getItem('offbook.views.1') ?? '{}') as Record<string, string>
+  expect(stored.investments).toBe('by=account&metric=return')
+  expect(stored.reports).toBe('tab=spending&category_id=2')
 })
 
 it('moves This month on with the calendar', () => {

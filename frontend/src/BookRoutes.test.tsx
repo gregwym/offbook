@@ -923,6 +923,147 @@ describe('book routes', () => {
     }
   })
 
+  it('HomeReopen: / enters the last chosen book and does not overwrite it', async () => {
+    installBookHandlers({ active: 'household' })
+    const first = renderAt('/')
+
+    expect(await screen.findByRole('heading', { name: 'Insights', level: 1 })).toBeInTheDocument()
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
+    expect(requested('GET', '/dashboard/summary')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    expect(useScopeStore.getState().active).toBe('household')
+    expect(useScopeStore.getState().preferred).toBe('household')
+    first.unmount()
+
+    requests = []
+    resetForRouteTest()
+    installBookHandlers({ active: 'household' })
+    // The device kept the last choice across the app being closed.
+    useScopeStore.setState({
+      active: 'household', preferred: 'household', available: ['personal', 'household'], householdId: 10,
+      hydrated: true, earlier: true, loading: false, error: null,
+    })
+    renderAt('/')
+
+    expect(await screen.findByRole('heading', { name: 'Insights', level: 1 })).toBeInTheDocument()
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
+    expect(requested('GET', '/dashboard/summary')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    expect(useScopeStore.getState().active).toBe('household')
+    expect(useScopeStore.getState().preferred).toBe('household')
+  })
+
+  it('BookSwitchFilters: a remembered Investments account filter does not return after switching book', async () => {
+    const portfolioQueries: URLSearchParams[] = []
+    const investment = (account_id: number, name: string) => ({
+      account_id, name, account_type: 'investment', owner_user_id: 1, visibility: 'full_read', selected: true,
+      value: '100', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '100',
+    })
+    installBookHandlers({ active: 'personal' })
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      portfolioQueries.push(query)
+      const household = query.get('scope') === 'household'
+      return item({ ...emptyPortfolio, accounts: [household ? investment(9, 'Shared Broker') : investment(7, 'Personal Broker')] })
+    }))
+    renderAt('/investments')
+
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    fireEvent.change(await screen.findByLabelText('Investment account'), { target: { value: '7' } })
+    await waitFor(() => expect(search()).toContain('account=7'))
+    await waitFor(() => expect(portfolioQueries.some((query) => query.get('account_id') === '7')).toBe(true))
+
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/investments'))
+    expect(search()).not.toContain('account=')
+    await waitFor(() => expect(portfolioQueries.some((query) => query.get('scope') === 'household')).toBe(true))
+    const householdBefore = portfolioQueries.filter((query) => query.get('scope') === 'household').length
+    expect(portfolioQueries.filter((query) => query.get('scope') === 'household').every((query) => !query.has('account_id'))).toBe(true)
+
+    // Leave and come back from the menu: the old account filter must not return.
+    fireEvent.click(navLink('Insights'))
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights', level: 1 })).toBeInTheDocument()
+    fireEvent.click(navLink('Investments'))
+    await waitFor(() => expect(path()).toBe('/h/investments'))
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account=')
+    await waitFor(() => expect(portfolioQueries.filter((query) => query.get('scope') === 'household').length).toBeGreaterThan(householdBefore))
+    expect(portfolioQueries.filter((query) => query.get('scope') === 'household').every((query) => !query.has('account_id'))).toBe(true)
+
+    const beforePersonal = portfolioQueries.length
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/investments'))
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    fireEvent.click(navLink('Insights'))
+    await waitFor(() => expect(path()).toBe('/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights', level: 1 })).toBeInTheDocument()
+    fireEvent.click(navLink('Investments'))
+    await waitFor(() => expect(path()).toBe('/investments'))
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).not.toContain('account=')
+    await waitFor(() => expect(portfolioQueries.slice(beforePersonal).some((query) => query.get('scope') !== 'household')).toBe(true))
+    expect(portfolioQueries.slice(beforePersonal).filter((query) => query.get('scope') !== 'household').every((query) => !query.has('account_id'))).toBe(true)
+  })
+
+  it('BookSwitchFilters: a remembered Reports account filter clears when switching on another page', async () => {
+    installBookHandlers({ active: 'personal' })
+    // The account is visible in both books, so only the switch clearing it
+    // keeps Household from carrying the old personal filter.
+    server.use(http.get(`${API}/reports/options`, () => item(fx.reportOptions)))
+    renderAt('/reports?tab=spending&account_id=1&category_id=1')
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    await waitFor(() => expect(search()).toContain('account_id=1'))
+
+    fireEvent.click(navLink('Insights'))
+    await waitFor(() => expect(path()).toBe('/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights', level: 1 })).toBeInTheDocument()
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    fireEvent.click(navLink('Reports'))
+    await waitFor(() => expect(path()).toBe('/h/reports'))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(search()).not.toContain('account_id=')
+    expect(search()).toContain('category_id=1')
+
+    fireEvent.click(navLink('Insights'))
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/insights'))
+    fireEvent.click(navLink('Reports'))
+    await waitFor(() => expect(path()).toBe('/reports'))
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    expect(search()).not.toContain('account_id=')
+    expect(search()).toContain('category_id=1')
+  })
+
+  it('ReconnectOnPersonalPages: Accounts and Transactions still show the bank notice while Household is chosen', async () => {
+    const stopped = {
+      id: 1, user_id: 1, plaid_item_id: 'item-1', institution_name: 'Chase', status: 'active',
+      last_sync_status: 'reauth_required', last_synced_at: '2026-12-20T09:00:00Z', last_sync_error: null,
+      unresolved_sync_errors: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    }
+    installBookHandlers({ active: 'household' })
+    server.use(http.get(`${API}/plaid/items`, () => item([stopped])))
+    const accounts = renderAt('/accounts')
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Reconnect' })).toBeVisible()
+    expectHouseholdNav('/accounts', 'Accounts')
+    accounts.unmount()
+
+    requests = []
+    resetForRouteTest()
+    installBookHandlers({ active: 'household' })
+    server.use(http.get(`${API}/plaid/items`, () => item([stopped])))
+    renderAt('/transactions')
+    expect(await screen.findByRole('heading', { name: 'Transactions', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Reconnect' })).toBeVisible()
+  })
+
   it('RemovedFromHousehold: next open lands on the same page personal and the switch is gone', async () => {
     server.use(http.get(`${API}/dashboard/portfolio`, () => item(emptyPortfolio)))
     installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
