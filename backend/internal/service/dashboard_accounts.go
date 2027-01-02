@@ -14,16 +14,20 @@ import (
 // Visibility is full_read when the reader may open its transactions: it is
 // their own, or shared as fully visible.
 type AccountBalance struct {
-	AccountID        int64      `json:"account_id"`
-	Name             string     `json:"name"`
-	AccountType      string     `json:"account_type"`
-	Currency         string     `json:"currency"`
-	Balance          string     `json:"balance"`
-	Complete         bool       `json:"complete"`
-	PricesFrom       *time.Time `json:"prices_from,omitempty"`
-	BalanceCheckedOn *string    `json:"balance_checked_on,omitempty"`
-	OwnerUserID      int64      `json:"owner_user_id"`
-	Visibility       string     `json:"visibility"`
+	AccountID   int64  `json:"account_id"`
+	Name        string `json:"name"`
+	AccountType string `json:"account_type"`
+	Currency    string `json:"currency"`
+	// PrimaryQuoteAssetID is the account's cash asset. Public pages need it
+	// to tell a cash amount from a security quantity, including on another
+	// member's fully visible account.
+	PrimaryQuoteAssetID int64      `json:"primary_quote_asset_id"`
+	Balance             string     `json:"balance"`
+	Complete            bool       `json:"complete"`
+	PricesFrom          *time.Time `json:"prices_from,omitempty"`
+	BalanceCheckedOn    *string    `json:"balance_checked_on,omitempty"`
+	OwnerUserID         int64      `json:"owner_user_id"`
+	Visibility          string     `json:"visibility"`
 }
 
 // Accounts lists the book's accounts with what they are worth now.
@@ -64,7 +68,8 @@ func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) (
 		}
 		out = append(out, AccountBalance{
 			AccountID: a.ID, Name: a.Name, AccountType: a.AccountType, Currency: a.Currency,
-			Balance: worth.total.String(), Complete: worth.complete && !a.HoldingsPending, PricesFrom: worth.oldestPrice,
+			PrimaryQuoteAssetID: a.CurrencyID,
+			Balance:             worth.total.String(), Complete: worth.complete && !a.HoldingsPending, PricesFrom: worth.oldestPrice,
 			BalanceCheckedOn: checkedOn(a.CheckedFrom, a.CheckedTo), OwnerUserID: a.OwnerUserID, Visibility: visibility,
 		})
 	}

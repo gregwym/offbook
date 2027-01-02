@@ -12,11 +12,14 @@ import { RowLink } from '../RowLink'
 import { transactionView } from './transactionView'
 
 // TradeDrawer shows the two sides of a trade. Each side opens on its own.
-export function TradeDrawer({ trade, account, assetByID, categoryByID, onOpen, onClose }: {
+export function TradeDrawer({ trade, account, assetByID, categoryByID, showInvestmentsLink = true, onOpen, onClose }: {
   trade: Trade
   account?: Account
   assetByID: Map<number, Asset>
   categoryByID: Map<number, Category>
+  // Another member's trade belongs to their book, not the reader's personal
+  // Investments page.
+  showInvestmentsLink?: boolean
   onOpen: (leg: Transaction) => void
   onClose: () => void
 }) {
@@ -45,7 +48,9 @@ export function TradeDrawer({ trade, account, assetByID, categoryByID, onOpen, o
         </dl>
         {/* The records of its own account always reach the trade. All accounts
             together are compared only from where the last of them starts. */}
-        <DetailLink className="link mt-3 inline-flex" to={investmentLink({ account: security.account_id, asset: security.asset_id })}>View {assetByID.get(security.asset_id)?.symbol} in Investments</DetailLink>
+        {showInvestmentsLink && (
+          <DetailLink className="link mt-3 inline-flex" to={investmentLink({ account: security.account_id, asset: security.asset_id })}>View {assetByID.get(security.asset_id)?.symbol} in Investments</DetailLink>
+        )}
       </div>
     </ModalShell>
   )

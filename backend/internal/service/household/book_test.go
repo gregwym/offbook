@@ -122,6 +122,11 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 			accounts[2].AccountID != balanceOnly.ID || (accounts[2].Visibility == model.VisibilityFullRead) != (reader == partner) || accounts[2].Balance != "30" || accounts[2].Complete {
 			t.Errorf("accounts for %d: %+v", reader, accounts)
 		}
+		for _, acct := range accounts {
+			if acct.PrimaryQuoteAssetID != usd {
+				t.Errorf("account %d for %d has cash asset %d, want %d", acct.AccountID, reader, acct.PrimaryQuoteAssetID, usd)
+			}
+		}
 		var budgets []service.BudgetSpend
 		a.get(t, reader, "/budgets/spend?scope=household", &budgets)
 		if len(budgets) != 1 || !budgets[0].Spent.Equal(decimal.NewFromInt(15)) {

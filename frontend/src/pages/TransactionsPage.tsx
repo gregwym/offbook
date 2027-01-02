@@ -454,6 +454,7 @@ function TransactionList({ scope, household }: { scope?: Scope; household: boole
           account={accountByID.get(shownTrade.security.account_id)}
           assetByID={assetByID}
           categoryByID={categoryByID}
+          showInvestmentsLink={!(household && shownTrade.security.user_id !== userID)}
           onOpen={(leg) => setOpen({ trade: open.trade, tx: leg.id })}
           onClose={() => setOpen({})}
         />

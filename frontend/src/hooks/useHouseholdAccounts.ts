@@ -22,7 +22,7 @@ export function accountFromBalance(row: AccountBalance): HouseholdAccount {
     institution_slug: '',
     account_type: row.account_type as AccountType,
     currency: row.currency,
-    primary_quote_asset_id: 0,
+    primary_quote_asset_id: row.primary_quote_asset_id,
     balance: row.balance,
     balance_complete: row.complete,
     prices_from: row.prices_from,

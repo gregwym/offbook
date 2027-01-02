@@ -1095,6 +1095,27 @@ describe('book routes', () => {
     expect(search()).toContain('search=tea')
   })
 
+  it('ScopeAccountFilters: first open on a device with no stored book keeps the personal account filter when the saved preference is Household', async () => {
+    const queries: URLSearchParams[] = []
+    const investment = (account_id: number, name: string) => ({
+      account_id, name, account_type: 'investment', owner_user_id: 1, visibility: 'full_read', selected: true,
+      value: '100', complete: true, records_from: '2025-04-01', starts_with_balance: true, start: '100', end: '100',
+    })
+    installBookHandlers({ active: 'household' })
+    server.use(http.get(`${API}/dashboard/portfolio`, ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      return item({ ...emptyPortfolio, accounts: [investment(7, 'Personal Broker')] })
+    }))
+    leftAt('investments', 'account=7&by=account')
+    renderAt('/investments')
+    expect(await screen.findByRole('heading', { name: 'Investments', level: 1 })).toBeInTheDocument()
+    expect(search()).toContain('account=7')
+    expect(screen.getByLabelText('Investment account')).toHaveValue('7')
+    await waitFor(() => expect(queries.some((q) => q.get('account_id') === '7')).toBe(true))
+    expect(queries.some((q) => q.get('scope') === 'household')).toBe(false)
+  })
+
   it('ScopeAccountFilters: remembered account filters stay when the book does not change', async () => {
     const queries: URLSearchParams[] = []
     const investment = (account_id: number, name: string) => ({

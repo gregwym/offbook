@@ -293,6 +293,7 @@ export const accountBalances: AccountBalance[] = [
     name: 'Checking',
     account_type: 'checking',
     currency: 'USD',
+    primary_quote_asset_id: 1,
     balance: '1234.560000000000000000',
     complete: true,
     balance_checked_on: '2026-07-01',

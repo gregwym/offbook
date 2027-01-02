@@ -67,9 +67,10 @@ export function AppShell() {
   useEffect(() => forgetPlaces, [user?.id])
   useEffect(() => { window.history.scrollRestoration = 'manual' }, [])
 
+  const routeBook = inSettings ? undefined : bookForPath(pathname)
   useEffect(() => {
-    if (!hydrated || earlier) void hydrate()
-  }, [hydrated, earlier, hydrate])
+    if (!hydrated || earlier) void hydrate(routeBook)
+  }, [hydrated, earlier, hydrate, routeBook])
   useOnReturn(useCallback(() => { if (earlier) void hydrate() }, [earlier, hydrate]))
 
   // Every page is a chance to see that a bank stopped or works again. Linked
@@ -123,7 +124,7 @@ export function AppShell() {
             </p>
             <button
               type="button"
-              onClick={() => void hydrate()}
+              onClick={() => void hydrate(routeBook)}
               className="btn btn-primary mt-4"
             >
               Retry

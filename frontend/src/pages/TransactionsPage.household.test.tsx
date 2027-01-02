@@ -15,6 +15,9 @@ const checking = { ...fx.accountBalances[0], account_id: 1, name: 'Checking', ba
 const familyCard = { ...fx.accountBalances[0], account_id: 2, name: 'Family Card', account_type: 'credit_card', balance: '-100', complete: true, owner_user_id: 2, visibility: 'full_read' as const }
 const quietVault = { ...fx.accountBalances[0], account_id: 3, name: 'Quiet Vault', account_type: 'savings', balance: '500', complete: true, owner_user_id: 2, visibility: 'reports_only' as const }
 const sharedCar = { ...fx.accountBalances[0], account_id: 4, name: 'Shared Car', account_type: 'fixed_asset', balance: '20000', complete: true, owner_user_id: 2, visibility: 'full_read' as const }
+const familyBroker = { ...fx.accountBalances[0], account_id: 5, name: 'Family Broker', account_type: 'investment', balance: '1000', complete: true, owner_user_id: 2, visibility: 'full_read' as const }
+const ownBroker = { ...fx.accountBalances[0], account_id: 6, name: 'Own Broker', account_type: 'investment', balance: '1000', complete: true, owner_user_id: 1, visibility: 'full_read' as const }
+const security = { ...fx.assetUSD, id: 2, symbol: 'SIM', kind: 'equity', precision: 4 }
 
 const fixedCategory = { ...fx.categoryGroceries, id: 90, name: 'Fixed assets', slug: 'fixed-assets', parent_id: null }
 const categories = [fx.categoryGroceries, fixedCategory]
@@ -66,6 +69,7 @@ function installHouseholdTransactionHandlers(options: {
   const total = options.total ?? rows.length
   server.use(
     http.get(`${API}/categories`, () => list(categories)),
+    http.get(`${API}/assets`, () => list([fx.assetUSD, security])),
     http.get(`${API}/accounts`, () => list([fx.account1, { ...fx.account1, id: 9, name: 'Rainy Day' }])),
     http.get(`${API}/dashboard/accounts`, ({ request }) => {
       const scope = new URL(request.url).searchParams.get('scope')
@@ -174,6 +178,75 @@ describe('TransactionsPage household view', () => {
     drawer = screen.getByRole('dialog', { name: /Transaction SPLIT BUILDER/ })
     expect(within(drawer).getByText('Fixed asset: Not added here')).toBeInTheDocument()
     expect(within(drawer).getByText('Fixed asset: Shared Car')).toBeInTheDocument()
+  })
+
+  it('shows household cash amounts with their cents and keeps edit details free of cost for cash rows', async () => {
+    const cashOut = { ...ownRow, id: 111, description: 'CASH OUT', description_clean: 'Cash Out', merchant_name: 'Cash Out', asset_id: fx.assetUSD.id, amount: '-45.00' }
+    const cashIn = { ...ownRow, id: 112, description: 'CASH IN', description_clean: 'Cash In', merchant_name: 'Cash In', asset_id: fx.assetUSD.id, amount: '12.50' }
+    installHouseholdTransactionHandlers({ rows: [cashOut, cashIn], reportsOnly: 0 })
+    renderPage(<TransactionsPage />, '/h/transactions')
+    const out = (await screen.findByText('Cash Out')).closest('[role="row"]') as HTMLElement
+    expect(out).toHaveTextContent('−$45.00')
+    const income = screen.getByText('Cash In').closest('[role="row"]') as HTMLElement
+    expect(income).toHaveTextContent('$12.50')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open CASH OUT' }))
+    let drawer = screen.getByRole('dialog', { name: /Transaction CASH OUT/ })
+    expect(drawer).toHaveTextContent('−$45.00')
+    fireEvent.click(within(drawer).getByRole('button', { name: /Edit details for CASH OUT/ }))
+    expect(screen.queryByLabelText('Total cost')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(drawer).getByRole('button', { name: /Close/ }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open CASH IN' }))
+    drawer = screen.getByRole('dialog', { name: /Transaction CASH IN/ })
+    expect(drawer).toHaveTextContent('$12.50')
+    fireEvent.click(within(drawer).getByRole('button', { name: /Edit details for CASH IN/ }))
+    expect(screen.queryByLabelText('Total cost')).toBeNull()
+  })
+
+  it('tells trade legs apart by the account’s cash asset, like the personal view', async () => {
+    const leg = (id: number, accountID: number, assetID: number, amount: string, pairID: number, userID: number): Transaction => ({
+      ...fx.transaction1, id, user_id: userID, account_id: accountID, asset_id: assetID, kind: 'trade_leg',
+      category_id: null, amount, description: `LEG ${id}`, description_clean: null, merchant_name: null,
+      transfer_pair_id: pairID,
+    })
+    const rows = [
+      leg(201, familyBroker.account_id, security.id, '0.125', 202, 2),
+      leg(202, familyBroker.account_id, fx.assetUSD.id, '-25.00', 201, 2),
+      leg(203, ownBroker.account_id, security.id, '-0.5', 204, 1),
+      leg(204, ownBroker.account_id, fx.assetUSD.id, '100.00', 203, 1),
+    ]
+    installHouseholdTransactionHandlers({ accounts: [checking, familyCard, quietVault, sharedCar, familyBroker, ownBroker], rows, reportsOnly: 0 })
+    renderPage(<TransactionsPage />, '/h/transactions')
+
+    const buy = await screen.findByRole('row', { name: /Buy SIM/ })
+    expect(buy).toHaveTextContent('+0.125 SIM')
+    expect(buy).toHaveTextContent('−$25.00')
+    const sell = screen.getByRole('row', { name: /Sell SIM/ })
+    expect(sell).toHaveTextContent('−0.5 SIM')
+    expect(sell).toHaveTextContent('+$100.00')
+
+    // A family member's trade leads nowhere in the reader's personal book.
+    fireEvent.click(within(buy).getByRole('button', { name: /^Open/ }))
+    let drawer = screen.getByRole('dialog', { name: 'Buy SIM' })
+    let sides = within(screen.getByRole('list', { name: 'Trade legs' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(sides).toEqual([
+      expect.stringMatching(/SIM in.*\+0\.125 SIM/),
+      expect.stringMatching(/USD out.*−\$25\.00/),
+    ])
+    expect(within(drawer).queryByRole('link', { name: /in Investments/ })).toBeNull()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+
+    // The reader's own shared trade keeps its link to personal Investments.
+    fireEvent.click(within(sell).getByRole('button', { name: /^Open/ }))
+    drawer = screen.getByRole('dialog', { name: 'Sell SIM' })
+    sides = within(screen.getByRole('list', { name: 'Trade legs' })).getAllByRole('listitem').map((item) => item.textContent)
+    expect(sides).toEqual([
+      expect.stringMatching(/SIM out.*−0\.5 SIM/),
+      expect.stringMatching(/USD in.*\+\$100\.00/),
+    ])
+    expect(within(drawer).getByRole('link', { name: 'View SIM in Investments' })).toBeInTheDocument()
   })
 
   it('keeps the reports-only count independent of search and drops stale rows when sharing changes', async () => {

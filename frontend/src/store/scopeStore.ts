@@ -19,7 +19,7 @@ type ScopeState = {
   earlier: boolean
   loading: boolean
   error: string | null
-  hydrate: () => Promise<void>
+  hydrate: (routeBook?: Scope) => Promise<void>
   // Shows `scope` at once and saves the choice in the background. Later
   // switches win over earlier answers; a failed save leaves the page on the
   // chosen book and is tried again on the next switch.
@@ -48,7 +48,7 @@ const nothing = {
 export const useScopeStore = create<ScopeState>((set, get) => ({
   ...nothing,
 
-  hydrate: () => {
+  hydrate: (routeBook) => {
     if (hydrateRequest) return hydrateRequest
     const version = choiceVersion
     set({ loading: true, error: null })
@@ -69,8 +69,10 @@ export const useScopeStore = create<ScopeState>((set, get) => ({
           }
           // A refresh keeps the book this device was showing (for example
           // through Accounts on the way back from a personal link), even when
-          // the server's saved preference is the other one.
-          const active = s.hydrated ? s.active : view.active
+          // the server's saved preference is the other one. Without a copy
+          // from an earlier visit, the page's own address decides the first
+          // book, so opening a personal link does not look like a switch.
+          const active = s.hydrated ? s.active : (routeBook ?? view.active)
           if (active !== s.active) forgetAccountFilters(useAuthStore.getState().user?.id)
           return {
             active,
