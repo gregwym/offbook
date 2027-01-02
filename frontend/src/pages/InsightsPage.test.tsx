@@ -816,6 +816,152 @@ describe('InsightsPage allocation labels', () => {
     fireEvent.click(cash)
     expect(cash).toHaveAttribute('aria-pressed', 'true')
   })
+
+  // #1357: Debt is its own negative class at the end, with no share or bar
+  // segment, while the classes still add up to the headline total.
+  it('separates Debt from Cash and leaves it out of shares and the bar', async () => {
+    server.use(
+      http.get('*/dashboard/allocation', () =>
+        HttpResponse.json({
+          data: [
+            { kind: 'debt', value: '-302000', complete: true },
+            { kind: 'fiat', value: '10000', complete: true },
+            { kind: 'equity', value: '40000', complete: true },
+          ],
+          total: 3,
+        }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
+    const debt = await within(band).findByRole('button', { name: 'Debt −$302,000.00' })
+    const cash = within(band).getByRole('button', { name: 'Cash $10,000.00 20%' })
+    const stocks = within(band).getByRole('button', { name: 'Stocks $40,000.00 80%' })
+    const rows = within(band).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Stocks'),
+      expect.stringContaining('Cash'),
+      expect.stringContaining('Debt'),
+    ])
+    expect(debt).not.toHaveTextContent('%')
+    expect(band).toHaveTextContent('Total')
+    expect(band).toHaveTextContent('−$252,000.00')
+    const bar = band.querySelector('div[aria-hidden="true"]') as HTMLElement
+    expect(bar.children).toHaveLength(2)
+    fireEvent.click(debt)
+    expect(debt).toHaveAttribute('aria-pressed', 'true')
+    expect(band).not.toHaveTextContent('Debt ·')
+    expect(band).toHaveTextContent('−$302,000.00')
+    fireEvent.click(cash)
+    expect(cash).toHaveAttribute('aria-pressed', 'true')
+    expect(band).toHaveTextContent('Cash · 20%')
+    expect(stocks).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('shows Cash 100% when only Cash and Debt exist, with Debt as amount only', async () => {
+    server.use(
+      http.get('*/dashboard/allocation', () =>
+        HttpResponse.json({
+          data: [
+            { kind: 'debt', value: '-2000', complete: true },
+            { kind: 'fiat', value: '10000', complete: true },
+          ],
+          total: 2,
+        }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
+    const cash = await within(band).findByRole('button', { name: 'Cash $10,000.00 100%' })
+    const debt = within(band).getByRole('button', { name: 'Debt −$2,000.00' })
+    expect(cash).toBeVisible()
+    expect(debt).not.toHaveTextContent('%')
+    const bar = band.querySelector('div[aria-hidden="true"]') as HTMLElement
+    expect(bar.children).toHaveLength(1)
+  })
+
+  it('shows a lone Debt class as its amount without a share', async () => {
+    server.use(
+      http.get('*/dashboard/allocation', () =>
+        HttpResponse.json({ data: [{ kind: 'debt', value: '-2000', complete: true }], total: 1 }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
+    await waitFor(() => expect(band).toHaveTextContent('Debt'))
+    expect(band).toHaveTextContent('−$2,000.00')
+    expect(band).not.toHaveTextContent('%')
+  })
+
+  // #1357: a result kept from before the upgrade has no Debt item and shows
+  // as before; the new result replaces it in place with Debt.
+  it('keeps showing a kept allocation without Debt until the new one arrives', async () => {
+    server.use(
+      http.get('*/dashboard/allocation', () =>
+        HttpResponse.json({
+          data: [
+            { kind: 'fiat', value: '10000', complete: true },
+            { kind: 'equity', value: '40000', complete: true },
+          ],
+          total: 2,
+        }),
+      ),
+    )
+    const first = renderPage(<InsightsPage />)
+    const firstBand = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
+    expect(await within(firstBand).findByRole('button', { name: 'Cash $10,000.00 20%' })).toBeVisible()
+    expect(within(firstBand).queryByText('Debt')).toBeNull()
+    first.unmount()
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get('*/dashboard/allocation', async () => {
+        await gate
+        return HttpResponse.json({
+          data: [
+            { kind: 'fiat', value: '10000', complete: true },
+            { kind: 'equity', value: '40000', complete: true },
+            { kind: 'debt', value: '-302000', complete: true },
+          ],
+          total: 3,
+        })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByRole('heading', { name: /asset allocation/i })).closest('section') as HTMLElement
+    expect(within(band).getByRole('button', { name: 'Cash $10,000.00 20%' })).toBeVisible()
+    expect(within(band).queryByText('Debt')).toBeNull()
+    release()
+    expect(await within(band).findByRole('button', { name: 'Debt −$302,000.00' })).toBeVisible()
+    expect(within(band).getByRole('button', { name: 'Cash $10,000.00 20%' })).toBeVisible()
+  })
+
+  it('shows Debt in the by-class table with its change', async () => {
+    const points = [
+      {
+        date: '2026-09-30', total: '10000', complete: true,
+        by_kind: [{ kind: 'fiat', value: '10000', complete: true }, { kind: 'debt', value: '-300000', complete: true }],
+      },
+      {
+        date: '2026-10-29', total: '8000', complete: true,
+        by_kind: [{ kind: 'fiat', value: '10000', complete: true }, { kind: 'debt', value: '-302000', complete: true }],
+      },
+    ]
+    server.use(
+      http.get('*/dashboard/net-worth', () => json(points)),
+      http.get('*/dashboard/allocation', () => json([
+        { kind: 'fiat', value: '10000', complete: true }, { kind: 'debt', value: '-302000', complete: true },
+      ])),
+    )
+    renderPage(<InsightsPage />)
+    const details = await open('Net worth details')
+    const table = within(details).getByRole('table', { name: 'By asset class' })
+    const row = within(table).getByRole('row', { name: /^Debt/ })
+    expect(row).toHaveTextContent('Debt')
+    expect(row).toHaveTextContent('−$302,000.00')
+    expect(row).toHaveTextContent('−$2,000.00')
+  })
 })
 
 // #659: "Accounts feeding this" describes an account in the same words as

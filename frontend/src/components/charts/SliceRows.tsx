@@ -4,7 +4,9 @@ import { AmountDisplay } from '../AmountDisplay'
 import { RowLink } from '../RowLink'
 
 // One part of a whole. `to` or `onOpen` leads to what is behind it.
-export type Slice = { key: string; name: string; amount: string; color?: string; note?: ReactNode; to?: string; onOpen?: () => void }
+// `unshared` keeps a part in the list and selectable while leaving it out of
+// the bar and the share denominator, such as Debt in asset allocation (#1357).
+export type Slice = { key: string; name: string; amount: string; color?: string; note?: ReactNode; to?: string; onOpen?: () => void; unshared?: boolean }
 export type Part = Slice & { value: number; color: string }
 
 // SliceRows lists the parts of a chart. A row reads its part in the chart; the
@@ -30,7 +32,7 @@ export function SliceRows({ parts, sum, on, currency, pick, rowLabel }: { parts:
               <AmountDisplay amount={p.amount} currency={currency} />
               {p.note}
             </span>
-            <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(p.value, sum)}</span>
+            {!p.unshared && <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(p.value, sum)}</span>}
           </button>
           {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="-mr-1.5 w-8.5 shrink-0" />}
         </li>

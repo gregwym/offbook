@@ -16,6 +16,9 @@ const (
 	// AllocationKindFixedAssets is the allocation bucket of fixed asset
 	// accounts and the loans that point at them (#1243).
 	AllocationKindFixedAssets = "fixed_assets"
+	// AllocationKindDebt is the allocation bucket of liability accounts that
+	// are not linked to a fixed asset (#1357).
+	AllocationKindDebt = "debt"
 )
 
 // Asset is a unit of value tracked by the system. Fiat currencies (USD,

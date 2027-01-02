@@ -1,18 +1,18 @@
 import { share } from '../../lib/money'
 import { AmountDisplay } from '../AmountDisplay'
-import { type Slice, SliceRows } from './SliceRows'
+import { type Part, type Slice, SliceRows } from './SliceRows'
 import { useParts } from './useParts'
 
 // ShareBar shows parts of a whole as one divided bar over their list. The
 // headline is the total, or the part being read.
-export function ShareBar({ slices, total, totalLabel, currency, rowLabel }: { slices: Slice[]; total: string; totalLabel: string; currency?: string; rowLabel?: (part: { key: string; name: string; amount: string; value: number }, sum: number) => string }) {
+export function ShareBar({ slices, total, totalLabel, currency, rowLabel }: { slices: Slice[]; total: string; totalLabel: string; currency?: string; rowLabel?: (part: Part, sum: number) => string }) {
   const { parts, sum, on, pick, area } = useParts(slices)
   return (
     <div {...area} className="mt-3">
-      <div className="text-xs text-sub">{on ? `${on.name} · ${share(on.value, sum)}` : totalLabel}</div>
+      <div className="text-xs text-sub">{on ? (on.unshared ? on.name : `${on.name} · ${share(on.value, sum)}`) : totalLabel}</div>
       <div className="text-[1.375rem] font-semibold leading-tight tracking-[-0.035em] text-ink"><AmountDisplay amount={on ? on.amount : total} currency={currency} headline /></div>
       <div aria-hidden="true" className="my-4 flex h-2.5 gap-0.5">
-        {parts.filter((p) => p.value > 0).map((p) => (
+        {parts.filter((p) => !p.unshared && p.value > 0).map((p) => (
           <span
             key={p.key}
             onMouseEnter={() => pick.hover(p.key)}
