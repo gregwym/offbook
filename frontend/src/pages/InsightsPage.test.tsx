@@ -1207,6 +1207,61 @@ describe('InsightsPage spending drill-down links', () => {
     expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
   })
 
+  it('closes an open household drawer on scope switch and does not reopen it on return', async () => {
+    setHouseholdScope(1)
+    server.use(
+      http.patch('*/me/scope', async ({ request }) => {
+        const body = (await request.json()) as { scope: string }
+        return json({ active: body.scope, available: ['personal', 'household'], household_id: 1 })
+      }),
+      http.get('*/reports/transactions', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        return HttpResponse.json({
+          from: query.get('from'), to: query.get('to'), direction: 'spending', group_by: 'category', currency: 'USD',
+          data: [{ transaction_id: 501, date: '2026-10-08', merchant: 'Green Market', account_id: 77, account_name: 'Shared Checking', amount: '120', categories: ['Groceries'], refund: false, split: false }],
+          total: 1, limit: 25, offset: 0, amount_total: '120', reports_only_amount: '0',
+        })
+      }),
+    )
+    renderPage(<InsightsPage />, '/h/insights')
+    const band = await card('Spending')
+    fireEvent.click(await within(band).findByRole('button', { name: 'Groceries transactions' }))
+    expect(await screen.findByRole('dialog', { name: 'Groceries' })).toBeInTheDocument()
+    expect(screen.getByText('Green Market')).toBeVisible()
+
+    // The open sheet names its backdrop modal, so reach the switch behind it by its DOM node.
+    const clickSwitch = (label: string) => {
+      const group = document.querySelector('[role="group"][aria-label="Book"]')!
+      fireEvent.click(within(group as HTMLElement).getByText(label))
+    }
+    clickSwitch('Personal')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull())
+    expect(screen.queryByText('Green Market')).toBeNull()
+
+    clickSwitch('Household')
+    expect(await within(await card('Spending')).findByRole('button', { name: 'Groceries transactions' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
+  })
+
+  it('closes an address-opened detail on scope switch and does not reopen it on return', async () => {
+    setHouseholdScope(1)
+    server.use(http.patch('*/me/scope', async ({ request }) => {
+      const body = (await request.json()) as { scope: string }
+      return json({ active: body.scope, available: ['personal', 'household'], household_id: 1 })
+    }))
+    renderPage(<InsightsPage />, '/h/insights?detail=net-worth')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    const clickSwitch = (label: string) => {
+      const group = document.querySelector('[role="group"][aria-label="Book"]')!
+      fireEvent.click(within(group as HTMLElement).getByText(label))
+    }
+    clickSwitch('Personal')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    clickSwitch('Household')
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('opens a household merchant’s shared transactions', async () => {
     setHouseholdScope(1)
     const queries: URLSearchParams[] = []

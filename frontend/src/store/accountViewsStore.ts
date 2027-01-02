@@ -35,11 +35,8 @@ const EMPTY_ORDERS: NavOrders = { personal: null, household: null }
 
 const SCOPES: Scope[] = [SCOPE_PERSONAL, SCOPE_HOUSEHOLD]
 
-const navField = (scope: Scope): 'nav_order_personal' | 'nav_order_household' =>
-  scope === SCOPE_PERSONAL ? 'nav_order_personal' : 'nav_order_household'
-
-function storedOrder(value: unknown, scope: Scope): NavKey[] | null {
-  return Array.isArray(value) ? normalizeNavOrder(value, scope) : null
+function storedOrder(value: unknown): NavKey[] | null {
+  return Array.isArray(value) ? normalizeNavOrder(value) : null
 }
 
 function validReports(rows: unknown): SavedReportRow[] {
@@ -112,47 +109,39 @@ export const useAccountViewsStore = create<AccountViewsState>((set, get) => ({
       try {
         const view: UserSettingsView = await getUserSettings()
         if (get().userId !== userId) return
+        // One tab order for both books. The old household column is left
+        // unused on the server, and no old device household order is read.
         let orders: NavOrders = {
-          personal: storedOrder(view.nav_order_personal, SCOPE_PERSONAL),
-          household: storedOrder(view.nav_order_household, SCOPE_HOUSEHOLD),
+          personal: storedOrder(view.nav_order_personal),
+          household: null,
         }
         let reports = validReports(view.saved_reports)
 
         // Tab order from before the upgrade follows the account. An account
-        // order always wins; a device order is uploaded only when that book
+        // order always wins; a device order is uploaded only when the account
         // has none, and its browser key is cleared only after the upload works.
-        const patch: UpdateUserSettingsInput = {}
-        const migrating: Scope[] = []
-        for (const scope of SCOPES) {
-          const legacy = readLegacyNavOrder(userId, scope)
-          if (orders[scope] !== null) {
-            if (legacy.present) removeLegacyNavOrder(userId, scope)
-            continue
-          }
-          if (!legacy.present) continue
-          const normalized = normalizeNavOrder(legacy.value, scope)
-          if (isDefaultNavOrder(normalized, scope)) {
-            removeLegacyNavOrder(userId, scope)
-            continue
-          }
-          orders = { ...orders, [scope]: normalized }
-          patch[navField(scope)] = normalized
-          migrating.push(scope)
-        }
-        if (migrating.length > 0) {
-          try {
-            const saved = await updateUserSettings(patch)
-            if (get().userId !== userId) return
-            for (const scope of migrating) {
-              const raw = saved[navField(scope)]
-              const next = storedOrder(raw, scope) ?? orders[scope]
-              orders = { ...orders, [scope]: next }
-              removeLegacyNavOrder(userId, scope)
+        // Only the personal order is read and migrated.
+        const legacy = readLegacyNavOrder(userId, SCOPE_PERSONAL)
+        if (orders.personal !== null) {
+          if (legacy.present) removeLegacyNavOrder(userId, SCOPE_PERSONAL)
+        } else if (legacy.present) {
+          const normalized = normalizeNavOrder(legacy.value)
+          if (isDefaultNavOrder(normalized)) {
+            removeLegacyNavOrder(userId, SCOPE_PERSONAL)
+          } else {
+            orders = { ...orders, personal: normalized }
+            try {
+              const patch: UpdateUserSettingsInput = { nav_order_personal: normalized }
+              const saved = await updateUserSettings(patch)
+              if (get().userId !== userId) return
+              const next = storedOrder(saved.nav_order_personal) ?? orders.personal
+              orders = { ...orders, personal: next }
+              removeLegacyNavOrder(userId, SCOPE_PERSONAL)
+            } catch {
+              // Keep what the device had for the next try; the app still opens
+              // with the device's order while the account stays untouched.
+              if (get().userId !== userId) return
             }
-          } catch {
-            // Keep what the device had for the next try; the app still opens
-            // with the device's order while the account stays untouched.
-            if (get().userId !== userId) return
           }
         }
 
@@ -239,16 +228,16 @@ export const useAccountViewsStore = create<AccountViewsState>((set, get) => ({
     })
   },
 
-  setNavOrder: async (userId, scope, order) => {
+  setNavOrder: async (userId, _scope, order) => {
     const input: UpdateUserSettingsInput = order === null
-      ? { [navField(scope)]: null }
-      : { [navField(scope)]: order }
+      ? { nav_order_personal: null }
+      : { nav_order_personal: order }
     const saved = await updateUserSettings(input)
     if (get().userId !== userId) return
-    const raw = saved[navField(scope)]
-    const next = order === null ? null : (storedOrder(raw, scope) ?? normalizeNavOrder(order, scope))
-    set((state) => ({ navOrders: { ...state.navOrders, [scope]: next } }))
-    removeLegacyNavOrder(userId, scope)
+    const raw = saved.nav_order_personal
+    const next = order === null ? null : (storedOrder(raw) ?? normalizeNavOrder(order))
+    set((state) => ({ navOrders: { ...state.navOrders, personal: next, household: null } }))
+    removeLegacyNavOrder(userId, SCOPE_PERSONAL)
   },
 
   createReport: async (userId, input) => {
@@ -311,10 +300,10 @@ export function useAccountViews(userId: number | null | undefined, options?: { r
   return { ready, status: owner === userId ? status : 'idle' as Status, error, reportsStatus, retry, retryReports }
 }
 
-export function useNavOrder(userId: number | null | undefined, scope: Scope): NavKey[] {
+export function useNavOrder(userId: number | null | undefined): NavKey[] {
   const owner = useAccountViewsStore((s) => s.userId)
-  const order = useAccountViewsStore((s) => s.navOrders[scope])
-  if (userId == null || owner !== userId || order == null) return defaultNavOrder(scope)
+  const order = useAccountViewsStore((s) => s.navOrders.personal)
+  if (userId == null || owner !== userId || order == null) return defaultNavOrder()
   return order
 }
 

@@ -34,6 +34,7 @@ test('the period can be changed from the card being read', async ({ page }, test
   await signIn(page, user.email, user.password)
   await page.goto('/insights?period=last-month')
   const header = page.locator('header').filter({ has: page.getByRole('heading', { name: 'Insights', level: 1 }) })
+  const sticky = header.locator('[data-sticky-row]')
   const picker = header.getByRole('button', { name: /^Analysis period: / })
   const lines = page.getByRole('region', { name: 'What stands out' })
   const spending = page.getByRole('region', { name: 'Spending', exact: true })
@@ -49,7 +50,8 @@ test('the period can be changed from the card being read', async ({ page }, test
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } })
   }
   await scrollTo(spending, 130)
-  await expect.poll(async () => (await box(header)).y).toBe(phone ? 47 : 0)
+  // On a phone only the time and switch row stays at the top; the title scrolls away.
+  await expect.poll(async () => (await box(phone ? sticky : header)).y).toBe(phone ? 47 : 0)
   const at = (await box(spending)).y
   await page.screenshot({ path: testInfo.outputPath('spending.png') })
 

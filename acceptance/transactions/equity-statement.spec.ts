@@ -167,7 +167,7 @@ test('an equity plan statement is read on the first click and its holdings show'
     await expect(compared).toContainText('Matched')
     await expectNoOverflow(page)
     await page.screenshot({ path: testInfo.outputPath('equity-reconciliation.png'), fullPage: true })
-    await page.goto('/investments')
+    await page.goto('/investments?period=all')
     const portfolio = page.getByRole('region', { name: 'Holdings', exact: true })
     for (const [section, units, value] of [['Stocks', '35 shares', '$2,450.00'], ['RSUs', '15 shares', '$1,050.00']] as const) {
       const row = portfolio.getByRole('region', { name: section }).getByRole('button', { name: /ACME/ })

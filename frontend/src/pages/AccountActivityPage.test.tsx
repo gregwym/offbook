@@ -5,6 +5,7 @@ import { beforeEach, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { account1, transaction1 } from '../test/fixtures'
 import { resetStores } from '../test/testUtils'
+import { keepSharedTime, sharedChoice } from '../lib/keptViews'
 import type { LoanView } from '../types/loan'
 import { AccountActivityPage } from './AccountActivityPage'
 
@@ -519,4 +520,47 @@ it('keeps the import banner on every loan tab and restores each tab after the di
   fireEvent.click(screen.getByRole('link', { name: 'Reconciliation' }))
   expect(await screen.findByRole('heading', { name: 'Ledger and reports' })).toBeInTheDocument()
   expect(screen.getByRole('list', { name: 'Statement imports' })).toBeInTheDocument()
+})
+
+it('keeps a single account’s ledger dates to itself and never reads or changes the shared time', async () => {
+  keepSharedTime(1, { key: '1y' })
+  const seen: URLSearchParams[] = []
+  server.use(http.get('/api/v1/transactions', ({ request }) => {
+    const query = new URL(request.url).searchParams
+    if (!query.has('unsettled')) seen.push(query)
+    return HttpResponse.json({
+      data: [{ ...transaction1, account_id: 1, description: 'Checking purchase', merchant_name: null, description_clean: null }],
+      total: 1,
+    })
+  }))
+  openAccount('/accounts/1/transactions')
+  expect(await screen.findByRole('button', { name: 'Transaction period: All time' })).toBeVisible()
+  await waitFor(() => expect(seen.length).toBeGreaterThan(0))
+  expect(seen.at(-1)?.get('from')).toBeNull()
+  expect(seen.at(-1)?.get('to')).toBeNull()
+  expect(sharedChoice(1)).toEqual({ key: '1y' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Transaction period: All time' }))
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Transaction period' })).getByRole('button', { name: 'Last month' }))
+  expect(await screen.findByRole('button', { name: 'Transaction period: Last month' })).toBeVisible()
+  await waitFor(() => expect(seen.at(-1)?.get('from')).toMatch(/^\d{4}-\d{2}-\d{2}$/))
+  expect(seen.at(-1)?.get('to')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  expect(sharedChoice(1)).toEqual({ key: '1y' })
+})
+
+it('uses a date link on the account list for that visit without writing the shared time', async () => {
+  keepSharedTime(1, { key: '1y' })
+  const seen: URLSearchParams[] = []
+  server.use(http.get('/api/v1/transactions', ({ request }) => {
+    const query = new URL(request.url).searchParams
+    if (!query.has('unsettled')) seen.push(query)
+    return HttpResponse.json({
+      data: [{ ...transaction1, account_id: 1, description: 'Checking purchase', merchant_name: null, description_clean: null }],
+      total: 1,
+    })
+  }))
+  openAccount('/accounts/1/transactions?from=2026-09-01&to=2026-09-30')
+  expect(await screen.findByRole('button', { name: 'Transaction period: Custom' })).toBeVisible()
+  await waitFor(() => expect(seen.some((query) => query.get('from') === '2026-09-01' && query.get('to') === '2026-09-30')).toBe(true))
+  expect(sharedChoice(1)).toEqual({ key: '1y' })
 })

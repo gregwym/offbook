@@ -28,9 +28,6 @@ test.describe('budget history', () => {
     const now = new Date()
     const ymd = (monthOffset: number, d: number) =>
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d)).toISOString().slice(0, 10)
-    const label = (monthOffset: number) =>
-      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, 1))
-        .toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
     const tx = (amount: string, description: string, date: string, category_id: number) =>
       call(cookie, 'POST', '/transactions', {
         account_id: acct, amount, description, transaction_date: date, source: 'csv', category_id,
@@ -46,10 +43,19 @@ test.describe('budget history', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/budgets')
-    const stepper = page.getByRole('navigation', { name: 'Budget month' })
+    const monthButton = page.getByRole('button', { name: /^Budget month: / })
+    const previous = page.getByRole('button', { name: 'Previous month' })
+    const next = page.getByRole('button', { name: 'Next month' })
+    const pickMonth = async (name: string) => {
+      await monthButton.click()
+      await page.getByRole('dialog', { name: 'Budget month' }).getByRole('button', { name, exact: true }).click()
+    }
+    const fullLabel = (monthOffset: number) =>
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, 1))
+        .toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     const card = (name: string) => budgetRow(page, name)
-    await expect(stepper).toContainText(label(0))
-    await expect(stepper.getByRole('button', { name: 'Next month' })).toBeDisabled()
+    await expect(monthButton).toHaveAccessibleName('Budget month: This month')
+    await expect(next).toBeDisabled()
     await expect(card(groceries.name)).toContainText('40.00')
     await expect(card(gas.name)).toBeVisible()
 
@@ -63,8 +69,8 @@ test.describe('budget history', () => {
     await expect(card(groceries.name)).toContainText('of $300.00')
     await expect(card(groceries.name)).toContainText('$260.00 remaining')
 
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
-    await expect(stepper).toContainText(label(-1))
+    await previous.click()
+    await expect(monthButton).toHaveAccessibleName('Budget month: Last month')
     const g = card(groceries.name)
     await expect(g).toContainText('130.00')
     // Last month still reads against the 200 limit it had, not today's 300.
@@ -82,7 +88,7 @@ test.describe('budget history', () => {
     // The weekly budget doesn't line up with a calendar month.
     await expect(page.getByRole('heading', { name: gas.name, exact: true })).toHaveCount(0)
     await expect(page.getByText(/1 weekly, annual or paused budget is only shown for the current period/)).toBeVisible()
-    await expect(stepper.getByRole('button', { name: 'Next month' })).toBeEnabled()
+    await expect(next).toBeEnabled()
     await testInfo.attach(`${testInfo.project.name}-budgets-last-month`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
@@ -99,15 +105,15 @@ test.describe('budget history', () => {
     // Budgets opens at the month it was left at (#1336). Two months back is an
     // empty one; "This month" returns.
     await page.goto('/budgets')
-    await expect(stepper).toContainText(label(-1))
-    await stepper.getByRole('button', { name: 'Previous month' }).click()
-    await expect(stepper).toContainText(label(-2))
+    await expect(monthButton).toHaveAccessibleName('Budget month: Last month')
+    await previous.click()
+    await expect(monthButton).toHaveAccessibleName(`Budget month: ${fullLabel(-2)}`)
     await expect(card(groceries.name)).toContainText('$0.00')
     await expect(card(groceries.name)).toContainText('$200.00 remaining')
     // The old "measured against the current limit" disclaimer is gone.
     await expect(page.getByText(/current limit/)).toHaveCount(0)
-    await stepper.getByRole('button', { name: 'This month' }).click()
-    await expect(stepper).toContainText(label(0))
+    await pickMonth('This month')
+    await expect(monthButton).toHaveAccessibleName('Budget month: This month')
     await expect(card(groceries.name)).toContainText('40.00')
     await expect(card(gas.name)).toBeVisible()
     await testInfo.attach(`${testInfo.project.name}-budgets-this-month`, {

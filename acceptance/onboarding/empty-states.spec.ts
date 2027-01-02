@@ -28,6 +28,8 @@ test.describe('empty states', () => {
     await shot('accounts')
 
     await page.goto('/transactions')
+    await expect(page.getByText(/No transactions in /)).toBeVisible()
+    await page.getByRole('button', { name: 'Show all time' }).click()
     await expect(page.getByText('No transactions yet.')).toBeVisible()
     await expectInViewport(page, page.getByRole('link', { name: 'Add your first account' }))
     await expectHealthy(page)

@@ -1,4 +1,4 @@
-import { monthLabel, rangeLabel } from './month'
+import { monthLabel, rangeLabel, shiftMonth } from './month'
 
 // How far apart the figures over time are.
 export type Interval = 'day' | 'week' | 'month' | 'quarter'
@@ -158,4 +158,43 @@ export const INTERVALS: Record<Interval, { name: string; caption: string }> = {
   week: { name: 'Weekly', caption: 'Week by week' },
   month: { name: 'Monthly', caption: 'Month by month' },
   quarter: { name: 'Quarterly', caption: 'Quarter by quarter' },
+}
+
+
+// The calendar month a choice stands for when it covers exactly one month.
+export function choiceMonth(choice: PeriodChoice, day: string): string | null {
+  const current = day.slice(0, 7)
+  if (choice.key === 'month') return current
+  if (choice.key === 'last-month') return shiftMonth(current, -1)
+  if (choice.key !== 'custom') return null
+  const { from, to } = choice
+  if (from.slice(8, 10) !== '01') return null
+  const month = from.slice(0, 7)
+  if (to !== addDays(addMonths(from, 1), -1)) return null
+  return month
+}
+
+// monthChoice names a calendar month in the same terms as the shared time.
+export function monthChoice(month: string, day: string): PeriodChoice {
+  const current = day.slice(0, 7)
+  if (month >= current) return { key: 'month' }
+  if (month === shiftMonth(current, -1)) return { key: 'last-month' }
+  const from = `${month}-01`
+  return { key: 'custom', from, to: addDays(addMonths(from, 1), -1) }
+}
+
+// stepMonthChoice moves a single-month choice one calendar month, if it is one.
+export function stepMonthChoice(choice: PeriodChoice, day: string, delta: number): PeriodChoice | null {
+  const month = choiceMonth(choice, day)
+  if (!month) return null
+  return monthChoice(shiftMonth(month, delta), day)
+}
+
+// monthOfChoice is the month Budgets shows: the month of the last day the
+// shared choice covers, capped at this month (null is this month).
+export function monthOfChoice(choice: PeriodChoice, day: string): string | null {
+  const period = periodOf(choice, day)
+  const last = addDays(period.to, -1)
+  const month = last.slice(0, 7)
+  return month < day.slice(0, 7) ? month : null
 }

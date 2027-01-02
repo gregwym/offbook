@@ -198,6 +198,11 @@ const modes = [
   { name: 'phone', viewport: { width: 390, height: 844 }, theme: 'light' as const },
 ]
 
+async function showAllTime(page: Page) {
+  await page.getByRole('button', { name: /^Transaction period: / }).click()
+  await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
+}
+
 test.describe('transaction search reasons and selection scope', () => {
   test('shows why each row matches and counts only selectable flows in all views', async ({ page }, testInfo) => {
     test.setTimeout(180_000)
@@ -208,6 +213,7 @@ test.describe('transaction search reasons and selection scope', () => {
       await page.setViewportSize(mode.viewport)
       await page.goto('/transactions')
       await setTheme(page, mode.theme)
+      await showAllTime(page)
       await expect(page.getByText('37 transactions')).toBeVisible()
       await expect(tradeRows(page)).toHaveCount(7)
       await expect(page.locator('[data-search-match]')).toHaveCount(0)
@@ -219,7 +225,7 @@ test.describe('transaction search reasons and selection scope', () => {
       await snapshot(page, testInfo, `${where}-list-before`)
 
       // Pick the days, narrow to the seven trades only, then clear the filter.
-      await page.getByRole('button', { name: 'Transaction period: All time' }).click()
+      await page.getByRole('button', { name: /^Transaction period: / }).click()
       await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'Custom', exact: true }).click()
       const days = page.getByRole('dialog', { name: 'Custom period' })
       await expect(days).toBeVisible()
@@ -232,10 +238,7 @@ test.describe('transaction search reasons and selection scope', () => {
       await expect(tradeRows(page)).toHaveCount(7)
       await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveCount(0)
       await expect(page.getByRole('checkbox')).toHaveCount(0)
-      await page.getByRole('button', { name: /^Filters · 1/ }).click()
-      const reopen = page.getByRole('dialog', { name: 'Filters' })
-      await reopen.getByRole('button', { name: 'Clear', exact: true }).click()
-      await reopen.getByRole('button', { name: 'Close', exact: true }).click()
+      await showAllTime(page)
       await expect(page.getByText('DEMO award release 01')).toBeVisible()
       await expect(page.getByText('37 transactions')).toBeVisible()
 
@@ -369,6 +372,7 @@ test.describe('transaction search reasons and selection scope', () => {
       await page.setViewportSize(mode.viewport)
       await page.goto('/transactions')
       await setTheme(page, mode.theme)
+      await showAllTime(page)
       await page.getByRole('searchbox', { name: 'Search' }).fill(SEARCH)
       await expect(page.locator('[data-search-match]')).toHaveCount(4)
       await expect(tradeRows(page)).toHaveCount(1)
@@ -415,6 +419,7 @@ test.describe('transaction search reasons and selection scope', () => {
       await page.setViewportSize(mode.viewport)
       await page.goto('/transactions')
       await setTheme(page, mode.theme)
+      await showAllTime(page)
       await page.getByRole('searchbox', { name: 'Search' }).fill(term)
       await expect(page.getByText('2 transactions')).toBeVisible()
 
@@ -488,6 +493,7 @@ test.describe('transaction search reasons and selection scope', () => {
         await page.setViewportSize(mode.viewport)
         await page.goto('/transactions')
         await setTheme(page, mode.theme)
+        await showAllTime(page)
         const search = page.getByRole('searchbox', { name: 'Search' })
         await search.fill('award settlement')
         const oldRow = rowByAction(page, 'BANK NARRATIVE award settlement tail')

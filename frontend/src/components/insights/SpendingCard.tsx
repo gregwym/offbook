@@ -77,11 +77,13 @@ function totalOf({ report }: PeriodView): string | null {
 // The card shows the first few rows. `reports` leads to all of them.
 function Body({ data, view, tab, every, onEvery, viewKey, reports }: Props & { viewKey: string; reports: string }) {
   const { report } = view
-  const [drill, setDrill] = useState<Drill | null>(null)
+  const [drill, setDrill] = useState<{ scope: InsightsData['scope']; value: Drill } | null>(null)
+  const open = (value: Drill) => setDrill({ scope: data.scope, value })
   const openCategory = (target: SpendTarget, name: string, amount: string, days: { from: string; to: string } = view.period) =>
-    setDrill({ name, amount, query: categoryDetailQuery(days, target) })
+    open({ name, amount, query: categoryDetailQuery(days, target) })
   const openMerchant = (merchant: string, amount: string) =>
-    setDrill({ name: merchant, amount, query: merchantDetailQuery(view.period, merchant) })
+    open({ name: merchant, amount, query: merchantDetailQuery(view.period, merchant) })
+  const shown = drill?.scope === data.scope ? drill.value : null
   if (!report) return <p className="empty" role="status">Loading…</p>
   const rows = tab === 'merchants' ? report.merchants : report.categories
   if (rows === undefined) return <p className="empty min-h-30 md:min-h-45" role="status">Loading…</p>
@@ -98,8 +100,8 @@ function Body({ data, view, tab, every, onEvery, viewKey, reports }: Props & { v
       ) : (
         <CategoryDonut data={data} view={view} viewKey={viewKey} reports={reports} onOpenCategory={openCategory} />
       )}
-      {drill && (
-        <DrillDrawer data={data} drill={drill} onClose={() => setDrill(null)} onChanged={view.reload} />
+      {shown && (
+        <DrillDrawer data={data} drill={shown} onClose={() => setDrill(null)} onChanged={view.reload} />
       )}
     </>
   )

@@ -181,15 +181,14 @@ test.describe('dark mode appearance', () => {
     await appearance.getByRole('radio', { name: 'Dark' }).check()
     await expectDarkPage(page)
 
-    // Narrow 390px Transactions with the book menu open.
+    // Narrow 390px Budgets with the header book switch.
     await page.setViewportSize({ width: 390, height: 844 })
-    await gotoPage(page, '/transactions', 'Transactions')
-    await page.getByRole('main').getByRole('button', { name: /^Switch book/ }).click()
-    await expect(page.getByRole('menu', { name: 'Books' })).toBeVisible()
+    await gotoPage(page, '/budgets', 'Budgets')
+    const book = page.getByRole('group', { name: 'Book' })
+    await expect(book.getByRole('button', { name: 'Household', exact: true })).toBeVisible()
     await expectDarkPage(page)
-    await expectNoBrightBackgrounds(page, '/transactions 390px menu')
-    await snap('transactions-390-menu.png')
-    await page.keyboard.press('Escape')
+    await expectNoBrightBackgrounds(page, '/budgets 390px switch')
+    await snap('budgets-390-switch.png')
     await page.setViewportSize({ width: 1280, height: 900 })
 
     // Signing out keeps the device preference, so /signin stays dark too.
@@ -202,6 +201,7 @@ test.describe('dark mode appearance', () => {
     expect(screenshots.sort()).toEqual([
       'account-detail.png',
       'accounts.png',
+      'budgets-390-switch.png',
       'budgets.png',
       'h-settings.png',
       'insights.png',
@@ -210,7 +210,6 @@ test.describe('dark mode appearance', () => {
       'settings-ai.png',
       'settings.png',
       'signin.png',
-      'transactions-390-menu.png',
       'transactions.png',
     ])
   })

@@ -33,7 +33,7 @@ function Allocation({ data }: { data: InsightsData }) {
     return (
       <p className="mt-3 text-sm text-body">
         {assetKindLabel(only.kind)} · <AmountDisplay amount={only.value} currency={data.net_worth_currency} />
-        {only.kind !== 'debt' && ` · ${share(Math.max(num(only.value), 0), Math.max(num(only.value), 0))}`}
+        {only.kind !== 'debt' && num(only.value) > 0 && ` · ${share(num(only.value), num(only.value))}`}
         {!only.complete && <PartialBadge />}
       </p>
     )

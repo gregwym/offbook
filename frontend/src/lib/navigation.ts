@@ -8,7 +8,7 @@ import {
   Target,
   Wallet,
 } from 'lucide-react'
-import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
+import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 
 export type NavKey =
   | 'insights'
@@ -39,16 +39,14 @@ export const PERSONAL_NAV: NavItem[] = [
   { key: 'settings',     to: '/settings',      label: 'Settings',     icon: Settings },
 ]
 
-// Household-scope routes — all under /h/* (frontend rule). Only rendered when
-// the user has an active membership AND has picked household scope.
-export const HOUSEHOLD_NAV: NavItem[] = [
-  { key: 'insights',    to: '/h/insights',    label: 'Insights',    icon: LayoutDashboard },
-  { key: 'investments', to: '/h/investments', label: 'Investments', icon: ChartNoAxesCombined },
-  { key: 'reports',     to: '/h/reports',     label: 'Reports',     icon: ChartColumnIncreasing },
-  { key: 'budgets',     to: '/h/budgets',     label: 'Budgets',     icon: ChartPie },
-  { key: 'goals',       to: '/h/goals',       label: 'Goals',       icon: Target },
-  { key: 'settings',    to: '/settings',      label: 'Settings',    icon: Settings },
-]
+// The household book uses the same tabs. Pages a household has live under
+// /h/*; Accounts, Transactions and Settings stay on their own addresses.
+export const HOUSEHOLD_NAV: NavItem[] = PERSONAL_NAV.map((item) => ({
+  ...item,
+  to: item.key === 'insights' || item.key === 'investments' || item.key === 'reports' || item.key === 'budgets' || item.key === 'goals'
+    ? `/h/${item.key === 'goals' ? 'goals' : item.key}`
+    : item.to,
+}))
 
 // Settings is the way to reach the reorder control, so it stays last. On a
 // phone the first four tabs sit in the bottom bar; the rest go under More.
@@ -63,17 +61,11 @@ export function navItemsFor(scope: Scope): NavItem[] {
   return scope === SCOPE_HOUSEHOLD ? HOUSEHOLD_NAV : PERSONAL_NAV
 }
 
-function defaultOrder(scope: Scope): NavKey[] {
-  return navItemsFor(scope).map((item) => item.key)
-}
+// There is one tab order for both books, in the personal order.
+const DEFAULT_ORDER: NavKey[] = PERSONAL_NAV.map((item) => item.key)
 
-const DEFAULT_ORDERS: Record<Scope, NavKey[]> = {
-  [SCOPE_PERSONAL]: defaultOrder(SCOPE_PERSONAL),
-  [SCOPE_HOUSEHOLD]: defaultOrder(SCOPE_HOUSEHOLD),
-}
-
-export function defaultNavOrder(scope: Scope): NavKey[] {
-  return DEFAULT_ORDERS[scope]
+export function defaultNavOrder(): NavKey[] {
+  return [...DEFAULT_ORDER]
 }
 
 export function navOrderStorageKey(userId: number | null | undefined, scope: Scope): string | null {
@@ -81,8 +73,8 @@ export function navOrderStorageKey(userId: number | null | undefined, scope: Sco
   return `${NAV_ORDER_STORAGE_PREFIX}.${userId}.${scope}`
 }
 
-export function normalizeNavOrder(stored: unknown, scope: Scope): NavKey[] {
-  const defaults = defaultOrder(scope)
+export function normalizeNavOrder(stored: unknown): NavKey[] {
+  const defaults = DEFAULT_ORDER
   const movable = defaults.filter((key) => key !== PINNED_NAV_KEY)
   const allowed = new Set<NavKey>(movable)
   const kept: NavKey[] = []
@@ -97,8 +89,8 @@ export function normalizeNavOrder(stored: unknown, scope: Scope): NavKey[] {
   return [...kept, ...movable.filter((key) => !kept.includes(key)), ...defaults.filter((key) => !movable.includes(key))]
 }
 
-export function isDefaultNavOrder(order: NavKey[], scope: Scope): boolean {
-  const defaults = defaultOrder(scope)
+export function isDefaultNavOrder(order: NavKey[]): boolean {
+  const defaults = DEFAULT_ORDER
   return order.length === defaults.length && order.every((key, i) => key === defaults[i])
 }
 
@@ -120,14 +112,14 @@ export function orderNavItems(scope: Scope, order: NavKey[]): NavItem[] {
 
 // movedNavOrder swaps one tab with its neighbour. Settings never moves, and no
 // tab can move past Settings.
-export function movedNavOrder(current: NavKey[], scope: Scope, key: NavKey, direction: -1 | 1): NavKey[] {
-  const normalized = normalizeNavOrder(current, scope)
+export function movedNavOrder(current: NavKey[], key: NavKey, direction: -1 | 1): NavKey[] {
+  const normalized = normalizeNavOrder(current)
   const movable = normalized.filter((k) => k !== PINNED_NAV_KEY)
   const from = movable.indexOf(key)
   const to = from + direction
   if (from < 0 || to < 0 || to >= movable.length) return normalized
   ;[movable[from], movable[to]] = [movable[to], movable[from]]
-  return normalizeNavOrder([...movable, ...normalized.filter((k) => k === PINNED_NAV_KEY)], scope)
+  return normalizeNavOrder([...movable, ...normalized.filter((k) => k === PINNED_NAV_KEY)])
 }
 
 // readLegacyNavOrder returns the order left on this device before tab order

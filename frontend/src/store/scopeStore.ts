@@ -5,11 +5,11 @@ import { useAuthStore } from './authStore'
 import { SCOPE_PERSONAL, type Scope, type ScopeView } from '../types/scope'
 
 type ScopeState = {
-  // active is the book the mounted page is allowed to use. AppShell keeps it
-  // in sync with the URL after checking the available books.
+  // active is the book the mounted page uses. A switch shows the chosen book
+  // at once; AppShell also keeps it in sync with the URL.
   active: Scope
-  // preferred is the server-persisted last_scope from GET/PATCH /me/scope.
-  // Direct links, refreshes and history navigation never write it.
+  // preferred is the book last chosen (or the server's last choice). Direct
+  // links, refreshes and history navigation never write it.
   preferred: Scope
   available: Scope[]
   householdId: number | null
@@ -19,6 +19,9 @@ type ScopeState = {
   loading: boolean
   error: string | null
   hydrate: () => Promise<void>
+  // Shows `scope` at once and saves the choice in the background. Later
+  // switches win over earlier answers; a failed save leaves the page on the
+  // chosen book and is tried again on the next switch.
   setScope: (scope: Scope) => Promise<ScopeView | null>
   syncActive: (scope: Scope) => void
 }
@@ -26,11 +29,10 @@ type ScopeState = {
 // Shared in-flight GET /me/scope so overlapping hydrate() calls (for example
 // a double click on Retry) reuse one request instead of stacking reads.
 let hydrateRequest: Promise<void> | null = null
+// Every explicit choice gets a number. Answers for an older choice are
+// discarded, so rapid clicks settle on the last one.
+let choiceVersion = 0
 
-// scopeStore is the canonical client-side reflection of /me/scope. The
-// AppShell route gate decides the mounted book from the URL plus `available`
-// and `householdId`; mutations go through PATCH /me/scope only on an explicit
-// switch. We never mutate the server preference locally without persisting.
 const nothing = {
   active: SCOPE_PERSONAL as Scope,
   preferred: SCOPE_PERSONAL as Scope,
@@ -47,23 +49,41 @@ export const useScopeStore = create<ScopeState>((set) => ({
 
   hydrate: () => {
     if (hydrateRequest) return hydrateRequest
+    const version = choiceVersion
     set({ loading: true, error: null })
     hydrateRequest = (async () => {
       try {
         const view = await getScope()
-        set((s) => ({
-          // Settings has no book of its own, so opening it first shows the
-          // last chosen one. Every other page takes the book from its URL.
-          active: s.hydrated ? s.active : view.active,
-          preferred: view.active,
-          available: view.available,
-          householdId: view.household_id ?? null,
-          hydrated: true,
-          earlier: false,
-        }))
+        set((s) => {
+          // A choice made while the read was in flight stays; the read still
+          // tells us which books exist.
+          if (version !== choiceVersion) {
+            return {
+              available: view.available,
+              householdId: view.household_id ?? null,
+              hydrated: true,
+              earlier: false,
+              loading: false,
+            }
+          }
+          // A refresh keeps the book this device was showing (for example
+          // through Accounts on the way back from a personal link), even when
+          // the server's saved preference is the other one.
+          const active = s.hydrated ? s.active : view.active
+          return {
+            active,
+            preferred: view.active,
+            available: view.available,
+            householdId: view.household_id ?? null,
+            hydrated: true,
+            earlier: false,
+            loading: false,
+          }
+        })
       } catch (err) {
         set({
           error: err instanceof Error ? err.message : 'failed to load scope',
+          loading: false,
         })
       } finally {
         set({ loading: false })
@@ -74,34 +94,41 @@ export const useScopeStore = create<ScopeState>((set) => ({
   },
 
   setScope: async (scope) => {
-    set({ loading: true, error: null })
+    const version = ++choiceVersion
+    // Show the chosen book at once; the save is only remembered for later.
+    set({ active: scope, preferred: scope, error: null, loading: false })
     try {
       const view = await apiSetScope(scope)
-      set({
+      if (version !== choiceVersion) return view
+      set((s) => ({
         preferred: view.active,
+        active: s.preferred === view.active ? s.active : view.active,
         available: view.available,
         householdId: view.household_id ?? null,
         loading: false,
-      })
+        error: null,
+      }))
       return view
-    } catch (err) {
-      set({
-        error: err instanceof Error ? err.message : 'failed to set scope',
-        loading: false,
-      })
+    } catch {
+      // Staying on the chosen book matters more than the saved preference.
+      // The next switch tries to save again.
+      if (version === choiceVersion) set({ loading: false, error: null })
       return null
     }
   },
 
-  // Page code reads scopeStore.active; AppShell flips it only after the URL's
-  // requested book has been verified as available. This never calls the API.
+  // Page code reads scopeStore.active; AppShell flips it when the URL's book
+  // changes (history, direct links). This never calls the API.
   syncActive: (scope) => set({ active: scope }),
 }))
 
 // The next user in this tab may belong to another household, or none.
 useAuthStore.subscribe((now, before) => {
-  if (before.user && now.user?.id !== before.user.id) useScopeStore.setState(nothing)
+  if (before.user && now.user?.id !== before.user.id) {
+    choiceVersion++
+    useScopeStore.setState(nothing)
+  }
 })
 
-keepStore('scope', useScopeStore, ({ hydrated, preferred, available, householdId }) =>
-  (hydrated ? { hydrated, preferred, active: preferred, available, householdId, earlier: true } : null))
+keepStore('scope', useScopeStore, ({ hydrated, preferred, active, available, householdId }) =>
+  (hydrated ? { hydrated, preferred, active, available, householdId, earlier: true } : null))

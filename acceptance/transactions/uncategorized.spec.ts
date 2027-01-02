@@ -11,6 +11,7 @@ import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 test('Organize counts what has no category and follows every change', async ({ page }, testInfo) => {
   await seed(page, `uncategorized-${testInfo.project.name}`, ['Open Coffee', 'Open Grocer', 'Open Fuel'])
   await page.goto('/transactions')
+  await showAllTime(page)
   const organize = (count: string) => page.getByRole('button', { name: 'Organize transactions' + count, exact: true })
   await expect(organize(' · 3')).toBeVisible()
   await expectNoOverflow(page)
@@ -39,6 +40,7 @@ test('Organize counts what has no category and follows every change', async ({ p
 test('filing the only row on page 2 shows the remaining 50', async ({ page }, testInfo) => {
   await seed(page, `last-page-${testInfo.project.name}`, Array.from({ length: 51 }, (_, i) => `Paged Row ${String.fromCharCode(65 + Math.floor(i / 26), 65 + i % 26)}`))
   await page.goto('/transactions')
+  await showAllTime(page)
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   const filters = page.getByRole('dialog', { name: 'Filters' })
   await chooseCategory(filters, 'Category', 'Uncategorized')
@@ -63,6 +65,11 @@ test('filing the only row on page 2 shows the remaining 50', async ({ page }, te
   await page.getByRole('status').getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByText('51 transactions', { exact: true })).toBeVisible()
 })
+
+async function showAllTime(page: Page) {
+  await page.getByRole('button', { name: /^Transaction period: / }).click()
+  await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
+}
 
 async function seed(page: Page, suite: string, names: string[]) {
   process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'

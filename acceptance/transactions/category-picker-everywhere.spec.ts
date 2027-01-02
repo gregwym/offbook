@@ -1,6 +1,12 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
+
+
+async function showAllTime(page: Page) {
+  await page.getByRole('button', { name: /^Transaction period: / }).click()
+  await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
+}
 import { categoryTrigger } from '../fixtures/categoryPicker.mjs'
 import { expectNoClipping, expectReachable } from '../fixtures/layout.mjs'
 import { txAction, txRow } from '../fixtures/transactionRow.mjs'
@@ -147,6 +153,7 @@ test.describe('nested category picker everywhere (#959)', () => {
 
     // 1. Transaction row picker (shows the long category's own name; its path is the tooltip).
     await page.goto('/transactions')
+    await showAllTime(page)
     const row = txRow(page, txLabel)
     await expect(row).toBeVisible()
     const rowTrigger = categoryTrigger(row, `Category for ${txLabel}`)
@@ -202,6 +209,7 @@ test.describe('nested category picker everywhere (#959)', () => {
     for (const [width, height] of [[320, 568], [393, 852], [844, 390]]) {
       await page.setViewportSize({ width, height })
       await page.goto('/transactions')
+    await showAllTime(page)
       const open = async (scope: Page | Locator, trigger: string, list: Locator) => {
         await scope.getByRole('button', { name: trigger, exact: true }).locator('visible=true').click()
         await expectReachable(list)
@@ -212,7 +220,6 @@ test.describe('nested category picker everywhere (#959)', () => {
       const row = txRow(page, txLabel)
       await expect(row).toBeVisible()
       await open(row, `Category for ${txLabel}`, page.getByRole('listbox'))
-      await open(page, 'Switch book · Personal', page.getByRole('menu'))
       await open(page, 'Account menu', page.getByRole('menu'))
       if (width < 768) await open(page, 'More', page.getByRole('menu'))
       await page.getByRole('button', { name: 'Select', exact: true }).click()
@@ -237,6 +244,7 @@ test.describe('nested category picker everywhere (#959)', () => {
     for (const [width, height] of [[320, 568], [393, 852], [844, 390]]) {
       await page.setViewportSize({ width, height })
       await page.goto('/transactions')
+    await showAllTime(page)
       await expect(txRow(page, txLabel)).toBeVisible()
       await page.getByRole('button', { name: 'Select', exact: true }).click()
       await page.getByRole('checkbox', { name: /^Select all \d+ selectable transactions on this page$/ }).check()

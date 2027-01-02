@@ -8,6 +8,7 @@ import { BackLink } from '../components/BackLink'
 import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { ScopeSwitch } from '../components/ScopeSwitch'
 import { StaleNote } from '../components/StaleNote'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { FiltersDialog } from '../components/reports/FiltersDialog'
@@ -66,13 +67,27 @@ export function ReportsPage() {
   useEffect(() => {
     if (ready && !householdMissing) void fetchCategories()
   }, [ready, householdMissing, fetchCategories])
-  if (householdMissing) return <NoHousehold />
-  if (!ready) return <div className="card empty" role="status">Loading…</div>
-  // Keyed by user and book: switching either remounts the view with that
-  // book's own saved reports and state, never the previous user's.
+  if (householdMissing) {
+    return (
+      <div>
+        <PageHeader title="Reports" scope={<ScopeSwitch />} />
+        <NoHousehold />
+      </div>
+    )
+  }
+  if (!ready) {
+    return (
+      <div>
+        <PageHeader title="Reports" scope={<ScopeSwitch />} />
+        <div className="card empty" role="status">Loading…</div>
+      </div>
+    )
+  }
+  // Keyed by user only: switching book keeps the page mounted, with its
+  // shared time and per-page view, while the data follows the new book.
   return (
     <ReportsView
-      key={`${scope}:${userId ?? 'anonymous'}`}
+      key={userId ?? 'anonymous'}
       scope={scope}
       userId={userId}
       catalog={catalog}
@@ -87,13 +102,15 @@ function ReportsView({ scope, userId, catalog, categoryViewKey }: {
   catalog: CategoryCatalog
   categoryViewKey: string
 }) {
-  const [params, update] = useKeptView(scope, 'reports')
+  const [params, update] = useKeptView('reports')
   const origin = useOrigin()
   const optionsResult = useReportOptions(scope)
   const options = optionsResult.data ?? null
   const optionsCurrent = optionsResult.current
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
+  const [seenScope, setSeenScope] = useState(scope)
+  const switched = seenScope !== scope
   // Bumped after a transaction is edited in a drill-down so the open detail
   // list reloads with the ledger's new figures, as the summary does.
   const [version, setVersion] = useState(0)
@@ -106,13 +123,32 @@ function ReportsView({ scope, userId, catalog, categoryViewKey }: {
   // names, chips or counts. Once options arrive only permitted filters remain.
   // Options from before an edit may lack a value it just introduced.
   const pendingOptions = options == null && filterCount(asked.filters) > 0
-  const view = useMemo(
+  const baseView = useMemo(
     () => (options && optionsCurrent ? { ...asked, filters: sanitizeFilters(asked.filters, options) } : asked),
     [asked, options, optionsCurrent],
   )
+  // The other book has no account of this one: drop its account filter before
+  // building a query for the new book. The effect below saves that removal;
+  // switching back does not bring the account filter back.
+  const view = switched ? { ...baseView, filters: { ...baseView.filters, accounts: [] } } : baseView
+  // Wait for the address to drop the old account filter before accepting the
+  // new book, and close any dialog open in the old book right away.
+  if (switched && asked.filters.accounts.length === 0) {
+    setSeenScope(scope)
+    setFiltersOpen(false)
+    setSavedOpen(false)
+  }
+  useEffect(() => {
+    if (!switched) return
+    update((now) => {
+      const current = readReportView(now)
+      return writeReportFilters(now, { ...current.filters, accounts: [] })
+    })
+  }, [switched, update])
   const displayFilters = pendingOptions ? EMPTY_REPORT_FILTERS : view.filters
   const start = options?.history_from ?? null
-  const period = choice.key === 'all' && !options ? null : periodOf(choice, todayISO(), start)
+  const chosen = periodOf(choice, todayISO(), start)
+  const period = choice.key === 'all' && !options ? null : chosen
   const query = period && !pendingOptions ? buildReportQuery(period, view) : null
   const summary = useReportSummary(scope, query)
   const report = summary.data
@@ -132,23 +168,26 @@ function ReportsView({ scope, userId, catalog, categoryViewKey }: {
   const chips = filterChips(displayFilters, options)
   const count = filterCount(displayFilters)
   const notice = period && report ? intervalNotice(requestedInterval(period, view), report.every) : null
-  const days = period?.label.replace(/(?<!–) /g, '\u00a0')
+  const days = chosen.label.replace(/(?<!–) /g, '\u00a0')
   const optionsFailed = optionsResult.error != null && !options
 
   return (
     <div>
       {origin && <BackLink to={origin.path} label={origin.label} />}
-      <PageHeader title="Reports" pinned sub={period ? <span>{days}{outdated(summary) && ' · Updating…'}</span> : undefined}>
-        {period && (
-          <PeriodPicker
-            name="Report period"
-            choice={choice}
-            period={period}
-            start={start}
-            onChange={pickPeriod}
-            note="Both days are included. The report keeps your chosen interval when it fits the full range."
-          />
-        )}
+      <PageHeader
+        title="Reports"
+        pinned
+        sub={period ? <span>{days}{outdated(summary) && ' · Updating…'}</span> : undefined}
+        time={<PeriodPicker
+          name="Report period"
+          choice={choice}
+          period={chosen}
+          start={start}
+          onChange={pickPeriod}
+          note="Both days are included. The report keeps your chosen interval when it fits the full range."
+        />}
+        scope={<ScopeSwitch />}
+      >
         {userId != null && (
           <button
             type="button"
@@ -281,7 +320,7 @@ function ReportsView({ scope, userId, catalog, categoryViewKey }: {
         />
       )}
 
-      {filtersOpen && options && (
+      {!switched && filtersOpen && options && (
         <FiltersDialog
           scope={scope}
           options={options}
@@ -295,7 +334,7 @@ function ReportsView({ scope, userId, catalog, categoryViewKey }: {
         />
       )}
 
-      {savedOpen && userId != null && (
+      {!switched && savedOpen && userId != null && (
         <SavedReportsDialog
           userId={userId}
           scope={scope}

@@ -10,6 +10,12 @@ import { contrastViolations, expectNoClipping, expectNoOverflow } from '../fixtu
 // without a backend or production accounts.
 
 const now = '2026-07-01T00:00:00Z'
+
+async function showAllTime(page: Page) {
+  await page.getByRole('button', { name: /^Transaction period: / }).click()
+  await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
+}
+
 const LONG_ACCOUNT = 'Joint Household Emergency Savings Account With A Very Long Name That Keeps Going'
 const BROKERAGE = 'Long Named Taxable Brokerage Account For The Whole Household'
 const LONG_CATEGORY = 'Household Subscriptions And Streaming Services With A Deliberately Long Name'
@@ -386,6 +392,7 @@ test.describe('transaction account and category labels (#1155)', () => {
     ] as const) {
       await page.setViewportSize(size)
       await page.goto('/transactions')
+    await showAllTime(page)
       await checkLabels(page, name, 'light')
       await testInfo.attach(`${name}-light`, {
         path: path.join(process.env.LABELS_SCREENSHOT_DIR ?? path.resolve('reports', 'transaction-labels'), `${name}-light.png`),
@@ -405,6 +412,7 @@ test.describe('transaction account and category labels (#1155)', () => {
     ] as const) {
       await page.setViewportSize(size)
       await page.goto('/transactions')
+    await showAllTime(page)
       await checkLabels(page, name, 'dark')
     }
   })
@@ -420,6 +428,7 @@ test.describe('transaction account and category labels (#1155)', () => {
       writes.length = 0
       await page.setViewportSize(size)
       await page.goto('/transactions')
+    await showAllTime(page)
       await expect(rowByLabel(page, 'QA Cafe Blue')).toBeVisible()
       const table = page.locator('[role="table"][aria-label="Transactions"]')
       const blueRow = rowByLabel(page, 'QA Cafe Blue')
@@ -512,6 +521,7 @@ test.describe('transaction account and category labels (#1155)', () => {
     await page.addInitScript(() => localStorage.setItem('offbook.theme', 'light'))
     await page.setViewportSize({ width: 393, height: 852 })
     await page.goto('/transactions')
+    await showAllTime(page)
     await expect(rowByLabel(page, 'QA Uncategorized')).toBeVisible()
 
     // Pick a category: text and strip color update together and the list closes.

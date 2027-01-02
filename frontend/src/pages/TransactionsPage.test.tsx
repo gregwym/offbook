@@ -8,6 +8,10 @@ import { server } from '../test/server'
 import { expectHealthySmoke, leftAt, renderPage, resetStores } from '../test/testUtils'
 import { useAuthStore } from '../store/authStore'
 import { useTransactionsStore } from '../store/transactionsStore'
+import { keepSharedTime, sharedChoice } from '../lib/keptViews'
+import { periodOf } from '../lib/period'
+import { dayBefore } from '../lib/spendingLink'
+import { todayISO } from '../lib/today'
 import { TransactionsPage } from './TransactionsPage'
 
 const API = '/api/v1'
@@ -251,6 +255,11 @@ describe('TransactionsPage transfer chip (#463)', () => {
   it('distinguishes an empty ledger from filters hiding everything', async () => {
     server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [], total: 0 })))
     renderPage(<TransactionsPage />)
+    // The shared time starts on This month, so say which time is empty and
+    // offer all time in one step.
+    expect(await screen.findByText(/No transactions in /)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show all time' }))
+    expect(sharedChoice(1)).toEqual({ key: 'all' })
     expect(await screen.findByText('No transactions yet.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /add or import more|add your first account/i })).toHaveAttribute(
       'href',
@@ -757,11 +766,13 @@ describe('TransactionsPage spending drill-down', () => {
 
     fireEvent.click(within(banner).getByRole('button', { name: /show all transactions/i }))
     await waitFor(() => expect(screen.queryByRole('region', { name: /spending drill-down/i })).not.toBeInTheDocument())
+    const month = periodOf({ key: 'month' }, todayISO())
     await waitFor(() => {
       const q = seen[seen.length - 1]
       expect(q.get('spending')).toBeNull()
       expect(q.get('category_id')).toBeNull()
-      expect(q.get('from')).toBeNull()
+      expect(q.get('from')).toBe(month.from)
+      expect(q.get('to')).toBe(dayBefore(month.to))
     })
   })
 
@@ -838,8 +849,9 @@ describe('TransactionsPage spending drill-down', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'Show transactions tagged weekly' }))[0])
     await waitFor(() => expect(asked).toBe('true 1 7 2026-10-01 2026-10-31 tea weekly'))
 
+    const month = periodOf({ key: 'month' }, todayISO())
     fireEvent.click(screen.getByRole('link', { name: 'Plain list' }))
-    await waitFor(() => expect(asked).toBe('     rent '))
+    await waitFor(() => expect(asked).toBe(['', '', '', month.from, dayBefore(month.to), 'rent', ''].join(' ')))
     fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
     await waitFor(() => expect(asked).toBe('true 1 7 2026-10-01 2026-10-31 tea weekly'))
     expect(screen.getByRole('searchbox')).toHaveValue('tea')
@@ -1050,7 +1062,7 @@ describe('TransactionsPage pagination (#702)', () => {
 
     server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [], total: 0 })))
     fireEvent.change(screen.getByPlaceholderText(/description or merchant/i), { target: { value: 'zzz' } })
-    expect(await screen.findByText('No transactions match these filters.')).toBeInTheDocument()
+    expect(await screen.findByText(/No transactions in /)).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument()
   })
 
@@ -1073,7 +1085,8 @@ describe('TransactionsPage pagination (#702)', () => {
       if (!q.has('unsettled')) queries.push(q)
       return HttpResponse.json({ data: [{ ...bankRow, description: `Fixture ${q.get('offset')}` }], total: 551 })
     }))
-    leftAt('transactions', 'period=custom&from=2026-01-01&to=2026-02-01&search=Fixture')
+    keepSharedTime(1, { key: 'custom', from: '2026-01-01', to: '2026-02-01' })
+    leftAt('transactions', 'search=Fixture')
     renderPage(<TransactionsPage />)
     const pager = within(await screen.findByRole('navigation', { name: 'Pagination' }))
     const click = (name: string) => fireEvent.click(pager.getByRole('button', { name }))

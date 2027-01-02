@@ -1,8 +1,10 @@
 import { beforeEach, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { useLocation } from 'react-router-dom'
 import { server } from '../test/server'
 import { renderPage, resetStores } from '../test/testUtils'
+import { useScopeStore } from '../store/scopeStore'
 import { InvestmentsPage } from './InvestmentsPage'
 import type { Portfolio, PortfolioActivity } from '../types/portfolio'
 
@@ -268,4 +270,53 @@ it('drops the choice of an account that is no longer listed', async () => {
   await waitFor(() => expect(asked).toHaveLength(2))
   expect(asked[0]).toContain('account_id=2')
   expect(asked[1]).not.toContain('account_id')
+})
+
+function Location() {
+  const { pathname, search } = useLocation()
+  return <output data-testid="location">{pathname + search}</output>
+}
+
+it('clears an account filter belonging to the other book and closes an open panel on switch', async () => {
+  const queries: URLSearchParams[] = []
+  const sharedAccount = { ...account, account_id: 2, name: 'Shared broker', owner_user_id: 2 }
+  server.use(
+    http.patch('*/me/scope', async ({ request }) => {
+      const body = (await request.json()) as { scope: string }
+      return HttpResponse.json({ data: { active: body.scope, available: ['personal', 'household'], household_id: 10 } })
+    }),
+    http.get('*/dashboard/portfolio', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      queries.push(query)
+      const household = query.get('scope') === 'household'
+      return HttpResponse.json({ data: { ...sample, accounts: household ? [{ ...sharedAccount, selected: true }] : [account] } })
+    }),
+  )
+  useScopeStore.setState({
+    active: 'personal', preferred: 'personal', available: ['personal', 'household'], householdId: 10,
+    hydrated: true, loading: false, error: null,
+  })
+  renderPage(<><InvestmentsPage /><Location /></>, '/investments?account=1&by=account&metric=return')
+  await waitFor(() => expect(queries.some((query) => query.get('account_id') === '1')).toBe(true))
+  fireEvent.click(await screen.findByRole('button', { name: 'Performance details' }))
+  expect(await screen.findByRole('dialog')).toBeInTheDocument()
+
+  const group = document.querySelector('[role="group"][aria-label="Book"]')!
+  fireEvent.click(within(group as HTMLElement).getByText('Household'))
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/^\/h\/investments/))
+  await waitFor(() => expect(queries.some((query) => query.get('scope') === 'household')).toBe(true))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(queries.filter((query) => query.get('scope') === 'household').every((query) => !query.has('account_id'))).toBe(true)
+  const householdAddress = screen.getByTestId('location').textContent!
+  expect(householdAddress).not.toContain('account=1')
+  expect(householdAddress).not.toContain('panel=')
+  expect(householdAddress).toContain('by=account')
+  expect(householdAddress).toContain('metric=return')
+
+  const before = queries.length
+  fireEvent.click(within(screen.getByRole('group', { name: 'Book' })).getByRole('button', { name: 'Personal' }))
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/^\/investments/))
+  await waitFor(() => expect(queries.slice(before).some((query) => query.get('scope') !== 'household')).toBe(true))
+  expect(queries.slice(before).filter((query) => query.get('scope') !== 'household').every((query) => !query.has('account_id'))).toBe(true)
+  expect(screen.getByTestId('location').textContent).not.toContain('account=1')
 })

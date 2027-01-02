@@ -18,7 +18,6 @@ import { PriceSettingsSection } from '../components/settings/PriceSettingsSectio
 import { SignupSection } from '../components/settings/SignupSection'
 import { TabOrderSection } from '../components/settings/TabOrderSection'
 import { useAuthStore } from '../store/authStore'
-import { useScopeStore } from '../store/scopeStore'
 
 type Section = { key: string; label: string; icon: LucideIcon; Body: ComponentType }
 type Group = { label: string; reach: string; sections: Section[] }
@@ -64,9 +63,8 @@ const SERVER: Group = {
 // screen shows both, starting with the first one.
 export function SettingsPage() {
   const { section } = useParams()
-  const inHousehold = useScopeStore((s) => s.householdId != null)
   const isAdmin = useAuthStore((s) => s.user?.is_admin === true)
-  const groups = inHousehold ? [DEVICE, MINE, HOUSEHOLD, SERVER] : [DEVICE, MINE, SERVER]
+  const groups = [DEVICE, MINE, HOUSEHOLD, SERVER]
   const group = groups.find((g) => g.sections.some((s) => s.key === section))
   const current = group?.sections.find((s) => s.key === section)
   if (section && !current) return <Navigate to="/settings" replace />

@@ -9,7 +9,6 @@ import type { TagCount } from '../../types/transaction'
 import { CategoryPicker } from '../CategoryPicker'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
-import { PeriodPicker } from '../insights/PeriodPicker'
 import { ModalShell } from '../ModalShell'
 
 // TransactionFilterBar narrows the list: the search and one chip for each
@@ -45,7 +44,6 @@ export function TransactionFilterBar({ filters, scoped, total, accounts, categor
           />
         </div>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-          <PeriodPicker name="Transaction period" choice={filters.choice} period={filters.period} onChange={filters.setPeriod} />
           <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Filters${chips.length > 0 ? ` · ${chips.length}` : ''}`} className={`btn min-h-10.75 ${chips.length > 0 ? 'btn-tint' : ''}`}>
             <SlidersHorizontal size={16} /><span className="max-sm:hidden">Filters</span>{chips.length > 0 && <span className="badge badge-accent">{chips.length}</span>}
           </button>

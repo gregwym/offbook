@@ -1,5 +1,11 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 
+
+async function showAllTime(page: Page) {
+  await page.getByRole('button', { name: /^Transaction period: / }).click()
+  await page.getByRole('dialog', { name: 'Transaction period' }).getByRole('button', { name: 'All time', exact: true }).click()
+}
+
 // Organize, from suggestions to undo (ADR 0043, ADR 0054). The API is a small stateful
 // stand-in with synthetic data, so no model is asked and no ledger is needed.
 
@@ -107,6 +113,7 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   const open = async () => page.getByRole('button', { name: /^Organize transactions/ }).click()
 
   await page.goto('/transactions')
+  await showAllTime(page)
   await open()
   await expect(dialog.getByRole('heading', { name: 'Confirm new categories' })).toBeVisible()
   await expectFits(page)
@@ -178,6 +185,7 @@ test('every text is whole at each width, and the original records keep the choic
     for (const width of testInfo.project.name.startsWith('mobile') ? [320, 390] : [1280]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/transactions')
+  await showAllTime(page)
       await page.getByRole('button', { name: /^Organize transactions/ }).click()
       await dialog.getByRole('button', { name: 'Continue' }).click()
       await whole(long)
@@ -214,6 +222,7 @@ test('each suggestion says what it does and is applied, undone or dismissed as a
   const dialog = page.getByRole('dialog', { name: 'Organize transactions' })
   const line = (name: RegExp) => dialog.getByRole('article', { name })
   await page.goto('/transactions')
+  await showAllTime(page)
   await page.getByRole('button', { name: 'Organize transactions · 4' }).click()
   await expect(dialog.getByRole('article')).toHaveCount(4)
   await expect(line(/^Merge/)).toContainText('Same meaning · 2 transactions · Moves −$260.00 in reports')

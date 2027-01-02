@@ -1,8 +1,9 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 
-// Settings is one page, grouped by who a change reaches. Which book is open
-// changes the menu around it and nothing on it. The API is intercepted with
-// synthetic data, so nothing outside the browser is written.
+// Settings is one page, grouped by who a change reaches. It has no book
+// switch of its own, and which book is open changes the menu around it and
+// nothing on it. The API is intercepted with synthetic data, so nothing
+// outside the browser is written.
 
 const at = '2026-12-01T00:00:00Z'
 const json = (route: Route, data: unknown) =>
@@ -43,7 +44,7 @@ async function mockAPI(page: Page, { admin = true } = {}) {
 const noOverflow = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 
-test('the book switch changes the menu and leaves Settings as it is', async ({ page }, info) => {
+test('Settings has no book switch and the chosen book leaves it as it is', async ({ page }, info) => {
   const phone = info.project.name.startsWith('mobile')
   const snap = (name: string) => page.screenshot({ path: `reports/settings-levels/${phone ? 'phone' : 'desktop'}-${name}.png`, fullPage: true })
   await mockAPI(page)
@@ -51,13 +52,16 @@ test('the book switch changes the menu and leaves Settings as it is', async ({ p
   const sections = page.getByRole('navigation', { name: 'Settings sections' })
   const groups = sections.getByRole('region')
   await expect(groups).toHaveCount(4)
+  await expect(page.getByRole('group', { name: 'Book' })).toHaveCount(0)
   const before = await sections.innerText()
   await snap('list-personal')
 
-  await page.getByRole('button', { name: 'Switch book · Personal' }).click()
-  await page.getByRole('menuitemradio', { name: 'Household' }).or(page.getByRole('menuitem', { name: 'Household' })).first().click()
-  await expect(page.getByRole('button', { name: 'Switch book · Household' })).toBeVisible()
+  await page.goto('/savings-goals')
+  await page.getByRole('group', { name: 'Book' }).getByRole('button', { name: 'Household', exact: true }).click()
+  await expect(page).toHaveURL(/\/h\/goals$/)
+  await page.goto('/settings')
   await expect(page).toHaveURL(/\/settings$/)
+  await expect(page.getByRole('group', { name: 'Book' })).toHaveCount(0)
   expect(await sections.innerText()).toBe(before)
   await snap('list-household')
 

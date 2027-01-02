@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
 import { leftAt, pickDays, renderPage, resetStores } from '../test/testUtils'
+import { keepSharedTime } from '../lib/keptViews'
 import { visitedLists } from '../store/transactionsStore'
 import type { Transaction } from '../types/transaction'
 import { AccountActivityPage } from './AccountActivityPage'
@@ -191,6 +192,7 @@ function setGroceries(bar: HTMLElement) {
 describe('TransactionsPage search match reasons', () => {
   beforeEach(() => {
     resetStores()
+    keepSharedTime(1, { key: 'all' })
   })
 
   it('shows the hit on hidden originals, long titles and both trade legs once', async () => {
@@ -350,6 +352,7 @@ describe('TransactionsPage search match reasons', () => {
 describe('TransactionsPage search selection scope', () => {
   beforeEach(() => {
     resetStores()
+    keepSharedTime(1, { key: 'all' })
   })
 
   it('counts only selectable flows on a mixed page, shows mixed state, and submits only checked rows', async () => {
@@ -479,6 +482,7 @@ describe('TransactionsPage search selection scope', () => {
 describe('TransactionsPage search in reused account and holdings lists', () => {
   beforeEach(() => {
     resetStores()
+    keepSharedTime(1, { key: 'all' })
   })
 
   it('keeps the match reason in account and asset lists and removes bulk entry on a trade-only result', async () => {

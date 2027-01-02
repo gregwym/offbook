@@ -1,14 +1,28 @@
 import { useState } from 'react'
-import { CalendarDays, Check, ChevronDown, ChevronRight } from 'lucide-react'
-import { INTERVALS, type Period, type PeriodChoice, periodOf, PERIODS } from '../../lib/period'
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { currentMonth, shiftMonth } from '../../lib/month'
+import { INTERVALS, type Period, type PeriodChoice, choiceMonth, periodOf, PERIODS, stepMonthChoice } from '../../lib/period'
 import { dayBefore } from '../../lib/spendingLink'
 import { todayISO } from '../../lib/today'
+import { useScopeStore } from '../../store/scopeStore'
+import type { Scope } from '../../types/scope'
 import { Field } from '../Field'
 import { ModalShell } from '../ModalShell'
 
 // PeriodPicker sets the days for the whole page. Its list says which days and
-// steps each choice stands for. `start` is the first day with data.
-export function PeriodPicker({ name = 'Analysis period', note, choice, period, start, onChange }: {
+// steps each choice stands for. `start` is the first day with data. A choice
+// of exactly one calendar month steps with arrows on either side of the button.
+export function PeriodPicker({
+  name = 'Analysis period',
+  note,
+  choice,
+  period,
+  start,
+  onChange,
+  label,
+  onStep,
+  stepNext = true,
+}: {
   name?: string
   // Says how the page uses the days that are picked by hand.
   note?: string
@@ -16,24 +30,59 @@ export function PeriodPicker({ name = 'Analysis period', note, choice, period, s
   period: Period
   start?: string | null
   onChange: (choice: PeriodChoice) => void
+  // Shown on the button instead of the choice's own name, for Budgets.
+  label?: string
+  // Always show the month arrows with this step. Without it, only a
+  // single-month choice has arrows, and they pick the next month choice.
+  onStep?: (delta: -1 | 1) => void
+  stepNext?: boolean
 }) {
-  const [open, setOpen] = useState<'list' | 'custom' | null>(null)
-  const current = PERIODS.find((p) => p.key === choice.key)!.label
+  const [open, setOpen] = useState<{ book: Scope; kind: 'list' | 'custom' } | null>(null)
+  const book = useScopeStore((s) => s.active)
+  // An open list or unsaved custom days belong to the book they were opened
+  // in; switching books leaves them behind without an effect.
+  const shown = open?.book === book ? open.kind : null
+  const setKind = (kind: 'list' | 'custom' | null) => setOpen(kind == null ? null : { book, kind })
+  const current = label ?? PERIODS.find((p) => p.key === choice.key)!.label
+  const day = todayISO()
+  const month = choiceMonth(choice, day)
+  const arrows = onStep != null || month != null
+  const step = (delta: -1 | 1) => {
+    if (onStep) {
+      onStep(delta)
+      return
+    }
+    const next = stepMonthChoice(choice, day, delta)
+    if (next) onChange(next)
+  }
+  const nextDisabled = onStep != null ? !stepNext : month != null && shiftMonth(month, 1) > currentMonth()
   const apply = (next: PeriodChoice) => {
-    setOpen(null)
+    setKind(null)
     onChange(next)
   }
   return (
     <>
-      <button type="button" onClick={() => setOpen('list')} aria-haspopup="dialog" aria-label={`${name}: ${current}`} className="btn">
-        <CalendarDays size={16} className="max-sm:hidden" aria-hidden="true" /> {current} <ChevronDown size={14} className="text-sub" aria-hidden="true" />
-      </button>
-      {open === 'list' && (
-        <ModalShell title={name} onClose={() => setOpen(null)} dismissable>
+      <span className="flex min-w-0 items-center gap-1">
+        {arrows && (
+          <button type="button" onClick={() => step(-1)} aria-label="Previous month" className="icon-btn shrink-0 size-8">
+            <ChevronLeft size={16} aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" onClick={() => setKind('list')} aria-haspopup="dialog" aria-label={`${name}: ${current}`} className="btn min-w-0 max-w-full">
+          <CalendarDays size={16} className="max-sm:hidden" aria-hidden="true" /> <span className="truncate">{current}</span> <ChevronDown size={14} className="text-sub" aria-hidden="true" />
+        </button>
+        {arrows && (
+          <button type="button" onClick={() => step(1)} disabled={nextDisabled} aria-label="Next month" className="icon-btn shrink-0 size-8">
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        )}
+      </span>
+      {shown === 'list' && (
+        <ModalShell title={name} onClose={() => setKind(null)} dismissable>
           <ul className="sheet-body divide-y divide-line">
             {PERIODS.map(({ key, label }) => {
               const custom = key === 'custom'
-              const days = custom ? (choice.key === 'custom' ? period : null) : periodOf({ key }, todayISO(), start)
+              const days = custom ? (choice.key === 'custom' ? period : null) : periodOf({ key }, day, start)
               const chosen = key === choice.key
               return (
                 <li key={key}>
@@ -42,7 +91,7 @@ export function PeriodPicker({ name = 'Analysis period', note, choice, period, s
                     aria-label={label}
                     aria-describedby={`period-${key}`}
                     aria-current={chosen || undefined}
-                    onClick={() => (custom ? setOpen('custom') : apply({ key }))}
+                    onClick={() => (custom ? setKind('custom') : apply({ key }))}
                     className="flex min-h-14 w-full items-center gap-3 py-3 text-left"
                   >
                     <span className="min-w-0 flex-1">
@@ -58,7 +107,7 @@ export function PeriodPicker({ name = 'Analysis period', note, choice, period, s
           </ul>
         </ModalShell>
       )}
-      {open === 'custom' && <CustomDays note={note} period={period} onClose={() => setOpen(null)} onApply={(from, to) => apply({ key: 'custom', from, to })} />}
+      {shown === 'custom' && <CustomDays note={note} period={period} onClose={() => setKind(null)} onApply={(from, to) => apply({ key: 'custom', from, to })} />}
     </>
   )
 }

@@ -4,11 +4,14 @@ import { useLocation, useSearchParams } from 'react-router-dom'
 import { BackLink } from '../components/BackLink'
 import { CardHeader } from '../components/CardHeader'
 import { LoadFailed } from '../components/LoadFailed'
-import { MonthStepper } from '../components/MonthStepper'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { ScopeSwitch } from '../components/ScopeSwitch'
+import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { StaleNote } from '../components/StaleNote'
-import { monthLabel } from '../lib/month'
+import { currentMonth, monthLabel, shiftMonth } from '../lib/month'
+import { choiceMonth, periodOf } from '../lib/period'
+import { todayISO } from '../lib/today'
 import { type BudgetRow, useScopedBudgets } from '../hooks/useScopedBudgets'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
@@ -23,7 +26,9 @@ export function BudgetsPage() {
   const {
     scope,
     month,
+    choice,
     setMonth,
+    setChoice,
     rows,
     loaded,
     spendFailed,
@@ -58,15 +63,31 @@ export function BudgetsPage() {
     void fetchCategories()
   }, [fetchCategories])
 
+  // Switching book closes any open drawer or form; the one-visit month link
+  // and the open drawer's address parameter are dropped with the switch
+  // (ScopeSwitch, AppShell). The shared time and the month it shows stay.
+  const [seenScope, setSeenScope] = useState(scope)
+  if (seenScope !== scope) {
+    setSeenScope(scope)
+    setAdding(false)
+    setEditing(null)
+  }
+
   const categoriesById = useMemo(() => {
     const m = new Map<number, Category>()
     for (const c of categories) m.set(c.id, c)
     return m
   }, [categories])
 
-  if (householdMissing) return <NoHousehold />
-
   const isHousehold = scope === 'household'
+  const day = todayISO()
+  const on = month ?? currentMonth()
+  const stepMonth = (delta: -1 | 1) => {
+    const next = shiftMonth(on, delta)
+    setMonth(next >= currentMonth() ? null : next)
+  }
+  const timeLabel = on === currentMonth() ? 'This month' : on === shiftMonth(currentMonth(), -1) ? 'Last month' : monthLabel(on)
+  const pickTime = setChoice
   // A past month (#577) shows active monthly budgets only: a weekly or annual
   // period doesn't line up with a calendar month, and a paused budget has no
   // spend to show.
@@ -97,8 +118,12 @@ export function BudgetsPage() {
   return (
     <div>
       {origin && <BackLink to={origin.path} label={origin.label} />}
-      <PageHeader title={isHousehold ? 'Shared budgets' : 'Budgets'}>
-        {(rows.length > 0 || month) && <MonthStepper month={month} onChange={setMonth} label="Budget month" className="min-h-10 rounded-md border border-stroke bg-surface px-1 pointer-coarse:min-h-11" />}
+      <PageHeader
+        title={isHousehold ? 'Shared budgets' : 'Budgets'}
+        sub={choiceMonth(choice, day) == null ? `Showing ${monthLabel(on)}` : undefined}
+        time={<PeriodPicker name="Budget month" choice={choice} period={periodOf(choice, day)} label={timeLabel} onStep={stepMonth} stepNext={month != null} onChange={pickTime} />}
+        scope={<ScopeSwitch />}
+      >
         {canMutate && (
           <button type="button" onClick={() => setAdding(true)} className="btn btn-primary">
             <Plus size={16} /> {isHousehold ? 'New shared budget' : 'New budget'}
@@ -106,6 +131,7 @@ export function BudgetsPage() {
         )}
       </PageHeader>
 
+      {householdMissing ? <NoHousehold /> : (
       <div className="space-y-4">
         <StaleNote answers={answers} retry={reload} />
         {summary && (summary.budget_count > 0 || Number(summary.total_spending) !== 0 || summary.spending_complete === false) && (
@@ -168,6 +194,7 @@ export function BudgetsPage() {
           </section>
         )}
       </div>
+      )}
 
       {opened && (
         <BudgetDrawer

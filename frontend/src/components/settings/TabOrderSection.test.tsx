@@ -72,38 +72,19 @@ describe('TabOrderSection', () => {
     expect(window.localStorage.getItem('offbook.nav.order.1.personal')).toBeNull()
   })
 
-  it('offers a Household list only when the person has a household, and remembers each book separately', async () => {
-    const first = openTabOrder()
-    await screen.findByRole('list', { name: 'Tab order' })
-    expect(screen.queryByRole('group', { name: 'Book for tab order' })).toBeNull()
-    first.unmount()
-
-    useScopeStore.setState({ active: 'personal', available: ['personal', 'household'], householdId: 10 })
-    openTabOrder()
-    const books = screen.getByRole('group', { name: 'Book for tab order' })
-    await screen.findByRole('list', { name: 'Tab order' })
-    fireEvent.click(within(books).getByRole('button', { name: 'Household' }))
-    expect(rowLabels()).toEqual(['Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings'])
-
-    fireEvent.click(screen.getByRole('button', { name: 'Move Goals up' }))
-    await waitFor(() => expect(rowLabels()).toEqual(['Insights', 'Investments', 'Reports', 'Goals', 'Budgets', 'Settings']))
-    expect(storedOrder('household')).toEqual(['insights', 'investments', 'reports', 'goals', 'budgets', 'settings'])
-
-    // Personal kept its own default order.
-    fireEvent.click(within(books).getByRole('button', { name: 'Personal' }))
-    expect(rowLabels()).toEqual(['Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings'])
-    expect(storedOrder('personal')).toBeUndefined()
-  })
-
-  it('starts on Personal even when the household book is open', async () => {
+  it('shows one list for both books and ignores the old household order', async () => {
     useScopeStore.setState({ active: 'household', available: ['personal', 'household'], householdId: 10 })
     patchAccountSettings(1, { nav_order_household: ['goals', 'insights', 'investments', 'reports', 'budgets', 'settings'] })
     openTabOrder()
     await screen.findByRole('list', { name: 'Tab order' })
-    const books = screen.getByRole('group', { name: 'Book for tab order' })
-    expect(within(books).getByRole('button', { name: 'Personal' })).toHaveAttribute('aria-pressed', 'true')
-    expect(within(books).getByRole('button', { name: 'Household' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('group', { name: 'Book for tab order' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Household' })).toBeNull()
     expect(rowLabels()).toEqual(['Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move Budgets up' }))
+    await waitFor(() => expect(rowLabels()).toEqual(['Insights', 'Accounts', 'Investments', 'Reports', 'Budgets', 'Transactions', 'Goals', 'Settings']))
+    expect(storedOrder('personal')).toEqual(['insights', 'accounts', 'investments', 'reports', 'budgets', 'transactions', 'goals', 'settings'])
+    expect(storedOrder('household')).toEqual(['goals', 'insights', 'investments', 'reports', 'budgets', 'settings'])
   })
 
   it('shows the account order on another device and lets Reset return both to default', async () => {

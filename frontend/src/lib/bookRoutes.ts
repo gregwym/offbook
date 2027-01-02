@@ -13,6 +13,15 @@ export function bookForPath(pathname: string): Scope {
   return pathname === '/h' || pathname.startsWith('/h/') ? SCOPE_HOUSEHOLD : SCOPE_PERSONAL
 }
 
+// Addresses whose page has a book of its own (the five pair surfaces).
+// Accounts, Transactions and Settings pass through without changing the book.
+export function isScopedPath(pathname: string): boolean {
+  return [
+    '/insights', '/investments', '/reports', '/budgets', '/savings-goals',
+    '/h/insights', '/h/investments', '/h/reports', '/h/budgets', '/h/goals', '/h/dashboard',
+  ].includes(pathname)
+}
+
 // Where a household link lands when the user has no usable household. Keep
 // each surface on its personal counterpart; surfaces without a personal
 // counterpart fall back to the personal Insights page.
@@ -50,4 +59,24 @@ export function pathForBookSwitch(target: Scope, pathname: string): string {
     return personalPathForHouseholdPath(pathname)
   }
   return pathname
+}
+
+// searchAfterBookSwitch drops what belongs to the book being left: its account
+// filter and any open panel or detail. Everything else in the address, such as
+// the time and per-page view, stays. Runs before the address changes so the new
+// book is never asked for with the other book's account.
+export function searchAfterBookSwitch(pathname: string, search: string): string {
+  const next = new URLSearchParams(search)
+  const personal = bookForPath(pathname) === SCOPE_HOUSEHOLD ? personalPathForHouseholdPath(pathname) : pathname
+  if (personal === '/investments') {
+    for (const name of ['account', 'panel', 'asset', 'group', 'day', 'kind', 'span']) next.delete(name)
+  } else if (personal === '/reports') {
+    next.delete('account_id')
+  } else if (personal === '/budgets') {
+    next.delete('budget')
+  } else if (personal === '/insights') {
+    for (const name of ['detail', 'day', 'category']) next.delete(name)
+  }
+  const query = next.toString()
+  return query === '' ? '' : `?${query}`
 }
