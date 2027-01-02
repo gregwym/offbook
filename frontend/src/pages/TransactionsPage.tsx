@@ -12,6 +12,7 @@ import { LoadFailed } from '../components/LoadFailed'
 import { NewCategoryDialog } from '../components/NewCategoryDialog'
 import { OrganizeTransactions } from '../components/organize/OrganizeTransactions'
 import { PageHeader } from '../components/PageHeader'
+import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { Pagination } from '../components/Pagination'
 import { RuleFormModal } from '../components/RuleFormModal'
 import { SplitTransactionModal } from '../components/SplitTransactionModal'
@@ -322,10 +323,19 @@ function TransactionList({ scope }: { scope?: Scope }) {
       {scope ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h2 className="card-title">Transactions <span className="ml-1 text-sm font-normal text-sub">{total}</span></h2>
-          {scope.assetId === undefined && <div className="flex flex-wrap items-center gap-2">{pageActions}</div>}
+          <div className="flex flex-wrap items-center gap-2">
+            <PeriodPicker name="Transaction period" choice={filters.choice} period={filters.period} onChange={filters.setPeriod} />
+            {scope.assetId === undefined && pageActions}
+          </div>
         </div>
       ) : (
-        <PageHeader title="Transactions" sub={transactionCount(total)}>{pageActions}</PageHeader>
+        <PageHeader
+          title="Transactions"
+          sub={transactionCount(total)}
+          time={<PeriodPicker name="Transaction period" choice={filters.choice} period={filters.period} onChange={filters.setPeriod} />}
+        >
+          {pageActions}
+        </PageHeader>
       )}
 
       {filters.account && (

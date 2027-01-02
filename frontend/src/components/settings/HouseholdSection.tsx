@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { DoorOpen, Trash2 } from 'lucide-react'
+import { DoorOpen, Plus, Trash2 } from 'lucide-react'
 import { CardHeader } from '../CardHeader'
 import { ConfirmDialog } from '../ConfirmDialog'
+import { HouseholdCreateModal } from '../HouseholdCreateModal'
 import { Field } from '../Field'
 import { LoadFailed } from '../LoadFailed'
 import { NoHousehold } from '../NoHousehold'
@@ -28,13 +29,26 @@ export function HouseholdSection() {
   const [nameEdit, setNameEdit] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [asking, setAsking] = useState<'exit' | 'transfer' | null>(null)
+  const [creating, setCreating] = useState(false)
   const [transferTarget, setTransferTarget] = useState<number | ''>('')
 
   useEffect(() => {
     if (householdId != null) void load()
   }, [householdId, load])
 
-  if (householdId == null) return <NoHousehold />
+  if (householdId == null) {
+    return (
+      <div>
+        <NoHousehold />
+        <div className="mt-4">
+          <button type="button" onClick={() => setCreating(true)} className="btn btn-primary">
+            <Plus size={16} /> Create a household
+          </button>
+        </div>
+        {creating && <HouseholdCreateModal onClose={() => setCreating(false)} />}
+      </div>
+    )
+  }
   if (!detail) return error ? <LoadFailed what="your household" retry={() => void load()} /> : <p className="empty">Loading…</p>
 
   const isOwner = detail.role === 'owner'

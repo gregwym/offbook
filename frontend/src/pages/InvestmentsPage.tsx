@@ -1,9 +1,9 @@
 import { Fragment, useEffect } from 'react'
-import { useLocation } from 'react-router-dom'
 import type { PortfolioQuery } from '../api/portfolio'
 import { BackLink } from '../components/BackLink'
 import { DateDisplay } from '../components/DateDisplay'
 import { PageHeader } from '../components/PageHeader'
+import { ScopeSwitch } from '../components/ScopeSwitch'
 import { StaleNote } from '../components/StaleNote'
 import { PeriodPicker } from '../components/insights/PeriodPicker'
 import { PortfolioCard, type Metric } from '../components/investments/PortfolioCard'
@@ -12,21 +12,22 @@ import { HoldingsCard, IncomeCard, ActivityCard } from '../components/investment
 import { PortfolioDetails } from '../components/investments/PortfolioDetails'
 import { type GroupBy, GROUPS, accountName, spanLabel } from '../components/investments/view'
 import { usePortfolio } from '../hooks/usePortfolio'
+import { useBook } from '../hooks/useBook'
 import { useKeptView } from '../hooks/useKeptView'
 import { usePanels } from '../hooks/usePanels'
-import { bookForPath } from '../lib/bookRoutes'
 import { useOrigin } from '../lib/origin'
 import { periodOf, readChoice, writeChoice } from '../lib/period'
 import { todayISO } from '../lib/today'
 
 export function InvestmentsPage() {
-  const location = useLocation()
   const origin = useOrigin()
-  const scope = bookForPath(location.pathname)
-  const [params, setParams] = useKeptView(scope, 'investments')
+  const { scope } = useBook()
+  const [params, setParams] = useKeptView('investments')
   const panels = usePanels()
-  const choice = readChoice(params, '1y')
+  const choice = readChoice(params, 'month')
   const period = periodOf(choice, todayISO())
+  // A scope switch drops the other book's account filter and open panel in the
+  // address before the new book is read (ScopeSwitch, AppShell).
   const interval = params.get('interval')
   const query: PortfolioQuery = {
     interval: interval === 'day' || interval === 'week' || interval === 'month' || interval === 'quarter' ? interval : undefined,
@@ -62,7 +63,13 @@ export function InvestmentsPage() {
   }, [lapsed, setParams])
   return <>
     {origin && <BackLink label={origin.label} to={origin.path} />}
-    <PageHeader title="Investments" sub={report?.points.length ? spanLabel(report) : undefined}>
+    <PageHeader
+      title="Investments"
+      sub={report?.points.length ? spanLabel(report) : undefined}
+      time={<PeriodPicker name="Investment period" choice={choice} period={periodOf(choice, todayISO(), first)} start={first}
+        onChange={next => update(writeChoice(params, next, 'month'))} />}
+      scope={<ScopeSwitch />}
+    >
       {(!!accounts.length || query.account_id != null) && <select aria-label="Investment account" className="btn max-w-full truncate" value={query.account_id ?? ''} onChange={e => {
         const next = new URLSearchParams(params)
         if (e.target.value) next.set('account', e.target.value)
@@ -72,8 +79,6 @@ export function InvestmentsPage() {
         <option value="">All accounts</option>
         {accounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name}</option>)}
       </select>}
-      <PeriodPicker name="Investment period" choice={choice} period={periodOf(choice, todayISO(), first)} start={first}
-        onChange={next => update(writeChoice(params, next, '1y'))} />
     </PageHeader>
     <StaleNote answers={[answer]} retry={retry} />
     {failed ? <p role="alert" className="note note-warn">Couldn’t load investments. <button className="link" onClick={retry}>Retry</button></p>
@@ -96,7 +101,7 @@ export function InvestmentsPage() {
               {!report.complete && 'Partial. Some holdings or prices are missing. '}<span className="link">See coverage</span>
             </button>}
             <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-              <PortfolioCard key={[report.from,report.to,report.interval,query.account_id,metric,params.get('pin')].join()} view={view} metric={metric} onMetric={(next) => choose('metric', next, 'value')} />
+              <PortfolioCard key={[scope, report.from,report.to,report.interval,query.account_id,metric,params.get('pin')].join()} view={view} metric={metric} onMetric={(next) => choose('metric', next, 'value')} />
               <AllocationCard view={view} by={by} onBy={(next) => choose('by', next, 'class')} />
             </div>
             <HoldingsCard view={view} />

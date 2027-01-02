@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { TransactionListFilter } from '../api/transactions'
 import { isBrokerage } from '../lib/accountActions'
 import { type PeriodChoice, type Period, periodOf, readChoice, writeChoice } from '../lib/period'
+import { keepSharedTime } from '../lib/keptViews'
 import { dayBefore } from '../lib/spendingLink'
 import { todayISO } from '../lib/today'
 import type { Account } from '../types/account'
 import type { Category } from '../types/category'
-import { SCOPE_PERSONAL } from '../types/scope'
+import { useAuthStore } from '../store/authStore'
 import { useKeptView } from './useKeptView'
 
 export type TransactionFilters = ReturnType<typeof useTransactionFilters>
@@ -29,7 +30,8 @@ export function useTransactionFilters({ scoped, spending, accounts, accountsRead
   categories: Category[]
   apply: (filter: TransactionListFilter) => void
 }) {
-  const [params, setParams] = useKeptView(SCOPE_PERSONAL, scoped || spending ? null : 'transactions')
+  const user = useAuthStore((s) => s.user?.id)
+  const [params, setParams] = useKeptView(scoped || spending ? null : 'transactions')
   // An empty value removes the parameter.
   const change = useCallback((changes: Record<string, string>) => setParams((now) => {
     const next = new URLSearchParams(now)
@@ -63,11 +65,15 @@ export function useTransactionFilters({ scoped, spending, accounts, accountsRead
     [linkedSubcategories],
   )
 
-  const choice = readChoice(params, 'all')
+  const usual = scoped || spending ? 'all' : 'month'
+  const choice = readChoice(params, usual)
   const period: Period = periodOf(choice, todayISO())
   const from = choice.key === 'all' ? '' : period.from
   const to = choice.key === 'all' ? '' : dayBefore(period.to)
-  const setPeriod = (next: PeriodChoice) => setParams((now) => writeChoice(now, next, 'all'))
+  const setPeriod = (next: PeriodChoice) => {
+    if (!scoped && user != null) keepSharedTime(user, next)
+    setParams((now) => writeChoice(now, next, usual))
+  }
 
   // The search box is ahead of the address while the user types.
   const search = params.get('search') ?? ''
@@ -121,7 +127,6 @@ export function useTransactionFilters({ scoped, spending, accounts, accountsRead
       key: 'category', on: categoryID !== '', clear: () => setCategoryID(''),
       text: `Category: ${categoryID === 'null' ? 'Uncategorized' : nameOf(categoryID) ?? categoryID}${subcategoryNames ? ` + ${subcategoryNames}` : ''}`,
     },
-    { key: 'period', on: choice.key !== 'all', text: `Period: ${period.label}`, clear: () => setPeriod({ key: 'all' }) },
     { key: 'tag', on: tag !== '', text: `Tag: ${tag}`, clear: () => setTag('') },
     { key: 'transaction', on: focusID != null, text: `Transaction #${focusID}`, clear: clearFocus },
   ].filter((chip) => chip.on)
@@ -152,7 +157,8 @@ export function useTransactionFilters({ scoped, spending, accounts, accountsRead
       window.clearTimeout(waiting.current)
       setTyped((now) => ({ ...now, text: '', sent: '' }))
       change({
-        account_id: '', transaction: '', category_id: '', subcategory_ids: '', period: '', from: '', to: '', search: '', tag: '',
+        account_id: '', transaction: '', category_id: '', subcategory_ids: '', search: '', tag: '',
+        ...(scoped || spending ? { period: '', from: '', to: '' } : {}),
       })
     },
   }

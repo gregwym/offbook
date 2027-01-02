@@ -10,6 +10,7 @@ import { GoalFormModal } from '../components/goals/GoalFormModal'
 import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { ScopeSwitch } from '../components/ScopeSwitch'
 import { StaleNote } from '../components/StaleNote'
 import { useScopedGoals } from '../hooks/useScopedGoals'
 import { useAccountsStore } from '../store/accountsStore'
@@ -39,6 +40,15 @@ export function SavingsGoalsPage() {
   const [contributing, setContributing] = useState<SavingsGoal | null>(null)
 
   const isHousehold = scope === 'household'
+  const [seenScope, setSeenScope] = useState(scope)
+  // Any drawer or form open in the old book closes when the book changes.
+  if (seenScope !== scope) {
+    setSeenScope(scope)
+    setAdding(false)
+    setOpenID(null)
+    setEditing(null)
+    setContributing(null)
+  }
 
   useEffect(() => {
     if (isHousehold) return
@@ -46,13 +56,11 @@ export function SavingsGoalsPage() {
     void fetchHidden()
   }, [isHousehold, fetchAccounts, fetchHidden])
 
-  if (householdMissing) return <NoHousehold />
-
   const opened = rows.find((g) => g.id === openID)
 
   return (
     <div>
-      <PageHeader title={isHousehold ? 'Shared goals' : 'Goals'}>
+      <PageHeader title={isHousehold ? 'Shared goals' : 'Goals'} scope={<ScopeSwitch />}>
         {canMutate && (
           <button type="button" onClick={() => setAdding(true)} className="btn btn-primary">
             <Plus size={16} /> {isHousehold ? 'New shared goal' : 'New goal'}
@@ -60,6 +68,8 @@ export function SavingsGoalsPage() {
         )}
       </PageHeader>
 
+      {householdMissing ? <NoHousehold /> : (
+      <>
       <StaleNote answers={answers} retry={reload} />
 
       {failed ? (
@@ -90,6 +100,8 @@ export function SavingsGoalsPage() {
             <GoalCard key={g.id} goal={g} onOpen={() => setOpenID(g.id)} onContribute={canMutate ? () => setContributing(g) : undefined} />
           ))}
         </div>
+      )}
+      </>
       )}
 
       {opened && (

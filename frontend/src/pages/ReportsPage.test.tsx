@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { Link, Outlet, RouterProvider, createMemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Outlet, RouterProvider, createMemoryRouter, useNavigate } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, signInAs, setHouseholdScope } from '../test/testUtils'
-import { bookForPath } from '../lib/bookRoutes'
-import { keepView } from '../lib/keptViews'
+import { keepSharedTime, keepView } from '../lib/keptViews'
 import { emptyReadCache } from '../lib/readCache'
 import { useScopeStore } from '../store/scopeStore'
 import { backendReportsFor, createBackendReport } from '../test/accountBackend'
@@ -61,17 +60,14 @@ function reportServer(respond?: (query: URLSearchParams) => ReportSummary | unde
 // renderBooks opens Reports in Personal and returns the way to either book, as
 // the book switch leads there.
 function renderBooks(search: string) {
-  // The page opens only once its address and the book agree, as in AppShell.
-  function Page() {
-    const active = useScopeStore((s) => s.active)
-    return bookForPath(useLocation().pathname) === active ? <ReportsPage key={active} /> : null
-  }
-  const router = createMemoryRouter([{ path: '*', element: <Page /> }], { initialEntries: [`/reports${search}`] })
+  // The page stays mounted across a switch, as in AppShell.
+  const router = createMemoryRouter([{ path: '*', element: <ReportsPage /> }], { initialEntries: [`/reports${search}`] })
   const view = render(<RouterProvider router={router} />)
   const switchTo = (book: 'personal' | 'household') => act(async () => {
     if (book === 'household') setHouseholdScope(1)
     else useScopeStore.setState({ active: 'personal', preferred: 'personal' })
-    await router.navigate(book === 'household' ? '/h/reports' : '/reports')
+    const path = book === 'household' ? '/h/reports' : '/reports'
+    await router.navigate(`${path}${router.state.location.search}`)
   })
   return { ...view, switchTo }
 }
@@ -382,20 +378,21 @@ describe('ReportsPage filters and grouping', () => {
 })
 
 describe('ReportsPage book switch', () => {
-  it('clears old conditions and results on switch and offers the same filters in Household', async () => {
+  it('keeps time, view and shared filters on switch and drops only the other book’s account filter', async () => {
     const queries = reportServer((query) => {
       const from = query.get('from')!
       const to = query.get('to')!
+      const group_by = (query.get('group_by') ?? 'category') as ReportGroupBy
       if (query.get('scope') === 'household') {
         return rangeSummary({
-          from, to, every: 'day', group_by: 'category', count: undefined, missing: undefined,
+          from, to, every: 'day', group_by, count: undefined, missing: undefined,
           income: '0', spending: '865', net: '-865',
           history_from: '2026-12-01', flows_from: '2026-12-01',
-          groups: [{ key: 'category:1', id: 1, name: 'Shared Unique', color: '#6c9cf3', income: '0', spending: '865', income_complete: true, spending_complete: true }],
+          groups: [{ key: 'merchant:Shared Unique', id: null, name: 'Shared Unique', income: '0', spending: '865', income_complete: true, spending_complete: true, count: 1 }],
         })
       }
       return rangeSummary({
-        from, to, every: 'week', group_by: (query.get('group_by') ?? 'category') as ReportGroupBy,
+        from, to, every: 'week', group_by,
         groups: [{ key: 'merchant:Personal Unique', name: 'Personal Unique', income: '0', spending: '1500', income_complete: true, spending_complete: true, count: 2 }],
       })
     })
@@ -403,38 +400,59 @@ describe('ReportsPage book switch', () => {
     const personalReport = await screen.findByRole('region', { name: 'Spending report' })
     expect(within(personalReport).getByRole('button', { name: 'Personal Unique $1,500.00 in spending' })).toBeVisible()
     expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Merchant · Nori House')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
+    expect(screen.getByText('Account · Checking')).toBeVisible()
     expect(queries.summary[0].get('account_id')).toBe('1')
     expect(queries.summary[0].get('merchant')).toBe('Nori House')
 
     await switchTo('household')
 
-    // The old book's conditions and figures disappear immediately.
+    // The old book's figures and account filter disappear immediately; time,
+    // tab, grouping and filters both books have stay.
     expect(screen.queryByText('Personal Unique')).toBeNull()
-    expect(screen.queryByText('Category · Groceries')).toBeNull()
-    expect(screen.queryByText('Merchant · Nori House')).toBeNull()
-
-    const householdSide = await screen.findByRole('region', { name: 'Spending by category' })
-    expect(within(householdSide).getByRole('button', { name: /Shared Unique/ })).toBeVisible()
-    expect(screen.getByLabelText('Report totals')).toHaveTextContent('Shared net−$865.00')
-    expect(screen.queryByText('Savings rate')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
-    expect(screen.getByLabelText('Group by')).toBeVisible()
+    expect(screen.queryByText('Account · Checking')).toBeNull()
+    const householdSide = await screen.findByRole('region', { name: 'Spending report' })
+    expect(within(householdSide).getAllByRole('button', { name: /Shared Unique/ }).length).toBeGreaterThan(0)
+    expect(householdSide).toHaveTextContent('$865.00')
+    expect(screen.queryByText('Personal Unique')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByLabelText('Group by')).toHaveValue('merchant')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Merchant · Nori House')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
     expect(screen.getByText('Shared accounts only · Every shared account counts. Other members’ transactions are listed only from fully visible accounts.')).toBeVisible()
-    expect(screen.getByRole('tab', { name: 'Cash Flow' })).toHaveAttribute('aria-selected', 'true')
 
     const householdRequests = queries.summary.filter((query) => query.get('scope') === 'household')
     expect(householdRequests).toHaveLength(1)
     const household = householdRequests[0]
-    expect(household.get('from')).toBe('2026-12-01')
+    expect(household.get('from')).toBe('2026-01-01')
     expect(household.get('to')).toBe('2026-12-28')
     expect(household.get('interval')).toBe('day')
-    expect(household.get('group_by')).toBe('category')
-    for (const name of ['account_id', 'category_id', 'uncategorized', 'merchant', 'tag']) {
-      expect(household.get(name)).toBeNull()
-    }
+    expect(household.get('group_by')).toBe('merchant')
+    expect(household.get('account_id')).toBeNull()
+    expect(household.get('uncategorized')).toBeNull()
+    expect(household.get('category_id')).toBe('1')
+    expect(household.get('merchant')).toBe('Nori House')
+    expect(household.get('tag')).toBe('trip')
     expect(queries.options.some((query) => query.get('scope') === 'household')).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    // Switching back does not bring the Personal account filter back.
+    await switchTo('personal')
+    await screen.findByRole('region', { name: 'Spending report' })
+    const backPersonal = queries.summary.at(-1)!
+    expect(backPersonal.get('scope')).toBeNull()
+    expect(backPersonal.get('account_id')).toBeNull()
+    expect(backPersonal.get('category_id')).toBe('1')
+    expect(backPersonal.get('merchant')).toBe('Nori House')
+    expect(backPersonal.get('tag')).toBe('trip')
+    expect(backPersonal.get('group_by')).toBe('merchant')
+    expect(backPersonal.get('from')).toBe('2026-01-01')
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.queryByText('Account · Checking')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
     const filters = await screen.findByRole('dialog', { name: 'Filters' })
     expect(within(filters).getByText('Account')).toBeVisible()
     expect(within(filters).getByLabelText('Merchant')).toBeVisible()
@@ -2484,7 +2502,7 @@ describe('ReportsPage transactions and corrections', () => {
     await switchTo('household')
     expect(screen.queryByRole('dialog', { name: 'Groceries' })).toBeNull()
     expect(screen.queryByRole('button', { name: /Fresh Farm/ })).toBeNull()
-    expect(await screen.findByRole('region', { name: 'Income by category' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     expect(detailQueries).toHaveLength(1)
     expect(detailQueries[0].get('scope')).toBeNull()
   })
@@ -2797,7 +2815,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(screen.getByText('Tag · trip')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('link', { name: 'Other page link' }))
     expect(await screen.findByRole('heading', { name: 'Other page' })).toBeVisible()
@@ -2808,7 +2826,7 @@ describe('ReportsPage saved views and restore', () => {
     expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(screen.getByText('Tag · trip')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
     await waitFor(() => expect(router.state.location.search).toContain('category_id=1'))
     const restoredAddress = router.state.location.pathname + router.state.location.search
     view.unmount()
@@ -2821,9 +2839,9 @@ describe('ReportsPage saved views and restore', () => {
     expect(screen.getByLabelText('Interval')).toHaveValue('quarter')
     expect(screen.getByText('Category · Groceries')).toBeVisible()
     expect(screen.getByText('Tag · trip')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Report period: 1Y' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Report period: This month' })).toBeVisible()
     await waitFor(() => expect(reloaded.summary).toHaveLength(1))
-    expect(reloaded.summary[0].get('from')).toBe('2026-01-01')
+    expect(reloaded.summary[0].get('from')).toBe('2026-12-01')
     expect(reloaded.summary[0].get('interval')).toBe('quarter')
     expect(reloaded.summary[0].get('group_by')).toBe('account')
     expect(reloaded.summary[0].get('category_id')).toBe('1')
@@ -2897,20 +2915,18 @@ describe('ReportsPage saved views and restore', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
 
     await view.switchTo('household')
-    expect(await screen.findByRole('region', { name: 'Spending by category' })).toBeInTheDocument()
-    expect(screen.queryByText('Merchant · Nori House')).toBeNull()
-    expect(screen.queryByText('Tag · trip')).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
+    // Only the other book's account filter goes; the shared filters stay.
     expect(screen.queryByText('Account · Checking')).toBeNull()
+    expect(screen.getByText('Category · Groceries')).toBeVisible()
+    expect(screen.getByText('Merchant · Nori House')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
     const householdRequests = queries.summary.filter((query) => query.get('scope') === 'household')
-    expect(householdRequests.at(-1)?.get('category_id')).toBeNull()
-    expect(householdRequests.at(-1)?.get('merchant')).toBeNull()
+    expect(householdRequests.at(-1)?.get('category_id')).toBe('1')
+    expect(householdRequests.at(-1)?.get('merchant')).toBe('Nori House')
+    expect(householdRequests.at(-1)?.get('account_id')).toBeNull()
 
     // Household keeps its own list.
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
-    const filters = await screen.findByRole('dialog', { name: 'Filters' })
-    fireEvent.click(within(filters).getByRole('checkbox', { name: 'Groceries' }))
-    fireEvent.click(within(filters).getByRole('button', { name: 'Apply filters' }))
-    await waitFor(() => expect(queries.summary.at(-1)?.get('category_id')).toBe('1'))
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
     expect(dialog).toHaveTextContent('Household · Settings only · Saved to your account.')
@@ -2918,19 +2934,16 @@ describe('ReportsPage saved views and restore', () => {
     fireEvent.change(within(dialog).getByLabelText('Name this view'), { target: { value: 'Shared groceries' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save current report' }))
     await within(dialog).findByRole('button', { name: /Shared groceries/ })
-    fireEvent.click(within(dialog).getByRole('button', { name: /Shared groceries/ }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Saved reports' })).toBeNull())
-    expect(queries.summary.at(-1)?.get('scope')).toBe('household')
-    expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
-    for (const name of ['account_id', 'merchant', 'tag']) expect(queries.summary.at(-1)?.get(name)).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
 
-    // Back in Personal, its own view and list return without Household's name.
+    // Back in Personal, the account filter is still cleared and its own list returns.
     await view.switchTo('personal')
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     expect(queries.summary.at(-1)?.get('scope')).toBeNull()
     expect(queries.summary.at(-1)?.get('category_id')).toBe('1')
-    expect(queries.summary.at(-1)?.get('account_id')).toBe('1')
+    expect(queries.summary.at(-1)?.get('account_id')).toBeNull()
     expect(screen.getByText('Merchant · Nori House')).toBeVisible()
+    expect(screen.getByText('Tag · trip')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Saved reports' }))
     dialog = await screen.findByRole('dialog', { name: 'Saved reports' })
     expect(within(dialog).getByRole('button', { name: /Personal mix/ })).toBeVisible()
@@ -3040,7 +3053,7 @@ describe('ReportsPage saved views and restore', () => {
       return item(fx.reportOptions)
     }))
     setHouseholdScope(1)
-    renderPage(<ReportsPage />, '/reports?tab=spending&category_id=1')
+    renderPage(<ReportsPage />, '/h/reports?tab=spending&category_id=1')
     expect(await screen.findByRole('region', { name: 'Spending report' })).toBeInTheDocument()
     expect(householdOptionCalls).toBe(1)
 
@@ -3182,7 +3195,8 @@ describe('ReportsPage saved views and restore', () => {
       await optionsGate
       return item(fx.reportOptions)
     }))
-    keepView(1, 'personal', 'reports', new URLSearchParams('tab=spending&period=1y&category_id=1'))
+    keepSharedTime(1, { key: '1y' })
+    keepView(1, 'reports', new URLSearchParams('tab=spending&category_id=1'))
     const router = createMemoryRouter([
       {
         element: <ReportsLayout />,

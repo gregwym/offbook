@@ -1,18 +1,14 @@
 import {
-  ChevronDown,
-  ChevronsUpDown,
   Ellipsis,
   LogOut,
   Palette,
-  UserPlus,
   UserRound,
-  UsersRound,
 } from 'lucide-react'
-import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
-import { HouseholdCreateModal } from './HouseholdCreateModal'
 import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
+import { HeaderAvatarContext } from './headerAvatar'
 import { UpdateAvailableToast } from './UpdateAvailableToast'
 import { useOnReturn, useShownSince } from '../hooks/useAnswer'
 import { updatedAt } from '../lib/updatedAt'
@@ -22,13 +18,13 @@ import { useScopeStore } from '../store/scopeStore'
 import { BACK_TO_TAB, forgetPlaces, isBackToTab, keepScroll, visitPlace } from '../lib/keptScroll'
 import { checkShared } from '../lib/readCache'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
-import { bookForPath, isSettingsPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
+import { bookForPath, isScopedPath, isSettingsPath, personalPathForHouseholdPath, searchAfterBookSwitch } from '../lib/bookRoutes'
 import { orderNavItems, PHONE_BAR_COUNT, type NavItem } from '../lib/navigation'
 import { useAccountViews, useNavOrder } from '../store/accountViewsStore'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
 export function AppShell() {
-  const { active, available, householdId, hydrated, earlier, loading, error, hydrate, setScope, syncActive } = useScopeStore()
+  const { active, available, householdId, hydrated, earlier, loading, error, hydrate, syncActive } = useScopeStore()
   const user = useAuthStore((s) => s.user)
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
@@ -40,11 +36,15 @@ export function AppShell() {
   // else lands on the personal safe entry without mounting the household page.
   // Settings belongs to no book, so the menu around it keeps the last one.
   const inSettings = isSettingsPath(pathname)
+  const scopedPath = isScopedPath(pathname)
   const routeScope = inSettings ? active : bookForPath(pathname)
   const householdAllowed = available.includes(SCOPE_HOUSEHOLD) && householdId != null
   const effective: Scope = householdAllowed ? routeScope : SCOPE_PERSONAL
   const householdUnavailable = !inSettings && routeScope !== effective
-  const navOrder = useNavOrder(user?.id, effective)
+  // Accounts, Transactions and Settings leave the chosen book alone. The
+  // menu follows the chosen book while passing through them.
+  const navScope: Scope = scopedPath ? effective : householdAllowed ? active : SCOPE_PERSONAL
+  const navOrder = useNavOrder(user?.id)
   const accountViews = useAccountViews(user?.id, { refreshOnMount: 'all' })
 
   // Another page starts at the top. The way back, or a tab, leads to where the
@@ -53,10 +53,11 @@ export function AppShell() {
   useLayoutEffect(() => {
     const before = last.current?.pathname === pathname ? last.current : null
     const back = isBackToTab(state)
-    const replaced = navigated === 'REPLACE' && before?.key !== key ? before?.key : undefined
+    const skipped = (state as { skipScroll?: boolean } | null)?.skipScroll === true && last.current != null
+    const replaced = navigated === 'REPLACE' && before?.key !== key ? before?.key : skipped ? last.current?.key : undefined
     const place = visitPlace(key, pathname, { back, replaced })
     last.current = { pathname, key, place, stayed: replaced != null }
-    if (!before && navigated !== 'POP' && !window.location.hash) window.scrollTo(0, 0)
+    if (!before && !skipped && navigated !== 'POP' && !window.location.hash) window.scrollTo(0, 0)
   }, [pathname, key, state, navigated])
   useLayoutEffect(() => {
     const { place, stayed } = last.current!
@@ -79,10 +80,18 @@ export function AppShell() {
 
   // Page hooks read scopeStore.active. Flip it only after the availability
   // check above, before mounting the page, and never write /me/scope here.
+  // Pass-through pages (Accounts, Transactions, Settings) keep the chosen book.
   useLayoutEffect(() => {
     if (!hydrated || householdUnavailable) return
-    if (active !== effective) syncActive(effective)
-  }, [hydrated, householdUnavailable, active, effective, syncActive])
+    const shown = useScopeStore.getState().active
+    if (scopedPath) {
+      if (shown !== effective) syncActive(effective)
+    } else if (!householdAllowed && shown !== SCOPE_PERSONAL) {
+      syncActive(SCOPE_PERSONAL)
+    }
+    // The URL and availability decide this, not an optimistic switch that is
+    // navigating to the new book in the same click.
+  }, [hydrated, householdUnavailable, scopedPath, householdAllowed, effective, pathname, syncActive])
 
   // Every household page adds up what the members share, which one of them may
   // have changed. This starts before the page reads anything.
@@ -90,20 +99,12 @@ export function AppShell() {
     if (hydrated && effective === SCOPE_HOUSEHOLD && !householdUnavailable) checkShared()
   }, [hydrated, effective, householdUnavailable, pathname])
 
-  const [createOpen, setCreateOpen] = useState(false)
 
   const handleSignout = async () => {
     await signout()
     navigate('/signin', { replace: true })
   }
 
-  const handleSwitch = async (next: Scope) => {
-    if (next === effective) return
-    const view = await setScope(next)
-    if (!view || view.active === effective) return
-    if (inSettings) syncActive(view.active)
-    else navigate(pathForBookSwitch(view.active, pathname), { state: BACK_TO_TAB })
-  }
 
   // Wait for /me/scope before committing to a book or rendering any page so
   // a delayed scope response cannot flash or query the wrong book. A failed
@@ -138,7 +139,7 @@ export function AppShell() {
   }
 
   if (householdUnavailable) {
-    return <Navigate to={personalPathForHouseholdPath(pathname)} replace />
+    return <Navigate to={`${personalPathForHouseholdPath(pathname)}${searchAfterBookSwitch(pathname, location.search)}`} replace />
   }
 
   // Wait for the account's tab order before showing any navigation, so the
@@ -170,36 +171,12 @@ export function AppShell() {
     )
   }
 
-  const pageReady = active === effective
-  const household = effective === SCOPE_HOUSEHOLD
-  const items = orderNavItems(effective, navOrder)
-  const BookIcon = household ? UsersRound : UserRound
-  const bookName = household ? 'Household' : 'Personal'
+  const items = orderNavItems(navScope, navOrder)
   // The dock holds five. When the book has more pages, the first four follow
   // the person's order and the rest go under More.
   const docked = items.length > PHONE_BAR_COUNT + 1 ? items.slice(0, PHONE_BAR_COUNT) : items
   const more = items.slice(docked.length)
 
-  const books: MenuItem[] = [
-    {
-      key: 'personal',
-      label: <><UserRound size={17} aria-hidden="true" />Personal</>,
-      checked: !household,
-      onSelect: () => void handleSwitch(SCOPE_PERSONAL),
-    },
-    available.includes(SCOPE_HOUSEHOLD)
-      ? {
-          key: 'household',
-          label: <><UsersRound size={17} aria-hidden="true" />Household</>,
-          checked: household,
-          onSelect: () => void handleSwitch(SCOPE_HOUSEHOLD),
-        }
-      : {
-          key: 'create',
-          label: <><UserPlus size={17} aria-hidden="true" />Create a household</>,
-          onSelect: () => setCreateOpen(true),
-        },
-  ]
   const account: MenuItem[] = [
     {
       key: 'appearance',
@@ -216,6 +193,17 @@ export function AppShell() {
     <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-[#f6dfcc] text-xs font-semibold uppercase text-[#774527]">
       {user?.email ? user.email.slice(0, 1) : <UserRound size={16} />}
     </span>
+  )
+  const accountMenu = (triggerClassName: string) => (
+    <Menu
+      label="Account"
+      triggerLabel="Account menu"
+      align="start"
+      triggerClassName={triggerClassName}
+      trigger={avatar}
+      header={user?.email}
+      items={account}
+    />
   )
 
   // Rules belong to Transactions but have an address of their own.
@@ -257,21 +245,6 @@ export function AppShell() {
           <OffbookMark size={34} bare />
           <span className="max-lg:hidden">Offbook</span>
         </Link>
-        <div className="mb-6 flex flex-col">
-          <Menu
-            label="Books"
-            triggerLabel={`Switch book · ${bookName}`}
-            title={bookName}
-            align="start"
-            triggerClassName="flex min-h-11 items-center gap-2.5 rounded-md border border-white/15 px-3 font-medium text-white hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
-            trigger={<>
-              <BookIcon size={19} aria-hidden="true" className="text-rail-ink" />
-              <span className="max-lg:hidden">{bookName}</span>
-              <ChevronsUpDown size={15} aria-hidden="true" className="ml-auto text-rail-ink max-lg:hidden" />
-            </>}
-            items={books}
-          />
-        </div>
         <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
           {items.map((item, i) => (
             <div key={item.to} className={`flex flex-col ${i === items.length - 1 ? 'mt-auto pt-2' : ''}`}>{railLink(item)}</div>
@@ -297,32 +270,10 @@ export function AppShell() {
       {/* The document scrolls vertically. Clip stray horizontal overflow
           without creating another scroll container for sticky elements. */}
       <main className="relative min-w-0 flex-1 overflow-x-clip">
-        <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] md:hidden">
-          <Menu
-            label="Books"
-            triggerLabel={`Switch book · ${bookName}`}
-            align="start"
-            triggerClassName="-ml-1 flex min-h-11 items-center gap-2.5 rounded-md px-1 font-medium text-ink"
-            trigger={<>
-              <span className="grid size-8 place-items-center rounded-[0.625rem] bg-[#16182e]"><OffbookMark size={22} bare /></span>
-              {bookName}
-              <ChevronDown size={16} aria-hidden="true" className="text-sub" />
-            </>}
-            items={books}
-          />
-          <Menu label="Account" triggerLabel="Account menu" triggerClassName="grid size-11 place-items-center" trigger={avatar} header={user?.email} items={account} />
-        </div>
-        <div className="mx-auto max-w-[87.5rem] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-2 md:px-6 md:pb-10 md:pt-7 lg:px-8 lg:pt-9 xl:px-11">
-          {pageReady || inSettings ? (
-            <>
-              {/* Keying by book remounts the page on a switch so an open
-                  form or late response from the previous book is dropped.
-                  Settings stays as it is. */}
-              <Outlet key={inSettings ? 'settings' : effective} />
-            </>
-          ) : (
-            <div className="flex min-h-[60vh] items-center justify-center text-soft">Loading…</div>
-          )}
+        <div className="mx-auto max-w-[87.5rem] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-[calc(env(safe-area-inset-top)+0.75rem)] md:px-6 md:pb-10 md:pt-7 lg:px-8 lg:pt-9 xl:px-11">
+          <HeaderAvatarContext.Provider value={accountMenu('grid size-11 place-items-center')}>
+            <Outlet />
+          </HeaderAvatarContext.Provider>
         </div>
       </main>
 
@@ -350,7 +301,6 @@ export function AppShell() {
           />
         )}
       </nav>
-      {createOpen && <HouseholdCreateModal onClose={() => setCreateOpen(false)} />}
       <UpdateAvailableToast />
       <EarlierVisit />
     </div>

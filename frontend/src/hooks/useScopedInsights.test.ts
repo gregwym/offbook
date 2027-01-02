@@ -2,7 +2,9 @@
 // (#266): budget spending and recurring charges only fail in their own card.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
+import { createElement, type ReactNode } from 'react'
 import { renderHook, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { server } from '../test/server'
 import { resetStores } from '../test/testUtils'
 import { useScopeStore } from '../store/scopeStore'
@@ -10,6 +12,8 @@ import { useScopedInsights } from './useScopedInsights'
 import * as fx from '../test/fixtures'
 
 const API = '/api/v1'
+const wrapper = ({ children }: { children: ReactNode }) => createElement(MemoryRouter, null, children)
+const renderInsights = () => renderHook(() => useScopedInsights(), { wrapper })
 
 // Ready, with the slow recurring read (#814) settled.
 function settled(result: { current: ReturnType<typeof useScopedInsights> }) {
@@ -26,13 +30,13 @@ describe('useScopedInsights (personal scope)', () => {
 
   it('stays in loading state until scope hydrates', () => {
     useScopeStore.setState({ hydrated: false })
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     expect(result.current.state).toBe('loading')
   })
 
   it('surfaces an error state on a network failure', async () => {
     server.use(http.get(`${API}/dashboard/summary`, () => HttpResponse.error()))
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await waitFor(() => expect(result.current.state).toBe('error'))
   })
 
@@ -42,7 +46,7 @@ describe('useScopedInsights (personal scope)', () => {
         HttpResponse.json({ error: 'not found', code: 'NOT_FOUND' }, { status: 404 }),
       ),
     )
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await waitFor(() => expect(result.current.state).toBe('error'))
     if (result.current.state === 'error') {
       expect(result.current.error).toBe('not found')
@@ -61,7 +65,7 @@ describe('useScopedInsights (personal scope)', () => {
         total: 1,
       })),
     )
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.bank_disconnected).toBe(true)
@@ -69,7 +73,7 @@ describe('useScopedInsights (personal scope)', () => {
 
   it('drops the recurring band instead of failing the whole page when recurring errors (#368)', async () => {
     server.use(http.get(`${API}/dashboard/recurring`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
@@ -78,7 +82,7 @@ describe('useScopedInsights (personal scope)', () => {
   })
 
   it('returns the full computed shape on full success', async () => {
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     const { data } = result.current
@@ -111,7 +115,7 @@ describe('useScopedInsights (personal scope)', () => {
         return HttpResponse.json({ data: fx.recurring, total: fx.recurring.length })
       }),
     )
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await waitFor(() => expect(result.current.state).toBe('ready'))
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
@@ -131,7 +135,7 @@ describe('useScopedInsights (personal scope)', () => {
         return HttpResponse.json({ data: fx.dashboardSummary })
       }),
     )
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await waitFor(() => expect(result.current.state).toBe('ready'))
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.summaryReady).toBe(false)
@@ -165,7 +169,7 @@ describe('useScopedInsights (household scope)', () => {
       asked.push(`${url.pathname.replace('/api/v1', '')} ${url.searchParams.get('scope')}`)
     }
     server.events.on('request:start', record)
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     await settled(result)
     server.events.removeListener('request:start', record)
     if (result.current.state !== 'ready') throw new Error('unreachable')
@@ -180,7 +184,7 @@ describe('useScopedInsights (household scope)', () => {
 
   it('has nothing to load without a household', () => {
     useScopeStore.setState({ householdId: null })
-    const { result } = renderHook(() => useScopedInsights())
+    const { result } = renderInsights()
     expect(result.current.householdMissing).toBe(true)
     expect(result.current.state).toBe('loading')
   })

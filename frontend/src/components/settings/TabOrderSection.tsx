@@ -12,34 +12,24 @@ import {
 import { errMsg } from '../../lib/errors'
 import { useAccountViews, useAccountViewsStore, useNavOrder } from '../../store/accountViewsStore'
 import { useAuthStore } from '../../store/authStore'
-import { useScopeStore } from '../../store/scopeStore'
-import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../../types/scope'
+import { SCOPE_PERSONAL } from '../../types/scope'
 import { LoadFailed } from '../LoadFailed'
-import { Segmented } from '../Segmented'
 import { SettingsCard } from './SettingsCard'
 
-const BOOK_OPTIONS = [
-  { value: SCOPE_PERSONAL, label: 'Personal' },
-  { value: SCOPE_HOUSEHOLD, label: 'Household' },
-] as const
-
 // TabOrderSection lets a person choose the order of the sidebar and phone bar
-// tabs for each book. The choice belongs to their account, so every device
-// signed in as them sees the same order.
+// tabs. There is one order for both books, in the personal order. The choice
+// belongs to their account, so every device signed in as them sees the same
+// order.
 export function TabOrderSection() {
   const userId = useAuthStore((s) => s.user?.id)
-  const available = useScopeStore((s) => s.available)
-  const hasHousehold = available.includes(SCOPE_HOUSEHOLD)
-  // The order being edited starts on Personal, whichever book is open now.
-  const [chosen, setChosen] = useState<Scope>(SCOPE_PERSONAL)
-  const scope: Scope = hasHousehold ? chosen : SCOPE_PERSONAL
+  const scope = SCOPE_PERSONAL
   const views = useAccountViews(userId)
-  const order = useNavOrder(userId, scope)
+  const order = useNavOrder(userId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const items = orderNavItems(scope, order)
   const movable = items.filter((item) => item.key !== PINNED_NAV_KEY)
-  const isDefault = isDefaultNavOrder(order, scope)
+  const isDefault = isDefaultNavOrder(order)
   const docked = items.length > PHONE_BAR_COUNT + 1 ? PHONE_BAR_COUNT : items.length
 
   const changeOrder = async (next: NavKey[] | null) => {
@@ -79,12 +69,6 @@ export function TabOrderSection() {
         )
       ) : (
         <>
-          {hasHousehold && (
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <span className="text-sm text-sub">Tabs for</span>
-              <Segmented label="Book for tab order" value={scope} options={BOOK_OPTIONS} onChange={setChosen} />
-            </div>
-          )}
           <ul aria-label="Tab order" className="flex flex-col">
             {items.map((item, index) => (
               <TabOrderRow
@@ -93,7 +77,7 @@ export function TabOrderSection() {
                 position={movable.findIndex((row) => row.key === item.key)}
                 movableCount={movable.length}
                 busy={busy}
-                onMove={(direction) => void changeOrder(movedNavOrder(order, scope, item.key, direction))}
+                onMove={(direction) => void changeOrder(movedNavOrder(order, item.key, direction))}
                 divider={index === docked - 1 && items.length > docked}
               />
             ))}

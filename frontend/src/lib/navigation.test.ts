@@ -19,15 +19,12 @@ beforeEach(() => {
 })
 
 describe('navigation defaults', () => {
-  it('puts the tabs in the default order for each book', () => {
+  it('puts the tabs in the same default order for both books', () => {
     expect(PERSONAL_NAV.map((item) => item.label)).toEqual([
       'Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Budgets', 'Goals', 'Settings',
     ])
-    expect(HOUSEHOLD_NAV.map((item) => item.label)).toEqual([
-      'Insights', 'Investments', 'Reports', 'Budgets', 'Goals', 'Settings',
-    ])
-    expect(defaultNavOrder(SCOPE_PERSONAL)).toEqual(PERSONAL_NAV.map((item) => item.key))
-    expect(defaultNavOrder(SCOPE_HOUSEHOLD)).toEqual(HOUSEHOLD_NAV.map((item) => item.key))
+    expect(HOUSEHOLD_NAV.map((item) => item.label)).toEqual(PERSONAL_NAV.map((item) => item.label))
+    expect(defaultNavOrder()).toEqual(PERSONAL_NAV.map((item) => item.key))
   })
 
   it('names the legacy browser key by user and book', () => {
@@ -39,44 +36,44 @@ describe('navigation defaults', () => {
 
 describe('normalizeNavOrder', () => {
   it('falls back to the default for bad input', () => {
-    expect(normalizeNavOrder(null, SCOPE_PERSONAL)).toEqual(defaultNavOrder(SCOPE_PERSONAL))
-    expect(normalizeNavOrder({ order: ['budgets'] }, SCOPE_PERSONAL)).toEqual(defaultNavOrder(SCOPE_PERSONAL))
-    expect(normalizeNavOrder(['bogus', 3], SCOPE_PERSONAL)).toEqual(defaultNavOrder(SCOPE_PERSONAL))
+    expect(normalizeNavOrder(null)).toEqual(defaultNavOrder())
+    expect(normalizeNavOrder({ order: ['budgets'] })).toEqual(defaultNavOrder())
+    expect(normalizeNavOrder(['bogus', 3])).toEqual(defaultNavOrder())
   })
 
   it('keeps the stored order, drops unknown and duplicate keys, and adds missing tabs before Settings', () => {
-    expect(normalizeNavOrder(['budgets', 'settings', 'budgets', 'bogus', 'insights'], SCOPE_PERSONAL)).toEqual([
+    expect(normalizeNavOrder(['budgets', 'settings', 'budgets', 'bogus', 'insights'])).toEqual([
       'budgets', 'insights', 'accounts', 'investments', 'reports', 'transactions', 'goals', 'settings',
     ])
   })
 
   it('drops a tab that moved into Settings and adds one that a book gains later', () => {
-    expect(normalizeNavOrder(['goals', 'budgets', 'members', 'insights'], SCOPE_HOUSEHOLD)).toEqual([
-      'goals', 'budgets', 'insights', 'investments', 'reports', 'settings',
+    expect(normalizeNavOrder(['goals', 'budgets', 'members', 'insights'])).toEqual([
+      'goals', 'budgets', 'insights', 'accounts', 'investments', 'reports', 'transactions', 'settings',
     ])
   })
 
   it('never lets Settings move from the end', () => {
-    expect(normalizeNavOrder(['budgets', 'settings', 'insights'], SCOPE_PERSONAL).at(-1)).toBe('settings')
+    expect(normalizeNavOrder(['budgets', 'settings', 'insights']).at(-1)).toBe('settings')
   })
 
   it('knows when an order is the default', () => {
-    expect(isDefaultNavOrder(defaultNavOrder(SCOPE_PERSONAL), SCOPE_PERSONAL)).toBe(true)
-    expect(isDefaultNavOrder(defaultNavOrder(SCOPE_HOUSEHOLD), SCOPE_PERSONAL)).toBe(false)
+    expect(isDefaultNavOrder(defaultNavOrder())).toBe(true)
+    expect(isDefaultNavOrder(movedNavOrder(defaultNavOrder(), 'budgets', 1))).toBe(false)
   })
 })
 
 describe('movedNavOrder', () => {
   it('moves a tab one step, keeps Settings pinned and ignores moves past either end', () => {
-    const before = defaultNavOrder(SCOPE_PERSONAL)
-    expect(movedNavOrder(before, SCOPE_PERSONAL, 'insights', -1)).toEqual(before)
-    expect(movedNavOrder(before, SCOPE_PERSONAL, 'settings', -1)).toEqual(before)
-    expect(movedNavOrder(before, SCOPE_PERSONAL, 'goals', 1)).toEqual(before)
+    const before = defaultNavOrder()
+    expect(movedNavOrder(before, 'insights', -1)).toEqual(before)
+    expect(movedNavOrder(before, 'settings', -1)).toEqual(before)
+    expect(movedNavOrder(before, 'goals', 1)).toEqual(before)
 
-    expect(movedNavOrder(before, SCOPE_PERSONAL, 'budgets', 1)).toEqual([
+    expect(movedNavOrder(before, 'budgets', 1)).toEqual([
       'insights', 'accounts', 'investments', 'reports', 'transactions', 'goals', 'budgets', 'settings',
     ])
-    expect(movedNavOrder(['bogus' as never, ...before], SCOPE_PERSONAL, 'transactions', -1)).toEqual([
+    expect(movedNavOrder(['bogus' as never, ...before], 'transactions', -1)).toEqual([
       'insights', 'accounts', 'investments', 'transactions', 'reports', 'budgets', 'goals', 'settings',
     ])
   })
@@ -103,10 +100,13 @@ describe('pre-upgrade browser order', () => {
 })
 
 describe('orderNavItems', () => {
-  it('returns the items in the chosen order', () => {
-    const order = normalizeNavOrder(['budgets', 'insights'], SCOPE_HOUSEHOLD)
+  it('returns the items in the chosen order with each book’s addresses', () => {
+    const order = normalizeNavOrder(['budgets', 'insights'])
     expect(orderNavItems(SCOPE_HOUSEHOLD, order).map((item) => item.label)).toEqual([
-      'Budgets', 'Insights', 'Investments', 'Reports', 'Goals', 'Settings',
+      'Budgets', 'Insights', 'Accounts', 'Investments', 'Reports', 'Transactions', 'Goals', 'Settings',
+    ])
+    expect(orderNavItems(SCOPE_HOUSEHOLD, order).map((item) => item.to)).toEqual([
+      '/h/budgets', '/h/insights', '/accounts', '/h/investments', '/h/reports', '/transactions', '/h/goals', '/settings',
     ])
   })
 })

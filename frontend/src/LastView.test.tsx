@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import App from './App'
+import { sharedChoice } from './lib/keptViews'
 import { useScopeStore } from './store/scopeStore'
 import { useAuthStore } from './store/authStore'
 import * as fx from './test/fixtures'
@@ -74,8 +75,7 @@ const address = () => screen.getByTestId('address').textContent
 const rail = () => document.querySelector('aside') as HTMLElement
 const tab = (name: string) => fireEvent.click(within(rail()).getByRole('link', { name }))
 const switchTo = (name: string) => {
-  fireEvent.click(within(rail()).getByRole('button', { name: /^Switch book/ }))
-  fireEvent.click(within(screen.getByRole('menu', { name: 'Books' })).getByRole('menuitemradio', { name }))
+  fireEvent.click(within(screen.getByRole('group', { name: 'Book' })).getByRole('button', { name }))
 }
 const pick = (picker: string, period: string) => {
   fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${picker}: `) }))
@@ -95,7 +95,7 @@ describe('the last view', () => {
     import('./pages/ReportsPage'), import('./pages/TransactionsPage'),
   ]), 30_000)
 
-  it('shares one time between Insights and Reports, and leaves the other pages theirs', async () => {
+  it('shares one time across every page that shows time, and keeps it when switching', async () => {
     openApp('/insights')
     await spending()
     pick('Analysis period', '6M')
@@ -103,12 +103,70 @@ describe('the last view', () => {
     await time('Report period', '6M')
     pick('Report period', 'Last month')
     tab('Transactions')
-    expect(await time('Transaction period', 'All time')).toBeVisible()
+    expect(await time('Transaction period', 'Last month')).toBeVisible()
     tab('Investments')
     await screen.findByRole('heading', { name: 'Investments', level: 1 })
-    expect(screen.queryByRole('button', { name: /: Last month$/ })).toBeNull()
+    expect(await time('Investment period', 'Last month')).toBeVisible()
+    pick('Investment period', '1Y')
     tab('Insights')
-    expect(await time('Analysis period', 'Last month')).toBeVisible()
+    expect(await time('Analysis period', '1Y')).toBeVisible()
+    // Pages that do not show time have no picker.
+    tab('Goals')
+    await screen.findByRole('heading', { name: 'Goals', level: 1 })
+    expect(screen.queryByRole('button', { name: /period:/ })).toBeNull()
+    tab('Accounts')
+    await screen.findByRole('heading', { name: 'Accounts', level: 1 })
+    expect(screen.queryByRole('button', { name: /period:/ })).toBeNull()
+  })
+
+  it('opens old links without time on the shared time instead of the old per-page defaults', async () => {
+    server.use(http.get(`${API}/dashboard/portfolio`, () => json({
+      from: '2026-10-01', to: '2026-10-31', current: true, currency: 'USD', interval: 'month', joined: [],
+      gain: { total: '0', market: '0', dividends: '0', interest: '0', rewards: '0', fees: '0' },
+      accounts: [], complete: true, start: '0', end: '0', return: null,
+      net_deposits: { total: '0', deposits: '0', withdrawals: '0', other: '0' },
+      points: [], holdings: [], income: [], unpriced: [], oldest_price: null, activity: [], activity_count: 0,
+    })))
+    const first = openApp('/investments')
+    expect(await time('Investment period', 'This month')).toBeVisible()
+    pick('Investment period', 'Last month')
+    first.unmount()
+    const second = openApp('/transactions')
+    expect(await time('Transaction period', 'Last month')).toBeVisible()
+    pick('Transaction period', '1Y')
+    second.unmount()
+    openApp('/investments')
+    expect(await time('Investment period', '1Y')).toBeVisible()
+  })
+
+  it('shows the current shared time on browser back instead of the old one in the entry', async () => {
+    openApp('/insights')
+    await spending()
+    pick('Analysis period', '6M')
+    tab('Reports')
+    await time('Report period', '6M')
+    pick('Report period', '1Y')
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }))
+    await waitFor(() => expect(address()).toMatch(/^\/insights/))
+    expect(await time('Analysis period', '1Y')).toBeVisible()
+  })
+
+  it('keeps a chart link’s days for that Transactions visit only and leaves the shared time alone', async () => {
+    openApp('/insights')
+    await spending()
+    pick('Analysis period', '6M')
+    expect(sharedChoice(1)).toEqual({ key: '6m' })
+    const card = await spending()
+    fireEvent.click(await within(card).findByRole('link', { name: 'Groceries transactions' }))
+    await waitFor(() => expect(address()).toMatch(/^\/transactions\?spending=1/))
+    expect(await time('Transaction period', 'Custom')).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: '6m' })
+
+    tab('Insights')
+    expect(await time('Analysis period', '6M')).toBeVisible()
+    tab('Transactions')
+    expect(await time('Transaction period', '6M')).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: '6m' })
   })
 
   it('moves “This month” on when the month changes', async () => {
@@ -125,15 +183,25 @@ describe('the last view', () => {
     expect(asked).not.toContain('2026-10-01 2026-10-31')
   })
 
-  it('keeps days the user picked on both pages, and a link with its own days wins', async () => {
-    const first = openApp('/insights?period=custom&from=2026-09-05&to=2026-09-20')
+  it('keeps days the user picked on every page, and a link with its own days wins for one visit', async () => {
+    const first = openApp('/insights')
     await spending()
+    fireEvent.click(screen.getByRole('button', { name: /^Analysis period: / }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Analysis period' })).getByRole('button', { name: 'Custom' }))
+    const custom = await screen.findByRole('dialog', { name: 'Custom period' })
+    fireEvent.change(within(custom).getByLabelText('From'), { target: { value: '2026-09-05' } })
+    fireEvent.change(within(custom).getByLabelText('To'), { target: { value: '2026-09-20' } })
+    fireEvent.click(within(custom).getByRole('button', { name: 'Apply' }))
     tab('Reports')
     expect(await screen.findByText(/Sep.5.–.Sep.20,.2026/)).toBeVisible()
     first.unmount()
     openApp('/reports?period=1y&tab=spending')
     expect(await time('Report period', '1Y')).toBeVisible()
     expect(screen.getByRole('tab', { name: 'Spending' })).toHaveAttribute('aria-selected', 'true')
+    // The link's 1Y belonged to that visit only; the next page opens on the
+    // shared custom days.
+    tab('Insights')
+    expect(await time('Analysis period', 'Custom')).toBeVisible()
   })
 
   it('opens a page with what it showed and replaces it in place, with a second device’s change', async () => {
@@ -180,18 +248,19 @@ describe('the last view', () => {
     expect(within(card).queryByText('$121.00')).toBeNull()
   })
 
-  it('keeps the two books apart, each with its own view and figures', async () => {
-    openApp('/insights?period=6m')
+  it('keeps each book’s figures apart while the chosen time is shared', async () => {
+    openApp('/insights')
     await within(await spending()).findAllByText('$121.00')
+    pick('Analysis period', '6M')
     switchTo('Household')
     await waitFor(() => expect(address()).toMatch(/^\/h\/insights/))
     expect(await within(await spending()).findAllByText('$900.00')).not.toHaveLength(0)
     expect(screen.queryByText('$121.00')).toBeNull()
-    expect(await time('Analysis period', 'This month')).toBeVisible()
+    expect(await time('Analysis period', '6M')).toBeVisible()
     pick('Analysis period', '1Y')
     switchTo('Personal')
     await waitFor(() => expect(address()).toMatch(/^\/insights/))
-    expect(await time('Analysis period', '6M')).toBeVisible()
+    expect(await time('Analysis period', '1Y')).toBeVisible()
     expect(await within(await spending()).findAllByText('$121.00')).not.toHaveLength(0)
     expect(screen.queryByText('$900.00')).toBeNull()
   })

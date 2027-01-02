@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useLocation } from 'react-router-dom'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { expectHealthySmoke, renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { keepSharedTime, sharedChoice } from '../lib/keptViews'
+import { useScopeStore } from '../store/scopeStore'
 import { BudgetsPage } from './BudgetsPage'
 
 function Location() {
@@ -197,16 +199,15 @@ describe('BudgetsPage smoke', () => {
     renderPage(<BudgetsPage />)
     const next = await screen.findByRole('button', { name: 'Next month' })
     expect((next as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.queryByRole('button', { name: 'This month' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Budget month: This month' })).toBeVisible()
 
     const now = new Date()
     const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
     const prevMonth = prev.toISOString().slice(0, 7)
     const lastDay = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
-    const label = prev.toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
-    expect(await screen.findByText(label)).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Budget month: Last month' })).toBeVisible()
     await waitFor(() => expect(ons).toContain(lastDay))
     expect(lastDay.startsWith(prevMonth)).toBe(true)
     expect(await screen.findByText(/\$77\.00/)).toBeTruthy()
@@ -214,8 +215,9 @@ describe('BudgetsPage smoke', () => {
     expect(screen.getByText(/1 weekly, annual or paused budget is only shown for the current period/)).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(false)
 
-    fireEvent.click(screen.getByRole('button', { name: 'This month' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
     await waitFor(() => expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(await screen.findByRole('button', { name: 'Budget month: This month' })).toBeVisible()
     await expectHealthySmoke()
   })
 
@@ -318,5 +320,130 @@ describe('BudgetsPage budget card', () => {
     renderPage(<BudgetsPage />)
     expect((await openBudget()).getByText('Oct 26 – Nov 1, 2026')).toBeTruthy()
     expect(screen.queryByText(/2026-10-26/)).toBeNull()
+  })
+})
+
+
+describe('BudgetsPage shared time', () => {
+  beforeEach(() => {
+    resetStores()
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 15, 12) })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('shows the month of the shared time’s last day, writes picks to the shared time and keeps arrows', async () => {
+    const ons: (string | null)[] = []
+    server.use(http.get('*/budgets/spend', ({ request }) => {
+      ons.push(new URL(request.url).searchParams.get('on'))
+      return HttpResponse.json({ data: [fx.budgetSpend1], total: 1 })
+    }))
+    keepSharedTime(1, { key: 'custom', from: '2026-10-05', to: '2026-11-20' })
+    renderPage(<BudgetsPage />)
+    expect(await screen.findByRole('button', { name: 'Budget month: November 2026' })).toBeVisible()
+    expect(screen.getByText('Showing November 2026')).toBeVisible()
+    await waitFor(() => expect(ons).toContain('2026-11-30'))
+    // Opening Budgets does not change the shared choice.
+    expect(sharedChoice(1)).toEqual({ key: 'custom', from: '2026-10-05', to: '2026-11-20' })
+
+    // Arrows are always there and step one month at a time.
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    expect(await screen.findByRole('button', { name: 'Budget month: October 2026' })).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: 'custom', from: '2026-10-01', to: '2026-10-31' })
+    await waitFor(() => expect(ons).toContain('2026-10-31'))
+
+    // Picking from the shared list also changes the shared time. 1Y ends in
+    // this month, so Budgets shows this month and says which one it shows.
+    fireEvent.click(screen.getByRole('button', { name: 'Budget month: October 2026' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Budget month' })).getByRole('button', { name: '1Y' }))
+    expect(await screen.findByRole('button', { name: 'Budget month: This month' })).toBeVisible()
+    expect(screen.getByText('Showing January 2027')).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: '1y' })
+    expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeVisible()
+
+    // Last month is written as Last month, and going back to this month as This month.
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+    expect(await screen.findByRole('button', { name: 'Budget month: Last month' })).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: 'last-month' })
+    expect(screen.queryByText(/^Showing /)).toBeNull()
+    expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+    expect(await screen.findByRole('button', { name: 'Budget month: This month' })).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: 'month' })
+    expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('applies a one-visit month link without changing the shared time, and a pick writes it', async () => {
+    keepSharedTime(1, { key: '1y' })
+    renderPage(<BudgetsPage />, '/budgets?month=2026-10')
+    expect(await screen.findByRole('button', { name: 'Budget month: October 2026' })).toBeVisible()
+    expect(screen.getByText('Showing October 2026')).toBeVisible()
+    expect(sharedChoice(1)).toEqual({ key: '1y' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Budget month: October 2026' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Budget month' })).getByRole('button', { name: 'Last month' }))
+    await waitFor(() => expect(sharedChoice(1)).toEqual({ key: 'last-month' }))
+    expect(await screen.findByRole('button', { name: 'Budget month: Last month' })).toBeVisible()
+    expect(screen.queryByText(/^Showing /)).toBeNull()
+  })
+})
+
+describe('BudgetsPage scope switch', () => {
+  beforeEach(() => {
+    resetStores()
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 15, 12) })
+    useScopeStore.setState({
+      active: 'personal', preferred: 'personal', available: ['personal', 'household'], householdId: 10,
+      hydrated: true, loading: false, error: null,
+    })
+    server.use(
+      http.patch('*/me/scope', async ({ request }) => {
+        const body = (await request.json()) as { scope: string }
+        return HttpResponse.json({ data: { active: body.scope, available: ['personal', 'household'], household_id: 10 } })
+      }),
+    )
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('closes an open budget drawer and its edit form on switch and does not reopen them on return', async () => {
+    const sharedBudget = { ...fx.budget1, id: 2, user_id: null, household_id: 10, amount: '900' }
+    const sharedSpend = { ...fx.budgetSpend1, budget_id: 2 }
+    server.use(
+      http.get('*/budgets', ({ request }) => HttpResponse.json({
+        data: [new URL(request.url).searchParams.get('scope') === 'household' ? sharedBudget : fx.budget1], total: 1,
+      })),
+      http.get('*/budgets/spend', ({ request }) => HttpResponse.json({
+        data: [new URL(request.url).searchParams.get('scope') === 'household' ? sharedSpend : fx.budgetSpend1], total: 1,
+      })),
+    )
+    const clickBook = (label: 'Personal' | 'Household') => {
+      const group = document.querySelector('[role="group"][aria-label="Book"]')!
+      fireEvent.click(within(group as HTMLElement).getByText(label))
+    }
+    renderPage(<><BudgetsPage /><Location /></>, '/budgets')
+    await openBudget()
+    expect(screen.getByTestId('location').textContent).toBe('/budgets?budget=1')
+    clickBook('Household')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/h/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    clickBook('Personal')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Budgets', level: 1 })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    const drawer = await openBudget()
+    fireEvent.click(drawer.getByRole('button', { name: 'Edit Groceries budget' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit budget' })).toBeInTheDocument()
+    clickBook('Household')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/h/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    clickBook('Personal')
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Budgets', level: 1 })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

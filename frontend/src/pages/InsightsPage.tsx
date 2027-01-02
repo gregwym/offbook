@@ -8,7 +8,9 @@ import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights
 import { periodOf, readChoice, writeChoice } from '../lib/period'
 import { todayISO } from '../lib/today'
 import { DateDisplay } from '../components/DateDisplay'
+import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
+import { ScopeSwitch } from '../components/ScopeSwitch'
 import { StaleNote } from '../components/StaleNote'
 import { AccountsCard } from '../components/insights/AccountsCard'
 import { AllocationCard, AllocationDetail } from '../components/insights/AllocationCard'
@@ -24,7 +26,7 @@ import { type PeriodView, SPENDING_VIEWS, whileLoading } from '../components/ins
 
 export function InsightsPage() {
   const result = useScopedInsights()
-  const [params, setParams] = useKeptView(result.scope, 'insights')
+  const [params, setParams] = useKeptView('insights')
   const choice = readChoice(params)
   const loaded = result.state === 'ready' ? result.data : null
   const chosen = periodOf(choice, todayISO(), loaded?.history_from)
@@ -41,15 +43,6 @@ export function InsightsPage() {
     report.before !== undefined && report.budgets !== undefined
   const showCards = loaded != null && !isFreshSignup(loaded) && loaded.recurring !== null && factsInputs
 
-  if (result.householdMissing) {
-    return (
-      <div className="card empty">
-        <Wallet size={28} className="mx-auto mb-2 text-soft" />
-        <h1 className="card-title">No household yet</h1>
-        <p className="mt-1">Use the book switcher to create or join a household.</p>
-      </div>
-    )
-  }
 
   const picker = <PeriodPicker choice={choice} period={chosen} start={loaded?.history_from} onChange={(next) => setParams((now) => writeChoice(now, next))} />
   const reload = () => {
@@ -61,6 +54,9 @@ export function InsightsPage() {
   // The days on screen. Where they do not fit on one line, each date stays whole.
   const days = view.period.label.replace(/(?<!–) /g, '\u00a0')
 
+  // Switching book closes any opened detail; the address parameters are
+  // dropped with the switch (ScopeSwitch, AppShell) before the new book shows.
+
   // Cards arrive one by one and their heights change as they do; keepScroll
   // holds a restored place until the last one is in.
   const filling = result.state === 'loading' ||
@@ -69,16 +65,25 @@ export function InsightsPage() {
     <div data-filling={filling || undefined}>
       {/* The header stays in view while the cards it sets the days of do. */}
       <div>
-        <PageHeader title="Insights" pinned={started} sub={started && <span className={whileLoading(view)}>{days}</span>}>
-          {started && picker}
+        <PageHeader
+          title="Insights"
+          pinned={result.ready && !result.householdMissing}
+          sub={started && <span className={whileLoading(view)}>{days}</span>}
+          time={result.ready && !result.householdMissing ? picker : undefined}
+          scope={<ScopeSwitch />}
+        >
         </PageHeader>
-        {!loading && <StaleNote answers={[...result.answers, ...period.answers]} retry={reload} />}
-        {(result.state === 'loading' || (started && !showCards)) && <div className="card empty">Loading…</div>}
-        {result.state === 'error' && <div className="note note-error">{result.error}</div>}
-        {loaded && (started ? (showCards ? <PeriodCards data={loaded} view={view} viewKey={viewKey} params={params} setParams={setParams} /> : null) : <FreshSignupEmpty />)}
+        {result.householdMissing ? <NoHousehold /> : (
+          <>
+            {!loading && <StaleNote answers={[...result.answers, ...period.answers]} retry={reload} />}
+            {(result.state === 'loading' || (started && !showCards)) && <div className="card empty">Loading…</div>}
+            {result.state === 'error' && <div className="note note-error">{result.error}</div>}
+            {loaded && (started ? (showCards ? <PeriodCards data={loaded} view={view} viewKey={viewKey} params={params} setParams={setParams} /> : null) : <FreshSignupEmpty />)}
+          </>
+        )}
       </div>
-      {showCards && <TodayCards data={loaded} reload={reload} />}
-      {showCards && <Details data={loaded} view={view} picker={picker} reload={reload} />}
+      {!result.householdMissing && showCards && <TodayCards data={loaded} reload={reload} />}
+      {!result.householdMissing && showCards && <Details data={loaded} view={view} picker={picker} reload={reload} />}
     </div>
   )
 }

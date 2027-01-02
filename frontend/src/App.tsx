@@ -1,8 +1,9 @@
 import { Suspense, useEffect } from 'react'
-import { Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { ServerUnreachable } from './components/ServerUnreachable'
 import { setUnauthorizedHandler } from './api/client'
+import { bookForPath, personalPathForHouseholdPath } from './lib/bookRoutes'
 import { page } from './lib/offline'
 import { useAuthStore } from './store/authStore'
 // Auth-flow pages are eager — they're the front door before sign-in and
@@ -63,7 +64,9 @@ export default function App() {
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
           <Route index element={<Navigate to="/insights" replace />} />
-          <Route path="/insights" element={<LazyRoute><InsightsPage /></LazyRoute>} />
+          {/* Paired personal and household surfaces share one route element so
+              switching books keeps the page mounted, with its header and
+              local state in place. */}
           {/* Legacy dashboard path: keep redirecting so bookmarks survive. */}
           <Route path="/dashboard" element={<Navigate to="/insights" replace />} />
           <Route path="/accounts" element={<LazyRoute><AccountsPage /></LazyRoute>} />
@@ -84,33 +87,41 @@ export default function App() {
           <Route path="/import" element={<Navigate to="/accounts/add" replace />} />
           <Route path="/transactions" element={<LazyRoute><TransactionsPage /></LazyRoute>} />
           <Route path="/rules" element={<LazyRoute><RulesPage /></LazyRoute>} />
-          <Route path="/budgets" element={<LazyRoute><BudgetsPage /></LazyRoute>} />
-          <Route path="/savings-goals" element={<LazyRoute><SavingsGoalsPage /></LazyRoute>} />
-          <Route path="/investments" element={<LazyRoute><InvestmentsPage /></LazyRoute>} />
-          <Route path="/reports" element={<LazyRoute><ReportsPage /></LazyRoute>} />
           {/* /ai is deferred in v6 — AI provider config lives in Settings.
               Redirect bookmarks to Settings rather than 404. */}
           <Route path="/ai" element={<Navigate to="/settings/ai" replace />} />
           <Route path="/settings/:section?" element={<LazyRoute><SettingsPage /></LazyRoute>} />
-
-          {/* Household surfaces reuse the scope-agnostic pages — the active
-              scope swaps the data source, not the component (v6 IA). */}
-          <Route path="/h/investments" element={<LazyRoute><InvestmentsPage /></LazyRoute>} />
-          <Route path="/h/insights"  element={<LazyRoute><InsightsPage /></LazyRoute>} />
-          <Route path="/h/reports"   element={<LazyRoute><ReportsPage /></LazyRoute>} />
-          <Route path="/h/dashboard" element={<Navigate to="/h/insights" replace />} />
-          <Route path="/h/budgets"   element={<LazyRoute><BudgetsPage /></LazyRoute>} />
-          <Route path="/h/goals"     element={<LazyRoute><SavingsGoalsPage /></LazyRoute>} />
           {/* Settings is one page for both books. Old addresses lead there. */}
+          <Route path="/h/dashboard" element={<Navigate to="/h/insights" replace />} />
           <Route path="/h/members"   element={<Navigate to="/settings/members" replace />} />
           <Route path="/h/ai"        element={<Navigate to="/settings/ai" replace />} />
           <Route path="/h/settings"  element={<Navigate to="/settings/household" replace />} />
-          {/* An address nothing answers to would be an empty page. */}
-          <Route path="*" element={<Navigate to="/insights" replace />} />
+          {/* Paired book surfaces and the fallback for unknown addresses. */}
+          <Route path="*" element={<BookPage />} />
         </Route>
       </Route>
     </Routes>
   )
+}
+
+
+// BookPage shows one of the five paired surfaces and keeps the same page
+// component mounted while the address moves between its personal and
+// household paths. An address nothing answers to leads to Insights.
+function BookPage() {
+  const { pathname } = useLocation()
+  const personal = bookForPath(pathname) === 'household' ? personalPathForHouseholdPath(pathname) : pathname
+  const Page = BOOK_PAGES[personal]
+  if (!Page) return <Navigate to="/insights" replace />
+  return <LazyRoute><Page /></LazyRoute>
+}
+
+const BOOK_PAGES: Record<string, React.ComponentType> = {
+  '/insights': InsightsPage,
+  '/reports': ReportsPage,
+  '/investments': InvestmentsPage,
+  '/budgets': BudgetsPage,
+  '/savings-goals': SavingsGoalsPage,
 }
 
 // LazyRoute wraps every code-split route with the same Suspense fallback

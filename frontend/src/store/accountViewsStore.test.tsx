@@ -9,7 +9,7 @@ import {
   patchAccountSettings,
   resetAccountBackend,
 } from '../test/accountBackend'
-import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL } from '../types/scope'
+import { SCOPE_PERSONAL } from '../types/scope'
 import { useAccountViews, useAccountViewsStore, useNavOrder } from './accountViewsStore'
 import { useAuthStore } from './authStore'
 import { defaultNavOrder } from '../lib/navigation'
@@ -25,8 +25,8 @@ function useViews(userId: number | null, refresh?: 'all' | 'reports') {
   return renderHook(function useProbe() {
     return {
       views: useAccountViews(userId, refresh ? { refreshOnMount: refresh } : undefined),
-      personal: useNavOrder(userId, SCOPE_PERSONAL),
-      household: useNavOrder(userId, SCOPE_HOUSEHOLD),
+      personal: useNavOrder(userId),
+      household: useNavOrder(userId),
     }
   })
 }
@@ -40,7 +40,7 @@ function legacyReports(userId: number, scope: string, reports: unknown) {
 }
 
 describe('account tab order', () => {
-  it('reads both books from the account and normalizes unknown keys', async () => {
+  it('reads the personal order from the account, normalizes unknown keys and ignores the old household column', async () => {
     patchAccountSettings(1, {
       nav_order_personal: ['budgets', 'bogus', 'budgets', 'insights', 'settings'],
       nav_order_household: ['goals', 'insights'],
@@ -50,9 +50,8 @@ describe('account tab order', () => {
     expect(result.current.personal).toEqual([
       'budgets', 'insights', 'accounts', 'investments', 'reports', 'transactions', 'goals', 'settings',
     ])
-    expect(result.current.household).toEqual([
-      'goals', 'insights', 'investments', 'reports', 'budgets', 'settings',
-    ])
+    expect(result.current.household).toEqual(result.current.personal)
+    expect(accountSettingsView(1).nav_order_household).toEqual(['goals', 'insights'])
   })
 
   it('keeps the account order when the browser still holds another order', async () => {
@@ -77,11 +76,11 @@ describe('account tab order', () => {
       'budgets', 'insights', 'goals', 'accounts', 'investments', 'reports', 'transactions', 'settings',
     ])
     expect(accountSettingsView(1).nav_order_personal).toEqual(result.current.personal)
-    // The household value was the default, so there was nothing to upload.
     expect(accountSettingsView(1).nav_order_household).toBeUndefined()
-    expect(result.current.household).toEqual(defaultNavOrder(SCOPE_HOUSEHOLD))
+    expect(result.current.household).toEqual(result.current.personal)
     expect(window.localStorage.getItem('offbook.nav.order.1.personal')).toBeNull()
-    expect(window.localStorage.getItem('offbook.nav.order.1.household')).toBeNull()
+    // The old household browser copy is not read or uploaded.
+    expect(window.localStorage.getItem('offbook.nav.order.1.household')).not.toBeNull()
   })
 
   it('uploads an order an already-open old page writes to this device before a refresh', async () => {
@@ -119,27 +118,24 @@ describe('account tab order', () => {
     expect(window.localStorage.getItem('offbook.nav.order.1.personal')).toBeNull()
   })
 
-  it('saves a moved order for each book and resets the chosen book to default through the account', async () => {
+  it('saves one moved order for both books and resets it to default through the account', async () => {
+    patchAccountSettings(1, { nav_order_household: ['goals', 'insights', 'investments', 'reports', 'budgets', 'settings'] })
     const { result } = useViews(1)
     await waitFor(() => expect(result.current.views.ready).toBe(true))
     await act(async () => {
       await useAccountViewsStore.getState().setNavOrder(1, SCOPE_PERSONAL, [
         'insights', 'accounts', 'investments', 'reports', 'transactions', 'goals', 'budgets', 'settings',
       ])
-      await useAccountViewsStore.getState().setNavOrder(1, SCOPE_HOUSEHOLD, [
-        'goals', 'insights', 'investments', 'reports', 'budgets', 'settings',
-      ])
     })
     expect(accountSettingsView(1).nav_order_personal).toContain('goals')
-    expect(accountSettingsView(1).nav_order_household?.slice(0, 1)).toEqual(['goals'])
+    expect(accountSettingsView(1).nav_order_household).toEqual(['goals', 'insights', 'investments', 'reports', 'budgets', 'settings'])
 
     await act(async () => {
       await useAccountViewsStore.getState().setNavOrder(1, SCOPE_PERSONAL, null)
     })
     expect(accountSettingsView(1).nav_order_personal).toBeUndefined()
-    expect(result.current.personal).toEqual(defaultNavOrder(SCOPE_PERSONAL))
-    // Resetting one book leaves the other one alone.
-    expect(result.current.household[0]).toBe('goals')
+    expect(result.current.personal).toEqual(defaultNavOrder())
+    expect(result.current.household).toEqual(defaultNavOrder())
   })
 
   it('leaves the saved order alone and reports failure when a move cannot be saved', async () => {
@@ -150,7 +146,7 @@ describe('account tab order', () => {
     await act(async () => {
       await expect(useAccountViewsStore.getState().setNavOrder(1, SCOPE_PERSONAL, ['budgets'])).rejects.toThrow()
     })
-    expect(result.current.personal).toEqual(defaultNavOrder(SCOPE_PERSONAL))
+    expect(result.current.personal).toEqual(defaultNavOrder())
     expect(accountSettingsView(1).nav_order_personal).toBeUndefined()
   })
 })
@@ -294,7 +290,7 @@ describe('account saved reports', () => {
     expect(useAccountViewsStore.getState().status).toBe('ready')
     expect(useAccountViewsStore.getState().savedReports).toEqual([])
     expect(useAccountViewsStore.getState().navOrders).toEqual({ personal: null, household: null })
-    expect(result.current.personal).toEqual(defaultNavOrder(SCOPE_PERSONAL))
+    expect(result.current.personal).toEqual(defaultNavOrder())
     expect(backendReportsFor(1)).toHaveLength(1)
     expect(result.current.views.ready).toBe(false)
   })

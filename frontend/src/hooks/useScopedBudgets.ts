@@ -4,6 +4,8 @@ import { useMemo } from 'react'
 import { createBudget, deleteBudget, getBudgetSummary, listBudgets, listBudgetSpend, updateBudget } from '../api/budgets'
 import { pastMonth } from '../lib/keptViews'
 import { budgetsOn, currentMonth } from '../lib/month'
+import { type PeriodChoice, monthChoice, monthOfChoice, readChoice, writeChoice } from '../lib/period'
+import { todayISO } from '../lib/today'
 import type { Answer } from '../lib/readCache'
 import type { Budget, BudgetMonthSummary, BudgetPeriod, BudgetSpend } from '../types/budget'
 import type { Scope } from '../types/scope'
@@ -28,7 +30,11 @@ export type UseScopedBudgets = {
   scope: Scope
   // Month on view as YYYY-MM; null is the current period.
   month: string | null
+  // The shared time choice.
+  choice: PeriodChoice
   setMonth: (month: string | null) => void
+  // Picks a time from the shared list, dropping any one-visit month link.
+  setChoice: (next: PeriodChoice) => void
   rows: BudgetRow[]
   // The budgets were read at least once, so an empty list means none.
   loaded: boolean
@@ -56,8 +62,12 @@ const NONE: BudgetRow[] = []
 export function useScopedBudgets(): UseScopedBudgets {
   const { scope, ready, householdMissing, canMutate } = useBook()
   // In the address, so the way back from a budget's transactions keeps it.
-  const [params, setParams] = useKeptView(scope, 'budgets')
-  const month = pastMonth(params.get('month'))
+  const [params, setParams] = useKeptView('budgets')
+  const choice = readChoice(params)
+  const day = todayISO()
+  // A link may name one month for this visit; otherwise Budgets shows the
+  // month of the last day of the shared time, capped at this month.
+  const month = pastMonth(params.get('month')) ?? monthOfChoice(choice, day)
   const on = month ?? currentMonth()
   const key = (part: string) => (ready ? `${scope}/budgets${part}` : null)
   // The budgets themselves have to load. Spending and the month's totals only
@@ -87,11 +97,16 @@ export function useScopedBudgets(): UseScopedBudgets {
   return {
     scope,
     month,
+    choice,
     setMonth: (next) => setParams((now) => {
       const at = new URLSearchParams(now)
-      if (next) at.set('month', next)
-      else at.delete('month')
-      return at
+      at.delete('month')
+      return writeChoice(at, monthChoice(next ?? currentMonth(), day))
+    }),
+    setChoice: (next) => setParams((now) => {
+      const at = new URLSearchParams(now)
+      at.delete('month')
+      return writeChoice(at, next)
     }),
     // The limits and their spending come in together.
     rows: budgets.data && waiting(spend) && !shownSpend ? NONE : rows,

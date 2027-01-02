@@ -32,7 +32,9 @@ export function SliceRows({ parts, sum, on, currency, pick, rowLabel }: { parts:
               <AmountDisplay amount={p.amount} currency={currency} />
               {p.note}
             </span>
-            {!p.unshared && <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(p.value, sum)}</span>}
+            {p.unshared
+              ? <span className="w-9 md:@max-md:hidden" aria-hidden="true" />
+              : <span className="w-9 text-right text-xs text-sub md:@max-md:hidden">{share(p.value, sum)}</span>}
           </button>
           {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="-mr-1.5 w-8.5 shrink-0" />}
         </li>

@@ -47,7 +47,7 @@ export function pickDays(from: string, to: string) {
 }
 
 // leftAt says how the user, number 1, last left a page of their own book.
-export const leftAt = (page: KeptPage, view: string) => keepView(1, SCOPE_PERSONAL, page, new URLSearchParams(view))
+export const leftAt = (page: KeptPage, view: string) => keepView(1, page, new URLSearchParams(view))
 
 // resetStores restores every zustand store's data fields to its initial
 // shape. Only data fields are touched (partial `set`, not replace) so the
@@ -105,6 +105,7 @@ export function signInAs(id: number) {
 export function setHouseholdScope(householdId: number) {
   useScopeStore.setState({
     active: 'household',
+    preferred: 'household',
     available: ['personal', 'household'],
     householdId,
     hydrated: true,
