@@ -9,7 +9,7 @@ export type Part = Slice & { value: number; color: string }
 
 // SliceRows lists the parts of a chart. A row reads its part in the chart; the
 // arrow at its end opens it.
-export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; sum: number; on?: Part; currency?: string; pick: Pick }) {
+export function SliceRows({ parts, sum, on, currency, pick, rowLabel }: { parts: Part[]; sum: number; on?: Part; currency?: string; pick: Pick; rowLabel?: (part: Part, sum: number) => string }) {
   const linked = parts.some((p) => p.to || p.onOpen)
   return (
     <ul className="min-w-0">
@@ -17,6 +17,7 @@ export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; s
         <li key={p.key} className="flex items-center">
           <button
             type="button"
+            aria-label={rowLabel?.(p, sum)}
             aria-pressed={pick.pinned === p.key}
             onClick={() => pick.toggle(p.key)}
             onMouseEnter={() => pick.hover(p.key)}

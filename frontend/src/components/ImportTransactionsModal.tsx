@@ -70,7 +70,10 @@ type Reading = { consent: boolean; allowDuplicate?: boolean }
 // only after an explicit click. Notices about a preview inform the owner and never
 // disable Import.
 export function ImportTransactionsModal({ accounts, initialAccountID, initialJob, showList = false, onClose, onImported, onUndone, onDismissed }: Props) {
-  const [accountID, setAccountID] = useState(initialAccountID ? String(initialAccountID) : '')
+  const importable = useMemo(() => accounts.filter((a) => a.account_type !== 'fixed_asset'), [accounts])
+  const [accountID, setAccountID] = useState(
+    initialAccountID && importable.some((a) => a.id === initialAccountID) ? String(initialAccountID) : '',
+  )
   const [files, setFiles] = useState<File[]>(() => {
     const keptFile = keptOriginal(initialJob)
     return keptFile ? [keptFile] : []
@@ -129,7 +132,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
   const runSeq = useRef(0)
   useEffect(() => () => { runSeq.current++; if (saveAbort.current) saveAbort.current.stop = true }, [])
 
-  const account = useMemo(() => accounts.find((a) => String(a.id) === accountID), [accounts, accountID])
+  const account = useMemo(() => importable.find((a) => String(a.id) === accountID), [importable, accountID])
   const multiple = files.length > 1 || (batchDraft && files.length > 0)
   const batchNeedsAI = multiple && files.some((f) => fileMode(f) === 'ai')
   const mode: 'csv' | 'ai' = job ? (job.source === 'csv' ? 'csv' : 'ai')
@@ -839,7 +842,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, initialJob
               }}
             >
               <option value="">(choose an account first)</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {importable.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
             {!accountID && <p className="mt-1 text-xs text-sub">Choose the destination account before selecting a file.</p>}
           </Field>

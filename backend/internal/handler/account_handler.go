@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -43,15 +44,17 @@ func (h *AccountHandler) Register(g *gin.RouterGroup) {
 // the opening cash position quantity per ADR-0013 — there is no scalar
 // balance column anymore.
 type createAccountRequest struct {
-	Name            string           `json:"name"`
-	InstitutionSlug string           `json:"institution_slug"`
-	AccountType     string           `json:"account_type"`
-	Currency        string           `json:"currency"`
-	Balance         *decimal.Decimal `json:"balance"`
-	LastFour        *string          `json:"last_four"`
-	IsActive        *bool            `json:"is_active"`
-	TaxTreatment    *string          `json:"tax_treatment"`
-	Unsecured       *bool            `json:"unsecured"`
+	Name                string           `json:"name"`
+	InstitutionSlug     string           `json:"institution_slug"`
+	AccountType         string           `json:"account_type"`
+	Currency            string           `json:"currency"`
+	Balance             *decimal.Decimal `json:"balance"`
+	BalanceAsOf         *string          `json:"balance_as_of"`
+	LastFour            *string          `json:"last_four"`
+	IsActive            *bool            `json:"is_active"`
+	TaxTreatment        *string          `json:"tax_treatment"`
+	Unsecured           *bool            `json:"unsecured"`
+	FixedAssetAccountID json.RawMessage  `json:"fixed_asset_account_id"`
 }
 
 func (h *AccountHandler) Create(c *gin.Context) {
@@ -72,6 +75,22 @@ func (h *AccountHandler) Create(c *gin.Context) {
 	}
 	if req.Balance != nil {
 		in.OpeningBalance = *req.Balance
+	}
+	if len(req.FixedAssetAccountID) > 0 && string(req.FixedAssetAccountID) != "null" {
+		var link int64
+		if err := json.Unmarshal(req.FixedAssetAccountID, &link); err != nil || link <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "fixed_asset_account_id must be a fixed asset account id", "code": "INVALID_ACCOUNT"})
+			return
+		}
+		in.FixedAssetAccountID = &link
+	}
+	if req.BalanceAsOf != nil && *req.BalanceAsOf != "" {
+		d, err := time.Parse("2006-01-02", *req.BalanceAsOf)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "balance_as_of must be YYYY-MM-DD", "code": "INVALID_REQUEST"})
+			return
+		}
+		in.BalanceAsOf = &d
 	}
 	a, err := h.svc.Create(c.Request.Context(), auth.MustUserID(c.Request.Context()), in)
 	if err != nil {
@@ -154,14 +173,15 @@ func (h *AccountHandler) List(c *gin.Context) {
 // from positions × prices. To change balance, write a transaction (cash
 // account) or upsert the position (trade leg).
 type updateAccountRequest struct {
-	Name            *string `json:"name"`
-	InstitutionSlug *string `json:"institution_slug"`
-	AccountType     *string `json:"account_type"`
-	Currency        *string `json:"currency"`
-	LastFour        *string `json:"last_four"`
-	IsActive        *bool   `json:"is_active"`
-	TaxTreatment    *string `json:"tax_treatment"`
-	Unsecured       *bool   `json:"unsecured"`
+	Name                *string         `json:"name"`
+	InstitutionSlug     *string         `json:"institution_slug"`
+	AccountType         *string         `json:"account_type"`
+	Currency            *string         `json:"currency"`
+	LastFour            *string         `json:"last_four"`
+	IsActive            *bool           `json:"is_active"`
+	TaxTreatment        *string         `json:"tax_treatment"`
+	Unsecured           *bool           `json:"unsecured"`
+	FixedAssetAccountID json.RawMessage `json:"fixed_asset_account_id"`
 }
 
 func (h *AccountHandler) Update(c *gin.Context) {
@@ -174,7 +194,24 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	a, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, service.UpdateAccountInput(req))
+	in := service.UpdateAccountInput{
+		Name: req.Name, InstitutionSlug: req.InstitutionSlug, AccountType: req.AccountType,
+		Currency: req.Currency, LastFour: req.LastFour, IsActive: req.IsActive,
+		TaxTreatment: req.TaxTreatment, Unsecured: req.Unsecured,
+	}
+	if req.FixedAssetAccountID != nil {
+		if string(req.FixedAssetAccountID) == "null" {
+			in.ClearFixedAssetAccountID = true
+		} else {
+			var link int64
+			if err := json.Unmarshal(req.FixedAssetAccountID, &link); err != nil || link <= 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "fixed_asset_account_id must be a fixed asset account id", "code": "INVALID_ACCOUNT"})
+				return
+			}
+			in.FixedAssetAccountID = &link
+		}
+	}
+	a, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -278,6 +315,9 @@ func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 		errors.Is(err, service.ErrInvalidCurrency),
 		errors.Is(err, service.ErrInvalidLastFour),
 		errors.Is(err, service.ErrInvalidTaxTreatment),
+		errors.Is(err, service.ErrInvalidFixedAssetLink),
+		errors.Is(err, service.ErrOnlyLoanFixedAsset),
+		errors.Is(err, service.ErrUnsecuredWithAsset),
 		errors.Is(err, service.ErrInvalidAccount):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ACCOUNT"})
 	case errors.Is(err, service.ErrBalanceAsOfInFuture), errors.Is(err, service.ErrBalanceNeedsHoldings):

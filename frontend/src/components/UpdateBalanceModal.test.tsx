@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AccountsPage } from '../pages/AccountsPage'
@@ -150,5 +150,62 @@ describe('Update balance (#504)', () => {
     renderPage(<AccountsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Manage Checking' }))
     expect(screen.getByRole('menuitem', { name: 'Update balance' })).toBeEnabled()
+  })
+})
+
+describe('Update value for a fixed asset (#1243)', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const home = {
+    ...account1, id: 7, name: 'Home', account_type: 'fixed_asset' as const,
+    institution_slug: 'manual', balance: '500000', balance_complete: true,
+  }
+
+  it('says Update value, takes a past date, and records the change as a value update only', async () => {
+    let posted: unknown = null
+    const updated = { ...home, balance: '520000' }
+    server.use(
+      http.get('/api/v1/accounts', () => HttpResponse.json({ data: [home], total: 1 })),
+      http.post('/api/v1/accounts/:id/balance', async ({ request }) => {
+        posted = await request.json()
+        return HttpResponse.json({ data: { account: updated, recorded: { id: 31, kind: 'adjustment', amount: '40000' } } })
+      }),
+    )
+    renderPage(<AccountsPage />)
+    await screen.findByRole('link', { name: 'Home' })
+    chooseAccountAction('Home', 'Update value')
+    const dialog = await screen.findByRole('dialog', { name: 'Update value: Home' })
+    const input = within(dialog).getByLabelText('Value (USD)')
+    expect(input).toHaveValue('500000')
+    fireEvent.change(input, { target: { value: '520000' } })
+    fireEvent.change(within(dialog).getByLabelText('As of'), { target: { value: '2025-06-01' } })
+    expect(within(dialog).getByText(/changes on the curve/)).toHaveTextContent('Income, spending and cash flow stay the same.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save value' }))
+
+    const status = await within(dialog).findByRole('status')
+    expect(posted).toEqual({ balance: '520000', as_of: '2025-06-01' })
+    expect(status).toHaveTextContent('Saved $520,000.00 as your value on Jun 1, 2025.')
+    expect(status).toHaveTextContent('Value today is $520,000.00.')
+    expect(status).toHaveTextContent(/raised the value by \$40,000\.00/)
+    expect(status).toHaveTextContent(/doesn’t count as spending or income/)
+    expect(within(dialog).queryByRole('link', { name: 'View reconciliation' })).toBeNull()
+  })
+
+  it('says Value saved when there is no recorded difference', async () => {
+    server.use(
+      http.get('/api/v1/accounts', () => HttpResponse.json({ data: [home], total: 1 })),
+      http.post('/api/v1/accounts/:id/balance', () =>
+        HttpResponse.json({ data: { account: { ...home, balance: '510000' }, recorded: null } }),
+      ),
+    )
+    renderPage(<AccountsPage />)
+    await screen.findByRole('link', { name: 'Home' })
+    chooseAccountAction('Home', 'Update value')
+    const dialog = await screen.findByRole('dialog', { name: 'Update value: Home' })
+    fireEvent.change(within(dialog).getByLabelText('Value (USD)'), { target: { value: '510000' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save value' }))
+    expect(await within(dialog).findByRole('status')).toHaveTextContent('Value saved.')
   })
 })

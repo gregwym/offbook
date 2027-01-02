@@ -157,7 +157,7 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 		q = q.Where("tags @> ARRAY[?]::text[]", f.Tag)
 	}
 	if f.OnlyCash {
-		q = q.Where("account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto'))", userID)
+		q = q.Where("account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto', 'fixed_asset'))", userID)
 		q = q.Where("asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')")
 	}
 	return q, nil
@@ -313,7 +313,7 @@ func (r *transactionRepo) ListTags(ctx context.Context, userID int64, onlyCash .
 	args := []any{value}
 	cash := ""
 	if len(onlyCash) > 0 && onlyCash[0] {
-		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto'))
+		cash = ` AND t.account_id IN (SELECT id FROM accounts WHERE user_id = ? AND account_type NOT IN ('investment', 'crypto', 'fixed_asset'))
 			AND t.asset_id IN (SELECT id FROM assets WHERE kind = 'fiat')`
 		args = append(args, userID)
 	}

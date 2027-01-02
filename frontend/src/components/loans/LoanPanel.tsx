@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { House } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { createLoanTerm, deleteLoanTerm, getLoan, updateLoanTerm } from '../../api/loans'
 import { useAnswer } from '../../hooks/useAnswer'
 import { DateDisplay } from '../DateDisplay'
@@ -83,9 +85,23 @@ export function LoanPanel({ account, version, onChanged }: { account: Account; v
   const termsSummary = lastChanged ? <>Last changed <DateDisplay value={lastChanged} /></> : 'No terms yet'
   const scheduleRight = view.projection.paid_off ? 'Paid off' : scheduleSummary(view.projection.schedule)
 
+  const linkedAsset = view.fixed_asset
   return (
     <div className="space-y-4">
       <StaleNote answers={[answer]} retry={() => void reload()} />
+      {linkedAsset && (
+        <section className="card card-pad flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" aria-label="Asset this loan paid for">
+          <House size={16} aria-hidden="true" className="shrink-0 text-sub" />
+          <span className="text-sub">Paid for</span>
+          {linkedAsset.hidden ? (
+            <span className="font-semibold text-ink">
+              {linkedAsset.name} <span className="badge ml-1">Hidden</span>
+            </span>
+          ) : (
+            <Link to={`/accounts/${linkedAsset.id}`} className="link font-semibold">{linkedAsset.name}</Link>
+          )}
+        </section>
+      )}
       <LoanSummaryCard view={view} currency={currency} onFillTerms={openTermsWithNew} />
       <LoanBalanceCard accountId={account.id} view={view} currency={currency} onFillTerms={openTermsWithNew} />
       <LoanPaymentsCard accountId={account.id} view={view} currency={currency} onChanged={refresh} />

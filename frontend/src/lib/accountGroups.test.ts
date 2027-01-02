@@ -37,6 +37,17 @@ describe('groupAccounts', () => {
     const groups = groupAccounts([acct({ id: 1, account_type: 'other' }), acct({ id: 2, account_type: 'loan' })])
     expect(groups.map((g) => g.label)).toEqual(['Loans', 'Other'])
   })
+
+  it('puts fixed assets in their own group before loans', () => {
+    const groups = groupAccounts([
+      acct({ id: 1, account_type: 'loan', name: 'Mortgage', balance: '-300000' }),
+      acct({ id: 2, account_type: 'fixed_asset', name: 'Home', balance: '500000' }),
+      acct({ id: 3, name: 'Checking' }),
+    ])
+    expect(groups.map((g) => g.label)).toEqual(['Cash', 'Fixed assets', 'Loans'])
+    expect(groups[1].accounts.map((a) => a.name)).toEqual(['Home'])
+    expect(groups[1].subtotals).toEqual([{ currency: 'USD', amount: '500000', complete: true }])
+  })
 })
 
 describe('summarizeAccounts', () => {

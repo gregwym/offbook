@@ -1,6 +1,6 @@
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { addDecimal } from '../../lib/decimal'
-import { num } from '../../lib/money'
+import { moneyText, num, share } from '../../lib/money'
 import { assetKindLabel } from '../../types/asset'
 import { AccountBalance } from '../AccountBalance'
 import { AmountDisplay } from '../AmountDisplay'
@@ -40,6 +40,7 @@ function Allocation({ data }: { data: InsightsData }) {
         total={rows.reduce((sum, r) => addDecimal(sum, r.value), '0')}
         currency={data.net_worth_currency}
         slices={rows.map((r) => ({ key: r.kind, name: assetKindLabel(r.kind), amount: r.value, note: !r.complete && <PartialBadge /> }))}
+        rowLabel={(p, sum) => `${p.name} ${moneyText(p.amount, data.net_worth_currency)} ${share(p.value, sum)}`}
       />
       {rows.some((r) => !r.complete) && (
         <p className="mt-3 text-xs text-warn">Classes marked “partial” hold assets without prices. The bar and shares count the priced part only.</p>

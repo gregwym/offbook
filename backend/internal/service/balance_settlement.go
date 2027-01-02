@@ -681,7 +681,7 @@ func RefreshBalance(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) err
 // account is worth its holdings, so they never do there.
 func Settled(ctx context.Context, tx *gorm.DB, uid, aid, asset int64) (bool, error) {
 	var settled bool
-	err := tx.WithContext(ctx).Raw(`SELECT EXISTS (SELECT FROM accounts a WHERE a.id = @account AND a.user_id = @owner AND a.account_type NOT IN ('investment', 'crypto') AND (
+	err := tx.WithContext(ctx).Raw(`SELECT EXISTS (SELECT FROM accounts a WHERE a.id = @account AND a.user_id = @owner AND a.account_type NOT IN ('investment', 'crypto', 'fixed_asset') AND (
 		EXISTS (SELECT FROM account_balance_observations o WHERE o.user_id = a.user_id AND o.account_id = a.id AND o.asset_id = @asset AND o.source = 'statement')
 		OR EXISTS (SELECT FROM balance_anchors n WHERE n.user_id = a.user_id AND n.account_id = a.id AND n.asset_id = @asset)
 		OR EXISTS (SELECT FROM transactions t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.asset_id = @asset AND t.deleted_by = @aside)))`,
@@ -759,7 +759,7 @@ func SettleStatements(ctx context.Context, db *gorm.DB) error {
 	var stated []struct{ UserID, AccountID, AssetID int64 }
 	if err := db.WithContext(ctx).Raw(`SELECT DISTINCT o.user_id, o.account_id, o.asset_id
 		FROM account_balance_observations o JOIN accounts a ON a.id = o.account_id AND a.deleted_at IS NULL
-		WHERE o.source = 'statement' AND a.account_type NOT IN ('investment', 'crypto') ORDER BY 1, 2, 3`).Scan(&stated).Error; err != nil {
+		WHERE o.source = 'statement' AND a.account_type NOT IN ('investment', 'crypto', 'fixed_asset') ORDER BY 1, 2, 3`).Scan(&stated).Error; err != nil {
 		return err
 	}
 	for _, k := range stated {

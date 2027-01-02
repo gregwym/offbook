@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ChartLine, Ellipsis, EyeOff, FileStack, Pencil, Scale, Upload, Wallet, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useOriginState } from '../../lib/origin'
-import { accountReconciliationHref, canUpdateBalance, isBrokerage } from '../../lib/accountActions'
+import { accountReconciliationHref, canUpdateBalance, isBrokerage, isFixedAsset } from '../../lib/accountActions'
 import { useAccountsStore } from '../../store/accountsStore'
 import type { Account } from '../../types/account'
 import type { ImportJob } from '../../types/transaction'
@@ -27,6 +27,7 @@ export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect, 
 }) {
   const navigate = useNavigate()
   const state = useOriginState()
+  const fixedAsset = isFixedAsset(account)
   const item = (key: AccountAction, icon: LucideIcon, text: string) => ({ key, label: <Line icon={icon} text={text} />, onSelect: () => onSelect(key) })
   return (
     <Menu
@@ -36,10 +37,10 @@ export function AccountMenu({ account, shown = [], look = 'icon-btn', onSelect, 
       triggerClassName={look}
       items={[
         ...(isBrokerage(account) ? [item('trade', ChartLine, 'Record trade')] : []),
-        ...(canUpdateBalance(account) ? [item('balance', Wallet, 'Update balance')] : []),
-        item('import', Upload, 'Import transactions'),
-        { key: 'reconcile', label: <Line icon={Scale} text="Reconciliation" />, onSelect: () => navigate(accountReconciliationHref(account.id), { state }) },
-        ...(account.plaid_item_id ? [item('sources', FileStack, 'Sources')] : []),
+        ...(canUpdateBalance(account) ? [item('balance', Wallet, fixedAsset ? 'Update value' : 'Update balance')] : []),
+        ...(fixedAsset ? [] : [item('import', Upload, 'Import transactions')]),
+        ...(fixedAsset ? [] : [{ key: 'reconcile', label: <Line icon={Scale} text="Reconciliation" />, onSelect: () => navigate(accountReconciliationHref(account.id), { state }) }]),
+        ...(account.plaid_item_id && !fixedAsset ? [item('sources', FileStack, 'Sources')] : []),
         item('edit', Pencil, 'Edit account'),
         { key: 'hide', label: <Line icon={EyeOff} text="Hide account" />, onSelect: onHide },
       ].filter((i) => !shown.some((s) => s === i.key))}
@@ -65,15 +66,16 @@ export function AccountDialog({ account, action, importJob, importList, onClose,
 }) {
   const { accounts, update, remove } = useAccountsStore()
   const [deleting, setDeleting] = useState(false)
+  const fixedAsset = isFixedAsset(account)
   switch (action) {
     case 'trade':
-      return <TradeFormModal account={account} onClose={onClose} onRecorded={onChange} />
+      return fixedAsset ? null : <TradeFormModal account={account} onClose={onClose} onRecorded={onChange} />
     case 'balance':
       return <UpdateBalanceModal account={account} onClose={onClose} onUpdated={onChange} />
     case 'import':
-      return <ImportTransactionsModal accounts={accounts.some((a) => a.id === account.id) ? accounts : [account]} initialAccountID={account.id} initialJob={importJob} showList={importList} onClose={onClose} onImported={onChange} onUndone={onChange} onDismissed={onChange} />
+      return fixedAsset ? null : <ImportTransactionsModal accounts={accounts.some((a) => a.id === account.id) ? accounts : [account]} initialAccountID={account.id} initialJob={importJob} showList={importList} onClose={onClose} onImported={onChange} onUndone={onChange} onDismissed={onChange} />
     case 'sources':
-      return <SourceRecordsModal title="Sources" sub={account.name} accountID={account.id} onClose={onClose} />
+      return fixedAsset ? null : <SourceRecordsModal title="Sources" sub={account.name} accountID={account.id} onClose={onClose} />
     case 'edit':
       return (
         <>
@@ -99,7 +101,9 @@ export function AccountDialog({ account, action, importJob, importList, onClose,
               }}
               onClose={() => setDeleting(false)}
             >
-              It leaves your accounts and net worth. Its past transactions stay.
+              {fixedAsset
+                ? 'It leaves your accounts and net worth. Loans that point at it go back to “not added here”, and its past value updates stay.'
+                : 'It leaves your accounts and net worth. Its past transactions stay.'}
             </ConfirmDialog>
           )}
         </>

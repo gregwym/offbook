@@ -9,6 +9,7 @@ import { AccountHoldings } from '../components/AccountHoldings'
 import { AccountFigure } from '../components/accounts/AccountFigure'
 import { type AccountAction, AccountDialog, AccountMenu } from '../components/accounts/AccountMenu'
 import { AccountImports } from '../components/accounts/AccountImports'
+import { FixedAssetPanel } from '../components/accounts/FixedAssetPanel'
 import { LoanPanel } from '../components/loans/LoanPanel'
 import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
@@ -24,7 +25,7 @@ import { PriceDate } from '../components/PriceDate'
 import { Stat, Stats } from '../components/Stats'
 import { SyncStatusPill } from '../components/SyncStatusPill'
 import { useAnswer } from '../hooks/useAnswer'
-import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, accountTransactionsTabHref, isBrokerage } from '../lib/accountActions'
+import { accountHoldingsHref, accountReconciliationHref, accountTransactionsHref, accountTransactionsTabHref, isBrokerage, isFixedAsset } from '../lib/accountActions'
 import { errMsg } from '../lib/errors'
 import { priceDigits } from '../lib/money'
 import { useTabState } from '../lib/origin'
@@ -144,20 +145,23 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const transactionsPath = accountTransactionsHref(account.id)
   const ledgerPath = accountTransactionsTabHref(account)
   const loan = account.account_type === 'loan'
+  const fixedAsset = isFixedAsset(account)
   const onLedgerPath = location.pathname === `/accounts/${account.id}/transactions`
   const brokerage = isBrokerage(account)
   if ((view.kind === 'holdings' || view.kind === 'asset') && !brokerage) return <Navigate to={transactionsPath} replace />
+  // A fixed asset has no holdings, reconciliation or statement ledger of its own.
+  if (fixedAsset && view.kind === 'reconciliation') return <Navigate to={transactionsPath} replace />
   // A loan opens on Overview. Old links into its ledger keep their filters and
   // opened transaction; other accounts keep their ledger at /accounts/:id.
   if ((view.kind === 'overview' || view.kind === 'transactions') && loan && !onLedgerPath && location.search) {
     return <Navigate to={`${ledgerPath}${location.search}`} state={location.state} replace />
   }
-  if (view.kind === 'transactions' && !loan && onLedgerPath) {
+  if (view.kind === 'transactions' && !loan && !fixedAsset && onLedgerPath) {
     return <Navigate to={`${transactionsPath}${location.search}`} state={location.state} replace />
   }
   const shown: 'overview' | 'transactions' | 'holdings' | 'reconciliation' = view.kind === 'holdings' || view.kind === 'reconciliation'
     ? view.kind
-    : loan && !onLedgerPath ? 'overview' : 'transactions'
+    : (loan || fixedAsset) && !onLedgerPath ? 'overview' : 'transactions'
 
   const dialog = action && (
     <AccountDialog
@@ -178,7 +182,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       onDeleted={() => navigate('/accounts')}
     />
   )
-  const imports = (
+  const imports = fixedAsset ? null : (
     <AccountImports
       accountID={account.id}
       version={version + closed}
@@ -191,7 +195,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   )
   const main = brokerage
     ? <button type="button" onClick={() => setAction('trade')} className="btn btn-primary"><ChartLine size={16} /> Record trade</button>
-    : <button type="button" onClick={() => setAction('balance')} className="btn btn-primary"><Wallet size={16} /> Update balance</button>
+    : fixedAsset
+      ? <button type="button" onClick={() => setAction('balance')} className="btn btn-primary"><Wallet size={16} /> Update value</button>
+      : <button type="button" onClick={() => setAction('balance')} className="btn btn-primary"><Wallet size={16} /> Update balance</button>
 
   if (view.kind === 'asset') {
     return view.assetId === null ? (
@@ -219,7 +225,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           sub={[accountTypeLabel(account.account_type), account.last_four && `••${account.last_four}`].filter(Boolean).join(' · ')}
         >
           {/* Reconciliation has its own import, beside what it settles. */}
-          {view.kind !== 'reconciliation' && <button type="button" onClick={() => setAction('import')} className="btn"><Upload size={16} /> Import</button>}
+          {view.kind !== 'reconciliation' && !fixedAsset && <button type="button" onClick={() => setAction('import')} className="btn"><Upload size={16} /> Import</button>}
           {main}
           <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} onHide={() => void hide(true)} />
         </PageHeader>
@@ -229,7 +235,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         {imports}
         <Standing account={account} stale={stale} />
         <nav aria-label="Account views" className="tabbar my-4">
-          {loan ? (
+          {loan || fixedAsset ? (
             <>
               <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Overview</NavLink>
               <NavLink to={ledgerPath} state={tab(ledgerPath)}>Transactions</NavLink>
@@ -238,10 +244,10 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
             <NavLink end to={transactionsPath} state={tab(transactionsPath)}>Transactions</NavLink>
           )}
           {brokerage && <NavLink to={accountHoldingsHref(account.id)} state={tab(accountHoldingsHref(account.id))}>Holdings</NavLink>}
-          <NavLink to={accountReconciliationHref(account.id)} state={tab(accountReconciliationHref(account.id))}>Reconciliation</NavLink>
+          {!fixedAsset && <NavLink to={accountReconciliationHref(account.id)} state={tab(accountReconciliationHref(account.id))}>Reconciliation</NavLink>}
         </nav>
       </section>
-      {shown === 'overview' && <LoanPanel account={account} version={version} onChanged={refreshAccount} />}
+      {shown === 'overview' && (fixedAsset ? <FixedAssetPanel account={account} /> : <LoanPanel account={account} version={version} onChanged={refreshAccount} />)}
       {shown === 'transactions' && <TransactionsPage scope={{ account, version, refreshAccount }} />}
       {shown === 'holdings' && <AccountHoldings account={account} refreshAccount={refreshAccount} />}
       {shown === 'reconciliation' && <ReconciliationPage key={version} account={account} refreshAccount={refreshAccount} />}
@@ -253,11 +259,12 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
 // Standing is what the account holds now and how far that can be trusted.
 function Standing({ account, stale }: { account: Account; stale: boolean }) {
   const householdId = useScopeStore((s) => s.householdId)
+  const fixedAsset = isFixedAsset(account)
   return (
     <div className="card card-pad flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0">
-        <div className="text-[0.8125rem] text-sub">{stale ? 'Last known balance' : 'Current balance'}</div>
-        <div aria-label="Account balance" className="mt-1 text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2rem]">
+        <div className="text-[0.8125rem] text-sub">{fixedAsset ? (stale ? 'Last known value' : 'Current value') : (stale ? 'Last known balance' : 'Current balance')}</div>
+        <div aria-label={fixedAsset ? 'Current value' : 'Account balance'} className="mt-1 text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2rem]">
           <AccountFigure account={account} />
         </div>
         <PriceDate value={account.holdings_pending ? undefined : account.prices_from} label="Oldest price" />

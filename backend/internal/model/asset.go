@@ -13,6 +13,9 @@ const (
 	AssetKindBond      = "bond"
 	AssetKindCommodity = "commodity"
 	AssetKindOther     = "other"
+	// AllocationKindFixedAssets is the allocation bucket of fixed asset
+	// accounts and the loans that point at them (#1243).
+	AllocationKindFixedAssets = "fixed_assets"
 )
 
 // Asset is a unit of value tracked by the system. Fiat currencies (USD,

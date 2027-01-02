@@ -78,6 +78,36 @@ type AccountResponse struct {
 	AttentionCount  int          `json:"attention_count"`
 	// Only a single difference in the account currency has an amount.
 	AttentionAmount *decimal.Decimal `json:"attention_amount"`
+	// FixedAsset is the owner-facing detail of a fixed asset account: its
+	// attached loans, equity, owed percentage and value history (#1243).
+	FixedAsset *FixedAssetSummary `json:"fixed_asset,omitempty"`
+}
+
+// FixedAssetLoan is one loan attached to a fixed asset, with what it owes
+// converted to the asset's currency.
+type FixedAssetLoan struct {
+	ID              int64           `json:"id"`
+	Name            string          `json:"name"`
+	Balance         decimal.Decimal `json:"balance"`
+	BalanceComplete bool            `json:"balance_complete"`
+	Currency        string          `json:"currency"`
+}
+
+// AssetValuePoint is the asset's value at the end of a day.
+type AssetValuePoint struct {
+	Date  string          `json:"date"`
+	Value decimal.Decimal `json:"value"`
+}
+
+// FixedAssetSummary is what a fixed asset page shows beyond the account value.
+type FixedAssetSummary struct {
+	Loans        []FixedAssetLoan  `json:"loans"`
+	Owed         decimal.Decimal   `json:"owed"`
+	Equity       decimal.Decimal   `json:"equity"`
+	OwedPercent  *decimal.Decimal  `json:"owed_percent"`
+	Complete     bool              `json:"complete"`
+	AsOf         string            `json:"as_of"`
+	ValueHistory []AssetValuePoint `json:"value_history"`
 }
 
 // Posted is nil until a balance is known. Pending is a signed ledger delta.

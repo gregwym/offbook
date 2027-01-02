@@ -116,7 +116,7 @@ func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID i
 	err := r.db.WithContext(ctx).Raw(`WITH reports AS (
  SELECT o.*, a.account_type NOT IN ('investment','crypto') AND o.source='statement' AS settled,
   a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL) AS linked_card
- FROM account_balance_observations o JOIN accounts a ON a.id=o.account_id WHERE `+own+`
+ FROM account_balance_observations o JOIN accounts a ON a.id=o.account_id WHERE `+own+` AND a.account_type <> 'fixed_asset'
  ), newest AS (
  SELECT DISTINCT ON (account_id,asset_id) * FROM reports
  WHERE NOT linked_card OR source='manual' OR settled

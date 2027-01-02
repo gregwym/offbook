@@ -294,6 +294,9 @@ func (s *DashboardService) valueWith(ctx context.Context, val *valuation.Service
 	named := map[int64]bool{}
 	for _, h := range holdings {
 		kind := model.AllocationKind(h.Kind, h.Symbol)
+		if h.FixedAsset {
+			kind = model.AllocationKindFixedAssets
+		}
 		v, err := val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.CountedQuantityValue()}, at.UTC(), currency.ID)
 		if err != nil && !errors.Is(err, valuation.ErrNoPrice) {
 			return worth{}, fmt.Errorf("value asset %d: %w", h.AssetID, err)
@@ -594,9 +597,13 @@ func joinedValues(joins []join) []JoinedValue {
 	var out []JoinedValue
 	sums := map[JoinedValue]decimal.Decimal{}
 	for _, j := range joins {
+		kind := model.AllocationKind(j.Kind, j.Symbol)
+		if j.FixedAsset {
+			kind = model.AllocationKindFixedAssets
+		}
 		row := JoinedValue{
 			AccountID: j.AccountID, Name: j.AccountName, Date: j.Day.Format(time.DateOnly),
-			Kind: model.AllocationKind(j.Kind, j.Symbol),
+			Kind: kind,
 		}
 		if !j.value.Valid {
 			if !slices.Contains(out, row) {
